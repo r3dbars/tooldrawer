@@ -3,10 +3,10 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, and AI enlargement of small images. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, video editing, and office document conversion.",
+      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, and cutting words, ums or pauses out of an English video by its transcript. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (video in the browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:ed0bc39a39e13b690420602a0744bc78e15f411dec8f2e96a1ad3bd8500705de"
+      "digest": "sha256:536cf06cb6a09acff867d9b0ee392d34e782b8cece8f720ff46d90a6f549523f"
     },
     {
       "name": "audio-cleanup",

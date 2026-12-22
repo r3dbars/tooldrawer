@@ -16,6 +16,7 @@ const SEARCH_ALIASES = {
   voice: ["sentence", "script", "narration", "voice over", "speech synthesis"],
   transcribe: ["transcription", "timestamps", "mp4", "webm", "mov", "ogg", "flac"],
   "clean-audio": ["hum", "buzz", "fan", "rumble", "cleanup", "chatter", "traffic", "wind", "clicks", "rain"],
+  "edit-video": ["mp4", "webm", "mov", "footage", "ums", "retakes"],
   cutout: ["foreground", "silhouette", "backdrop", "sticker", "headshot", "jpg", "jpeg", "webp"],
   upscale: ["enlarge", "sharpen", "super resolution", "3x", "high resolution", "low res"],
 };
@@ -121,6 +122,7 @@ const outcomes = {
   voice: /\b(?:voice ?over|audiobook|narrat(?:e|es|ion|or)|greeting|recording that says|spoken (?:audio|line|recording)|(?:file|recording|wav) of (?:\w+ ){0,2}(?:saying|reading)|read (?:\w+ ){0,3}aloud|(?:phone|iphone|ipad|laptop|computer) (?:to )?read|by ear|speak (?!into|my)|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
   transcribe: /\b(?:stt|transcri\w*|dictat\w*|voicemail|subtitles?|captions?|srt|vtt|deaf|into writing|written (?:copy|version)|speech recognition|write (?:out|down)|type up)\b/,
   "clean-audio": /\b(?:denoise|noise|noisy|hiss\w*|buzz\w*|static\w*|hum(?:ming)?|rumble|chatter|barking|echo\w*|(?:traffic|fan|wind|air conditioner)(?! noise)|keyboard clicks|muffle\w*|fuzzy(?! (?:photo|image|picture))|clear(?:er|ly)|clean up)\b/,
+  "edit-video": /\b(?:(?:videos?|footage) edit\w*|edit (?:\w+ ){0,3}(?:videos?|footage|vlogs?|mp4|mov)|(?:text|transcript) based (?:video )?edit\w*|(?:remove|cut|delete) filler words?|filler word remov\w*)\b/,
   cutout: /\b(?:transparent|see through|erase (?:the )?(?:background|scene)|isolate(?! (?:the )?(?:speaker|voice|audio))|cutout|cut out|clip out|backdrop|(?:everything|room|trees|area) (?:\w+ ){0,2}(?:behind|around)|just the \w+ (?:from|in)|white (?:box|background)|plain white|bg|remove (?:the )?background(?! noise))\b/,
 };
 
@@ -135,11 +137,32 @@ const notesToSpeech = new RegExp([
   String.raw`\b(?:listen to|hear) (?:(?:my|our|the|these|those|this|all|your) )?(?:\w+ )?${NOTES}`,
 ].join("|"));
 
+// Edit Video cuts what was said. Its other words name an input ("video", "mp4",
+// "interview"), and an input alone is no sign of that job: see scoreTool.
+const footage = /\b(?:videos?|mp4|mov|webm|footage|filmed|on camera|talking head|vlogs?|screen recordings?)\b/;
+const cuts = "(?:cut\\w*|delet\\w*|remov\\w*|trim\\w*|edit\\w*|take|taking|strip|strike|drop|shorten\\w*|tighten\\w*|shrink|clos(?:e|ing)|snip|get rid of|gone)";
+const spoken = "(?:words?|sentences?|phrases?|lines?|mistakes?|(?:re)?takes?|gaps?)";
+// A fault in how someone talks is a sign wherever it stands: "I say um a lot. Can you cut those?"
+const speechFault = /\b(?:u[mh]s?|fillers?|hesitat\w*|stumbl\w*|stutter\w*|misspoke|pauses?|silences?|dead air|(?:i|he|she|they) (?:say|says|said))\b/;
+const cutSpeech = new RegExp("\\b(?:" + cuts + " (?:\\w+ ){0,5}" + spoken + "|" + spoken + " (?:\\w+ ){0,5}" + cuts +
+  "|" + cuts + " (?:\\S+ ){0,5}(?:by|using|via|from|with) (?:\\w+ ){0,3}(?:transcript|text))\\b");
+const cutAny = new RegExp("\\b" + cuts + "\\b");
+const otherVideoJob = /\b(?:transcribe|noise|noisy|rumble|hiss|hum|s audio|captions?|subtitles?|music|transitions?|effects?|overlays?|titles?|gifs?|dub\w*|merge|rotate|crop|stabili[sz]e)\b/;
+
+/** True when a request asks to cut what was said out of a video, not out of sound alone. */
+export const cutsVideoSpeech = (phrase) => footage.test(phrase) && !otherVideoJob.test(phrase) &&
+  (cutSpeech.test(phrase) || speechFault.test(phrase) && cutAny.test(phrase));
+
 function outcomeScore(id, phrase) {
   if (id === "voice" && notesToSpeech.test(phrase)) return 24;
   if (id === "upscale" && /\b(?:enlarge|upscal\w*|larger|super resolution)\b/.test(phrase)) return 26;
   if (id === "transcribe" && /\b(?:spoken words|speech|dialogue)\b/.test(phrase) &&
       /\b(?:video|mp4|webm|mov)\b/.test(phrase) && /\b(?:extract|copy|get|transcribe)\b/.test(phrase)) return 42;
+  if (id === "transcribe" && /\b(?:get|copy|extract|pull) (?:\w+ ){0,2}(?:words|text) (?:\w+ ){1,3}(?:videos?|mp4|webm|mov|footage)\b/.test(phrase)) return 42;
+  if (id === "edit-video") {
+    if (cutsVideoSpeech(phrase)) return 44;
+    if (otherVideoJob.test(phrase)) return 0;
+  }
   if (id === "clean-audio" && /\b(?:shorten|shrink|trim|reduce|remove|cut|tighten) (?:\w+ ){0,3}(?:pauses?|silences?|gaps?|dead air)\b/.test(phrase)) return 30;
   if (id === "transcribe" && /\b(?:check|verify|confirm|compare) (?:\w+ ){0,3}(?:quotes?|quotations?)\b/.test(phrase) &&
       /\b(?:transcripts?|transcription|audio|recordings?|interviews?|meetings?|video|voice memo)\b/.test(phrase)) return 22;
@@ -196,7 +219,8 @@ function nearestWord(word) {
 }
 
 function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
-  let score = outcomeScore(entry.id, phrase);
+  const outcome = outcomeScore(entry.id, phrase);
+  let score = outcome;
   let hits = 0;
   let firstHit = Infinity;
   for (const [position, { token, root }] of tokens.entries()) {
@@ -223,6 +247,7 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   }
   // Reward tools that match more of the request.
   if (tokens.length > 1 && hits === tokens.length) score += 3;
+  if (entry.id === "edit-video" && !outcome) score = Math.min(score, 3);
   return { entry, index, score, firstHit };
 }
 

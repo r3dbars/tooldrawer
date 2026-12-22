@@ -1,4 +1,4 @@
-import { NO_TOOL, searchCatalog } from "../worker/catalog.js";
+import { NO_TOOL, cutsVideoSpeech, searchCatalog } from "../worker/catalog.js";
 
 export function intentFor(query) {
   const q = String(query).toLowerCase().replace(/[\W_]+/g, " ").trim();
@@ -34,7 +34,9 @@ export function rankTools(query, tools) {
   const { liveMatches, boundary, clear } = searchCatalog(q, byId);
   // Only filler words, like "what do you have": browse, in the usual order.
   if (clear === undefined && liveMatches.length === tools.length) return { tools, matched: tools.length, message: "" };
-  const intent = boundary ? null : intentFor(q);
+  // Pauses and words cut from a video are an edit. From sound alone, pauses are Clean Up Audio's job.
+  // Checked here, not in intentFor, which must stay free of imports.
+  const intent = boundary ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" : intentFor(q);
   const likely = [...new Set([intent, ...liveMatches.map(t => t.id)])].map(id => byId[id]).filter(Boolean);
   // One or two letters are a word being typed, not a miss.
   const message = boundary?.message ?? (likely.length && (intent || clear) || q.length < 3 ? "" : NO_TOOL.message);

@@ -6,6 +6,7 @@
 //   wav    the saved audio: same sample rate and length, then sample differences
 //   png    the saved picture: same size, then pixel and alpha differences
 //   text   the saved or returned text: exact after trimming, then word and character errors
+//   video  the saved video: same tracks and length, then frame, picture, sample and heard-word differences
 // Text inputs are written here. Binary inputs are built at run time (scripts/parity/inputs.mjs).
 // All names, addresses and numbers are fictional.
 
@@ -15,7 +16,7 @@ export const VOICE_SCRIPT = "The harbor was quiet when the ticket office opened.
   "The ferry leaves in twenty minutes. If the wind turns, the captain waits at the pier. " +
   "By morning the fog had lifted, and the gulls were back on the rail. Bring a coat, a map and something warm to drink.";
 
-// All five tools run across every surface.
+// Five tools run across every surface. Edit Video needs a browser, so it has no package surface.
 const five = ["web", "panel", "directory", "cli", "local-mcp"];
 
 // Tools whose surfaces each get the same input. `cli` and `mcp` build the package call
@@ -54,6 +55,13 @@ export const PARITY_CASES = named("first", {
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
   upscale: image("upscale", "upscale.png"),
+  // One edit with everything the tool does: delete a sentence in the transcript, remove the ums and
+  // shorten the pause. `edit` names the parts of the input (edit-video.json) that go and stay; the
+  // browser run checks every saved video against them.
+  "edit-video": {
+    surfaces: ["web", "panel", "directory"], output: "video", input: { file: "edit-video.mp4" }, heard: true,
+    edit: { from: /^quick$/i, to: /^friday\W?$/i, gone: ["opening", "um"], kept: ["launch", "days", "question"] },
+  },
 });
 
 // What people bring: a script of several sentences in another voice, and a stereo 44.1 kHz MP3 of

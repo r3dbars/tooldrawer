@@ -155,6 +155,10 @@ test("the terminal and agent examples produce the same recording", () => {
   }
   assert.match(html, /Play <code>hello\.wav/);
   for (const id of Object.keys(websiteApps)) {
+    if (id === "edit-video") {
+      assert.equal(LOCAL_TOOLS.some(t => /video/.test(t.cliName + t.mcpName)), false);
+      continue;
+    }
     const cli = id === "voice" ? "speak" : id;
     assert.equal(LOCAL_TOOLS.find(t => t.cliName === cli)?.mcpName, cli.replaceAll("-", "_"));
   }
@@ -230,11 +234,13 @@ test("the page says what ToolDrawer is to search engines and link previews", () 
 });
 
 test("the tool table matches both servers' catalogs", () => {
-  const rows = [...html.matchAll(/<tr><th scope="row"><a href="([^"]+)">([^<]+)<\/a> <span>([^<]+)<\/span><\/th><td><code>(\w+)<\/code><\/td><td><code>(\w+)<\/code>/g)]
-    .map(([, path, name, result, hosted, local]) => ({ name, path, result, hosted, local }));
+  const rows = [...html.matchAll(/<tr><th scope="row"><a href="([^"]+)">([^<]+)<\/a> <span>([^<]+)<\/span><\/th><td><code>(\w+)<\/code><\/td><td>(?:<code>(\w+)<\/code>|No local command)<\/td>/g)]
+    .map(([, path, name, result, hosted, local = null]) => ({ name, path, result, hosted, local }));
   assert.deepEqual(rows, INSTALL_TOOLS);
   assert.deepEqual(rows.map((row) => row.path.slice(1)).sort(), Object.keys(websiteApps).sort());
-  assert.deepEqual(rows.map((row) => row.local).sort(), LOCAL_TOOLS.map((tool) => tool.mcpName).sort());
+  // Edit Video needs the browser's own video codecs, so the npm package has no command for it.
+  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/edit-video"]);
+  assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.map((tool) => tool.mcpName).sort());
 });
 
 test("Cursor and VS Code get one button, and every local setup warns about the first download", () => {

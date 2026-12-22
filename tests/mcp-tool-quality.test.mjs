@@ -35,6 +35,8 @@ const overlap = (a, b) => {
 // Jobs a model could confuse. Each member names at least one sibling to use instead.
 const FAMILIES = {
   audio: ["read_aloud", "transcribe_audio", "clean_audio"],
+  // The three calls that take a video of someone talking.
+  footage: ["edit_video", "transcribe_audio", "clean_audio"],
   images: ["cutout", "upscale"],
   meta: ["find_tool", "open_tool"],
 };

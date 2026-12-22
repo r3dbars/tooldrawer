@@ -25,7 +25,7 @@ const GPU = {
   upscale: { runner: upscaleRunner, failed: gpuUpscaleFailed },
 };
 const kinds = new WeakMap();
-const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2", ORT_GPU = "onnxruntime-web@1.31.0";
+const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2", ORT_GPU = "onnxruntime-web@1.31.0-dev.20260914";
 export const LABELS_OF = {
   cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
   "cutout-gpu": modelLabels("ormbg-ONNX", "fp16", ORT_GPU),

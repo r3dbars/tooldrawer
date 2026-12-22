@@ -109,7 +109,7 @@ async function ask({ id, tool, split, prompt, fixtures }) {
         return {
           name: local
             ? name
-            : { read_aloud: "voice", transcribe_audio: "transcribe", clean_audio: "clean-audio" }[name] || name,
+            : { read_aloud: "voice", transcribe_audio: "transcribe", clean_audio: "clean-audio", edit_video: "edit-video" }[name] || name,
           error: c.error,
           inputProvided: local && Object.keys(c.args ?? {}).length > 0,
         };

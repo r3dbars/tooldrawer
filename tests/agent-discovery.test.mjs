@@ -28,7 +28,9 @@ const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 7, "/mcp/claude": 7, local: 5 };
+const COUNTS = { "/mcp": 8, "/mcp/claude": 8, local: 5 };
+// Runs in the browser and hosted panels, on purpose not in the CLI or local stdio server.
+const HOSTED_ONLY = ["edit-video"];
 function namesCall(text, tool) {
   return text.includes("`" + tool.mcpToolName + "`");
 }
@@ -140,6 +142,23 @@ test("tools.json describes every live tool and every localCli runs in the CLI", 
   for (const entry of withCli) await assertCliCommands(`tools.json ${entry.id}.localCli`, entry.localCli);
 });
 
+test("hosted-only tools are listed for agents and never offered as a local command", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const json = await (await get("/tools.json")).json();
+  const texts = await Promise.all(["/llms.txt", "/llms-full.txt", "/.well-known/agent-skills/tooldrawer/SKILL.md"].map(async path => [path, await (await get(path)).text()]));
+  assert.deepEqual(HOSTED.filter(tool => !LOCAL_CLI_EXAMPLES[tool.id]).map(tool => tool.id), HOSTED_ONLY);
+  for (const id of HOSTED_ONLY) {
+    const tool = HOSTED.find(item => item.id === id), entry = json.tools.find(item => item.id === id);
+    assert.ok(!LOCAL_TOOLS.some(item => item.cliName === id || item.mcpName === tool.mcpToolName), id + " is not a local tool");
+    assert.equal(entry.localCli, undefined, id);
+    assert.equal(entry.localRecipe, undefined, id);
+    assert.notEqual((await cliAccepts([id])).code, 0, id + " is not a CLI command");
+    for (const [path, text] of texts) {
+      assert.ok(text.includes(ORIGIN + tool.path), path + " links " + id);
+      assert.ok(!cliCommands(text).some(argv => argv[0] === id), path + " offers no local command for " + id);
+    }
+  }
+});
+
 test("every LOCAL_CLI_EXAMPLES command is accepted by the CLI", async () => {
   for (const [id, command] of Object.entries(LOCAL_CLI_EXAMPLES)) {
     assert.match(command, /^npx -y tooldrawer \S/, id);
@@ -176,7 +195,7 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   // When to reach for it, and when not to.
   assert.match(skill, /^## When to reach for ToolDrawer$/m);
   assert.match(skill, /Do \*\*not\*\* reach for it/);
-  for (const job of ["Speech", "Transcription", "Image cutout", "Upscaling", "Noise cleanup"]) {
+  for (const job of ["Speech", "Transcription", "Image cutout", "Upscaling", "Noise cleanup", "Video edit"]) {
     assert.match(skill, new RegExp(`\\*\\*${job}:\\*\\*`), `skill names the ${job} job`);
   }
 

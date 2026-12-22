@@ -1,6 +1,6 @@
 # Local model scorecard
 
-This scorecard includes historical model trials. The current runner covers the five jobs on the [website](https://tooldrawer.app/tools). Older tables document experiments, including tasks and source files retired from this checkout.
+This scorecard includes historical model trials. The current runner covers the six jobs on the [website](https://tooldrawer.app/tools). Older tables document experiments, including tasks and source files retired from this checkout.
 
 See the [offline audit](model-benchmark-audit.md) for reproducible scoring failures and limits on interpreting these results.
 
@@ -16,13 +16,21 @@ QA_PORT=8978 npm run bench:models -- --run all
 QA_PORT=8978 node scripts/bench/scorecard.mjs
 ```
 
-For one job, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup` or `upscale`. See the [active groups](../scripts/bench/run.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
+The default run includes five jobs. For one of them, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup` or `upscale`. See the [active groups](../scripts/bench/run.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
 
 Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
 
+### Edit Video
+
+Run `QA_PORT=8979 npm run bench:models -- --run edit-video --repeat 5 --shipped` separately after building the UI. Each repeat starts a fresh Chrome profile and downloads about 580 MB. This lets the later analyses in that repeat reuse the large model in normal browser storage. The video task has a 30-minute deadline per repeat.
+
+The [three synthetic cases](../scripts/bench/references/edit-video.json) cover a single voice, a noisy conversation and speech that should stay intact. The first noisy fixture pronounced the isolated fillers like “dumb” and “luh”. We switched the respondent to a voice checked by ear. It also speaks in the clean case, so the two cases share a speaker. The noisy conversation is informational. The clean and leave-alone cases have pass criteria. We tuned the pause guards using the quiet reply in the third case and a false start in an interview. Use these cases to catch regressions. They cannot establish accuracy on new speakers.
+
+[Cut scoring](../scripts/bench/tasks/edit-video-refs.mjs) checks how much of each known filler and pause remains, how much wanted speech was cut and whether a selected sentence was removed. The browser QA and parity tests separately decode the exports and check the picture and sound.
+
 ### What the benchmark cannot measure
 
-`bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Transcribe run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download (about 38.9 MB, against 65.9 MB through the earlier page loader). What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, the engine runs on the CPU (`gpu: false`) in one thread, and Extract Text reads without writing Tesseract's language file to IndexedDB. Candidates (Kitten, Tesseract Fast, Whisper, MODNet) and RNNoise keep their own page loaders, which call `installDelivery` without the compact decoder.
+`bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Transcribe run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download (about 38.9 MB, against 65.9 MB through the earlier page loader). What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, the engine runs on the CPU (`gpu: false`) in one thread except for Edit Video, which can use multiple threads, and Extract Text reads without writing Tesseract's language file to IndexedDB. Candidates (Kitten, Tesseract Fast, Whisper, MODNet) and RNNoise keep their own page loaders, which call `installDelivery` without the compact decoder.
 
 So **for candidates, cold bytes cannot show savings from compact or gzip delivery**. Treat their column as upstream bytes for the adapter, not what a user downloads. To measure delivery, test through the app: [kokoro-compact.spec.mjs](../tests/qa/kokoro-compact.spec.mjs) checks the compact download and its fallback, and the [gzip delivery benchmark](#gzip-delivery-benchmark) times transfers. Use `bench:models` for quality and compute time only.
 
@@ -323,7 +331,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 
 <!-- metric-bar:start (generated by node scripts/bench/metric-bar.mjs --write) -->
 
-5 of 5 tools meet the bar.
+6 of 6 tools meet the bar.
 
 | Tool | Task(s) | Tiers measured (hard in bold) | Gates | Shipped adapter | Shared module (import check only) | Noise n | Status |
 | --- | --- | --- | ---: | --- | --- | ---: | --- |
@@ -331,6 +339,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 | transcribe | transcribe, transcribe-hard | transcribe-hard, transcribe-hard:four-voices-babble-3db, **transcribe-hard:small-voices-0db**, transcribe-hard:two-voices-5db, transcribe:0db, transcribe:10db, transcribe:clean | 3 | moonshine, moonshine | engine-runtime.js, transcribe-chunks.js | 5 | Meets the bar |
 | clean-audio | cleanup | cleanup:0db, **cleanup:10db** | 1 | rnnoise | voice-mix.js | 5 | Meets the bar |
 | cutout | cutout, cutout-hard | cutout, cutout-hard:hair, **cutout-hard:hair-busy**, cutout-hard:pet-flat | 4 | ormbg, ormbg | inference.js | 5 | Meets the bar |
+| edit-video | edit-video | edit-video:clean, edit-video:leave-alone, **edit-video:noisy-pair** | 7 | cohere-nano | analyze.js, cuts.js, edits.js | 5 | Meets the bar |
 | upscale | upscale | upscale:shapes, **upscale:text** | 2 | espcn | photo-detail.js | 5 | Meets the bar |
 
 <!-- metric-bar:end -->

@@ -66,6 +66,18 @@ const boundaryRules = [
       !/\b(?:pauses?|silences?|gaps?|dead air|threads?|conversation|messages|chat)\b/.test(q),
   },
   {
+    // Edit Video cuts words from a video. No tool cuts them from sound alone; Clean Up Audio shortens its pauses.
+    id: "audio-words",
+    message: "ToolDrawer can't cut words or ums out of an audio recording.",
+    instead: ["clean-audio"],
+    test: (q) =>
+      /\b(?:audio|podcasts?|voice ?(?:memos?|notes?|mails?|recordings?)|recordings?|mp3|m4a|wav)\b/.test(q) &&
+      !/\b(?:videos?|mp4|mov|webm|mkv|m4v|footage|vlogs?|film\w*|(?<!audio |voice |sound )clips?|camera|webcam|screen recordings?)\b/.test(q) &&
+      (/\b(?:cut|delete|remove|strip|drop|snip|edit out|take out|get rid of|take(?= (?:\w+ ){1,4}out\b)) (?:\w+ ){0,3}(?:ums?|uhs?|fillers?|words?|sentences?|phrases?|stutters?)\b/.test(q) &&
+        !/\b(?:transcri\w*|text|written|writing|captions?|subtitles?)\b/.test(q) ||
+        /\bfiller word remov\w*\b|\bedit (?:\w+ ){0,2}(?:audio|recordings?|podcasts?) by\b/.test(q)),
+  },
+  {
     id: "translate",
     message: "ToolDrawer can't translate documents, text or subtitles.",
     test: (q) => /\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||

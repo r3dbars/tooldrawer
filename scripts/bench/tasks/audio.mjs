@@ -5,6 +5,7 @@
 import { noisy } from "../metrics.mjs";
 import { trimSilence, resample, decode } from "../tool-fixtures.mjs";
 import { load } from "../models.mjs";
+import { cached } from "./cached.mjs";
 import { SPEECH_SETS, speechGaps, QUOTE_QUERIES, BLEEP_PLAN, EDIT_PLAN, plantedIndices, quoteScores, bleepScores,
   editScores, joinSteps, removedHeard, spokenErrors, BOOKS, bookArticle, QUEUES, queueSections, queueChapters,
   chapterScores, joinGaps, SOUND_KINDS, SOUND_SCENES, soundScene, synthSound, soundScores } from "./audio-refs.mjs";
@@ -17,25 +18,6 @@ import { verifiedImport } from "/verified-import.js";
 
 export const AUDIO_TASKS = new Set(["clip", "clip-proof", "bleep", "edit-audio", "find-sound", "audiobook", "listening-queue"]);
 const RATE = 16000;
-
-// A fixture built once per run: Float32 samples and a JSON reference in one file.
-async function cached(key, build) {
-  const url = "/fixture-cache/" + key + ".bin";
-  const res = await fetch(url);
-  if (res.ok) {
-    const buf = await res.arrayBuffer(), n = new Uint32Array(buf, 0, 1)[0];
-    const reference = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
-    return { reference, pcm: new Float32Array(buf.slice(4 + n + ((4 - (n % 4)) % 4))) };
-  }
-  const { pcm, reference } = await build();
-  const json = new TextEncoder().encode(JSON.stringify(reference)), pad = (4 - (json.length % 4)) % 4;
-  const body = new Uint8Array(4 + json.length + pad + pcm.byteLength);
-  new DataView(body.buffer).setUint32(0, json.length, true);
-  body.set(json, 4);
-  body.set(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength), 4 + json.length + pad);
-  await fetch(url, { method: "POST", body });
-  return { pcm, reference };
-}
 
 // Words synthesized one at a time by Kokoro and placed after seeded gaps, as for Caption.
 function wordSpeech(name) {

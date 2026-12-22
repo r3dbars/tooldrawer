@@ -2,7 +2,7 @@ import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
-import { automatic, deferModel, downloadMB, slow, compactBucket, noiseKey, noisePath } from "../tools/model-storage.js";
+import { automatic, deferModel, downloadMB, slow, compactBucket, noiseKey, noisePath, videoBucket } from "../tools/model-storage.js";
 
 // Typical model transfers. The upscaler includes the local browser runtime.
 const models = {
@@ -38,11 +38,30 @@ const models = {
     name: "Real-ESRGAN General x4v3", repo: webUpscaler.repo,
     compact: true,
   },
+  "edit-video": {
+    name: "Cohere Transcribe 2 Nano", repo: "onnx-community/cohere-transcribe-2.0-nano-ONNX",
+  },
 };
+
+// Edit Video needs every file in its own bucket: the speech model and the
+// smaller sound models come from several repositories. The list loads only once
+// something has been saved, so other tools never fetch it.
+async function storedVideo(remove) {
+  if (remove) await caches.delete(videoBucket);
+  if (!await caches.has(videoBucket)) return { ready: false, any: false };
+  const saved = new Set((await (await caches.open(videoBucket)).keys()).map(r => r.url));
+  if (!saved.size) return { ready: false, any: false };
+  // Only the website shows this line. The check keeps the list out of chat documents.
+  // Without the list, saved files can still be removed.
+  const files = typeof __SITE_BUILD__ !== "undefined" && __SITE_BUILD__ &&
+    await import("../tools/edit-video/assets.js").then(m => m.VIDEO_ASSETS, () => null);
+  return { ready: !!files && files.every(file => saved.has(file.url)), any: true };
+}
 
 // Match complete repository prefixes, including their trailing slash. Several
 // tools share each bucket, and a model can have multiple cached revisions.
 async function stored(model, remove = false) {
+  if (model === models["edit-video"]) return storedVideo(remove);
   const buckets = [model.compact ? compactBucket : "transformers-cache"];
   if (model === models.kokoro) buckets.push("kokoro-voices");
   let prefix = "https://huggingface.co/" + model.repo + "/resolve/";

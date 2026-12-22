@@ -15,6 +15,7 @@ export const TOOL_CATEGORIES = [
   { id: "all", label: "All" },
   { id: "audio", label: "Audio" },
   { id: "images", label: "Images" },
+  { id: "video", label: "Video" },
 ];
 
 export const TOOL_REGISTRY = [

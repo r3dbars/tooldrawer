@@ -11,7 +11,7 @@ Start with the [100-request benchmark](#primary-acquisition-benchmark--100-ordin
 | File | Tasks | What they are |
 | --- | --- | --- |
 | [tasks-local.json](../tests/agent-trials/tasks-local.json) | 35 | Jobs for the five local tools. Each has a file check and an `oracle` command to exercise it. |
-| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 14 | Requests for the five hosted panels. The person chooses the file after the panel opens. |
+| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 17 | Requests for the six hosted panels. The person chooses the file after the panel opens. Edit Video runs only here: the CLI and local stdio server have five tools and no video command. |
 | `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
@@ -95,7 +95,7 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 
 `outcome_rate` reports how often the job got done at all, by any route. A task the agent finished with its own tools counts toward `outcome_rate` but not `success_rate`.
 
-`--oracle` runs each local task's own CLI command in place of an agent. It must score 60 of 60: that proves every check can pass when the right tool runs. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
+`--oracle` runs each local task's own CLI command in place of an agent. It must score 35 of 35: that proves every check can pass when the right tool runs. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
 
 **Targets on every setup:** success at least 90% on the ToolDrawer tasks and false use at most 5% on the can't-do tasks. The command exits 1 when any setup misses them.
 

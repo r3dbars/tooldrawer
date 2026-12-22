@@ -47,7 +47,7 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
    ```bash
    node scripts/models.mjs --verify   # sizes, CORS and cache headers of every object (HEAD)
    npm run models                     # downloads the preferred copies, checks every block and file hash
-   npm run models -- --cache          # same, and keeps the files in dist/qa-models/
+   npm run models -- --cache          # same, and keeps the files in dist/qa-models/, with Edit Video's
    npm run check
    ```
 

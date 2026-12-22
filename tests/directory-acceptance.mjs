@@ -54,6 +54,7 @@ const CLAUDE_CASES = {
   cutout: { prompt: "Remove the background from a product photo." },
   "clean-audio": { prompt: "Remove background noise from an audio recording." },
   upscale: { prompt: "Enlarge a blurry small image." },
+  "edit-video": { prompt: "Remove the ums and long pauses from my interview video." },
 };
 
 function checkAnnotations(tool, label) {

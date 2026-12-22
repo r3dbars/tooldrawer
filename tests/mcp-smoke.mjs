@@ -61,6 +61,7 @@ const FILE_DRAWERS = [
   { name: "clean_audio", tab: "clean-audio" },
   { name: "cutout", tab: "cutout" },
   { name: "upscale", tab: "upscale" },
+  { name: "edit_video", tab: "edit-video" },
 ];
 const ALIASES = [];
 const DRAWERS = [
@@ -219,7 +220,7 @@ const seekable = [
 ];
 for (const asset of [
   ...seekable,
-  ...["voice", "transcribe", "cutout", "clean-audio", "upscale"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
+  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".js") ? "javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
@@ -233,6 +234,15 @@ for (const asset of [
   }
 }
 console.log("Homepage artwork and font OK");
+
+// Edit Video starts its worker from the website and from chat panels on another origin.
+const runtime = await fetch(BASE + "/edit-video-runtime/worker.js");
+assert(runtime.ok && runtime.headers.get("content-type")?.startsWith("text/javascript"), "Missing Edit Video worker");
+assert(runtime.headers.get("access-control-allow-origin") === "*", "Chat panels cannot load the Edit Video worker");
+assert(runtime.headers.get("cross-origin-resource-policy") === "cross-origin", "Edit Video worker resource policy");
+assert(runtime.headers.get("cross-origin-embedder-policy") === "require-corp", "Edit Video threads need the embedder policy");
+assert(runtime.headers.get("cache-control")?.includes("no-cache"), "The plain worker address must check back after a deploy");
+assert((await fetch(BASE + "/edit-video-runtime/worker.js", { method: "POST", body: "x" })).status === 404, "The runtime route takes no uploads");
 
 // Exclude previously prepared model chunks from the website deployment.
 if (health.release === "local") {
@@ -259,21 +269,30 @@ if (health.release && health.release !== "local") {
 
 // 3b. App routes & SEO/OG tags
 const toolAssets = new Map();
+// The Worker adds no-transform to precompressed Brotli responses, including
+// stale URLs. Check the complete policy for the representation we received.
+function checkToolCache(asset, path, policy) {
+  const brotli = asset.headers.get("content-encoding") === "br";
+  const expected = brotli ? policy + ", no-transform" : policy;
+  const actual = asset.headers.get("cache-control");
+  assert(actual === expected, `${path} expected Cache-Control "${expected}", received "${actual}"`);
+}
+
 async function getToolAsset(path, mime) {
   if (toolAssets.has(path)) return toolAssets.get(path);
   const asset = await getRoute(path);
   assert(asset.status === 200 && mime.test(asset.headers.get("content-type")), `Missing asset ${path}`);
   const version = createHash("sha256").update(asset.text).digest("hex").slice(0, 12);
   assert(path.endsWith(`?v=${version}`), `Content hash mismatch for ${path}`);
-  assert(asset.headers.get("cache-control") === "public, max-age=31536000, immutable", `Uncached ${path}`);
+  checkToolCache(asset, path, "public, max-age=31536000, immutable");
   const oldPath = path.slice(0, -1) + (path.endsWith("0") ? "1" : "0");
   const old = await getRoute(oldPath);
-  assert(old.headers.get("cache-control") === "no-store", `Stale version must not be cached: ${oldPath}`);
+  checkToolCache(old, oldPath, "no-store");
   toolAssets.set(path, asset.text);
   return asset.text;
 }
 
-const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
+const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"];
 deepStrictEqual([...landing.text.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]), homeApps, "Website app order");
 assert(!/\b(?:42|43) (?:free )?tools\b/i.test(landing.text), "Old catalog count on homepage");
 const appRoutePages = {};
@@ -339,7 +358,7 @@ for (const [route, marker] of [
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
     for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
-    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale"]) {
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
     // The hosted connector omits YouTube Transcript (src/edition.js), so /docs names no call for it.
@@ -677,7 +696,7 @@ deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved 
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
-  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "open_tool", "find_tool",
+  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "open_tool", "find_tool",
 ].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");

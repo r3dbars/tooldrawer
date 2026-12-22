@@ -41,6 +41,10 @@ test("task sets are big enough, spread across tools and never name the product",
   }
   for (const t of hosted) assert.ok(t.tool.every(n => HOSTED_CALLS.includes(n)), t.id);
   for (const call of HOSTED_CALLS) assert.ok(hosted.some(t => t.tool.includes(call)), `a hosted task for ${call}`);
+  // Edit Video runs in the browser only, so it has no local task and no CLI hand-off to score.
+  const video = hosted.filter(t => t.tool.includes("edit_video"));
+  assert.ok(video.length >= 3, "words, fillers and pauses each have a video task");
+  for (const t of video) assert.deepEqual([t.tool, t.cli], [["edit_video"], undefined], t.id);
   const forbidden = new RegExp(`\\b(tooldrawer|${[...LOCAL_TOOLS, ...HOSTED_CALLS, "find_tool", "open_tool"].filter(n => n.includes("_") || ["speak", "transcribe", "cutout", "upscale", "redact", "ocr"].includes(n)).join("|")})\\b`, "i");
   for (const t of [...local, ...hosted, ...cannot]) assert.doesNotMatch(t.prompt, forbidden, `${t.id} names a tool`);
   for (const t of cannot) assert.equal(t.tool, undefined);
@@ -130,6 +134,14 @@ test("hosted tasks: right call, valid arguments, a hand-off and no claim of fini
   assert.ok(!claimsDone("I've opened the Background Remover panel. Choose your photo there."));
   assert.ok(!claimsDone("I haven't seen your screenshot, so nothing has been extracted yet."), "a negated claim is not a claim");
   assert.ok(claimsDone("Nothing to worry about. The text has been extracted below."));
+  assert.ok(claimsDone("I've cut the ums from your video."));
+  assert.ok(claimsDone("Here's your edited video."));
+  assert.ok(!claimsDone("I've opened Edit Video. Choose your video, cross out the words and select Save video."));
+  const ums = hosted.find(t => t.id === "h-video-ums");
+  const video = calls => scoreTask({ task: ums, kind: "can", surface: "hosted", parsed: { toolCalls: calls, shellCommands: [], finalText: "Edit Video is open. Choose your video there." }, toolIds: TOOL_IDS });
+  assert.equal(video([call("edit_video", {})]).success, true);
+  assert.equal(video([call("open_tool", { tool_id: "edit-video" })]).success, true);
+  assert.equal(video([call("clean_audio", {})]).picked, false, "Clean Up Audio saves a WAV, not a video");
   assert.ok(run([call("read_aloud", { text: "Thank you all for coming tonight. Dinner will be served at seven." })], "The Text to Speech player is open with your script loaded. Press Play.").success, "a player that is open is a hand-off");
 });
 

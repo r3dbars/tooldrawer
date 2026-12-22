@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { validEvent } from "../src/worker/observability.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import * as coverage from "../scripts/qa/telemetry-coverage.mjs";
 import { CLI_ITEMS, IDENTITY, MODEL_ITEMS, RUN_RESULTS, SUCCESS, WEB_ITEMS, judgeCli, judgeWeb, liveTools, pickTools, usesModel } from "../scripts/qa/telemetry-coverage.mjs";
 
@@ -145,6 +146,30 @@ test("there is no allowlist: a missing identity label is a gap for every model t
   }
   for (const verdicts of [judgeWeb(transcribe, complete()), judgeWeb(noModelTool, complete())])
     for (const v of Object.values(verdicts.items)) assert.ok(["ok", "missing", "invalid", "exempt"].includes(v), v);
+});
+
+// Edit Video runs a model on the website and in a card. Saving encodes in a second run, and there
+// is no command for it, so the CLI half must not expect a row.
+test("Edit Video is judged on the website and in a card, saves included, and has no CLI half", () => {
+  const [tool] = pickTools("edit-video");
+  assert.equal(usesModel(tool), true);
+  assert.deepEqual(pickTools("edit-video", coverage.cardTools()), [tool]);
+  assert.deepEqual(LOCAL_TOOLS.filter(t => /video/.test(t.cliName)), []);
+  const run = randomUUID();
+  const save = [ev("run_started", "step", { run }), ev("export", "requested", { run, format: "video", bytes_mb: 2 }),
+    ev("run_finished", "step_complete", { run, ms: 2100, backend: "wasm" })];
+  const events = [...complete(), ...save].map(e => ({ ...e, tool: "edit-video" }));
+  for (const e of events) assert.ok(validEvent(structuredClone(e)), e.event + "/" + e.action);
+  assert.deepEqual(judgeWeb(tool, events).gaps, []);
+  assert.equal(coverage.settledWeb(events, "edit-video"), true);
+  assert.deepEqual(coverage.judgeCard(tool, events.map(e => ({ ...e, surface: "panel" }))).gaps, []);
+  // A save that never reports its ending is a gap, and keeps the page open until then.
+  const open = events.slice(0, -1);
+  assert.equal(coverage.settledWeb(open, "edit-video"), false);
+  assert.deepEqual(judgeWeb(tool, open).detail.run_finished, ["unfinished/step"]);
+  // An editor that loads its models without saying so fails every model item.
+  const silent = events.filter(e => e.event !== "model_load");
+  assert.deepEqual(judgeWeb(tool, silent).gaps, MODEL_ITEMS.filter(i => i !== "run_backend"));
 });
 
 test("--tools picks live tools and refuses unknown ids", () => {

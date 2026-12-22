@@ -14,6 +14,9 @@ export const OTHER_NAMES = {
     "clean up audio", "audio enhancer", "enhance audio", "enhance", "denoise", "noise reduction", "noise removal", "remove noise", "clean",
     "cleanup", "audio cleaner", "rnnoise",
   ],
+  "edit-video": [
+    "video editor", "video editing", "transcript editor", "edit by transcript", "text based video editing", "filler word remover", "remove filler words",
+  ],
   cutout: [
     "background remover", "background removal", "remove background", "remove bg", "bg remover", "bg remove", "no bg",
   ],

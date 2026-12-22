@@ -74,7 +74,7 @@ if (opt.summary) {
   process.exit(0);
 }
 
-const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "ocr", "redact", "clean_audio"]);
+const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio"]);
 
 async function toolIdMap() {
   const { TOOL_REGISTRY } = await import(join(ROOT, "src/tools/registry.js"));
@@ -304,7 +304,7 @@ async function runOnce(rep) {
 if (!opt.rescore) {
   (opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS)).forEach(parseSetup);
   // Models once into a scratch cache, then the synthetic inputs.
-  for (const t of ["speak", "transcribe", "cutout", "upscale", "ocr"]) {
+  for (const t of ["speak", "transcribe", "cutout", "upscale"]) {
     execFileSync(process.execPath, [CLI, "cache", "prepare", t, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
   await buildFixtures(ctx.fixtures, { cacheDir: ctx.cacheDir, log });
