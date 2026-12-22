@@ -235,6 +235,8 @@ ${taskLines}
 - [All five tool guides](${site}/llms-full.txt)
 - [Tool IDs, browser links and MCP input schemas](${site}/tools.json)
 - [Connect Claude or ChatGPT](${site}/docs)
+- [Model directory](${site}/local-models.html)
+- [Workflow skills and digests](${site}/.well-known/agent-skills/index.json)
 - [Agent skill](${site}/.well-known/agent-skills/tooldrawer/SKILL.md)
 - [Privacy](${site}/privacy)
 - [Terms](${site}/terms)

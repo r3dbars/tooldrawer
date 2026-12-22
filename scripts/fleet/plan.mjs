@@ -23,6 +23,8 @@ export const ARCHIVE_PATHS = Object.freeze([
   "public",
   "plugin/plugin.json",
   "packages/tooldrawer/src/catalog.mjs",
+  "packages/tooldrawer/src/skills.mjs",
+  "packages/tooldrawer/src/skills.generated.json",
   "packages/tooldrawer/src/core/errors.mjs",
   "packages/tooldrawer/src/shared/kokoro-voices.js",
   "packages/tooldrawer/src/tools/voices.mjs",

@@ -212,6 +212,22 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
+  it("serves each listed skill over stdio with verified Markdown", async () => {
+    const { z } = await import("zod");
+    const { createHash } = await import("node:crypto");
+    assert.deepEqual(client.getServerCapabilities().extensions["io.modelcontextprotocol/skills"], {});
+    const { skills } = await client.request({ method: "skills/list", params: {} }, z.object({ skills: z.array(z.any()) }));
+    assert.equal(skills.length, 8);
+    for (const skill of skills) {
+      const params = { uri: skill.uri };
+      const entry = await client.request({ method: "skills/get", params }, z.object({ skill: z.any() }));
+      assert.deepEqual(entry.skill, skill);
+      const {contents: [file]} = await client.readResource(params);
+      assert.equal("sha256:" + createHash("sha256").update(file.text).digest("hex"), skill.resources[0].digest);
+      assert.equal(Buffer.byteLength(file.text), skill.resources[0].size);
+    }
+  });
+
   it("lists all 5 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(t => t.name), LOCAL_TOOLS.map(t => t.mcpName));

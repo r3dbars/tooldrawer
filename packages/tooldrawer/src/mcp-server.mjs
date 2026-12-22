@@ -1,3 +1,5 @@
+import { skillList, skillByUri } from "./skills.mjs";
+import { McpError, ErrorCode, ReadResourceRequestSchema, ListResourcesRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { measure } from "./core/diagnostics.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -211,6 +213,7 @@ export const LOCAL_INSTRUCTIONS = [
 export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, repeatMs } = {}) {
   const server = new McpServer({ name: "tooldrawer", version }, {
     instructions: LOCAL_INSTRUCTIONS,
+    capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
   // Models live in a child process that ends when it has been idle for a while.
   const jobs = createJobs({ idleMs, repeatMs });
@@ -221,6 +224,21 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
     const name = /: Tool (.+) not found$/.exec(message)?.[1];
     return createToolError(name ? unknownToolMessage(name) : message);
   };
+  const readSkill = uri => {
+    const entry = skillByUri.get(uri);
+    if (!entry) throw new McpError(ErrorCode.InvalidParams, "Unknown skill.");
+    return entry;
+  };
+  server.server.setRequestHandler(z.object({ method: z.literal("skills/list") }), () => skillList);
+  server.server.setRequestHandler(z.object({
+    method: z.literal("skills/get"), params: z.object({ uri: z.string() }),
+  }), ({params}) => ({ resultType: "complete", skill: readSkill(params.uri).skill }));
+  server.server.setRequestHandler(ListResourcesRequestSchema, () => ({
+    resources: skillList.skills.map(({uri, frontmatter}) => ({uri, ...frontmatter, mimeType: "text/markdown"})),
+  }));
+  server.server.setRequestHandler(ReadResourceRequestSchema, ({params}) => ({
+    contents: [readSkill(params.uri).content],
+  }));
   const defaultSpeechDir = resolve(
     speechDir || process.env.TD_SPEECH_DIR || join(homedir(), "Downloads", "ToolDrawer"),
   );
