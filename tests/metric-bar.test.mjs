@@ -53,7 +53,9 @@ test("the generated audit in the docs is up to date", () => {
 // test naming the module. SHARED cites this file for them.
 test("voice-mix is the panel's own code in the bench", () => {
   // voice-mix.js: Clean Up Audio keeps some of the original under a voice, in the panel and the bench.
-  assert.match(read("src/tools/sound.js"), /import \{ keepVoice \} from "\.\/voice-mix\.js"/);
+  // The panel runs the mix in steps. keepVoice runs the same steps at once (tests/voice-mix.test.mjs).
+  assert.match(read("src/tools/sound.js"), /import \{ voiceSteps \} from "\.\/voice-mix\.js"/);
+  assert.match(read("src/tools/voice-mix.js"), /function keepVoice\([^)]*\) \{\s*for \(const _ of voiceSteps\(/);
   assert.match(read("scripts/bench/models.mjs"), /import \{ keepVoice \} from "\/voice-mix\.js"/);
   assert.match(read("scripts/bench/models.mjs"), /keepVoice\(output, input, voice, 480\)/);
   const run = read("scripts/bench/run.mjs");

@@ -5,7 +5,7 @@ import { encodeWav } from "./encode-wav.js";
 import { el, line, button, outputName, save } from "./controls.js";
 import { fallbackFields } from "./inference.js";
 import { shortenPauses } from "./pauses.js";
-import { keepVoice } from "./voice-mix.js";
+import { voiceSteps } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -561,13 +561,26 @@ async function denoise(ctx, pcm, model, first, source) {
   } finally {
     state.destroy();
   }
-  // Each pass over a long recording takes tens of milliseconds. Let the page run between them.
-  keepVoice(out, pcm, voice, size);
-  await nextTask();
-  const originalGain = compareGain(out, pcm, voice, size);
+  // Each pass over a long recording takes hundreds of milliseconds on a phone. Finish a second of
+  // audio at a time, and stop here if the person cancelled or opened another file meanwhile.
+  const step = 100, totals = {};
+  const letPageRun = async () => {
+    if (performance.now() - slice <= 8) return;
+    await nextTask();
+    ctx.signal.throwIfAborted();
+    slice = performance.now();
+  };
+  for (const _ of voiceSteps(out, pcm, voice, size, {}, step)) await letPageRun();
+  let silent = true;
+  for (let k = 0; k < voice.length; k += step) {
+    const from = k * size, to = from + step * size, cleaned = out.subarray(from, to);
+    compareGain(cleaned, pcm.subarray(from, to), voice.subarray(k, k + step), size, totals);
+    silent &&= !cleaned.some(v => Math.abs(v) > 1e-4);
+    await letPageRun();
+  }
   await nextTask();
   ctx.signal.throwIfAborted();
-  const silent = !out.some(v => Math.abs(v) > 1e-4);
+  const originalGain = totals.gain ?? 1;
   return showClean(ctx, source, out, pcm, originalGain, silent);
 }
 
