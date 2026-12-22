@@ -53,7 +53,9 @@ test("a model that loads on open and is never used is one load and nothing else"
   await page.say(LOADING, LOADED);
   await loading;
   assert.deepEqual(page.stages(), LOAD);
-  assert.deepEqual([...new Set(page.entries.map((e) => e.event))], ["model_load"]);
+  // The page also says once whether it chose the GPU or the CPU (upscaleRunner).
+  assert.deepEqual(page.of("capability").map((e) => e.action), ["backend"]);
+  assert.deepEqual([...new Set(page.entries.map((e) => e.event))], ["capability", "model_load"]);
   assert.ok(page.of("model_load").every((e) => e.fields.run === undefined));
 });
 
