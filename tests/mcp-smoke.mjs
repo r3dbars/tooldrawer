@@ -259,16 +259,25 @@ if (health.release && health.release !== "local") {
 
 // 3b. App routes & SEO/OG tags
 const toolAssets = new Map();
+// The Worker adds no-transform to precompressed Brotli responses, including
+// stale URLs. Check the complete policy for the representation we received.
+function checkToolCache(asset, path, policy) {
+  const brotli = asset.headers.get("content-encoding") === "br";
+  const expected = brotli ? policy + ", no-transform" : policy;
+  const actual = asset.headers.get("cache-control");
+  assert(actual === expected, `${path} expected Cache-Control "${expected}", received "${actual}"`);
+}
+
 async function getToolAsset(path, mime) {
   if (toolAssets.has(path)) return toolAssets.get(path);
   const asset = await getRoute(path);
   assert(asset.status === 200 && mime.test(asset.headers.get("content-type")), `Missing asset ${path}`);
   const version = createHash("sha256").update(asset.text).digest("hex").slice(0, 12);
   assert(path.endsWith(`?v=${version}`), `Content hash mismatch for ${path}`);
-  assert(asset.headers.get("cache-control") === "public, max-age=31536000, immutable", `Uncached ${path}`);
+  checkToolCache(asset, path, "public, max-age=31536000, immutable");
   const oldPath = path.slice(0, -1) + (path.endsWith("0") ? "1" : "0");
   const old = await getRoute(oldPath);
-  assert(old.headers.get("cache-control") === "no-store", `Stale version must not be cached: ${oldPath}`);
+  checkToolCache(old, oldPath, "no-store");
   toolAssets.set(path, asset.text);
   return asset.text;
 }
