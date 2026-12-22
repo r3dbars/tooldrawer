@@ -427,14 +427,13 @@ const timedByJob = new WeakSet();
 // from the prepared worker marks first_infer. Never throws.
 function preparedLoad(type, tool) {
   return (worker, discard) => {
-    let clock, began, state = "open";
+    let clock, state = "open";
+    let began = performance.now();
     const safe = f => { try { f(); } catch {} };
-    const restart = () => { began = performance.now(); clock = modelTimer(modelOf(type), { backend: backendOf(type), ...LABELS_OF[type] }); };
-    safe(restart);
+    safe(() => { clock = modelTimer(modelOf(type), { backend: backendOf(type), ...LABELS_OF[type] }); });
     worker.addEventListener("message", ({ data }) => safe(() => {
       if (!data || typeof data !== "object" || !clock) return;
-      // Time this load from Choose, not from when the page opened.
-      if (data.prepare && data.fetching) restart();
+      if (data.prepare && data.fetching) began = performance.now();
       if (data.prepare && state === "open" && (data.error || data.loaded)) {
         state = "closed";
         if (timedByJob.has(worker)) return;
@@ -446,7 +445,7 @@ function preparedLoad(type, tool) {
           if (backendOf(type) === "webgpu" && error.stage === "model_session") gpuCutoutFailed(tool);
           return discard();
         }
-        clock.mark(data.cache === false ? "cache_miss" : "cache_hit", { tool, ...(data.cache === false && { transfer: "early" }) });
+        clock.mark(data.cache === false ? "cache_miss" : "cache_hit", { tool });
         clock.mark("session_created", { tool, ms: Math.round(performance.now() - began) });
         clock.done({ tool, ...variantOf(data.compact) });
         state = "ready";
@@ -529,7 +528,7 @@ function loadClock(ctx, type) {
     loaded(cache, fallback_reason, compact) {
       safe(() => {
         if (state !== "loading") return;
-        if (typeof cache === "boolean") clock.mark(cache ? "cache_hit" : "cache_miss", { tool, ...(!cache && ctx.early && { transfer: "early" }) });
+        if (typeof cache === "boolean") clock.mark(cache ? "cache_hit" : "cache_miss", { tool });
         clock.mark("fetch_done", { tool });
         clock.mark("session_created", { tool });
         clock.done({ tool, ...fallbackFields(fallback_reason), ...variantOf(compact) });
@@ -551,7 +550,7 @@ function loadClock(ctx, type) {
       state = "closed";
       safe(() => {
         const named = /^model_(fetch|cache|verify|decode|session|infer)$|^worker$/.test(error?.stage) && error.stage;
-        clock.fail(error, stage || named || "model_fetch", { tool, ...(gpuRecovers(type, error) && { fallback: true }) });
+        clock.fail(error, stage || named || "model_fetch", { tool, ...((ctx.preloadOnly || gpuRecovers(type, error)) && { fallback: true }) });
         if (error && typeof error === "object" && !error[REPORTED]) Object.defineProperty(error, REPORTED, { value: true });
       });
       return true;
@@ -644,8 +643,8 @@ export async function infer(ctx, type, input) {
       main.onerror = blocked;
       main.onmessageerror = unreadable;
       main.onmessage = ({ data }) => {
-        // A preparation that ends now kept this job waiting. `early`: it was downloading since Choose.
-        if (data?.prepare && data.loaded) Object.assign(ctx, { warm: false, early: data.cache === false });
+        // This job waited for a preparation to finish, so it did not start warm.
+        if (data?.prepare && data.loaded) ctx.warm = false;
         // Preparation and storage notes belong to their listeners, not this job.
         if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
         if (data.error) failed(data);
