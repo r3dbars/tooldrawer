@@ -232,6 +232,7 @@ test("only computers with a hardware adapter use the GPU", async t => {
     [{}, "upscale-gpu"], [{ fallback: true }, "upscale"], [{ adapter: false }, "upscale"],
     [{ gpu: undefined }, "upscale"], [{ deviceMemory: 4 }, "upscale"], [{ connection: { saveData: true } }, "upscale"], [IPHONE, "upscale"],
     [{ userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel)", platform: "Linux armv8l" }, "upscale"],
+    [{ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0" }, "upscale"],
     [{ maxTouchPoints: 5 }, "upscale"], [{ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux x86_64" }, "upscale"],
   ];
   for (const [device, expected] of cases) await t.test(JSON.stringify(device), async t => {

@@ -42,6 +42,9 @@ export function upscaleRunner(tool) {
   if (policy === "slow_net" || policy === "save_data") return Promise.resolve(chosen("upscale", policy));
   return choice = (async () => {
     if (policy || !n.gpu) return chosen("upscale", policy || "no_webgpu");
+    // Firefox 162 on a Mac cannot compile one of this runtime's shaders for this
+    // model, so each visit would fetch the runtime and lose 3 seconds for nothing.
+    if (/Firefox\//.test(n.userAgent)) return chosen("upscale", "policy_other");
     try {
       const { adapter } = await requestAdapterOnce(n.gpu, { tool, model_id: "upscale" });
       return !adapter || softwareAdapter(adapter) ? chosen("upscale", "no_adapter") : chosen("upscale-gpu");
