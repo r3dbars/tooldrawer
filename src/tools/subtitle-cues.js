@@ -93,7 +93,11 @@ function timeWords(words, heard) {
 }
 
 const textOf = words => words.map(w => w.text).join(" ");
-const fits = words => textOf(words).length <= MAX_CUE_CHARS && words.at(-1).end - words[0].start <= MAX_CUE_SECONDS;
+const fits = words => {
+  const text = textOf(words);
+  return text.length <= MAX_CUE_CHARS && captionLines(text).split("\n").every(line => line.length <= MAX_LINE)
+    && words.at(-1).end - words[0].start <= MAX_CUE_SECONDS;
+};
 
 // Split a sentence that needs more than one cue into even parts, at a comma or
 // a pause when one is near.

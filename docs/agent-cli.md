@@ -319,7 +319,7 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 | File | Job |
 | --- | --- |
 | `bin/tooldrawer.mjs` | Entry point. Calls `runCli`. |
-| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. No imports, so it starts fast. |
+| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. It imports only the voice list, so it starts fast. |
 | `src/cli.mjs` | One `case` per command in `runCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
 | `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference`. Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |

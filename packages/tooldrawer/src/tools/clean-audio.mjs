@@ -223,8 +223,9 @@ export async function cleanAudio({
     for (let last = false; !last; ) {
       await queue.fill(size);
       const block = queue.take(size);
-      // Only the final block can be shorter. An empty one flushes the denoiser.
-      last = block.length < size;
+      // A short recording is one block. A long one ends with a shorter block, which
+      // can be empty and only flush the denoiser.
+      last = !long || block.length < size;
       onProgress({
         stage: "denoise",
         message: "Quieting background noise",

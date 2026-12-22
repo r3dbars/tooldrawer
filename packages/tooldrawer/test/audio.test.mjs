@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeAudioToMono, MAX_AUDIO_HOURS, openAudio, resample, SampleQueue } from "../src/core/audio.mjs";
-import { createDenoiser, denoiseSamples48k, openTake } from "../src/tools/clean-audio.mjs";
+import { cleanAudio, createDenoiser, denoiseSamples48k, openTake } from "../src/tools/clean-audio.mjs";
 import { transcriptFormat } from "../src/tools/transcribe.mjs";
 import { encodeWav, wavHeader } from "../src/shared/encode-wav.js";
 import { joinPiece, pauseMeter, shortenPauses } from "../src/shared/pauses.js";
@@ -135,6 +135,19 @@ test("cleaning block by block gives the same sound as cleaning whole", async () 
     }
     denoiser.close();
     assert.ok(same(Float32Array.from(parts), whole), `blocks of ${size}`);
+  }
+});
+
+test("a recording that ends on a block boundary is saved whole", async (t) => {
+  const dir = await folder(t), path = join(dir, "in.wav"), out = join(dir, "out.wav");
+  // 10 minutes is the longest one cleaned in memory; 10:20 ends exactly on a 20 second block.
+  for (const seconds of [600, 620]) {
+    const samples = seconds * 48000;
+    await writeFile(path, Buffer.from(wavHeader(samples * 2, 48000)));
+    await truncate(path, 44 + samples * 2); // sparse silence
+    const result = await cleanAudio({ inputPath: path, outputPath: out, overwrite: true });
+    assert.equal(result.durationSec, seconds);
+    assert.equal((await readFile(out)).length, 44 + samples * 2, `${seconds} seconds`);
   }
 });
 

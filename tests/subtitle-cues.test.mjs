@@ -20,6 +20,7 @@ const readable = (cues, text, seconds) => {
   assert.equal(cues.map(c => c.text).join(" "), text, "every word, once, in order");
   cues.forEach((c, i) => {
     assert.ok(c.text.length <= MAX_CUE_CHARS, c.text);
+    assert.ok(captionLines(c.text).split("\n").every(l => l.length <= MAX_LINE), captionLines(c.text));
     assert.ok(c.end - c.start <= MAX_CUE_SECONDS + 1e-9 && c.end > c.start, `${c.start} to ${c.end}`);
     assert.ok(c.end <= (cues[i + 1]?.start ?? seconds) + 1e-9, "cues never overlap");
   });
@@ -48,6 +49,15 @@ test("a long sentence divides into readable cues, at a comma when one is near", 
   const cues = subtitleCues(text, pcm, RATE);
   readable(cues, text, pcm.length / RATE);
   assert.match(cues[0].text, /island,$/);
+});
+
+test("a cue that cannot sit on two lines divides again", () => {
+  // 83 characters, but the most even break still leaves a line of 43.
+  const { pcm, text } = spoken([["The harbor office handles all international telecommunications for the ferry boats.", 0.3]]);
+  assert.ok(text.length <= MAX_CUE_CHARS && captionLines(text).split("\n").some(l => l.length > MAX_LINE));
+  const cues = subtitleCues(text, pcm, RATE);
+  readable(cues, text, pcm.length / RATE);
+  assert.equal(cues.length, 2);
 });
 
 test("speech without punctuation or pauses still becomes readable cues", () => {
