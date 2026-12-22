@@ -65,11 +65,29 @@ async function* blocks(track, signal, limit, padding) {
       if (used === block.length) {
         yield await convert();
         used = 0;
+        // The last block is still being cleaned while this one fills.
+        if (rate === RATE) block = new Float32Array(block.length);
       }
     }
   }
   if (used) yield await convert();
   if (!total) throw new Error("No readable audio. Try a WAV copy.");
+}
+
+// Decode the next block while this one is cleaned. The browser decodes on its
+// own threads, so most of a long file's decoding costs no extra time.
+async function* ahead(source) {
+  let next = source.next();
+  try {
+    for (let item; !(item = await next).done;) {
+      next = source.next();
+      next.catch(() => {}); // Thrown at its turn above, unless the job stops first.
+      yield item.value;
+    }
+  } finally {
+    // The caller disposes the input, which also ends a decode in progress.
+    source.return().catch(() => {});
+  }
 }
 
 // Blob parts let the browser spool large recordings to temporary storage.
@@ -165,7 +183,7 @@ export async function longClean(ctx, file, model, limit, nextTask, markFirst, co
       original.append(raw);
       clean.append(out);
     }
-    for await (const block of blocks(track, ctx.signal, limit, padding)) {
+    for await (const block of ahead(blocks(track, ctx.signal, limit, padding))) {
       // Only the final block can be shorter than 20 seconds.
       await process(block, block.length < SECONDS * RATE);
     }
