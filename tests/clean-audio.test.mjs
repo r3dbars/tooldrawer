@@ -294,7 +294,7 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
 
   // Switching to Original builds comparison, revokes old clean.src, attaches
   // onloadedmetadata BEFORE swapping src, and applies equal-loudness gain.
-  beforeBtn.onclick();
+  await beforeBtn.onclick();
   assert.equal(revoked.includes("blob:url-1"), true, "superseded mono clean blob URL is revoked");
   const swap = player.srcEvents.at(-1);
   assert.equal(swap.src, "blob:url-2");
