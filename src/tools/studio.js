@@ -26,7 +26,7 @@ export function downloadHint(tool) {
 export function inputNoun(tool) {
   const accept = String(tool.accept || "");
   if (accept.includes("audio")) return "recording";
-  if (/^video\/\*$/.test(accept)) return "video";
+  if (accept.startsWith("video/*")) return "video";
   if (/^image\//.test(accept) && !/pdf|text|csv|video/.test(accept)) return "photo";
   if (/pdf|text|\.md/.test(accept)) return "document";
   return "file";
@@ -54,6 +54,7 @@ export function mountDrawer(tool, options) {
   let preparation;
   let pick = el("input"), pickerTimer, warmTimer;
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
+  const videoTool = tool.category === "Video";
   const clean = tool.id === "clean-audio";
   // Telemetry: fixed control labels and counts only, never text. Never throws.
   const ctl = (id, data) => {
@@ -99,7 +100,7 @@ export function mountDrawer(tool, options) {
     });
   pick.type = "file";
   pick.accept = tool.accept;
-  pick.multiple = false;
+  pick.multiple = !!tool.multiple;
   pick.hidden = true;
   // Retry's onclick changes with each failure; count the press here. Clean
   // Audio already records its file choice as audio_control pick_file, and a
@@ -172,7 +173,7 @@ export function mountDrawer(tool, options) {
   }
   function canOpen() {
     // Checked before the picker opens, so nobody chooses a video for nothing.
-    if (tool.id === "edit-video" && !canEditVideo()) {
+    if (videoTool && !canEditVideo()) {
       recordBlock(tool.id, "runtime-blocked");
       if (options.isStandalone()) warn("This browser can't edit video. Use Chrome on a computer.");
       else unavailable("This chat can't edit video. Open ");
@@ -376,7 +377,7 @@ export function mountDrawer(tool, options) {
   // via: how the files arrived when the caller knows (drop, paste, prefill, other).
   const acceptFiles = (files, sample = false, pasted = false, again = false, via) => {
     if (!canOpen()) return;
-    if (typeof __SITE_BUILD__ !== "undefined" && (clean || warm[tool.id]) && !allowDownload(tool.id)) return;
+    if (typeof __SITE_BUILD__ !== "undefined" && (clean || videoTool || warm[tool.id]) && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
@@ -425,6 +426,8 @@ export function mountDrawer(tool, options) {
           return (await import("./sound.js")).soundTool(ctx, file);
         case "edit-video":
           return (await import("./edit-video.js")).run(ctx, files);
+        case "add-captions":
+          return (await import("./edit-video/captions.js")).runCaptions(ctx, files);
         default:
           throw Object.assign(new Error("Unsupported tool."), { code: "not_supported" });
       }
@@ -529,7 +532,7 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
-      if (tool.id === "edit-video" && !tidied) {
+      if (videoTool && !tidied) {
         tidied = true;
         // A download begun just before a reload may still be reading its file.
         setTimeout(clearLeftovers, 60000);

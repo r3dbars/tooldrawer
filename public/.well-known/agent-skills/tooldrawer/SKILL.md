@@ -1,6 +1,6 @@
 ---
 name: tooldrawer
-description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, and cutting ums and long pauses, or chosen words, out of an English video. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
+description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, and cutting ums and long pauses, or chosen words, out of an English video. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (captions and chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
 ---
 
 # ToolDrawer
@@ -25,9 +25,10 @@ Supported jobs
 - **Image cutout:** a transparent PNG of a photo's subject. It keeps the photo's own pixels, where an image generator redraws them.
 - **Upscaling:** a small image enlarged up to 3×.
 - **Noise cleanup:** a recording with background noise removed, or long pauses tightened.
+- **Video captions** show the spoken words on the picture and save a new video. Use the browser or hosted panel.
 - **Video edit:** ums and long pauses cut from an English talking-head video in one pass, saved as a new MP4. Cutting chosen words from the transcript is browser or chat panel only.
 
-Do **not** reach for it for writing, summarizing or translating text, for unrelated advice, for jobs no tool here does (cloning or imitating a voice, music, PDF or Office conversion, or other video work such as trimming to a set time, compressing, captions on the picture, effects or GIFs), or when a tool the person already chose does the job. Never use `speak` or `transcribe` as steps toward a job ToolDrawer does not do, such as cloning a voice.
+Do **not** reach for it for writing, summarizing or translating text, for unrelated advice, for jobs no tool here does (cloning or imitating a voice, music, PDF or Office conversion, or other video work such as trimming to a set time, compressing, effects or GIFs), or when a tool the person already chose does the job. Never use `speak` or `transcribe` as steps toward a job ToolDrawer does not do, such as cloning a voice.
 
 ## Pick a way in
 
@@ -47,6 +48,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Enlarge a small image 3× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
+| Burn captions into a video | None. Use the panel or browser | `add_captions` | https://tooldrawer.app/add-captions |
 | Cut ums and long pauses from a video | `npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json` (not in every version, see below) | `edit_video` | https://tooldrawer.app/edit-video |
 | Cut chosen words from a video | None. Use the panel or browser | `edit_video` | https://tooldrawer.app/edit-video |
 | Subtitles for a video | `npx -y tooldrawer transcribe ./talk-edited.mp4 --format srt -o talk-edited.srt --json` (needs ffmpeg) | `transcribe_audio` (text only) | https://tooldrawer.app/transcribe |
@@ -90,12 +92,14 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Remove an image background for a transparent PNG | `cutout` | `cutout` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
 | Enlarge a small picture 3× | `upscale` | `upscale` |
+| Put captions on an English video | `add-captions` | `add_captions` |
 | Cut words, ums and long pauses from an English video | `edit-video` | `edit_video` |
 
 **Panel-only options**
 - **Check a quote** compares text in Speech to Text.
 - Clean Up Audio offers **Shorten pauses**.
 - Background Remover exports flattened PNGs with white or dark backgrounds.
+- Add Captions takes English video up to 30 minutes. Choose a style, correct the transcript in Edit text and select Save video. Use the transcribe command for separate SRT or VTT files.
 - Edit Video takes up to 30 minutes of English speech and downloads about 580 MB on first use. The person previews the cuts, then selects **Save video**. The original does not change. Some chat apps can't edit video in a panel; then give the browser link for a desktop browser.
 
 Exclude quotes and these options from MCP inputs.

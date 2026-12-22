@@ -7,7 +7,7 @@ import { ERROR_CODES, modelLabels } from "../../telemetry/vocab.js";
 // The versions in /edit-video-runtime/. Transformers.js is built from one commit
 // (scripts/edit-video-runtime.mjs) and this is the version that commit names.
 const TRANSFORMERS = "@huggingface/transformers@4.4.0-next.1", ORT = "onnxruntime-web@1.31.1";
-const TOOL = { tool: "edit-video" }, SPEECH = "speech";
+const SPEECH = "speech";
 
 // The worker's name for each model, and what reports call it. The two sound
 // preprocessors count towards the detector they feed. `model_rev` tells them apart.
@@ -36,7 +36,8 @@ const known = (list, value) => typeof value === "string" && Object.hasOwn(list, 
 
 // One job's reports. A worker lives for one job, so every load is a cold one.
 // Reporting never breaks a job: the helpers from metrics.js do not throw.
-export function watchLoads() {
+export function watchLoads(tool = "edit-video") {
+  const TOOL = { tool };
   const loads = new Map(), warned = new Set();
   let ended = false, heard = false;
   function start(model) {

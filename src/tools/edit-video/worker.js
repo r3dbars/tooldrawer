@@ -11,7 +11,7 @@ self.onmessage = async ({ data }) => {
   const { signal } = new AbortController();
   try {
     const result = await analyzeSpeech(data.pcm, (message) => self.postMessage({ message }), signal, {
-      base, fetchAsset: fetchVideoAsset, note: (load) => self.postMessage({ load }),
+      base, wordsOnly: data.wordsOnly, fetchAsset: fetchVideoAsset, note: (load) => self.postMessage({ load }),
     });
     self.postMessage({ result });
   } catch (error) {

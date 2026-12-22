@@ -172,7 +172,11 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "edit_video",
-    "Cut words, fillers and long pauses out of an English video by editing its transcript, then save the shorter video. Use it for footage, not to fix sound. For text only use transcribe_audio. To reduce noise use clean_audio. " + panelCall("a video") + " Up to 30 minutes; if chat can't edit video, share webUrl for a desktop browser."
+    "Cut words, fillers and long pauses out of an English video by editing its transcript, then save the shorter video. For text only use transcribe_audio. For noise use clean_audio. For captions use add_captions. " + panelCall("a video") + " Up to 30 minutes; if chat can't edit video, share webUrl for a desktop browser."
+  ),
+  drawerTool(
+    "add_captions",
+    "Burn word-by-word captions into an English video and save a captioned copy. For text use transcribe_audio. To remove words or pauses use edit_video. " + panelCall("a video") + " Use a video up to 30 minutes long. Check the words before saving. If chat blocks video, share webUrl for desktop Chrome."
   ),
 ];
 
@@ -206,7 +210,7 @@ const CALLABLE_TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio",
     description:
-      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. Use it for speech to text, not audio cleanup. To reduce noise use clean_audio. To read text aloud use read_aloud. " + panelCall("a recording or microphone") + " Takes one English recording up to 500 MB; share webUrl if no panel shows."),
+      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. To reduce noise use clean_audio. To read text aloud use read_aloud. For captions on video use add_captions. " + panelCall("a recording or microphone") + " Takes one English recording up to 500 MB; share webUrl if no panel shows."),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -245,7 +249,7 @@ const CALLABLE_TOOLS = [
       properties: {
         tool_id: {
           type: "string",
-          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video or upscale. Call names such as clean_audio also work.",
+          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video, add-captions or upscale. Call names such as clean_audio also work.",
         },
         text: {
           type: "string",
@@ -370,6 +374,8 @@ for (const tool of LIVE_TOOLS) {
     const next =
       tool.id === "cutout"
         ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
+        : tool.id === "add-captions"
+        ? "Choose a video in the panel or try the sample. English speech up to 30 minutes. First use downloads about 547 MB. Choose a style, check the words and select Save video. Captions are permanent in the copy. If chat blocks video, share webUrl for desktop Chrome."
         : tool.id === "edit-video"
         ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
@@ -993,7 +999,7 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         name: "ToolDrawer Interactive App",
         description: focused
           ? "ToolDrawer local audio, image and video tools."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Edit Video and Image Upscaler).",
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Edit Video, Add Captions and Image Upscaler).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },

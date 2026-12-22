@@ -51,9 +51,8 @@ for (const path of ["/mcp", "/mcp/claude"]) {
   });
 }
 
-test("translating, retiming and burning in subtitles stay unsupported", async () => {
-  for (const [query, id] of [["translate an srt file into French", "translate"], ["shift my subtitles two seconds later", "subtitle-timing"],
-    ["burn subtitles into my video", "captions-in-video"]]) {
+test("translating and retiming subtitles stay unsupported", async () => {
+  for (const [query, id] of [["translate an srt file into French", "translate"], ["shift my subtitles two seconds later", "subtitle-timing"]]) {
     const { readyNow, unsupported, note } = await find(query);
     assert.deepEqual([readyNow, unsupported], [[], id], query);
     assert.match(note, /^ToolDrawer can't .*Tell the user ToolDrawer can't do it/);
@@ -68,7 +67,7 @@ test("Edit Video answers cuts to what was said, on find_tool and in the site sea
   }
   // The same words about sound alone, or for another result, keep their tool.
   for (const [query, id] of [["shorten the pauses in my podcast", "clean-audio"], ["remove background noise from my video", "clean-audio"],
-    ["get the words from my video", "transcribe"], ["make subtitles for my mp4", "transcribe"]]) {
+    ["get the words from my video", "transcribe"], ["make subtitles for my mp4", "transcribe"], ["burn subtitles into my video", "add-captions"]]) {
     assert.deepEqual(await first(query), [id, id], query);
   }
 });
@@ -124,6 +123,7 @@ test("open_tool accepts the other names people use for a tool", async () => {
     cutout: ["background-remover", "background_remover", "remove-background"],
     "clean-audio": ["clean-up-audio", "clean_up_audio", "denoise", "audio-enhancer"],
     upscale: ["image-upscaler", "photo-upscaler", "image_upscaler"],
+    "add-captions": ["add-captions", "video captions", "caption-video"],
     "edit-video": ["video-editor", "video_editor", "edit-by-transcript"],
   };
   for (const [id, list] of Object.entries(names)) for (const name of list) assert.equal((await open(name)).tab, id, name);
@@ -136,12 +136,13 @@ test("open_tool accepts the other names people use for a tool", async () => {
     }
   }
   // Local hints include commands in development. Hosted examples cover the published package.
-  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["edit-video"]);
+  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["edit-video", "add-captions"]);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
     for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);
       const hint = suggestCommand(known, { toolsOnly: true });
-      assert.equal(getToolById(hint)?.id, id, `CLI: ${known}`);
+      if (id === "add-captions") assert.equal(hint, null, `CLI: ${known} has no local command`);
+      else assert.equal(getToolById(hint)?.id, id, `CLI: ${known}`);
     }
   }
 });

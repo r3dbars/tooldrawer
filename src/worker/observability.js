@@ -470,6 +470,7 @@ const actions = {
 const options = {
   intent: intentCategories,
   check: [
+    "add_captions_results",
     "edit_video_results",
     "split_song_results",
     "depth_pop_results",

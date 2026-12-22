@@ -29,7 +29,7 @@ test("every tool on two or more surfaces has a parity case covering exactly its 
   for (const [tool, c] of Object.entries(SECOND_CASES))
     assert.deepEqual(c.surfaces, c.pageOnly ? ["web", "panel", "directory"] : PARITY_CASES[tool].surfaces, tool);
   assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.pageOnly).map(c => c.id), ["edit-video+second"]);
-  assert.equal(multiSurface(matrix).length, 6, "the matrix reads the whole catalog");
+  assert.equal(multiSurface(matrix).length, 7, "the matrix reads the whole catalog");
 });
 
 test("the matrix comes from the surfaces' own code", () => {
@@ -42,6 +42,7 @@ test("the matrix comes from the surfaces' own code", () => {
   assert.equal(cliForWebTool().cutout, "cutout");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "directory", "cli", "local-mcp"]);
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "upscale")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "add-captions")), ["web", "panel", "directory"]);
   // The package edits video in the Chrome it finds, so the sixth tool has all five surfaces too.
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "edit-video")), ["web", "panel", "directory", "cli", "local-mcp"]);
   // The hosted lists, when the UI build exists, are each edition's real tools/list.
@@ -64,7 +65,7 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.equal(inDirectory.length, 6, "the directory edition's tools");
+  assert.equal(inDirectory.length, 7, "the directory edition's tools");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
 });
 

@@ -7,6 +7,7 @@ export const websiteApps = Object.freeze({
   "clean-audio": "Clean Up Audio",
   upscale: "Image Upscaler",
   "edit-video": "Edit Video",
+  "add-captions": "Add Captions",
 });
 
 // The line under a tool's name on its own page. The server sends it and the app

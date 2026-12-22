@@ -123,18 +123,19 @@ function draw(g, picture, pcm, time, length) {
   }
 }
 
-export async function sampleVideo(ctx) {
+export async function sampleVideo(ctx, captions = false) {
   const { signal } = ctx;
   const [media, bytes, image] = await Promise.all([
     import("mediabunny"),
-    load(SPEECH, signal).then((res) => res.arrayBuffer()),
+    load(captions ? "/examples/podcast.mp3" : SPEECH, signal).then((res) => res.arrayBuffer()),
     load(PICTURE, signal).then((res) => res.blob()),
   ]);
   signal.throwIfAborted();
   const { Output, BufferTarget, Mp4OutputFormat, WebMOutputFormat, CanvasSource, AudioBufferSource, canEncodeVideo, canEncodeAudio } = media;
 
   const decoded = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(bytes);
-  const { pcm } = sampleTrack(trimPadding(decoded.getChannelData(0)));
+  const data = decoded.getChannelData(0);
+  const pcm = captions ? data : sampleTrack(trimPadding(data)).pcm;
   const length = pcm.length / RATE;
   // Browsers only write AAC at 44.1 or 48 kHz.
   const mixer = new OfflineAudioContext(1, Math.round(length * 48000), 48000);
@@ -146,13 +147,13 @@ export async function sampleVideo(ctx) {
   const sound = await mixer.startRendering();
   signal.throwIfAborted();
 
-  const size = { width: WIDTH, height: HEIGHT }, voice = { numberOfChannels: 1, sampleRate: 48000 };
+  const size = captions ? { width: 540, height: 960 } : { width: WIDTH, height: HEIGHT }, voice = { numberOfChannels: 1, sampleRate: 48000 };
   const mp4 = await canEncodeVideo("avc", size) && await canEncodeAudio("aac", voice);
   if (!mp4 && !(await canEncodeVideo("vp8", size) && await canEncodeAudio("opus", voice))) throw failed("not_supported");
 
   const canvas = document.createElement("canvas");
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
+  canvas.width = size.width;
+  canvas.height = size.height;
   const g = canvas.getContext("2d", { alpha: false });
   if (!g) throw failed("out_of_memory");
   const picture = await createImageBitmap(image);
@@ -169,7 +170,8 @@ export async function sampleVideo(ctx) {
       (async () => {
         for (let i = 0; i < frames; i++) {
           signal.throwIfAborted();
-          draw(g, picture, pcm, i / FPS, length);
+          if (captions) g.drawImage(picture, 216, 0, 619, 1100, 0, 0, size.width, size.height);
+          else draw(g, picture, pcm, i / FPS, length);
           await video.add(i / FPS, 1 / FPS);
           if (i % FPS === 0) ctx.status("Opening example…", i / frames);
         }

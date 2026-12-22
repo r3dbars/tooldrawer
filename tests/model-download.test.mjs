@@ -35,7 +35,7 @@ test("Edit Video downloads only once someone starts a job, without a second ques
 });
 
 test("auto-load respects connection, offline mode and per-model cancellation", () => {
-  for (const key of Object.keys(downloadMB).filter(key => key !== "edit-video")) {
+  for (const key of Object.keys(downloadMB).filter(key => key !== "edit-video" && key !== "add-captions")) {
     assert.equal(automatic(key, undefined), true);
     assert.equal(automatic(key, { effectiveType: "4g" }), true);
     assert.equal(automatic(key, { saveData: true }), false);

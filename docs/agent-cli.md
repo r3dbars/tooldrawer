@@ -1,8 +1,8 @@
 # Use ToolDrawer from a terminal or an agent
 
-ToolDrawer runs the website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same six tools in Claude or ChatGPT.
+ToolDrawer runs six of the seven website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all seven tools in Claude or ChatGPT.
 
-Some of this page describes the source checkout, not the npm package. Both say version 0.7.1, so the version number can't tell you which one you have.
+Add Captions is available on the website and in hosted panels only. Some of this page describes the source checkout, not the npm package. Both say version 0.7.1, so the version number can't tell you which one you have.
 
 | | npm 0.7.1 (checked December 22, 2026) | This source checkout |
 | --- | --- | --- |

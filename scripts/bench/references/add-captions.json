@@ -1,0 +1,14 @@
+{
+  "tool": "add-captions",
+  "about": "Approximate speech boundaries in the synthetic podcast.mp3 sample in seconds. Each word is a separate event so the alignment score covers every word edge.",
+  "cases": [
+    { "name": "clean", "seed": 8041, "db": 45 },
+    { "name": "noisy", "seed": 8042, "db": 3 }
+  ],
+  "words": [
+    ["We", 0.30, 0.41], ["started", 0.41, 0.76], ["this", 0.76, 0.91],
+    ["podcast", 0.95, 1.49], ["in", 1.49, 1.60], ["a", 1.60, 1.68],
+    ["closet", 1.69, 2.24], ["Now", 2.99, 3.18], ["we", 3.18, 3.31],
+    ["have", 3.31, 3.51], ["a", 3.51, 3.57], ["studio", 3.57, 4.14]
+  ]
+}

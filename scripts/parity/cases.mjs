@@ -58,6 +58,9 @@ export const PARITY_CASES = named("first", {
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
   upscale: image("upscale", "upscale.png"),
+  "add-captions": {
+    surfaces: ["web", "panel", "directory"], output: "video", input: { file: "edit-video.mp4" }, heard: true,
+  },
   // The automatic cleanup: Clean up video on a page, the defaults of the command and the MCP tool.
   // `edit` names the parts of the input (edit-video.json) that go and stay, and how many cuts that
   // takes. Every saved video is checked against it (videoProblems), not only against the others.

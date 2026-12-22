@@ -295,3 +295,12 @@ test("the inference code never names a network address or a GPU", () => {
     assert.doesNotMatch(source, /https?:\/\/|webgpu/i, file);
   }
 });
+
+test("Add Captions only loads the timed speech model and leaves the cleanup models cold", async () => {
+  const { log, options } = stage();
+  const { words } = await analyzeSpeech(tone(), () => {}, signal(), { ...options, wordsOnly: true });
+  assert.deepEqual(words.map(w => w.text), ["Hello.", "Goodbye."]);
+  assert.equal(log.disposed, 1);
+  assert.equal(log.sessions.length, 0);
+  assert.ok(log.asked.length && log.asked.every(path => path.startsWith("nano/")));
+});

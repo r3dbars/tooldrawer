@@ -24,7 +24,7 @@ import crypto from "node:crypto";
 import { parse } from "acorn";
 
 // Modules the rest of the app may import(). Each becomes a stub in the page.
-export const ENTRIES = ["src/tools/edit-video.js", "src/tools/edit-video/sample.js"];
+export const ENTRIES = ["src/tools/edit-video.js", "src/tools/edit-video/sample.js", "src/tools/edit-video/captions.js"];
 // Small modules the page needs without the editor: the check that runs before a
 // video is chosen, and the model files that the download controls list and remove.
 export const IN_PAGE = ["src/tools/edit-video/support.js", "src/tools/edit-video/assets.js"];

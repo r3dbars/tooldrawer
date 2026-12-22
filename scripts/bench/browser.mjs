@@ -6,6 +6,10 @@ import { speakable } from "./references-legacy.mjs";
 
 // Scores for the tool quality tasks. Each returns numbers only.
 async function toolScore(task, reference, out, input) {
+  if (task === "add-captions") {
+    const { wordScores } = await import("./tasks/edit-video-refs.mjs");
+    return { ...wordScores(reference, out.words), text: out.words.map(w => w.text).join(" ") };
+  }
   if (task === "edit-video") return (await import("./tasks/edit-video.mjs")).editVideoScore(reference, out, input);
   if (task === "cutout-hard") {
     const scores = maskScores(reference, out), truth = binaryMask(reference), cut = binaryMask(out);
@@ -77,7 +81,7 @@ export async function prepare(task, id, { guard = false } = {}) {
         const output = await run(cases[0]);
         timings.push(performance.now() - start);
         if (task === "voice" || task === "cleanup") audioStats(output, task === "voice" ? 24000 : 48000);
-        else if (!(output.length ?? output.lines?.length ?? output.pieces?.length)) throw Error("Empty repeat");
+        else if (!(output.length ?? output.lines?.length ?? output.pieces?.length ?? output.words?.length)) throw Error("Empty repeat");
       }
       for (const c of cases.slice(1)) outputs.push(await run(c));
       return { repeatMs: timings, medianMs: guard ? null : [...timings].sort((a, b) => a - b)[1] };
