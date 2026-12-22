@@ -1,5 +1,5 @@
-// Long recordings are decoded a block ahead of the denoiser. The samples must
-// match a run that decodes and cleans in turn, and Cancel must end both.
+// Long recordings are decoded and cleaned 20 seconds at a time. The parts must
+// join without a lost or changed sample, and Cancel must end both.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -82,7 +82,7 @@ function start(pcm, extra = {}) {
 const samples = async file => Buffer.from(await file.slice(44).arrayBuffer());
 const pcm16 = list => Buffer.from(Int16Array.from(list, v => Math.round(Math.max(-1, Math.min(1, v)) * 32767)).buffer);
 
-test("decoding ahead never writes over the block being cleaned", async () => {
+test("blocks join into the whole recording, sample for sample", async () => {
   // Three full 20-second blocks and a short last one.
   const pcm = recording(67.3);
   const run = start(pcm);
@@ -90,7 +90,7 @@ test("decoding ahead never writes over the block being cleaned", async () => {
   assert.ok((await samples(original.file)).equals(pcm16(pcm)), "Original is the recording");
   assert.equal(silent, false);
 
-  // The same blocks in turn: each is held back by the model's delay, and the mix carries over.
+  // Each block is held back by the model's delay, and the mix carries over.
   const wanted = Float32Array.from(pcm, v => Math.fround(Math.fround(Math.fround(v * 32768) * 0.5) / 32768));
   const ends = [20, 40, 60, 67.3].map(s => Math.round(48000 * s) - (s === 67.3 ? 0 : 960));
   const state = {};
@@ -98,27 +98,9 @@ test("decoding ahead never writes over the block being cleaned", async () => {
     const from = ends[i - 1] ?? 0;
     keepVoice(wanted.subarray(from, end), pcm.subarray(from, end), new Float32Array(Math.ceil((end - from) / 480)).fill(0.9), 480, state);
   });
-  assert.ok((await samples(clean.file)).equals(pcm16(wanted)), "Cleaned matches blocks cleaned in turn");
+  assert.ok((await samples(clean.file)).equals(pcm16(wanted)), "Cleaned matches the mix block by block");
   assert.equal(run.denoiser.states, 0);
   assert.ok(run.source.closed && run.source.disposed);
-});
-
-test("the next block decodes while this one is cleaned, and never more than one", async (t) => {
-  // The stand-in model is quick. Give the decoder a turn after every frame, as a slow phone would.
-  const now = performance.now;
-  let clock = 0;
-  performance.now = () => clock += 10;
-  t.after(() => (performance.now = now));
-  const run = start(recording(100));
-  await run.done;
-  let cleaned = 0, overlapped = 0;
-  for (const [kind, seconds] of run.log) {
-    if (kind === "cleaned") { cleaned = seconds; continue; }
-    if (cleaned % 20 !== 0) overlapped++;
-    const block = Math.floor(cleaned / 20) * 20;
-    assert.ok(seconds <= block + 40.1, `${seconds} s decoded with ${cleaned} s cleaned`);
-  }
-  assert.ok(overlapped > 50, `only ${overlapped} packets decoded during cleaning`);
 });
 
 test("Cancel during a long recording stops decoding and cleaning", async () => {
@@ -137,22 +119,11 @@ test("Cancel during a long recording stops decoding and cleaning", async () => {
   assert.ok(run.log.length - entries <= 1, "decoding carried on after Cancel");
 });
 
-test("a packet that fails ahead of time still fails the job, once its block is due", async () => {
-  const rejections = [], record = error => rejections.push(error);
-  process.on("unhandledRejection", record);
-  try {
-    const run = start(recording(70), { failAt: 48000 * 45 });
-    await assert.rejects(run.done, /Broken packet/);
-    assert.equal(run.denoiser.states, 0);
-    // The person can also stop while that failure waits for its turn.
-    const stopped = start(recording(70), { failAt: 48000 * 25 });
-    stopped.progress.push = () => stopped.source.closed && stopped.controller.abort(new DOMException("Stopped", "AbortError"));
-    await assert.rejects(stopped.done, /Stopped|Broken packet/);
-    for (let i = 0; i < 20; i++) await nextTask();
-    assert.deepEqual(rejections, []);
-  } finally {
-    process.off("unhandledRejection", record);
-  }
+test("a packet that cannot be decoded fails the job and frees the model", async () => {
+  const run = start(recording(70), { failAt: 48000 * 45 });
+  await assert.rejects(run.done, /Broken packet/);
+  assert.equal(run.denoiser.states, 0);
+  assert.ok(run.source.disposed);
 });
 
 test("infinite and missing samples in a float file count as silence, not the end of the voice", async () => {
