@@ -786,6 +786,7 @@ Known gaps:
 * Forwarded worker notes in the shared engine carry main-thread arrival time.
 * There is no worker spawn stage. It shows as the `ms` of `fetch_start`.
 * `first_infer_ms` of an early or prepared Cutout or Upscale load counts from `ready`, so it includes the time the person spent finding a file. Use the run's `ms` on a warm run instead. The shared engine times the first job alone.
+* When Cutout moves from the GPU to the CPU, the CPU's load says `cache_miss` although it reuses the saved weights: two config files of 310 bytes in all still download.
 * A load with a `start` and no ending was cut off when the page closed. `cancelled` is marked too late to be sent then.
 * Cancel in the model line and opening another tool both read as `cancelled`. Detailed reports have no control for Cancel, only an unnamed button press.
 * Delete in the model line sends the same `app.clear_cache` control and `cache_clear` action as clearing every model, in detailed reports only.
