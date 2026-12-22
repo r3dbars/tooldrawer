@@ -113,7 +113,7 @@ async function measure(browser, row, voice) {
   }, { speechCuts: speechCuts.toString() });
   // The app's own worker programs, built as infer() builds them.
   await page.evaluate(src => { window.appWorkers = src; }, {
-    upscale: compactScript("upscale", null),
+    upscale: compactScript(),
     cutout: pipelineScript("cutout", modelFiles),
     engine: engineScript(null),
   });

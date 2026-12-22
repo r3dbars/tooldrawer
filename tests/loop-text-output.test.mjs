@@ -12,7 +12,7 @@ const hooks = registerHooks({
     if (!url.endsWith("/src/tools/transcribe.js")) return mod;
     const source = String(mod.source);
     const start = source.indexOf("const work = async eng =>");
-    const end = source.indexOf("if (engine.ready) processing();", start);
+    const end = source.indexOf("if (engine.ready && totalChunks) processing();", start);
     assert.ok(start >= 0 && end > start, "update the test harness for the current chunk consumer");
     return { ...mod, source: source + `
       export async function replay(text) {

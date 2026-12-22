@@ -78,7 +78,7 @@ test("@craft @cutout @error failed tool load keeps the file and offers a plain r
 // no message and no Retry. Running the tool asks for the library again.
 test("@craft @cutout @error a warm-up that cannot load its library stays quiet and the job loads it again", async ({ page, context }) => {
   const library = [], weights = [];
-  await context.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers@/, route => {
+  await context.route(/^https:\/\/(?:cdn|fastly)\.jsdelivr\.net\/npm\/@huggingface\/transformers@/, route => {
     library.push(route.request().url());
     return route.abort("internetdisconnected");
   });
@@ -90,8 +90,8 @@ test("@craft @cutout @error a warm-up that cannot load its library stays quiet a
   const studio = page.locator('main[data-panel="cutout"] .studio');
   const status = studio.getByRole("status");
   const retry = studio.getByRole("button", { name: "Retry", exact: true });
-  // The warm-up asks once, by itself, shortly after the panel opens.
-  await expect.poll(() => library.length).toBe(1);
+  // The warm-up asks each code host once, by itself, shortly after the panel opens.
+  await expect.poll(() => library.length).toBe(2);
   await expect(studio.locator(".intake .example")).toBeVisible();
   await expect(retry).toBeHidden();
   await expect(studio).not.toContainText("Could not load");
@@ -99,6 +99,6 @@ test("@craft @cutout @error a warm-up that cannot load its library stays quiet a
   await studio.locator(".intake .example").click();
   await expect(status).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
   await expect(retry).toBeVisible();
-  expect(library.length, "the job requests the library again").toBeGreaterThan(1);
+  expect(library.length, "the job requests the library again").toBeGreaterThan(2);
   expect(weights).toEqual([]);
 });

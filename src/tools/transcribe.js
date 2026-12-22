@@ -23,6 +23,8 @@ const SAMPLES = {
   ...typeof __SITE_BUILD__ !== "undefined" && { "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" } },
 };
 const TARGET_SR = 16000;
+// Moonshine cannot read less than about 0.06 s, and 0.1 s holds no word. The CLI has the same floor.
+const MIN_SAMPLES = 1600;
 function fmtPad(seconds) {
   const t = Math.max(0, Math.floor(seconds));
   return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
@@ -548,7 +550,10 @@ export function createTranscribeTool({
       stats.audio_s = Math.round(durationSec);
       stats.stage = "load";
       const cuts = speechCuts(pcm, TARGET_SR);
-      const totalChunks = cuts.length - 1;
+      const short = pcm.length < MIN_SAMPLES;
+      // An accidental tap needs no model. Stop its early load.
+      if (short && !engine.ready) engine.cancel();
+      const totalChunks = short ? 0 : cuts.length - 1;
       const segments = [];
       let heardAudio = false;
       // Chunks are independent. Helper workers can take later ones while the
@@ -668,7 +673,7 @@ export function createTranscribeTool({
           flush();
         }
       };
-      if (engine.ready) processing();
+      if (engine.ready && totalChunks) processing();
       for (;;) {
         await work(engine);
         if (job !== current || shown >= totalChunks) break;

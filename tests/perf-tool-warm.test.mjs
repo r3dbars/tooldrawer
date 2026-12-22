@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { prepare, prepareEngine, hold, claim, keep, release } from "../src/tools/warm.js";
-import { compactWorker } from "../src/tools/compact-worker.js";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { cachedModel } from "../src/tools/cached-model.js";
+import { compactWorker, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 import { upscaleTiles } from "../src/tools/upscale-tiles.js";
-import { inference } from "../src/tools/inference.js";
+import { cutoutThreads, inference } from "../src/tools/inference.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
 
 class MockWorker {
@@ -106,10 +109,11 @@ test("a job that started before the prepared worker arrived replaces it, keeping
 });
 
 // Run a serialized worker with mocked imports, cache and network.
-function harness(fn, imports, { cached = new Map(), digest, args = [] } = {}) {
+function harness(fn, imports, { cached = new Map(), digest, args = [], network } = {}) {
   const posted = [], fetched = [], self = {};
-  const fetch = async (url) => {
+  const fetch = async (url, options) => {
     fetched.push(String(url));
+    if (network) return network(url, options);
     return new Response(new Uint8Array([1, 2, 3]));
   };
   self.fetch = fetch;
@@ -119,16 +123,23 @@ function harness(fn, imports, { cached = new Map(), digest, args = [] } = {}) {
       match: async (url) => (cached.has(url) ? new Response(cached.get(url)) : undefined),
       put: async (url, response) => cached.set(url, new Uint8Array(await response.arrayBuffer())),
       keys: async (url) => (cached.has(url) ? [{ url }] : []),
-      delete: async () => {},
+      delete: async (url) => cached.delete(url),
     }),
   };
-  const source = fn.toString().replace(/await import\([^)]+\)/g, "await __imports()");
+  // cachedModel reads the global, as it would inside a worker.
+  globalThis.caches = caches;
+  const source = fn.toString().replace(/await import\(([^)]+)\)/g, "await __imports($1)");
   new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "OffscreenCanvas",
-    "...__args", "return (" + source + ")(...__args)")(async () => imports, self, caches, fetch,
+    "...__args", "return (" + source + ")(...__args)")(async (url) => typeof imports === "function" ? imports(url) : imports, self, caches, fetch,
     { subtle: { digest: digest || (async (b) => crypto.subtle.digest("SHA-256", b)) } }, Response,
     class { getContext() { return { drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(512 * 512 * 4) }) }; } }, ...args);
   return { self, posted, fetched, cached };
 }
+
+// The pin of the three bytes the mocked network answers with.
+const FAKE = new Uint8Array([1, 2, 3]);
+const fakeModel = { url: "https://example.test/model.onnx", bytes: FAKE.length,
+  integrity: "sha256-" + createHash("sha256").update(FAKE).digest("base64") };
 
 test("compactWorker prepares only from cached weights and reuses one session", async () => {
   let sessions = 0;
@@ -144,7 +155,7 @@ test("compactWorker prepares only from cached weights and reuses one session", a
   };
   const input = { width: 4, height: 4, rgb: new Uint8ClampedArray(64).fill(9) };
   // Nothing cached: preparing downloads nothing and reports nothing.
-  const cold = harness(compactWorker, ort, { args: [null, undefined, upscaleTiles] });
+  const cold = harness(compactWorker, ort, { args: [fakeModel, cachedModel, upscaleTiles] });
   await cold.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.deepEqual(cold.fetched, []);
   assert.deepEqual(cold.posted, []);
@@ -157,7 +168,7 @@ test("compactWorker prepares only from cached weights and reuses one session", a
 
   // Cached: the prepared session serves both jobs with identical results.
   sessions = 0;
-  const warm = harness(compactWorker, ort, { cached: cold.cached, args: [null, undefined, upscaleTiles] });
+  const warm = harness(compactWorker, ort, { cached: cold.cached, args: [fakeModel, cachedModel, upscaleTiles] });
   const preparing = warm.self.onmessage({ data: { type: "upscale", prepare: true } });
   const job = warm.self.onmessage({ data: { type: "upscale", input } });
   await Promise.all([preparing, job]);
@@ -166,6 +177,153 @@ test("compactWorker prepares only from cached weights and reuses one session", a
   assert.equal(sessions, 1);
   const results = warm.posted.filter((m) => m.result).map((m) => m.result);
   assert.deepEqual(results, [expected, expected]);
+});
+
+test("the Upscaler pins the same file as the package", () => {
+  const { "super-resolution-10": pin } = JSON.parse(readFileSync(new URL("../packages/tooldrawer/src/core/origin-models.json", import.meta.url)));
+  const [[name, file]] = Object.entries(pin.files);
+  assert.deepEqual(UPSCALE_MODEL, {
+    url: `https://huggingface.co/${pin.repo}/resolve/${pin.revision}/${name}`,
+    bytes: file.bytes,
+    integrity: "sha256-" + Buffer.from(file.sha256, "hex").toString("base64"),
+  });
+});
+
+test("a damaged saved Upscaler model is replaced by a good one, before or during a job", async () => {
+  const graphs = [];
+  const ort = {
+    env: { wasm: {} },
+    Tensor: class {},
+    InferenceSession: { create: async (graph) => {
+      graphs.push([...graph]);
+      return { run: async () => ({ output: { data: new Float32Array(672 * 672) } }) };
+    } },
+  };
+  const input = { width: 4, height: 4, rgb: new Uint8ClampedArray(64) };
+  const notes = (w) => w.posted.filter((m) => m.recovered).map((m) => m.recovered);
+  // Right length, wrong bytes: only the hash tells.
+  const swapped = harness(compactWorker, ort, { cached: new Map([[fakeModel.url, new Uint8Array([9, 9, 9])]]), args: [fakeModel, cachedModel, upscaleTiles] });
+  await swapped.self.onmessage({ data: { type: "upscale", input } });
+  assert.deepEqual(notes(swapped), [{ stage: "model_verify", name: "Error", code: "hash_mismatch" }]);
+  assert.deepEqual([...swapped.cached.get(fakeModel.url)], [1, 2, 3], "the good copy is saved");
+  assert.ok(swapped.posted.at(-1).result);
+  // A preparation drops the damaged copy, downloads nothing and starts no session.
+  const opened = harness(compactWorker, ort, { cached: new Map([[fakeModel.url, new Uint8Array(4096).fill(7)]]), args: [fakeModel, cachedModel, upscaleTiles] });
+  await opened.self.onmessage({ data: { type: "upscale", prepare: true } });
+  assert.deepEqual(notes(opened), [{ stage: "model_verify", name: "Error", code: "size_mismatch" }]);
+  assert.equal(opened.posted.length, 1);
+  assert.deepEqual(opened.fetched, []);
+  assert.equal(opened.cached.size, 0);
+  await opened.self.onmessage({ data: { type: "upscale", input } });
+  assert.ok(opened.posted.at(-1).result);
+  assert.deepEqual(graphs, [[1, 2, 3], [1, 2, 3]], "a session only ever sees verified bytes");
+});
+
+test("a download that fails twice names its cause, and one brief failure is retried", async () => {
+  const ort = { env: { wasm: {} }, Tensor: class {}, InferenceSession: { create: async () => ({ run: async () => ({ output: { data: new Float32Array(672 * 672) } }) }) } };
+  const input = { width: 4, height: 4, rgb: new Uint8ClampedArray(64) };
+  const job = async (...replies) => {
+    let calls = 0;
+    const w = harness(compactWorker, ort, { args: [fakeModel, cachedModel, upscaleTiles], network: async (url, options) => {
+      assert.equal(options.integrity, fakeModel.integrity);
+      return replies[calls++]();
+    } });
+    await w.self.onmessage({ data: { type: "upscale", input } });
+    return { calls, last: w.posted.at(-1) };
+  };
+  const drop = () => { throw new TypeError("Failed to fetch"); };
+  const good = () => new Response(FAKE), status = (n) => () => new Response("", { status: n });
+  assert.ok((await job(drop, good)).last.result);
+  assert.ok((await job(status(503), good)).last.result);
+  const blocked = await job(drop, drop);
+  assert.deepEqual([blocked.calls, blocked.last.errorName, blocked.last.errorStage], [2, "TypeError", "model_fetch"]);
+  const refused = await job(status(403));
+  assert.deepEqual([refused.calls, refused.last.errorStatus], [1, 403]);
+});
+
+test("a damaged saved Background Remover model is replaced within the same job, in a fresh copy of the library", async () => {
+  // The library keeps its first failed session, so each copy that met the damaged file stays broken.
+  let damaged = true;
+  const asked = [], broken = new Set();
+  const library = (url) => {
+    asked.push(url);
+    return {
+      env: { backends: { onnx: { wasm: { wasmPaths: {} } } } },
+      RawImage: { read: async () => ({}) },
+      pipeline: async (task, model, { progress_callback }) => {
+        progress_callback({ status: "done", file: "onnx/model_quantized.onnx" });
+        if (damaged) broken.add(url);
+        if (broken.has(url)) throw Error("Can't create a session.");
+        return async () => [{ toBlob: async () => "cutout" }];
+      },
+    };
+  };
+  const repair = async () => { const found = damaged; damaged = false; return found; };
+  const start = () => harness(inference, library, { args: ["onnx-community/ormbg-ONNX", true, undefined, undefined, 2, repair] });
+  const previous = globalThis.self;
+  try {
+    for (const messages of [[{ input: "blob:a" }], [{ prepare: true }, { input: "blob:a" }]]) {
+      damaged = true;
+      asked.length = 0;
+      broken.clear();
+      const w = start();
+      globalThis.self = w.self;
+      await Promise.all(messages.map((data) => w.self.onmessage({ data })));
+      assert.equal(w.posted.at(-1).result, "cutout");
+      assert.equal(asked.length, 2);
+      assert.notEqual(asked[0], asked[1]);
+    }
+    // A download that fails is not the library's fault: no new copy, no loop.
+    damaged = false;
+    asked.length = 0;
+    const offline = harness(inference, (url) => ({ ...library(url), pipeline: async () => { throw TypeError("Failed to fetch"); } }),
+      { args: ["onnx-community/ormbg-ONNX", true, undefined, undefined, 2, repair] });
+    globalThis.self = offline.self;
+    await offline.self.onmessage({ data: { input: "blob:a" } });
+    await offline.self.onmessage({ data: { input: "blob:a" } });
+    assert.equal(asked.length, 2);
+    assert.equal(asked[0], asked[1]);
+    assert.equal(offline.posted.at(-1).error, "Failed to fetch");
+  } finally { globalThis.self = previous; }
+});
+
+test("both image workers move to the backup code host, module and WASM together", async () => {
+  const cdn = "https://cdn.jsdelivr.net/", backup = "https://fastly.jsdelivr.net/";
+  for (const [fn, data, lib] of [
+    [compactWorker, { type: "upscale", input: { width: 4, height: 4, rgb: new Uint8ClampedArray(64) } },
+      () => ({ env: { wasm: {} }, Tensor: class {}, InferenceSession: { create: async () => ({ run: async () => ({ output: { data: new Float32Array(672 * 672) } }) }) } })],
+    [inference, { input: "blob:a" }, () => ({
+      env: { backends: { onnx: { wasm: { wasmPaths: { mjs: cdn + "npm/ort/a.asyncify.mjs", wasm: cdn + "npm/ort/a.asyncify.wasm" } } } } },
+      RawImage: { read: async () => ({}) }, pipeline: async () => async () => [{ toBlob: async () => "cutout" }] })],
+  ]) {
+    const asked = [], library = lib();
+    const w = harness(fn, (url) => {
+      asked.push(url);
+      if (url.startsWith(cdn)) throw new TypeError("Failed to fetch dynamically imported module: " + url);
+      return library;
+    }, { args: fn === compactWorker ? [fakeModel, cachedModel, upscaleTiles] : ["onnx-community/ormbg-ONNX", true] });
+    const previous = globalThis.self;
+    globalThis.self = w.self;
+    try { await w.self.onmessage({ data }); } finally { globalThis.self = previous; }
+    assert.ok(w.posted.at(-1).result, fn.name);
+    assert.deepEqual(asked, [asked[0], asked[0].replace(cdn, backup)]);
+    const paths = (library.env.wasm ?? library.env.backends.onnx.wasm).wasmPaths;
+    for (const path of typeof paths === "string" ? [paths] : Object.values(paths)) {
+      assert.ok(path.startsWith(backup), path);
+      assert.doesNotMatch(path, /asyncify/);
+    }
+  }
+});
+
+test("cutout uses up to 4 threads on a computer, never fewer than before, and 2 on phones and tablets", () => {
+  const mac = { userAgent: "Mozilla/5.0 (Macintosh)", platform: "MacIntel", maxTouchPoints: 0 };
+  for (const [cores, threads] of [[undefined, 2], [1, 2], [2, 2], [4, 2], [6, 3], [8, 4], [18, 4]])
+    assert.equal(cutoutThreads({ ...mac, hardwareConcurrency: cores }), threads, cores + " cores");
+  // A touch laptop is a computer. An iPad says it is a Mac.
+  assert.equal(cutoutThreads({ userAgent: "Mozilla/5.0 (Windows NT 10.0)", platform: "Win32", maxTouchPoints: 10, hardwareConcurrency: 8 }), 4);
+  assert.equal(cutoutThreads({ ...mac, maxTouchPoints: 5, hardwareConcurrency: 8 }), 2);
+  for (const userAgent of ["iPhone", "Linux; Android 16; Pixel 9"])
+    assert.equal(cutoutThreads({ userAgent, platform: "", maxTouchPoints: 5, hardwareConcurrency: 8 }), 2);
 });
 
 test("inference worker prepares only from cached weights and keeps the pipeline", async () => {

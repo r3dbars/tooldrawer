@@ -12,7 +12,7 @@ How ToolDrawer gets model files to the browser, checks them and keeps them. For 
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
 - A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Audio Enhancer) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
 
-Image Upscaler uses a [separate browser worker](../src/tools/compact-worker.js). It fetches a pinned Hugging Face revision and caches by URL. The [CLI pin](../packages/tooldrawer/src/core/origin-models.json) includes a digest. This guide covers the shared manifest path.
+Image Upscaler uses a [separate browser worker](../src/tools/compact-worker.js). Its 240 KB model comes only from a pinned Hugging Face revision, because the mirror has no copy yet. A failed request is tried once more. The bytes are checked against the pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them. This guide covers the shared manifest path.
 
 ## Adding a model
 
@@ -85,6 +85,8 @@ Audio Enhancer's RNNoise is one self-contained JavaScript file with its weights 
 | Failure messages carry a fixed `code`, contain the word "download", and never include URLs or file names. | comment in `delivery.js`; `tests/telemetry-delivery.test.mjs` |
 | The manifest and its CLI copy must be byte-identical. | `node scripts/sync-cli-shared.mjs --check` (not run by `npm run check`) |
 | `cachedModel` stores only complete, size-checked bytes and rechecks the SHA-256 on every cache read. | `cached-model.js`; `tests/cached-model.test.mjs` |
+| The model libraries read their own saved files without checking them. When a CPU model fails to start, `dropDamaged` deletes each saved file that does not match its pin. Background Remover then downloads it and finishes the same job. The speech tools ask the person to try again. | `cached-model.js`, `inference.js`, `engine-runtime.js`; `tests/perf-tool-warm.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| After a failed session, the next load in that worker imports a fresh copy of the library, because Transformers.js keeps the failed one. | `load` in `inference.js` and `engine-runtime.js`; `tests/perf-tool-warm.test.mjs` |
 
 ## Failure and fallback
 
