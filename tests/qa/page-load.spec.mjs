@@ -7,7 +7,7 @@ const PAGES = ["/voice", "/transcribe", "/clean-audio", "/cutout", "/upscale", "
 const PHOTOS = { "/cutout": 2, "/upscale": 2, "/remove-background": 2 };
 
 for (const [size, viewport] of Object.entries({ phone: { width: 412, height: 823 }, "small phone": { width: 320, height: 568 }, desktop: { width: 1350, height: 940 } })) {
-  test(`@site @mobile nothing jumps while a page loads on a ${size}`, async ({ page }) => {
+  test(`@site @mobile nothing jumps while a page loads on a ${size}`, { tag: "@required" }, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.addInitScript(() => {
       window.shifts = [];

@@ -23,7 +23,6 @@ Draft notes for the npm release after 0.6.0. The version is not set. Some change
 - **Speech is faster on Apple silicon Macs,** about three times on the M5 Max we measured. The model is the same download. Its slowest step now runs in float, and it uses up to 8 threads. A one-minute voiceover now peaks at about 1.2 GB of memory, up from 1.05 GB. Linux and Windows run as before.
 - **`doctor` compares your copy with npm** and says when a global install is holding you on an old release.
 - **Recordings up to 12 hours** work in `transcribe` and `clean-audio`, in any format ffmpeg reads. Compressed files used to fail after about 70 and 23 minutes.
-
 - **Interrupted model downloads continue.** Cancel a first run, or let an MCP client time out, and the next call picks up where it stopped. The whole file is still checked against its pinned hash.
 - **A second source for models.** If `models.tooldrawer.app` is down, the CLI and the local server get the pinned file from Hugging Face. Image Upscaler already came from there and has no second source.
 - **`~/` and `file://` paths** work for input and output files, and `--json` and `--quiet` work before the command.
