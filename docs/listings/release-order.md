@@ -1,6 +1,6 @@
 # Release order
 
-The owner's steps for the next release, in the order they must run. Each step needs Justin's go-ahead. Written December 21, 2026, when npm and the MCP Registry had 0.6.0 and the site ran `d0c37bb8`.
+The steps for the next release, in the order they must run. Each step needs the owner's go-ahead. Written December 21, 2026, when npm and the MCP Registry had 0.6.0 and the site ran `d0c37bb8`.
 
 **Why this order.** The site tells people to install from npm, so npm goes first. The registry checks both npm and the live site, so it goes after them. Search engines should see the finished `/install` page, so they go last. The registry sends people to 0.6.0 today, which replaces existing files, even the input file, so don't leave long gaps between the steps.
 
