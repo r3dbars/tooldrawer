@@ -1,4 +1,5 @@
 import { test, expect } from "./fixture.mjs";
+import { LOCAL_MCP_COMMAND } from "../../src/connectors.js";
 
 // Directory reviewers open these pages first. Check each at desktop and phone
 // widths: no console errors, no sideways scroll, a footer that clears the
@@ -66,11 +67,11 @@ test("@site @desktop docs copy the local agent commands and link the Glama listi
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/docs#coding-agents");
   const local = page.locator("#coding-agents ~ .codebox code");
-  await expect(local.first()).toContainText("npx -y tooldrawer mcp");
+  await expect(local.first()).toContainText(LOCAL_MCP_COMMAND);
   const button = page.locator("#coding-agents ~ .codebox .copy").first();
   await button.click();
   await expect(button).toHaveText("Copied");
-  expect(await page.evaluate(() => window.copied)).toContain("npx -y tooldrawer mcp");
+  expect(await page.evaluate(() => window.copied)).toContain(LOCAL_MCP_COMMAND);
   await expect(page.locator('#listings ~ p a[href^="https://glama.ai/mcp/connectors/"]')).toBeVisible();
 
   const card = await (await page.request.get("/mcp/server-card")).json();

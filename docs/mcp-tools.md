@@ -130,7 +130,7 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 | Name | Where |
 | --- | --- |
 | `tooldrawer` | `serverInfo.name`, the plugin name and the CLI install commands in [src/connectors.js](../src/connectors.js) |
-| `tooldrawer-local` | The local stdio server (`npx -y tooldrawer mcp`) |
+| `tooldrawer-local` | The local stdio server (`npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`) |
 | `ToolDrawer` | Display name and the Claude prefilled connector name |
 | `io.github.r3dbars/tooldrawer` | MCP Registry name in [server.json](../server.json) |
 | `https://tooldrawer.app/mcp` | `HOSTED_MCP_URL`. Setup always points here, even from a local preview. |

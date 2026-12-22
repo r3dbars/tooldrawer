@@ -130,8 +130,10 @@ test("release passes when nothing gated got worse", () => {
 });
 
 test("release arguments and requireScores", () => {
-  assert.deepEqual(parseReleaseArgs([], HEAD), { publish: false, allow: null });
-  assert.deepEqual(parseReleaseArgs(["--publish", HEAD, "--allow-regression", "known slower cold start"], HEAD), { publish: true, allow: "known slower cold start" });
+  assert.deepEqual(parseReleaseArgs([], HEAD), { publish: false, allow: null, allowDrift: null });
+  assert.deepEqual(parseReleaseArgs(["--publish", HEAD, "--allow-regression", "known slower cold start"], HEAD), { publish: true, allow: "known slower cold start", allowDrift: null });
+  assert.deepEqual(parseReleaseArgs(["--allow-package-drift", "readme only", "--publish", HEAD], HEAD), { publish: true, allow: null, allowDrift: "readme only" });
+  assert.throws(() => parseReleaseArgs(["--allow-package-drift"], HEAD), /--allow-package-drift needs a reason/);
   assert.throws(() => parseReleaseArgs(["--publish", OTHER], HEAD), /check the current commit first/);
   assert.throws(() => parseReleaseArgs(["--allow-regression"], HEAD), /needs a reason/);
   assert.throws(() => parseReason("two\nlines"), /one line/);

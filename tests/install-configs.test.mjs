@@ -7,8 +7,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
+import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
+import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
+import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
@@ -20,7 +22,7 @@ const sides = (client) => ["remote", "local"].filter((side) => client[side]).map
 const decodeHtml = (text) => text.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const fromBase64 = (value) => JSON.parse(Buffer.from(value, "base64").toString("utf8"));
 
-// A server entry is right when it reaches the right place: the hosted URL, or `npx -y tooldrawer mcp`.
+// A server entry is right when it reaches the right place: the hosted URL, or the published package over stdio.
 function assertServer(name, entry, where) {
   if (name === REMOTE_NAME) {
     assert.equal(entry.url ?? entry.uri ?? entry.serverUrl, HOSTED_MCP_URL, `${where}: ${name} points at the hosted URL`);
@@ -48,19 +50,19 @@ test("the catalog covers every client, cites official docs and says how each ent
   const ids = CLIENT_SETUP.map((client) => client.id);
   assert.deepEqual([...new Set(ids)], ids, "client ids are unique");
   for (const id of REQUIRED) assert.ok(ids.includes(id), `CLIENT_SETUP has ${id}`);
-  assert.match(CLIENTS_CHECKED, /^\d{4}-\d{2}-\d{2}$/);
+  for (const date of [CLIENTS_CHECKED, CLIENTS_RUN]) assert.match(date, /^\d{4}-\d{2}-\d{2}$/);
   for (const client of CLIENT_SETUP) {
     if (REQUIRED.includes(client.id)) assert.ok(client.docs.length > 0, `${client.id} cites official docs`);
     for (const url of client.docs) assert.match(url, /^https:\/\//, `${client.id} docs URL`);
     assert.ok(client.remote || client.local, `${client.id} offers a server`);
     if (!client.remote || !client.local) assert.ok(client.unsupported, `${client.id} says why a server is not offered`);
     for (const [side, entry] of sides(client)) {
-      assert.ok(["run", "docs", "earlier"].includes(entry.verified), `${client.id}.${side}.verified`);
+      assert.ok(["run", "docs"].includes(entry.verified), `${client.id}.${side}.verified`);
       assert.ok(entry.command || entry.config || entry.steps || entry.links || entry.yaml, `${client.id}.${side} gives something to copy`);
     }
   }
-  // The three clients whose CLIs ran here stay marked as run.
-  for (const id of ["claude-code", "cursor", "codex"]) for (const [side, entry] of sides(clientSetup(id))) assert.equal(entry.verified, "run", `${id}.${side}`);
+  // The clients whose CLIs ran here stay marked as run.
+  for (const id of ["claude-code", "cursor", "codex", "gemini", "openclaw"]) for (const [side, entry] of sides(clientSetup(id))) assert.equal(entry.verified, "run", `${id}.${side}`);
   assert.equal(clientSetup("chatgpt").local, null, "ChatGPT has no local servers");
 });
 
@@ -84,17 +86,44 @@ test("every config, command and file snippet reaches the right server", () => {
       }
       if (entry.toml) {
         assert.ok(entry.toml.startsWith(`[mcp_servers.${name}]\n`), `${where}: toml table`);
-        assert.ok(side === "remote" ? entry.toml.includes(`url = "${HOSTED_MCP_URL}"`) : entry.toml.includes(`args = ["-y", "tooldrawer", "mcp"]`), `${where}: toml body`);
+        assert.ok(side === "remote" ? entry.toml.includes(`url = "${HOSTED_MCP_URL}"`) : entry.toml.includes(`args = [${STDIO.args.map((arg) => JSON.stringify(arg)).join(", ")}]`), `${where}: toml body`);
       }
       if (entry.yaml) {
         assert.ok(entry.yaml.startsWith(`extensions:\n  ${name}:\n`), `${where}: yaml key`);
-        assert.ok(side === "remote" ? entry.yaml.includes(`uri: ${HOSTED_MCP_URL}`) : entry.yaml.includes("cmd: npx\n    args: [-y, tooldrawer, mcp]"), `${where}: yaml body`);
+        assert.ok(side === "remote" ? entry.yaml.includes(`uri: ${HOSTED_MCP_URL}`) : entry.yaml.includes(`cmd: npx\n    args: [${STDIO.args.join(", ")}]`), `${where}: yaml body`);
       }
       if (entry.steps) assert.ok(entry.steps.length > 20, `${where}: steps`);
     }
   }
   // OpenClaw passes each argument with --arg.
-  assert.ok(clientSetup("openclaw").local.command.includes("--command npx --arg -y --arg tooldrawer --arg mcp"));
+  assert.ok(clientSetup("openclaw").local.command.includes("--command npx" + STDIO.args.map((arg) => " --arg " + arg).join("")));
+});
+
+test("the local server starts the current release, offline too, and never runs install scripts", () => {
+  // The bare name lets an old global copy answer, npm's retries outlast every client's wait, and
+  // onnxruntime-node's install script downloads unused GPU files on Linux x64.
+  assert.deepEqual(STDIO.args, ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]);
+  // npx caches by the text of the package name, so the first download must use the same text. It keeps npm's retries.
+  assert.equal(LOCAL_PREFETCH, "npx -y --ignore-scripts tooldrawer@latest --version");
+  for (const file of ["packages/tooldrawer/README.md", "llms-install.md", "docs/agent-cli.md", "docs/listings/install-links.md", "public/install.html"]) {
+    const text = read(file);
+    assert.ok(text.includes(LOCAL_PREFETCH), `${file} gives the first download`);
+    assert.ok(text.indexOf(LOCAL_PREFETCH) < text.search(/<pre id="cmd-|claude mcp add --scope/), `${file}: the download comes before the first client`);
+  }
+});
+
+// docs/listings/release-order.md edits the setup text between the npm publish and the site release.
+test("setup text can change after an npm publish without changing the package", () => {
+  assert.ok(!SHARED_FILES.some(([source]) => source === "src/setup-prompt.js"));
+  const catalog = read("src/client-setup.js");
+  for (const name of ["SETUP_PROMPT", "FIRST_DOWNLOAD", "CLIENTS_RUN"]) assert.doesNotMatch(catalog, new RegExp(`const ${name}\\b`), name);
+});
+
+test("setup copy names only tools that exist", () => {
+  const goose = sides(clientSetup("goose")).map(([, entry]) => new URL(entry.links.app).searchParams.get("description"));
+  for (const text of [...goose, SETUP_PROMPT, read("public/install.html"), read("Dockerfile"), read("src/brand.js"), read("docs/listings/README.md")]) {
+    assert.doesNotMatch(text, /redact|\bocr\b|spreadsheet|ten (?:media|tools)|audio enhancer/i);
+  }
 });
 
 test("every one-click link decodes to the same server config", () => {

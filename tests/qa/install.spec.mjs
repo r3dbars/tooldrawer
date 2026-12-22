@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+import { clientSetup } from "../../src/client-setup.js";
+import { SETUP_PROMPT } from "../../src/setup-prompt.js";
 
 for (const width of [320, 390, 1440]) {
   test(`@site install setup and clipboard at ${width}px`, async ({ page }) => {
@@ -29,17 +31,21 @@ for (const width of [320, 390, 1440]) {
       if (id === "claude") await panel.locator("summary").click();
       if (id === "agents") {
         await page.locator("#copy-prompt").click();
-        const prompt = await page.locator("#setup-prompt").textContent();
-        expect(prompt).toContain('["-y", "tooldrawer", "mcp"]');
-        expect(prompt).toContain("Preserve all other settings");
-        expect(prompt).toContain("listing its tools");
-        await expect.poll(() => page.evaluate(() => window.lastCopy)).toBe(prompt);
-        await page.locator("#manual > summary").click();
+        await expect(page.locator("#setup-prompt")).toHaveText(SETUP_PROMPT);
+        await expect.poll(() => page.evaluate(() => window.lastCopy)).toBe(SETUP_PROMPT);
         const picker = page.getByRole("combobox");
         for (const agent of await picker.locator("option").evaluateAll(options => options.map(o => o.value))) {
           await picker.selectOption(agent);
           await expect(panel.locator(".panel:visible")).toHaveCount(1);
           await expect(page.locator("#" + agent)).toBeVisible();
+          if (agent === "any") continue;
+          expect(new URL(page.url()).hash).toBe("#" + agent);
+          // One obvious thing to do: the editors get a button, everyone else a copyable block.
+          const button = panel.locator(".primary:visible");
+          if (["cursor", "vscode"].includes(agent)) {
+            await expect(button).toHaveAttribute("href", clientSetup(agent).local.links.web);
+            await panel.getByText("Add it by hand").locator("visible=true").click();
+          } else await expect(button).toHaveCount(0);
           await checkCopy();
         }
       } else await checkCopy();
@@ -89,4 +95,13 @@ test("@site blocked agent copy reveals and selects the prompt", async ({ page })
   expect(await page.evaluate(() => getSelection().toString())).toBe(await page.locator("#setup-prompt").textContent());
   await page.goto("/install#cli");
   await expect(page.locator("#terminal")).toBeVisible();
+});
+
+test("@site without scripts every setup is listed and no dead control shows", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
+  const page = await context.newPage();
+  await page.goto("/install");
+  for (const dead of [".tabs", "#copy-prompt", "#agent"]) await expect(page.locator(dead)).toBeHidden();
+  for (const shown of ["#chatgpt", "#claude", "#setup-prompt", "#cmd-codex", "#cmd-cli"]) await expect(page.locator(shown)).toBeVisible();
+  await context.close();
 });
