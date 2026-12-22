@@ -8,7 +8,7 @@ Related docs: [model delivery](model-delivery.md) (hosts, hashes, gzip, caches),
 
 ## What runs where (Exists)
 
-Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the CPU through WebAssembly (WASM).
+Kokoro speech and Background Remover can use the GPU through WebGPU. Every other model runs on the CPU through WebAssembly (WASM).
 
 | Model / tool | Code | Runtime | Backend | Weights |
 | --- | --- | --- | --- | --- |
@@ -16,16 +16,15 @@ Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the
 | Kokoro voice, CPU | same | same | `wasm`, `q8` | `onnx/model_quantized.onnx`, 92 MB |
 | Kokoro voice, no WASM (Grok Bot) | `src/tools/kokoro-js/`, `src/ui/grok-voice.js` | pure JavaScript graph, optional WebGL 2 matrix products | `javascript` | Q8 file only |
 | Quick voices (Kitten) | `src/tools/kitten.js` | onnxruntime-web 1.22.0 | `wasm`, 1 thread | Kitten files, SHA-256 checked |
-| Transcribe (Moonshine) | `engine.js`, `engine-runtime.js`, `transcribe.js` | Transformers 4.3.1 | `wasm`, `q8` | `moonshine-tiny-ONNX` |
+| Transcribe (Moonshine) | `engine.js`, `engine-runtime.js`, `transcribe.js` | Transformers 4.3.2 | `wasm`, `q8` | `moonshine-tiny-ONNX` |
 | Transcribe, no WASM (Grok Bot) | `src/tools/moonshine-js/`, `src/ui/grok-voice.js` `localSpeech` | pure JavaScript graph (Kokoro kernels plus If, Slice steps, exact integer ops) | `javascript` | Q8 encoder, merged decoder, `tokenizer.json`; 26 MB transferred |
-| Whisper, cutout | `src/tools/inference.js` | Transformers 4.3.1 | `wasm`, `q8` | `whisper-tiny.en`, `ormbg-ONNX` |
-| Upscale | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, 1 thread | pinned Hugging Face revision, SHA-256 checked on download and on every read from Cache Storage |
-| Handwriting, translate subtitles, speaker turns | `src/tools/workflow-models.js` | Transformers 3.8.1 | `wasm`, `q8`, 1 thread | pinned revision |
-| Takes, charts, attention, whiteboard, grab | `src/tools/visual-model.js`, `visual.js` | MediaPipe, LiteRT or onnxruntime-web 1.23.2 | `wasm`, no threads | pinned URL plus SHA-256 |
-| OCR | `src/tools/local-vision.js` | tesseract.js 6.0.1 | `wasm` | `eng.traineddata.gz` |
+| Background Remover, GPU | `src/tools/cutout-gpu.js`, `cutout-float.js` | onnxruntime-web 1.31.0 (the dev build Transformers 4.3.2 uses) | `webgpu`, `fp16` or `fp32` | the CPU row's file, rewritten in memory |
+| Background Remover, CPU | `src/tools/inference.js` | Transformers 4.3.2 | `wasm`, `q8`, up to 4 threads | `ormbg-ONNX`, 44 MB |
+| Image Upscaler | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, up to 4 threads | pinned Hugging Face revision, SHA-256 checked on download and on every read from Cache Storage |
+| Audio Enhancer | `src/tools/sound.js`, `denoise-simd.js` | `@shiguredo/rnnoise-wasm` 2025.1.5 | `wasm` on the page, one function in SIMD | inside the package, pinned as `rnnoise` in `model-files.json` |
 | CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU, 4 threads (up to 8 on a Mac) | Q8, from `models.tooldrawer.app`. On a Mac its convolutions run in float ([how](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path)) |
 
-Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js`, `inference.js` and `compact-worker.js` retry the library import once on `fastly.jsdelivr.net` and move the WASM paths with it. A network that blocks all of `jsdelivr.net` blocks both. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
+Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js`, `inference.js`, `cutout-gpu.js` and `compact-worker.js` retry the library import once on `fastly.jsdelivr.net` and move the WASM paths with it. A network that blocks all of `jsdelivr.net` blocks both. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
 
 ## How the voice picks GPU or CPU (Exists)
 
@@ -46,7 +45,43 @@ After that, `voice.js` can still choose the small CPU model:
 
 The GPU path uses `fp32`. Both fp16 variants produced NaNs and unintelligible audio on Apple Metal (comment in `engine-runtime.js`).
 
-Transcription never asks for the GPU. `canAccelerate()` returns false for every kind except voice, because Q8 Moonshine measured faster on WASM.
+Transcription never asks for the GPU. `canAccelerate()` returns false for every kind except voice, because Q8 Moonshine measured faster on WASM ([numbers](model-benchmarks.md#gpu-and-runtime-checks-that-changed-nothing)).
+
+## How Background Remover picks GPU or CPU (Exists)
+
+`cutoutRunner()` in `src/tools/cutout-gpu.js` decides once per page. The GPU is for computers on the website. It returns CPU when:
+
+- The panel runs in a chat. Nobody has tried the GPU path in a chat frame yet.
+- `cpuPolicyReason()` gives a reason. These are the voice rules above: data saver, a slow connection, low memory, phones, tablets, Linux and ChromeOS.
+- `navigator.gpu` is missing, no adapter answers in 1.5 s, or the adapter is a software fallback.
+
+**Same download.** The pinned file stores 8-bit weights for `ConvInteger`, which has no WebGPU kernel. `floatCutout()` (`cutout-float.js`) rewrites those bytes in the worker into ordinary float convolutions, so both paths share one file and one saved copy. The weights become 16-bit where the adapter has `shader-f16`, and 32-bit elsewhere. Only the runtime differs, and [the GPU build is larger](model-benchmarks.md#cutout-execution-options). A model the rewrite does not recognize throws, and the CPU takes over.
+
+**Self-check.** Some drivers return wrong numbers without an error. Before any photo, the worker cuts out a drawn figure whose shape it knows. A mask that is off by 5% or more on average, or not a number, fails the load (`webgpu_validation`). The same run compiles the shaders.
+
+**CPU fallback.** After a GPU failure the photo goes through the CPU pipeline, and the page stays on the CPU until the next visit. There are two exceptions:
+
+- A failed weights download is an ordinary error with Retry, because the CPU needs the same file.
+- If a worker that was already loaded fails, for example because the laptop slept, a new GPU session gets one try first.
+
+The GPU mask is close to the CPU mask, not identical. Compare pictures, not hashes.
+
+**Untested.** The recorded runs are desktop Chrome on an Apple M5 Max. There is no recorded run on a physical phone, on Windows, in another browser, or of the 32-bit weights on a real GPU. Phones stay on the CPU. Windows and other browsers with a hardware adapter do get the GPU, with only the self-check and the CPU fallback behind them.
+
+## The denoiser's SIMD layer (Exists)
+
+The pinned RNNoise package was compiled without SIMD. As it starts, `loadDenoiser()` in `src/tools/denoise-simd.js` swaps one function, the linear layer, for a SIMD version. Rows add up in the original order, so the cleaned audio keeps the same bits. The original function stays when the browser has no SIMD, when the module is not the pinned one, or when the changed module does not start. The website and chat panels use the layer. The CLI runs the package as it is.
+
+The source is `src/tools/denoise-simd.wat`. After editing it, rebuild and test:
+
+```sh
+node scripts/denoise-simd.mjs          # compile and store the body in denoise-simd.js
+node scripts/denoise-simd.mjs --check  # exit 1 if the stored body is out of date
+npm run models -- --cache              # save the pinned denoiser for the last test
+node --test tests/denoise-simd.test.mjs
+```
+
+The script gets `wabt` 1.0.39 through `npx`. It is not a project dependency. The swap finds the function by its position and size (`LAYER`). A new package version would quietly lose the speedup, so update `LAYER` with the package. Only the test on the saved denoiser catches that, and it skips when the file is missing.
 
 ## Fallbacks (Exists)
 
@@ -85,28 +120,30 @@ Parity and speed (December 2026, Apple silicon desktop): `node scripts/bench/moo
 ## Workers, threads, warm-up and memory (Exists)
 
 - **Workers.** Each model job runs in a worker built from a serialized function. Functions passed to `makeWorker`, `installDelivery`, `compactWorker`, `visualWorker` and `workflowModels` must stay self-contained. They cannot use imports or outer variables.
-- **Threads.** Tool pages send COOP and COEP (`src/worker/index.js`), so `crossOriginIsolated` is true on the website and WASM can use threads. There Kokoro and Moonshine ask for half the cores, up to 4. Background Remover does the same on computers, with at least 2, and stays at 2 on phones and tablets until more is tested on a physical one (`cutoutThreads` in `inference.js`). All others use 1. A chat panel is isolated only if its host is, and otherwise runs one thread. No code picks a SIMD or non-SIMD build. The engine drops the `.asyncify.` WASM build for CPU-only paths because it is half the size.
-- **Parallel helpers.** `helperCount()` adds up to two extra workers for long Whisper or Moonshine jobs. Only on desktops: no mobile user agent, no touch, and `deviceMemory` not below 8.
-- **Warm-up.** `engine.warm()` loads only weights already in Cache Storage. It skips phones, touch devices, data saver, low memory and hidden pages. `src/tools/warm.js` keeps one idle worker per open tool. `prepareModel()` loads only cached weights. Nothing downloads before the person acts.
+- **Threads.** Tool pages send COOP and COEP (`src/worker/index.js`), so `crossOriginIsolated` is true on the website and WASM can use threads. There Kokoro and Moonshine ask for half the cores, up to 4. Background Remover on the CPU and Image Upscaler do the same on computers, with at least 2, and stay at 2 on phones and tablets until more is tested on a physical one (`cutoutThreads` in `inference.js`). All others use 1, including Background Remover on the GPU. A chat panel is isolated only if its host is, and otherwise runs one thread. Only the denoiser chooses between SIMD and plain code. The engine drops the `.asyncify.` WASM build for CPU-only paths because it is half the size.
+- **Parallel helpers.** `helperCount()` adds up to two extra workers for long Speech to Text jobs. Only on desktops: no mobile user agent, no touch, and `deviceMemory` not below 8.
+- **Opening a tool.** Opening a file tool downloads no model and no WebAssembly. It loads only weights this device already saved: `engine.warm()` for Speech to Text, `prepareModel()` for the two image tools. With nothing saved, an image tool still fetches its runtime's script, 14 to 141 KB compressed. `src/tools/warm.js` keeps one idle worker per open tool. `engine.warm()` skips phones, touch devices, data saver, low memory and hidden pages. Text to Speech is the exception: opening it on the website downloads the voice, except with data saver or on 2g or 3g.
+- **Pressing Choose.** On the website, pressing Choose on a computer may start the download, and the job joins it (`loadsEarly()` in `src/tools/capabilities.js`). All four file tools do this. Phones, tablets, data saver and connections slower than 4g wait for the file. A browser that does not report its connection counts as ordinary.
+- **Before Play.** On the website, on a computer whose voice runs on the GPU, Text to Speech renders the opening of the person's script once they pause for 400 ms (`lookAhead()` in `voice.js`). It stops when Play could start at once and keep going, usually after one sentence, or after 30 s of speech. The voice must already be loaded. Built-in examples are skipped because they have recordings. Other devices wait for Play. Chat panels do the same for text the chat sent, on GPU or CPU.
 - **Timeouts.** Worker start 5 s, frame start 12 s, cold load stall 60 s, inference 90 s (`engine.js`). Other models stall at 120 s (`inference.js`). Each network read stops after 12 s without bytes (`delivery.js`).
-- **Memory.** Low `deviceMemory` turns off the GPU voice, warm-up and helpers. A compact decode that runs out of memory falls back to the original file (`stats.compact = "memory"`). `QuotaExceededError` gives a storage message and no CPU retry. The WebGL 2 path caps its texture and buffer pools at 96 MB each.
+- **Memory.** Low `deviceMemory` turns off both GPU paths, `engine.warm()` and helpers. A compact decode that runs out of memory falls back to the original file (`stats.compact = "memory"`). `QuotaExceededError` gives a storage message and no CPU retry. The WebGL 2 path caps its texture and buffer pools at 96 MB each.
 
 ## Add a new model (Exists as a pattern)
 
 Start with the [new tool playbook](new-tool-playbook.md). Then:
 
-1. **Pick the CPU path first.** Use an existing worker: `compact-worker.js` for a single ONNX session, `workflow-models.js` for a Transformers pipeline, `visual-model.js` for MediaPipe or LiteRT. Add a pinned revision, never `main`.
-2. **Pin and verify the files.** Add them to `src/tools/model-files.json` and route them through `installDelivery`, or check SHA-256 as `visual-model.js` and `kitten.js` do. See [model delivery](model-delivery.md).
+1. **Pick the CPU path first.** Use an existing worker: `compact-worker.js` for a single ONNX session, `inference.js` for a Transformers pipeline. Add a pinned revision, never `main`.
+2. **Pin and verify the files.** Add them to `src/tools/model-files.json` and route them through `installDelivery`, or check SHA-256 as `kitten.js` does. See [model delivery](model-delivery.md).
 3. **Keep the worker self-contained** and send only fixed status, stage and error fields back. Report with a `MODEL_IDS` label (`src/telemetry/vocab.js`).
-4. **Add GPU only with evidence.** Copy the voice pattern: a `supportsFastVoice`-style check with the same mobile, memory and data limits. Use a backend-specific dtype, retry once on CPU (`retriesOnCpu`), and never use the GPU on phones without a device test. Measure both backends with `npm run bench:models`. CPU won for Moonshine, so GPU is not the default.
-5. **Handle restricted panels.** If the model needs WASM, add the tool to the blocked list in `studio.js` `canOpen` or check `canCompile()` before asking for a file. A pure-JavaScript path like `kokoro-js` is a separate project. It must implement every operation in the graph.
-6. **Respect warm-up rules.** Prepare from cache only. Never download on open.
+4. **Add GPU only with evidence.** Copy `cutoutRunner()`: the `cpuPolicyReason()` limits, then a hardware adapter. Use a backend-specific dtype, check the output on a known input before the person's own, and go back to the CPU once on failure. Never use the GPU on phones without a device test. Measure both backends in the app with [`web-latency.mjs`](model-benchmarks.md#what-a-person-waits-for-on-the-website) and its `--off webgpu` option. `bench:models` runs the CPU only. CPU won for Moonshine, so GPU is not the default.
+5. **Handle restricted panels.** `canOpen` in `studio.js` already refuses a file tool where WASM is blocked. A custom panel must check `canCompile()` before asking for a file. A pure-JavaScript path like `kokoro-js` is a separate project. It must implement every operation in the graph.
+6. **Respect the loading rules.** On open, prepare from saved weights only. Download on Choose only where `loadsEarly()` allows it.
 
 ## Test it
 
-- Unit: `npm test`. Engine choice and fallbacks are covered in `tests/engine.test.mjs` (GPU retry, small model on Android, iPadOS, low memory and data saver, iPhone opt-in). Frame and relay: `tests/telemetry-voice-frame-relay.test.mjs`. Pure-JS Kokoro: `tests/kokoro-js.test.mjs`, `tests/perf-kokoro-*.test.mjs`. Delivery: `tests/delivery.test.mjs`.
-- Browser: `npm run qa -- --grep "@voice|@embedded"`. Real GPU speech: `QA_WEBGPU=1 npm run qa:lab` on a machine with a display. It rejects software adapters. See [browser QA](browser-qa.md).
-- Benchmark: `npm run bench:models -- --run voice` (Chrome; downloads models). See [model scorecard](model-benchmarks.md).
+- Unit: `npm test`. Engine choice and fallbacks are covered in `tests/engine.test.mjs` (GPU retry, small model on Android, iPadOS, low memory and data saver, iPhone opt-in). Frame and relay: `tests/telemetry-voice-frame-relay.test.mjs`. Pure-JS Kokoro: `tests/kokoro-js.test.mjs`, `tests/perf-kokoro-*.test.mjs`. Delivery: `tests/delivery.test.mjs`. GPU cutout: `tests/cutout-gpu.test.mjs`. SIMD denoiser: `tests/denoise-simd.test.mjs`. Loading on Choose: `tests/early-load.test.mjs`.
+- Browser: `npm run qa -- --grep "@voice|@embedded"`. Real GPU speech: `QA_WEBGPU=1 npm run qa:lab` on a machine with a display. It rejects software adapters. GPU cutout and its fallbacks: `npm run qa -- cutout-gpu.spec.mjs`, which skips without a hardware adapter. Loading on Choose and speech before Play: `early-load.spec.mjs` and `voice-lookahead.spec.mjs`. See [browser QA](browser-qa.md).
+- Benchmark: `npm run bench:models -- --run voice` (Chrome; downloads models). For waiting times in the real app, use `scripts/bench/web-latency.mjs`. See [model scorecard](model-benchmarks.md).
 - Phones and real clients: [device QA](device-qa.md).
 - Before handoff: `npm run check`, then listen to or inspect the real output.
 
