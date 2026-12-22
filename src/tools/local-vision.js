@@ -202,7 +202,10 @@ async function precheck(source, validateSize, maxPixels) {
   }
 }
 
-export async function raster(source, opaque = false, validateSize, { maxSide = 3200, maxPixels } = {}) {
+// `apart` draws on a canvas that is not part of the page and stays out of GPU
+// memory. When a driver or the browser restarts the GPU, it keeps its picture
+// and every canvas element is cleared.
+export async function raster(source, opaque = false, validateSize, { maxSide = 3200, maxPixels, apart } = {}) {
   if (!source) {
     const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
     reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
@@ -210,7 +213,7 @@ export async function raster(source, opaque = false, validateSize, { maxSide = 3
   }
   const pdf = typeof source.getViewport === "function";
   if (!pdf) await precheck(source, validateSize, maxPixels);
-  const canvas = el("canvas");
+  const canvas = apart ? new OffscreenCanvas(1, 1) : el("canvas");
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
   try {
     const width = image?.naturalWidth ?? image?.width;
@@ -224,7 +227,7 @@ export async function raster(source, opaque = false, validateSize, { maxSide = 3
     const scale = Math.min(pdf ? 2 : 1, maxSide / Math.max(width, height));
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
-    const c = canvas.getContext("2d");
+    const c = canvas.getContext("2d", apart && { willReadFrequently: true });
     if (!c) {
       const e = new Error("Could not allocate image memory. Try a smaller image or PDF.");
       reportOnce("input_decode", fault("out_of_memory"), {}, e);
@@ -254,12 +257,12 @@ export async function raster(source, opaque = false, validateSize, { maxSide = 3
 
 export async function png(canvas, releaseAfter = false) {
   try {
-    if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof canvas.toBlob !== "function") {
+    if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof (canvas.toBlob ?? canvas.convertToBlob) !== "function") {
       const e = new Error("Image too large to export.");
       reportOnce("output", fault("encode_failed"), {}, e);
       throw e;
     }
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    const blob = await (canvas.toBlob ? new Promise((resolve) => canvas.toBlob(resolve, "image/png")) : canvas.convertToBlob());
     if (!blob?.size) {
       const e = new Error("Image too large to export.");
       reportOnce("output", fault("encode_failed"), {}, e);
@@ -288,6 +291,21 @@ function paint(pixels) {
     pixels.close?.();
   }
 }
+// Whether anything on a canvas is more solid than clear. Look from the middle
+// down, then from the top, and stop at the first such pixel.
+function solid(canvas) {
+  try {
+    const { width, height } = canvas, c = canvas.getContext("2d"), rows = 64, strips = Math.ceil(height / rows);
+    for (let k = 0; k < strips; k++) {
+      const y = ((k + (strips >> 1)) % strips) * rows, { data } = c.getImageData(0, y, width, Math.min(rows, height - y));
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 127) return true;
+    }
+    return false;
+  } catch {
+    // Pixels that cannot be read say nothing about the picture.
+    return true;
+  }
+}
 async function flatten(pic, color) {
   const canvas = el("canvas");
   try {
@@ -307,7 +325,10 @@ async function flatten(pic, color) {
     c.fillStyle = color;
     c.fillRect(0, 0, canvas.width, canvas.height);
     c.drawImage(pic, 0, 0);
-    return await png(canvas);
+    const made = await png(canvas);
+    // It was filled edge to edge, so a clear one was cleared by a GPU restart.
+    if (!solid(canvas)) throw fault("encode_failed");
+    return made;
   } finally {
     release(canvas);
   }
@@ -326,7 +347,7 @@ export async function cutout(ctx, file) {
   // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
   // largest canvas Safari allows.
   let source;
-  const original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
+  let original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
   if (ctx.signal.aborted) {
     release(original);
     ctx.signal.throwIfAborted();
@@ -334,17 +355,28 @@ export async function cutout(ctx, file) {
   const { width, height } = original;
   // `pic` is the cutout on screen, `blob` its PNG and `input` the photo as a
   // PNG. The GPU returns pixels, so its picture shows before either is encoded.
-  let pic, blob, input, before;
+  // `subject` says whether there is anything to see in it.
+  let pic, blob, input, before, subject;
   const pixels = await cutoutOnGpu(ctx, original).catch((e) => {
     release(original);
     throw e;
   });
+  // Read the file again, for when a GPU restart cleared the canvas with the photo.
+  const reread = () => raster(file, false, undefined, { maxSide: 4096, apart: true });
   if (pixels) {
     before = original;
     ctx.cleanup(() => release(before));
     pic = paint(pixels);
-    ctx.measure?.("cutout_images", 1, 0);
-  } else {
+    subject = solid(pic);
+    // With the photo blank too, the GPU restarted and nothing said so.
+    if (!subject && !solid(original)) pic = before = null;
+    else ctx.measure?.("cutout_images", 1, 0);
+  }
+  if (!pic) {
+    if (pixels || ctx.gpuFailed) {
+      release(original);
+      original = await reread();
+    }
     // Pass the PNG Blob directly into the worker instead of a blob: URL so
     // sandboxed chat iframes that block worker fetch("blob:...") still decode it.
     input = await png(original, true);
@@ -358,6 +390,7 @@ export async function cutout(ctx, file) {
     // Chat sandboxes can block blob: images even after successful inference.
     // Decode the PNG directly, and reuse these pixels for colored exports.
     pic = await raster(blob, false, undefined, { maxSide: 4096 });
+    subject = solid(pic);
   }
   ctx.cleanup(() => release(pic));
   ctx.signal.throwIfAborted();
@@ -383,6 +416,7 @@ export async function cutout(ctx, file) {
       if (!before) {
         before = await raster(input, false, undefined, { maxSide: 4096 });
         ctx.cleanup(() => release(before));
+        restore(before, reread);
       }
       if (ctx.signal.aborted) return;
       before.className = "before";
@@ -448,7 +482,7 @@ export async function cutout(ctx, file) {
     setSaving(true);
     feedback.textContent = "Preparing PNG…";
     try {
-      const result = await flatten(pic, color);
+      const result = await flatten(await picture(), color);
       if (cancelled()) return;
       feedback.textContent = "";
       await save(result, outputName(file.name, color === "#fff" ? "cutout-white.png" : "cutout-dark.png"));
@@ -486,7 +520,7 @@ export async function cutout(ctx, file) {
         canvas.height = h;
         const g = canvas.getContext("2d");
         g.imageSmoothingQuality = "high";
-        g.drawImage(pic, 0, 0, w, h);
+        g.drawImage(await picture(), 0, 0, w, h);
         input = await png(canvas, true);
       }
       if (inactive() || revision !== ctx.activation) return;
@@ -507,17 +541,40 @@ export async function cutout(ctx, file) {
   const saves = line(transparentButton, exportButton);
   saves.setAttribute("role", "group");
   saves.setAttribute("aria-label", "Save");
-  // Say so when a photo larger than 4096 px was reduced.
-  const reduced = width < source.w || height < source.h ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
+  // Say so when a photo larger than 4096 px was reduced, or when the model found nothing to keep.
+  const notes = [];
+  if (width < source.w || height < source.h) notes.push(`Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`);
+  if (!subject) notes.push("No clear subject found. Try a photo where the subject stands out.");
   // Encode once the picture is up, so a save has it ready. A failed attempt
   // reports itself and is tried again by the save.
-  const encoded = () => blob ??= png(pic).catch((e) => {
+  const encoded = () => blob ??= png(pic).then((made) => {
+    // A PNG of a picture that has gone is not the picture.
+    if (subject && !inactive() && !solid(pic)) throw fault("encode_failed");
+    return made;
+  }).catch((e) => {
     blob = null;
     throw e;
   });
+  // A GPU restart clears every canvas on the page without an error. Draw from
+  // the PNG while the picture is gone, and put it back once the browser can.
+  const saved = async () => raster(await encoded(), false, undefined, { maxSide: 4096, apart: true });
+  const picture = async () => !subject || solid(pic) ? pic : saved();
+  function restore(canvas, source) {
+    canvas.addEventListener("contextrestored", async () => {
+      try {
+        const copy = await source();
+        if (!inactive()) canvas.getContext("2d").drawImage(copy, 0, 0);
+        release(copy);
+      } catch {
+        feedback.textContent = "This picture was cleared. Choose the photo again.";
+      }
+    });
+  }
+  restore(pic, saved);
+  if (before) restore(before, reread);
   ctx.show(
     stage,
-    ...reduced,
+    ...notes.map((text) => el("div", "note", text)),
     line("Cutout", slide, reveal),
     backgrounds,
     saves,
