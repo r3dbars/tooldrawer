@@ -1,5 +1,6 @@
 import { compactScript } from "./compact-worker.js";
 import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed } from "./cutout-gpu.js";
+import { gpuUpscaleFailed, upscaleGpuScript, upscaleRunner } from "./upscale-gpu.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
 import { ask, claim, keep, prepare } from "./warm.js";
@@ -12,11 +13,17 @@ export const fallbackFields = reason => reason === undefined ? {}
   : { mirror_fallback: true, fallback_reason: FALLBACK_REASONS.includes(reason) ? reason : "other" };
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
-const MODEL_OF = { cutout: "segment", "cutout-gpu": "segment", "cutout-gpu32": "segment", upscale: "upscale" };
+const MODEL_OF = { cutout: "segment", "cutout-gpu": "segment", "cutout-gpu32": "segment", upscale: "upscale", "upscale-gpu": "upscale" };
 const modelOf = type => MODEL_OF[type] || "other";
-const backendOf = type => type.startsWith("cutout-gpu") ? "webgpu" : "wasm";
-// The warm worker both kinds of cutout worker share. A page runs one kind.
-const slotOf = type => type.startsWith("cutout") ? "cutout" : type;
+const backendOf = type => type.includes("-gpu") ? "webgpu" : "wasm";
+// The warm worker a photo tool's CPU and GPU kinds share. A page runs one kind.
+const slotOf = type => type.replace(/-gpu.*/, "");
+// The photo tools that can use a GPU: which worker this page runs, and what to
+// call when the GPU fails.
+const GPU = {
+  cutout: { runner: cutoutRunner, failed: gpuCutoutFailed },
+  upscale: { runner: upscaleRunner, failed: gpuUpscaleFailed },
+};
 const kinds = new WeakMap();
 const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2", ORT_GPU = "onnxruntime-web@1.31.0";
 export const LABELS_OF = {
@@ -26,8 +33,9 @@ export const LABELS_OF = {
   upscale: typeof __SITE_BUILD__ !== "undefined"
     ? modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT)
     : modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
+  "upscale-gpu": modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT_GPU),
 };
-export const TIMED = new Set(["cutout", "cutout-gpu", "cutout-gpu32", "upscale"]);
+export const TIMED = new Set(["cutout", "cutout-gpu", "cutout-gpu32", "upscale", "upscale-gpu"]);
 // A delivered file's variant, from the worker's `compact` note.
 const variantOf = compact => compact === true ? { model_variant: "compact" } : {};
 const REPORTED = Symbol.for("td.reported");
@@ -326,18 +334,22 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
 const scripts = new Map();
 function workerScript(type, models) {
   if (slotOf(type) !== "cutout") {
-    return new Blob([compactScript(cutoutThreads())], { type: "text/javascript" });
+    // Chat panels never pick a GPU (upscaleRunner), so their file leaves its program out.
+    return new Blob([typeof __SITE_BUILD__ !== "undefined" && type === "upscale-gpu" ? upscaleGpuScript() : compactScript(upscaleThreads())],
+      { type: "text/javascript" });
   }
   if (!scripts.has(type)) scripts.set(type, new Blob([
     type === "cutout" ? pipelineScript(type, models) : cutoutGpuScript(models, type === "cutout-gpu"),
   ], { type: "text/javascript" }));
   return scripts.get(type);
 }
-// Threads for an isolated page, for both photo tools: up to 4, leaving half the cores free. Phones and
+const handheld = n => /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1);
+// Threads for an isolated page: up to 4, leaving half the cores free. Phones and
 // tablets stay at 2 until more is tested on a physical one.
 export const cutoutThreads = (n = navigator) =>
-  /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1) ? 2
-    : Math.min(4, Math.max(2, Math.ceil((n.hardwareConcurrency || 2) / 2)));
+  handheld(n) ? 2 : Math.min(4, Math.max(2, Math.ceil((n.hardwareConcurrency || 2) / 2)));
+// The Upscaler has not run with threads on a physical phone at all yet.
+export const upscaleThreads = (n = navigator) => handheld(n) ? 1 : cutoutThreads(n);
 // The worker program for the cutout pipeline, through verified delivery.
 export function pipelineScript(type, models) {
   const key = "ormbg-ONNX";
@@ -397,7 +409,7 @@ export function prepareModel(type, tool, download = false) {
   let run = type;
   if (download) wanted.add(type);
   prepare(type, async () => {
-    if (type === "cutout") run = await cutoutRunner(tool);
+    if (GPU[type]) run = await GPU[type].runner(tool);
     return spawn(run, await manifest(run), tool);
   }, () => ({ type, prepare: true, ...(wanted.delete(type) && { fetch: true }) }), {
     watch: (worker, discard) => preparedLoad(run, tool)(worker, discard),
@@ -442,7 +454,7 @@ function preparedLoad(type, tool) {
           const error = workerError(data);
           clock.fail(error, error.stage || "model_session", { tool, fallback: true });
           // This GPU cannot run the model. The first job goes straight to the CPU.
-          if (backendOf(type) === "webgpu" && error.stage === "model_session") gpuCutoutFailed(tool);
+          if (backendOf(type) === "webgpu" && error.stage === "model_session") GPU[slotOf(type)].failed(tool);
           return discard();
         }
         clock.mark(data.cache === false ? "cache_miss" : "cache_hit", { tool });
@@ -673,8 +685,8 @@ export async function infer(ctx, type, input) {
         }
       };
       if (ctx.preloadOnly) return main.postMessage({ type, preload: true });
-      // Pixels move to the worker without a copy.
-      return main.postMessage({ type, input }, backendOf(type) === "webgpu" ? [input] : []);
+      // A cutout's bitmap moves to its GPU worker without a copy.
+      return main.postMessage({ type, input }, type.startsWith("cutout-gpu") ? [input] : []);
     }
     // Overlapping windows (speechWindows). Windows are independent, so helper workers can
     // take later ones. Joining them in order gives the same words as one worker.
@@ -764,24 +776,32 @@ const gpuRecovers = (type, error) => backendOf(type) === "webgpu" && error?.stag
 // Load a photo tool's model before there is a photo (preloadModel in
 // studio.js), in the kind of worker this page's jobs use.
 export async function preload(ctx, type) {
-  if (type === "cutout") {
-    await cutoutOnGpu(ctx);
-    if (await cutoutRunner(ctx.tool?.id) !== type) return;
+  if (GPU[type]) {
+    await onGpu(ctx, type);
+    if (await GPU[type].runner(ctx.tool?.id) !== type) return;
   }
   return infer(ctx, type);
 }
 
 // Remove a background on the GPU. Resolves the finished ImageBitmap, or
-// undefined when this photo should go through the CPU pipeline instead: no
-// suitable GPU, or one that failed. The canvas is only read, and a preload has none.
-export async function cutoutOnGpu(ctx, canvas) {
-  const tool = ctx.tool?.id;
+// undefined when this photo should go through the CPU pipeline instead. The
+// canvas is only read.
+export const cutoutOnGpu = (ctx, canvas) => onGpu(ctx, "cutout", () => createImageBitmap(canvas));
+
+// Enlarge a photo, on the GPU where this computer has a suitable one.
+export const enlargePhoto = async (ctx, input) => await onGpu(ctx, "upscale", () => input) ?? infer(ctx, "upscale", input);
+
+// A photo tool's job on the GPU, or undefined when the CPU should do it: no
+// suitable GPU, or one that failed. `input` makes the job's input for each
+// try, and a preload has none.
+async function onGpu(ctx, cpu, input) {
+  const tool = ctx.tool?.id, { runner, failed } = GPU[cpu];
   for (;;) {
-    const type = await cutoutRunner(tool);
+    const type = await runner(tool);
     ctx.signal.throwIfAborted();
-    if (type === "cutout") return;
+    if (type === cpu) return;
     try {
-      return await infer(ctx, type, canvas && await createImageBitmap(canvas));
+      return await infer(ctx, type, await input?.());
     } catch (error) {
       if (ctx.signal.aborted || !gpuRecovers(type, error)) throw error;
       const stage = ERROR_STAGES.includes(error?.stage) ? error.stage : "model_infer";
@@ -791,7 +811,7 @@ export async function cutoutOnGpu(ctx, canvas) {
       // sleeps. Start a new one before giving up on this GPU.
       if (reused.has(error)) continue;
       ctx.gpuFailed = gpuReason(classifyError(error), stage === "model_infer");
-      gpuCutoutFailed(tool);
+      failed(tool);
     }
   }
 }
