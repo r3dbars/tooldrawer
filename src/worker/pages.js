@@ -5,7 +5,8 @@ import { HOSTED_MCP_URL, AGENT_COMMANDS, INSTALL_PATH, SETUP, listed } from "../
 import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteCatalog } from "./site-tools.js";
-import { websiteApps } from "../website.js";
+import { websiteApps, websiteArt, websiteIntros } from "../website.js";
+import { resultExample } from "../ui/craft/result-examples.js";
 import { hostedMcpOmits } from "../edition.js";
 import { retiredTool } from "../tools/tool-names.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
@@ -62,9 +63,9 @@ for (let i = 0; i < CATALOG.length; i++) {
 const ORIGIN_TOKEN = "__TOOLDRAWER_ORIGIN__";
 const HEAD_RE = /<title>.*?<\/title>\s*<meta name="description"[^>]*>/;
 const ICON_RE = /<link rel="icon"[^>]*>/;
-const BEFORE_HEAD_CONFLICT_RE =
-  /<link rel="icon"|<body>|id="topbar" aria-label="ToolDrawer" hidden|class="intro" id="intro" hidden|<h1><\/h1>|<p><\/p>|aria-label="Switch tool\. Text to Speech is open\."|<span class="sw-name" id="toolSwitchName">Text to Speech<\/span>|<!--TOOL_GUIDE-->/;
 
+// Without scripts the page keeps its name, example and guide. The tool itself cannot run.
+const NO_JS_STYLE = "<noscript><style>#tool-panels,.tool-info,#sound,.sw-end,#topbar .add-btn,#standaloneBar{display:none!important}#toolSwitch{pointer-events:none}</style></noscript>";
 const toolRouteMetaCache = Object.create(null);
 
 function getToolRouteMeta(tool) {
@@ -74,7 +75,6 @@ function getToolRouteMeta(tool) {
   const escTitle = escapeHtml(title);
   const escDesc = escapeHtml(description);
   const escName = escapeHtml(websiteApps[tool.id] || tool.name);
-  const escTagline = escapeHtml(tool.tagline);
   const escPath = escapeHtml("/" + tool.id);
   const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
   const schemaParts = (JSON.stringify(schema).replaceAll("<", "\\u003c") + "</script>").split(ORIGIN_TOKEN);
@@ -83,20 +83,25 @@ function getToolRouteMeta(tool) {
   const preloads = chunkMap
     ? [...(chunkMap.shared || []), ...(chunkMap[kind] || [])].map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("")
     : "";
+  const example = resultExample(tool.id);
   meta = {
+    example,
     h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
     h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
     h3: `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
     h4: `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
     schemaParts,
-    h5: `\n<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none!important}</style></noscript>`,
+    h5: `\n${NO_JS_STYLE}`,
     preloads,
-    h1Tag: `<h1>${escName}</h1>`,
-    pTag: `<p>${escTagline}</p>`,
+    // The same heading and empty panel the app builds, so starting it moves nothing.
+    h1Open: `<h1 aria-label="${escName}">`,
     switchAria: `aria-label="Switch tool. ${escName} is open."`,
-    switchName: `<span class="sw-name" id="toolSwitchName">${escName}</span>`,
-    guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>
+    switchIcon: websiteArt(tool.id),
+    switchName: `id="toolSwitchName">${escName}<`,
+    pTag: `<p>${escapeHtml(websiteIntros[tool.id] ?? tool.tagline)}</p>`,
+    panel: `<main data-panel="${tool.id}"></main>`,
+    guideBlock: `${example}<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>
       <section id="tool-guide" data-tool="${tool.id}">
       ${renderGuide(tool.id)}</section>`,
   };
@@ -104,7 +109,10 @@ function getToolRouteMeta(tool) {
   return meta;
 }
 
-function buildToolHead(meta, escOrigin, jsonOrigin) {
+function toolHead(meta, site) {
+  const special = ORIGIN_SPECIAL_RE.test(site);
+  const escOrigin = special ? escapeHtml(site) : site;
+  const jsonOrigin = special ? jsonEscapeFragment(site) : site;
   return (
     meta.h0 +
     escOrigin +
@@ -120,272 +128,27 @@ function buildToolHead(meta, escOrigin, jsonOrigin) {
   );
 }
 
-const TEMPLATE_CACHE_HALF = 4;
-const ROUTE_ORIGIN_HALF = 4;
-let tplCurr = new Map();
-let tplPrev = new Map();
-let lastTemplateHtml;
-let lastTemplate;
-
-const BODY_OPEN = "<body>";
-const BODY_STANDALONE = '<body class="standalone">';
-const TOPBAR_HIDDEN = 'id="topbar" aria-label="ToolDrawer" hidden';
-const TOPBAR_SHOWN = 'id="topbar" aria-label="ToolDrawer"';
-const INTRO_HIDDEN = 'class="intro" id="intro" hidden';
-const INTRO_SHOWN = 'class="intro" id="intro"';
-const ICON_PREFIX = '<link rel="icon"';
-const SWITCH_ARIA_DEFAULT = 'aria-label="Switch tool. Text to Speech is open."';
-const SWITCH_NAME_DEFAULT = '<span class="sw-name" id="toolSwitchName">Text to Speech</span>';
-
-function splitSwitchSlots(s3) {
-  const iAria = s3.indexOf(SWITCH_ARIA_DEFAULT);
-  const iName =
-    iAria !== -1
-      ? s3.indexOf(SWITCH_NAME_DEFAULT, iAria + SWITCH_ARIA_DEFAULT.length)
-      : s3.indexOf(SWITCH_NAME_DEFAULT);
-  if (iAria !== -1 && iName !== -1) {
-    return {
-      s3a: s3.slice(0, iAria),
-      s3b: s3.slice(iAria + SWITCH_ARIA_DEFAULT.length, iName),
-      s3c: s3.slice(iName + SWITCH_NAME_DEFAULT.length),
-      switchMode: 3,
-    };
-  }
-  if (iAria !== -1) {
-    return { s3a: s3.slice(0, iAria), s3b: s3.slice(iAria + SWITCH_ARIA_DEFAULT.length), s3c: "", switchMode: 1 };
-  }
-  if (iName !== -1) {
-    return { s3a: s3.slice(0, iName), s3b: s3.slice(iName + SWITCH_NAME_DEFAULT.length), s3c: "", switchMode: 2 };
-  }
-  return { s3a: s3, s3b: "", s3c: "", switchMode: 0 };
-}
-
-function compileAppTemplate(html) {
-  const mHead = HEAD_RE.exec(html);
-  if (mHead) {
-    const beforeHead = html.slice(0, mHead.index);
-    if (!BEFORE_HEAD_CONFLICT_RE.test(beforeHead)) {
-      const afterHead = html.slice(mHead.index + mHead[0].length);
-      const iIcon = afterHead.indexOf(ICON_PREFIX);
-      const iIconEnd = iIcon !== -1 ? afterHead.indexOf(">", iIcon + ICON_PREFIX.length) : -1;
-      const iBody = iIconEnd !== -1 ? afterHead.indexOf(BODY_OPEN, iIconEnd + 1) : -1;
-      const iTopbar = iBody !== -1 ? afterHead.indexOf(TOPBAR_HIDDEN, iBody + BODY_OPEN.length) : -1;
-      const iIntro = iTopbar !== -1 ? afterHead.indexOf(INTRO_HIDDEN, iTopbar + TOPBAR_HIDDEN.length) : -1;
-      const iH1 = iIntro !== -1 ? afterHead.indexOf("<h1></h1>", iIntro + INTRO_HIDDEN.length) : -1;
-      if (iH1 !== -1) {
-        const iP = afterHead.indexOf("<p></p>", iH1 + 9);
-        if (iP !== -1) {
-          const iGuide = afterHead.indexOf("<!--TOOL_GUIDE-->", iP + 7);
-          if (iGuide !== -1) {
-            const s1Full =
-              afterHead.slice(0, iIcon) +
-              iconLinks +
-              afterHead.slice(iIconEnd + 1, iBody) +
-              BODY_STANDALONE +
-              afterHead.slice(iBody + BODY_OPEN.length, iTopbar) +
-              TOPBAR_SHOWN +
-              afterHead.slice(iTopbar + TOPBAR_HIDDEN.length, iIntro) +
-              INTRO_SHOWN +
-              afterHead.slice(iIntro + INTRO_HIDDEN.length, iH1);
-            const iPreload = s1Full.indexOf("<!--TOOL_PRELOADS-->");
-            const s3Parts = splitSwitchSlots(afterHead.slice(iP + 7, iGuide));
-            return {
-              fast: true,
-              s0: beforeHead,
-              s1a: iPreload !== -1 ? s1Full.slice(0, iPreload) : s1Full,
-              s1b: iPreload !== -1 ? s1Full.slice(iPreload + 20) : "",
-              hasPreload: iPreload !== -1,
-              s2: afterHead.slice(iH1 + 9, iP),
-              ...s3Parts,
-              s4: afterHead.slice(iGuide + 17),
-              tails: Object.create(null),
-              curr: null,
-              prev: null,
-              lastOrigin: undefined,
-              lastOriginMap: null,
-            };
-          }
-        }
-      }
-      const staticAfterHead = afterHead
-        .replace(ICON_RE, iconLinks)
-        .replace(BODY_OPEN, BODY_STANDALONE)
-        .replace(TOPBAR_HIDDEN, TOPBAR_SHOWN)
-        .replace(INTRO_HIDDEN, INTRO_SHOWN);
-      const fH1 = staticAfterHead.indexOf("<h1></h1>");
-      if (fH1 !== -1) {
-        const fP = staticAfterHead.indexOf("<p></p>", fH1 + 9);
-        if (fP !== -1) {
-          const fGuide = staticAfterHead.indexOf("<!--TOOL_GUIDE-->", fP + 7);
-          if (fGuide !== -1) {
-            const s1Full = staticAfterHead.slice(0, fH1);
-            const iPreload = s1Full.indexOf("<!--TOOL_PRELOADS-->");
-            const s3Parts = splitSwitchSlots(staticAfterHead.slice(fP + 7, fGuide));
-            return {
-              fast: true,
-              s0: beforeHead,
-              s1a: iPreload !== -1 ? s1Full.slice(0, iPreload) : s1Full,
-              s1b: iPreload !== -1 ? s1Full.slice(iPreload + 20) : "",
-              hasPreload: iPreload !== -1,
-              s2: staticAfterHead.slice(fH1 + 9, fP),
-              ...s3Parts,
-              s4: staticAfterHead.slice(fGuide + 17),
-              tails: Object.create(null),
-              curr: null,
-              prev: null,
-              lastOrigin: undefined,
-              lastOriginMap: null,
-            };
-          }
-        }
-      }
-    }
-  }
-  return {
-    fast: false,
-    raw: html,
-    curr: null,
-    prev: null,
-    lastOrigin: undefined,
-    lastOriginMap: null,
-  };
-}
-
-function storeTemplate(html, tpl) {
-  if (tplCurr.size >= TEMPLATE_CACHE_HALF) {
-    tplPrev = tplCurr;
-    tplCurr = new Map();
-  }
-  tplCurr.set(html, tpl);
-}
-
-function getAppTemplate(html) {
-  if (html === lastTemplateHtml) return lastTemplate;
-  let tpl = tplCurr.get(html);
-  if (tpl === undefined) {
-    tpl = tplPrev.get(html);
-    if (tpl !== undefined) {
-      storeTemplate(html, tpl);
-    } else {
-      tpl = compileAppTemplate(html);
-      storeTemplate(html, tpl);
-    }
-  }
-  lastTemplateHtml = html;
-  lastTemplate = tpl;
-  return tpl;
-}
-
-function getOriginRouteMap(tpl, origin) {
-  if (origin === tpl.lastOrigin) return tpl.lastOriginMap;
-  let curr = tpl.curr;
-  let originMap;
-  if (curr === null) {
-    if (tpl.lastOrigin !== undefined) {
-      curr = new Map();
-      curr.set(tpl.lastOrigin, tpl.lastOriginMap);
-      tpl.curr = curr;
-      originMap = Object.create(null);
-      curr.set(origin, originMap);
-    } else {
-      originMap = Object.create(null);
-    }
-  } else {
-    originMap = curr.get(origin);
-    if (originMap === undefined) {
-      originMap = tpl.prev !== null ? tpl.prev.get(origin) : undefined;
-      if (originMap === undefined) originMap = Object.create(null);
-      if (curr.size >= ROUTE_ORIGIN_HALF) {
-        tpl.prev = curr;
-        curr = new Map();
-        tpl.curr = curr;
-      }
-      curr.set(origin, originMap);
-    }
-  }
-  tpl.lastOrigin = origin;
-  tpl.lastOriginMap = originMap;
-  return originMap;
-}
-
+// index.js keeps the encoded page for each site and path.
+// The embedded MCP document never passes through this renderer.
 export function injectAppRouteMeta(html, pathname, origin) {
-  if (html === lastTemplateHtml && typeof origin === "string" && typeof pathname === "string") {
-    if (origin === lastTemplate.lastOrigin) {
-      const hit = lastTemplate.lastOriginMap[pathname];
-      if (hit !== undefined) return hit;
-    } else if (lastTemplate.curr !== null) {
-      const map = lastTemplate.curr.get(origin);
-      if (map !== undefined) {
-        const hit = map[pathname];
-        if (hit !== undefined) {
-          lastTemplate.lastOrigin = origin;
-          lastTemplate.lastOriginMap = map;
-          return hit;
-        }
-      }
-    }
-  }
-
   const tool = LIVE_BY_PATH.get(pathname);
-  if (!tool) {
-    // Preserve exact error behavior for unknown pathnames.
-    pageData(tool.id, origin);
-  }
-  const tpl = getAppTemplate(html);
-  let originMap = null;
-  if (typeof origin === "string") {
-    originMap = getOriginRouteMap(tpl, origin);
-    const cached = originMap[pathname];
-    if (cached !== undefined) return cached;
-  }
-
+  // Preserve exact error behavior for unknown pathnames.
+  if (!tool) pageData(tool.id, origin);
   const meta = getToolRouteMeta(tool);
-  const rawOrigin = String(origin);
-  let escOrigin;
-  let jsonOrigin;
-  if (!ORIGIN_SPECIAL_RE.test(rawOrigin)) {
-    escOrigin = rawOrigin;
-    jsonOrigin = rawOrigin;
-  } else {
-    escOrigin = escapeHtml(rawOrigin);
-    jsonOrigin = jsonEscapeFragment(rawOrigin);
-  }
-  const head = buildToolHead(meta, escOrigin, jsonOrigin);
-
-  // The embedded MCP document never passes through this renderer.
-  let rendered;
-  if (tpl.fast) {
-    let tail = tpl.tails[tool.id];
-    if (tail === undefined) {
-      const mid =
-        tpl.switchMode === 3
-          ? tpl.s3a + meta.switchAria + tpl.s3b + meta.switchName + tpl.s3c
-          : tpl.switchMode === 1
-            ? tpl.s3a + meta.switchAria + tpl.s3b
-            : tpl.switchMode === 2
-              ? tpl.s3a + meta.switchName + tpl.s3b
-              : tpl.s3a;
-      tail = tpl.s1a + (tpl.hasPreload ? meta.preloads : "") + tpl.s1b + meta.h1Tag + tpl.s2 + meta.pTag + mid + meta.guideBlock + tpl.s4;
-      tpl.tails[tool.id] = tail;
-    }
-    rendered = tpl.s0 + head + tail;
-  } else {
-    rendered = tpl.raw
-      .replace(HEAD_RE, () => head)
-      .replace(ICON_RE, iconLinks)
-      .replace("<!--TOOL_PRELOADS-->", () => meta.preloads)
-      .replace(BODY_OPEN, BODY_STANDALONE)
-      .replace(TOPBAR_HIDDEN, TOPBAR_SHOWN)
-      .replace(INTRO_HIDDEN, INTRO_SHOWN)
-      .replace("<h1></h1>", () => meta.h1Tag)
-      .replace("<p></p>", () => meta.pTag)
-      .replace(SWITCH_ARIA_DEFAULT, () => meta.switchAria)
-      .replace(SWITCH_NAME_DEFAULT, () => meta.switchName)
-      .replace("<!--TOOL_GUIDE-->", () => meta.guideBlock);
-  }
-
-  if (originMap) originMap[pathname] = rendered;
-  return rendered;
+  const site = String(origin);
+  return html
+    .replace(HEAD_RE, () => toolHead(meta, site))
+    .replace(ICON_RE, iconLinks)
+    .replace("<!--TOOL_PRELOADS-->", () => meta.preloads)
+    .replace("<body>", '<body class="standalone">')
+    .replace('id="topbar" aria-label="ToolDrawer" hidden', 'id="topbar" aria-label="ToolDrawer"')
+    .replace("<h1>", () => meta.h1Open)
+    .replace('aria-label="Switch tool. Text to Speech is open."', () => meta.switchAria)
+    .replace('id="toolSwitchIcon" aria-hidden="true">', (slot) => slot + meta.switchIcon)
+    .replace('id="toolSwitchName">Text to Speech<', () => meta.switchName)
+    .replace("<p></p>", () => meta.pTag)
+    .replace('<div id="tool-panels">', (slot) => slot + meta.panel)
+    .replace("<!--TOOL_GUIDE-->", () => meta.guideBlock);
 }
 
 // ---------- Task pages ----------
@@ -481,7 +244,7 @@ function searchHead(page, tool, origin) {
 <link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(ld).replaceAll("<", "\\u003c")}</script>
-<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none!important}</style></noscript>${SEARCH_CSS}`;
+${NO_JS_STYLE}${SEARCH_CSS}`;
 }
 
 /** The HTML for a task page, or null when the path is not one. */
@@ -492,21 +255,17 @@ export function renderSearchPage(html, pathname, origin) {
   const site = String(origin);
   const rendered = injectAppRouteMeta(html, tool.path, site);
   const meta = getToolRouteMeta(tool);
-  const toolHead = ORIGIN_SPECIAL_RE.test(site)
-    ? buildToolHead(meta, escapeHtml(site), jsonEscapeFragment(site))
-    : buildToolHead(meta, site, site);
   const { hero, article } = searchBody(page);
   // One h1 per page: the search headline. The tool switcher heading steps down to h2.
-  let out = rendered.replace(toolHead, () => searchHead(page, tool, site))
-    .replace(meta.h1Tag, () => "<h2" + meta.h1Tag.slice(3, -5) + "</h2>");
-  const intro = out.indexOf('<div class="intro" id="intro"');
-  if (intro !== -1) out = out.slice(0, intro) + hero + out.slice(intro);
+  let out = rendered.replace(toolHead(meta, site), () => searchHead(page, tool, site))
+    .replace(/<h1(.*?)<\/h1>/s, "<h2$1</h2>")
+    .replace('<div class="app" id="app">', (app) => hero + app);
   const guide = out.indexOf(meta.guideBlock);
   if (guide !== -1) {
     // Render a single hidden #tool-guide mount for client hydration without
     // duplicating the full tool guide above the task article.
     const end = guide + meta.guideBlock.length;
-    const mount = `<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
+    const mount = `${meta.example}<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
     out = out.slice(0, guide) + mount + article + out.slice(end);
   }
   return out;

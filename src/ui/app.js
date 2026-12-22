@@ -1,7 +1,7 @@
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
-import { websiteApps } from "../website.js";
+import { websiteApps, websiteArt, websiteIntros } from "../website.js";
 import { browseTools } from "./browse-tools.js";
 import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
@@ -347,10 +347,14 @@ export function ensureTool(id) {
   if (existing) return existing;
   const def = toolById(id);
   if (!def) return;
-  const panel = document.createElement("main");
-  panel.dataset.panel = id;
+  // The server sends the first tool's empty panel, which holds its place while the code loads.
+  let panel = panelsEl.querySelector(`main[data-panel="${id}"]:empty`);
+  if (!panel) {
+    panel = document.createElement("main");
+    panel.dataset.panel = id;
+    panelsEl.appendChild(panel);
+  }
   panel.hidden = id !== state.activeTab;
-  panelsEl.appendChild(panel);
   try {
     const instance = def.mount({
       container: panel,
@@ -441,8 +445,8 @@ export function syncSwitcher(tabId) {
   if (sound.parentElement !== target) target.append(sound);
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = audioTool ? "" : site && tabId === "cutout" ? "Cut out the subject of a photo." : def.blurb + ".";
-  switchIconEl.innerHTML = site && websiteApps[tabId] ? `<img alt="" width="60" height="42" src="/art/tools/${tabId}.svg">` : toolIcon(def.id);
+  introEl.querySelector("p").textContent = (site ? websiteIntros[tabId] : audioTool ? "" : undefined) ?? def.blurb + ".";
+  switchIconEl.innerHTML = site && websiteApps[tabId] ? websiteArt(tabId) : toolIcon(def.id);
   const ready = startingTools.length;
   switchBtn.setAttribute(
     "aria-label",

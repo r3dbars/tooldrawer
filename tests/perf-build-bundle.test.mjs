@@ -193,6 +193,18 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   }
 });
 
+test("tool pages preload the chunk each dynamic import names", async () => {
+  const gen = withBuildFiles(await import("../src/worker/html.generated.js"));
+  const sources = [gen.TOOLS_JS, ...Object.values(gen.CHUNKS)];
+  const entry = name => Object.keys(gen.CHUNKS).find(path =>
+    RegExp(`export\\{[^}]*\\bas ${name}\\b`).test(gen.CHUNKS[path]) && sources.some(code => code.includes(`import(".${path}")`)));
+  for (const [route, name] of [["/voice", "createVoiceTool"], ["/transcribe", "createTranscribeTool"], ["/clean-audio", "mountDrawer"], ["/cutout", "mountDrawer"], ["/upscale", "mountDrawer"]]) {
+    const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
+    for (const path of [entry(name), entry("layoutGuide")])
+      assert.ok(path && page.includes(`<link rel="modulepreload" href="${path}"`), `${route} should preload ${path}`);
+  }
+});
+
 test("chat data key interning preserves literal semantics and standalone workers", () => {
   const source = [
     'const frequentProperty = 42;',

@@ -3,7 +3,7 @@ export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch
       <span class="sw-ico" id="toolSwitchIcon" aria-hidden="true"></span>
       <span class="sw-name" id="toolSwitchName">Text to Speech</span>
       <span class="sw-end" aria-hidden="true">
-        <span class="kbd sw-kbd" id="toolSwitchKbd">⌘K</span>
+        <span class="kbd sw-kbd" id="toolSwitchKbd"></span>
         <svg class="sw-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/></svg>
       </span>
     </button>`;
