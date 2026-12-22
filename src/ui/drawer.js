@@ -3,7 +3,7 @@
 // tool; this module only draws what the shared state says.
 import { assetBase } from "../tools/asset-base.js";
 import { getIntentHelpers, loadIntentHelpers } from "./app-extras.js";
-import { websiteIcon } from "../website.js";
+import { websiteApps, websiteArt, websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import {
   TOOL_CATEGORIES,
@@ -22,6 +22,9 @@ export const escapeHtml = (s) =>
 
 // Only the active tool and visible drawer rows should request artwork.
 export const toolIcon = id => {
+  if (site && Object.hasOwn(websiteApps, id)) {
+    return websiteArt(id);
+  }
   const src = (site ? "" : assetBase) + websiteIcon(id);
   return `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${src}">`;
 };
@@ -79,14 +82,14 @@ export function createDrawerView(state) {
 
   function liveRow(t, i) {
     const active = t.id === state.activeTab;
-    const spec = [t.model, t.size].filter(Boolean).join(" \u00b7 ");
+    const spec = !site && [t.model, t.size].filter(Boolean).join(" \u00b7 ");
     return `<li><button type="button" class="dr-item" id="drawer-${escapeHtml(t.id)}" data-tool="${escapeHtml(
       t.id
     )}" data-i="${i}"${active ? ' aria-current="true"' : ""}>
     <span class="dr-ico">${toolIcon(t.id)}</span>
     <span class="dr-tx">
       <span class="dr-name"><b>${escapeHtml(t.label)}</b>${spec ? `<em>${escapeHtml(spec)}</em>` : ""}</span>
-      <span class="dr-blurb">${escapeHtml(t.blurb || t.shortDesc || "")}</span>
+      ${site ? "" : `<span class="dr-blurb">${escapeHtml(t.blurb || t.shortDesc || "")}</span>`}
     </span>
   </button></li>`;
   }
@@ -135,6 +138,7 @@ export function createDrawerView(state) {
   }
 
   function syncDrawerBrowse() {
+    if (site) return;
     const web = state.standalone && /^https?:$/.test(window.location.protocol);
     drawerBrowse.href = directoryBuild ? FALLBACK_ORIGIN + "/claude/home" : web ? "/tools" : `${FALLBACK_ORIGIN}/`;
     if (web) {

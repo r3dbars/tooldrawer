@@ -1,15 +1,11 @@
 // While a tool is open, keep one idle model worker for it. The worker is
 // prepared on open from weights this device already cached, never downloading
 // any, and later jobs reuse it. Pressing Choose on a computer may download
-// them (fetchModel in inference.js), so the job finds the model ready.
-// Cancelled or failed jobs still destroy their worker, and closing the tool
-// releases the idle one.
+// them (fetchModel in inference.js), so the job finds the model ready. Cancelled or failed jobs still destroy their
+// worker, and closing the tool releases the idle one.
 import { reportError } from "../ui/metrics.js";
 
 const idle = new Map();
-// Workers on their way, by key: the message each gets first, and a promise
-// that settles once it is parked or could not start.
-const starting = new Map();
 // The fixed labels a worker's own reports carry ({tool, model_id, backend}),
 // set by whoever spawned or kept it.
 const tagsOf = new WeakMap();
@@ -52,37 +48,28 @@ export function discard(key, worker) {
 // watch(worker, discard), optional: called once the worker exists, before the
 // prepare message, to listen for its preparation notes. tags label reports
 // about this worker: an object, or a function read once the worker exists.
-// again: start another when an earlier one failed or went with a cancelled job.
-export function prepare(key, spawn, message, { watch, tags, again } = {}) {
-  if (starting.has(key) || idle.get(key) || (idle.has(key) && !again)) return;
+// message can be a function too, read just before it is sent.
+export function prepare(key, spawn, message, { watch, tags } = {}) {
+  if (idle.has(key)) return;
   idle.set(key, null);
-  const start = { message };
-  starting.set(key, start);
-  // Closing the tool forgets this start, even if the tool opens again.
-  const mine = () => starting.get(key) === start && starting.delete(key);
-  start.done = Promise.resolve().then(spawn).then((worker) => {
-    if (!mine() || idle.get(key) !== null) return worker.terminate();
+  Promise.resolve().then(spawn).then((worker) => {
+    if (idle.get(key) !== null) return worker.terminate();
     if (tags) tagsOf.set(worker, typeof tags === "function" ? tags() : tags);
     park(key, worker);
     try { watch?.(worker, () => discard(key, worker)); } catch {}
-    worker.postMessage(start.message);
+    worker.postMessage(typeof message === "function" ? message() : message);
   }, (error) => {
     // A blocked worker leaves normal on-demand loading in place.
     try { reportError("worker", error, { ...(typeof tags === "function" ? tags() : tags), fallback: true }); } catch {}
-    if (mine() && idle.get(key) === null) idle.delete(key);
+    if (idle.get(key) === null) idle.delete(key);
   });
 }
 
-// Wait for a worker on its way, so a job can claim it.
-export const arrival = (key) => starting.get(key)?.done;
-
-// Send the idle worker another message, or change the first one of a worker on
-// its way. False when there is neither.
+// Send another message to the idle worker, if there is one.
 export function ask(key, message) {
-  const start = starting.get(key), worker = idle.get(key);
-  if (start) start.message = message;
-  else if (!worker || worker.ready) return false;
-  else worker.postMessage(message);
+  const worker = idle.get(key);
+  if (!worker || worker.ready) return false;
+  worker.postMessage(message);
   return true;
 }
 
@@ -128,7 +115,6 @@ export function keep(key, worker, tags) {
 }
 
 export function release(key) {
-  starting.delete(key);
   idle.get(key)?.terminate();
   idle.delete(key);
 }
