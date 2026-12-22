@@ -152,6 +152,14 @@ test("a prepared worker proves the GPU first, then answers photos without loadin
   assert.equal(input.closed, 1, "the photo's pixels are freed");
 });
 
+test("a preload answers once the GPU is ready, and again when it already was", async () => {
+  const w = worker();
+  await w.send({ preload: true });
+  await w.send({ preload: true });
+  assert.deepEqual(w.posted, [{ status: "Loading model…" }, { loaded: true, cache: true }, { loaded: true, cache: true }]);
+  assert.deepEqual(w.counts(), { runs: 1, sessions: 1 });
+});
+
 test("the mask makes nearly solid and nearly clear pixels exact", async () => {
   const alphas = figure();
   const w = worker({ alphas });
@@ -236,7 +244,7 @@ const context = () => ({ tool: { id: "cutout" }, signal: new AbortController().s
 // inference.js keeps its choice for the page, so these run in order on one copy.
 test("a GPU failure sends the photo to the CPU and the page stays there", async t => {
   page(t);
-  const { cutoutOnGpu } = await import(inferenceModule);
+  const { cutoutOnGpu, infer, preload } = await import(inferenceModule);
   const { hold, release } = await import("../src/tools/warm.js");
   const picture = { width: 40, height: 30 }, failed = { error: "Device lost", errorName: "Error", errorStage: "model_infer", errorCode: "webgpu_device_lost" };
   hold("cutout");
@@ -249,6 +257,14 @@ test("a GPU failure sends the photo to the CPU and the page stays there", async 
     assert.equal(await cutoutOnGpu(ctx, {}), picture);
     assert.deepEqual(made.map(w => [w.jobs, !!w.dead]), [[2, true], [1, false]]);
     assert.equal(ctx.gpuFailed, undefined);
+    release("cutout");
+    hold("cutout");
+  });
+  await t.test("loading before there is a photo warms the worker the photo uses", async t => {
+    const made = workers(t, [{ loaded: true, cache: true }, { result: picture }]);
+    await preload({ ...context(), preloadOnly: true }, "cutout");
+    assert.equal(await cutoutOnGpu(context(), {}), picture);
+    assert.deepEqual(made.map(w => [w.jobs, !!w.dead]), [[2, false]]);
     release("cutout");
     hold("cutout");
   });
@@ -265,5 +281,11 @@ test("a GPU failure sends the photo to the CPU and the page stays there", async 
     assert.equal(ctx.gpuFailed, "gpu_lost");
     assert.equal(await cutoutOnGpu(context(), {}), undefined);
     assert.equal(made.length, 1);
+  });
+  await t.test("and loading before the next photo gets the CPU ready", async t => {
+    const made = workers(t, [{ loaded: true, cache: true }, { result: "png" }]);
+    await preload({ ...context(), preloadOnly: true }, "cutout");
+    assert.equal(await infer(context(), "cutout", "photo"), "png");
+    assert.deepEqual(made.map(w => w.jobs), [2]);
   });
 });

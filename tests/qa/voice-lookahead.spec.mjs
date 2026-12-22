@@ -1,5 +1,6 @@
 import { capture } from "./capture-metrics.mjs";
 import { test, expect, rpc, localMedia } from "./fixture.mjs";
+import models from "../../src/tools/model-files.json" with { type: "json" };
 
 // A chat card renders the start of its script before Play. A mocked inference
 // worker sets the device speed. Everything else is real: the card bundle, the
@@ -247,4 +248,17 @@ test("@voice without a GPU the website renders nothing before Play", async ({ pa
   await write(page, script);
   await page.waitForTimeout(1500);
   expect(await asked(page)).toEqual([]);
+});
+
+test("@voice a saved voice is ready on the next visit, so the pause still renders", async ({ page }) => {
+  // Stand-in saved files. The mocked engine never reads them.
+  await page.addInitScript(async names => {
+    const cache = await caches.open("transformers-cache");
+    for (const name of names) await cache.put("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + name, new Response("x"));
+  }, Object.keys(models["Kokoro-82M-v1.0-ONNX"].files));
+  await openSite(page, 0.05, true);
+  await page.reload();
+  await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device");
+  await write(page, script);
+  await expect.poll(() => asked(page), { timeout: 10_000 }).toEqual(sentences.slice(0, 1));
 });

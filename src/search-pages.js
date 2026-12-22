@@ -271,18 +271,18 @@ export const SEARCH_PAGES = [
   {
     path: "/upscale-small-image",
     tool: "upscale",
-    title: "Free Small Image Upscaler | Enlarge up to 3× | ToolDrawer",
+    title: "Free Small Image Upscaler | Enlarge up to 4× | ToolDrawer",
     description:
-      "Enlarge a small logo, icon or thumbnail up to 3× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
-    h1: "Enlarge a small image up to 3×",
+      "Enlarge a small logo, icon or thumbnail up to 4× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
+    h1: "Enlarge a small image up to 4×",
     lede: "Try a small JPG, PNG or WebP. Check the edges at 100% before you save the PNG. The original can be up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
     sections: [
       {
         h: "Enlarge a 240 × 160 photo for a slide",
         steps: [
           "Open [Image Upscaler with a small photo](/upscale#example) and choose Upscale the butterfly sample.",
-          "At 100%, compare the wing edges in Original and Enhanced. Lower Detail if a second outline appears along the wing.",
-          "Choose Save PNG at the full 3× size. Check the saved image properties for 720 × 480 pixels. For a smaller slide image, enter 480 in Export width to get 480 × 320.",
+          "Zoom in and drag the divider across the wing edges. Lower Detail if a second outline appears along the wing.",
+          "Choose Save PNG at the full 4× size. Check the saved image properties for 960 × 640 pixels. For a smaller slide image, enter 480 in Export width to get 480 × 320.",
         ],
       },
       {
@@ -295,9 +295,9 @@ export const SEARCH_PAGES = [
         h: "Check the edges before saving",
         steps: [
           "Choose a small image. Your browser downloads the model and enlarges the image on your device.",
-          "Choose View at 100%. Switch between Original and Enhanced to compare curves, thin lines and lettering.",
-          "Return to Enhanced. Lower Detail if you see a bright outline around an edge.",
-          "Keep the full 3× size or enter a smaller Export width. Check the height beside it and choose Save PNG.",
+          "Zoom in and drag the divider to compare curves, thin lines and lettering.",
+          "Lower Detail if you see a bright outline around an edge.",
+          "Keep the full 4× size or enter a smaller Export width. Check the height beside it and choose Save PNG.",
         ],
       },
       {
@@ -842,24 +842,24 @@ function workflowPages() {
       lede: "Type the new width in Export width before you save. For a 320 × 180 thumbnail, enter 640 and the height becomes 360.",
       sections: [
         { h: "Set the size", steps: [
-          "Choose the thumbnail and wait for Enhanced.",
+          "Choose the thumbnail and wait for the comparison to appear.",
           "Enter the width in Export width. The height beside it follows the shape of the image.",
           "Look at diagonal edges at 100%. If you see a bright line beside them, lower Detail. Then choose Save PNG.",
         ] },
         { h: "Compared with ordinary resizing", p: [
-          "We shrank a drawn 640 × 360 picture to 320 × 180, enlarged it again and compared it with the original. This tool scored 35.9 dB. Ordinary bicubic resizing scored 33.2. Higher is closer to the original.",
+          "We shrank a drawn 640 × 360 picture to 320 × 180, enlarged it again and compared it with the original. The 3× CLI model scored 35.9 dB. Ordinary bicubic resizing scored 33.2. Higher is closer to the original.",
           "The PNG is larger too. It went from 5 KB to 57 KB. To judge by eye, compare [a 224 pixel macaw](/examples/macaw.webp) with [the 672 pixel version](/examples/macaw-3x.webp).",
         ] },
         { h: "Do it in a terminal", code: "npx -y tooldrawer upscale thumb.png --width 640 -o thumb-640.png",
-          after: "The widest result is 3× the source. Asking for 1280 here stops with “Width must be an integer from 1 to 960.”" },
+          after: "The CLI supports up to 3× and the website supports up to 4×. Asking for 1280 here stops with “Width must be an integer from 1 to 960.”" },
       ],
       faq: [
         { q: "Will my image fit?", a: "It can have up to 600,000 pixels. 1,024 × 576 fits. 1,280 × 720 does not, because one side is over 1,024." },
-        { q: "Can I run it twice to go past 3×?", a: "Only while the first result still fits those limits. The second pass works from estimated detail, so look for a larger original first." },
+        { q: "Can I run it twice to go past 4×?", a: "Only while the first result still fits those limits. The second pass works from estimated detail, so look for a larger original first." },
       ],
     },
     "/enlarge-transparent-png": {
-      description: "Enlarge a small transparent PNG up to 3× and keep it transparent. What happened to a 256 pixel badge, and how large it will look on a slide.",
+      description: "Enlarge a small transparent PNG up to 4× and keep it transparent. What happened to a 256 pixel badge, and how large it will look on a slide.",
       lede: "Transparency is kept. A 256 × 256 test badge became 768 × 768 with fully clear corners and a solid middle.",
       sections: [
         { h: "What we measured on the badge", list: [

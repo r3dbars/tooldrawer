@@ -115,10 +115,10 @@
   }
 }
 @media screen{
-  .app #sound svg,.app .hd #sound span,.app .hd #sound:after,
+  .app #sound svg,.app :is(.hd, .site-sound) #sound span,.app :is(.hd, .site-sound) #sound:after,
   #sound[aria-pressed=true] .mute,#sound[aria-pressed=false] .waves{display:none}
-  .app .hd #sound{order:2;flex:none;background:none;box-shadow:none;padding:0;width:44px;justify-content:center;color:var(--purple-ink)}
-  .app .hd #sound svg{display:block;width:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  .app :is(.hd, .site-sound) #sound{order:2;flex:none;background:none;box-shadow:none;padding:0;width:44px;justify-content:center;color:var(--purple-ink)}
+  .app :is(.hd, .site-sound) #sound svg{display:block;width:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
   .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){max-width:540px;margin-inline:auto}
   .app [data-panel=voice]:not([hidden]){display:block;padding:0}
   .app [data-panel=voice] .stage{padding:10px var(--pad)}
@@ -127,7 +127,7 @@
   .v-avatar{width:40px;height:40px;flex:none;stroke:white;stroke-width:3;stroke-linecap:round;border-radius:14px;background:#5324df}
   .v-label{margin-right:auto;color:var(--text)}
   .v-label small{display:block;color:var(--mute);font-weight:500;font-size:13px}
-  .app .hd button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
+  .app :is(.hd, .site-sound) button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
   .voice-row button.hear{border:0}
   .td-keys [data-key=play].play:not(.is-playing) .i-pause,.td-keys [data-key=play].play:not(.is-loading) .i-spin,.td-keys [data-key=play]:is(.is-playing,.is-loading) .i-play{display:none}
   #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:min(54vh,380px);overflow-y:auto;overscroll-behavior:contain;padding:2px}

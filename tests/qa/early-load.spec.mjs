@@ -1,38 +1,55 @@
-// Pressing Choose loads the model while the file picker is open, so the first
-// file does not wait for the whole download. Opening the page downloads none.
+// The website downloads a model on open only when this device has none
+// (model-download.spec.mjs). On a later visit nothing is in memory yet, so
+// pressing Choose gets the saved model ready while the file picker is open.
+import { capture } from "./capture-metrics.mjs";
 import { test, expect } from "./fixture.mjs";
 
-const MODEL = {
-  upscale: /super-resolution-10/,
-  cutout: /ormbg/,
-  "clean-audio": /rnnoise/,
-  transcribe: /moonshine/,
-};
-for (const [id, model] of Object.entries(MODEL)) {
-  test(`@${id} Choose starts the model download before a file is picked`, async ({ page, context }) => {
-    const asked = [];
-    // Model files, which the mirror names by hash, and the runtime's WebAssembly.
-    context.on("request", (r) => { if (model.test(r.url()) || /models\.tooldrawer\.app|\.wasm$/.test(r.url())) asked.push(r.url()); });
+const pickKey = (page, id) => id === "transcribe" ? page.locator("#tx-pickBtn") : page.locator(`main[data-panel="${id}"] .pick`);
+async function choose(page, id) {
+  const picker = page.waitForEvent("filechooser");
+  await pickKey(page, id).click();
+  await picker;
+}
+for (const [id, model] of Object.entries({ upscale: "upscale", cutout: "segment", "clean-audio": "denoise", transcribe: "moonshine" })) {
+  test(`@site @${id} Choose gets a saved model ready before a file is picked`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
+    const events = await capture(page);
+    const loads = () => events.filter(e => e.event === "model_load" && e.model_id === model).map(e => e.action);
     await page.goto("/" + id);
-    const choose = id === "transcribe" ? page.locator("#tx-pickBtn") : page.locator(`main[data-panel="${id}"] .pick`);
-    await expect(choose).toBeVisible();
+    await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device", { timeout: 90_000 });
+    await expect.poll(loads).toContain("ready");
+    await page.reload();
+    await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device");
     await page.waitForTimeout(1500);
-    expect(asked, "opening the page").toEqual([]);
-    const picker = page.waitForEvent("filechooser");
-    await choose.click();
-    await picker;
-    await expect.poll(() => asked.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    events.length = 0;
+    await choose(page, id);
+    await expect.poll(loads, { timeout: 30_000 }).toContain("ready");
+    // Choosing again finds it in memory, and the tool still works.
+    events.length = 0;
+    await choose(page, id);
+    await page.waitForTimeout(1000);
+    expect(loads()).toEqual([]);
   });
 }
 
-test("@upscale a data-saving connection waits for the file", async ({ page, context }) => {
+const WEIGHTS = /realesr-general-x4v3\.onnx/;
+test("@site @upscale a data-saving connection waits for the file", async ({ page, context }) => {
   const asked = [];
-  context.on("request", (r) => { if (MODEL.upscale.test(r.url())) asked.push(r.url()); });
+  context.on("request", r => { if (WEIGHTS.test(r.url())) asked.push(r.url()); });
   await page.addInitScript(() => Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true, effectiveType: "4g" } }));
   await page.goto("/upscale");
-  const picker = page.waitForEvent("filechooser");
-  await page.locator('main[data-panel="upscale"] .pick').click();
-  await picker;
+  await choose(page, "upscale");
   await page.waitForTimeout(1500);
   expect(asked).toEqual([]);
+});
+
+test("@site @upscale a cancelled download waits for the file", async ({ page, context }) => {
+  const asked = [];
+  await context.route(WEIGHTS, async route => { asked.push(route.request().url()); });
+  await page.goto("/upscale");
+  await expect.poll(() => asked.length).toBe(1);
+  await page.getByRole("button", { name: "Cancel model download" }).click();
+  await choose(page, "upscale");
+  await page.waitForTimeout(1500);
+  expect(asked.length).toBe(1);
 });
