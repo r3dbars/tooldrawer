@@ -36,6 +36,8 @@ function accepted(events) {
 
 test("@telemetry @upscale a prewarm whose cached model cannot start is reported at its stage, and the job fails fast with the same cause", async ({ page }) => {
   const { events } = await capture(page);
+  // On the CPU path. A GPU that cannot start falls back to it (upscale-gpu.spec.mjs).
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
   await page.goto("/health");
   // The saved model is good, and this browser's runtime cannot start it. (A
   // damaged copy never reaches a session: model-recovery.spec.mjs.)

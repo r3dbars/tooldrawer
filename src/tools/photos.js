@@ -3,7 +3,7 @@ import { el, button, encodePng, line, nextTask, outputName, save, scrollSafe } f
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { applyDetail, lumaDiff, UPSCALE_DETAIL } from "./photo-detail.js";
-import { infer } from "./inference.js";
+import { enlargePhoto } from "./inference.js";
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
@@ -128,7 +128,7 @@ async function enlarge(ctx, file, step) {
     const web = typeof __SITE_BUILD__ !== "undefined";
     const scale = web ? 4 : 3;
     const expected = width * height * (web ? 48 : 9);
-    const enhanced = await infer(ctx, "upscale", { width, height, rgb: rgba });
+    const enhanced = await enlargePhoto(ctx, { width, height, rgb: rgba });
     ctx.signal.throwIfAborted();
     step("output");
     ctx.measure?.("upscale_invalid_detail", 1, enhanced?.length === expected ? 0 : 1);

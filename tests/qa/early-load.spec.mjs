@@ -12,13 +12,13 @@ import { test, expect } from "./fixture.mjs";
 
 const chooseButton = (page, id) => id === "transcribe" ? page.locator("#tx-pickBtn") : page.locator(`main[data-panel="${id}"] .pick`);
 
-const WEIGHTS = /realesr-general-x4v3\.onnx/;
+const WEIGHTS = url => url.startsWith(webUpscaler.object) || url === webUpscaler.url;
 for (const [who, device] of Object.entries({
   "a data-saving connection": { connection: { saveData: true, effectiveType: "4g" } },
   "a slow connection": { connection: { saveData: false, effectiveType: "3g" } },
 })) test(`@site @upscale ${who} waits for the file`, async ({ page, context }) => {
   const asked = [];
-  context.on("request", r => { if (WEIGHTS.test(r.url())) asked.push(r.url()); });
+  context.on("request", r => { if (WEIGHTS(r.url())) asked.push(r.url()); });
   await page.addInitScript((device) => {
     for (const [key, value] of Object.entries(device)) Object.defineProperty(navigator, key, { configurable: true, value });
   }, device);
@@ -98,6 +98,7 @@ const TOOLS = {
   "cutout": { ...studio("cutout", "public/examples/daisy.png"), model: "segment", bucket: "transformers-cache" },
   "cutout cpu": { ...studio("cutout", "public/examples/daisy.png"), cpu: true, model: "segment", bucket: "transformers-cache" },
   "upscale": { ...studio("upscale", "public/examples/butterfly.png"), model: "upscale", bucket: "tooldrawer-compact-v1" },
+  "upscale cpu": { ...studio("upscale", "public/examples/butterfly.png"), cpu: true, model: "upscale", bucket: "tooldrawer-compact-v1" },
   "clean-audio": { ...studio("clean-audio", "public/examples/original.mp3"), model: "denoise" },
   "transcribe": {
     id: "transcribe", file: "public/examples/jfk.wav", model: "moonshine", bucket: "transformers-cache",
@@ -173,9 +174,9 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     await expect(line(page)).toBeHidden();
     await expect(tool.retry(page)).toBeHidden();
     each(host);
-    // The GPU cutout asks for its runtime early, then again from the browser's
-    // cache, which this file's model host turns off.
-    if (name !== "cutout") expect(engines.length, engines.join("\n")).toBe(new Set(engines).size);
+    // The photo tools' GPU workers ask for their runtime early, then again from
+    // the browser's cache, which this file's model host turns off.
+    if (!["cutout", "upscale"].includes(name)) expect(engines.length, engines.join("\n")).toBe(new Set(engines).size);
     await expect.poll(() => loads(events, tool)).toEqual(["start ready"]);
     await expect.poll(() => events.find((e) => e.event === "run_finished")?.warm ?? false).toBe(false);
   });
@@ -255,6 +256,8 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     await expect(tool.retry(page)).toBeHidden();
     const picker = await choose(page, tool);
     await picker.setFiles(tool.file);
+    // Wait for the failure itself. The progress line says "download" too.
+    if (tool.id !== "transcribe") await expect(tool.retry(page)).toBeVisible({ timeout: 60_000 });
     await expect(tool.error(page)).toContainText(/connection|download/i, { timeout: 60_000 });
     host.back();
     await tool.retry(page).click();
@@ -352,7 +355,6 @@ for (const [name, tool] of Object.entries(TOOLS)) {
   });
 
   lab(`@${tool.id} @lab ${name}: the backup host takes over when the first refuses`, async ({ page, host }) => {
-    lab.skip(name === "upscale", "This file has one host");
     host.refuse = (url) => /models\.tooldrawer\.app/.test(url) ? 503 : false;
     const events = await open(page, tool);
     await ready(page);
@@ -393,8 +395,8 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     await expect.poll(() => loads(events, tool)).toEqual(["start ready"]);
   });
 
-  if (name.startsWith("cutout") || name === "upscale") lab(`@${tool.id} @lab ${name}: a damaged saved copy is replaced on Choose, not by opening`, async ({ page, host }) => {
-    const url = name === "upscale" ? webUpscaler.url
+  if (/^(?:cutout|upscale)/.test(name)) lab(`@${tool.id} @lab ${name}: a damaged saved copy is replaced on Choose, not by opening`, async ({ page, host }) => {
+    const url = tool.id === "upscale" ? webUpscaler.url
       : "https://huggingface.co/onnx-community/ormbg-ONNX/resolve/main/onnx/model_quantized.onnx";
     await page.goto("/health");
     await page.evaluate(async ({ bucket, url }) => (await caches.open(bucket)).put(url, new Response(new Uint8Array(4096).fill(7))), { bucket: tool.bucket, url });
