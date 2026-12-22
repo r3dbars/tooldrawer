@@ -14,16 +14,19 @@ const KEY = "ormbg-ONNX", WEIGHTS = "onnx/model_quantized.onnx";
 
 let choice, broken = false;
 // Which worker removes backgrounds on this page: "cutout" (CPU), or
-// "cutout-gpu" / "cutout-gpu32" with 16-bit or 32-bit weights. Decided once.
+// "cutout-gpu" / "cutout-gpu32" with 16-bit or 32-bit weights. Decided once,
+// except on a slow network or with data saver: those can end, so ask again.
 export function cutoutRunner(tool) {
-  return choice ??= (async () => {
-    const chosen = (type, cpu_reason) => {
-      noteBackend({ tool, model_id: "segment", backend: cpu_reason ? "wasm" : "webgpu", cpu_reason });
-      return type;
-    };
-    // Chat panels run in frames nobody has tried this in yet.
-    if (typeof __SITE_BUILD__ === "undefined") return chosen("cutout", "cpu_only");
-    const n = navigator, policy = cpuPolicyReason(n);
+  if (choice) return choice;
+  const chosen = (type, cpu_reason) => {
+    noteBackend({ tool, model_id: "segment", backend: cpu_reason ? "wasm" : "webgpu", cpu_reason });
+    return type;
+  };
+  // Chat panels run in frames nobody has tried this in yet.
+  if (typeof __SITE_BUILD__ === "undefined") return choice = Promise.resolve(chosen("cutout", "cpu_only"));
+  const n = navigator, policy = cpuPolicyReason(n);
+  if (policy === "slow_net" || policy === "save_data") return Promise.resolve(chosen("cutout", policy));
+  return choice = (async () => {
     if (policy || !n.gpu) return chosen("cutout", policy || "no_webgpu");
     try {
       const { adapter } = await requestAdapterOnce(n.gpu, { tool, model_id: "segment" });
