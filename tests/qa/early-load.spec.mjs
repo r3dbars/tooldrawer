@@ -31,11 +31,13 @@ for (const [who, device] of Object.entries({
 });
 
 // ---- A model host this file controls. ----
-const HOSTS = /^https:\/\/(?:models\.tooldrawer\.app|huggingface\.co)\//;
+// The Audio Enhancer's backup is its npm package.
+const HOSTS = /^https:\/\/(?:models\.tooldrawer\.app|huggingface\.co|cdn\.jsdelivr\.net\/npm\/@shiguredo)\//;
 const { models = {} } = await readFile("src/tools/model-files.json", "utf8").then((s) => { const m = JSON.parse(s); return { models: m.models ?? m }; });
 // The backup host's address for a file, and its hash on the mirror.
-const hashes = new Map(Object.entries(models).flatMap(([name, { files, repo, revision }]) =>
-  Object.entries(files ?? {}).map(([path, { sha256 }]) => [`https://huggingface.co/${repo || "onnx-community/" + name}/resolve/${revision}/${path}`, sha256])));
+const hashes = new Map(Object.entries(models).flatMap(([name, { files, repo, revision, npm }]) =>
+  Object.entries(files ?? {}).map(([path, { sha256 }]) => [npm ? `https://cdn.jsdelivr.net/npm/${npm}/${path}`
+    : `https://huggingface.co/${repo || "onnx-community/" + name}/resolve/${revision}/${path}`, sha256])));
 const copies = new Map();
 function bytesOf(url) {
   const sha = hashes.get(url) ?? /\/v1\/([0-9a-f]{64})\.bin/.exec(url)?.[1];
@@ -171,7 +173,9 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     await expect(line(page)).toBeHidden();
     await expect(tool.retry(page)).toBeHidden();
     each(host);
-    expect(engines.length, engines.join("\n")).toBe(new Set(engines).size);
+    // The GPU cutout asks for its runtime early, then again from the browser's
+    // cache, which this file's model host turns off.
+    if (name !== "cutout") expect(engines.length, engines.join("\n")).toBe(new Set(engines).size);
     await expect.poll(() => loads(events, tool)).toEqual(["start ready"]);
     await expect.poll(() => events.find((e) => e.event === "run_finished")?.warm ?? false).toBe(false);
   });
@@ -251,10 +255,11 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     await expect(tool.retry(page)).toBeHidden();
     const picker = await choose(page, tool);
     await picker.setFiles(tool.file);
-    await expect(tool.retry(page)).toBeVisible({ timeout: 60_000 });
-    await expect(tool.error(page)).toContainText(/connection|download/i);
+    await expect(tool.error(page)).toContainText(/connection|download/i, { timeout: 60_000 });
     host.back();
-    await tool.retry(page).click();
+    // Speech to Text keeps only recordings for a retry. A file is chosen again.
+    if (tool.id === "transcribe") await (await choose(page, tool)).setFiles(tool.file);
+    else await tool.retry(page).click();
     await tool.done(page);
     await expect(tool.retry(page)).toBeHidden();
     await expect.poll(() => loads(events, tool).filter((l) => l === "start ready").length).toBe(1);
@@ -410,9 +415,10 @@ for (const [name, tool] of Object.entries(TOOLS)) {
 
 // The runtime loads and the weights arrive, but the GPU's numbers are wrong.
 lab("@cutout @lab a GPU that fails its check while loading costs no second download", async ({ page, host, context }) => {
-  await context.route(/onnxruntime-web@[^/]+\/dist\/ort\.webgpu\.min\.mjs/, (route) => route.fulfill({
+  await context.route(/onnxruntime-web@[^/]+\/dist\/ort\.(?:webgpu|jspi)\.min\.mjs/, (route) => route.fulfill({
     contentType: "text/javascript", headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" },
-    body: "export const env = { wasm: {} }; export class Tensor { constructor() {} dispose() {} }" +
+    body: "const device = { lost: new Promise(() => {}), pushErrorScope() {}, popErrorScope: async () => null };" +
+      "export const env = { wasm: {}, webgpu: { device } }; export class Tensor { constructor() {} dispose() {} }" +
       "export const InferenceSession = { create: async () => ({ run: async () => ({ alphas: { getData: async () => new Float32Array(1024 * 1024).fill(1), dispose() {} } }) }) };" }));
   const tool = TOOLS.cutout, events = await open(page, tool);
   lab.skip(!events.some((e) => e.backend === "webgpu"), "No hardware GPU here");
