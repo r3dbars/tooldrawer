@@ -146,7 +146,8 @@ export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other", "none
 
 // Which file of a model a load or failure is about, and how it arrived.
 export const ASSET_KINDS = ["weights", "tokenizer", "lexicon", "voice", "runtime", "other"];
-export const TRANSFER_KINDS = ["stream", "native", "gzip", "parts", "cache", "other"];
+// `early`: downloaded from the press of Choose, before the person had picked a file.
+export const TRANSFER_KINDS = ["stream", "native", "gzip", "parts", "cache", "other", "early"];
 // Which Kokoro file served the model (`compact`): the compact file (`used`),
 // browser storage (`cached`), or why the original downloaded. `guard` comes
 // only from older builds.
