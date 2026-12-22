@@ -1,40 +1,40 @@
 /* Tool switcher rows. Instant states: no motion while typing. */
-:where(body.standalone) .dr-list .dr-item {
+:where(:is(body.standalone,.home-picker)) .dr-list .dr-item {
   border-radius: var(--td-radius);
   transition: none;
 }
-:where(body.standalone) .dr-list .dr-item[aria-current="true"] {
+:where(:is(body.standalone,.home-picker)) .dr-list .dr-item[aria-current="true"] {
   background: var(--td-soft);
   box-shadow: inset 0 0 0 1px var(--td-line);
 }
-:where(body.standalone) .dr-list .dr-item[aria-current="true"]::after {
+:where(:is(body.standalone,.home-picker)) .dr-list .dr-item[aria-current="true"]::after {
   border-color: var(--td-accent);
 }
-:where(body.standalone) .dr-list .dr-item[aria-current="true"] .dr-ico {
+:where(:is(body.standalone,.home-picker)) .dr-list .dr-item[aria-current="true"] .dr-ico {
   color: var(--td-ink);
 }
 /* One selection ring, drawn inside so rows never shift. */
-:where(body.standalone) .dr-list .dr-item.kb {
+:where(:is(body.standalone,.home-picker)) .dr-list .dr-item.kb {
   background: var(--td-soft);
   box-shadow: inset 0 0 0 1px var(--td-line);
   outline: 2px solid var(--td-ring);
   outline-offset: -2px;
 }
-:where(body.standalone) .dr-list .dr-item.kb[aria-current="true"] {
+:where(:is(body.standalone,.home-picker)) .dr-list .dr-item.kb[aria-current="true"] {
   outline-color: var(--td-gold);
 }
 @media (hover: hover) {
-  :where(body.standalone) .dr-list button.dr-item:hover:not(.kb, [aria-current="true"]) {
+  :where(:is(body.standalone,.home-picker)) .dr-list button.dr-item:hover:not(.kb, [aria-current="true"]) {
     background: var(--td-soft);
     box-shadow: none;
   }
 }
 @media (forced-colors: active) {
-  :where(body.standalone) .dr-list .dr-item[aria-current="true"] {
+  :where(:is(body.standalone,.home-picker)) .dr-list .dr-item[aria-current="true"] {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }
-  :where(body.standalone) .dr-list .dr-item.kb {
+  :where(:is(body.standalone,.home-picker)) .dr-list .dr-item.kb {
     outline: 2px solid Highlight;
   }
 }

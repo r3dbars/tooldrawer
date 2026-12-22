@@ -329,7 +329,7 @@ export function makeArt(comparison, mixPlayer, motion, views, descriptions, choo
   }
   function animate() {
     cancelAnimationFrame(frame);
-    if (!canvas || !state.visible || document.hidden || chooser.open) return;
+    if (!canvas || !state.visible || document.hidden || chooser.drawerOpen) return;
     const moving = () =>
       !motion.matches &&
       (item === 3 ? !!transition || !mixPlayer.paused : !state.stopped || (state.track && !state.track.paused));

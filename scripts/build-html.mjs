@@ -645,11 +645,11 @@ async function runBuild() {
     ]);
 
     const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
-    const tpl = ui("template.html").replace("{{tool-switch}}", toolSwitch).replace("{{sound-switch}}", soundSwitch);
+    const tpl = ui("template.html").replace("{{drawer}}", ui("drawer.html")).replace("{{drawer-css}}", ui("drawer.css")).replace("{{tool-switch}}", toolSwitch).replace("{{sound-switch}}", soundSwitch);
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
-    const theme = minifyCss(["apps", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
+    const theme = minifyCss(["apps", "picker", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
       .replace(/\.standalone(?![\w-])/g, ".td-theme");
     const panelCss = css + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
@@ -797,7 +797,10 @@ async function runBuild() {
     }
     const js = compactChat(outMap.get("tools"), "module").replace("__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
-    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild);
+    const intent = Object.entries(site.metafile.outputs).find(([, info]) =>
+      info.entryPoint?.replaceAll("\\", "/").endsWith("src/tools/intent.js"));
+    if (!intent) throw Error("Missing standalone search chunk");
+    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, "/" + path.basename(intent[0]));
     const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
