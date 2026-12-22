@@ -34,7 +34,11 @@ const alphas = (page, bytes) => page.evaluate(async base64 => {
   const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
   g.drawImage(bitmap, 0, 0);
   const at = (x, y) => g.getImageData(x, y, 1, 1).data[3];
-  return { size: [bitmap.width, bitmap.height], ball: at(450, 300), edge: at(300, 300), wall: at(800, 60), strip: at(20, 300) };
+  // Alpha a person cannot see, which other apps still select and trim around.
+  let unclean = 0;
+  const { data } = g.getImageData(0, 0, bitmap.width, bitmap.height);
+  for (let i = 3; i < data.length; i += 4) if ((data[i] > 0 && data[i] < 5) || (data[i] > 250 && data[i] < 255)) unclean++;
+  return { unclean, size: [bitmap.width, bitmap.height], ball: at(450, 300), edge: at(300, 300), wall: at(800, 60), strip: at(20, 300) };
 }, bytes.toString("base64"));
 
 // Detailed reports, so the events name their backend. All are answered locally.
@@ -53,7 +57,7 @@ async function checked(page) {
   await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
   const save = studio.getByRole("button", { name: "Save transparent PNG", exact: true });
   const result = await alphas(page, await download(page, save, /-cutout\.png$/));
-  expect(result).toEqual({ size: [900, 600], ball: 255, edge: 255, wall: 0, strip: 0 });
+  expect(result).toEqual({ unclean: 0, size: [900, 600], ball: 255, edge: 255, wall: 0, strip: 0 });
   await expect(studio.getByRole("button", { name: "Retry", exact: true })).toBeHidden();
   return studio;
 }
@@ -112,10 +116,11 @@ for (const [name, body] of Object.entries(failures)) {
 
 test("@cutout a GPU lost in the middle of a photo moves that photo to the CPU", async ({ page, context }) => {
   const events = await reports(page);
-  // The real runtime, on a device that goes away once the photo is running.
+  // The real runtime, on a device that goes away once the model has the photo.
   const lose = `const ask = GPUAdapter.prototype.requestDevice;
     GPUAdapter.prototype.requestDevice = async function (...a) { return self.device = await ask.apply(this, a); };
-    addEventListener("message", ({ data }) => { if (data?.input) self.photo = true; });
+    const post = self.postMessage;
+    self.postMessage = function (m, ...a) { if (m.singlePassUnits) self.photo = true; return post.call(this, m, ...a); };
     const submit = GPUQueue.prototype.submit;
     GPUQueue.prototype.submit = function (...a) { submit.apply(this, a); if (self.photo) self.device.destroy(); };\n`;
   await context.route(RUNTIME, async route => {
@@ -124,8 +129,6 @@ test("@cutout a GPU lost in the middle of a photo moves that photo to the CPU", 
   });
   await page.goto("/cutout");
   test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
-  // Load the model first, so the loss lands in the photo and not in the load.
-  await studioOf(page).getByRole("button", { name: "Try a sample" }).waitFor();
   await cutOut(page);
   await expect.poll(() => events.find(e => e.event === "run_finished")).toEqual(expect.objectContaining({ action: "step_complete", backend: "wasm" }));
 });

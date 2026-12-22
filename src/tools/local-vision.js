@@ -347,7 +347,7 @@ export async function cutout(ctx, file) {
   // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
   // largest canvas Safari allows.
   let source;
-  const original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
+  let original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
   if (ctx.signal.aborted) {
     release(original);
     ctx.signal.throwIfAborted();
@@ -362,7 +362,19 @@ export async function cutout(ctx, file) {
   });
   // Read the file again, for when a GPU restart cleared the canvas with the photo.
   const reread = () => raster(file, false, undefined, { maxSide: 4096, apart: true });
-  async function onCpu(original) {
+  if (pixels) {
+    before = original;
+    ctx.cleanup(() => release(before));
+    pic = paint(pixels);
+    // With the photo blank too, the GPU restarted and nothing said so.
+    if (!solid(pic) && !solid(original)) pic = before = null;
+    else ctx.measure?.("cutout_images", 1, 0);
+  }
+  if (!pic) {
+    if (pixels || ctx.gpuFailed) {
+      release(original);
+      original = await reread();
+    }
     // Pass the PNG Blob directly into the worker instead of a blob: URL so
     // sandboxed chat iframes that block worker fetch("blob:...") still decode it.
     input = await png(original, true);
@@ -373,25 +385,9 @@ export async function cutout(ctx, file) {
       reportOnce("output", fault("encode_failed"), { tool: "cutout" }, e);
       throw e;
     }
-    return blob;
-  }
-  if (pixels) {
-    before = original;
-    ctx.cleanup(() => release(before));
-    pic = paint(pixels);
-    if (solid(pic) || solid(original)) ctx.measure?.("cutout_images", 1, 0);
-    else {
-      // The photo is blank too: the GPU restarted and nothing said so.
-      release(pic);
-      pic = before = null;
-    }
-  }
-  if (!pic) {
-    const cleared = pixels || ctx.gpuFailed;
-    if (cleared) release(original);
     // Chat sandboxes can block blob: images even after successful inference.
     // Decode the PNG directly, and reuse these pixels for colored exports.
-    pic = await raster(await onCpu(cleared ? await reread() : original), false, undefined, { maxSide: 4096 });
+    pic = await raster(blob, false, undefined, { maxSide: 4096 });
   }
   ctx.cleanup(() => release(pic));
   ctx.signal.throwIfAborted();
@@ -417,7 +413,7 @@ export async function cutout(ctx, file) {
       if (!before) {
         before = await raster(input, false, undefined, { maxSide: 4096 });
         ctx.cleanup(() => release(before));
-        redraw(before, reread);
+        restore(before, reread);
       }
       if (ctx.signal.aborted) return;
       before.className = "before";
@@ -483,7 +479,7 @@ export async function cutout(ctx, file) {
     setSaving(true);
     feedback.textContent = "Preparing PNG…";
     try {
-      const result = await fromPicture((picture) => flatten(picture, color));
+      const result = await flatten(await picture(), color);
       if (cancelled()) return;
       feedback.textContent = "";
       await save(result, outputName(file.name, color === "#fff" ? "cutout-white.png" : "cutout-dark.png"));
@@ -515,15 +511,15 @@ export async function cutout(ctx, file) {
     try {
       let input;
       if (scale === 1) input = await encoded();
-      else input = await fromPicture((picture) => {
+      else {
         const canvas = el("canvas");
         canvas.width = w;
         canvas.height = h;
         const g = canvas.getContext("2d");
         g.imageSmoothingQuality = "high";
-        g.drawImage(picture, 0, 0, w, h);
-        return png(canvas, true);
-      });
+        g.drawImage(await picture(), 0, 0, w, h);
+        input = await png(canvas, true);
+      }
       if (inactive() || revision !== ctx.activation) return;
       ctx.openLocal("upscale", new File([input], outputName(file.name, "cutout.png"), { type: "image/png" }));
     } catch (error) {
@@ -546,51 +542,33 @@ export async function cutout(ctx, file) {
   const notes = [], subject = solid(pic);
   if (width < source.w || height < source.h) notes.push(`Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`);
   if (!subject) notes.push("No clear subject found. Try a photo where the subject stands out.");
-  // A GPU restart clears every canvas on the page without an error. Use what
-  // `make` got from the picture only if the picture is still there afterwards.
-  // Starting over clears it as well, and then nothing should be cut out again.
-  const there = () => !subject || inactive() || solid(pic);
-  async function fromScreen(make) {
-    const made = there() && await make(pic).catch((e) => {
-      if (there()) throw e;
-    });
-    return there() && made;
-  }
-  const encode = async () => await fromScreen(png) || onCpu(await reread());
   // Encode once the picture is up, so a save has it ready. A failed attempt
   // reports itself and is tried again by the save.
-  const encoded = () => blob ??= encode().catch((e) => {
+  const encoded = () => blob ??= png(pic).then((made) => {
+    // A PNG of a picture that has gone is not the picture.
+    if (subject && !inactive() && !solid(pic)) throw fault("encode_failed");
+    return made;
+  }).catch((e) => {
     blob = null;
     throw e;
   });
-  async function fromPicture(make) {
-    const made = await fromScreen(make);
-    if (made) return made;
-    const copy = await raster(await encoded(), false, undefined, { maxSide: 4096, apart: true });
-    try {
-      return await make(copy);
-    } finally {
-      release(copy);
-    }
-  }
-  // Once the browser can draw again, put back what it cleared.
-  function redraw(canvas, find) {
+  // A GPU restart clears every canvas on the page without an error. Draw from
+  // the PNG while the picture is gone, and put it back once the browser can.
+  const saved = async () => raster(await encoded(), false, undefined, { maxSide: 4096, apart: true });
+  const picture = async () => !subject || solid(pic) ? pic : saved();
+  function restore(canvas, source) {
     canvas.addEventListener("contextrestored", async () => {
-      let copy;
       try {
-        feedback.textContent = "Restoring the picture…";
-        copy = await find();
+        const copy = await source();
         if (!inactive()) canvas.getContext("2d").drawImage(copy, 0, 0);
-        feedback.textContent = "";
+        release(copy);
       } catch {
         feedback.textContent = "This picture was cleared. Choose the photo again.";
-      } finally {
-        release(copy);
       }
     });
   }
-  redraw(pic, async () => raster(await encoded(), false, undefined, { maxSide: 4096, apart: true }));
-  if (before) redraw(before, reread);
+  restore(pic, saved);
+  if (before) restore(before, reread);
   ctx.show(
     stage,
     ...notes.map((text) => el("div", "note", text)),

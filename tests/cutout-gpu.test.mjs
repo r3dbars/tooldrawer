@@ -133,8 +133,9 @@ function worker({ alphas = figure(), saved = true, create, wasm = {} } = {}) {
   class Canvas {
     constructor(w, h) { Object.assign(this, { width: w, height: h }); }
     getContext() {
-      const data = new Uint8ClampedArray(this.width === SIDE ? AREA * 4 : 0);
-      return { fillRect() {}, drawImage() {}, putImageData: f => { self.mask = f.data; }, getImageData: () => ({ data }) };
+      const data = this.data = new Uint8ClampedArray(this.width * this.height * 4);
+      return { fillRect() {}, drawImage: from => { if (from.data?.length === data.length) data.set(from.data); },
+        putImageData: f => { self.mask = f.data; data.set(f.data); }, getImageData: () => ({ data: data.slice() }) };
     }
     transferToImageBitmap() { return { width: this.width, height: this.height }; }
   }
@@ -190,7 +191,8 @@ test("the mask makes nearly solid and nearly clear pixels exact", async () => {
   const w = worker({ alphas });
   await w.send({ prepare: true });
   alphas.set([0, 4.9 / 255, 5 / 255, 128.9 / 255, 250.5 / 255, 251 / 255 + 1e-6, 1]);
-  await w.send({ input: photo() });
+  // A photo of the mask's own size, so no pixel moves.
+  await w.send({ input: { ...photo(), width: SIDE, height: SIDE } });
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(i => w.self.mask[i * 4 + 3]), [0, 0, 5, 128, 250, 255, 255]);
 });
 

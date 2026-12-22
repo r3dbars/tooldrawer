@@ -185,22 +185,24 @@ export function cutoutGpu(file, loadCached, toFloat) {
     }
     const alphas = await run(pixels);
     // A solid subject can stop just short of opaque, and the background can
-    // keep a faint trace. Make both exact, as the CPU pipeline does.
+    // keep a faint trace. Both become exact, as in the CPU pipeline.
+    const exact = a => a < 5 ? 0 : a > 250 ? 255 : a;
     let total = 0;
-    for (let i = 0; i < AREA; i++) {
-      const a = Math.floor(alphas[i] * 255);
-      total += px[i * 4 + 3] = a < 5 ? 0 : a > 250 ? 255 : a;
-    }
+    for (let i = 0; i < AREA; i++) total += exact(px[i * 4 + 3] = Math.floor(alphas[i] * 255));
     // Not a number anywhere: 16-bit weights can overflow on one photo and not on others.
     if (Number.isNaN(total)) throw coded("The GPU gave a wrong result", "webgpu_validation");
     // Nothing or everything is a rare answer, and a failing GPU's likeliest one.
     if (!total || total === 255 * AREA) await selfCheck(run);
     g.putImageData(frame, 0, 0);
-    // Keep the photo where the mask is. Its own transparency multiplies in.
+    // At the photo's size, because resizing the mask makes more faint pixels.
     const { c: out, g: o } = canvas(width, height);
-    o.drawImage(photo, 0, 0);
-    o.globalCompositeOperation = "destination-in";
     o.drawImage(small, 0, 0, width, height);
+    const mask = o.getImageData(0, 0, width, height), m = mask.data;
+    for (let i = 3; i < m.length; i += 4) m[i] = exact(m[i]);
+    o.putImageData(mask, 0, 0);
+    // Keep the photo where the mask is. Its own transparency multiplies in.
+    o.globalCompositeOperation = "source-in";
+    o.drawImage(photo, 0, 0);
     return out.transferToImageBitmap();
   }
 
