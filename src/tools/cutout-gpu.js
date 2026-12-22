@@ -79,19 +79,29 @@ export function cutoutGpu(file, loadCached, toFloat) {
     }
   }
 
+  // Whether WebAssembly here can wait for the GPU by itself (JSPI). The runtime
+  // has a build for that with the same math, 3.1 MB to download instead of 5.5,
+  // which also starts sooner. It needs the newer exceptions too: this is the
+  // runtime's own check for both, which its later versions do for us.
+  function canPause() {
+    return "Suspending" in WebAssembly && typeof WebAssembly.promising === "function" && WebAssembly.validate(new Uint8Array(
+      [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 10, 1, 8, 1, 1, 105, 31, 64, 0, 11, 11]));
+  }
+
   async function load() {
     stage = "model_fetch";
     // Read this now. A look in an empty cache ends before the runtime arrives.
     const cachedOnly = self.onlyCachedModels;
     // The runtime and the weights come from different hosts. Fetch both at once.
     const runtime = (async () => {
+      const [module, wasm] = canPause() ? ["ort.jspi.min.mjs", "jspi"] : ["ort.webgpu.min.mjs", "asyncify"];
       let base = "https://cdn.jsdelivr.net/npm/" + file.runtime + "/dist/", ort;
       try {
-        ort = await import(base + "ort.webgpu.min.mjs");
+        ort = await import(base + module);
       } catch {
         // Take the module and its WASM from the same backup host.
         base = "https://fastly.jsdelivr.net/npm/" + file.runtime + "/dist/";
-        ort = await import(base + "ort.webgpu.min.mjs");
+        ort = await import(base + module);
       }
       ort.env.wasm.wasmPaths = base;
       // The GPU does the work. More threads only take longer to start.
@@ -99,7 +109,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
       ort.env.logLevel = "error";
       // On a first visit, get the WASM while the weights download. The runtime
       // asks for the same URL later and finds it in the browser's cache.
-      if (!cachedOnly) fetch(base + "ort-wasm-simd-threaded.asyncify.wasm").then(r => r.arrayBuffer()).catch(() => {});
+      if (!cachedOnly) fetch(base + "ort-wasm-simd-threaded." + wasm + ".wasm").then(r => r.arrayBuffer()).catch(() => {});
       return ort;
     })();
     runtime.catch(() => {});
@@ -110,11 +120,22 @@ export function cutoutGpu(file, loadCached, toFloat) {
     stage = "model_session";
     const ort = await runtime;
     const session = await ort.InferenceSession.create(toFloat(saved, file.half), { executionProviders: ["webgpu"] });
+    const device = await ort.env.webgpu.device, kinds = ["validation", "out-of-memory", "internal"];
+    // A call can wait forever on a GPU that is gone, for example after a driver restart.
+    const gone = device.lost.then(() => { throw coded("GPU device lost", "webgpu_device_lost"); });
+    gone.catch(() => {});
     const run = async pixels => {
+      // The runtime can miss a GPU error, such as too little memory, and answer
+      // with zeros. Collect every error this run causes.
+      for (const kind of kinds) device.pushErrorScope(kind);
       const input = new ort.Tensor("float32", pixels, [1, 3, SIDE, SIDE]);
-      const { alphas } = await session.run({ pixel_values: input });
+      const { alphas } = await Promise.race([session.run({ pixel_values: input }), gone]);
       try {
-        return await alphas.getData();
+        const answer = await Promise.race([alphas.getData(), gone]);
+        const errors = await Promise.race([Promise.all(kinds.map(() => device.popErrorScope())), gone]);
+        const error = errors.find(Boolean);
+        if (error) throw coded(error.message || "The GPU reported an error", errors[1] ? "webgpu_oom" : "webgpu_validation");
+        return answer;
       } finally {
         alphas.dispose();
         input.dispose();
@@ -164,17 +185,24 @@ export function cutoutGpu(file, loadCached, toFloat) {
     }
     const alphas = await run(pixels);
     // A solid subject can stop just short of opaque, and the background can
-    // keep a faint trace. Make both exact, as the CPU pipeline does.
-    for (let i = 0; i < AREA; i++) {
-      const a = Math.floor(alphas[i] * 255);
-      px[i * 4 + 3] = a < 5 ? 0 : a > 250 ? 255 : a;
-    }
+    // keep a faint trace. Both become exact, as in the CPU pipeline.
+    const exact = a => a < 5 ? 0 : a > 250 ? 255 : a;
+    let total = 0;
+    for (let i = 0; i < AREA; i++) total += exact(px[i * 4 + 3] = Math.floor(alphas[i] * 255));
+    // Not a number anywhere: 16-bit weights can overflow on one photo and not on others.
+    if (Number.isNaN(total)) throw coded("The GPU gave a wrong result", "webgpu_validation");
+    // Nothing or everything is a rare answer, and a failing GPU's likeliest one.
+    if (!total || total === 255 * AREA) await selfCheck(run);
     g.putImageData(frame, 0, 0);
-    // Keep the photo where the mask is. Its own transparency multiplies in.
+    // At the photo's size, because resizing the mask makes more faint pixels.
     const { c: out, g: o } = canvas(width, height);
-    o.drawImage(photo, 0, 0);
-    o.globalCompositeOperation = "destination-in";
     o.drawImage(small, 0, 0, width, height);
+    const mask = o.getImageData(0, 0, width, height), m = mask.data;
+    for (let i = 3; i < m.length; i += 4) m[i] = exact(m[i]);
+    o.putImageData(mask, 0, 0);
+    // Keep the photo where the mask is. Its own transparency multiplies in.
+    o.globalCompositeOperation = "source-in";
+    o.drawImage(photo, 0, 0);
     return out.transferToImageBitmap();
   }
 
