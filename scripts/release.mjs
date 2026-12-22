@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { score } from "./loop/contracts.mjs";
 import { saveCommit, writeGateScores } from "./loop/gate-scores.mjs";
@@ -76,12 +76,26 @@ export function requirePublishedPackage(spec = packageVersion(),
     "Publish the package from packages/tooldrawer first, then run the release again.");
 }
 
-function verify(sha) {
+function originUrl() {
+  const url = git("remote", "get-url", "origin");
+  requireState(git("remote", "get-url", "--push", "--all", "origin") === url,
+    "Use one matching origin for fetching and pushing a historical release.");
+  return url;
+}
+
+function verify(sha, fromOrigin = null) {
+  requireState(!git("rev-parse", "--show-prefix"), "Release from the checkout root only.");
+  if (fromOrigin) requireState(originUrl() === fromOrigin, "Release checkouts must have the same origin.");
   requireState(git("branch", "--show-current") === "dev", "Release from dev only.");
   requireState(!git("status", "--porcelain"), "Commit your changes before releasing.");
   requireState(git("rev-parse", "HEAD") === sha, "The reviewed commit has changed.");
-  run("git", "fetch", "--tags", "origin", "main", "dev");
-  requireState(git("rev-parse", "origin/dev") === sha, "Local dev must match origin/dev.");
+  run("git", "fetch", "--tags", "origin", "refs/heads/main:refs/remotes/origin/main", "refs/heads/dev:refs/remotes/origin/dev");
+  if (fromOrigin) {
+    requireState(git("merge-base", "origin/dev", sha) === sha, "Candidate must be in the history of origin/dev.");
+    requireState(git("rev-parse", "origin/main") !== sha, "Candidate is already on main.");
+  } else {
+    requireState(git("rev-parse", "origin/dev") === sha, "Local dev must match origin/dev.");
+  }
   requireState(git("merge-base", "origin/main", sha) === git("rev-parse", "origin/main"),
     "Integrate the latest main into dev and review again.");
   requireState(!git("tag", "--points-at", sha, "--list", "live-*"), "Already released.");
@@ -124,10 +138,33 @@ export function requireScores(sha, { allow = null, gate = scoreGate, write = wri
   return result;
 }
 
+const shellArg = value => "'" + value.replaceAll("'", "'\\''") + "'";
+
+// A second clean clone keeps the target's dependencies, checks and build apart
+// from newer work on dev. Never reset a branch or copy scores between commits.
 async function release() {
-  const sha = git("rev-parse", "HEAD");
-  const { publish, allow, allowDrift } = parseReleaseArgs(process.argv.slice(2), sha);
-  verify(sha);
+  const args = process.argv.slice(2);
+  const historical = args[0] === "--from-dev";
+  const head = git("rev-parse", "HEAD");
+  let sha = head, fromOrigin = null, selection = "";
+  if (historical) {
+    const [, commit, directory] = args.splice(0, 3);
+    requireState(/^[0-9a-f]{40}$/.test(commit) && directory && !directory.startsWith("--"),
+      "Use --from-dev <full-commit> <checkout> before the other release flags.");
+    sha = commit;
+    verify(head);
+    fromOrigin = originUrl();
+    const root = realpathSync(directory);
+    requireState(root !== process.cwd(), "Use a separate clean checkout for --from-dev.");
+    selection = " --from-dev " + sha + " " + shellArg(root);
+    process.chdir(root);
+  }
+  const { publish, allow, allowDrift } = parseReleaseArgs(args, sha);
+  verify(sha, fromOrigin);
+  // Each version owns its package manifest, required benchmarks, score store,
+  // pinned Wrangler binary and deployment smoke tests (relative to import.meta.url).
+  const target = historical ? await import(pathToFileURL(join(process.cwd(), "scripts/release.mjs")).href)
+    : { requireCandidateScores, requirePublishedPackage, requireSamePackage, requireScores, publishRelease };
   // Bootstrap or rotate only the three ingestion secrets, with the approved
   // Worker version. Normal releases retain the existing Worker secrets.
   const secrets = process.env.TOOLDRAWER_SECRETS_FILE;
@@ -141,23 +178,23 @@ async function release() {
       && /^https:\/\/[a-f0-9]{16,64}@o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io\/\d+$/.test(values.SENTRY_DSN),
       "Expected only the three ToolDrawer telemetry secrets.");
   }
-  requireCandidateScores(sha);
-  requirePublishedPackage();
-  const drift = requireSamePackage(undefined, { allow: allowDrift });
+  target.requireCandidateScores(sha);
+  target.requirePublishedPackage();
+  const drift = target.requireSamePackage(undefined, { allow: allowDrift });
   run("node", "scripts/models.mjs", "--verify");
   run("node", "scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn");
   run("npm", "run", "check");
-  verify(sha);
-  const gate = requireScores(sha, { allow });
-  const allowFlag = (allow ? " --allow-regression " + JSON.stringify(allow) : "") +
-    (allowDrift ? " --allow-package-drift " + JSON.stringify(allowDrift) : "");
+  verify(sha, fromOrigin);
+  const gate = target.requireScores(sha, { allow });
+  const allowFlag = (allow ? " --allow-regression " + shellArg(allow) : "") +
+    (allowDrift ? " --allow-package-drift " + shellArg(allowDrift) : "");
   if (!publish) {
-    console.log("Checked only. After approval run npm run release -- --publish " + sha + allowFlag);
+    console.log("Checked only. After approval run npm run release --" + selection + " --publish " + sha + allowFlag);
     return;
   }
 
   const date = new Date().toISOString().slice(0, 10).replaceAll("-", "");
-  await publishRelease(sha, "live-" + date + "-" + sha.slice(0, 7), { secrets, gate, allow, allowDrift: drift.length ? allowDrift : null });
+  await target.publishRelease(sha, "live-" + date + "-" + sha.slice(0, 7), { secrets, gate, allow, allowDrift: drift.length ? allowDrift : null });
 }
 
 // The published release becomes the next baseline: keep its scores and the fact it shipped.
