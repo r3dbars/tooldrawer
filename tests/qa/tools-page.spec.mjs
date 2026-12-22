@@ -4,7 +4,26 @@ import { websiteApps } from "../../src/website.js";
 
 const live = TOOLS_CATALOG.filter(t => t.status === "live" && Object.hasOwn(websiteApps, t.id));
 
-test("@site @mobile all tools is reachable after the demos, from the homepage and from a tool", async ({ page }) => {
+test("@site @mobile tool menu shows only matching artwork and tool names", async ({ page }) => {
+  await page.goto("/transcribe");
+  await page.locator("#toolSwitch").click();
+  const menu = page.locator("#drawerSheet");
+  await expect(menu.locator(".dr-item")).toHaveText(Object.values(websiteApps));
+  await expect(menu.locator(".dr-ft, .dr-esc, #drawerBrowse, .kbd")).toHaveCount(0);
+  for (const id of Object.keys(websiteApps)) {
+    await expect(menu.locator(`[data-tool="${id}"] img`)).toHaveAttribute("src", `/art/tools/${id}.svg`);
+  }
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator("#toolSwitch").click();
+  await menu.locator('[data-cat="images"]').click();
+  await expect(menu.locator(".dr-item")).toHaveText(["Background Remover", "Image Upscaler"]);
+  await menu.locator('[data-tool="upscale"]').click();
+  await expect(page).toHaveURL("/upscale");
+});
+
+test("@site @mobile all tools is reachable after the demos and from the homepage", async ({ page }) => {
   await page.goto("/#show-upscale");
   // The homepage opens the list in place. Its link is /tools for a new tab or a page without scripts.
   const link = page.getByRole("link", { name: "Browse all tools" });
@@ -14,13 +33,8 @@ test("@site @mobile all tools is reachable after the demos, from the homepage an
   await expect(chooser).toBeVisible();
   await chooser.locator('a[href="/transcribe"]').tap();
   await expect(page.getByRole("main")).toHaveAttribute("data-panel", "transcribe");
-  await page.locator("#toolSwitch").tap();
-  await expect(page.locator("#drawerBrowse")).toHaveAttribute("href", "/tools");
-  await page.keyboard.press("Escape");
   await page.setViewportSize({width: 1280, height: 900});
-  await page.locator("#toolSwitch").click();
-  await page.locator("#drawerBrowse").click();
-  await expect(page).toHaveURL("/tools");
+  await page.goto("/tools");
   await page.locator('a[href="/voice"]').click();
   await expect(page.getByRole("main")).toHaveAttribute("data-panel", "voice");
   await page.getByRole("link", { name: "ToolDrawer home" }).click();

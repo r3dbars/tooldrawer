@@ -4,7 +4,6 @@ import { test, expect } from "./fixture.mjs";
 // the server's HTML has painted, so the result does not depend on the machine's speed.
 // The byte budget for the same pages is in tests/size-budget.test.mjs.
 const PAGES = ["/voice", "/transcribe", "/clean-audio", "/cutout", "/upscale", "/remove-background", "/clean-voice-memo", "/", "/install"];
-const PHOTOS = { "/cutout": 2, "/upscale": 2, "/remove-background": 2 };
 
 for (const [size, viewport] of Object.entries({ phone: { width: 412, height: 823 }, "small phone": { width: 320, height: 568 }, desktop: { width: 1350, height: 940 } })) {
   test(`@site @mobile nothing jumps while a page loads on a ${size}`, { tag: "@required" }, async ({ page }) => {
@@ -25,10 +24,7 @@ for (const [size, viewport] of Object.entries({ phone: { width: 412, height: 823
       release = Promise.withResolvers(); recordings = [];
       await page.goto(path, { waitUntil: "commit" });
       await page.locator("h1").waitFor();
-      // The photos belong to the page. They arrive while the tool's code is still on its way.
-      const photos = page.locator(".result-example img");
-      await expect(photos).toHaveCount(PHOTOS[path] ?? 0);
-      await photos.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+      await expect(page.locator(".result-example")).toHaveCount(0);
       await page.evaluate(() => document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))));
       const intro = page.locator("#intro");
       const before = await intro.count() && await intro.evaluate(node => [node.getBoundingClientRect().toJSON(), node.innerText]);
@@ -52,12 +48,11 @@ test("@site a link that opens another tool does not keep the first page's exampl
     await page.goto(path);
     await expect(page.getByRole("button", { name: "How it works" })).toBeVisible();
     await expect(page.locator(`main[data-panel="${tool}"]`)).toBeVisible();
-    if (tool === "voice") await expect(page.locator(".result-example")).toBeHidden();
-    else await expect(page.locator(".result-example")).toHaveAttribute("data-example", tool);
+    await expect(page.locator(".result-example")).toHaveCount(0);
   }
 });
 
-test("@site a recording that fails to download can be played once the connection is back", async ({ page }) => {
+test("@site a homepage recording that fails to download can be played once the connection is back", async ({ page }) => {
   const recording = /\/examples\/.*\.mp3/;
   await page.route(recording, route => route.abort());
   await page.goto("/");
@@ -70,16 +65,4 @@ test("@site a recording that fails to download can be played once the connection
   await page.unroute(recording);
   await play.click();
   await expect.poll(() => page.locator("#voice").evaluate(audio => audio.currentTime)).toBeGreaterThan(0.1);
-
-  await page.route(recording, route => route.abort());
-  await page.goto("/transcribe");
-  await expect(page.getByRole("button", { name: "How it works" })).toBeVisible();
-  const clip = page.locator(".result-example audio");
-  const failed = page.waitForEvent("requestfailed", request => recording.test(request.url()));
-  await clip.evaluate(audio => audio.play().catch(() => {}));
-  await failed;
-  await expect.poll(() => clip.evaluate(audio => [audio.error, audio.paused, audio.preload])).toEqual([null, true, "none"]);
-  await page.unroute(recording);
-  await clip.evaluate(audio => audio.play());
-  await expect.poll(() => clip.evaluate(audio => audio.currentTime)).toBeGreaterThan(0.1);
 });

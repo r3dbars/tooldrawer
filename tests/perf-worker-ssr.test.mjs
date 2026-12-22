@@ -142,9 +142,10 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
     assert.ok(out.includes(`<section id="tool-guide" data-tool="${tool.id}">`));
     assert.ok(out.includes(renderGuide(tool.id)));
     assert.ok(out.includes(`<div id="tool-panels"><main data-panel="${tool.id}"></main></div>`), tool.path + " holds the tool's place");
-    // Sample photos come with the page. Nothing in it downloads a recording.
+    // Samples load only after the visitor asks to try one.
     const photos = [...out.matchAll(/<img src="\/examples\/([\w-]+)\.webp"/g)].map(m => m[1]);
-    assert.deepEqual(photos, { cutout: ["studio", "studio-cutout"], upscale: ["dial", "dial-3x"] }[tool.id] ?? []);
+    assert.deepEqual(photos, []);
+    assert.doesNotMatch(out, /class="result-example"/);
     assert.doesNotMatch(out, /<audio(?![^>]* preload="none")/);
 
     const ldMatch = out.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);

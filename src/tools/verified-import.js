@@ -7,6 +7,7 @@
 // directly, right after its bytes passed the check (normally then from the
 // HTTP cache). That keeps the tool working in chat panels while still refusing
 // a file the CDN changed.
+import { compactBucket, noiseKey } from "./model-storage.js";
 import { installDelivery } from "./delivery.js";
 import { mirrorReason } from "../telemetry/fallback.js";
 
@@ -64,44 +65,71 @@ async function run(bytes, urls) {
 // models.tooldrawer.app, the original copy, then the pinned jsDelivr URL, each
 // checked block by block. stats collects the delivery's transfer and
 // fallback fields for the caller's load timer.
-export function deliveredImport(model, stats) {
+export function forgetImport(model) {
+  loaded.delete("https://cdn.jsdelivr.net/npm/" + model.npm + "/" + Object.keys(model.files)[0]);
+}
+
+export function deliveredImport(model, stats, onBytes, persist = false, signal) {
   const [[name, file]] = Object.entries(model.files);
   const url = "https://cdn.jsdelivr.net/npm/" + model.npm + "/" + name;
   let module = loaded.get(url);
   if (!module) {
-    module = deliver(url, model, file, stats);
+    module = deliver(url, model, file, stats, onBytes, persist, signal);
     loaded.set(url, module);
     module.catch(() => loaded.delete(url));
   }
   return module;
 }
 
-async function deliver(url, model, file, stats) {
+async function deliver(url, model, file, stats, onBytes, persist, signal) {
+  // The website keeps a removable copy of the bundled RNNoise weights.
+  // Check cached code against the pin before importing it, just like a fresh copy.
+  let cache, key;
+  if (persist && globalThis.crypto?.subtle) {
+    try {
+      key = noiseKey(file.sha256);
+      cache = await caches.open(compactBucket);
+      const hit = await cache.match(key);
+      if (hit) {
+        const bytes = await hit.arrayBuffer();
+        await checkDigest(bytes, file.sha256);
+        return run(bytes, [url]);
+      }
+    } catch { /* Storage unavailable or corrupt. Fetch the pinned copy. */ }
+  }
   // The host that answered last served the verified bytes: hosts are tried
   // one at a time. With no Cache Storage here, the first attempt may use the
   // HTTP cache, so a later direct import of that URL is normally a cache hit.
   let served = url;
   const scope = {
-    fetch: (target, init) => globalThis.fetch(target, init).then(response => {
-      if (response.ok) served = String(target);
-      return response;
-    }),
+    fetch: (target, init) => {
+      signal?.throwIfAborted();
+      const combined = signal && AbortSignal.any ? AbortSignal.any([signal, init.signal]) : signal || init.signal;
+      return globalThis.fetch(target, persist ? { ...init, signal: combined, cache: "no-store" } : init).then(response => {
+        if (response.ok) served = String(target);
+        return response;
+      });
+    },
   };
-  installDelivery({ runtime: model }, scope, stats);
+  installDelivery({ runtime: model }, scope, stats).onBytes = onBytes;
   let bytes;
   try {
-    bytes = await (await scope.fetch(url)).arrayBuffer();
+    bytes = await (await scope.fetch(url, { signal })).arrayBuffer();
+    signal?.throwIfAborted();
     await checkDigest(bytes, file.sha256);
   } catch (error) {
     // Delivery switches hosts only before it hands over a stream. A mirror
     // copy that fails a later block check left nothing behind, so take the
     // pinned source with its own integrity check.
-    if (served === url) throw error;
+    if (served === url || signal?.aborted) throw error;
     if (stats) {
       stats.mirror_fallback = true;
       stats.fallback_reason ??= mirrorReason(error?.code, error?.status);
     }
     return load(url, file.sha256);
+  }
+  if (cache) {
+    try { await cache.put(key, new Response(bytes)); } catch { /* Storage is optional. */ }
   }
   return run(bytes, [served, url]);
 }

@@ -4,7 +4,7 @@ import { DRAWERS } from "../../src/tools/drawers.js";
 const panel = page => page.locator("main:not([hidden]) .studio");
 const button = (p, name) => p.getByRole("button", { name, exact: true });
 async function ready(p) {
-  await expect(p.locator("progress")).toBeHidden({ timeout: 120_000 });
+  await expect(p.getByRole("progressbar")).toBeHidden({ timeout: 120_000 });
   await expect(p.locator(".readout")).toHaveText("");
 }
 async function png(page, data, x = 0, y = 0) {

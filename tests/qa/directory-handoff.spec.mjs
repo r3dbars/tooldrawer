@@ -1,8 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 
-// "Browse all" leaves the switcher for a page that lists every tool. What was
-// typed stays in the switcher: never in the address, storage or a request.
-test("@site Browse all opens the full list and leaves the typed search behind", async ({ page }) => {
+test("@site closing the tool menu keeps the search local", async ({ page }) => {
   const query = "zqxj kettle";
   const forms = [query, encodeURIComponent(query), query.replaceAll(" ", "+")];
   const leaks = [];
@@ -12,7 +10,10 @@ test("@site Browse all opens the full list and leaves the typed search behind", 
   await page.goto("/voice");
   await page.locator("#toolSwitch").click();
   await page.locator("#drawerSearch").fill(query);
-  await page.locator("#drawerBrowse").click();
+  await expect(page.locator("#drawerBrowse")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#drawerSheet")).toBeHidden();
+  await page.goto("/tools");
   await expect(page).toHaveURL(/\/tools$/);
   await expect(page.locator("#tools a.tool")).toHaveCount(5);
   expect(await page.evaluate(() => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]))).not.toContain(query);
