@@ -178,3 +178,10 @@ test("the proof page shows where each run happened and reads reports without a h
   assert.match(html, /<b>this Mac<\/b>: <span class="lamp bad">Fail/);
   assert.match(html, /<b>m1mac<\/b>: <span class="lamp ok">Pass.*mutations caught/);
 });
+
+test("the guide's table lists every proof and no other", () => {
+  const guide = readFileSync(new URL("../docs/proofs.md", import.meta.url), "utf8");
+  const listed = [...guide.split("| Proof | Needs |")[1].split("\n\n")[0].matchAll(/^\| `([a-z0-9-]+)` \|/gm)].map(m => m[1]);
+  const proofs = readdirSync(new URL("../scripts/proof/proofs/", import.meta.url)).filter(f => f.endsWith(".mjs")).map(f => f.slice(0, -4));
+  assert.deepEqual(listed.sort(), proofs.sort());
+});
