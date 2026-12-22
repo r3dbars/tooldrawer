@@ -256,6 +256,8 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     await expect(tool.retry(page)).toBeHidden();
     const picker = await choose(page, tool);
     await picker.setFiles(tool.file);
+    // Wait for the failure itself. The progress line says "download" too.
+    if (tool.id !== "transcribe") await expect(tool.retry(page)).toBeVisible({ timeout: 60_000 });
     await expect(tool.error(page)).toContainText(/connection|download/i, { timeout: 60_000 });
     host.back();
     await tool.retry(page).click();
