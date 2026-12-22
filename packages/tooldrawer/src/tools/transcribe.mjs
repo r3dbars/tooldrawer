@@ -8,7 +8,7 @@ import { inputError } from "../core/errors.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
 import { subtitles } from "../shared/formats.js";
-import { speechCuts } from "../shared/speech-cuts.js";
+import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
 import { captionLines, subtitleCues } from "../shared/subtitle-cues.js";
 
 const MODEL_KEY = "moonshine-tiny-ONNX";
@@ -318,8 +318,8 @@ async function loadMoonshine({ offline = false, signal, onProgress } = {}) {
     };
 
     const [encoder, decoder] = await stageStep("model_session", () => Promise.all([
-      ort.InferenceSession.create(encoderAsset.path, sessionOptions),
-      ort.InferenceSession.create(decoderAsset.path, sessionOptions),
+      ort.InferenceSession.create(encoderAsset.path ?? encoderAsset.bytes, sessionOptions),
+      ort.InferenceSession.create(decoderAsset.path ?? decoderAsset.bytes, sessionOptions),
     ]));
 
     const spec = inspectRuntimeSpec(encoder, decoder, config);
@@ -539,6 +539,8 @@ export async function transcribe({
         if (text === undefined) {
           runtime ??= await loadMoonshine({ offline, signal, onProgress });
           text = await decodeChunk(runtime, chunk.samples, { signal });
+          const span = !text && speechSpan(chunk.samples, SAMPLE_RATE);
+          if (span) text = await decodeChunk(runtime, chunk.samples.slice(...span), { signal });
           heard.add(key, text, 2 * text.length + key.length);
         }
         if (!text) continue;

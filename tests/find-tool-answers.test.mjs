@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { DRAWERS, FORMER_NAMES } from "../src/tools/drawers.js";
 import { TOOLS_CATALOG, getToolById } from "../src/worker/catalog.js";
-import { retiredTool } from "../src/tools/tool-names.js";
+import { OTHER_NAMES, retiredTool } from "../src/tools/tool-names.js";
 import { suggestCommand } from "../packages/tooldrawer/src/suggest.mjs";
 
 const FIVE = TOOLS_CATALOG.map((t) => t.id);
@@ -88,9 +88,12 @@ test("open_tool accepts the other names people use for a tool", async () => {
       }
     }
   }
-  for (const name of Object.values(names).flat()) {
-    const command = suggestCommand(name, { toolsOnly: true });
-    if (command) assert.equal(getToolById(command)?.id, getToolById(name)?.id, `CLI and server disagree on ${name}`);
+  // The CLI's hint knows the same names.
+  for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
+    for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
+      assert.equal(getToolById(known)?.id, id, `server: ${known}`);
+      assert.equal(getToolById(suggestCommand(known, { toolsOnly: true }))?.id, id, `CLI: ${known}`);
+    }
   }
 });
 

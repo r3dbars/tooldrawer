@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { access, constants, link, lstat, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { inputError } from "./errors.mjs";
 import { step } from "./stage.mjs";
 
@@ -32,6 +35,17 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600 } = {}) {
   }
 }
 
+/** A path as people and agents write it: relative, from the home folder (~/), or a file:// link. */
+export function localPath(value) {
+  if (/^~[\\/]/.test(value)) return join(homedir(), value.slice(2));
+  if (!/^file:\/\//i.test(value)) return resolve(value);
+  try {
+    return fileURLToPath(value);
+  } catch {
+    throw inputError(`Not a link to a file on this computer: ${value}`, "Pass the path itself, such as /home/you/photo.jpg.");
+  }
+}
+
 async function statOrNull(filePath) {
   try {
     return await stat(filePath);
@@ -45,6 +59,9 @@ function sameFileStats(a, b) {
   return Boolean(a && b && a.dev === b.dev && a.ino === b.ino);
 }
 
+const folderAsFileError = (target) =>
+  inputError(`Output path is a directory: ${target}`, "Pass a file path, not a directory.", { path: target });
+
 function outputExistsError(target) {
   return inputError(
     `Output file already exists: ${target}`,
@@ -56,9 +73,7 @@ function outputExistsError(target) {
 async function checkOutputTarget(target, { overwrite, inputPaths }) {
   const targetStat = await statOrNull(target);
   if (!targetStat) return null;
-  if (targetStat.isDirectory()) {
-    throw inputError(`Output path is a directory: ${target}`, "Pass a file path, not a directory.", { path: target });
-  }
+  if (targetStat.isDirectory()) throw folderAsFileError(target);
   for (const input of [inputPaths].flat()) {
     if (typeof input !== "string" || !input.trim()) continue;
     if (sameFileStats(targetStat, await statOrNull(resolve(input)))) {
@@ -79,11 +94,15 @@ const folderError = (err, dir) => FOLDER_CODES.has(err?.code)
   : err;
 
 // The output folder may not exist yet, so check the nearest one that does.
-async function checkOutputFolder(dir) {
-  let found;
-  while (!(found = await statOrNull(dir)) && dirname(dir) !== dir) dir = dirname(dir);
-  if (!found?.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
-  await access(dir, constants.W_OK | constants.X_OK);
+export async function assertOutputFolder(dir) {
+  try {
+    let nearest = dir, found;
+    while (!(found = await statOrNull(nearest)) && dirname(nearest) !== nearest) nearest = dirname(nearest);
+    if (!found?.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+    await access(nearest, constants.W_OK | constants.X_OK);
+  } catch (err) {
+    throw folderError(err, dir);
+  }
 }
 
 /**
@@ -93,13 +112,13 @@ async function checkOutputFolder(dir) {
  * Returns the resolved target path.
  */
 export async function assertOutputPathAllowed(filePath, { overwrite = false, inputPaths = [] } = {}) {
-  const target = resolve(filePath);
+  const target = localPath(filePath);
   try {
     if (await checkOutputTarget(target, { overwrite, inputPaths })) throw outputExistsError(target);
-    await checkOutputFolder(dirname(target));
   } catch (err) {
     throw folderError(err, dirname(target));
   }
+  await assertOutputFolder(dirname(target));
   return target;
 }
 
@@ -150,7 +169,7 @@ async function readableFile(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) {
     throw inputError("Input file path is required.", "Provide a path to an existing file.");
   }
-  const absPath = resolve(filePath);
+  const absPath = localPath(filePath);
   let info;
   try {
     info = await stat(absPath);
@@ -192,21 +211,36 @@ async function readableFile(filePath) {
   return absPath;
 }
 
-export function resolveOutputPath(inputPath, outOpt, defaultExt, suffix = "") {
-  if (typeof outOpt === "string" && outOpt.trim()) {
-    return resolve(outOpt);
+const isFolder = (path) => {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
   }
+};
 
-  const ext = defaultExt ? `.${String(defaultExt).replace(/^\.+/, "")}` : "";
-  const suf = suffix ? String(suffix) : "";
-
-  if (typeof inputPath === "string" && inputPath.trim()) {
-    const absInput = resolve(inputPath);
-    const { dir, name } = parse(absInput);
-    return join(dir, `${name}${suf}${ext}`);
+/**
+ * Where a tool saves its one file type: the path asked for, or
+ * <input name><suffix>.<ext> beside the input. A path without a file type gets
+ * the right one; another file type is an error that names the path to use.
+ */
+export function resolveOutputPath(inputPath, outputPath, ext, suffix = "") {
+  const asked = typeof outputPath === "string" ? outputPath.trim() : "";
+  if (!asked) {
+    const { dir, name } = parse(inputPath);
+    return join(dir, `${name}${suffix}.${ext}`);
   }
-
-  return join(process.cwd(), `output${suf}${ext}`);
+  const target = localPath(asked);
+  if (isFolder(target) || /[\\/]$/.test(asked)) throw folderAsFileError(target);
+  // "v1.2" and "3 p.m" are names, not file types.
+  const type = /\.([a-z][a-z0-9]{1,4})$/i.exec(target)?.[1].toLowerCase();
+  if (!type) return `${target}.${ext}`;
+  if (type === ext) return target;
+  throw inputError(
+    `This tool saves ${ext.toUpperCase()} files, not ${type.toUpperCase()}.`,
+    `Use ${asked.slice(0, -type.length)}${ext} as the output path.`,
+    { path: target },
+  );
 }
 
 export function formatBytes(bytes) {

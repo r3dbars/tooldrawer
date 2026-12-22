@@ -5,7 +5,7 @@ import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { speechCuts, firstCut, decodeFailure } from "./transcribe-chunks.js";
+import { speechCuts, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./asset-base.js";
 import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./drawers.js";
@@ -598,15 +598,14 @@ export function createTranscribeTool({
         while (queue.length && job === current) {
           const i = queue.shift();
           if (main && engine.ready) assist();
-          // A single chunk can transfer its buffer directly. Longer clips still
-          // need independent slices so the worker doesn't detach later samples.
-          const slice = totalChunks === 1 ? pcm : i < 0 ? pcm.slice(0, head) : pcm.slice(cuts[i], cuts[i + 1]);
+          const from = i < 0 ? 0 : cuts[i], to = i < 0 ? head : cuts[i + 1];
           heardAudio = true;
-          const seconds = slice.length / TARGET_SR;
+          const seconds = (to - from) / TARGET_SR;
           let began = performance.now(), res;
           stats.stage = engine.ready ? "infer" : "load";
           try {
-            res = await eng.run(slice, main ? event => {
+            // Each run gets its own copy: the worker detaches the buffer it is sent.
+            const hear = (from, to) => eng.run(pcm.slice(from, to), main ? event => {
               // The JavaScript engine reports how far it got through this chunk.
               if (event.phase === "infer") {
                 if (job === current && i === shown) setProgress(45 + 55 * (shown + Math.min(1, event.fraction || 0)) / totalChunks);
@@ -632,6 +631,9 @@ export function createTranscribeTool({
                 onStatus?.({ strong: "Loading", rest: " · speech model" });
               }
             } : undefined);
+            res = await hear(from, to);
+            const span = i >= 0 && job === current && !res.text.trim() && speechSpan(pcm.subarray(from, to), TARGET_SR);
+            if (span) res = await hear(from + span[0], from + span[1]);
           } catch (error) {
             // The engine already reported this failure (model_load failed
             // with its stage during a cold load, else the error itself) and

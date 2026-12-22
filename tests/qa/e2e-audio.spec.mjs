@@ -196,18 +196,19 @@ async function optIn(page) {
 // ---------- synthetic input ----------
 
 // A speech sample with generated broadband noise mixed in, as a 16-bit WAV.
-// Returns the file and its length in seconds.
-async function noisy() {
+// Returns the file and its length in seconds. `lead` adds seconds of noise alone in front.
+async function noisy(lead = 0) {
   const src = await readFile("public/examples/jfk.wav");
   let at = 12;
   while (src.toString("ascii", at, at + 4) !== "data") at += 8 + src.readUInt32LE(at + 4);
-  const start = at + 8, size = src.readUInt32LE(at + 4);
-  const out = Buffer.from(src);
+  const start = at + 8, gap = lead * src.readUInt32LE(28), size = src.readUInt32LE(at + 4) + gap;
+  const out = Buffer.concat([src.subarray(0, start), Buffer.alloc(gap), src.subarray(start)]);
+  out.writeUInt32LE(size, at + 4);
   let seed = 7;
   for (let i = start; i + 1 < start + size; i += 2) {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     const n = ((seed / 0x7fffffff) - 0.5) * 2400;
-    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(src.readInt16LE(i) + n))), i);
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(out.readInt16LE(i) + n))), i);
   }
   return { name: NAME + ".wav", mimeType: "audio/wav", buffer: out, seconds: size / src.readUInt32LE(28) };
 }
@@ -220,6 +221,13 @@ async function heard(page, bytes) {
   await expect(output).toContainText(/\w{4,}/, { timeout: 180_000 });
   return (await output.innerText()).toLowerCase();
 }
+
+// The recognizer answers nothing when a clip opens with a few seconds of room noise.
+test("@transcribe speech after a few seconds of room noise is heard", async ({ page }) => {
+  const { buffer } = await noisy(3);
+  const words = await heard(page, buffer);
+  expect(words).toContain("ask not what your country can do for you");
+});
 
 // ---------- simulated chat host ----------
 

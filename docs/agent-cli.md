@@ -60,7 +60,7 @@ tooldrawer install
 tooldrawer install cursor --yes --json
 ```
 
-Without a client name it sets up every one of those apps it finds. It runs the client's own `mcp add` command where one exists and adds one entry to the JSON settings file for the others. It shows each change and asks first. Outside a terminal, and with `--json`, it needs `--yes`. A file it edits gets a backup beside it, and other servers and unknown keys stay. It refuses a file it cannot parse and prints the entry to add by hand. An entry that is already right is left alone, so a repeat run changes nothing. It ends by starting the server the way the clients will and listing its tools. Exit code `1` means a client or the server failed. The setup for each client comes from `CLIENT_SETUP` in `src/client-setup.js`, copied into the package by `scripts/sync-cli-shared.mjs`.
+Without a client name it sets up every one of those apps it finds. It runs the client's own `mcp add` command where one exists and adds one entry to the JSON settings file for the others. It shows each change and asks first. Outside a terminal, and with `--json`, it needs `--yes`. An older entry that runs another command is updated in the client's settings file, because `claude mcp add` refuses an existing entry and the Codex and Gemini commands drop its environment. The change shows what the entry runs now, and `env` and other keys stay. A file it edits gets a backup beside it, and other servers and unknown keys stay. It refuses a file it cannot parse and prints the entry to add by hand. An entry that is already right is left alone, so a repeat run changes nothing. It ends by starting the server the way the clients will and listing its tools. Exit code `1` means a client or the server failed. The setup for each client comes from `CLIENT_SETUP` in `src/client-setup.js`, copied into the package by `scripts/sync-cli-shared.mjs`.
 
 Run this once before adding the server, and wait for it to finish. It downloads about 160 MB. Many clients stop waiting for a new server after 30 seconds, and `gemini mcp list` after 5.
 
@@ -204,15 +204,17 @@ Commands that use model files add two fields to their `--json` result, including
 { "ok": true, "path": "subject.png", "source": "network", "fallbacks": [{ "from": "mirror_gzip", "to": "mirror", "reason": "mirror_http_5xx" }] }
 ```
 
-When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Clean Up Audio uses no separate model file.
+`origin` is the pinned file on Hugging Face, tried last when the mirror fails. When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Clean Up Audio uses no separate model file.
 
-An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`, `extract`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`.
+An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`. The names come from `src/tools/tool-names.js`, which the hosted server uses too.
 
 Use `--offline` to prevent a model download. Clean Up Audio uses a bundled runtime. Install the package and prepare the cache before disconnecting. The `npx` launcher itself may need the network.
 
 ## Local tools
 
 Use `npx -y tooldrawer` in place of `tooldrawer` below if you have not installed the package globally. JSON examples show selected fields.
+
+Input and output paths can be relative, start with `~/` or be `file://` links. `speak` and `clean-audio` save WAV, and `cutout` and `upscale` save PNG. An output path without a file type gets the right one. Another type, such as `voice.mp3`, fails with exit code `2` before any work, and the hint gives the path to use. `--json` and `--quiet` also work before the command.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
@@ -235,7 +237,7 @@ tooldrawer speak "The red kite sailed over the dunes." --voice af_heart -o kite.
 }
 ```
 
-The first MCP call to a tool can take longer than the client waits, because it downloads the model. Run `tooldrawer cache prepare speak` first to avoid that. When a call carries a `progressToken`, the server sends `notifications/progress` about once a second, and a result that needed a download says so in `note`.
+The first MCP call to a tool can take longer than the client waits, because it downloads the model. Run `tooldrawer cache prepare speak` first to avoid that. If it does time out, call again: the download continues where it stopped. When a call carries a `progressToken`, the server sends `notifications/progress` about once a second, and a result that needed a download says so in `note`.
 
 A client that shows progress can wait as long as the job takes, because the message says how far it is (`Preparing audio: 12 of 45`). Some clients give up after 60 seconds. The server keeps each finished sentence or stretch of recording in memory for 10 minutes, so the same call again continues where the last one stopped. This covers `speak` and `transcribe`. Nothing kept this way is written to disk. A repeated `transcribe` reads the recording again from the start, about 5 seconds for each hour of WAV on an M5 Max, so pass a recording of many hours in parts to a client that ignores progress.
 
@@ -329,12 +331,12 @@ npx -y tooldrawer upscale photo.jpg --detail 75 --offline
 
 Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `upscale` or `cutout` by name. Clean Audio uses a bundled runtime. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
 
-Local processes with the same cache directory take turns downloading each missing model. Each reader verifies the bytes. A cancelled waiter leaves the active download alone. A crashed owner can leave a lock for up to 90 seconds. Cache status and clearing cover files named by the current manifest. Unrelated files, old revisions, in-progress downloads and other cache directories stay in place. Finish current commands before clearing to avoid repopulating the cache.
+Local processes with the same cache directory take turns downloading each missing model. Each reader verifies the bytes. A cancelled waiter leaves the active download alone. It says so while it waits. The lock of a killed process on the same computer is taken over after about 2 seconds, and any other abandoned lock after 30. A download that stops part way leaves `.download-<sha256>.part`, and the next run asks the host for the rest and checks the hash of the whole file. If the cache is full or cannot be written, a tool warns once on stderr and uses the checked model from memory for that run, while `cache prepare` fails and says what to change. Cache status and clearing cover files named by the current manifest, and clearing also removes their unfinished downloads. Unrelated files, old revisions and other cache directories stay in place. Finish current commands before clearing to avoid repopulating the cache.
 
 
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
 - **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
-- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Its separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
+- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. If the mirror fails, the pinned revision on Hugging Face is used. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Its separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
 - **Offline runs**: pass `--offline` once weights are cached to guarantee zero network requests.
 - **Inspect or clear cache**: `tooldrawer cache status --json` (and `tooldrawer cache clear`).
 

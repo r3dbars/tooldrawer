@@ -114,6 +114,15 @@ describe("tooldrawer CLI contract", () => {
     }
   });
 
+  it("takes --json and --quiet before the command", async () => {
+    const list = await runCli(["--json", "list"]);
+    assert.equal(parseCleanJsonStdout(list.stdout, "--json list").count, 5);
+    const wrong = await runCli(["--quiet", "--json", "spek"]);
+    assert.equal(wrong.code, 2);
+    assert.match(parseCleanJsonStdout(wrong.stdout, "--json spek").error.hint, /tooldrawer speak/);
+    assert.equal(parseCleanJsonStdout((await runCli(["--json"])).stdout, "--json alone").ok, false);
+  });
+
   it("prints the package version with --version", async () => {
     const res = await runCli(["--version"]);
     assert.equal(res.code, 0, res.stderr);

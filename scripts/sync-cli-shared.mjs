@@ -28,6 +28,7 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/pauses.js", "packages/tooldrawer/src/shared/pauses.js"],
   ["src/tools/voice-mix.js", "packages/tooldrawer/src/shared/voice-mix.js"],
   ["src/tools/formats.js", "packages/tooldrawer/src/shared/formats.js"],
+  ["src/tools/tool-names.js", "packages/tooldrawer/src/shared/tool-names.js"],
   ["src/connectors.js", "packages/tooldrawer/src/shared/connectors.js"],
   ["src/client-setup.js", "packages/tooldrawer/src/shared/client-setup.js"],
   ["src/telemetry/fallback.js", "packages/tooldrawer/src/shared/fallback.js"],

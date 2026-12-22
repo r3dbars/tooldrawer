@@ -13,6 +13,15 @@ if (compareVersions(process.versions.node, MIN_NODE) < 0) {
   process.exitCode = EXIT_CODES.UNSUPPORTED;
 } else {
   const { runCli } = await import("../src/cli.mjs");
+  const { releaseModelLocks } = await import("../src/core/model-lock.mjs");
+  // Let the next run start its download at once if this one is stopped.
+  process.once("exit", releaseModelLocks);
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => {
+      releaseModelLocks();
+      process.kill(process.pid, signal);
+    });
+  }
   const code = await runCli(process.argv.slice(2));
   if (typeof code === "number" && code !== 0) {
     process.exitCode = code;

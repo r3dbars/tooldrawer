@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
-import { formatBytes, stderrLog } from "./core/io.mjs";
+import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
@@ -374,15 +374,22 @@ function formatHumanList() {
   return lines.join("\n").trimEnd();
 }
 
+// Global options work before the command too: tooldrawer --json speak "Hi".
+function commandFirst(argv) {
+  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet"].includes(arg));
+  return at > 0 ? [argv[at], ...argv.slice(0, at), ...argv.slice(at + 1)] : argv;
+}
+
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  const first = String(argv?.[0] ?? "").toLowerCase();
+  argv = commandFirst(argv.map(String));
+  const first = argv[0]?.toLowerCase();
   const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
   const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
   const run = () => trackDelivery(() => executeCli(argv, io));
   return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
 }
 
-async function executeCli(argv, io) {
+async function executeCli(args, io) {
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -403,7 +410,6 @@ async function executeCli(argv, io) {
     }
   };
 
-  const args = Array.isArray(argv) ? argv.map(String) : [];
   const first = args[0];
 
   if (!first || first === "-h" || first === "--help") {
@@ -423,7 +429,7 @@ async function executeCli(argv, io) {
   const rawCommand = first.toLowerCase();
   const command = COMMAND_ALIASES.get(rawCommand) ?? rawCommand;
   const rest = args.slice(1);
-  let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(rest, "--json");
+  let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(args, "--json");
 
   try {
     if (command === "help") {
@@ -571,6 +577,7 @@ async function executeCli(argv, io) {
           const { prepareCache } = await import("./core/prepare.mjs");
           const info = await prepareCache(target.cliName, {
             voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
+            onProgress: createProgressLogger(writeErr, Boolean(values.quiet)),
           });
           writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info, ...deliveryFields() }) :
             `Ready for offline use — ${info.tool}${info.voice ? " (" + info.voice + ")" : ""}. Verified ${info.hashes.length} model files.`);
@@ -749,7 +756,7 @@ async function executeCli(argv, io) {
         let text;
         if (values["text-file"]) {
           try {
-            text = await readFile(values["text-file"], "utf8");
+            text = await readFile(localPath(values["text-file"]), "utf8");
           } catch (err) {
             throw inputError(
               `Could not read --text-file "${values["text-file"]}": ${err?.message || err}`,

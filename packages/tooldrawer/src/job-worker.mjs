@@ -1,6 +1,7 @@
 // The child process src/core/jobs.mjs starts. It loads the models, runs one
 // job at a time and never writes to the server's stdout.
 import { collect } from "./core/diagnostics.mjs";
+import { releaseModelLocks } from "./core/model-lock.mjs";
 
 const TOOLS = {
   speak: async () => (await import("./tools/speak.mjs")).speak,
@@ -24,5 +25,8 @@ process.on("message", async ({ cancel, tool, options }) => {
   send({ result, error, notes });
 });
 
+// Let the next run start its download at once if this one is stopped.
+process.once("exit", releaseModelLocks);
+process.once("SIGTERM", () => process.exit());
 // The server is gone, however it ended.
 process.on("disconnect", () => process.exit());

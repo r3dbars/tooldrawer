@@ -3,7 +3,7 @@ import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
-import { heicError } from "../core/heic.mjs";
+import { imageError } from "../core/image-error.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 
 const MODEL_KEY = "ormbg-ONNX";
@@ -108,7 +108,9 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       signal,
       onProgress:
         typeof onProgress === "function"
-          ? ({ loaded, total }) => {
+          ? (event) => {
+              const { loaded, total } = event;
+              if (loaded === undefined) return onProgress(event);
               const frac = total > 0 ? Math.min(1, loaded / total) : 0;
               onProgress({
                 stage: "model",
@@ -126,7 +128,7 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       message: "Initializing background removal model",
       progress: 0.4,
     });
-    const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.path, {
+    const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.path ?? asset.bytes, {
       executionProviders: ["cpu"],
       logSeverityLevel: 3,
     }));
@@ -216,13 +218,7 @@ export async function cutout({
     height = decoded.info.height;
   } catch (err) {
     if (signal?.aborted) throw err;
-    const heic = heicError(err, absInput);
-    if (heic) throw heic;
-    throw inputError(
-      `Could not decode image: ${String(err?.message || err).trim().split("\n").at(-1)}`,
-      "Provide a valid PNG, JPEG, WebP, AVIF, TIFF, or GIF image.",
-      { path: absInput },
-    );
+    throw imageError(err, absInput);
   }
   signal?.throwIfAborted();
 

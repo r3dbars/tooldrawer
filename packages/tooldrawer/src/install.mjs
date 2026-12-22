@@ -1,7 +1,8 @@
 // `tooldrawer install [client]`: add the local MCP server to the AI apps on this
 // computer. An app with its own `mcp add` command gets that command. The others
-// get one entry in their JSON settings file. Nothing is written before the
-// person has seen the change, and other settings are never touched.
+// get one entry in their JSON settings file, and so does an older entry in any
+// app. Nothing is written before the person has seen the change, and other
+// settings are never touched.
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -22,8 +23,8 @@ const START_TIMEOUT_MS = 180_000; // npx may download the package first
 const inHome = (...parts) => join(homedir(), ...parts);
 
 // Clients this command can set up. `saved` is where a client with its own add
-// command keeps its servers: read only, to leave an existing entry alone, since
-// `codex mcp add` and `gemini mcp add` replace one along with its environment.
+// command keeps its servers. An older entry is updated there, since `claude mcp
+// add` refuses one and `codex mcp add` and `gemini mcp add` drop its environment.
 // `folder` exists once the app has run.
 const CLIENTS = {
   "claude-code": { saved: () => join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json") },
@@ -59,12 +60,35 @@ async function readOrNull(file) {
   }
 }
 
-function hasServer(id, text) {
-  if (id === "codex") return new RegExp(`^\\s*\\[mcp_servers\\."?${LOCAL_NAME}"?\\]`, "m").test(text);
+const OURS = { command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args] };
+// Keep what the person added, such as env. An entry that starts no command is another kind of server.
+const updated = (old, ours) => ({ ...(typeof old?.command === "string" ? old : {}), ...ours });
+const withoutComments = (text) => text.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, "$1");
+
+const TOML_STRING = `"(?:[^"\\\\\n]|\\\\.)*"|'[^'\n]*'`;
+const tomlValue = (string) => string[0] === "'" ? string.slice(1, -1) : JSON.parse(string);
+
+// Codex keeps TOML, often with comments, so change only the two values. Returns
+// null without an entry, or { old, after }, with no `after` when it cannot tell.
+function codexEntry(text) {
+  const header = new RegExp(`^[ \\t]*\\[mcp_servers\\.(?:"${LOCAL_NAME}"|${LOCAL_NAME})\\].*$`, "m").exec(text);
+  if (!header) return null;
+  const from = header.index + header[0].length;
+  const length = text.slice(from).search(/^[ \t]*\[/m);
+  const to = length < 0 ? text.length : from + length;
+  const table = text.slice(from, to);
+  const command = new RegExp(`^([ \\t]*command[ \\t]*=[ \\t]*)(${TOML_STRING})`, "m");
+  const args = new RegExp(`^([ \\t]*args[ \\t]*=[ \\t]*)(\\[(?:[\\s,]|${TOML_STRING})*\\])`, "m");
+  const [, , oldCommand] = command.exec(table) ?? [], [, , oldArgs] = args.exec(table) ?? [];
+  if (!oldCommand || (!oldArgs && /^[ \t]*args\b/m.test(table))) return {};
   try {
-    return Boolean(JSON.parse(text).mcpServers?.[LOCAL_NAME]);
+    const old = { command: tomlValue(oldCommand), args: (oldArgs?.match(new RegExp(TOML_STRING, "g")) ?? []).map(tomlValue) };
+    const list = `[${OURS.args.map((arg) => JSON.stringify(arg)).join(", ")}]`;
+    const edited = (oldArgs ? table.replace(args, (_, name) => name + list) : table)
+      .replace(command, (_, name) => name + JSON.stringify(OURS.command) + (oldArgs ? "" : `\nargs = ${list}`));
+    return { old, after: text.slice(0, from) + edited + text.slice(to) };
   } catch {
-    return text.includes(`"${LOCAL_NAME}"`);
+    return {};
   }
 }
 
@@ -72,37 +96,58 @@ function hasServer(id, text) {
 async function planClient(id) {
   const { name, local } = clientSetup(id);
   const plan = { id, name };
-  if (local.command) {
-    if (!onPath(program(id))) return { ...plan, status: "failed", message: `The ${program(id)} command was not found. Install ${name} first.` };
-    const saved = await readOrNull(CLIENTS[id].saved()).catch(() => null);
-    if (saved !== null && hasServer(id, saved)) return { ...plan, status: "current" };
-    return { ...plan, status: "planned", command: local.command };
+  if (local.command && !onPath(program(id))) {
+    return { ...plan, status: "failed", message: `The ${program(id)} command was not found. Install ${name} first.` };
   }
-
-  const [[key, servers]] = Object.entries(local.config);
+  const add = { ...plan, status: "planned", command: local.command };
+  const config = local.config ?? { mcpServers: { [LOCAL_NAME]: OURS } };
+  const [[key, servers]] = Object.entries(config);
   const ours = servers[LOCAL_NAME];
   // Follow a link, so a settings file kept in a dotfiles folder stays one.
-  const file = await realpath(settingsFile(id)).catch(() => settingsFile(id));
-  const refuse = (why) => ({
-    ...plan, file, status: "failed",
-    message: `${why} Nothing was changed. Add this yourself: ${JSON.stringify(local.config)}`,
+  const saved = CLIENTS[id].saved?.() ?? settingsFile(id);
+  const file = await realpath(saved).catch(() => saved);
+  const refuse = (why, entry = JSON.stringify(config)) => ({
+    ...plan, file, status: "failed", message: `${why} Nothing was changed. Add this yourself: ${entry}`,
   });
-  let before, settings = {};
+  let before;
   try {
     before = await readOrNull(file);
-    if (before?.trim()) settings = JSON.parse(before.replace(/^\uFEFF/, ""));
-  } catch (err) {
-    return refuse(err instanceof SyntaxError ? `${file} is not plain JSON.` : `${file} could not be read.`);
+  } catch {
+    return refuse(`${file} could not be read.`);
   }
-  if (!isObject(settings) || !isObject(settings[key] ?? {})) return refuse(`${file} does not have the expected layout.`);
-  const old = settings[key]?.[LOCAL_NAME];
-  const entry = { ...(isObject(old) ? old : {}), ...ours };
+
+  if (id === "codex") {
+    const { old, after } = codexEntry(before ?? "") ?? { old: null };
+    if (old === null) return add;
+    if (!after) return refuse(`${file} has a ${LOCAL_NAME} entry this command cannot read.`, `command = "${OURS.command}", args = ${JSON.stringify(OURS.args)}`);
+    if (isDeepStrictEqual(old, OURS)) return { ...plan, file, status: "current" };
+    return { ...plan, file, status: "planned", before, after, entry: OURS, old, action: "update" };
+  }
+
+  const text = before?.replace(/^\uFEFF/, "") ?? "";
+  let settings = {}, plain = true;
+  try {
+    if (text.trim()) settings = JSON.parse(text);
+  } catch {
+    plain = false;
+    try {
+      settings = JSON.parse(withoutComments(text));
+    } catch {
+      if (local.command && !text.includes(`"${LOCAL_NAME}"`)) return add;
+      return refuse(`${file} is not plain JSON.`);
+    }
+  }
+  const old = settings?.[key]?.[LOCAL_NAME];
+  if (local.command && old === undefined) return add;
+  const entry = updated(old, ours);
   if (isDeepStrictEqual(old, entry)) return { ...plan, file, status: "current" };
+  if (!plain) return refuse(`${file} is not plain JSON.`);
+  if (!isObject(settings) || !isObject(settings[key] ?? {})) return refuse(`${file} does not have the expected layout.`);
   settings[key] = { ...settings[key], [LOCAL_NAME]: entry };
   const indent = /^[ \t]+(?=")/m.exec(before ?? "")?.[0] ?? "  ";
   const after = JSON.stringify(settings, null, indent) + "\n";
   return {
-    ...plan, file, status: "planned", before, entry: ours,
+    ...plan, file, status: "planned", before, entry: ours, old,
     after: before?.includes("\r\n") ? after.replaceAll("\n", "\r\n") : after,
     action: before === null ? "create" : old === undefined ? "add" : "update",
   };
@@ -117,7 +162,8 @@ function describe(plan) {
     add: `add to ${plan.file} (a backup is saved beside it)`,
     update: `update in ${plan.file} (a backup is saved beside it)`,
   }[plan.action];
-  return `${plan.name}: ${what}\n  "${LOCAL_NAME}": ${JSON.stringify(plan.entry)}`;
+  const now = typeof plan.old?.command === "string" ? `\n  It now runs: ${[plan.old.command].concat(plan.old.args ?? []).join(" ")}` : "";
+  return `${plan.name}: ${what}\n  "${LOCAL_NAME}": ${JSON.stringify(plan.entry)}${now}`;
 }
 
 async function applyPlan(plan) {

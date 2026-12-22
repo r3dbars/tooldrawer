@@ -8,7 +8,7 @@ How ToolDrawer gets model files to the browser, checks them and keeps them. For 
 - Files are served from the public R2 bucket `tooldrawer-models` at `https://models.tooldrawer.app/v1/<sha256>.bin`. The key is the lowercase hex SHA-256 of the original file. Objects never change.
 - A file with a `gzip` size is first requested as `<sha256>.bin.gz`. The browser decodes it, and the decoded bytes are checked against the original hashes.
 - A file with a `compact` entry (the two Kokoro weight files and the Erase MI-GAN file) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
-- If the preferred copy fails, the next one is tried: compact, then gzip, then the original R2 object, then the pinned Hugging Face revision.
+- If the preferred copy fails, the next one is tried: compact, then gzip, then the original R2 object, then the pinned Hugging Face revision. The CLI and local MCP server use the same order, in [`assets.mjs`](../packages/tooldrawer/src/core/assets.mjs). They also keep the start of an interrupted download and ask the original R2 object for the rest with `Range`, since R2 ignores `Range` on a gzip object.
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
 - A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Audio Enhancer) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
 

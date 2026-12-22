@@ -144,16 +144,68 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
     assert.deepEqual(await calls(), [], "nothing was set up, so the server is not started");
   });
 
-  it("leaves a server the client already has", async () => {
+  // Claude Code, Codex and Gemini CLI keep their servers in these files.
+  async function saved({ claude, codex, gemini }) {
     for (const name of ["claude", "codex", "gemini"]) await program(name);
-    await mkdir(path.join(home, ".codex"));
-    await mkdir(path.join(home, ".gemini"));
-    await writeFile(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { [NAME]: {} } }));
-    await writeFile(path.join(home, ".codex/config.toml"), `[mcp_servers.${NAME}]\ncommand = "npx"\n`);
-    await writeFile(path.join(home, ".gemini/settings.json"), `{ // mine\n "mcpServers": { "${NAME}": {} } }`);
+    await mkdir(path.join(home, ".codex"), { recursive: true });
+    await mkdir(path.join(home, ".gemini"), { recursive: true });
+    const files = [path.join(home, ".claude.json"), path.join(home, ".codex/config.toml"), path.join(home, ".gemini/settings.json")];
+    await Promise.all([claude, codex, gemini].map((text, i) => writeFile(files[i], text)));
+    return files;
+  }
+  const ARGS = ENTRY.args.map((arg) => JSON.stringify(arg)).join(", ");
+
+  it("leaves an up-to-date server the client already has", async () => {
+    const env = { TD_SPEECH_DIR: "/audio" };
+    const texts = {
+      claude: JSON.stringify({ mcpServers: { [NAME]: { type: "stdio", ...ENTRY, env } } }),
+      codex: `[mcp_servers.${NAME}]\ncommand = 'npx' # mine\nargs = [\n  ${ARGS},\n]\n`,
+      gemini: `{ // mine\n "mcpServers": { "${NAME}": ${JSON.stringify({ ...ENTRY, env })} } }`,
+    };
+    const files = await saved(texts);
     const result = await json("--yes");
     assert.deepEqual(result.clients.map((c) => c.status), ["current", "current", "current"]);
-    assert.deepEqual(await calls(), [LOCAL_MCP_COMMAND]);
+    assert.deepEqual(await calls(), [LOCAL_MCP_COMMAND], "only the check ran");
+    assert.deepEqual(await Promise.all(files.map(read)), Object.values(texts));
+  });
+
+  it("updates an older server in place and keeps env and every other setting", async () => {
+    const old = { command: "npx", args: ["-y", "tooldrawer@0.5.0", "mcp"], env: { TD_SPEECH_DIR: "/audio" } };
+    const toml = (command, args) => `# mine\nmodel = "x"\n\n[mcp_servers.${NAME}]\ncommand = ${command} # keep\nargs = ${args}\nstartup_timeout_sec = 90\n\n` +
+      `[mcp_servers.${NAME}.env]\nTD_SPEECH_DIR = "/audio"\n\n[mcp_servers.other]\ncommand = "node"\nargs = ["o.mjs"]\n`;
+    const files = await saved({
+      claude: JSON.stringify({ userID: "u", mcpServers: { [NAME]: { type: "stdio", ...old }, other: { command: "node" } } }),
+      codex: toml('"npx"', '[\n  "-y",\n  "tooldrawer@0.5.0", "mcp",\n]'),
+      gemini: JSON.stringify({ theme: "dark", mcpServers: { [NAME]: { ...old, trust: true } } }),
+    });
+    const before = await Promise.all(files.map(read));
+    const plan = await run("--dry-run");
+    assert.equal(plan.stdout.match(/It now runs: npx -y/g).length, 3);
+    assert.ok(!plan.stdout.includes("/audio"), "env values are not printed");
+    assert.deepEqual(await Promise.all(files.map(read)), before);
+
+    const result = await json("--yes");
+    assert.deepEqual(result.clients.map((c) => c.status), ["added", "added", "added"]);
+    const claude = await readJson(files[0]);
+    assert.deepEqual(claude, { userID: "u", mcpServers: { [NAME]: { type: "stdio", ...ENTRY, env: old.env }, other: { command: "node" } } });
+    assert.equal(await read(files[1]), toml('"npx"', `[${ARGS}]`));
+    assert.deepEqual((await readJson(files[2])).mcpServers[NAME], { ...ENTRY, env: old.env, trust: true });
+    for (const [i, { backup }] of result.clients.entries()) assert.equal(await read(backup), before[i]);
+    assert.deepEqual(await calls(), [LOCAL_MCP_COMMAND], "no client command dropped the env");
+    assert.deepEqual((await json("--yes")).clients.map((c) => c.status), ["current", "current", "current"]);
+  });
+
+  it("does not guess at an older entry it cannot rewrite", async () => {
+    const texts = {
+      claude: "{}",
+      codex: `[mcp_servers.${NAME}]\ncommand = "node"\nargs = [ # mine\n  "old.mjs"]\n`,
+      gemini: `{ // mine\n "mcpServers": { "${NAME}": { "command": "node" } } }`,
+    };
+    const files = await saved(texts);
+    const { code, stdout } = await run("--dry-run");
+    assert.equal(code, 1);
+    assert.equal(stdout.match(/Nothing was changed\. Add this yourself/g).length, 2);
+    assert.deepEqual(await Promise.all(files.map(read)), Object.values(texts));
   });
 
   it("does not mistake a project's server for the user's", async () => {

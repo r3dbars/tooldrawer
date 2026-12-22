@@ -25,7 +25,7 @@ These five commands match the website. Five others were removed after 0.6.0: `oc
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
 | `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
 
-WAV works without a separate decoder. Install ffmpeg for other audio formats. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
+WAV works without a separate decoder. Install ffmpeg for other audio formats and for phone recordings saved as mu-law or ADPCM WAV. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
 
 ```sh
 npx -y tooldrawer speak --text-file script.txt -v Heart -o narration.wav
@@ -144,7 +144,7 @@ npx -y tooldrawer cache status --json
 npx -y tooldrawer doctor --offline
 ```
 
-An MCP client may stop waiting while the first call downloads a model. Run `cache prepare` for each tool before the first call to avoid that. The server sends progress about once a second to clients that ask for it.
+An MCP client may stop waiting while the first call downloads a model. Call again and the download continues where it stopped, or run `cache prepare` for each tool before the first call. The server sends progress about once a second to clients that ask for it.
 
 Prepare the models and install the package before going offline. Add `--offline` to stop a command from fetching missing files. Without it, `doctor` checks the model host, the site and the latest version on npm. The `npx` launcher can also contact npm.
 

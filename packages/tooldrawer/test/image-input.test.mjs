@@ -47,6 +47,28 @@ describe("image input errors", () => {
     }
   });
 
+  it("upscale says what is wrong with a file it cannot use", async () => {
+    const frame = await sharp({ create: { width: 20, height: 20, channels: 3, background: "#c33" } }).png().toBuffer();
+    const other = await sharp({ create: { width: 20, height: 20, channels: 3, background: "#3c3" } }).png().toBuffer();
+    await writeFile(file("empty.png"), "");
+    await writeFile(file("cut.png"), frame.subarray(0, 30));
+    await writeFile(file("drawing.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>');
+    await sharp([frame, other], { join: { animated: true } }).gif().toFile(file("moving.gif"));
+    for (const [name, says, hint] of [
+      ["empty.png", /^Could not decode image/, /valid PNG/],
+      ["cut.png", /^Could not decode image/, /valid PNG/],
+      ["drawing.svg", /cannot read SVG files/, /valid PNG/],
+      ["moving.gif", /holds 2 images or animation frames/, /single still image/],
+    ]) {
+      await assert.rejects(upscale({ inputPath: file(name), offline: true }), (err) => {
+        assert.equal(err.code, "invalid_input");
+        assert.match(err.message, says, name);
+        assert.match(err.hint, hint, name);
+        return true;
+      });
+    }
+  });
+
   it("upscale names the size it found, as the photo is seen", async () => {
     for (const [name, size] of [["wide.png", "1600 × 900"], ["area.png", "1000 × 900"], ["turned.jpg", "1600 × 900"]]) {
       await assert.rejects(upscale({ inputPath: file(name), offline: true }), (err) => {

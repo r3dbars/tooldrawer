@@ -2,22 +2,22 @@
 // longer has. Plain data with no imports, so the CLI can share it through
 // scripts/sync-cli-shared.mjs. Matching ignores case, spaces, hyphens and underscores.
 
-// By catalog id. Display names, former names and call names resolve on their own.
-const OTHER_NAMES = {
+// By catalog id. With ids and call names, these are all the names a tool answers to on every surface.
+export const OTHER_NAMES = {
   voice: [
-    "speak", "tts", "text to speech", "voices", "say", "narrate", "narration", "voiceover", "speech", "kokoro",
+    "speak", "tts", "text to speech", "read aloud", "voices", "say", "narrate", "narration", "voiceover", "speech", "kokoro",
   ],
   transcribe: [
-    "stt", "speech to text", "transcript", "transcription", "dictate", "dictation", "subtitle", "subtitles", "moonshine",
+    "stt", "speech to text", "transcribe audio", "audio transcriber", "transcript", "transcription", "dictate", "dictation", "subtitle", "subtitles", "moonshine",
   ],
   "clean-audio": [
-    "clean up audio", "enhance audio", "enhance", "denoise", "noise reduction", "noise removal", "remove noise", "clean",
+    "clean up audio", "audio enhancer", "enhance audio", "enhance", "denoise", "noise reduction", "noise removal", "remove noise", "clean",
     "cleanup", "audio cleaner", "rnnoise",
   ],
   cutout: [
     "background remover", "background removal", "remove background", "remove bg", "bg remover", "bg remove", "no bg",
   ],
-  upscale: ["image upscaler", "upscaler", "upscale image", "enlarge", "super resolution"],
+  upscale: ["image upscaler", "photo upscaler", "upscaler", "upscale image", "enlarge", "super resolution"],
 };
 
 // Retired tools by id: the name people knew, and the tool that does the nearest job, if any.
@@ -75,7 +75,7 @@ const NEAREST = {
   cutout: "Background Remover saves a photo's main subject as a PNG.",
 };
 
-const fold = (name) => String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+export const fold = (name) => String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 let others, retired;
 
