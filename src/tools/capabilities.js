@@ -21,6 +21,16 @@ export function canCompile() {
   return wasm;
 }
 
+// Whether a tool may start loading its model when someone presses Choose,
+// while they look for their file. This can download it, so it is for computers
+// on an ordinary connection. A phone may be on cellular data, which its
+// browser does not reveal, and has less memory to spare behind a file picker.
+export function loadsEarly(n = navigator) {
+  const c = n.connection;
+  return !(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g") ||
+    /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1));
+}
+
 let failure;
 export function recordBlock(tool, code) {
   failure = { tool, code };

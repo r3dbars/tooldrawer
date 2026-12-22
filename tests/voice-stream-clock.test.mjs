@@ -219,3 +219,61 @@ test("a delayed ended callback neither overruns the clock nor drains speech appe
   assert.equal(q.playing, false);
   assert.equal(q.time, 2);
 });
+
+test("a long script keeps a bounded stretch of speech on the clock, in order and without a gap", () => {
+  let drains = 0;
+  const q = new SpeechQueue(() => drains++);
+  q.ctx = context();
+  const parts = Array.from({ length: 700 }, (_, i) => part(i));
+  // Half the script is ready at the start and the rest arrives while it plays.
+  q.start(parts.slice(0, 350), 1);
+  for (const later of parts.slice(350)) q.append(later);
+  assert.equal(q.sources.size, 30);
+
+  let most = 0;
+  for (let i = 0; i < 700; i++) {
+    const node = q.ctx.nodes[i];
+    near(node.when, .045 + i);
+    assert.equal(node.offset, 0);
+    // The ended event arrives a little late, as it does on a busy page.
+    q.ctx.currentTime = node.when + 1.2;
+    node.onended();
+    most = Math.max(most, q.sources.size);
+  }
+  assert.ok(most <= 31, `${most} sources at once`);
+  assert.equal(q.ctx.nodes.length, 700);
+  assert.equal(drains, 1);
+  assert.equal(q.time, 700);
+  assert.deepEqual(q.gaps, { gaps: 0, gap_ms: 0, gap_max_ms: 0 });
+});
+
+test("two phrases always follow the one playing, however long they are", () => {
+  const q = new SpeechQueue(() => {});
+  q.ctx = context();
+  const long = start => ({ start, end: start + 40, bytes: new Uint8Array(40 * 48000) });
+  q.start([long(0), long(40), long(80), long(120)], 1);
+  assert.equal(q.sources.size, 3);
+  q.ctx.currentTime = 40.1;
+  q.ctx.nodes[0].onended();
+  assert.equal(q.sources.size, 3);
+  near(q.ctx.nodes[3].when, 120.045);
+});
+
+test("a pause drops speech still waiting, and a restart picks it up from the same place", () => {
+  const q = new SpeechQueue(() => {});
+  q.ctx = context();
+  const parts = Array.from({ length: 100 }, (_, i) => part(i));
+  q.start(parts, 1);
+  q.ctx.currentTime = 10.545;
+  q.pause();
+  near(q.offset, 10.5);
+  assert.equal(q.waiting.length, 0);
+  // Speech that arrives while paused is scheduled by the restart, not before it.
+  parts.push(part(100));
+  q.append(parts.at(-1));
+  assert.equal(q.sources.size, 0);
+  const before = q.ctx.nodes.length;
+  q.start(parts, 1);
+  near(q.ctx.nodes[before].offset, .5);
+  assert.equal(q.ctx.nodes.length - before + q.waiting.length, 91);
+});

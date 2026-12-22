@@ -16,7 +16,12 @@ The [video models](edit-video.md#model-files) come directly from pinned Hugging 
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
 - A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Audio Enhancer) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
 
-Image Upscaler uses a [separate browser worker](../src/tools/compact-worker.js). Its 240 KB model comes only from a pinned Hugging Face revision, because the mirror has no copy yet. A failed request is tried once more. The bytes are checked against the pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them. This guide covers the shared manifest path.
+Image Upscaler has its own loaders and two models. Both are checked against a pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again.
+
+- **Website, 4x.** The 4.9 MB model is pinned in [`upscale-model.json`](../src/tools/upscale-model.json). The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js) workers share [`downloadPinned`](../src/tools/pinned-download.js), which uses the order above: gzip copy, original copy, then the pinned Hugging Face revision. A 404, a 5xx, a lost connection, 12 seconds without data or wrong bytes moves on to the next. It checks the whole file before handing it over, so unlike `installDelivery` it can still switch hosts when the second block is bad. The saved copy is keyed by the Hugging Face URL in `tooldrawer-compact-v1`, whichever host it came from. A switch is reported as `mirror_fallback` and `fallback_reason` on the load's `ready` mark.
+- **Chat panels and the CLI, 3x.** The 240 KB model comes only from a pinned Hugging Face revision, because the mirror has no copy. In a panel, a failed request is tried once more. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them.
+
+The rest of this guide covers the shared manifest path.
 
 ## Adding a model
 

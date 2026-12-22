@@ -810,7 +810,7 @@ async function runBuild() {
     const html = makeHtml(uiChatCode);
     const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
-    const siteToolChunks = { shared: [], voice: [], transcribe: [], studio: [] };
+    const siteToolChunks = { shared: [], voice: [], transcribe: [], studio: [], later: [] };
     const siteStaticPreloads = [...new Set([...js.matchAll(/from"\.\/(chunk-[^"]+\.js)"/g)].map(m => "/" + m[1]))];
     siteToolChunks.shared = siteStaticPreloads;
     if (site.metafile?.outputs) {
@@ -838,7 +838,8 @@ async function runBuild() {
       siteToolChunks.transcribe = findSite("src/tools/transcribe.js");
       siteToolChunks.studio = findSite("src/tools/studio.js");
       // standalone.js also starts the help and keyboard code on every tool page.
-      siteToolChunks.shared = [...siteStaticPreloads, ...findSite("src/ui/craft/commands.js")];
+      // The tool works before it arrives, so it is fetched after the rest.
+      siteToolChunks.later = findSite("src/ui/craft/commands.js");
     }
     const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.querySelector("main>*,.td-recovery"))return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
     // Match the website while leaving embedded panels in their host’s theme.

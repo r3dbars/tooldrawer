@@ -277,7 +277,7 @@ export function guideFacts(id) {
     ...extra,
     ["Limits", limit],
     ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
-    ["Download", `About ${id === "upscale" ? "17 MB" : DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
+    ["Download", `About ${id === "upscale" ? "8 MB" : DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
   ];
 }
 

@@ -34,6 +34,50 @@ export function line(...children) {
   return node;
 }
 
+// Let the page draw and take input, then carry on at once. A chained setTimeout(0) waits at least
+// 4 ms after a few rounds (far longer in a hidden tab), which made long files take half as long
+// again. scheduler.yield() runs ahead of the page's frames in Chrome, so it would stall the page.
+export function nextTask() {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(null);
+  });
+}
+
+// Encode a canvas as PNG in a worker, to the same bytes as its own toBlob. In Safari toBlob holds
+// the page: a third of a second for a 12 megapixel photo on a laptop, longer on a phone. Resolves
+// to null where a worker cannot do it (an older browser, a strict chat host), so use toBlob then.
+// Chrome and Firefox copy the picture at once and encode it off the page, so theirs is better:
+// a GPU restart cannot reach the copy, and it left the worker without an answer.
+export async function encodePng(canvas) {
+  if (/Chrom(e|ium)\/|Firefox\//.test(navigator.userAgent)) return null;
+  let worker, timer;
+  try {
+    const image = await createImageBitmap(canvas);
+    const source = URL.createObjectURL(new Blob([`onmessage = async ({ data }) => {
+      try {
+        const canvas = new OffscreenCanvas(data.width, data.height);
+        canvas.getContext("bitmaprenderer").transferFromImageBitmap(data);
+        postMessage(await canvas.convertToBlob({ type: "image/png" }));
+      } catch { postMessage(null); }
+    }`], { type: "text/javascript" }));
+    try { worker = new Worker(source); } finally { URL.revokeObjectURL(source); }
+    const blob = await new Promise((resolve) => {
+      worker.onmessage = ({ data }) => resolve(data);
+      worker.onerror = (event) => { event.preventDefault?.(); resolve(null); };
+      timer = setTimeout(resolve, 10000, null);
+      worker.postMessage(image, [image]);
+    });
+    return blob instanceof Blob && blob.size ? blob : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+  }
+}
+
 // Keep the current word in view during playback, but never fight a reader's
 // swipe, including the momentum after they lift their finger.
 export function followWords(scroller) {

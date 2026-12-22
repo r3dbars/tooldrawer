@@ -176,7 +176,7 @@ test("an image worker reports a prepare that fails in the session, not one that 
   // A ready prepare says so.
   const ready = harness(compactWorker, ort(session), { cache: { match: async () => new Response(SAVED), put: async () => {} } });
   await ready.self.onmessage({ data: { type: "upscale", prepare: true } });
-  assert.deepEqual(ready.posted, [{ prepare: true, loaded: true }]);
+  assert.deepEqual(ready.posted, [{ prepare: true, loaded: true, cache: true }]);
 });
 
 test("a cache note from a job's worker is a model_cache recovery, not the job's result", async (t) => {
@@ -220,7 +220,7 @@ test("a reply the worker cannot send fails the job at once with worker_failed, f
 });
 
 // createRuntime's own source with a stand-in library, as in a worker.
-function runtime({ lib, put }) {
+function runtime({ lib, put, start = null }) {
   class WorkerGlobalScope {}
   const scope = Object.assign(new WorkerGlobalScope(), { crossOriginIsolated: false });
   class Cache {}
@@ -236,7 +236,7 @@ function runtime({ lib, put }) {
   const source = createRuntime.toString().replace(/await import\((?:[^()]|\([^()]*\))*\)/g, "await __imports()");
   const run = new Function("__imports", "self", "WorkerGlobalScope", "Cache", "GPUAdapter", "caches",
     "return (" + source + ")")(async () => lib, scope, WorkerGlobalScope, Cache, GPUAdapter, caches)(
-    modelFiles, null, (audio, rate) => ({ audio, rate }), null, {});
+    modelFiles, start, (audio, rate) => ({ audio, rate }), null, {});
   return { run, device: () => device, GPUAdapter, Cache };
 }
 const kokoro = (generate, { put, hang } = {}) => ({
@@ -292,6 +292,21 @@ test("a Kokoro ONNX weights write that fails is noted once as a model_cache reco
   const errors = notes.filter((n) => n.kind === "error");
   assert.deepEqual(errors.map((n) => [n.stage, n.err.code, n.err.name, n.fields.fallback]),
     [["model_cache", "quota_exceeded", "QuotaExceededError", true]]);
+});
+
+test("the Speech to Text download never steps back as its files start one after another", async () => {
+  const files = Object.entries(modelFiles["moonshine-tiny-ONNX"].files).filter(([, f]) => f.bytes >= 1e6), seen = [];
+  const start = () => () => {};
+  const { run } = runtime({ start, lib: { env: { backends: { onnx: { wasm: { wasmPaths: {} } } } }, async pipeline() {
+    for (const part of [0.3, 1]) for (const [name, { bytes }] of files) start.onBytes(name, Math.round(bytes * part), bytes, true);
+    return async () => ({ text: "hello" });
+  } } });
+  await run({ kind: "transcribe", gpu: false, input: new Float32Array(16000) },
+    e => { if (e.phase === "transfer") seen.push(e.transfer); }, () => true, () => {});
+  const all = files.reduce((sum, [, f]) => sum + f.bytes, 0);
+  assert.equal(seen.length, 2 * files.length);
+  assert.ok(seen.every((t, i) => t.total === all && t.received >= (seen[i - 1]?.received ?? 0)));
+  assert.equal(seen.at(-1).received, all);
 });
 
 // The engine side, with the fake Worker of tests/telemetry-engine.test.mjs.

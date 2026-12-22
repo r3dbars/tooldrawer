@@ -444,6 +444,7 @@
   width: 34px;
   box-shadow: 0 1px 6px #0005;
 }
+.compare-divider:focus-visible { outline: 0 }
 .compare-divider:focus-visible span { outline: 3px solid white; box-shadow: 0 0 0 5px #161616 }
 .compare-tools { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:10px }
 .compare-tools output { font:550 14px var(--sans); min-width:44px; text-align:center }
@@ -569,7 +570,7 @@ body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
 }
 .standalone .work-progress [role=progressbar] { grid-column: 1 / -1; margin-top: 9px }
 .standalone .work-progress > :nth-child(2) { color: inherit; font-weight: 550 }
-.standalone .work-progress:has([role=progressbar]:not([aria-valuenow])) > :nth-child(2) {
+.standalone .work-progress.is-open > :nth-child(2) {
   color: var(--mute);
   font-weight: 450;
   font-size: 12px;
@@ -619,7 +620,7 @@ body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
 }
 .standalone :is(.studio .activity,#tx-progDeck,.deck .deck-top):has(.work-progress) button:hover { background: var(--hover) }
 @media (max-width: 420px) {
-  .standalone .work-progress:has([role=progressbar]:not([aria-valuenow])) {
+  .standalone .work-progress.is-open {
     grid-template-columns: 1fr;
     row-gap: 2px;
   }

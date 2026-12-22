@@ -61,13 +61,13 @@ The label from initialize, `unlisted` included, is signed into the session handl
 
 `$mcp_initialize` adds `requested_protocol` (`2025-03-26`, `2025-06-18`, `2025-11-25`, `other` or `none`, before fallback), `cap_roots`, `cap_sampling`, `cap_experimental`, `cap_extensions` (presence only) and `client_info` (a client name string was sent). `$mcp_protocol_version` stays the negotiated value.
 
-`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. It counts only time spent waiting on I/O inside the handler, and MCP handlers wait on none, so it reads 0 ms: 2 of 777 calls in the 30 days to 2026-12-18 were above 0, both test traffic. For CPU and wall time use the `cf-worker-timing` pull. See [Worker clock](#worker-clock). Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` is one of the fixed labels in `MCP_ERROR_MESSAGES` ([mcp-analytics.js](../src/worker/mcp-analytics.js)): an input check result such as `wrong_type` or `missing`, `error`, `exception` or `other`, or a JSON-RPC code from `-32768` to `-32000`. Anything else becomes `other`.
+`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. It counts only time spent waiting on I/O inside the handler, and MCP handlers wait on none, so it reads 0 ms. For CPU and wall time use the `cf-worker-timing` pull. See [Worker clock](#worker-clock). Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` is one of the fixed labels in `MCP_ERROR_MESSAGES` ([mcp-analytics.js](../src/worker/mcp-analytics.js)): an input check result such as `wrong_type` or `missing`, `error`, `exception` or `other`, or a JSON-RPC code from `-32768` to `-32000`. Anything else becomes `other`.
 
 ### Sessions and call links
 
 A valid initialize response can issue a signed MCP session header. Clients that echo it within 30 minutes in the same edition produce `session_evidence = continued`. A transport session can span multiple user requests. Unrecognized, expired or missing handles fall back to `request`, which groups only messages from that one HTTP request, and the client label falls back to a hint or an inferred family ([Client identity](#client-identity)). Session handling never gates tool access. The signed header is excluded from analytics. The random identifier inside it groups events. Distinct IDs count temporary groups. They cannot measure unique people. A client can omit or misstate its name.
 
-Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, failures and model latency. Its four charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). Six more (search misses, votes, quality checks, return frequency, retries) are parked: they count detailed reports, and no opted-in production report arrived in the 30 days to 2026-12-18 ([Dashboards](#dashboards)).
+Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, failures and model latency. Its four charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). Six more (search misses, votes, quality checks, return frequency, retries) are parked: they count detailed reports, which a person has to turn on, and a chart is published only while it has data ([Dashboards](#dashboards)).
 
 For an opted-in panel, join the server offer to the host result by random `call_id`. The first observed start for the same accepted tool can consume that binding once. A fresh panel starts with detailed call linking off; basic cards link their runs as in [Basic call link](#basic-call-link). Read Aloud can hold the current prefilled request’s random ID in memory for up to 30 minutes while you open the library to opt in and return to the unchanged draft. Only the first run after opt-in emits `td_host` with action `linked` and the same `call_id` and `run` as its start. This is evidence of a post-consent start. The panel never replays a pre-consent result or earlier actions. Editing the draft, changing voice, starting before opting in or revoking consent discards the pending link. An intervening switch, stale payload, cancellation, missing metadata or opt-out can also leave the call unlinked. In the report, `host_results` counts observed host results only. The handoff funnel’s `result` also includes validated late links, shown separately as `linked`. The link must match the first run in the visit, including its tool and run ID. The start and link must arrive within ten seconds of one another to allow for split batches. Conflicting evidence is excluded. Do not interpret missing links as abandonment. Within a visit, use `run` for one attempt, `workflow` for later steps and `retry_of` for an explicit retry after failure. A restored Voice take links subsequent exports to the original generation where possible. The report drops ambiguous joins. Separate a host acknowledgment from a file persisted to disk or a result read by an agent.
 
@@ -322,7 +322,7 @@ Inside a Worker, `Date.now()` and `performance.now()` advance only when the isol
 | Wall time p50/p95/p99 | `cf-worker-timing` | Invocation start until no more JavaScript runs: I/O waits and `waitUntil` work after the reply, such as PostHog and Sentry delivery | Network to the client | Real; higher than request time because delivery runs after the reply |
 | Request duration p50/p95/p99 | `cf-worker-timing` | First request byte until the response finishes | `waitUntil` work | Real; the server part of what a client waits for |
 
-Cloudflare does not split CPU, wall or request time by path, so MCP shares them with every other route. On 2026-12-18, over 24 hours and 48,275 requests: CPU p50 0.52 ms, p95 2.6 ms, p99 5.6 ms; wall p50 0.89 ms, p95 86 ms, p99 215 ms; request p50 0.79 ms, p95 3.7 ms, p99 11 ms. The baseline week had CPU p95 3.3 ms and request p95 4.6 ms over 53,310 requests. For perceived delay end to end, use browser timings. `/api/status?check=mirror` reports its own mirror `ms` and is not recorded.
+Cloudflare does not split CPU, wall or request time by path, so MCP shares them with every other route. Over 24 hours on 2026-12-18: CPU p50 0.52 ms, p95 2.6 ms, p99 5.6 ms; wall p50 0.89 ms, p95 86 ms, p99 215 ms; request p50 0.79 ms, p95 3.7 ms, p99 11 ms. The baseline week had CPU p95 3.3 ms and request p95 4.6 ms. For perceived delay end to end, use browser timings. `/api/status?check=mirror` reports its own mirror `ms` and is not recorded.
 
 #### Upstream waits
 
@@ -481,7 +481,7 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 | `ttfv_ms` | Input to value, page clock, 0 to 86,400,000 |
 | `setup_ms` | Audiobook and Listening Queue: input to the first shown step, page clock, 0 to 86,400,000 |
 | `input_kind` | `file`, `drop`, `text`, `sample`, `prefill`, `mic`, `tab`, `link`, `paste`, `other` |
-| `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input; omitted when unknown |
+| `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input, or the input waited for one already running; omitted when unknown |
 | `cache`, `transfer` | From a model load after the input. Omitted on warm values. |
 | `model_id`, `backend`, `run` | When known |
 
@@ -531,7 +531,7 @@ Values:
 * `rec_mp4`, `rec_webm`: `MediaRecorder.isTypeSupported` for the two types video export tries (`src/tools/video.js` (retired)). `rec_audio`: MediaRecorder exists, which Speech to Text and tab capture need. `canvas_stream`: `canvas.captureStream` exists.
 * `cpu_reason`, first match wins: `save_data`, `slow_net` (2G or 3G), `low_ram` (under 8 GB), `ipad`, `mobile` (Android, iPhone, iPod; the voice player may use an iPhone GPU), `linux` (Linux and ChromeOS, where Mesa GPUs garble Kokoro) from the page; `no_webgpu` (no `navigator.gpu`), `no_adapter` (null, timed out, rejected or software adapter); `gpu_failed` (the GPU run failed and retried on the CPU); `small_model` (the small voice was chosen); `cpu_only` (the model runs only on the CPU here: Moonshine, the quick voices); `policy_other` (anything else).
 
-Today the shared engine ([engine.js](../src/tools/engine.js)) records `backend` for Text to Speech, Audiobook, Speech to Text and the voice frame, which relays its choice and adapter summary to the outer page as `capability` notes. The `model_load` `fallback` for missing WebGPU now carries the calling tool and model instead of always `voice` and `kokoro`. Engines that always run on the CPU and never choose (the image, vision, Whisper and workflow workers) send no `backend` record yet; their `model_load` events already say `wasm`.
+Today the shared engine ([engine.js](../src/tools/engine.js)) records `backend` for Text to Speech, Audiobook, Speech to Text and the voice frame, which relays its choice and adapter summary to the outer page as `capability` notes. The `model_load` `fallback` for missing WebGPU now carries the calling tool and model instead of always `voice` and `kokoro`. Cutout records its choice too: `webgpu`, or `wasm` with the reason (`cpu_only` in a chat panel, where the GPU is not tried yet). Engines that always run on the CPU and never choose (the other image, vision, Whisper and workflow workers) send no `backend` record yet; their `model_load` events already say `wasm`.
 
 Why these are basic. Every value is a yes/no flag or one of at most seven bands, and the visit ID that groups them lasts 30 minutes at most, so they cannot follow a person between visits. Most flags follow from the browser and major version that basic already sends. The bands are coarse on purpose: browsers already round adapter limits into a few tiers, and the quota bands are a factor of ten wide because quota tracks free disk space. Nothing here sends an adapter's description, architecture or exact limits, an exact quota or usage, a codec list or a feature list beyond the two named features.
 
@@ -612,6 +612,7 @@ Where each one is sent:
 | --- | --- | --- |
 | Download host switch in verified delivery ([delivery.js](../src/tools/delivery.js)): Voice, Speech to Text, the Whisper speech worker, Cutout, Erase, Handwriting, and Clean Audio's RNNoise module (mirror to jsDelivr) | `td_model_load` `ready` | `mirror_fallback: true`, `fallback_reason` (the first switch in the load). Voice and Speech to Text detailed run events also carry both. |
 | GPU to CPU retry in the shared engine | `td_model_load` `fallback` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The paired `td_error` keeps `err_code`. |
+| Cutout from the GPU to the CPU ([inference.js](../src/tools/inference.js)) | `td_model_load` `fallback`, on the CPU's own `load` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The GPU's `failed` and its `td_error` have `fallback: true` and keep `err_code`. A `td_capability` `backend` record follows with `cpu_reason: gpu_failed`. |
 | Retry of a cold download the network dropped, in the shared engine | `td_model_load` `fallback` | same `backend`, `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_network` or `truncated`). The paired `td_error` has `fallback: true` and keeps `err_code`. |
 | Grab's lighter segmenter after a failed session | `td_model_load` `fallback` | `fallback: true`, `fallback_reason` (`out_of_memory` or `session_failed`) |
 | OCR's pinned language file to the library's source | `td_model_load` `fallback` | `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_*` or a bytes reason). The paired `td_error` keeps `err_code`. |
@@ -667,7 +668,7 @@ Frame errors and stall messages keep their own wording with no code. Retry and G
 
 ## Model loading
 
-Each cold load sends one `td_model_load` timeline. Warm loads send nothing. `ms` on each mark is the time since the previous mark. Stage totals carry forward:
+Each cold load sends one `td_model_load` timeline. Warm loads send nothing. On the website most loads start before the person gives any input: see [Loads that start before the input](#loads-that-start-before-the-input). `ms` on each mark is the time since the previous mark. Stage totals carry forward:
 
 | Field | Meaning |
 | --- | --- |
@@ -685,17 +686,42 @@ Do not add stages together. Work in parallel can overlap.
 | Shared engine ([engine.js](../src/tools/engine.js)) for Voice, Speech to Text and the voice frame | `kokoro`, `kitten` or `moonshine`; `webgpu` or `wasm` | `start` → `fetch_start` → `fetch_done` → `cache_hit`/`cache_miss` → `session_created` → `ready` → `first_infer` | `fetch_start` ms is worker spawn and boot. `fetch_done` includes the library import from the CDN. A GPU failure that retries on CPU sends `fallback` with `backend: wasm`, `attempt: 2` and a `gpu_*` `fallback_reason` on the same timer. A download host switch puts `mirror_fallback` and its `fallback_reason` on `ready`, also through the voice frame. A background warm-up from fully cached weights is timed but has no `first_infer`. Helper engines that split a long transcript are not timed. |
 | JavaScript Kokoro worker ([kokoro-js](../src/tools/kokoro-js/)) | `kokoro`, `javascript` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done` → `verify_done` → `decode_done` → `session_created` → `ready` → `first_infer` | Timed in the worker and forwarded unchanged. `fetch_done` carries `bytes_mb`, `status`, `cache`, `asset` and `transfer`. `verify_done` is the streaming SHA-256 time. `decode_done` is weight parsing. `session_created` is the wait for the tokenizer and dictionary. `fallback` means the WebGL 2 accelerator broke and the engine moved to CPU. Weights from the in-card retry map arrive as `cache_hit` with `transfer: cache`. A Q8 model rebuilt from cached weights is `cache_miss` with `transfer: cache`. The forwarder has its own budget of 120 per page. |
 | Kitten quick voices | `kitten`, `wasm` | `start`, `fetch_start`, `cache_hit`/`cache_miss`, `fetch_done`, `verify_done`, `session_created`, `ready`, `first_infer` | No abort signal, so no `cancelled`. |
-| Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. The load starts when a file is chosen or a recording starts, alongside reading, decoding or capture, so it has no `first_infer`. For a recording, `start` comes before `td_run_started`. |
+| Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. On the website it starts [before the input](#loads-that-start-before-the-input). Otherwise it starts when a file is chosen or a recording starts, alongside reading, decoding or capture. `first_infer` is the first job alone. For a recording, `start` comes before `td_run_started`. |
 | Visual worker (Grab, Takes, Attention, Charts, Whiteboard) | `segment`, `vision`, `detect`; `wasm` | `start` → `cache_hit` or (`cache_miss` → `fetch_start`) → `fetch_done` → `verify_done` → `session_created` → `ready` → `first_infer` | Marks also cover warm prepares. `attempt` counts loads in one worker. A worker crash or 90 s silence fails the load at the stage after the last mark. |
 | OCR (Tesseract) | `ocr`, `wasm` | `start`, `fetch_start`/`cache_hit`, `fetch_done`, `session_created`, `ready`, `first_infer` | Middle stages come from the library's status strings. If the pinned language file fails, a `td_error` with `fallback: true` and a `fallback` mark at `attempt: 2` come before the backup source. |
 | Whisper speech worker (Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio) | `whisper`, `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold workers only. Stages come from the worker's loading statuses and its first window, so `fetch_done` includes the runtime import and `session_created` has no time of its own. A cancel before `ready` sends `cancelled`. |
 | Workflow worker models | `ocr` (Handwriting), `segment` (Product Photos cutout), `translate`, `diarize`; `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Stages come from the worker's status messages, so `fetch_done` through `ready` land at once. No cache or byte information. |
-| Image, embedding and name workers ([inference.js](../src/tools/inference.js)) | `segment` (Cutout), `upscale`, `vision` (Trace, Erase), `embed` (Note Sorter, related-wording search, What Changed?, Fit This Thread), `ner` (Wrong Client Check, Private Copy); `wasm` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done`, `session_created`, `ready` together → `first_infer` | A job that spawns its worker starts the clock; a reused idle worker that still has to load starts it at its first "Loading" status and makes the run cold. `cache_hit` means every model file came from browser storage. A failure before `ready` is reported once at the worker's stage (`model_fetch` for a blocked download, `model_session` when the session cannot start). A prepared load (below) has its own timeline. |
-| Prepared loads ([warm.js](../src/tools/warm.js), `prepareModel`) for the image, embedding, name, Whisper and workflow workers | As the worker type; `wasm` | `start` → `cache_hit` → `session_created` → `ready` → `first_infer`, sent together when the worker reports | A preparation reads only cached weights while the tool is open. It sends nothing until the worker says how it went, and nothing at all when the model was not cached. `session_created` carries the whole preparation time. The first result of the job that claims the worker marks `first_infer` on the same `load`. A preparation that fails (the library, a cache read, the session) sends `failed` and a `td_error` at its stage with `fallback: true`, and the worker is dropped, so the next job starts a fresh one instead of stalling on a broken one. A parked worker that crashes or posts a message the page cannot read is a `worker` error (`worker_crashed`, `worker_failed`) with its `tool` and `model_id` and `fallback: true`. |
+| Image, embedding and name workers ([inference.js](../src/tools/inference.js)) | `segment` (Cutout), `upscale`, `vision` (Trace, Erase), `embed` (Note Sorter, related-wording search, What Changed?, Fit This Thread), `ner` (Wrong Client Check, Private Copy); `wasm`, or `webgpu` for Cutout on the website where the computer has a real GPU ([cutout-gpu.js](../src/tools/cutout-gpu.js)) | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done`, `session_created`, `ready` together → `first_infer` | A job that spawns its worker starts the clock; a reused idle worker that still has to load starts it at its first "Loading" status and makes the run cold. `cache_hit` means every model file came from browser storage. A failure before `ready` is reported once at the worker's stage (`model_fetch` for a blocked download, `model_session` when the session cannot start). A Cutout load that fails on the GPU ends with `failed` and `fallback: true`. The CPU then has its own `load`, with a `fallback` mark after `start`. The GPU load checks one test picture before `ready`, inside `fetch_ms`. A prepared load (below) has its own timeline. |
+| Prepared loads ([warm.js](../src/tools/warm.js), `prepareModel`) for the image, embedding, name, Whisper and workflow workers | As the worker type; `wasm` | `start` → `cache_hit` → `session_created` → `ready` → `first_infer`, sent together when the worker reports | Chat panels only for Cutout and Upscale; the website uses [the load below](#loads-that-start-before-the-input). A preparation reads only cached weights while the tool is open. It sends nothing until the worker says how it went, and nothing at all when the model was not cached. `session_created` carries the whole preparation time. The first result of the job that claims the worker marks `first_infer` on the same `load`. A preparation that fails (the library, a cache read, the session) sends `failed` and a `td_error` at its stage with `fallback: true`, and the worker is dropped, so the next job starts a fresh one instead of stalling on a broken one. A parked worker that crashes or posts a message the page cannot read is a `worker` error (`worker_crashed`, `worker_failed`) with its `tool` and `model_id` and `fallback: true`. |
 | Blur Faces (BlazeFace) | `detect`, `wasm` | `start`, `fetch_start`, `fetch_done`, `session_created`, `ready`, `first_infer` | Main thread. |
-| Denoiser (Clean Audio) | `denoise`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` | `fetch_done` is the module download from the model mirror and its import. A switch to the jsDelivr copy puts `mirror_fallback` and `fallback_reason` on `ready`. `session_created` is Wasm compile and instantiate. `first_infer` comes from a separate timer around the first frame, so it has no `load_ms`. |
+| Denoiser (Clean Audio) | `denoise`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` | `fetch_done` is the module download from the model mirror and its import. A switch to the jsDelivr copy puts `mirror_fallback` and `fallback_reason` on `ready`. `session_created` is Wasm compile and instantiate. `first_infer` comes from a separate timer around the first frame, so it has no `load_ms`. On the website the module is also saved on the device, but no `cache_hit` or `cache_miss` is sent. The faster denoiser layer has no label of its own: it runs where the visit's `td_capability` snapshot has `wasm_simd: true`. |
 | YAMNet (Find Sound) | `yamnet`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the runtime, Wasm files and weights (`bytes_mb: 4`). `first_infer` is the first 1 s frame. |
 | Face Landmarker (sticker) | `vision`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the bundle, Wasm and the 3.6 MB task file. |
+
+### Loads that start before the input
+
+A website tool loads its model when it opens. With no copy on this device it downloads one. With a saved copy it reads that and downloads nothing, so the load has `cache_hit`. Data Saver, 2G and 3G stop both. A remembered Cancel or Delete stops only the download. Speech to Text and Text to Speech do not read a saved copy early on phones, tablets, touch screens or with less than 8 GB of memory, and Text to Speech does so only for the Kokoro voices. Pressing Choose on a computer loads the model if opening did not, for example after a failed load or a cancelled job. Chat panels never download early.
+
+An early load is an ordinary timeline with these differences:
+
+* It has no `run`, and no `td_run_started`, `td_ttfv` or `td_run_finished` goes with it. Only the visit's `td_capability` records may, where the tool picks a backend. A visit whose only model events are a load never used the tool. Do not count loads as use or activation.
+* A job that starts during the load waits for it. There is still one `load`, the job's `td_ttfv` and `td_run_finished` name it, and both say `warm: false`. A job that starts after the load has `warm: true` on its `td_ttfv`.
+* Cancel in the model line, or opening another tool, ends the load with `cancelled` and no error. The next job sends a new `load`.
+* A saved copy that turns out to be damaged or incomplete ends the load of a drawer with `cancelled`. Nothing downloads until Choose or a file.
+* A failed early load of a drawer has `fallback: true`, also on its `td_error`, because the job tries again. If that fails too, the job's own `failed` has no `fallback`.
+* A failed early load of Speech to Text or Text to Speech has no `fallback`, though the next job tries again. A model `td_error` with no `run` was early.
+* Speech rendered before Play sends no run, first value or playback until Play. It does mark the load's `first_infer`. The run's `compute_ms` counts it, and its `first_ms` is near 0.
+
+How long people waited, and what the early start saved, comes from existing fields. Join `td_ttfv` to `td_model_load` on `view_id` and `load`. All times are `elapsed_ms`, one clock per page:
+
+| Question | Answer |
+| --- | --- |
+| When did the person give the input? | `ttfv.elapsed_ms - ttfv.ttfv_ms` = `input` |
+| Did the load start early? | `start.elapsed_ms < input` |
+| How long did they still wait for the model? | `max(0, ready.elapsed_ms - input)` |
+| How much of the load was hidden? | `min(ready.elapsed_ms, input) - start.elapsed_ms` |
+
+Compare `ttfv_ms` between early and late loads with the same `model_id`, `backend`, `cache` and `device_class`. Late loads come from slower connections and people who pressed Cancel, and Data Saver also keeps Cutout on the CPU, so the hidden time is the fairer measure.
 
 ### Which model and runtime ran
 
@@ -721,13 +747,15 @@ The precision of a file whose name does not state it was read from the file once
 | Shared engine, Moonshine | Moonshine | `q8` | `transformers-4-3-2` |
 | Shared engine and forwarded records, Kitten | Kitten Nano 0.8 int8 or Nano 0.2 (the worker's record says which) | `q8` | `ort-1-22-0` |
 | JavaScript Kokoro and Moonshine workers | Kokoro, Moonshine | `q8` | `tooldrawer-js` |
-| Whisper speech worker, Cutout | Whisper, ormbg | `q8` | `transformers-4-3-2` |
+| Whisper speech worker, Cutout on the CPU | Whisper, ormbg | `q8` | `transformers-4-3-2` |
+| Cutout on the GPU | ormbg | `fp16`, or `fp32` on a GPU without `shader-f16`. The same `q8` file downloads and the worker widens it, so this is what ran, not what was downloaded. | `ort-1-31-0-dev-20260914` |
 | Workflow models (Handwriting, Product Photos cutout, translate, diarize) | TrOCR, ormbg, opus-mt-es-en, pyannote-segmentation-3.0 | `q8` | `transformers-4-3-2` |
 | Note Sorter and related-wording search (`cluster`) | bge-micro-v2 | `q8` | `ort-1-23-2` |
 | What Changed? (`compare`) | all-MiniLM-L6-v2 | `q8` | `ort-1-23-2` |
 | Fit This Thread | granite-embedding-30m-english | `q8` | `ort-1-23-2` |
 | Wrong Client Check, Private Copy | ettin-32m-nemotron-pii | `fp16` | `ort-1-23-2` |
-| Upscale, Trace | super-resolution-10, teed | `fp32` | `ort-1-23-2` |
+| Upscale on the website | realesr-general-x4v3 | `fp32` | `ort-1-31-0-dev-20260914` on the GPU, `ort-1-23-2` on the CPU |
+| Upscale in chat panels, Trace | super-resolution-10, teed | `fp32` | `ort-1-23-2` |
 | Erase | migan | `fp32`, or `compact` when the worker read the decoded compact file | `ort-1-23-2` |
 | Visual worker: Grab | EdgeTAM; MagicTouch after a `fallback` | `mixed` (FP16 encoder, Q4F16 decoder); MagicTouch `q8` | `ort-1-23-2`; MagicTouch `mediapipe-vision-1-4-0` |
 | Visual worker: Takes | Gesture Recognizer | `fp16` | `mediapipe-vision-1-4-0` |
@@ -762,7 +790,11 @@ Known gaps:
 * The shared engine never marks `verify_done` or `decode_done`. Delivery verifies while streaming.
 * Forwarded worker notes in the shared engine carry main-thread arrival time.
 * There is no worker spawn stage. It shows as the `ms` of `fetch_start`.
-* Shared-engine warm-ups (Voice, Speech to Text) have no `first_infer`. Prepared loads of the other workers do.
+* `first_infer_ms` of an early or prepared Cutout or Upscale load counts from the start of the first job. Releases up to 0.7.0 counted from `ready`, so there it includes the time the person spent finding a file.
+* When Cutout moves from the GPU to the CPU, the CPU's load says `cache_miss` although it reuses the saved weights: two config files of 310 bytes in all still download.
+* A load with a `start` and no ending was cut off when the page closed. `cancelled` is marked too late to be sent then.
+* Cancel in the model line and opening another tool both read as `cancelled`. Detailed reports have no control for Cancel, only an unnamed button press.
+* Delete in the model line sends the same `app.clear_cache` control and `cache_clear` action as clearing every model, in detailed reports only.
 * The reason a WebGPU device was lost (`destroyed` or `unknown`) is not sent; only the code and stage are.
 * `face` and `handwriting` are in the vocabulary but unused. Face Landmarker reports `vision`, and Handwriting reports `ocr`, shared with Tesseract; `model_rev` tells them apart.
 * Native fetch integrity in cards without Web Crypto cannot tell an integrity failure from a network failure. Both read as `fetch_failed`.
@@ -847,7 +879,7 @@ Known gaps:
 
 * Device-voice fallback and the restricted in-card audition do not report a first value.
 * A drawer's first shown result can be a question step, such as choosing a column. It still counts.
-* `warm` for drawers depends on model timers or the drawer's own flag. Every `infer()` job type now has a load timer. A job that has to load a model is never warm, even on a reused worker.
+* `warm` for drawers depends on model timers or the drawer's own flag. Every `infer()` job type now has a load timer. A job that has to load a model, or waits for an early load to finish, is never warm, even on a reused worker.
 * On the iPhone native queue in Grok, only stalls count as gaps. There is no phrase-join timing.
 
 ## See your own sessions
@@ -940,14 +972,14 @@ The scripts below define every chart offline. Running one prints its definitions
 
 The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones.
 
-**No dead charts.** Every published chart must show production data. A chart whose query cannot return any today is **parked**: its definition stays in the script with `park(def, reason)` from [posthog-scope.mjs](../scripts/posthog-scope.mjs), the publisher skips it, and `--check` prints it with its reason and whether a saved copy still sits on a dashboard. Restore it by removing `park(...)` once `--check` shows its events. Parked on 2026-12-18, from a `--check` and an event count over 30 days:
+**No dead charts.** Every published chart must show production data. A chart whose query cannot return any today is **parked**: its definition stays in the script with `park(def, reason)` from [posthog-scope.mjs](../scripts/posthog-scope.mjs), the publisher skips it, and `--check` prints it with its reason and whether a saved copy still sits on a dashboard. Restore it by removing `park(...)` once `--check` shows its events. Parked charts:
 
 | Parked chart | Reason |
 | --- | --- |
-| Text to Speech, Speech to Text and Audio Enhancer controls; Website actions; Controls used; Controls · Most used per tool; Outcomes · Unmet search intent, Result feedback, Unhelpful feedback by tool, Quality check issues, Return frequency, Retries by tool | Detailed (opt-in) events only (`td_audio_control`, `td_action_taken`, `td_control`, `td_feedback`, `td_quality`, `return_band`, `retry`). Every detailed report in those 30 days was test traffic. |
-| MCP · Audio Enhancer calls | Server events need no opt-in, but no production client called the Audio Enhancer in those 30 days. |
+| Text to Speech, Speech to Text and Audio Enhancer controls; Website actions; Controls used; Controls · Most used per tool; Outcomes · Unmet search intent, Result feedback, Unhelpful feedback by tool, Quality check issues, Return frequency, Retries by tool | Detailed (opt-in) events only (`td_audio_control`, `td_action_taken`, `td_control`, `td_feedback`, `td_quality`, `return_band`, `retry`). |
+| MCP · Audio Enhancer calls | Server events need no opt-in. Restore when `--check` shows calls. |
 | MCP · Processing time | `$mcp_duration_ms` reads 0 ([Worker clock](#worker-clock)). |
-| Voice · Recovery clues | No production voice run was cancelled, fell back, or was regenerated or restored; the last two are detailed only. |
+| Voice · Recovery clues | Regenerated and restored takes are detailed only. Restore when `--check` shows data. |
 
 Two charts were fixed instead: **Transcription seconds** sums `audio_s` (basic) instead of `processed_s` (detailed only), and **Text to Speech longest gap p90 by client** says that 0 means no gap.
 

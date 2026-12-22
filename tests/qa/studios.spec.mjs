@@ -1,12 +1,13 @@
-import { test, expect, wav, download, fits } from "./fixture.mjs";
+import { test, expect, wav, download, fits, holdable } from "./fixture.mjs";
 import { DRAWERS } from "../../src/tools/drawers.js";
 import { checkEdited, cleanUp, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
 
 const panel = page => page.locator("main:not([hidden]) .studio");
 const button = (p, name) => p.getByRole("button", { name, exact: true });
 async function ready(p, timeout = 120_000) {
-  await expect(p.getByRole("progressbar")).toBeHidden({ timeout });
-  await expect(p.locator(".readout")).toHaveText("");
+  // The words come first: the progress bar waits a moment before it shows.
+  await expect(p.locator(".readout")).toHaveText("", { timeout });
+  await expect(p.getByRole("progressbar")).toBeHidden();
 }
 async function png(page, data, x = 0, y = 0) {
   expect(data.toString("ascii", 1, 4)).toBe("PNG");
@@ -98,3 +99,49 @@ for (const { id, path } of DRAWERS) {
     await expect(button(p, "Try a sample")).toBeVisible();
   });
 }
+
+// A result or message that arrives at once must not flash the progress card,
+// which pushes the page down and back. A longer job still offers Cancel.
+test("@cutout @craft only a job that takes a moment shows its progress", async ({ page }) => {
+  await holdable(page);
+  // No model load, so the photo's own work is all there is to show.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+  await page.goto("/cutout");
+  const p = panel(page), cancel = button(p, "Cancel");
+  const file = { name: "notes.png", mimeType: "image/png", buffer: Buffer.from("Buy lemons.") };
+  await expect(button(p, "Try a sample")).toBeVisible();
+  await p.evaluate(studio => {
+    window.flashes = 0;
+    const shown = () => { if ([...studio.querySelectorAll("button")].find(b => b.textContent === "Cancel").getClientRects().length) window.flashes++; };
+    new MutationObserver(shown).observe(studio, { subtree: true, childList: true, attributes: true });
+  });
+  await p.locator('input[type="file"]').setInputFiles(file);
+  await expect(p.locator(".readout")).toContainText("Could not open this photo");
+  expect(await page.evaluate(() => window.flashes)).toBe(0);
+
+  await button(p, "Start over").click();
+  await page.evaluate(() => { window.__decodeDelay = 5000; });
+  await p.locator('input[type="file"]').setInputFiles(file);
+  await expect(cancel).toBeVisible({ timeout: 2000 });
+  await expect(p.locator(".readout")).toContainText("Opening locally");
+  await cancel.click();
+  await expect(p.locator(".readout")).toContainText("Stopped");
+  await expect(cancel).toBeHidden();
+});
+
+for (const [id, file] of [["cutout", "public/examples/daisy.png"], ["upscale", "public/examples/butterfly.png"]])
+  test(`@${id} the keyboard stays in the tool after a result and Start over`, async ({ page }) => {
+    await page.goto("/" + id);
+    const studio = page.locator(`main[data-panel="${id}"] .studio`);
+    await studio.locator("input[type=file]").setInputFiles(file);
+    await expect(studio.locator("[data-focus-result]")).toBeFocused({ timeout: 90_000 });
+    await studio.getByRole("button", { name: "Start over" }).press("Enter");
+    await expect(studio.locator(".pick")).toBeFocused();
+  });
+
+test("@transcribe the keyboard moves to a finished transcript", async ({ page }) => {
+  await page.goto("/transcribe");
+  await page.locator("#tx-sampleBtn").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#tx-output")).toBeFocused({ timeout: 90_000 });
+});

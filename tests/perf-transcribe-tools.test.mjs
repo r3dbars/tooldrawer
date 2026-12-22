@@ -35,20 +35,21 @@ globalThis.__TD_TEST_WORKER_MOCK__ = {
       async create() {
         return {
           async run(feeds) {
-            const tile = feeds.input.data;
-            const out = new Float32Array(672 * 672);
-            for (let j = 0; j < 224; j++) {
-              for (let i = 0; i < 224; i++) {
-                const v = tile[j * 224 + i];
+            const { data: tile, dims: [, , high, wide] } = feeds.input;
+            const out = new Float32Array(high * wide * 9);
+            for (let j = 0; j < high; j++) {
+              for (let i = 0; i < wide; i++) {
+                const v = tile[j * wide + i];
                 for (let dj = 0; dj < 3; dj++) {
                   for (let di = 0; di < 3; di++) {
-                    out[(j * 3 + dj) * 672 + (i * 3 + di)] = v;
+                    out[(j * 3 + dj) * wide * 3 + (i * 3 + di)] = v;
                   }
                 }
               }
             }
             return { output: { data: out } };
           },
+          async release() {},
         };
       },
     },
@@ -96,7 +97,7 @@ async function invokeSerializedWorker(type, input) {
       };
     },
   };
-  const bytes = new TextEncoder().encode("upscale");
+  const bytes = new Uint8Array(UPSCALE_MODEL.bytes);
   globalThis.fetch = async () => new Response(bytes, { status: 200 });
 
   try {

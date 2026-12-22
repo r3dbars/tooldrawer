@@ -79,10 +79,11 @@ function getToolRouteMeta(tool) {
   const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
   const schemaParts = (JSON.stringify(schema).replaceAll("<", "\\u003c") + "</script>").split(ORIGIN_TOKEN);
   const kind = tool.id === "voice" ? "voice" : tool.id === "transcribe" ? "transcribe" : "studio";
-  const chunkMap = build.SITE_TOOL_CHUNKS;
-  const preloads = chunkMap
-    ? [...(chunkMap.shared || []), ...(chunkMap[kind] || [])].map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("")
-    : "";
+  // The tool cannot start without its own chunks, so they load beside tools.css
+  // at the priority of any module. Low priority held them back a round trip.
+  const { shared, later } = build.SITE_TOOL_CHUNKS;
+  const preloads = [...shared, ...build.SITE_TOOL_CHUNKS[kind]].map(h => `<link rel="modulepreload" href="${h}">`).join("") +
+    later.map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("");
   meta = {
     h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,

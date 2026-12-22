@@ -11,6 +11,7 @@ import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
 import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, unlinkCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
 import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
+import { cpuPolicyReason } from "../telemetry/capabilities.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
@@ -936,7 +937,12 @@ export function createVoiceTool({
 
         queue.offset = playT;
         if (queue.offset >= take.total) return;
-        stream = { parts: [{ bytes: pcm, start: 0, end: take.total }], report:action && report, start, action, player };
+        // One part per sentence, so the queue decodes a long take as it plays,
+        // not all of it on every play and seek.
+        const parts = take.segs.map(seg => ({
+          bytes: pcm.subarray((seg.byteOffset - 44) / 2, (seg.byteEnd - 44) / 2), start: seg.start, end: seg.end,
+        }));
+        stream = { parts, report:action && report, start, action, player };
         queue.start(stream.parts, playSpeed);
         setPlayingVisual(true);
         return;
@@ -1264,7 +1270,7 @@ export function createVoiceTool({
 
   // Keep one script-free model load across quick sample changes. Actual
   // synthesis and explicit cancellation never wait for the next interaction.
-  let preparation, releaseTimer, clipRequest, warmTimer;
+  let preparation, releaseTimer, clipRequest, warmTimer, aheadTimer;
   // Speech for the start of a chat's script, rendered before Play. Kept in
   // memory only, for the same text, voice and model, and used at most once.
   let ahead = null;
@@ -1348,27 +1354,44 @@ export function createVoiceTool({
     modelSelect.value = "small";
     recordVoiceSpeed("fallback");
   }
-  // Chat text arrives before Play. Once the model is ready and idle, render
-  // the start of its script exactly as Play would, with no visible change.
+  // The script to render before Play. In a chat it is the text the chat sent.
+  // On the website it is whatever the person has written, on a computer whose
+  // GPU reads a sentence in a fraction of a second. Phones and CPUs wait for
+  // Play, so an unfinished draft costs them nothing.
+  const expected = () => chatDraft !== undefined || typeof __SITE_BUILD__ === "undefined" ? chatDraft
+    : engine.backend === "WebGPU" && !cpuPolicyReason() ? curText : undefined;
+  // Wait for a pause in typing or in stepping through voices. While this timer
+  // runs, neither a finished load nor a finished render starts another.
+  function lookAheadSoon() {
+    clearTimeout(aheadTimer);
+    if (typeof __SITE_BUILD__ !== "undefined") aheadTimer = setTimeout(() => {
+      aheadTimer = null;
+      lookAhead();
+    }, 400);
+  }
+  // Once the model is ready and idle, render the start of the expected
+  // script exactly as Play would, with no visible change.
   // Stop once the forecast shows Play can start at once and continue without
   // a gap, or after LOOKAHEAD_S of speech. On a fast device that is the first
   // sentence. Play stops the look-ahead after the sentence in progress and
   // uses each rendered sentence that still matches its script.
   const LOOKAHEAD_S = 30;
   function lookAhead() {
-    if (ahead?.settled && (ahead.voice !== curVoice.id || ahead.model !== modelSelect.value ||
+    if (aheadTimer) return;
+    // A sample plays its recording. Keep the draft's speech for Undo.
+    if (ahead?.settled && !scriptId() && (ahead.voice !== curVoice.id || ahead.model !== modelSelect.value ||
         ahead.texts[0] !== voiceParts(curText)[0])) ahead = null;
     if (ahead || restricted || isAlt(curVoice) || !engine.ready || preparation || isSynth || activeTake ||
-        container.hidden || document.hidden || chatDraft === undefined || curText !== chatDraft || scriptId()) return;
+        container.hidden || document.hidden || curText !== expected() || scriptId()) return;
     const texts = voiceParts(curText);
     const voice = curVoice.id, model = modelSelect.value;
     if (!texts.length || !canRead(texts[0])) return;
     for (const take of takeCache.values()) {
       if (take.model === model && take.voice === voice && take.segs.some(seg => seg.text === texts[0])) return;
     }
-    const entry = ahead = { texts, voice, model, chat: chatDraft, runs: [], count: 0 };
+    const entry = ahead = { texts, voice, model, text: curText, chat: chatDraft, runs: [], count: 0 };
     const plan = new Forecast(texts.map(s => s.length));
-    const current = () => ahead === entry && !entry.stop && curText === chatDraft && chatDraft === entry.chat &&
+    const current = () => ahead === entry && !entry.stop && curText === entry.text && curText === expected() &&
       voice === curVoice.id && model === modelSelect.value && !container.hidden && !document.hidden;
     const report = err => {
       if (err?.name !== "AbortError") failed(voiceFailStage(err, engine.ready ? "infer" : "load"), err);
@@ -1377,16 +1400,20 @@ export function createVoiceTool({
       let rendered = 0;
       for (let i = 0; i < texts.length; i++) {
         if (i && (!current() || rendered >= LOOKAHEAD_S || plan.canStart(rendered, playSpeed, 0))) return;
-        const started = performance.now();
-        // A GPU failure moves to the CPU model. Play renders with that one.
+        let started = performance.now();
+        // A GPU failure moves to the CPU model. Play renders with that one. On the
+        // website, a first sentence the CPU then reads is Play's to use.
         const result = await (entry.runs[i] = engine.run({ text: readable(texts[i]).text, voice }, event => {
-          if (event.phase === "fallback") fallbackToCPU();
-        }).then(out => modelSelect.value === model ? { out, compute: performance.now() - started } : null,
+          if (event.phase === "ready") started = Math.max(started, performance.now() - (event.overlap_ms || 0));
+          if (event.phase !== "fallback") return;
+          fallbackToCPU();
+          if (typeof __SITE_BUILD__ !== "undefined" && !i) entry.model = modelSelect.value;
+        }).then(out => modelSelect.value === entry.model ? { out, compute: performance.now() - started } : null,
           err => { report(err); return null; }));
         if (!result) return;
         entry.count++;
         const seconds = result.out.audio.byteLength / (2 * result.out.sampling_rate);
-        recordVoiceSpeed(model, result.compute, seconds);
+        recordVoiceSpeed(entry.model, result.compute, seconds);
         plan.record(seconds, result.compute / 1000, false);
         rendered += seconds;
       }
@@ -1395,8 +1422,8 @@ export function createVoiceTool({
       if (ahead !== entry) return;
       // Drop a failure. A newer chat request may have arrived meanwhile.
       if (!entry.count) ahead = null;
-      if (curText !== chatDraft || chatDraft !== entry.chat || texts[0] !== voiceParts(curText)[0] ||
-          voice !== curVoice.id) {
+      if (chatDraft !== entry.chat || (chatDraft !== undefined && curText !== chatDraft) ||
+          texts[0] !== voiceParts(curText)[0] || voice !== curVoice.id) {
         ahead = null;
         lookAhead();
       }
@@ -1701,6 +1728,8 @@ export function createVoiceTool({
         else if (early) {
           out = early.out;
           compute += early.compute;
+          // The GPU failed after Play, and the CPU read this sentence.
+          if (model !== modelSelect.value) stats.fallback = true;
           // A stream can start with this sentence once the audio clock runs.
           await unlocking;
         }
@@ -2000,6 +2029,7 @@ export function createVoiceTool({
     syncUI();
     computeTargets(morphWave);
     if (preloadAllowed) preloadExample();
+    lookAheadSoon();
   }
 
   function seek(t, play = false, user = true) {
@@ -2725,11 +2755,22 @@ export function createVoiceTool({
     id: "voice",
     get modelReady() { return engine.ready; },
     get modelBusy() { return isSynth && !scriptId(); },
-    async preloadModel(report, signal) {
+    // For the website's model line. savedOnly: read the copy on this device and
+    // download nothing. Resolves true, false when the model did not start, or
+    // undefined when there was nothing to do.
+    preloadModel: typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
       const selection = choice ??= prepareChoice();
       await selection;
       if (signal.aborted || choice !== selection || container.hidden || !alternate.hidden ||
           engine.ready || preparation || (isSynth && !scriptId())) return;
+      if (savedOnly) {
+        const started = isAlt(curVoice) ? undefined : await engine.warm();
+        if (started && !isSynth && !preparation && choice === selection) {
+          showVoiceStatus();
+          lookAhead();
+        }
+        return started;
+      }
       const cancel = () => { if (preparation?.background) cancelSynthesis(); };
       signal.addEventListener("abort", cancel, { once: true });
       try {
@@ -2771,6 +2812,7 @@ export function createVoiceTool({
     onDeactivate() {
       routeSettled = true;
       clearTimeout(warmTimer);
+      aheadTimer = clearTimeout(aheadTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
       stopAudition();
@@ -2787,6 +2829,7 @@ export function createVoiceTool({
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       queue.ctx?.close().catch(() => {});
       clearTimeout(warmTimer);
+      clearTimeout(aheadTimer);
       clearTimeout(progressTimer);
       finishing = undefined;
       meter?.reset();
@@ -2812,6 +2855,7 @@ export function createVoiceTool({
     },
     clearCache(deletion) {
       clearTimeout(warmTimer);
+      clearTimeout(aheadTimer);
       ahead = null;
       clearing = deletion;
       preferenceRevision++;

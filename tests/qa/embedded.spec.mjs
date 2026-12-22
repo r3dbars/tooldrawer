@@ -946,7 +946,7 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
     // Capture the actual buffer scheduled on the browser's audio graph, excluding UI sounds.
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
-      if (this.buffer.duration > 1) window.speech = this.buffer;
+      if (this.buffer.duration > 1) window.speech = this.buffer, window.parts?.push(this.buffer);
       return start.apply(this, args);
     };
     document.addEventListener("securitypolicyviolation", e => {
@@ -988,6 +988,7 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   await expect(frame.locator("#v-speed")).toHaveAccessibleName("Playback speed: 1×");
   await frame.locator("#v-reader").click();
   await frame.locator("#v-editor").fill("The red kite sailed over the dunes. It landed beside a blue bicycle.");
+  await play.evaluate(() => { window.parts = []; });
   await play.click();
   await expect(play).toHaveAccessibleName("Pause", { timeout: 30_000 });
   await expect.poll(position).toBeGreaterThan(.1);
@@ -1003,9 +1004,15 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   const bytes = Buffer.from(file.blob, "base64");
   expect(wav(bytes)).toBeGreaterThan(3);
   const scheduled = await play.evaluate(async () => {
-    const samples = Int16Array.from(window.speech.getChannelData(0), x => x * 32768);
-    const hash = await crypto.subtle.digest("SHA-256", samples);
-    return { hash: Array.from(new Uint8Array(hash)), rate: window.speech.sampleRate };
+    // Speech is scheduled by sentence, and a seek schedules some of it again.
+    // Each different piece once, joined in order, must be the whole WAV.
+    const digest = async data => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
+    const pieces = new Map();
+    for (const part of window.parts) {
+      const samples = Int16Array.from(part.getChannelData(0), x => x * 32768), key = String(await digest(samples));
+      if (!pieces.has(key)) pieces.set(key, samples);
+    }
+    return { hash: await digest(await new Blob([...pieces.values()]).arrayBuffer()), rate: window.speech.sampleRate };
   });
   expect(scheduled.rate).toBe(bytes.readUInt32LE(24));
   expect(scheduled.hash).toEqual([...createHash("sha256").update(bytes.subarray(44)).digest()]);

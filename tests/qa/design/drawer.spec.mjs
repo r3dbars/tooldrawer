@@ -1,4 +1,5 @@
 import { test, expect } from "../fixture.mjs";
+import { liveTools } from "../live-tools.mjs";
 
 test.use({ viewport: { width: 1280, height: 900 }, hasTouch: false });
 
@@ -52,7 +53,7 @@ test("@desktop @keyboard a search with no match ignores Enter, keeps the list an
   const { drawer, search } = await openDrawer(page);
   await search.fill("no-such-tool-8247");
   await expect(drawer.getByRole("heading", { name: "No clear match for this request." })).toBeVisible();
-  await expect(drawer.locator("button[data-tool]")).toHaveCount(6);
+  await expect(drawer.locator("button[data-tool]")).toHaveCount(liveTools.length);
   await page.keyboard.press("Enter");
   await expect(search).toBeFocused();
   await expect(page).toHaveURL(/\/voice$/);
@@ -79,7 +80,7 @@ test("@desktop @keyboard Enter never opens a tool that only shares the chosen ca
 test("@desktop @keyboard Enter opens nothing when search cannot load", async ({ page }) => {
   const { drawer, search } = await openDrawer(page, () => page.route("**/chunk-*.js", route => route.abort()));
   await search.fill("upscale");
-  await expect(drawer.locator("button[data-tool]")).toHaveCount(6);
+  await expect(drawer.locator("button[data-tool]")).toHaveCount(liveTools.length);
   await search.press("Enter");
   await expect(drawer).toBeVisible();
   await expect(page).toHaveURL(/\/voice$/);

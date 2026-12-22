@@ -1,4 +1,4 @@
-import { showModelNote, refreshModelNote, stopModelDownloads } from "./model-note.js";
+import { loadModel, showModelNote, refreshModelNote, stopModelDownloads } from "./model-note.js";
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
@@ -419,6 +419,7 @@ export function ensureTool(id) {
       },
       isConnected: canSendContext,
       isStandalone: () => state.standalone,
+      loadModel: site ? loadModel : undefined,
     });
     if (state.standalone) instance.onStandaloneReady?.();
     if (state.connected) instance.onHostConnected?.();

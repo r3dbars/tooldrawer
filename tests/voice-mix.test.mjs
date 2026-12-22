@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keepVoice, voiceLevels } from "../src/tools/voice-mix.js";
+import { keepVoice, voiceLevels, voiceMix } from "../src/tools/voice-mix.js";
 
 // The level measured in docs/model-benchmarks.md#audio-enhancer: -20 dB of the original.
 const VOICE_MIX = 0.1;
@@ -75,4 +75,102 @@ test("uncorrelated residual samples leave the speech mix unchanged", () => {
   const out = new Float32Array(960).fill(SPEECH);
   keepVoice(out, input, Float32Array.of(1, 1), 480);
   for (let i = 480; i < out.length; i++) assert.ok(near(out[i], SPEECH + VOICE_MIX * input[i]));
+});
+
+// The mix as one loop, before it could pause, kept here as the reference.
+function reference(cleaned, original, voice, frame, state = {}) {
+  const levels = voiceLevels(voice, state.level);
+  state.level = levels.at(-1);
+  let { last = 0, energy = 0, pairs = 0 } = state;
+  for (let i = 0; i < cleaned.length; i++) {
+    const residual = original[i] - cleaned[i];
+    if (!Number.isFinite(residual)) { last = 0; continue; }
+    energy += residual * residual;
+    pairs += residual * last;
+    last = residual;
+  }
+  const amount = energy ? Math.max(0, Math.min(1, (pairs / energy - 0.5) / 0.3)) : 0;
+  const blend = 1 - Math.exp(-2 * Math.PI * 350 / 48000);
+  let { previous = 0, low = 0 } = state;
+  for (let k = 0; k < levels.length; k++) {
+    const start = k * frame, end = Math.min(start + frame, cleaned.length);
+    let power = 0;
+    for (let i = start; i < end; i++) power += cleaned[i] * cleaned[i];
+    const next = end > start && Math.sqrt(power / (end - start)) >= 0.002 ? levels[k] : 0;
+    for (let i = start; i < end; i++) {
+      const sample = Number.isFinite(original[i]) ? original[i] : 0;
+      low += blend * (sample - low);
+      const level = previous + ((next - previous) * (i - start + 1)) / frame;
+      if (level) cleaned[i] += VOICE_MIX * level * (sample - amount * low);
+    }
+    previous = next;
+  }
+  Object.assign(state, { previous, low, last, energy, pairs });
+  return cleaned;
+}
+
+// Hum, speech over hum, digital silence, hiss and bad samples, ending part way through a frame.
+function mixedRecording(frames = 700) {
+  const size = 480, length = frames * size + 173;
+  let seed = 7;
+  const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32 - 0.5;
+  const original = new Float32Array(length), cleaned = new Float32Array(length);
+  const voice = new Float32Array(Math.ceil(length / size));
+  for (let i = 0; i < length; i++) {
+    const part = Math.floor((5 * i) / length), hum = 0.2 * Math.sin(2 * Math.PI * 60 * i / 48000);
+    const speech = 0.3 * Math.sin(i / 17) * Math.sin(i / 4000);
+    if (part === 0) original[i] = hum;
+    else if (part === 1) [original[i], cleaned[i]] = [hum + speech, speech * 0.9];
+    else if (part === 3) [original[i], cleaned[i]] = [speech + random() * 0.2, speech * 0.8 + random() * 0.01];
+    else if (part === 4) [original[i], cleaned[i]] = [hum + speech * 0.2, speech * 0.15];
+  }
+  for (let k = 0; k < voice.length; k++) voice[k] = Math.abs(Math.sin(k / 23));
+  original[size * 200 + 5] = NaN;
+  original[size * 300] = Infinity;
+  original[length - 1] = -Infinity;
+  return { size, original, cleaned, voice };
+}
+// The page's way: each pass over the frames, a few at a time.
+const inSteps = frames => (cleaned, original, voice, size, state) => {
+  const mix = voiceMix(cleaned, original, voice, size, state);
+  for (const pass of [mix.measure, mix.add])
+    for (let k = 0; k < voice.length; k += frames) pass(k, Math.min(k + frames, voice.length));
+};
+const bits = samples => Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength);
+
+test("the mix in steps matches the mix in one go, sample for sample", () => {
+  const { size, original, cleaned, voice } = mixedRecording();
+  const wantedState = {}, wanted = reference(cleaned.slice(), original, voice, size, wantedState);
+  assert.notDeepEqual(bits(wanted), bits(cleaned), "the recording must exercise the mix");
+  assert.ok(wantedState.pairs / wantedState.energy > 0.5, "the hum filter must be on");
+  const wholeState = {}, whole = keepVoice(cleaned.slice(), original, voice, size, wholeState);
+  assert.ok(bits(whole).equals(bits(wanted)));
+  assert.deepEqual(wholeState, wantedState);
+  for (const frames of [1, 7, 100, voice.length - 1, voice.length, voice.length + 5, Infinity]) {
+    const state = {}, out = cleaned.slice();
+    inSteps(frames)(out, original, voice, size, state);
+    assert.ok(bits(out).equals(bits(wanted)), `${frames} frames a step changed the samples`);
+    assert.deepEqual(state, wantedState);
+  }
+});
+
+test("the mix in steps carries its state from one block of a long recording to the next", () => {
+  const { size, original, cleaned, voice } = mixedRecording();
+  // long-clean.js mixes whole-frame blocks and ends on a short one.
+  const blocks = mix => {
+    const out = cleaned.slice(), state = {};
+    for (let k = 0; k < voice.length; k += 200) {
+      const at = [k * size, (k + 200) * size];
+      mix(out.subarray(...at), original.subarray(...at), voice.subarray(k, k + 200), size, state);
+    }
+    mix(new Float32Array(), new Float32Array(), new Float32Array(), size, state);
+    return { out, state };
+  };
+  const wanted = blocks(reference);
+  const runs = { keepVoice, 1: inSteps(1), 33: inSteps(33), 100: inSteps(100) };
+  for (const [name, mix] of Object.entries(runs)) {
+    const got = blocks(mix);
+    assert.ok(bits(got.out).equals(bits(wanted.out)), name + " changed the samples");
+    assert.deepEqual(got.state, wanted.state, name);
+  }
 });
