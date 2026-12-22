@@ -257,15 +257,17 @@ export async function raster(source, opaque = false, validateSize, { maxSide = 3
 
 export async function png(canvas, releaseAfter = false) {
   try {
-    if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof (canvas.toBlob ?? canvas.convertToBlob) !== "function") {
+    if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof (canvas.convertToBlob ?? canvas.toBlob) !== "function") {
       const e = new Error("Image too large to export.");
       reportOnce("output", fault("encode_failed"), {}, e);
       throw e;
     }
-    // Safari encodes on the page's own thread and freezes it, so try a worker first.
-    const blob = canvas.toBlob
-      ? await encodePng(canvas) ?? await new Promise((resolve) => canvas.toBlob(resolve, "image/png"))
-      : await canvas.convertToBlob();
+    // Only an OffscreenCanvas has convertToBlob. Firefox gives it an old toBlob
+    // too, which never calls back. Safari encodes a page canvas on the page's
+    // own thread and freezes it, so try a worker first.
+    const blob = canvas.convertToBlob
+      ? await canvas.convertToBlob()
+      : await encodePng(canvas) ?? await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob?.size) {
       const e = new Error("Image too large to export.");
       reportOnce("output", fault("encode_failed"), {}, e);

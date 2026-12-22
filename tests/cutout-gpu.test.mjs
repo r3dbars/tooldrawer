@@ -407,11 +407,15 @@ function canvases(t) {
         getImageData: () => ({ data: [0, 0, 0, this.holds ? 255 : 0] }) };
     }
     toBlob(done) { done(new Blob([this.holds], { type: "image/png" })); }
-    async convertToBlob() { return new Blob([this.holds], { type: "image/png" }); }
     clear() { this.holds = ""; }
   }
   globalThis.document = { createElement: tag => new Node(tag), body: new Node("body") };
-  globalThis.OffscreenCanvas = class extends Node { constructor() { super("offscreen"); } };
+  globalThis.OffscreenCanvas = class extends Node {
+    constructor() { super("offscreen"); }
+    // Firefox has this old method here. It never calls back.
+    async toBlob() {}
+    async convertToBlob() { return new Blob([this.holds], { type: "image/png" }); }
+  };
   t.after(() => Object.assign(globalThis, { document: old.document, OffscreenCanvas: old.OffscreenCanvas }));
   return made;
 }
@@ -438,4 +442,11 @@ test("a GPU restart never leaves a blank picture on the page or in a saved file"
   pic.dispatchEvent(new Event("contextrestored"));
   await new Promise(done => setTimeout(done, 20));
   assert.equal(pic.holds, "picture", "the picture is back");
+});
+
+test("a photo redrawn after its GPU failed still becomes a picture in Firefox", { timeout: 5000 }, async t => {
+  canvases(t);
+  const { png } = await import("../src/tools/local-vision.js"), canvas = new OffscreenCanvas();
+  Object.assign(canvas, { width: 40, height: 30, holds: "photo" });
+  assert.equal(await (await png(canvas)).text(), "photo");
 });
