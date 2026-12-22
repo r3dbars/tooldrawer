@@ -273,7 +273,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     });
   }
   function failLoad(error, stage, extra) {
-    load.fail(error, stage, extra);
+    load.fail(error, stage, speculative ? { ...extra, fallback: true } : extra);
     load = null;
   }
   // Fixed code first, then a worker's hint, then how far the load got.
@@ -552,7 +552,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   let capability, decision, cpuWhy, smallChosen = false;
   // A load started by preload() before its job's audio was ready. run() takes
   // over its progress, including the ready event if the load already finished.
-  let listener, loadedEvent, preloadError;
+  let listener, loadedEvent, preloadError, speculative = false;
   // In a relay frame the missing-WebGPU note travels as a model_load fallback
   // (the engine runs on the CPU instead), so the outer engine records it on
   // its own and never as an error or failure of the load in progress.
@@ -580,6 +580,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   }
   const cancel = () => {
     generation++;
+    speculative = false;
     warming = listener = loadedEvent = preloadError = null;
     if (pending) pending(aborted());
   };
@@ -632,9 +633,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     // it may download. The loaded model stays, as it
     // would after a job, until the tool closes. A failed load is the next
     // job's failure unless `again` starts a fresh one.
-    preload(again = true, report) {
+    preload(again = true, report, { background = false } = {}) {
+      // Once a file or recording joins a background load, its failure is terminal.
+      if (!background) speculative = false;
       if (ready || pending || warming || (preloadError && !again)) return;
       const revision = generation;
+      speculative = background;
       preloadError = loadedEvent = null;
       const task = warming = (async () => {
         const gpu = useGPU ?? await canAccelerate();
@@ -652,11 +656,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       })().catch(error => {
         if (revision === generation) preloadError = error;
       }).finally(() => {
-        if (warming === task) warming = null;
+        if (warming === task) { warming = null; speculative = false; }
       });
       return task;
     },
     async run(input, onProgress = noop) {
+      speculative = false;
       const busy = localMsg("engine is already working.");
       const tell = phase => onProgress({ phase, gpu: useGPU });
       if (warming) {
