@@ -18,7 +18,7 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Job context | `ctx` from `mountDrawer` | Inside your tool function. | `ctx.status(text, fraction?)`, `ctx.show(...nodes)`, `ctx.url(blob)`, `ctx.cleanup(fn)`, `ctx.signal`, `ctx.run(work)` for a later step, `ctx.measure(check, items, issues)`. |
 | Mount contract | `src/ui/app.js` (`def.mount`) | A custom panel. The shell calls these hooks if they exist. | Return `{ onActivate, onDeactivate, dispose, acceptFiles, applyInput({ text }), onHostConnected, onHashChange }`. |
 | Workflow steps | `src/tools/workflows.js`, `src/tools/workflow-kit.js` | Multi-file or multi-step tools with `workflow: true`. Each step reports its own failure once. | `runWorkflow(ctx, files, sample)`. Helpers: `note`, `field`, `check`, `report(ctx, text, review)`, `ordered(rows, render)`, `downloadBatch(job, items, name)`. Telemetry: `ctl`, `coded`, `editSession`, `trackEdits`, `markReported`. |
-| Warm model | `src/tools/warm.js` and the `warm` table in `studio.js` | A model that should start loading when the panel opens. Skipped on slow connections and data saver. | `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
+| Warm model | `src/tools/warm.js`, `inference.js` and the `warm` table in `studio.js` | A model that should be ready before the job. Opening the panel loads only a saved copy. On the website, pressing Choose on a computer may download it. Both skip slow connections and data saver, and Choose skips phones. | `prepareModel(type, tool)` on open and `fetchModel(type, tool)` on Choose, which the drawer shell calls for you. Underneath: `prepare(key, spawn, message)`, `ask(key, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
 
 ### Controls and output
 
@@ -60,7 +60,7 @@ These carry the physical key feel. Text to Speech and Transcribe use most of the
 
 `npm run new-tool` makes these edits for you and marks what is left with `TODO(new-tool <id>)`. See [stage 6 of the playbook](new-tool-playbook.md#6-build-the-panel-from-shared-components).
 
-- **WASM tools.** If your tool needs WebAssembly, add its `id` to the list in `canOpen` in `src/tools/studio.js`. Tools missing from that list are treated as safe to run where WASM is blocked.
+- **WASM tools.** `canOpen` in `src/tools/studio.js` refuses every file tool in a chat that blocks WebAssembly and links to the website. There is no list to update. A custom panel makes its own `canCompile()` check.
 - **Dispatch.** A non-workflow drawer needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. A workflow needs an entry in `RUNNERS` in `src/tools/workflows.js`; a missing one fails at load. Inner routers (`textWorkflow`, `audioWorkflow`, `images`) throw a coded error for an id they do not handle.
 - **Page load.** The server sends the tool's heading, an empty panel and its example result, so the page has its final shape before any script runs. If the panel is not about 191 px tall, give it a height next to `main:empty` in `src/ui/template.html`. `npm run qa -- page-load.spec.mjs` fails when something jumps.
 - **Samples.** Add the sample to `src/tools/examples.js` or to `SAMPLES` in `src/tools/workflows.js`, which every workflow needs. Text tools with a paste box are listed in `studio.js`.
