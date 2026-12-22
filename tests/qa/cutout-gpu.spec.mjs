@@ -34,7 +34,11 @@ const alphas = (page, bytes) => page.evaluate(async base64 => {
   const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
   g.drawImage(bitmap, 0, 0);
   const at = (x, y) => g.getImageData(x, y, 1, 1).data[3];
-  return { size: [bitmap.width, bitmap.height], ball: at(450, 300), edge: at(300, 300), wall: at(800, 60), strip: at(20, 300) };
+  // Alpha a person cannot see, which other apps still select and trim around.
+  let unclean = 0;
+  const { data } = g.getImageData(0, 0, bitmap.width, bitmap.height);
+  for (let i = 3; i < data.length; i += 4) if ((data[i] > 0 && data[i] < 5) || (data[i] > 250 && data[i] < 255)) unclean++;
+  return { unclean, size: [bitmap.width, bitmap.height], ball: at(450, 300), edge: at(300, 300), wall: at(800, 60), strip: at(20, 300) };
 }, bytes.toString("base64"));
 
 // Detailed reports, so the events name their backend. All are answered locally.
@@ -48,7 +52,7 @@ async function cutOut(page) {
   await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
   const save = studio.getByRole("button", { name: "Save transparent PNG", exact: true });
   const result = await alphas(page, await download(page, save, /-cutout\.png$/));
-  expect(result).toEqual({ size: [900, 600], ball: 255, edge: 255, wall: 0, strip: 0 });
+  expect(result).toEqual({ unclean: 0, size: [900, 600], ball: 255, edge: 255, wall: 0, strip: 0 });
   await expect(studio.getByRole("button", { name: "Retry", exact: true })).toBeHidden();
   return studio;
 }
@@ -103,3 +107,26 @@ for (const [name, body] of Object.entries(failures)) {
     expect(asked).toBe(tries);
   });
 }
+
+test("@cutout @error blocked code hosts stay quiet on open, then the job says what to do", async ({ page, context }) => {
+  const runtime = [], library = [];
+  await context.route(/^https:\/\/(?:cdn|fastly)\.jsdelivr\.net\/npm\//, route => {
+    (RUNTIME.test(route.request().url()) ? runtime : library).push(route.request().url());
+    return route.abort("internetdisconnected");
+  });
+  await page.goto("/cutout");
+  test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
+  const studio = page.locator('main[data-panel="cutout"] .studio');
+  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  // Opening the page tries the GPU, then the CPU, each from both hosts.
+  await expect.poll(() => [runtime.length, library.length], { timeout: 90_000 }).toEqual([2, 2]);
+  await expect(page.locator(".open-download")).toBeHidden();
+  await expect(retry).toBeHidden();
+  await expect(studio).not.toContainText("Could not load");
+
+  await studio.locator('input[type="file"]').setInputFiles(await photo(page));
+  await expect(studio.getByRole("status")).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
+  await expect(retry).toBeVisible();
+  expect(library.length, "the job requests the library again").toBeGreaterThan(2);
+  expect(runtime.length, "the job goes straight to the CPU").toBe(2);
+});
