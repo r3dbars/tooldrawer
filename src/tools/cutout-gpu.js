@@ -110,7 +110,10 @@ export function cutoutGpu(file, loadCached, toFloat) {
     stage = "model_session";
     const ort = await runtime;
     const { model, files } = toFloat(saved, file.half);
-    const session = await ort.InferenceSession.create(model, { executionProviders: ["webgpu"], externalData: files });
+    // The default cache keeps every buffer a photo used until the worker ends.
+    // This one frees them after each photo, which halves what waiting holds.
+    const session = await ort.InferenceSession.create(model,
+      { executionProviders: [{ name: "webgpu", storageBufferCacheMode: "lazyRelease" }], externalData: files });
     const run = async pixels => {
       const input = new ort.Tensor("float32", pixels, [1, 3, SIDE, SIDE]);
       const { alphas } = await session.run({ pixel_values: input });

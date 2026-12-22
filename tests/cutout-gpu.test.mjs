@@ -127,12 +127,13 @@ function figure() {
 }
 function worker({ alphas = figure(), saved = true, create } = {}) {
   const posted = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
-  let runs = 0, sessions = 0;
+  let runs = 0, sessions = 0, options;
   const ort = {
     env: { wasm: {} },
     Tensor: class { dispose() {} },
-    InferenceSession: { create: async () => {
+    InferenceSession: { create: async (model, asked) => {
       sessions++;
+      options = asked;
       if (create) return create();
       return { run: async () => ({ alphas: { getData: async () => (runs++, alphas), dispose() {} } }) };
     } },
@@ -154,7 +155,7 @@ function worker({ alphas = figure(), saved = true, create } = {}) {
   const source = cutoutGpu.toString().replace(/await import\(/g, "await __import(");
   new Function("self", "__import", "OffscreenCanvas", "fetch", "return (" + source + ")")(self, async () => ort, Canvas, async () => new Response("x"))(
     { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }));
-  return { self, posted, counts: () => ({ runs, sessions }), send: data => self.onmessage({ data }) };
+  return { self, posted, counts: () => ({ runs, sessions }), options: () => options, send: data => self.onmessage({ data }) };
 }
 const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++; } });
 
@@ -170,6 +171,13 @@ test("a prepared worker proves the GPU first, then answers photos without loadin
   assert.deepEqual(w.posted.filter(m => m.result).map(m => m.result), [{ width: 40, height: 30 }, { width: 40, height: 30 }]);
   assert.equal(w.posted.some(m => /^Loading/.test(m.status)), false);
   assert.equal(input.closed, 1, "the photo's pixels are freed");
+});
+
+test("the GPU session frees each photo's buffers and gets its weights as files", async () => {
+  const w = worker();
+  await w.send({ preload: true });
+  assert.deepEqual(w.options(), {
+    executionProviders: [{ name: "webgpu", storageBufferCacheMode: "lazyRelease" }], externalData: [] });
 });
 
 test("a preload answers once the GPU is ready, and again when it already was", async () => {
