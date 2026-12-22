@@ -355,7 +355,8 @@ export async function cutout(ctx, file) {
   const { width, height } = original;
   // `pic` is the cutout on screen, `blob` its PNG and `input` the photo as a
   // PNG. The GPU returns pixels, so its picture shows before either is encoded.
-  let pic, blob, input, before;
+  // `subject` says whether there is anything to see in it.
+  let pic, blob, input, before, subject;
   const pixels = await cutoutOnGpu(ctx, original).catch((e) => {
     release(original);
     throw e;
@@ -366,8 +367,9 @@ export async function cutout(ctx, file) {
     before = original;
     ctx.cleanup(() => release(before));
     pic = paint(pixels);
+    subject = solid(pic);
     // With the photo blank too, the GPU restarted and nothing said so.
-    if (!solid(pic) && !solid(original)) pic = before = null;
+    if (!subject && !solid(original)) pic = before = null;
     else ctx.measure?.("cutout_images", 1, 0);
   }
   if (!pic) {
@@ -388,6 +390,7 @@ export async function cutout(ctx, file) {
     // Chat sandboxes can block blob: images even after successful inference.
     // Decode the PNG directly, and reuse these pixels for colored exports.
     pic = await raster(blob, false, undefined, { maxSide: 4096 });
+    subject = solid(pic);
   }
   ctx.cleanup(() => release(pic));
   ctx.signal.throwIfAborted();
@@ -539,7 +542,7 @@ export async function cutout(ctx, file) {
   saves.setAttribute("role", "group");
   saves.setAttribute("aria-label", "Save");
   // Say so when a photo larger than 4096 px was reduced, or when the model found nothing to keep.
-  const notes = [], subject = solid(pic);
+  const notes = [];
   if (width < source.w || height < source.h) notes.push(`Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`);
   if (!subject) notes.push("No clear subject found. Try a photo where the subject stands out.");
   // Encode once the picture is up, so a save has it ready. A failed attempt
