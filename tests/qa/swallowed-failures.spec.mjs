@@ -51,12 +51,9 @@ test("@telemetry @upscale a prewarm whose cached model cannot start is reported 
       export const InferenceSession = { create: async () => { throw Error("Can't create a session. ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc"); } };`,
   }));
   await page.goto("/upscale");
-  // Choosing a photo gets a saved model ready (early-load.spec.mjs).
-  const picker = page.waitForEvent("filechooser");
-  await page.locator('main[data-panel="upscale"] .pick').click();
-  await picker;
   await expect.poll(() => named(events, "model_load", "upscale").map(e => e.action), { timeout: 60_000 }).toContain("failed");
   const load = named(events, "model_load", "upscale");
+  // fetch_start covers reading a saved copy too.
   expect(load.map(e => e.action)).toEqual(["start", "fetch_start", "failed"]);
   expect(load[2]).toMatchObject({ model_id: "upscale", backend: "wasm", runtime: "ort-1-23-2" });
   const prewarm = named(events, "error", "upscale");

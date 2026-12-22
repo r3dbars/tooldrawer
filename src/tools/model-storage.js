@@ -19,9 +19,12 @@ export function deferModel(key) {
   try { localStorage.setItem(preference(key), "1"); } catch {}
 }
 
+// Nothing loads by itself on these, not even a saved copy: its runtime may
+// have left the browser's cache.
+export const slow = connection => !!connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType);
+
 export function automatic(key, connection, online = true) {
-  if (manual.has(key) || !online || requiresPermission(downloadMB[key]) ||
-      connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType)) return false;
+  if (manual.has(key) || !online || requiresPermission(downloadMB[key]) || slow(connection)) return false;
   try { return localStorage.getItem(preference(key)) !== "1"; }
   catch { return true; }
 }

@@ -108,8 +108,7 @@ function worker({ check = CHECK, create, cached = true, network, down = () => fa
 
 test("a photo comes back 4 times as large, joined from its tiles", async () => {
   const w = worker();
-  await w.send({ prepare: true });
-  assert.deepEqual(w.posted, [{ prepare: true, loaded: true, cache: true }]);
+  await w.send({ preload: true });
   for (const [width, height] of [[1, 1], [50, 20], [400, 90], [330, 700]]) {
     const input = photo(width, height), seen = w.shapes.length;
     await w.send({ input });
@@ -133,14 +132,20 @@ test("a preload answers once the GPU is ready, and again when it already was", a
 
 test("a first visit downloads the model and the runtime together, with one count", async () => {
   const w = worker({ cached: false });
-  await w.send({ prepare: true });
-  assert.deepEqual([w.posted, w.fetched], [[], []], "opening the tool downloads nothing by itself");
   await w.send({ input: photo(8, 8) });
   assert.deepEqual(w.fetched, ["https://cdn.jsdelivr.net/npm/runtime@1/dist/usual.wasm", "https://ours.test/model.bin.gz"]);
   const counts = w.posted.filter(m => m.transfer?.total).map(m => m.transfer);
   assert.ok(counts.length && counts.every(c => c.total === 25000 && c.received <= 25000));
   assert.equal(w.posted.find(m => m.loaded).cache, false);
   assert.ok(w.posted.at(-1).result);
+});
+
+test("a load of the saved copy downloads nothing, and a missing copy ends it", async () => {
+  const saved = worker(), missing = worker({ cached: false });
+  await saved.send({ preload: true, cached: true });
+  assert.deepEqual([saved.posted.at(-1), saved.fetched], [{ loaded: true, cache: true }, []]);
+  await missing.send({ preload: true, cached: true });
+  assert.deepEqual([missing.posted.at(-1).errorStage, missing.posted.at(-1).errorCode, missing.fetched], ["model_fetch", "cancelled", []]);
 });
 
 test("a model from the backup host says why on the note that ends the load", async () => {
@@ -168,7 +173,7 @@ test("a tile the GPU could not finish is an error, never a black patch", async t
   };
   for (const [name, [fail, code]] of Object.entries(cases)) await t.test(name, async () => {
     const w = worker();
-    await w.send({ prepare: true });
+    await w.send({ preload: true });
     assert.deepEqual(w.scopes, [], "every error scope is closed");
     fail(w.gpu);
     await w.send({ input: photo(8, 8) });
@@ -188,8 +193,8 @@ test("wrong numbers and a missing device both stop before a photo is enlarged", 
   ];
   for (const [options, code] of cases) {
     const w = worker(options);
-    await w.send({ prepare: true });
-    assert.deepEqual([w.posted[0].prepare, w.posted[0].errorStage, w.posted[0].errorCode], [true, "model_session", code]);
+    await w.send({ preload: true });
+    assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_session", code]);
     await w.send({ input: photo(8, 8) });
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_session", code]);
     assert.equal(w.posted.some(m => m.result), false);
@@ -275,6 +280,14 @@ test("a GPU failure sends the same photo to the CPU, and the page stays there", 
     assert.deepEqual(made.map(w => w.sent.map(([m]) => m)), [[{ type: "upscale-gpu", preload: true }, { type: "upscale-gpu", input }]]);
     release("upscale");
     hold("upscale");
+  });
+  await t.test("a saved copy that is missing ends quietly, and the CPU does not try it again", async t => {
+    const made = workers(t, [{ error: "Not cached", errorStage: "model_fetch", errorCode: "cancelled" }]), reports = [];
+    const { onDiagnostic } = await import("../src/ui/metrics.js"), stop = onDiagnostic(e => reports.push(e));
+    await assert.rejects(preload({ ...context(), preloadOnly: true, savedOnly: true }, "upscale"), { stage: "model_fetch" });
+    stop();
+    assert.deepEqual(made.map(w => w.sent.map(([m]) => m)), [[{ type: "upscale-gpu", preload: true, cached: true }]]);
+    assert.deepEqual(reports.filter(e => e.event === "error" || e.action === "failed"), []);
   });
   await t.test("a failed model download is the photo's error, not the GPU's", async t => {
     workers(t, [{ error: "Model download failed", errorStage: "model_fetch", errorCode: "timeout" }]);

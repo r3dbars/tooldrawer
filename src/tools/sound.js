@@ -3,7 +3,7 @@ import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
 import { el, line, button, nextTask, outputName, save } from "./controls.js";
-import { fallbackFields } from "./inference.js";
+import { fallbackFields, wordLoadFailure } from "./inference.js";
 import { joinPiece, pauseMeter } from "./pauses.js";
 import { voiceMix } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
@@ -531,7 +531,7 @@ async function loadNoiseModel(ctx) {
     const { models } = await import("./model-manifest.js");
     const { Rnnoise } = await deliveredImport(models.rnnoise, net, (_, received, total, unpacking) => {
       if (!ctx.signal.aborted) ctx.status("Loading model…", undefined, { received, total, unpacking });
-    }, typeof __SITE_BUILD__ !== "undefined", ctx.preloadOnly ? ctx.signal : undefined);
+    }, typeof __SITE_BUILD__ !== "undefined", ctx.preloadOnly ? ctx.signal : undefined, ctx.savedOnly);
     timer.mark("fetch_done");
     stage = "model_session";
     const model = await loadDenoiser(Rnnoise);
@@ -540,8 +540,12 @@ async function loadNoiseModel(ctx) {
     firstDenoise = timer.load || true;
     return model;
   } catch (error) {
-    if (ctx.signal.aborted) timer.mark("cancelled", { tool: CLEAN });
-    else timer.fail(error, stage, { tool: CLEAN, ...(ctx.preloadOnly && { fallback: true }) });
+    if (ctx.signal.aborted || error?.code === "cancelled") timer.mark("cancelled", { tool: CLEAN });
+    // One before there was a job is a recovery: the job loads the model again.
+    else {
+      timer.fail(error, stage, { tool: CLEAN, ...(ctx.preloadOnly && { fallback: true }) });
+      await wordLoadFailure(error);
+    }
     throw error;
   }
 }

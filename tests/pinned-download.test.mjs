@@ -78,20 +78,22 @@ test("the CPU worker saves the file under its old key and says why it switched",
   const caches = { open: async bucket => ({
     match: async key => saved.get(bucket + " " + key)?.clone(), put: async (key, response) => { saved.set(bucket + " " + key, response); }, delete: async () => true,
   }) };
+  // The runtime is one byte here, and always arrives.
+  const get = async (url, options) => /\.wasm$/.test(url) ? new Response("x") : fetch(url, options);
   const start = () => {
     const self = { postMessage: m => posted.push(m) }, ort = { env: { wasm: {} }, InferenceSession: { create: async () => ({}) } };
     const source = compactWorker.toString().replace(/await import\(/g, "await __import(");
     const load = new Function("caches", "globalThis", "return " + cachedModel.toString())(caches, { crypto, caches });
-    new Function("self", "__import", "fetch", "return (" + source + ")")(self, async () => ort, fetch)({ ...FILE, runtimeBytes: 1 }, load, null, 1, undefined, copy);
+    new Function("self", "__import", "fetch", "return (" + source + ")")(self, async () => ort, get)({ ...FILE, runtimeBytes: 1 }, load, null, 1, undefined, copy);
     return self;
   };
-  await start().onmessage({ data: { type: "upscale", prepare: true, fetch: true } });
+  await start().onmessage({ data: { type: "upscale", preload: true } });
   assert.deepEqual(asked, [GZIP, OURS, SOURCE]);
-  assert.deepEqual(posted.at(-1), { prepare: true, loaded: true, cache: false, fallback_reason: "hash_mismatch" });
+  assert.deepEqual(posted.at(-1), { prepare: undefined, loaded: true, cache: false, fallback_reason: "hash_mismatch" });
   assert.deepEqual([...saved.keys()], ["tooldrawer-compact-v1 " + SOURCE]);
   // The next visit finds it there and downloads nothing.
-  await start().onmessage({ data: { type: "upscale", prepare: true } });
-  assert.deepEqual([asked.length, posted.at(-1)], [3, { prepare: true, loaded: true, cache: true }]);
+  await start().onmessage({ data: { type: "upscale", preload: true, cached: true } });
+  assert.deepEqual([asked.length, posted.at(-1)], [3, { prepare: undefined, loaded: true, cache: true }]);
 });
 
 test("the addresses come from the pin, and the saved copy keeps its key", () => {

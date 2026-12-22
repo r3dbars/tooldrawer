@@ -205,30 +205,9 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
   }
 
   const loadedNote = () => ({ loaded: true, cache: !fetched, ...(switched && { fallback_reason: switched }) });
-  self.onmessage = async ({ data: { input, prepare, preload, fetch: download } }) => {
-    const failure = e => ({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
-      errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
-    if (prepare) {
-      // Only weights already saved here, unless the person is choosing a photo.
-      self.onlyCachedModels = !download;
-      try {
-        if (download) {
-          // An earlier look in the cache may still be running. Let it finish.
-          await loading?.catch(() => {});
-          self.onlyCachedModels = false;
-          if (!ready) self.postMessage({ prepare: true, fetching: true });
-        }
-        await (loading ??= load());
-        ready = true;
-        self.postMessage({ prepare: true, ...loadedNote() });
-      } catch (e) {
-        loading = null;
-        if (e?.code !== "cancelled") self.postMessage({ prepare: true, ...failure(e) });
-      } finally {
-        self.onlyCachedModels = false;
-      }
-      return;
-    }
+  self.onmessage = async ({ data: { input, preload, cached } }) => {
+    // Read only weights already saved here. A miss ends this worker.
+    if (cached) self.onlyCachedModels = true;
     try {
       const fresh = !ready;
       let run = loading && (await loading.catch(() => null));
@@ -246,7 +225,8 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
     } catch (e) {
       loading = null;
       ready = false;
-      self.postMessage(failure(e));
+      self.postMessage({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
+        errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
     }
   };
 }
