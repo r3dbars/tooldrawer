@@ -6,7 +6,7 @@ import { openAudio, SampleQueue } from "../core/audio.mjs";
 import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { subtitles } from "../shared/formats.js";
-import { speechCuts } from "../shared/speech-cuts.js";
+import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
 import { captionLines, subtitleCues } from "../shared/subtitle-cues.js";
 
 const MODEL_KEY = "moonshine-tiny-ONNX";
@@ -338,8 +338,8 @@ async function loadMoonshine({ offline = false, signal, onProgress } = {}) {
     };
 
     const [encoder, decoder] = await stageStep("model_session", () => Promise.all([
-      ort.InferenceSession.create(encoderAsset.path, sessionOptions),
-      ort.InferenceSession.create(decoderAsset.path, sessionOptions),
+      ort.InferenceSession.create(encoderAsset.path ?? encoderAsset.bytes, sessionOptions),
+      ort.InferenceSession.create(decoderAsset.path ?? decoderAsset.bytes, sessionOptions),
     ]));
 
     const spec = inspectRuntimeSpec(encoder, decoder, config);
@@ -548,7 +548,9 @@ export async function transcribe({
           // A file that does not state its length has no percentage.
           ...(audio.seconds && { progress: Math.min(0.95, done / audio.seconds) }),
         });
-        const text = await decodeChunk(runtime, chunk.samples, { signal });
+        let text = await decodeChunk(runtime, chunk.samples, { signal });
+        const span = !text && speechSpan(chunk.samples, SAMPLE_RATE);
+        if (span) text = await decodeChunk(runtime, chunk.samples.slice(...span), { signal });
         if (!text) continue;
         texts.push(text);
         for (const cue of subtitleCues(text, chunk.samples, SAMPLE_RATE)) {

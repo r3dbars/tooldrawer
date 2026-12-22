@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { speechCuts, firstCut } from "../src/tools/transcribe-chunks.js";
+import { speechCuts, speechSpan, firstCut } from "../src/tools/transcribe-chunks.js";
 import { helperCount } from "../src/tools/engine.js";
 
 const rate = 16000;
@@ -14,6 +14,22 @@ test("transcription follows pauses and measures later cuts from the previous bou
   const pcm = new Float32Array(54 * rate).fill(.5);
   for (const s of [22, 44]) pcm.fill(0, s * rate - 1280, s * rate + 1280);
   assert.deepEqual(speechCuts(pcm, rate), [0, 22 * rate, 44 * rate, pcm.length]);
+});
+
+// Steady noise from a fixed seed, so a run always sees the same samples.
+const hiss = (seconds, level) => {
+  let seed = 7;
+  return Float32Array.from({ length: seconds * rate }, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff, (seed / 0x3fffffff - 1) * level));
+};
+test("a second try keeps the sound that stands out from the room, with a little space around it", () => {
+  const pcm = hiss(10, .005);
+  for (let i = 3 * rate; i < 7 * rate; i++) pcm[i] += .3 * Math.sin(i / 10);
+  assert.deepEqual(speechSpan(pcm, rate), [2.7 * rate, 7.3 * rate]);
+  // Nothing to leave out, nothing that stands out, or silence: no second try.
+  assert.equal(speechSpan(pcm.slice(3 * rate, 7 * rate), rate), null);
+  assert.equal(speechSpan(hiss(10, .005), rate), null);
+  assert.equal(speechSpan(new Float32Array(10 * rate), rate), null);
+  assert.equal(speechSpan(new Float32Array(0), rate), null);
 });
 
 test("a long opening chunk previews up to its quietest point between 4 and 8 seconds", () => {

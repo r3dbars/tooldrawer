@@ -30,3 +30,26 @@ export function speechCuts(pcm, rate, seconds = 25) {
   if (pcm.length) cuts.push(pcm.length);
   return cuts;
 }
+
+// The recognizer can answer nothing when a chunk opens with about two seconds
+// of room noise. This is the part of a chunk that stands out from its own noise,
+// for a second try. Returns [from, to] in samples, or null when there is nothing
+// to leave out or no sound that stands out.
+export function speechSpan(pcm, rate) {
+  const hop = Math.round(rate * .02), frames = Math.ceil(pcm.length / hop), pad = Math.round(rate * .3);
+  const level = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    const end = Math.min(pcm.length, (f + 1) * hop);
+    let sum = 0;
+    for (let i = f * hop; i < end; i++) sum += pcm[i] * pcm[i];
+    level[f] = 10 * Math.log10(sum / (end - f * hop) + 1e-12);
+  }
+  const sorted = level.slice().sort(), floor = sorted[Math.floor(frames * .1)], peak = sorted[Math.floor(frames * .99)];
+  if (!(peak > -80 && peak - floor >= 12)) return null;
+  const quiet = Math.max(-80, peak - 40, Math.min(peak - 12, floor + .35 * (peak - floor)));
+  let first = 0, last = frames;
+  while (level[first] <= quiet) first++;
+  while (level[last - 1] <= quiet) last--;
+  const from = Math.max(0, first * hop - pad), to = Math.min(pcm.length, last * hop + pad);
+  return from || to < pcm.length ? [from, to] : null;
+}

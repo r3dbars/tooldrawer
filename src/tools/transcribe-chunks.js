@@ -1,5 +1,5 @@
 import { classifyError, ERROR_STAGES } from "../telemetry/vocab.js";
-export { speechCuts } from "./speech-cuts.js";
+export { speechCuts, speechSpan } from "./speech-cuts.js";
 
 // First words wait for the first recognition run. A long opening chunk can
 // preview its first seconds as a draft: end the preview at the quietest point
