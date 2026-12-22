@@ -140,3 +140,25 @@ test("@mic standalone iPhone denied microphone keeps browser guidance and allows
   await page.locator("#tx-cancel").click();
   await expect(record).toHaveAccessibleName("Start recording");
 });
+
+test("@transcribe @error Retry is offered for a file or the sample only when the file was not the problem", async ({ page, context }) => {
+  let blocked = true;
+  await context.route(/huggingface\.co|models\.tooldrawer\.app/, route => blocked ? route.abort() : route.fallback());
+  await page.goto("/transcribe");
+  const recovery = page.locator("#tx-recovery"), retry = recovery.getByRole("button", { name: "Retry", exact: true });
+  await page.locator("#tx-sampleBtn").click();
+  await expect(retry).toBeVisible({ timeout: 60_000 });
+  await expect(recovery.getByRole("button", { name: "Discard" })).toBeHidden();
+  await page.locator('main[data-panel="transcribe"] input[type="file"]').first().setInputFiles("public/examples/jfk.wav");
+  await expect(recovery).toContainText("Your file is still here", { timeout: 60_000 });
+  // A file that cannot be decoded would only fail again.
+  await page.locator('main[data-panel="transcribe"] input[type="file"]').first().setInputFiles({ name: "broken.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("not audio") });
+  await expect(page.locator("#tx-err")).toContainText("Could not read that file as audio", { timeout: 60_000 });
+  await expect(recovery).toBeHidden();
+  await page.locator('main[data-panel="transcribe"] input[type="file"]').first().setInputFiles("public/examples/jfk.wav");
+  await expect(retry).toBeVisible({ timeout: 60_000 });
+  blocked = false;
+  await retry.click();
+  await expect(page.locator("#tx-output")).toContainText(/ask not/i, { timeout: 90_000 });
+  await expect(recovery).toBeHidden();
+});

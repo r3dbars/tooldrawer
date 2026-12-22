@@ -257,9 +257,7 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     await picker.setFiles(tool.file);
     await expect(tool.error(page)).toContainText(/connection|download/i, { timeout: 60_000 });
     host.back();
-    // Speech to Text keeps only recordings for a retry. A file is chosen again.
-    if (tool.id === "transcribe") await (await choose(page, tool)).setFiles(tool.file);
-    else await tool.retry(page).click();
+    await tool.retry(page).click();
     await tool.done(page);
     await expect(tool.retry(page)).toBeHidden();
     await expect.poll(() => loads(events, tool).filter((l) => l === "start ready").length).toBe(1);

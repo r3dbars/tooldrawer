@@ -139,7 +139,7 @@ Use 44 × 44 CSS pixels as the default hit area for custom touch controls. A sma
 ## Design for waiting, interruption and failure
 
 - **Waiting.** Acknowledge the tap now. Show what is happening. Only show a percentage when the app can measure progress. Keep the draft readable. Announce stage changes without reading out every chunk.
-- **Interrupted.** Stop the microphone when capture ends. Distinguish discarding a live take from cancelling work on a finished one. Aim to keep a recoverable take in the tab until the person uses or discards it. Offer “Transcribe again” when they can reuse the same audio.
+- **Interrupted.** Stop the microphone when capture ends. Distinguish discarding a live take from cancelling work on a finished one. Aim to keep a recoverable take in the tab until the person uses or discards it. Offer “Transcribe again” when they can reuse the same audio. After a failed model download, offer Retry for a chosen file or the sample too, but not for a file that cannot be read.
 - **Empty.** Explain what to try. Never let “No speech detected” become the text someone copies.
 - **Replaced.** Start A, cancel it, then finish B. A late response from A must never change B’s display, playback or download.
 - **Restricted.** If recording is blocked, keep Choose file in reach. If a host cannot run the tool, give one working way to open it. Share only on an explicit tap. A late host connection must never turn Copy into Send.

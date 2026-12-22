@@ -446,15 +446,22 @@ export function createTranscribeTool({
     onBusyChange?.(on);
   }
 
-  const recoveryPanel = $("#tx-recovery");
+  // A recording stays until the person uses or discards it. A file or the
+  // sample is only offered again when it was not the problem.
+  const recoveryPanel = $("#tx-recovery"), [keptNote, retryBtn, discardBtn] = recoveryPanel.children;
+  const recordingNote = keptNote.textContent, recordingRetry = retryBtn.textContent;
   function keepTake(take) {
     failedTake = take;
     recoveryPanel.hidden = !take;
+    if (!take) return;
+    keptNote.textContent = take.kind ? recordingNote : take.blob ? "Your file is still here" : "";
+    retryBtn.textContent = take.kind ? recordingRetry : "Retry";
+    discardBtn.hidden = !take.kind;
   }
-  $("#tx-retry").onclick = () => {
-    if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind, {retry:true});
+  retryBtn.onclick = () => {
+    if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind, {retry:true}, failedTake.via);
   };
-  $("#tx-discard").onclick = () => {
+  discardBtn.onclick = () => {
     if (failedTake) forRun()("take_discard");
     keepTake(null);
     showError("");
@@ -517,6 +524,7 @@ export function createTranscribeTool({
     let reported = false;
     const fromSample = !source;
     const take = kind ? { blob: source, name: filename, kind } : null;
+    const again = { blob: source, name: filename, via };
     const current = job = Object.assign(new AbortController(), { take }), mine = helpers = [];
     // Workers with nothing to do wait here until chunks arrive or one is handed back.
     let ring, more;
@@ -548,7 +556,7 @@ export function createTranscribeTool({
         Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId, backend });
       finish("timeout",stats);
       cancelJob();
-      keepTake(take);
+      keepTake(take ?? (fromSample ? again : null));
       showError(failure);
     }, 45000 + (source?.size || 0) / 2000); // Reading and decoding are local: give a large file 0.5 s more per MB.
     try {
@@ -843,7 +851,8 @@ export function createTranscribeTool({
       // load, or an opening chunk still being heard.
       if (failure) engine.cancel();
       setProgress(null);
-      keepTake(take);
+      // With a `failure` of its own, the file could not be read or decoded.
+      keepTake(take ?? (fromSample || !failure ? again : null));
       finish("failed",stats,err);
       if (!failure) recordBlock("transcribe", "model-run");
       showError(failure || modelError(err, isStandalone() || "linked"));
