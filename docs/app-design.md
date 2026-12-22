@@ -6,6 +6,28 @@ That replay explains our taste. **Play the recording** and **Read aloud** both m
 
 **Every control should help someone produce, check or keep the result.** If removing a control makes a task easier, take it out. If someone loses the ability to trust their result, restore that ability.
 
+## Agent-first product rules
+
+Build a library of local capabilities that people can use directly and their agents can combine. The person describes the outcome. The agent chooses the steps. A skill can teach a useful sequence once. Each tool stays simple even when it takes several models to do the job well.
+
+Use these seven questions to decide what to build and [how to check it](tool-quality.md#agent-execution-and-handoff).
+
+1. **Can we explain the job in one sentence?** Name the input and the useful result. “Shorten long pauses and remove ums from a talking-head video, then save an edited copy.”
+2. **Can a person use it without knowing the model?** Give them an obvious start, a way to check the work and a result to keep. Choose the model and hardware for them.
+3. **Can an agent finish without a graphical interface?** Given authorized inputs, the CLI and local MCP must let an agent run the job, detect failure and verify the result. The website and chat panel are for people. Opening a panel, sending a link or scripting clicks never counts as agent execution.
+4. **Can another tool use the output directly?** Describe accepted inputs and produced formats. Save a file the next tool can open unchanged. By default, return a short result with the file path, status and useful counts. Let the agent explicitly request excerpts or the full contents. Saving a transcript should never force the agent to read it.
+5. **Can one decision cover hundreds of files?** Let local code repeat the work, keep track of successes and retry failures safely. Ask for judgment only when the job actually changes. Keep batch controls out of the single-file experience.
+6. **Can it run locally for free?** Use the person's CPU or a tested GPU path without an account, API key or per-file fee. Never silently switch to a hosted model. The [Pro exception](../AGENTS.md#pro-hosted-large-models) requires evidence that local execution falls short and explicit approval.
+7. **What new outcome does it unlock with another tool?** Name one useful combination a person would ask for. Make the descriptions and input and output formats clear enough for an agent to discover the steps from the goal alone. One good pairing is enough.
+
+### What that looks like
+
+“Clean up this interview and give me subtitles that match.” An agent can run Edit Video, then pass the saved MP4 to Speech to Text for an SRT file. The captions follow the shorter timeline. The person never has to specify the order or move files between tools.
+
+“Transcribe the last 18 months of meetings.” The target is one local job for 100 recordings. Save the transcripts, report which files need attention and stop there. If the person later asks when a deadline changed, the agent can request just the relevant passages. This keeps hours of speech and text out of the agent's context until needed.
+
+These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. Some existing calls still return full transcripts when saving a file.
+
 ## What we aim for
 
 > The accessibility of Wikipedia. The craftsmanship of Linear. The simplicity of a calculator. The intelligence of modern AI.

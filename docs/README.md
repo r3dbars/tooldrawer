@@ -25,7 +25,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. Older 
 | Doc | Use it for |
 | --- | --- |
 | [New tool playbook](new-tool-playbook.md) | A new model, from first test to shipped tool |
-| [Design philosophy](app-design.md) | Anything people see, hear or interact with |
+| [Design philosophy](app-design.md) | [Seven product rules](app-design.md#agent-first-product-rules) for people and agents, plus guidance on the interface |
 | [Component guide](component-guide.md) | Reusing controls before adding one |
 | [Tool quality checklist](tool-quality.md) | Checks before handoff |
 | [MCP tools](mcp-tools.md) | Adding or changing an MCP tool or chat panel |

@@ -2,6 +2,10 @@
 
 Try “Turn my finished interview into SRT and WebVTT, then check the first and last cue.” The subtitle skill explains which files to create and how to verify them. A connected client decides whether to load the skill. The hosted panel lets the person choose the recording. The terminal workflow writes both subtitle formats.
 
+## When to write a skill
+
+Follow the [agent-first product rules](app-design.md#agent-first-product-rules). Keep reusable judgment in the skill, such as when to clean up an interview, which file to caption and how to check the last cue. Let local code handle repetition and retries. An agent should also be able to discover a new combination from the tools’ descriptions and schemas without installing a recipe for it.
+
 ## Browse before installing
 
 From a checkout, list skills with `npx skills add . --list`. To install only one in a project, inspect its Markdown and run `npx skills add . --skill subtitle-generator`. For the public mirror replace the dot with `r3dbars/tooldrawer` once the wanted skill appears in its list. A listing in a repository does not imply inclusion in a searchable directory.

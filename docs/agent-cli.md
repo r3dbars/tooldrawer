@@ -425,7 +425,7 @@ Local processes with the same cache directory take turns downloading each missin
 
 ## Privacy
 
-The tools process files locally. The calling agent can see results, including transcript text. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the three connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
+The tools process files locally. The calling agent can see results. Today the local MCP `transcribe` call returns the text, timed segments, SRT and WebVTT even when `outputPath` is set. Budget for that before processing a folder. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the three connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
 
 ## Maintaining the package
 
@@ -450,7 +450,9 @@ The CLI shares code and mirrored models with the web app through `src/shared/`. 
 
 ### Add a tool to the CLI and stdio MCP
 
-1. **Ship the web tool first.** The model must already be in `src/tools/model-files.json` and on R2. See [model delivery](model-delivery.md).
+Design the command and MCP schema alongside the panel. Follow the [agent-first product rules](app-design.md#agent-first-product-rules). For a new file-producing tool, document which output field the next command can use, keep the saved-file response small and make reading the contents a separate choice.
+
+1. **Prepare the model.** For models served from R2, the model must already be in `src/tools/model-files.json` and on R2. See [model delivery](model-delivery.md).
 2. **Share pure-JS helpers.** Add each `[webPath, packagePath]` pair to `SHARED_FILES` in `scripts/sync-cli-shared.mjs`. If the file imports browser-only code, add a `TRANSFORMS` entry. Then run `node scripts/sync-cli-shared.mjs`.
 3. **Write `src/tools/<tool>.mjs`.** Load weights only with `fetchAsset(modelKey, fileName, { offline, onProgress, signal })`. Write output with `atomicWriteFile`. Throw `inputError`, `networkError` or `unsupportedError` from `src/core/errors.mjs` so exit codes stay right. Never upload user input.
 4. **Add the catalog entry** to `LOCAL_TOOLS` in `src/catalog.mjs`. Set `cliName` (kebab-case) and `mcpName` (snake_case). Write `jsonSchema.input` and `jsonSchema.output`.
