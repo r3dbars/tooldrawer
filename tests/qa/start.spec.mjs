@@ -6,13 +6,13 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/");
     await page.locator(".browse").click();
-    const list = page.getByRole("navigation", { name: "Choose a tool" });
-    await expect(list.getByRole("link")).toHaveCount(Object.keys(websiteApps).length);
+    const list = page.getByRole("dialog", { name: "Tool drawer" });
+    await expect(list.locator(".dr-item")).toHaveCount(Object.keys(websiteApps).length);
     for (const [id, name] of Object.entries(websiteApps)) {
-      const link = list.getByRole("link", { name, exact: true });
-      await expect(link).toHaveAttribute("href", "/" + id);
+      const link = list.getByRole("button", { name, exact: true });
+      await expect(link).toHaveAttribute("data-tool", id);
       await expect(link).toBeVisible();
-      await expect(link.locator("svg").first()).toBeVisible();
+      await expect(link.locator("img")).toHaveAttribute("src", "/art/tools/" + id + ".svg");
     }
     await page.keyboard.press("Escape");
     await expect(page.locator(".browse")).toBeFocused();
@@ -98,7 +98,7 @@ test("@site footer links land on the requested support section", async ({ page }
 
 test("@site homepage anchors stay local and old chapter bookmarks open their tool", async ({ page }) => {
   await page.goto("/#drawer");
-  await expect(page.getByRole("navigation", { name: "Choose a tool" })).toBeInViewport();
+  await expect(page.getByRole("dialog", { name: "Tool drawer" })).toBeInViewport();
   await expect(page).toHaveURL(/\/#drawer$/);
   await page.goto("/#add");
   await expect(page).toHaveURL(/\/#add-to-ai$/);
@@ -111,12 +111,12 @@ test("@site homepage anchors stay local and old chapter bookmarks open their too
   await expect(page.locator('main[data-panel="cutout"]')).toBeVisible();
 });
 
-test("@site @mobile all six tool links open their own panel directly", async ({ page }) => {
+test("@site @mobile all tool rows open their own panel directly", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [id, name] of Object.entries(websiteApps)) {
     await page.goto("/");
     await page.locator(".browse").click();
-    const link = page.locator(".tool-shortcuts").getByRole("link", { name, exact: true });
+    const link = page.locator("#drawerList").getByRole("button", { name, exact: true });
     await expect(link).toBeInViewport({ ratio: 1 });
     expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(48);
     await link.click();
@@ -132,13 +132,13 @@ for (const id of ["transcribe", "clean-audio", "upscale", "cutout", "edit-video"
   });
 }
 
-test("@site the drawer and directory offer the same six destinations", async ({ page }) => {
+test("@site the drawer and directory offer the same destinations", async ({ page }) => {
   await page.goto("/");
   const all = page.getByRole("link", { name: "Browse all tools" });
   await expect(all).toHaveAttribute("href", "/tools");
   await all.click();
   const paths = selector => page.locator(selector).evaluateAll(links => links.map(a => a.pathname));
-  const home = await paths("#drawer a");
+  const home = await page.locator(".dr-item").evaluateAll(rows => rows.map(row => "/" + row.dataset.tool));
   await page.goto("/tools");
   expect(await paths("#tools .tool")).toEqual(home);
   await expect(page.getByRole("searchbox")).toHaveCount(0);
@@ -204,3 +204,28 @@ for (const width of [320, 390, 1280]) {
     }
   });
 }
+
+test("@site @keyboard homepage filters and searches without marking a current tool", async ({ page }) => {
+  await page.goto("/");
+  const trigger = page.locator(".browse");
+  await trigger.click();
+  const menu = page.locator("#drawerSheet");
+  await expect(menu.locator("[aria-current], .dr-item.kb")).toHaveCount(0);
+  await expect(menu.locator(".dr-cat .n")).toHaveText(["7", "3", "2", "2"]);
+  await menu.locator('[data-cat="video"]').click();
+  await expect(menu.locator(".dr-item")).toHaveText(["Edit Video", "Add Captions"]);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  const search = menu.getByRole("searchbox");
+  await expect(menu.locator('[data-cat="all"]')).toHaveAttribute("aria-pressed", "true");
+  await search.fill("remove background");
+  await expect(menu.locator(".dr-item").first()).toHaveText("Background Remover");
+  await search.press("ArrowDown");
+  await expect(menu.locator(".dr-item").nth(1)).toHaveClass(/kb/);
+  await search.press("ArrowUp");
+  await search.press("Enter");
+  await expect(page).toHaveURL("/cutout");
+  await page.locator("#toolSwitch").click();
+  await expect(menu.locator('[aria-current="true"]')).toHaveText("Background Remover");
+});

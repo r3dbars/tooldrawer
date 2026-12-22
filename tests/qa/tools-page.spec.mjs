@@ -29,9 +29,10 @@ test("@site @mobile all tools is reachable after the demos and from the homepage
   const link = page.getByRole("link", { name: "Browse all tools" });
   await expect(link).toHaveAttribute("href", "/tools");
   await link.tap();
-  const chooser = page.locator("#chooser");
+  const chooser = page.locator("#drawerSheet");
   await expect(chooser).toBeVisible();
-  await chooser.locator('a[href="/transcribe"]').tap();
+  await expect(chooser.getByRole("searchbox")).not.toBeFocused();
+  await chooser.locator('.dr-item[data-tool="transcribe"]').tap();
   await expect(page.getByRole("main")).toHaveAttribute("data-panel", "transcribe");
   await page.setViewportSize({width: 1280, height: 900});
   await page.goto("/tools");
