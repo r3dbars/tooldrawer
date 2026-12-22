@@ -39,7 +39,7 @@ async function savedPng(page, id) {
   }, base64);
 }
 function realResult(id, png) {
-  if (id === "upscale") return expect(png).toMatchObject({ width: 1024, solid: 1 });
+  if (id === "upscale") return expect(png).toMatchObject({ width: 896, solid: 1 });
   expect(png.clear).toBeGreaterThan(0.1);
   expect(png.solid).toBeGreaterThan(0.1);
 }

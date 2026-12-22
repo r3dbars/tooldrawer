@@ -87,6 +87,8 @@ for (const path of ["GPU", "CPU"]) {
 
   test(`@site @upscale ${path}: Cancel halfway through the download stops it, and Retry finishes`, async ({ page, context }) => {
     const answers = { gzip: "half" }, tool = await open(page, context, path, answers);
+    // The photo joins the download that starts when the tool opens.
+    await expect.poll(() => tool.asked).toEqual(["gzip"]);
     await tool.studio.getByRole("button", { name: "Try a sample" }).click();
     await expect(tool.studio.getByRole("progressbar")).toHaveAttribute("aria-valuenow", /^[1-9]\d?$/);
     await tool.studio.getByRole("button", { name: "Cancel", exact: true }).click();
