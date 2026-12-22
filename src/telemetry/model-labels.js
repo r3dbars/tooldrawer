@@ -14,6 +14,7 @@ export const MODEL_REVS = /* @__PURE__ */ Object.freeze({
 // the `package@version` whose package carries its own weights.
 export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
   "@shiguredo/rnnoise-wasm@2025.1.5": "rnnoise-weights-2025-1-5",
+  "CoderViking/realesr-general-x4v3-onnx": "realesr-general-x4v3-onnx-c6a9717",
   "KittenML/kitten-tts-nano-0.2": "kitten-tts-nano-0-2-9c81564",
   "KittenML/kitten-tts-nano-0.8-int8": "kitten-tts-nano-0-8-int8-84781d7",
   "gradium/phonon-31m-en": "phonon-31m-en-92741c5",

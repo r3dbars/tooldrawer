@@ -1,8 +1,8 @@
+import { showModelNote, refreshModelNote, stopModelDownloads } from "./model-note.js";
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
 import { websiteApps, websiteArt, websiteIntros } from "../website.js";
-import { browseTools } from "./browse-tools.js";
 import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
@@ -124,7 +124,8 @@ export async function copyText(text) {
   }
 }
 
-export async function refreshCacheInfo() {
+export async function refreshCacheInfo(loadedTool) {
+  if (site) refreshModelNote(loadedTool);
   if (!cacheInfoEl) return;
   try {
     const est = await navigator.storage.estimate();
@@ -364,7 +365,7 @@ export function ensureTool(id) {
         if (state.activeTab === def.id) setStatus(status);
       },
       onBusyChange: setBusy,
-      onCacheChanged: refreshCacheInfo,
+      onCacheChanged: () => refreshCacheInfo(id),
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id),
       copyText,
@@ -441,7 +442,9 @@ export function syncSwitcher(tabId) {
   if (!def || !switchBtn) return;
   const sound = document.getElementById("sound");
   const audioTool = ["transcribe", "clean-audio"].includes(tabId);
-  const target = appEl.querySelector((site && websiteApps[tabId]) || tabId === "voice" || audioTool ? ".hd" : ".tool-info");
+  const target = appEl.querySelector(!site && (tabId === "voice" || audioTool) ? ".hd" : ".tool-info");
+  target.classList.toggle("site-sound", site && Boolean(websiteApps[tabId]));
+  if (site) showModelNote(tabId, target, () => state.mountedTools.get(tabId));
   if (sound.parentElement !== target) target.append(sound);
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
@@ -554,6 +557,7 @@ export async function clearDownloads(button) {
     control("app.clear_cache_cancel");
     return;
   }
+  if (site) stopModelDownloads();
   control("app.clear_cache");
   tick(true);
   const label = button.textContent;
@@ -565,12 +569,15 @@ export async function clearDownloads(button) {
       const names = (await caches.keys()).filter(name => ownedCaches.has(name));
       await Promise.all(names.map(name => caches.delete(name)));
     })().catch(err => { denied = true; reportError("storage", err, { err_site: "clear_caches" }); });
-    for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
+    for (const tool of state.mountedTools.values()) {
+      if (tool.clearCache) tool.clearCache(deletion);
+      else if (!tool.modelBusy) await tool.releaseModel?.();
+    }
     await Promise.all([
       deletion,
       import("./clear-ocr.js").then(m => m.clearOCR()).catch(err => { denied = true; lazyFailed(null, "storage")(err); }),
     ]);
-    await refreshCacheInfo();
+    await refreshCacheInfo("cleared");
     metric("action_taken", denied ? "cache_failed" : "cache_clear");
     return denied ? "Cache unavailable here." : "Cleared. Models download again when needed.";
   } finally {
@@ -645,14 +652,15 @@ function chooseTool(id) {
 export function setupDrawer() {
   if (!drawerEl || !switchBtn) return;
   if (typeof __SITE_BUILD__ !== "undefined") {
-    drawerBrowse.addEventListener("click", e => browseTools(e, drawerSearch.value));
+    drawerEl.querySelector(".dr-esc")?.remove();
+    drawerEl.querySelector(".dr-ft")?.remove();
     drawerSearch.placeholder = "Search " + startingTools.length + " tools";
   }
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
   drawerSheet.tabIndex = -1;
   renderDrawerCats();
 
-  drawerBrowse.addEventListener("click", () => control("app.drawer_browse"));
+  if (!site) drawerBrowse.addEventListener("click", () => control("app.drawer_browse"));
 
   // The header tags this button as extras.tool_switch; don't count the press twice.
   switchBtn.addEventListener("click", () => {

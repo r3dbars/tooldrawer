@@ -15,6 +15,7 @@ export const websiteIntros = Object.freeze({
   voice: "Paste text, pick a voice and listen.",
   transcribe: "",
   cutout: "Cut out the subject of a photo.",
+  upscale: "Enlarge a small photo to four times its size.",
   "clean-audio": "",
 });
 
