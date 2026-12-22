@@ -7,6 +7,7 @@ import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt } from "../brand.js";
 import { BRAND } from "./catalog.js";
 import { websiteCatalog } from "./site-tools.js";
+import { STATIC_ASSETS, SITE_TOOL_CHUNKS } from "./html.generated.js";
 
 const ESC_TEST = /[&<>"']/;
 const ESC_ALL = /[&<>"']/g;
@@ -100,10 +101,26 @@ const HEAD_P4 = `${shareImage}">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
 <meta name="twitter:title" content="${ESC_OG_TITLE}">
 <meta name="twitter:description" content="${ESC_DESCRIPTION}">
-<script type="application/ld+json">`;
+`;
+
+// Most people here go on to a tool. A second after this page has loaded, save the
+// code the five tool pages need, so the tool opens without waiting for it. No
+// model is fetched. Browsers with speculation rules also fetch the tool's page
+// as someone points at or presses its link.
+export function toolPrefetch() {
+  const code = [...new Set([
+    ...["/tools.css", "/tools.js"].map(route => route + "?v=" + STATIC_ASSETS[route].version),
+    ...Object.values(SITE_TOOL_CHUNKS).flat(),
+  ])];
+  return `<script type="speculationrules">${safeJson({
+    prefetch: [{ where: { href_matches: websiteCatalog.map(tool => tool.path) }, eagerness: "moderate" }],
+  })}</script>
+<script>addEventListener("load",()=>setTimeout(()=>{const c=navigator.connection;if(c?.saveData||/2g|3g/.test(c?.effectiveType))return;for(const u of ${safeJson(code)})fetch(u,{priority:"low"}).then(r=>r.blob()).catch(()=>{})},1e3))</script>
+`;
+}
 
 export function landingHead(site) {
   const escSite = esc(site);
   return HEAD_P0 + escSite + HEAD_P1 + escSite + HEAD_P2 + escSite + HEAD_P3 + escSite + HEAD_P4 +
-    JSON_LD_PARTS.join(safeJsonFragment(site));
+    toolPrefetch() + '<script type="application/ld+json">' + JSON_LD_PARTS.join(safeJsonFragment(site));
 }
