@@ -370,7 +370,7 @@ const TOOLS = {
       "vision.cutout_save_transparent", "vision.cutout_upscale"],
     models: ["segment"],
     files: (page) => Promise.all([picture(page, "subject", 360, 270)]),
-    async run({ page, root, save, scope }) {
+    async run({ page, root, save, scope, surface }) {
       const slider = root.getByRole("slider", { name: "Reveal original photo" });
       await nudge(slider, ["ArrowRight", "ArrowRight", "ArrowRight"]);
       // A drag too: pointer down then a committed change.
@@ -404,9 +404,10 @@ const TOOLS = {
       await expect(upscale).toBeVisible();
       await ready(upscale);
       const big = await pixels(page, await save(btn(upscale, "Save PNG"), /subject-cutout-upscaled\.png$/));
-      expect([big.width, big.height]).toEqual([1080, 810]);
+      // The website enlarges four times, a chat panel three.
+      expect([big.width, big.height]).toEqual(surface === "web" ? [1440, 1080] : [1080, 810]);
       expect(big.at(6, 6)[3], "alpha survives the handoff").toBe(0);
-      expect(big.at(540, 405)[3]).toBeGreaterThan(240);
+      expect(big.at(big.width / 2, big.height / 2)[3]).toBeGreaterThan(240);
       // A card keeps the upscaler's result. A later handoff into it asks for
       // Start over first, so clear it as a person would.
       await btn(upscale, "Start over").click();
@@ -414,30 +415,34 @@ const TOOLS = {
   },
   upscale: {
     mcp: "upscale",
-    controls: ["photos.upscale_detail", "photos.upscale_export_width", "photos.upscale_save_png",
-      "photos.upscale_show_enhanced", "photos.upscale_show_original", "photos.upscale_zoom"],
+    controls: ["photos.upscale_detail", "photos.upscale_export_width", "photos.upscale_save_png", "photos.upscale_zoom"],
+    // The website has one draggable comparison instead of two views.
+    cardControls: ["photos.upscale_show_enhanced", "photos.upscale_show_original"],
     models: [],
     files: (page) => Promise.all([picture(page, "toy", 160, 120)]),
-    async run({ page, root, save }) {
-      await nudge(root.getByRole("slider"), ["ArrowRight", "ArrowRight"]);
-      const detail = root.getByRole("slider");
+    async run({ page, root, save, surface }) {
+      const web = surface === "web", detail = root.getByRole("slider", { name: "Detail" });
+      // The website starts with all the detail, so move down there.
+      await nudge(detail, web ? ["ArrowLeft", "ArrowLeft"] : ["ArrowRight", "ArrowRight"]);
       const box = await detail.boundingBox();
       await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
-      await btn(root, "Original").click();
-      await expect(btn(root, "Original")).toHaveAttribute("aria-pressed", "true");
-      await btn(root, "Enhanced").click();
-      await expect(btn(root, "Enhanced")).toHaveAttribute("aria-pressed", "true");
-      await btn(root, "View at 100%").click();
+      if (web) await btn(root, "Zoom in").click();
+      else {
+        await btn(root, "Original").click();
+        await expect(btn(root, "Original")).toHaveAttribute("aria-pressed", "true");
+        await btn(root, "Enhanced").click();
+        await expect(btn(root, "Enhanced")).toHaveAttribute("aria-pressed", "true");
+        await btn(root, "View at 100%").click();
+      }
       await btn(root, "Fit image").click();
       const full = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
-      expect(pngSize(full)).toEqual({ width: 480, height: 360 });
+      expect(pngSize(full)).toEqual(web ? { width: 640, height: 480 } : { width: 480, height: 360 });
       const width = root.getByRole("spinbutton");
       await width.fill("240");
       await width.blur();
       await expect(root).toContainText("× 180 px");
       const small = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
       expect(pngSize(small)).toEqual({ width: 240, height: 180 });
-      // The enhanced 3x output differs from a plain 3x resample of the input.
       const big = await pixels(page, full);
       expect(big.at(240, 180)[3]).toBe(255);
     },
@@ -626,13 +631,13 @@ for (const id of Object.keys(TOOLS)) {
     const mark = surf.log.mark();
     root = await surf.open();
     await flow(page, surf, id, root, files);
-    await surf.log.settle((ev) => [...tool.controls, ...STUDIO].every((c) => ev.some((e) => e.event === "control" && e.action === c)),
+    await surf.log.settle((ev) => [...tool.controls, ...(tool.cardControls ?? []), ...STUDIO].every((c) => ev.some((e) => e.event === "control" && e.action === c)),
       "every control", mark);
     events = surf.log.since(mark);
     expect(events.every((e) => !e.basic && e.surface === "panel")).toBe(true);
     for (const e of events) expect(validEvent(structuredClone(e)), JSON.stringify(e)).toBe(true);
     const sent = new Set(events.filter((e) => e.event === "control").map((e) => e.action));
-    for (const c of [...tool.controls, ...STUDIO]) expect(sent, c).toContain(c);
+    for (const c of [...tool.controls, ...(tool.cardControls ?? []), ...STUDIO]) expect(sent, c).toContain(c);
     runs(events, id);
     ttfv(events, id);
     leaks(surf.log.reports.map((r) => r.raw));
