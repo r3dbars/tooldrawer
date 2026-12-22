@@ -131,7 +131,7 @@ function harness(fn, imports, { cached = new Map(), digest, args = [], network }
   const source = fn.toString().replace(/await import\(([^)]+)\)/g, "await __imports($1)");
   new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "OffscreenCanvas",
     "...__args", "return (" + source + ")(...__args)")(async (url) => typeof imports === "function" ? imports(url) : imports, self, caches, fetch,
-    { subtle: { digest: digest || (async (b) => crypto.subtle.digest("SHA-256", b)) } }, Response,
+    { subtle: { digest: digest || ((name, b) => crypto.subtle.digest(name, b)) } }, Response,
     class { getContext() { return { drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(512 * 512 * 4) }) }; } }, ...args);
   return { self, posted, fetched, cached };
 }
@@ -177,6 +177,37 @@ test("compactWorker prepares only from cached weights and reuses one session", a
   assert.equal(sessions, 1);
   const results = warm.posted.filter((m) => m.result).map((m) => m.result);
   assert.deepEqual(results, [expected, expected]);
+});
+
+// Finds its .wasm file the way the pinned runtime (onnxruntime-web 1.23.2) does. With threads it runs a
+// blob: copy of its module, and a runtime given wasmBinary still looks for the file beside that module.
+function strictRuntime(network) {
+  const wasm = {}, name = "ort-wasm-simd-threaded.wasm", read = [];
+  return { read, env: { wasm }, InferenceSession: { create: async () => {
+    const paths = wasm.wasmPaths;
+    const module = wasm.numThreads > 1 ? "blob:https://tooldrawer.app/copy" : paths.mjs ?? paths + "ort-wasm-simd-threaded.mjs";
+    const address = wasm.wasmBinary ? new URL(name, module).href : paths.wasm ?? paths + name;
+    const bytes = wasm.wasmBinary ?? await (address.startsWith("blob:") ? fetch(address) : network(address)).then((r) => r.arrayBuffer());
+    read.push([...new Uint8Array(bytes)]);
+    return {};
+  } } };
+}
+
+test("the website's Upscaler starts its runtime on one thread and on four, from the bytes it downloaded", async () => {
+  const RUNTIME = new Uint8Array([0, 97, 115, 109, 1]), done = new Uint8ClampedArray(16);
+  for (const [isolated, threads] of [[false, 1], [true, 4]]) {
+    const network = async (url) => new Response(String(url).endsWith(".wasm") ? RUNTIME : FAKE);
+    const ort = strictRuntime(network);
+    const w = harness(compactWorker, ort, { network,
+      args: [{ ...fakeModel, runtimeBytes: RUNTIME.length }, cachedModel, async () => done, 4] });
+    w.self.crossOriginIsolated = isolated;
+    await w.self.onmessage({ data: { type: "upscale", input: { width: 2, height: 2 } } });
+    assert.equal(ort.env.wasm.numThreads, threads);
+    assert.deepEqual(w.posted.filter((m) => m.error), [], `${threads} thread(s)`);
+    assert.equal(w.posted.at(-1).result, done);
+    assert.deepEqual(ort.read, [[...RUNTIME]], "the runtime reads the downloaded bytes");
+    assert.equal(w.fetched.filter((url) => url.endsWith(".wasm")).length, 1, "one runtime download");
+  }
 });
 
 test("the Upscaler pins the same file as the package", () => {
