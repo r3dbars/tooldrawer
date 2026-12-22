@@ -96,6 +96,8 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
         const { done, value } = await reader.read();
         if (done) return;
         runtime += value.length;
+        // The model can be running before this second copy has arrived.
+        if (ready) return reader.cancel();
         const now = performance.now();
         if (now - last < 90 && runtime !== build.bytes) continue;
         last = now;

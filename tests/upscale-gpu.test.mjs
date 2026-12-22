@@ -64,7 +64,7 @@ test("the website's CPU worker program stands alone", t => {
 // ---- The worker, with the runtime mocked. ----
 // A stand-in network repeats each pixel 4 by 4. On the self-check's pattern, the first run,
 // it gives the CPU's answers.
-function worker({ check = CHECK, create, cached = true, network, down = () => false, wasm = {} } = {}) {
+function worker({ check = CHECK, create, cached = true, network, down = () => false, wasm = {}, runtime = new Uint8Array(20000) } = {}) {
   const posted = [], shapes = [], self = { postMessage: (m, transfer = []) => posted.push(transfer.length ? { ...m, transfer } : m) };
   let sessions = 0;
   // A GPU whose next run can lose the device, hang or cause an error.
@@ -98,7 +98,7 @@ function worker({ check = CHECK, create, cached = true, network, down = () => fa
     return cached ? new Uint8Array(size) : download();
   };
   const bytes = new Uint8Array(5000).fill(3), integrity = "sha256-" + createHash("sha256").update(bytes).digest("base64"), fetched = [];
-  const fetch = async url => { fetched.push(url); if (down(url)) return new Response("", { status: 503 }); return new Response(/\.wasm$/.test(url) ? new Uint8Array(20000) : bytes); };
+  const fetch = async url => { fetched.push(url); if (down(url)) return new Response("", { status: 503 }); return new Response(/\.wasm$/.test(url) ? runtime : bytes); };
   const source = upscaleGpu.toString().replace(/await import\(/g, "await __import(");
   const copy = new Function("fetch", "return " + downloadPinned.toString())(fetch);
   new Function("self", "__import", "fetch", "WebAssembly", "return (" + source + ")")(self, async url => (asked.push(url.split("/").at(-1)), ort), fetch, wasm)(
@@ -138,6 +138,16 @@ test("a first visit downloads the model and the runtime together, with one count
   assert.ok(counts.length && counts.every(c => c.total === 25000 && c.received <= 25000));
   assert.equal(w.posted.find(m => m.loaded).cache, false);
   assert.ok(w.posted.at(-1).result);
+});
+
+test("a runtime copy that arrives after the model started never reports loading again", async () => {
+  let rest;
+  const w = worker({ cached: false, runtime: new ReadableStream({ start(c) { c.enqueue(new Uint8Array(10000)); rest = () => { c.enqueue(new Uint8Array(10000)); c.close(); }; } }) });
+  await w.send({ input: photo(8, 8) });
+  const seen = w.posted.length;
+  rest();
+  await new Promise(done => setTimeout(done, 20));
+  assert.deepEqual(w.posted.slice(seen), []);
 });
 
 test("a load of the saved copy downloads nothing, and a missing copy ends it", async () => {
