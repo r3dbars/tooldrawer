@@ -1,10 +1,10 @@
 import { test, expect } from "../fixture.mjs";
 
-// The artwork, the selected voice's preview and the example result under the tool.
+// The artwork, and on Text to Speech the selected voice's preview.
 // Nothing for the other tools, and no sample before someone asks for it.
 const shown = {
   voice: ["/examples/speech/v1/timing.json", "/examples/speech/v1/af_heart-radio.mp3"],
-  cutout: ["/examples/studio.webp", "/examples/studio-cutout.webp"],
+  cutout: [],
 };
 
 for (const [tool, previews] of Object.entries(shown)) {
