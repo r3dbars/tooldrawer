@@ -338,8 +338,10 @@ function workerScript(type, models) {
     return new Blob([typeof __SITE_BUILD__ !== "undefined" && type === "upscale-gpu" ? upscaleGpuScript() : compactScript(upscaleThreads())],
       { type: "text/javascript" });
   }
+  // Chat panels never pick a GPU (cutoutRunner), so their file leaves its program out.
   if (!scripts.has(type)) scripts.set(type, new Blob([
-    type === "cutout" ? pipelineScript(type, models) : cutoutGpuScript(models, type === "cutout-gpu"),
+    typeof __SITE_BUILD__ === "undefined" || type === "cutout" ? pipelineScript(type, models)
+      : cutoutGpuScript(models, type === "cutout-gpu"),
   ], { type: "text/javascript" }));
   return scripts.get(type);
 }
@@ -562,7 +564,7 @@ function loadClock(ctx, type) {
       state = "closed";
       safe(() => {
         const named = /^model_(fetch|cache|verify|decode|session|infer)$|^worker$/.test(error?.stage) && error.stage;
-        clock.fail(error, stage || named || "model_fetch", { tool, ...(gpuRecovers(type, error) && { fallback: true }) });
+        clock.fail(error, stage || named || "model_fetch", { tool, ...((ctx.preloadOnly || gpuRecovers(type, error)) && { fallback: true }) });
         if (error && typeof error === "object" && !error[REPORTED]) Object.defineProperty(error, REPORTED, { value: true });
       });
       return true;
@@ -655,6 +657,8 @@ export async function infer(ctx, type, input) {
       main.onerror = blocked;
       main.onmessageerror = unreadable;
       main.onmessage = ({ data }) => {
+        // This job waited for a preparation to finish, so it did not start warm.
+        if (data?.prepare && data.loaded) ctx.warm = false;
         // Preparation and storage notes belong to their listeners, not this job.
         if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
         if (data.error) failed(data);

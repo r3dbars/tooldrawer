@@ -81,7 +81,7 @@ The GPU mask is close to the CPU mask, not identical. Compare pictures, not hash
 
 ## The denoiser's SIMD layer (Exists)
 
-The pinned RNNoise package was compiled without SIMD. As it starts, `loadDenoiser()` in `src/tools/denoise-simd.js` swaps one function, the linear layer, for a SIMD version. Rows add up in the original order, so the cleaned audio keeps the same bits. The original function stays when the browser has no SIMD, when the module is not the pinned one, or when the changed module does not start. The website and chat panels use the layer. The CLI runs the package as it is.
+The pinned RNNoise package was compiled without SIMD. As it starts, `loadDenoiser()` in `src/tools/denoise-simd.js` swaps one function, the linear layer, for a SIMD version. Rows add up in the original order, so the cleaned audio keeps the same bits. The original function stays when the browser has no SIMD, when the module is not the pinned one, or when the changed module does not start. The website, chat panels, CLI and local MCP all use the layer. `scripts/sync-cli-shared.mjs` copies the file into the package.
 
 The source is `src/tools/denoise-simd.wat`. After editing it, rebuild and test:
 
@@ -92,7 +92,7 @@ npm run models -- --cache              # save the pinned denoiser for the last t
 node --test tests/denoise-simd.test.mjs
 ```
 
-The script gets `wabt` 1.0.39 through `npx`. It is not a project dependency. The swap finds the function by its position and size (`LAYER`). A new package version would quietly lose the speedup, so update `LAYER` with the package. Only the test on the saved denoiser catches that, and it skips when the file is missing.
+The script gets `wabt` 1.0.39 through `npx`. It is not a project dependency. The swap finds the function by its position and size (`LAYER`) and runs only when the whole module matches its SHA-256 (`PINNED`). A new package version would quietly lose the speedup, so update both with the package. The CLI package tests fail if either is out of date.
 
 ## Fallbacks (Exists)
 
