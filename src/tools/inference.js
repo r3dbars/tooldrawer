@@ -315,14 +315,14 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
 const scripts = new Map();
 function workerScript(type, models) {
   if (slotOf(type) !== "cutout") {
-    return new Blob([compactScript()], { type: "text/javascript" });
+    return new Blob([compactScript(cutoutThreads())], { type: "text/javascript" });
   }
   if (!scripts.has(type)) scripts.set(type, new Blob([
     type === "cutout" ? pipelineScript(type, models) : cutoutGpuScript(models, type === "cutout-gpu"),
   ], { type: "text/javascript" }));
   return scripts.get(type);
 }
-// Threads for an isolated page: up to 4, leaving half the cores free. Phones and
+// Threads for an isolated page, for both photo tools: up to 4, leaving half the cores free. Phones and
 // tablets stay at 2 until more is tested on a physical one.
 export const cutoutThreads = (n = navigator) =>
   /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1) ? 2
