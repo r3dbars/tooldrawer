@@ -15,19 +15,26 @@ npm run qa -- --list
 npm run qa -- --grep "switch samples" --repeat-each=3
 npm run qa -- --grep "@voice"
 npm run qa -- --grep "@transcribe|@mic"
-npm run qa -- --grep "@redact|@spreadsheet"
+npm run qa -- --grep "@clean-audio"
+npm run qa -- --grep "@cutout|@upscale"
 npm run qa -- --grep "@embedded"
 npm run qa -- --grep "@mcp"
 npm run qa -- --grep "@connect"
 npm run qa -- --grep "switch samples" --headed --debug
 ```
 
-Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command builds the UI, runs the unit tests, the discovery and held-out discovery checks, the metrics smoke test and a Wrangler dry run, then checks HTTP, MCP, search and agent contracts against a local Worker ([check.mjs](../scripts/check.mjs)). The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
+Other tags include `@site`, `@telemetry`, `@coverage`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command builds the UI, runs the unit tests, the discovery and held-out discovery checks, the metrics smoke test and a Wrangler dry run, then checks HTTP, MCP, search and agent contracts against a local Worker ([check.mjs](../scripts/check.mjs)). The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
 `npm test` runs `tests/*.test.mjs` and `tests/voice-loop/*.test.mjs` only. The other folders under `tests/` run elsewhere: `tests/qa/` holds the browser specs for `npm run qa`, `tests/queries/` and `tests/holdout/` are discovery phrases read by `tests/discovery-bench.mjs --check` in `npm run check`, `tests/local-package/` holds helpers for `tests/local-package.test.mjs` and `npm run verify:local-package`, which the local-package workflow and `npm run release` run, and `tests/fixtures/` holds data the tests read.
 For agents, `npm run qa -- --list --json` lists every flow with its tools, surfaces (`web`, `panel`, `mcp`), simulated hosts, backend, emulated device tags, required env, typical duration and the exact command with a `{port}` placeholder. Tags come from the specs: Playwright tags, `Set X=1` skip reasons and the spec path. Tool tags use registry ids or MCP names, and a host is the one a panel test's title names. A spec that registers tests only behind an env flag needs that flag in `GATES` in [flows.mjs](../scripts/qa/flows.mjs). `tests/qa-flows.test.mjs` fails when a spec file is missing from the listing. Durations come from earlier local reports under `dist/qa*` when present, otherwise from an estimate. To turn a field finding into commands, use `node scripts/loop/repro.mjs` ([agent loops](agent-loop.md#reproduce-a-finding)).
 
 The browser config runs one worker, no retries, and fails on `test.only`. A pass means zero failed tests. Some tests skip unless an env flag or cache is present, for example `QA_MODEL_CACHE=1`, `QA_DESIGN=1`, `QA_WEBGPU=1` or `QA_TEXT_FILE`. A skipped test is not a pass. Report skips with their reason.
+
+## The required set
+
+Run `npm run qa:required` before a release and after any change to a tool, the panel or the shared kit. It takes a few minutes and runs the tests tagged `@required`: each tool does one real job on the website and one in a simulated chat panel, with its own sample and model, and the test checks the file it saved. The command prints one line per tool and surface and fails when a tool has no run, or one that failed or was skipped. Give it a `QA_PORT` and a heavy-job slot like any other browser run.
+
+`npm run release` refuses a commit without these scores, and `npm run score:candidate` makes them ([release gate](agent-loop.md#release-gate)). `npm run check` does not run a browser. A new tool needs a `@required` test on both surfaces; `tests/qa-required.test.mjs` names the one that is missing.
 
 ## Telemetry coverage
 
@@ -78,7 +85,7 @@ Run `node tests/isolated-voice-cache.mjs` after the UI build and model cache set
 
 HTTP cache reuse in an isolated frame varies by browser and eviction. Only the same-origin control requires zero asset bytes on the next card. These results cover simulated frames on desktop, and need separate verification in each signed-in host.
 
-ToolDrawer stores public model files in the current browser storage partition. Verified Kokoro files share the web loader's keys, and the dictionary, EdgeTAM and MediaPipe models use the compact model cache. Tesseract stores its English language data under a digest-specific IndexedDB key. Clear cache removes those entries. Host storage policies, eviction and private browsing can cause fresh downloads. An installed model still needs its runtime scripts. Run `npm run qa -- tests/qa/stress/cache.spec.mjs tests/qa/stress/storage.spec.mjs` to check clearing and denied storage.
+ToolDrawer stores public model files in the current browser storage partition. Verified Kokoro files share the web loader's keys. The pronunciation dictionary and the other compact models use the compact model cache. Clear cache removes those entries, along with text recognition data that earlier versions stored. Host storage policies, eviction and private browsing can cause fresh downloads. An installed model still needs its runtime scripts. Run `npm run qa -- tests/qa/stress/cache.spec.mjs tests/qa/stress/storage.spec.mjs` to check clearing and denied storage.
 
 
 ## Check an interruption or a mobile complaint
@@ -121,7 +128,7 @@ npm run qa -- demo-links.spec.mjs demo-labels.spec.mjs botanical-example.spec.mj
 
 Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, microphone loss, browser history, private links and export integrity. Use `--grep "15 rapid taps"` to reproduce repeated Play and sample changes. This case checks the number of inference workers, which script generated audio, and which audio actually played. Use `--grep "cache access|reading caches|CacheStorage"` to try restricted environments.
 
-`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and every direct and routed launch (44 of each on December 17, 2026). It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
+`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and every direct and routed launch of the five tools. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
 ## Text to Speech inside a chat
 

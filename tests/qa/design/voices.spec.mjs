@@ -1,4 +1,3 @@
-import { PHONON_VOICES } from "../../../src/tools/phonon-voices.js";
 import { test, expect } from "../fixture.mjs";
 
 test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
@@ -28,7 +27,7 @@ test("@voice @mobile at 320px all names fit and samples, voices and rates defer 
 
   await page.locator(".voices summary").tap();
   const keys = page.locator("#v-keys");
-  const names = ["Heart", "Bella", "Nova", "Sky", "Michael", "Adam", "Emma", "George", ...PHONON_VOICES.map(v => v.name), "Luna", "Jasper", "Rosie", "Bruno"];
+  const names = ["Heart", "Bella", "Nova", "Sky", "Michael", "Adam", "Emma", "George", "Luna", "Jasper", "Rosie", "Bruno"];
   await expect(keys.getByRole("radio")).toHaveCount(names.length);
   await page.evaluate(() => document.fonts.ready);
   for (const name of names) {

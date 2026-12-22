@@ -296,13 +296,12 @@ test("@transcribe @mic cancel discards a simulated recording and allows another"
   }
 });
 
-test("@mcp ToolDrawer home opens the searchable library when the host only returns text", async ({ page, request }) => {
+test("@mcp ToolDrawer home links to a page with every tool when the host only returns text", async ({ page, request }) => {
   const result = await rpc(request, "tools/call", {
     name: "open_tool", arguments: { tool_id: "home" },
   }, { "user-agent": "codex-cli/0.178.0" });
   const { webUrl } = JSON.parse(result.content[0].text);
   await page.goto(webUrl);
-  await page.getByRole("searchbox").fill("remove background");
   await page.locator('#tools a[href="/cutout"]').click();
   await expect(page).toHaveURL(/\/cutout$/);
 });

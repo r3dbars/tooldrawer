@@ -34,12 +34,16 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
       expect(new URL(result.structuredContent.webUrl).pathname).toBe("/claude/" + tool.id);
     }
   }
-  for (const hint of ["Text to Speech", "Voice", "read_aloud", "READ ALOUD", "audiobook", "something-unknown"]) {
-    await invoke("open_tool", { tool_id: hint }, true);
+  // Any name people use for a live tool opens it. Removed and unknown names are refused.
+  for (const hint of ["Text to Speech", "Voice", "read_aloud", "READ ALOUD"]) {
+    const { structuredContent } = await invoke("open_tool", { tool_id: hint });
+    expect(new URL(structuredContent.webUrl).pathname, hint).toBe("/claude/voice");
   }
+  for (const hint of ["audiobook", "something-unknown"]) await invoke("open_tool", { tool_id: hint }, true);
   await invoke("open_tool", { tool_id: "home", text: "private" }, true);
   await rpc("resources/read", { uri: "ui://tooldrawer/app-old.html" }, true);
-  expect((await request.get("/claude/voice")).status()).toBe(404);
+  expect((await request.get("/claude/voice")).status()).toBe(200);
+  expect((await request.get("/claude/audiobook")).status()).toBe(404);
   const support = await request.get("/support");
   expect(await support.text()).toContain("mailto:hello@tooldrawer.app");
 });
@@ -101,7 +105,7 @@ for (const focused of [true, false]) {
     await expect(main).toHaveAttribute("data-panel", "home");
     await page.screenshot({ path: test.info().outputPath("library-no-tool.png") });
     await search.fill("make a voiceover");
-    await expect(main.locator(".lib-open").first()).toContainText("8 voices · WAV");
+    await expect(main.locator(".lib-open").first()).toContainText("English voices · WAV");
     await search.fill("voice memo");
     await main.getByRole("button", { name: "Favorite Speech to Text" }).click();
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
@@ -133,13 +137,14 @@ for (const focused of [true, false]) {
 }
 
 test("@mcp directory browser fallback filters deep links and switcher", async ({ page }) => {
-  await page.goto("/claude/home?tab=voice");
+  await page.goto("/claude/home?tab=audiobook"); // a tool this edition does not have
   await page.getByRole("button", { name: /Turn a recording into text/ }).click();
   await expect(page).toHaveURL(/\/claude\/transcribe$/);
   await page.locator("#toolSwitch").click();
   await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);
   await page.locator("#drawerSearch").fill("read aloud");
-  await expect(page.locator('[data-tool="voice"]')).toHaveCount(0);
+  await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", "voice");
+  await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);
 });
 
 test("@workflow transparent cutout to a resized upscale preserves alpha", async ({ page }) => {
@@ -166,18 +171,4 @@ test("@workflow transparent cutout to a resized upscale preserves alpha", async 
     return [pixels[3], pixels.some((v, i) => i % 4 === 3 && v > 250)];
   }, data.toString("base64"));
   expect(alpha).toEqual([0, true]);
-});
-
-test("@mcp first sample works without WebAssembly or external downloads", async ({ page }) => {
-  await page.addInitScript(() => { WebAssembly.Module = class { constructor() { throw Error("blocked"); } }; });
-  await page.route("https://**", route => route.abort());
-  await page.goto("/claude/home");
-  const main = page.locator("main[data-panel]:visible");
-  await expect(main.locator(".lib-open").first()).toContainText("Clean Contacts");
-  await main.locator(".lib-open").first().click();
-  await main.getByText("Try a sample", { exact: true }).click();
-  await main.getByText("Merge pair", { exact: true }).click();
-  const csv = await download(page, main.getByRole("button", { name: "Save CSV" }), /csv$/);
-  expect(csv.toString().split("\n")).toHaveLength(3);
-  expect(csv.toString()).toContain("Dover");
 });

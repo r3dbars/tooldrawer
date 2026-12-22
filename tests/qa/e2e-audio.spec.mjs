@@ -368,7 +368,7 @@ function servedBy(events, finished) {
   test.info().annotations.push({ type: "compact", description: ready.compact });
 }
 
-test("@e2e @voice website: typed script plays, exports the spoken words, basic by default and every control when opted in", async ({ page }) => {
+test("@e2e @voice website: typed script plays, exports the spoken words, basic by default and every control when opted in", { tag: "@required" }, async ({ page }) => {
   test.setTimeout(600_000);
   const reports = await sink(page);
   await voicePage(page);

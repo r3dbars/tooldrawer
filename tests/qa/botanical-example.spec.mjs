@@ -48,7 +48,7 @@ function png(bytes) {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
-test("@cutout @example the daisy sample saves a real transparent cutout", async ({ page }) => {
+test("@cutout @example the daisy sample saves a real transparent cutout", { tag: "@required" }, async ({ page }) => {
   test.setTimeout(200_000);
   await page.goto("/cutout#example");
   const main = page.getByRole("main").filter({ visible: true });
@@ -149,7 +149,7 @@ test("@cutout a 12 MP phone photo keeps its size and a larger one says it was re
   expect(png(await download(page, save, /-cutout\.png$/))).toEqual({ width: 4096, height: 2048 });
 });
 
-test("@upscale @example the butterfly sample saves a 3x PNG", async ({ page }) => {
+test("@upscale @example the butterfly sample saves a 3x PNG", { tag: "@required" }, async ({ page }) => {
   test.setTimeout(200_000);
   await page.goto("/upscale#example");
   const main = page.getByRole("main").filter({ visible: true });

@@ -29,7 +29,7 @@ For Justin, on accounts authorized for testing, with synthetic content only. Run
 ### Before you start
 
 - [ ] Check [health](https://tooldrawer.app/health) and write down `release`. Run `npm run test:directory -- https://tooldrawer.app` and keep the result. It must pass.
-- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude?td_probe=audit` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows 16 tools, all read-only. Remove any connector that points at the full `/mcp` so the two cannot be confused.
+- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude?td_probe=audit` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows seven calls, all read-only: the five tools, `find_tool` and `open_tool`. Remove any connector that points at the full `/mcp` so the two cannot be confused.
 - [ ] **ChatGPT.** Plugins → + → Add custom MCP server → `https://tooldrawer.app/mcp?td_probe=audit` → No authentication. Install, then select ToolDrawer with `@` in a fresh chat.
 - [ ] On the phone, confirm the connector or plugin from the web setup appears in the app. Note the app version.
 - [ ] Start every case in a fresh chat. Ask the prompt as written before naming any tool. If the wrong tool or no tool is called, record that, then retry once with “Use ToolDrawer's `<call>`”.

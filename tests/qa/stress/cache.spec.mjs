@@ -2,7 +2,7 @@ import { test, expect } from "../fixture.mjs";
 
 test("Clear cache removes local models and voices while preserving unrelated data", async ({ page }) => {
   await page.goto("/voice");
-  await page.locator("#standaloneBar summary").click();
+  await page.getByRole("button", { name: "How it works" }).click();
   const clear = page.getByRole("button", { name: "Clear cache" });
   await expect(clear).toBeVisible();
 
@@ -66,8 +66,9 @@ test("@voice clearing cached GPU weights respects the saved choice on the next P
   await expect(model).toHaveValue("fast");
   await expect.poll(() => page.evaluate(() => window.usedGpu)).toBe(true);
   await page.evaluate(() => { window.started = false; window.usedGpu = undefined; navigator.connection.saveData = true; localStorage.setItem("tooldrawer:voice-model", "small"); });
-  await page.locator("#standaloneBar summary").click();
+  await page.getByRole("button", { name: "How it works" }).click();
   await page.getByRole("button", { name: "Clear cache" }).click();
+  await page.keyboard.press("Escape");
   await page.waitForFunction(() => window.finishDeletion);
   await page.locator("#v-playBtn").click();
   expect(await page.evaluate(() => !!window.started)).toBe(false);

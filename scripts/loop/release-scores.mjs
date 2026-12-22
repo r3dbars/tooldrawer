@@ -25,6 +25,8 @@ export function requiredChecks(metrics = TOOL_METRICS) {
     { id: "discovery", check: "discovery", has: r => r.tool === null && r.metric === "top1_rate" && r.value !== null, run: "node tests/discovery-bench.mjs --check" },
     { id: "discovery-holdout", check: "discovery", has: r => r.tool === null && r.metric === "holdout_top1_rate" && r.value !== null, run: "node tests/discovery-bench.mjs --check --holdout" },
     { id: "local-package", check: "local-package", has: r => r.metric === "checks_passed" && r.value !== null, run: "npm run verify:local-package -- --release --skip-models --perf warn" },
+    // One real run of every tool on the website and in a chat panel (scripts/qa/required.mjs).
+    { id: "qa-required", check: "qa-required", totals: ["passed", "failed"], has: r => r.metric === "passed" && r.value !== null, run: "QA_PORT=<port> npm run qa:required" },
     // Surface parity (docs/parity.md): the run totals gate; parity.<tool> records stay in history.
     { id: "parity", check: "parity", totals: PARITY_TOTALS, has: (r, records) => r.metric === "pairs_matched" &&
       PARITY_TOTALS.every(metric => records.some(t => t.check === "parity" &&

@@ -1,5 +1,6 @@
 import { test, expect } from "../fixture.mjs";
 import { websiteApps } from "../../../src/website.js";
+import { SEARCH_PATHS } from "../../../src/search-paths.js";
 
 async function crawlFile(request, path, type) {
   const response = await request.get(path, { maxRedirects: 0 });
@@ -24,12 +25,9 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
   expect(xml).toMatch(/<urlset\b[^>]*>[\s\S]*<\/urlset>/);
   const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1].trim());
   const paths = [
-    "/", ...Object.keys(websiteApps).map(id => "/" + id),
-    "/free-text-to-speech", "/ai-voiceover", "/free-transcription",
-    "/remove-background", "/remove-background-noise", "/upscale-small-image",
-    "/install", "/support",
+    "/", ...Object.keys(websiteApps).map(id => "/" + id), ...Object.keys(SEARCH_PATHS),
+    "/install", "/support", "/local-model-benchmarks.html",
   ];
-  expect(paths).toHaveLength(14);
   expect(new Set(urls).size).toBe(paths.length);
   expect(urls.sort()).toEqual(paths.map(path => new URL(path, baseURL).href).sort());
 
@@ -41,6 +39,8 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
     const html = await response.text();
     const links = html.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi) ?? [];
     expect(links, url).toHaveLength(1);
-    expect(links[0].match(/\bhref=["']([^"']+)["']/i)?.[1], url).toBe(url);
+    // The benchmark page is a plain file, so its address is always the public one.
+    const canonical = url.endsWith(".html") ? new URL(new URL(url).pathname, "https://tooldrawer.app").href : url;
+    expect(links[0].match(/\bhref=["']([^"']+)["']/i)?.[1], url).toBe(canonical);
   }
 });

@@ -150,6 +150,13 @@
   .app [data-panel=voice] :is(.deck,.voices,.transport){margin-block:6px}
   .app :is([data-panel=voice],[data-panel=transcribe]) .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
 }
+/* The page header sits above the website player, so its Play key needs the tighter fit on taller screens too. */
+@media screen and (max-height:600px) {
+  .standalone .app [data-panel=voice] :is(.deck,.voices,.transport){margin-block:6px}
+  .standalone .app [data-panel=voice] .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
+  /* Keep a voice reached by keyboard above that sticky row. */
+  .standalone .app [data-panel=voice] .voice-row button{scroll-margin-bottom:70px}
+}
 
 /* Transcribe shares the same shell and key travel as Text to Speech. */
 .app:has(:is([data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info {display:none}

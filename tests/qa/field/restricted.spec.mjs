@@ -216,7 +216,7 @@ test("@mcp @mic denied microphone followed by silent picker still gives an escap
   await frame.locator("#tx-recBtn").tap();
   await expect(frame.locator("#tx-err")).toContainText(/microphone/i);
   await frame.locator("#tx-pickBtn").tap();
-  await expect(frame.locator("#tx-err a")).toHaveAttribute("href", "https://tooldrawer.app/transcribe", { timeout: 2500 });
+  await expect(frame.locator("#tx-err a")).toHaveAttribute("href", "https://tooldrawer.app/transcribe", { timeout: 5000 }); // the panel waits 2.5 s for a picker
   await expect(frame.locator("#tx-sampleBtn")).toBeEnabled();
   expect(await page.evaluate(() => window.exportsToHost)).toEqual([]);
 });
