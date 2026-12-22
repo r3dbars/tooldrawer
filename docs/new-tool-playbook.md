@@ -58,7 +58,7 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 Start with CPU. Keep work off the main thread. Follow the [inference path](../src/tools/inference.js) and [engine runtime](../src/tools/engine-runtime.js). Functions serialized into a worker must carry their dependencies with them.
 
-Measure first run, repeat run, memory and output quality on the same input. Add a GPU path only after a benchmark and a [physical phone test](device-qa.md). Exercise CPU fallback and open the exported file. Record which device, browser and backend produced it.
+Measure first run, repeat run, memory and output quality on the same input. Add a GPU path only after a benchmark, and only for computers until a [physical phone test](device-qa.md) passes. Some drivers return wrong numbers without an error, so check the GPU on a known input before the person's own ([how Background Remover does it](local-runtime-plan.md#how-background-remover-picks-gpu-or-cpu-exists)). Exercise CPU fallback and open the exported file. Record which device, browser and backend produced it.
 
 ### 5b. Pro: too big for a device
 
