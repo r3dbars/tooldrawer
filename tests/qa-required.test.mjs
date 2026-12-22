@@ -36,12 +36,14 @@ test("one failure among several runs of a tool fails it", () => {
   assert.deepEqual(ok(rows), []);
 });
 
-test("a run that stops before it reports is judged on nothing, not on the last results", async () => {
+test("a run that stops before it reports fails, scores nothing and ignores the last results", async () => {
   const results = join(mkdtempSync(join(tmpdir(), "qa-required-")), "results.json");
   const all = report(...registry.flatMap(({ id }) => [spec(id + "w", ["required", id], "expected"), spec(id + "p", ["required", id, "directory-acceptance"], "expected")]));
   const written = [];
   const go = run => main({ run, results, registry, log: () => {}, write: (_, records) => written.push(records) });
   assert.equal(await go(() => { writeFileSync(results, JSON.stringify(all)); return 0; }), 0);
   assert.equal(await go(() => 1), 1);
-  assert.deepEqual(written.map(rs => rs.find(r => r.check === "qa-required" && r.metric === "passed").value), [4, 0]);
+  // What Playwright writes when the port is taken.
+  assert.equal(await go(() => { writeFileSync(results, JSON.stringify({ suites: [], errors: [{ message: "already used" }] })); return 1; }), 1);
+  assert.deepEqual(written.map(rs => rs.find(r => r.check === "qa-required" && r.metric === "passed").value), [4]);
 });

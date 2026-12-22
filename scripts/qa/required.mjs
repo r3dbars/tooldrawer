@@ -47,8 +47,11 @@ export async function main({ run = defaultRun, write = writeGateScores, log = co
   rmSync(results, { force: true });
   const started = clock(), status = run();
   let report = { suites: [] };
-  try { report = JSON.parse(readFileSync(results, "utf8")); } catch { log("The browser run wrote no results."); }
+  try { report = JSON.parse(readFileSync(results, "utf8")); } catch {}
   const rows = requiredRows(report, registry);
+  // A busy port or a server that did not start measured no tool. Storing that as ten failures would
+  // hold the release after a good run too, so the check stays missing instead.
+  if (!rows.some(r => r.tests)) { log("No " + TAG + " test ran, so nothing was scored. Fix the error above and run it again."); return 1; }
   for (const r of rows) log(`${r.ok ? "ok  " : "FAIL"}  ${r.tool} ${r.surface === "web" ? "on the website" : "in a chat panel"}${r.tests ? "" : `: no ${TAG} test ran`}`);
   write("qa-required", requiredScores(rows, { ms: clock() - started }), { log });
   return status === 0 && rows.every(r => r.ok) ? 0 : 1;
