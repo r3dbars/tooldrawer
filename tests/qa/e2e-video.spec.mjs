@@ -72,15 +72,20 @@ test("@e2e @add-captions website transcribes, corrects and burns captions into a
     await expect(button(name)).toHaveAttribute("aria-pressed", "true");
   }
   await button("Mint").click();
-  await panel.locator("summary").click();
-  const fields = panel.locator(".cc-words input");
+  await button("Edit text").click();
+  const fields = panel.locator(".cc-transcript textarea");
   await expect(fields.first()).toBeVisible();
   const transcript = await fields.evaluateAll(items => items.map(x => x.value).join(" "));
   expect(transcript).toMatch(/started this podcast in a closet/i);
   expect(transcript).toMatch(/studio/i);
-  await fields.nth(3).fill("show");
-  await fields.nth(3).press("Enter");
-  await expect(fields.nth(3)).toHaveValue("show");
+  const first = fields.first();
+  const original = await first.inputValue(), corrected = original.replace(/podcast/i, "show");
+  await first.fill(corrected);
+  await button("Undo").click();
+  await expect(first).toHaveValue(original);
+  await button("Redo").click();
+  await expect(first).toHaveValue(corrected);
+  await first.focus();
   const bytes = await download(page, button("Save video"), /-captioned\.(mp4|webm)$/);
   const stats = await videoStats(page, bytes);
   expect([stats.width, stats.height]).toEqual([540, 960]);

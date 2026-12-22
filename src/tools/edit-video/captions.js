@@ -1,7 +1,8 @@
 // The only model this drawer needs is the video editor's timed transcriber.
 import { el, button, line, outputName, save } from "../controls.js";
 import { transport } from "../transport.js";
-import { actionKey } from "../../ui/components/controls.js";
+import { transcript } from "./caption-editor.js";
+import { actionKey, glyph } from "../../ui/components/controls.js";
 import { finishedFiles, readSound } from "../edit-video.js";
 import { analyze } from "./analyze.js";
 import * as media from "./media.js";
@@ -45,19 +46,27 @@ function editor(ctx, file, words, length) {
   const root = el("div", "cc"), stage = el("div", "cc-stage"), video = el("video"), layer = el("canvas");
   const g = layer.getContext("2d"), motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const options = el("div", "cc-options"), grid = el("div", "cc-grid"), palette = el("div", "cc-palette");
-  const message = el("div", "note cc-note"), edit = el("details", "cc-edit");
+  const message = el("div", "note cc-note"), sheet = el("div", "cc-sheet");
   const keep = actionKey("Save video", { primary: true }), keys = el("div", "transport td-keys");
   const files = finishedFiles(media.clearSaved);
-  let cues = phrases(words), style = 0, revision = 0, saved = 0, made, disposed = false;
+  let cues = phrases(words), style = 0, editor, made, disposed = false;
+  const life = new AbortController();
   const tints = styles.map(s => s[2]);
-  const draw = (context, time) => paint(context, cueAt(cues, time), time, styles[style][0], colors[tints[style]][1], motion);
+  const version = () => JSON.stringify([style, tints[style], cues.map(({ word }) => [word.start, word.end, word.text])]);
+  let saved = version();
+  function painter() {
+    const timed = cues, kind = styles[style][0], color = colors[tints[style]][1];
+    return (context, time) => paint(context, cueAt(timed, time), time, kind, color, motion);
+  }
+  let draw = painter();
   function preview() {
     if (disposed) return;
     g.clearRect(0, 0, layer.width, layer.height);
     draw(g, video.currentTime);
+    editor?.track(cueAt(cues, video.currentTime)?.word);
   }
   function changed() {
-    revision++;
+    draw = painter();
     message.textContent = "";
     preview();
   }
@@ -65,15 +74,18 @@ function editor(ctx, file, words, length) {
   video.preload = "auto";
   video.setAttribute("aria-label", "Caption preview");
   const player = transport(video, undefined, { onTime: preview });
-  player.querySelector(".round").setAttribute("data-focus-result", "");
+  const play = player.querySelector(".round");
+  play.setAttribute("data-focus-result", "");
   player.querySelector(".plot")?.remove();
-  stage.append(video, layer);
-  stage.onclick = () => player.querySelector(".round").click();
+  layer.setAttribute("aria-hidden", "true");
+  const frame = el("div", "cc-frame");
+  frame.append(video, layer);
+  stage.append(frame);
+  stage.onclick = () => play.click();
   video.onloadedmetadata = () => {
     if (disposed) return;
     const ratio = video.videoWidth / video.videoHeight;
-    stage.style.aspectRatio = ratio;
-    stage.style.maxWidth = Math.round(435 * ratio) + "px";
+    root.style.setProperty("--ratio", ratio);
     root.classList.toggle("cc-tall", ratio < 0.92);
     const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
     layer.width = Math.round(video.videoWidth * scale);
@@ -104,6 +116,7 @@ function editor(ctx, file, words, length) {
     c.restore();
   }
   function select() {
+    root.style.setProperty("--band", styles[style][0] === "classic" ? "-79%" : "-70.5%");
     [...grid.children].forEach((b, i) => b.setAttribute("aria-pressed", i === style));
     [...palette.children].forEach((b, i) => b.setAttribute("aria-pressed", i === tints[style]));
     preview();
@@ -149,38 +162,79 @@ function editor(ctx, file, words, length) {
     preview();
   });
 
-  edit.append(el("summary", "", "Edit words"));
-  edit.ontoggle = () => {
-    if (!edit.open || edit.children.length > 1) return;
-    const fields = el("div", "cc-words");
-    words.forEach((word, i) => {
-      const field = el("input");
-      field.value = word.text;
-      field.maxLength = 128;
-      field.setAttribute("aria-label", "Word " + (i + 1));
-      const fit = () => { field.style.width = Math.max(4, field.value.length + 2) + "ch"; };
-      fit();
-      field.onfocus = () => {
-        video.pause();
-        video.currentTime = word.start;
-        field.select();
-      };
-      field.oninput = () => {
-        fit();
-        if (!field.value.trim()) return;
-        word.text = field.value.trim();
-        cues = phrases(words);
+  const look = button("Style", () => switchMode(false));
+  const text = button("Edit text", () => switchMode(true));
+  look.insertAdjacentHTML("afterbegin", glyph("M3 7h4m5 0h9M3 17h9m5 0h4M7 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0m5 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"));
+  text.insertAdjacentHTML("afterbegin", glyph("m15 5 4 4M4 20l5-1L21 7l-4-4L5 15Z"));
+  const modes = line(look, text);
+  modes.classList.add("cc-modes");
+  modes.setAttribute("role", "group");
+  modes.setAttribute("aria-label", "Caption controls");
+  function switchMode(editing) {
+    if (editing && !editor) {
+      editor = transcript(words, video, play, revised => {
+        cues = phrases(revised);
+        keep.disabled = !cues.length;
         changed();
-      };
-      field.onblur = () => { field.value = word.text; fit(); };
-      field.onkeydown = e => { if (e.key === "Enter") field.blur(); };
-      fields.append(field);
-    });
-    edit.append(el("p", "note", "Select a word to check it or fix its spelling. Timing stays the same."), fields);
-  };
-  ctx.guard(() => saved !== revision);
+      }, keep);
+      sheet.append(editor.panel);
+    }
+    look.setAttribute("aria-pressed", !editing);
+    text.setAttribute("aria-pressed", editing);
+    options.inert = editing;
+    root.classList.toggle("cc-editing", editing);
+    if (!editing) root.classList.remove("cc-keyboard");
+    if (!editor) return;
+    editor.panel.hidden = !editing;
+    if (editing) {
+      editor.track(cueAt(cues, video.currentTime)?.word, true);
+      // Keep the player and first correction together on a narrow screen.
+      if (root.getBoundingClientRect().width < 520 && ctx.isStandalone?.()) {
+        const rect = root.getBoundingClientRect();
+        if (rect.top < 0 || rect.bottom > innerHeight) root.scrollIntoView({ block: "start" });
+      }
+    } else editor.stopLine();
+  }
+  switchMode(false);
+  // The phone keyboard shrinks the visual viewport while CSS vh can stay
+  // unchanged. Keep a readable crop of the caption and the active line above
+  // the keyboard. The media and overlay share the crop, never the export.
+  const viewport = window.visualViewport;
+  if (viewport && ctx.isStandalone?.()) {
+    let timer;
+    const resize = () => {
+      const narrow = root.clientWidth < 520 && viewport.scale === 1;
+      const typing = narrow && innerHeight - viewport.height > 110 &&
+        root.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
+      clearTimeout(timer);
+      if (typing) {
+        root.classList.add("cc-keyboard");
+        root.style.setProperty("--visible", viewport.height + "px");
+        timer = setTimeout(() => {
+          if (disposed || !root.contains(document.activeElement)) return;
+          editor.revealFocus();
+          window.scrollBy(0, root.getBoundingClientRect().top - viewport.offsetTop - 6);
+        }, 90);
+      } else if (root.classList.contains("cc-keyboard")) {
+        // Let a tap on Play or Undo complete before anything moves.
+        timer = setTimeout(() => root.classList.remove("cc-keyboard"), 140);
+      }
+    };
+    viewport.addEventListener("resize", resize, { signal: life.signal });
+    root.addEventListener("focusin", resize);
+    root.addEventListener("focusout", resize);
+    life.signal.addEventListener("abort", () => clearTimeout(timer));
+  }
+  const unsaved = () => saved !== version();
+  ctx.guard(unsaved);
+  if (ctx.isStandalone?.()) addEventListener("beforeunload", event => {
+    if (!unsaved()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }, { signal: life.signal });
   ctx.cleanup(() => {
     disposed = true;
+    life.abort();
     video.pause();
     files.drop(made);
     layer.width = layer.height = 0;
@@ -188,9 +242,9 @@ function editor(ctx, file, words, length) {
   message.setAttribute("role", "status");
   keep.addEventListener("click", async () => {
     video.pause();
-    const version = revision;
+    const wanted = version();
     message.textContent = "";
-    if (made?.version !== version) {
+    if (made?.version !== wanted) {
       files.drop(made);
       made = null;
       let result, signal;
@@ -202,16 +256,18 @@ function editor(ctx, file, words, length) {
         });
         signal.throwIfAborted();
       });
-      if (!result || disposed || signal.aborted || revision !== version) return files.drop(result);
-      made = { ...result, version };
+      if (!disposed && (document.activeElement === play || document.activeElement === document.body))
+        keep.focus({ preventScroll: true });
+      if (!result || disposed || signal.aborted || wanted !== version()) return files.drop(result);
+      made = { ...result, version: wanted };
     }
     const name = outputName(file.name, "captioned." + (made.mp4 ? "mp4" : "webm"));
     try {
       const saving = Promise.resolve(save(made.blob, name));
       files.reading(made, saving);
       const ok = await saving;
-      if (disposed || version !== revision) return;
-      if (ok) saved = version;
+      if (disposed || wanted !== version()) return;
+      if (ok) saved = wanted;
       message.textContent = ok ? "Captioned video ready." : "Press Save video to try again.";
     } catch {
       if (!disposed) message.textContent = "The download was blocked. Press Save video to try again.";
@@ -220,7 +276,8 @@ function editor(ctx, file, words, length) {
   keys.append(keep);
   const group = el("div", "cc-media");
   group.append(stage, player);
-  options.append(el("strong", "", "Caption style"), grid, line(el("span", "", "Color"), palette));
-  root.append(group, options, edit, keys, message);
+  options.append(grid, line(el("span", "", "Color"), palette));
+  sheet.append(modes, options);
+  root.append(group, sheet, keys, message);
   return root;
 }

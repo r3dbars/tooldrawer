@@ -40,7 +40,7 @@ Use your own files or download the [headphones](public/examples/studio.webp) and
 
 ## Cut words out of a video
 
-[Add Captions](https://tooldrawer.app/add-captions) puts the words on an English video as they’re spoken. Choose a video in desktop Chrome, try six styles, fix any mistakes in **Edit words** and select **Save video**. The captions stay visible in the saved copy. [Show each word as it’s spoken](https://tooldrawer.app/word-by-word-captions) · [How caption timing works](docs/add-captions.md)
+[Add Captions](https://tooldrawer.app/add-captions) puts the words on an English video as they’re spoken. Choose a video in desktop Chrome, try six styles, fix any mistakes in **Edit text** and select **Save video**. The captions stay visible in the saved copy. [Show each word as it’s spoken](https://tooldrawer.app/word-by-word-captions) · [How caption timing works](docs/add-captions.md)
 
 Open [Edit Video](https://tooldrawer.app/edit-video) in Chrome on a computer and choose a video of someone speaking English, up to 30 minutes long. Press **Clean up video** to cut the ums and shorten the long pauses. **Remove fillers** and **Shorten pauses** do one at a time, and you can delete any other words in the transcript. Play the preview before you choose **Save video**. Your original file doesn't change.
 

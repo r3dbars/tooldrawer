@@ -42,7 +42,7 @@ export const guides = {
     heading: "How to add captions to a video",
     steps: [
       "Choose a video or try the sample. Your browser listens for the words.",
-      "Play the preview. Pick a style and color, then open Edit words to correct anything you hear.",
+      "Play the preview. Pick a style and color. In Edit text, correct a line and press its timestamp to hear it again.",
       "Select Save video. Your original stays unchanged.",
     ],
     question: "Can I change the style without transcribing again?",

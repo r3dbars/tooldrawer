@@ -1,6 +1,8 @@
 # Add Captions
 
-In desktop Chrome, choose an English MP4, MOV or WebM up to 30 minutes long, or try the podcast sample. The browser reads the audio and finds the words on your device. Check the preview against the sound. Open **Edit words** and select a word to jump to it and correct its spelling. Changes keep the original word timing.
+In desktop Chrome, choose an English MP4, MOV or WebM up to 30 minutes long, or try the podcast sample. The browser reads the audio and finds the words on your device. Check the preview against the sound. Open **Edit text** to correct a sentence in place. Select a word to see it on the video. Press the time beside a line to hear just that line. Use **Undo** or **Redo** to revisit corrections.
+
+Spelling changes keep the original timing. If you add or split words, the editor estimates their timing within the line. Clearing a line removes its captions and leaves the sound intact.
 
 **One word** shows just the current word. **Highlight** marks it inside a phrase. **Karaoke** changes the color as you speak. **Stack** builds a line with each word. **Editorial** emphasizes the spoken word in italics. **Classic** keeps the phrase visible against a dark background.
 

@@ -375,7 +375,7 @@ export const SEARCH_PAGES = [
       { h: "Check a line in the sample", steps: [
         "Choose Try a sample and press Play to hear [the podcast clip](/examples/podcast.mp3). Watch for the word “podcast” and the pause after “closet.”",
         "Switch from One word to Highlight. Read the sentence with the sound off. If it goes by too quickly, try Classic to keep a phrase in view.",
-        "Open Edit words and select a word to hear that part again with Play. Check names and numbers before saving.",
+        "Open Edit text and type directly in a line. Press its timestamp to hear the line again. Check names and numbers before saving.",
       ] },
       { h: "Keep a copy with captions", steps: [
         "Press Save video. The browser writes the text onto the picture and keeps the sound. This can take a while for a long recording.",
