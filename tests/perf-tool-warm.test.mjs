@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 import { upscaleTiles } from "../src/tools/upscale-tiles.js";
-import { inference } from "../src/tools/inference.js";
+import { cutoutThreads, inference } from "../src/tools/inference.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
 
 class MockWorker {
@@ -267,6 +267,17 @@ test("both image workers move to the backup code host, module and WASM together"
       assert.doesNotMatch(path, /asyncify/);
     }
   }
+});
+
+test("cutout uses up to 4 threads on a computer, never fewer than before, and 2 on phones and tablets", () => {
+  const mac = { userAgent: "Mozilla/5.0 (Macintosh)", platform: "MacIntel", maxTouchPoints: 0 };
+  for (const [cores, threads] of [[undefined, 2], [1, 2], [2, 2], [4, 2], [6, 3], [8, 4], [18, 4]])
+    assert.equal(cutoutThreads({ ...mac, hardwareConcurrency: cores }), threads, cores + " cores");
+  // A touch laptop is a computer. An iPad says it is a Mac.
+  assert.equal(cutoutThreads({ userAgent: "Mozilla/5.0 (Windows NT 10.0)", platform: "Win32", maxTouchPoints: 10, hardwareConcurrency: 8 }), 4);
+  assert.equal(cutoutThreads({ ...mac, maxTouchPoints: 5, hardwareConcurrency: 8 }), 2);
+  for (const userAgent of ["iPhone", "Linux; Android 16; Pixel 9"])
+    assert.equal(cutoutThreads({ userAgent, platform: "", maxTouchPoints: 5, hardwareConcurrency: 8 }), 2);
 });
 
 test("inference worker prepares only from cached weights and keeps the pipeline", async () => {

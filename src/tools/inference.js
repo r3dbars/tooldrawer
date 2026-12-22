@@ -145,7 +145,7 @@ export function trimPauses(words, pcm, rate = 16000) {
   return words;
 }
 
-export function inference(model, photo, align, chunkWords, repair) {
+export function inference(model, photo, align, chunkWords, threads, repair) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, helper = false, RawImage, imported = false, skipped = false;
@@ -189,7 +189,7 @@ export function inference(model, photo, align, chunkWords, repair) {
     RawImage = lib.RawImage;
     env.allowLocalModels = false;
     const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
-    wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
+    wasm.numThreads = self.crossOriginIsolated ? threads : 1;
     // CPU only: use the smaller, faster-starting build without WebGPU support.
     for (const k in paths) paths[k] = paths[k].replace(cdn, host).replace(".asyncify.", ".");
     const sizes = new Map();
@@ -303,6 +303,11 @@ function workerScript(type, models) {
   if (!scripts.has(key)) scripts.set(key, new Blob([pipelineScript(type, models)], { type: "text/javascript" }));
   return scripts.get(key);
 }
+// Threads for an isolated page: up to 4, leaving half the cores free. Phones and
+// tablets stay at 2 until more is tested on a physical one.
+export const cutoutThreads = (n = navigator) =>
+  /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1) ? 2
+    : Math.min(4, Math.max(2, Math.ceil((n.hardwareConcurrency || 2) / 2)));
 // The worker program for the cutout pipeline, through verified delivery.
 export function pipelineScript(type, models) {
   const key = "ormbg-ONNX";
@@ -310,7 +315,7 @@ export function pipelineScript(type, models) {
   const model = entry.repo || "onnx-community/" + key;
   return `const files = ${JSON.stringify({ [key]: entry })};
       (${installDelivery.toString()})(files, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)}, true, ${alignTokenTimes.toString()}, ${chunkWords.toString()},
+      (${inference.toString()})(${JSON.stringify(model)}, true, ${alignTokenTimes.toString()}, ${chunkWords.toString()}, ${cutoutThreads()},
         () => (${dropDamaged.toString()})(files, ${JSON.stringify(key)}));`;
 }
 
