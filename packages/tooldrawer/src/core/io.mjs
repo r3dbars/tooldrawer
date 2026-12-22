@@ -225,19 +225,20 @@ const isFolder = (path) => {
  * the right one; another file type is an error that names the path to use.
  */
 export function resolveOutputPath(inputPath, outputPath, ext, suffix = "") {
-  if (typeof outputPath !== "string" || !outputPath.trim()) {
+  const asked = typeof outputPath === "string" ? outputPath.trim() : "";
+  if (!asked) {
     const { dir, name } = parse(inputPath);
     return join(dir, `${name}${suffix}.${ext}`);
   }
-  const target = localPath(outputPath);
-  if (isFolder(target) || /[\\/]$/.test(outputPath)) throw folderAsFileError(target);
+  const target = localPath(asked);
+  if (isFolder(target) || /[\\/]$/.test(asked)) throw folderAsFileError(target);
   // "v1.2" and "3 p.m" are names, not file types.
   const type = /\.([a-z][a-z0-9]{1,4})$/i.exec(target)?.[1].toLowerCase();
   if (!type) return `${target}.${ext}`;
   if (type === ext) return target;
   throw inputError(
     `This tool saves ${ext.toUpperCase()} files, not ${type.toUpperCase()}.`,
-    `Use ${outputPath.trim().slice(0, -type.length)}${ext} as the output path.`,
+    `Use ${asked.slice(0, -type.length)}${ext} as the output path.`,
     { path: target },
   );
 }

@@ -61,6 +61,7 @@ describe("output path safety", () => {
     const at = (name) => resolveOutputPath(clip, name && path.join(dir, name), "wav", "-clean");
     assert.equal(at(), path.join(dir, "clip-clean.wav"));
     assert.equal(at("done.WAV"), path.join(dir, "done.WAV"));
+    assert.equal(at("done.wav "), path.join(dir, "done.wav"), "a stray space is not part of the type");
     assert.equal(at("done"), path.join(dir, "done.wav"));
     assert.equal(at("take v1.2"), path.join(dir, "take v1.2.wav"));
     assert.throws(() => at("done.mp3"), (err) =>
