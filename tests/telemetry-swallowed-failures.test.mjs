@@ -348,3 +348,14 @@ test("a recovered storage note does not hide the attempt's own failure", async (
   assert.deepEqual(log.errors().map((e) => [e.action, e.fields.err_code, e.fields.fallback]),
     [["model_cache", "cache_unavailable", true], ["model_fetch", "http_403", undefined]]);
 });
+
+test("a recovery noted by an engine that times itself does not hide the crash that follows", async (t) => {
+  const log = capture(t);
+  engineHarness(t, (w) => {
+    w.reply({ type: "td", kind: "error", model_id: "moonshine", stage: "model_cache", fields: { fallback: true }, err: { name: "SecurityError", code: "cache_unavailable", msg: "" } });
+    w.onerror({ preventDefault() {}, message: "out of memory" });
+  });
+  await assert.rejects(createEngine("transcribe").run(new Float32Array(4)));
+  assert.deepEqual(log.errors().map((e) => [e.action, e.fields.err_code, e.fields.fallback]),
+    [["model_cache", "cache_unavailable", true], ["worker", "worker_crashed", undefined]]);
+});

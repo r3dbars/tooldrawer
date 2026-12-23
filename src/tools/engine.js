@@ -292,7 +292,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   // err: {name, code, status, msg}}. Notes from engine-runtime.js or a relay
   // frame feed this engine's timer. Records with a top-level model_id (the
   // JavaScript Kokoro worker, Kitten) carry their own timeline and go through
-  // forwardTd unchanged. Returns true when the note reported an error.
+  // forwardTd unchanged. Returns true when the note reported this attempt's
+  // failure, not a recovery.
   function forward(data, input, gpu, attemptNo) {
     return safe(() => {
       if (typeof data.model_id === "string") {
@@ -302,7 +303,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (relay) note(data.err && typeof data.err === "object"
           ? { ...data, err: { ...data.err, msg: scrubMessage(data.err.msg) } } : data);
         else forwardTd(data, { attempt: attemptNo, tool: toolName });
-        return data.kind === "error" || !!data.err;
+        return !data.fields?.fallback && (data.kind === "error" || !!data.err);
       }
       const f = data.fields && typeof data.fields === "object" ? data.fields : {};
       const extra = {};
