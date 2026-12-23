@@ -162,8 +162,9 @@ ${localBatch.check} Finished files are skipped. To cut ums and pauses first, use
 
 These also need ${BATCH_SINCE} or later:
 
-- **Short replies.** A saved file returns its \`path\` and a few facts, not its contents. Add \`--full\` (MCP: \`"full": true\`) to get every field.
-- **Steps that fit together.** \`npx -y tooldrawer schema <command>\` includes a \`composition\` with the file types a tool \`accepts\` and \`produces\` and a useful \`next\` tool.`;
+**Short replies.** A saved file returns its \`path\` and a few facts, not its contents. Add \`--full\` (MCP: \`"full": true\`) to get every field.
+
+**Steps that fit together.** \`npx -y tooldrawer schema <command>\` includes a \`composition\` with the file types a tool \`accepts\` and \`produces\` and a useful \`next\` tool.`;
 
 // Links an agent can write when nothing is connected. The page reads them in applyQueryPrefill
 // (src/ui/app.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
