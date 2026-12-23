@@ -95,6 +95,12 @@ Trace [the declaration](../src/tools/drawers.js), [shared panel](../src/tools/st
 
 Check [website placement](../src/website.js), the [registry](../src/tools/registry.js) and the [hosted contract](mcp-tools.md). Verify what a client gets when it cannot display the panel. For local files, follow the [package instructions](agent-cli.md#maintaining-the-package). Add the command, local MCP schema and examples together. Update the [tool table](../README.md#tool-reference).
 
+Some guides say how many tools and calls there are, and no test counts them. This lists the lines to read:
+
+```sh
+git grep -niwE "(seven|eight|ten) ([a-z-]+ ){0,2}(tools|calls|panels)" -- "*.md"
+```
+
 Describe input types, output formats and failure cases so an agent can choose the tool and use its result without opening a panel. For saved files, keep the default response small and make content retrieval explicit. Preserve existing callers when migrating older responses. Prove [agent execution and handoff](tool-quality.md#agent-execution-and-handoff) separately from the panel checks.
 
 ### 8. Telemetry

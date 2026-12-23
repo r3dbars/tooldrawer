@@ -1,5 +1,5 @@
 // One capability snapshot per page, for every tool. Fixed labels and coarse
-// bands only (docs/telemetry.md, "Device capabilities"): never a raw adapter
+// bands only (docs/telemetry-reference.md#td_capability): never a raw adapter
 // string, exact limit, exact quota or codec list. Best effort: nothing here
 // throws, waits on a person or changes a decision.
 //
