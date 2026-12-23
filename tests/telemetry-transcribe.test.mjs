@@ -44,7 +44,7 @@ test("transcribe control IDs are valid, sorted and all used", () => {
 
 test("telemetry calls in Speech to Text never pass transcript text or names", () => {
   const calls = [...source.matchAll(/(?:reportError|tdControl|reportCaptionLookup|\.mark|\.fail|\.done)\(([^;]*?)\);/gs)].map(m => m[1]);
-  assert.ok(calls.length >= 20);
+  assert.ok(calls.length > 10, "the pattern no longer finds these calls");
   for (const args of calls) {
     assert.doesNotMatch(args, /lastFilename|filename|file\.name|outputEl|\.value(?!\))|link\b|sampleUrl|summary/, args);
     // The transcript only ever reaches editShape, which keeps lengths.

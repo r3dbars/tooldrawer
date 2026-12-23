@@ -1254,25 +1254,18 @@ export function createTranscribeTool({
     sendBtn.classList.remove("done");
     sending = sendBtn.disabled = true;
     const sent = lastTranscript;
-    let ok;
-    try {
-      ok = await onSendToHost?.({
-        tool: "transcribe_audio",
-        summary: `Local transcript from ToolDrawer:\n\n${lastTranscript}`,
-        structured: { source: "tooldrawer", tool: "transcribe_audio", transcript: lastTranscript },
-      });
-    } catch (err) {
-      // Host may reject context updates.
-      reportError("host", err, { tool: toolId });
-      ok = null;
-    }
+    // sendSilentContext() in app.js never rejects, and reports a failure itself.
+    const ok = await onSendToHost?.({
+      tool: "transcribe_audio",
+      summary: `Local transcript from ToolDrawer:\n\n${lastTranscript}`,
+      structured: { source: "tooldrawer", tool: "transcribe_audio", transcript: lastTranscript },
+    });
     if (revision !== resultRevision) return;
     sending = false;
     sendBtn.disabled = copyBtn.disabled;
     if (sent !== lastTranscript) return;
     if (ok) flashDone(sendBtn);
     else {
-      if (ok !== null) reportError("host", { name: "Error", message: "Send to chat refused", code: "host_refused" }, { tool: toolId });
       showError("Could not send to chat. Use Copy and paste the transcript into chat.");
       revealSendError(errEl);
     }

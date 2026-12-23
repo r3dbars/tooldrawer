@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { models } from "../src/tools/model-manifest.js";
 import { createTranscribeTool } from "../src/tools/transcribe.js";
+import { onDiagnostic } from "../src/ui/metrics.js";
 
 const RATE = 16000, MODEL = "moonshine-tiny-ONNX", PART = 22;
 const SAVED = Object.keys(models[MODEL].files).map(file => ({ url: `https://huggingface.co/onnx-community/${MODEL}/resolve/main/${file}` }));
@@ -81,8 +82,8 @@ const until = async (check, what) => {
 };
 
 // hear(worker, pcm) is what a speech worker answers, and when. decode(pcm) may
-// hold or change what the browser decodes.
-function open(t, { hear = (_, pcm) => say(pcm), decode = pcm => pcm }) {
+// hold or change what the browser decodes. chat is what the panel gets from a chat app.
+function open(t, { hear = (_, pcm) => say(pcm), decode = pcm => pcm, chat }) {
   let tool;
   t.after(() => tool.dispose()); // Before the page goes away.
   const workers = [];
@@ -116,7 +117,7 @@ function open(t, { hear = (_, pcm) => say(pcm), decode = pcm => pcm }) {
     }
   });
   const container = new Element("main"), $ = selector => container.querySelector(selector);
-  tool = createTranscribeTool({ container, isStandalone: () => true, browserLink: () => new Element("a") });
+  tool = createTranscribeTool({ container, isStandalone: () => true, browserLink: () => new Element("a"), ...chat });
   return {
     $, workers,
     choose(file) { $("#tx-file").files = [file]; $("#tx-file").onchange(); },
@@ -189,4 +190,17 @@ for (const [end, act] of [
   assert.deepEqual(workers.map(w => !!w.stopped), [true, true, true]);
   assert.equal($("#tx-output").textContent, "");
   assert.equal($("#tx-pickBtn").disabled, false, "another file can be chosen");
+});
+
+test("a transcript the chat refuses says so and can be sent again", async t => {
+  const events = [], sent = [];
+  t.after(onDiagnostic(event => events.push(event)));
+  const { $, choose, done } = open(t, { chat: { isConnected: () => true, onSendToHost: async message => { sent.push(message.structured.transcript); return false; } } });
+  choose(recording(1));
+  await done();
+  $("#tx-sendBtn").click();
+  await until(() => !$("#tx-sendBtn").disabled, "Send to chat never came back");
+  assert.deepEqual(sent, ["Part 1, 22 seconds."]);
+  assert.match($("#tx-err").textContent, /Could not send to chat/);
+  assert.deepEqual(events.filter(event => event.event === "error"), [], "app.js sends it and reports the real cause");
 });
