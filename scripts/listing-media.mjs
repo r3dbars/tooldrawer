@@ -1,7 +1,7 @@
 // Listing gallery for MCP directories and the README: one screenshot of each
 // website tool showing its result, from a local Worker with synthetic input.
 //
-//   npx wrangler dev --local --ip 127.0.0.1 --port 8962   # in another shell
+//   npx wrangler dev --infer-origin-from-routes=false --local --ip 127.0.0.1 --port 8962   # in another shell
 //   QA_PORT=8962 node scripts/listing-media.mjs [tool ...]
 //
 // Writes public/listing/<tool>.png and .webp (1280 × 800, the panel on a quiet

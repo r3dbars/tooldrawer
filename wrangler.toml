@@ -18,6 +18,7 @@ html_handling = "none"
 # Refuses a plain `wrangler deploy`, which would replace the live site with this folder.
 [build]
 command = "node scripts/guard-deploy.mjs"
+watch_dir = ["src", "packages/tooldrawer/src"]
 
 # The release script enables these switches only for production.
 [vars]
