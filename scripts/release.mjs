@@ -1,4 +1,10 @@
 // Run from dev. A check never writes to GitHub or Cloudflare.
+//
+//   npm run release                       check the current commit and print the exact publish command
+//   npm run release -- --publish <sha>    go live. Only the owner decides that
+//   --allow-regression "<reason>"         accept the scores that got worse. The reason is recorded
+//   --allow-package-drift "<reason>"      accept a CLI package that differs from the one on npm
+//   --from-dev <full-commit> <checkout>   first of all flags: release an older commit from its own clean clone
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
@@ -6,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { isMain } from "./args.mjs";
+import { guardArgs, isMain } from "./args.mjs";
 import { score } from "./loop/contracts.mjs";
 import { saveCommit, writeGateScores } from "./loop/gate-scores.mjs";
 import { CANDIDATE_COMMAND, gateRecords, missingRequired, parseReason, scoreGate } from "./loop/release-scores.mjs";
@@ -263,7 +269,10 @@ export async function publishRelease(sha, tag, {
 }
 
 // Run as a script; a test imports the checks without releasing.
-if (isMain(import.meta)) release().catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (isMain(import.meta)) {
+  guardArgs("release", import.meta);
+  release().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

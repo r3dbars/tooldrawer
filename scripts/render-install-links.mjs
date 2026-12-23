@@ -6,7 +6,7 @@
 //   node scripts/render-install-links.mjs [--check]
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isMain } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 import { LOCAL_PREFETCH } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED } from "../src/client-setup.js";
 import { CLIENTS_RUN, FIRST_DOWNLOAD } from "../src/setup-prompt.js";
@@ -56,12 +56,13 @@ export function renderClients() {
 }
 
 if (isMain(import.meta)) {
+  const { check } = readArgs(null, import.meta, { check: { type: "boolean" } });
   const doc = readFileSync(DOC, "utf8");
   const start = doc.indexOf(START);
   const end = doc.indexOf(END);
   if (start < 0 || end < start) throw new Error(`${DOC} has no clients markers`);
   const next = doc.slice(0, start) + renderClients() + doc.slice(end + END.length);
-  if (process.argv.includes("--check")) {
+  if (check) {
     if (next !== doc) {
       console.error("docs/listings/install-links.md is stale. Run node scripts/render-install-links.mjs");
       process.exit(1);

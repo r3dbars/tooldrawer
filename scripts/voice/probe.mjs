@@ -1,8 +1,14 @@
 // Explicit production collector probe. No credentials or content. Audit rows only.
 // The local manifest contains disposable random IDs, never a user or session ID.
+//
+//   npm run qa:voice:probe -- --send-audit <40-character sha>   send six events, save the manifest, print its query
+//   npm run qa:voice:probe -- --query <manifest> [attempt]      print the query again
+//   npm run qa:voice:probe -- --verify <manifest>               check the vendor receipts on stdin
+//
+// docs/voice-verification.md has the whole sequence.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain, refuse } from "../args.mjs";
 import { validEvent } from "../../src/worker/event-schema.js";
 import { reconcileSentry } from "../analytics/sentry-receipts.mjs";
 import { connectorRows } from "../analytics/export.mjs";
@@ -86,6 +92,7 @@ export function verifyProbe(manifest, posthog, sentry) {
 }
 
 if (isMain(import.meta)) {
+  guardArgs("qa:voice:probe", import.meta);
   const path = "dist/voice-probe-" + randomUUID() + ".json";
   const [cmd, arg, ...extra] = process.argv.slice(2);
   try {
@@ -104,7 +111,6 @@ if (isMain(import.meta)) {
       if (!r.ok) process.exitCode = 1;
     } else throw Error();
   } catch {
-    console.error("Probe incomplete. Use --send-audit SHA, --query MANIFEST [ATTEMPT], or --verify MANIFEST with complete vendor receipts on stdin. Check release, acceptance and export format before retrying.");
-    process.exitCode = 2;
+    refuse("Probe incomplete. Check the release, its acceptance and the export format before retrying.", import.meta);
   }
 }

@@ -8,27 +8,25 @@
 //   npm run tools:grade -- --check            exit 1 below --min (4.5) or on any overlap
 //   npm run tools:grade -- --judge            also ask `claude -p`, median of 3 runs, 5 for a tool whose runs straddle the bar (heavy job: take a slot)
 //   npm run tools:grade -- --judge --offline  report cached judge runs only, with no new calls
-import { parseArgs } from "node:util";
+import { readArgs } from "./args.mjs";
 import { DIMENSIONS, SHORT, gradeServer, round1, tier } from "./tool-grade/rubric.mjs";
 import { SERVERS, fileTools, urlTools } from "./tool-grade/sources.mjs";
 
-const { values: opts } = parseArgs({
-  options: {
-    server: { type: "string", multiple: true },
-    url: { type: "string", multiple: true },
-    file: { type: "string", multiple: true },
-    json: { type: "boolean" },
-    check: { type: "boolean" },
-    min: { type: "string", default: "4.5" },
-    judge: { type: "boolean" },
-    runs: { type: "string", default: "3" },
-    settle: { type: "string", default: "5" },
-    offline: { type: "boolean" },
-    model: { type: "string", default: "sonnet" },
-    concurrency: { type: "string", default: "4" },
-    verbose: { type: "boolean", short: "v" },
-    pairs: { type: "boolean" },
-  },
+const opts = readArgs("tools:grade", import.meta, {
+  server: { type: "string", multiple: true },
+  url: { type: "string", multiple: true },
+  file: { type: "string", multiple: true },
+  json: { type: "boolean" },
+  check: { type: "boolean" },
+  min: { type: "string", default: "4.5" },
+  judge: { type: "boolean" },
+  runs: { type: "string", default: "3" },
+  settle: { type: "string", default: "5" },
+  offline: { type: "boolean" },
+  model: { type: "string", default: "sonnet" },
+  concurrency: { type: "string", default: "4" },
+  verbose: { type: "boolean", short: "v" },
+  pairs: { type: "boolean" },
 });
 
 const min = Number(opts.min);

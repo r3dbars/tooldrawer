@@ -1,5 +1,7 @@
 // Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
-import { isMain } from "./args.mjs";
+//
+//   node scripts/mcp-dashboard.mjs   prints them as JSON
+import { isMain, readArgs } from "./args.mjs";
 import { ADOPTION_FILTERS, park } from "./posthog-scope.mjs";
 // The native session and tool-quality views remain the source for sequences.
 export const dashboard = {
@@ -134,5 +136,7 @@ export const insights = [
     panel,
   ),
 ];
-if (isMain(import.meta))
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   console.log(JSON.stringify({ dashboard, insights }, null, 2));
+}

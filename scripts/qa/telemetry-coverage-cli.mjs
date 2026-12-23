@@ -15,7 +15,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { readArgs } from "../args.mjs";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 import { validLocalEvent } from "../../src/worker/local-events.js";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
@@ -25,7 +25,7 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BIN = join(ROOT, "packages/tooldrawer/bin/tooldrawer.mjs");
 const PRELOAD = join(ROOT, "scripts/qa/capture-local-events.mjs");
 
-const { values } = parseArgs({ options: { tools: { type: "string" }, port: { type: "string" } } });
+const values = readArgs(null, import.meta, { tools: { type: "string" }, port: { type: "string" } });
 const port = Number(values.port || process.env.QA_PORT || 8937);
 const qaRun = validQaRun(process.env.QA_RUN) ? process.env.QA_RUN : newQaRun();
 const commands = LOCAL_TOOLS.map(t => t.cliName);

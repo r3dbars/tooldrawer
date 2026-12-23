@@ -8,7 +8,6 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { isMain } from "../args.mjs";
 import { readWav, writeWav } from "./wav.mjs";
 import { sampleTrack, trimPadding } from "../../src/tools/edit-video/sample.js";
 
@@ -281,10 +280,4 @@ export function buildVideoFixture(dir) {
     for (const f of [wav, part]) rmSync(f, { force: true });
   }
   return file;
-}
-
-if (isMain(import.meta)) {
-  const dir = resolve(process.argv[2] || "dist/agent-trials/fixtures");
-  await buildFixtures(dir, { cacheDir: process.env.TOOLDRAWER_CACHE_DIR, log: m => console.error(m) });
-  console.log(dir);
 }

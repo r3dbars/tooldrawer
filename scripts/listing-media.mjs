@@ -12,6 +12,7 @@ import { chromium } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { guardArgs, refuse } from "./args.mjs";
 
 const port = Number(process.env.QA_PORT || 8962);
 const origin = "http://127.0.0.1:" + port;
@@ -72,7 +73,10 @@ const SHOTS = {
   },
 };
 
+guardArgs(null, import.meta);
 const only = process.argv.slice(2);
+const unknown = only.find(id => !(id in SHOTS));
+if (unknown) refuse(`${unknown} has no picture. Choose from ${Object.keys(SHOTS).join(", ")}.`, import.meta);
 mkdirSync(raw, { recursive: true });
 mkdirSync(pub, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.QA_CHROME_PATH || undefined, channel: process.env.QA_CHROME_PATH ? undefined : "chrome", args: ["--mute-audio", "--autoplay-policy=no-user-gesture-required"] });

@@ -11,7 +11,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { directoryIds } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { guardArgs } from "../scripts/args.mjs";
 
+guardArgs("test:directory", import.meta);
 const ORIGIN = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787").origin;
 const UI_MIME = "text/html;profile=mcp-app";
 const UA = { claude: "Claude-directory-QA", chatgpt: "ChatGPT-User/1.0 OpenAI directory-QA", neutral: "directory-QA" };

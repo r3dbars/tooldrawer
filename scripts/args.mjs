@@ -1,7 +1,10 @@
 // Flags for commands that start real work, so that typing one is safe. --help prints the usage before
 // anything runs. A typo, a stray word, an empty value or a flag that npm kept stops with the usage, the
 // reason last.
-import { realpathSync } from "node:fs";
+//
+// usage is the text to print, or import.meta for the comment at the top of the script. command is the
+// npm script's name, or null for a file without one.
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -12,8 +15,11 @@ export function isMain(meta) {
   try { return meta.main ?? realpathSync(process.argv[1]) === realpathSync(fileURLToPath(meta.url)); } catch { return false; }
 }
 
+const textOf = usage => typeof usage === "string" ? usage
+  : readFileSync(fileURLToPath(usage.url), "utf8").match(/(?:^\/\/.*\n)+/m)[0].replace(/^\/\/ ?/gm, "").trimEnd();
+
 export function refuse(reason, usage) {
-  console.error(`${usage}\n\n${reason}`);
+  console.error(`${textOf(usage)}\n\n${reason}`);
   process.exit(2);
 }
 
@@ -29,13 +35,13 @@ function refuseKept(command, usage, flags) {
 
 // For a command that reads its own flags. Call it before that, with a usage that names every flag.
 export function guardArgs(command, usage) {
-  refuseKept(command, usage, usage.match(/(?<=--)[a-z][a-z-]*/g));
+  refuseKept(command, usage, textOf(usage).match(/(?<=--)[a-z][a-z-]*/g) ?? []);
   if (!process.argv.slice(2).some(arg => arg === "--help" || arg === "-h")) return;
-  console.log(usage);
+  console.log(textOf(usage));
   process.exit(0);
 }
 
-// command is the npm script's name. options are parseArgs options, without help. Returns the values.
+// options are parseArgs options, without help. Returns the values.
 export function readArgs(command, usage, options = {}) {
   refuseKept(command, usage, Object.keys(options));
   let values;
@@ -43,7 +49,7 @@ export function readArgs(command, usage, options = {}) {
     refuse(error.message.split(". To specify")[0], usage);
   }
   if (values.help) {
-    console.log(usage);
+    console.log(textOf(usage));
     process.exit(0);
   }
   // An unset shell variable arrives as an empty value. Read as no flag, --only "" would run everything.

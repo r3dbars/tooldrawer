@@ -5,9 +5,12 @@
 // pass only when search returns no ready tool and an unsupported label.
 // The sets and their minimums are in discovery-sets.mjs. docs/search-measurement.md says which
 // ones were tuned on.
+//
+//   npm run bench:discovery -- [--set <name> | --holdout] [--verbose | --quiet]   default set: queries
+//   --check      exit 1 below the set's minimum
+//   --no-scores  do not save score records
 import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { parseArgs } from "node:util";
-import { isMain } from "../scripts/args.mjs";
+import { isMain, readArgs } from "../scripts/args.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
@@ -99,11 +102,9 @@ function report(label, { top1, top3, total }) {
 }
 
 async function main() {
-  const { values } = parseArgs({
-    options: {
-      check: { type: "boolean" }, holdout: { type: "boolean" }, set: { type: "string" },
-      verbose: { type: "boolean" }, scores: { type: "boolean" }, "no-scores": { type: "boolean" }, quiet: { type: "boolean" },
-    },
+  const values = readArgs("bench:discovery", import.meta, {
+    check: { type: "boolean" }, holdout: { type: "boolean" }, set: { type: "string" },
+    verbose: { type: "boolean" }, scores: { type: "boolean" }, "no-scores": { type: "boolean" }, quiet: { type: "boolean" },
   });
   const folder = values.set ?? (values.holdout ? "holdout" : "queries");
   if (!DISCOVERY_SETS[folder]) throw new Error(`Unknown set ${folder}. Sets: ${Object.keys(DISCOVERY_SETS).join(", ")}`);

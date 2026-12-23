@@ -4,6 +4,7 @@ import { chromium } from "playwright";
 import { readFileSync, writeFileSync } from "node:fs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { tilePurple as plum, tileCream as cream, tileOrange as orange } from "../src/brand.js";
+import { guardArgs, refuse } from "./args.mjs";
 
 const purpleTiles = new Set(["voice", "upscale"]);
 
@@ -39,14 +40,16 @@ function icon(id, glyph) {
   </svg>`;
 }
 const tools = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
+guardArgs(null, import.meta);
 const check = process.argv.includes("--check");
 const wanted = process.argv.slice(2).filter(arg => arg !== "--check");
+const unknown = wanted.find(id => !tools.includes(id));
+if (unknown) refuse(`Unknown tool ${unknown}. Choose from ${tools.join(", ")}.`, import.meta);
 const ids = wanted.length ? wanted : tools;
 const browser = await chromium.launch({channel:"chrome"});
 try {
   const page = await browser.newPage();
   for (const id of ids) {
-    if (!tools.includes(id)) throw Error("Unknown tool " + id);
     const glyph = readFileSync(new URL("../art/tools/" + id + ".svgfrag", import.meta.url), "utf8");
     const data = await page.evaluate(async svg => {
       const img = new Image();

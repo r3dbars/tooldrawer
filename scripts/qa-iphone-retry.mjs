@@ -26,7 +26,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isMain } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 import { currentQaRun } from "./loop/qa-run.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
 import { CAPTURE, VOICE_TEXT, auditMark, backend, takeSave, wavStats, words } from "./qa-iphone-six.mjs";
@@ -302,6 +302,7 @@ export async function runRetry(env = process.env, opts = {}) {
 }
 
 if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   runRetry().then(r => console.log(JSON.stringify(r, null, 2)), e => {
     console.error(String(e?.message || e).split("\n")[0]);
     process.exitCode = 1;

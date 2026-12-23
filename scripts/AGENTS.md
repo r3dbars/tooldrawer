@@ -1,6 +1,6 @@
 # scripts: builds, checks, reports and releases
 
-Programs that people and agents start with `npm run` or `node`. Nothing in `src` or in the npm package may import from here ([why](../docs/architecture.md#which-folder-may-import-which)). Most files open with a comment that says what they do and which options they take. Read it before you run one.
+Programs that people and agents start with `npm run` or `node`. Nothing in `src` or in the npm package may import from here ([why](../docs/architecture.md#which-folder-may-import-which)). `--help` on any script prints what it does and its options, and does nothing else.
 
 ## What a command can touch
 
@@ -27,6 +27,6 @@ Heavy ones also need [a slot](../docs/agent-loop.md#heavy-job-slots).
 
 ## Tests
 
-A new command reads its flags with `readArgs()` from `args.mjs` before it does any work, so `--help` and a typo are safe. `tests/command-help.test.mjs` checks the `npm run` commands. What should run only when the file itself is started goes inside `if (isMain(import.meta))`, from the same file.
+A new script opens with a comment that says what it does and how to run it. It passes that comment to `readArgs()` from `args.mjs` before any work, as `scripts/build-search-model.mjs` does, so `--help` and a typo are safe. A script that reads its own arguments calls `guardArgs()` first. `tests/command-help.test.mjs` runs `--help` on every script. What should run only when the file itself is started goes inside `if (isMain(import.meta))`, from the same file.
 
 `npm run check:fast -- --direct` finds the tests for a script. `check.mjs` and `check-fast.mjs` each keep their own list of steps, so change both.

@@ -1,11 +1,17 @@
+// Raw JSON-RPC against a running Worker: every MCP method, tool and card, then the pages and
+// discovery files around them. Typed lists here are the release contract, on purpose.
+//
+//   npm run test:mcp -- [origin]   default TOOLDRAWER_URL, else http://127.0.0.1:8787
 import { websiteApps } from "../src/website.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
 import { VERSION } from "../src/version.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
+import { guardArgs } from "../scripts/args.mjs";
 import { currentQaRun } from "../scripts/loop/qa-run.mjs";
 
+guardArgs("test:mcp", import.meta);
 const RAW_BASE = process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787";
 const BASE = RAW_BASE.replace(/\/+$/, "");
 const ORIGIN = new URL(BASE).origin;

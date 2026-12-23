@@ -1,3 +1,5 @@
+// Builds the chat panels, the website's tool pages and their hashed code into public/ and
+// src/worker/html.generated.js. Takes no flags. Run it with `npm run build:ui`: it needs Bun.
 import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
@@ -15,7 +17,7 @@ import { Worker } from "node:worker_threads";
 import { minify } from "terser";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isMain } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -849,5 +851,6 @@ async function runBuild() {
 }
 
 if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   await runBuild();
 }

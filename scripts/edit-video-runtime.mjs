@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { isMain } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CACHE = path.join(ROOT, "node_modules/.cache/edit-video-runtime");
@@ -138,6 +138,7 @@ export async function buildRuntime(out = OUT) {
 }
 
 if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   try {
     const files = await buildRuntime();
     console.log("Video runtime: " + FILES.map(name => `${name} ${(files[name].length / 1024).toFixed(0)} KB`).join(", "));

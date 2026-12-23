@@ -16,15 +16,15 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
+import { readArgs } from "../args.mjs";
 import { newQaRun } from "../../src/telemetry/qa-run.js";
 import { matrixDir, pickTools } from "./telemetry-coverage.mjs";
 import { ROOT } from "./flows.mjs";
 
-const { values } = parseArgs({ options: {
+const values = readArgs("qa:coverage", import.meta, {
   tools: { type: "string" }, "cli-tools": { type: "string" }, "web-only": { type: "boolean" }, "cli-only": { type: "boolean" },
   alone: { type: "boolean" }, card: { type: "boolean" },
-} });
+});
 pickTools(values.tools);
 const port = Number(process.env.QA_PORT || 8937);
 const env = { ...process.env, QA_RUN: process.env.QA_RUN || newQaRun(), QA_PORT: String(port) };

@@ -1,11 +1,14 @@
 // Development overlay only. The deployed asset directory stays untouched.
+// `npm run components` builds the gallery of every control into dist/component-preview and serves it.
+// --qa builds only the gallery's own files, into dist/component-qa, for its browser tests.
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import { wordmarkSvg } from "../src/brand.js";
 import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { inputKeys, playbackKeys, progressPanel, recovery, textExports } from "../src/ui/components/controls.js";
 import { reviewPlayer } from "../src/ui/components/review.js";
+import { readArgs } from "./args.mjs";
 
-const qa = process.argv.includes("--qa");
+const { qa } = readArgs(null, import.meta, { qa: { type: "boolean" } });
 const out = qa ? "dist/component-qa" : "dist/component-preview";
 await mkdir(out, { recursive: true });
 if (!qa) await cp("public", out, { recursive: true });

@@ -13,7 +13,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { loopHome } from "../loop/history.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -152,6 +152,7 @@ function parse(argv) {
 }
 
 if (isMain(import.meta)) {
+  guardArgs("proof:page", import.meta);
   try {
     const o = parse(process.argv.slice(2));
     const manual = o.manual ? JSON.parse(readFileSync(o.manual, "utf8")) : [];

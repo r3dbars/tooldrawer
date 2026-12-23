@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { isMain } from "../args.mjs";
+import { isMain, readArgs } from "../args.mjs";
 import origins from "../../src/tools/edit-video/origins.json" with { type: "json" };
 import clarity from "../../src/tools/edit-video/clarity-origin.json" with { type: "json" };
 
@@ -80,10 +80,6 @@ export async function cacheVideoModels({ from = [], dir = QA_MODELS, pins = VIDE
 }
 
 if (isMain(import.meta)) {
-  const args = process.argv.slice(2), from = [];
-  while (args.length) {
-    if (args.shift() !== "--from" || !args.length) throw Error("Usage: node scripts/qa/video-models.mjs [--from <folder>]...");
-    from.push(args.shift());
-  }
+  const { from = [] } = readArgs(null, import.meta, { from: { type: "string", multiple: true } });
   console.log("Edit Video models:", await cacheVideoModels({ from }));
 }

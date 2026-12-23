@@ -1,8 +1,13 @@
 // Report only bounded synthetic evidence. Never forward titles, requests, traces or errors.
+//
+//   node scripts/qa-matrix.mjs <protocol|stdio|hourly|browser|followup> <report> <build> <output> [--publish]
+//
+// Writes the report as telemetry events. browser also reads the plan named by TD_QA_PLAN. --publish
+// sends them to PostHog with POSTHOG_PROJECT_TOKEN. docs/qa-fleet.md has the whole sequence.
 import { randomUUID } from "node:crypto";
 import { validQaRun } from "../src/telemetry/qa-run.js";
 import { readFileSync, writeFileSync } from "node:fs";
-import { isMain } from "./args.mjs";
+import { guardArgs, isMain, refuse } from "./args.mjs";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
@@ -152,7 +157,9 @@ export async function post(events,env=process.env,send=fetch) {
   }
 }
 if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const [suite,input,build,output,flag]=process.argv.slice(2);
+  if (!output) refuse("Name the suite, its report, the build and the file to write.", import.meta);
   const raw=readFileSync(input,"utf8");
   const matrix=suite==="protocol"?protocolMatrix(raw):suite==="stdio"?stdioMatrix(raw):suite==="hourly"?hourlyMatrix(JSON.parse(raw)):
     suite==="browser"?fullMatrix(JSON.parse(raw),JSON.parse(readFileSync(process.env.TD_QA_PLAN,"utf8"))):browserMatrix(JSON.parse(raw),suite==="followup");

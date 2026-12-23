@@ -18,15 +18,13 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs } from "node:util";
+import { readArgs } from "./args.mjs";
 
-const { values } = parseArgs({
-  options: {
-    set: { type: "string" }, style: { type: "string", default: "plain" }, out: { type: "string" },
-    per: { type: "string", default: "6" }, batch: { type: "string", default: "6" }, unsupported: { type: "string", default: "0" },
-    writers: { type: "string", default: "claude,codex" }, descriptions: { type: "string" }, assemble: { type: "string" },
-    concurrency: { type: "string", default: "4" }, seed: { type: "string", default: "1" },
-  },
+const values = readArgs(null, import.meta, {
+  set: { type: "string" }, style: { type: "string", default: "plain" }, out: { type: "string" },
+  per: { type: "string", default: "6" }, batch: { type: "string", default: "6" }, unsupported: { type: "string", default: "0" },
+  writers: { type: "string", default: "claude,codex" }, descriptions: { type: "string" }, assemble: { type: "string" },
+  concurrency: { type: "string", default: "4" }, seed: { type: "string", default: "1" },
 });
 
 const PLAIN = `Write requests the way ordinary people type them to an AI assistant when they need a job done: everyday words, varied situations and lengths (3 to 30 words), some short and blunt, some with a sentence of context. Do not copy wording from the descriptions. Never name the tool, its call or the product.`;

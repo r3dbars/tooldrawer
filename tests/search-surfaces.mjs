@@ -11,7 +11,7 @@
 // hosted call name, or null when none of the tools can do the job.
 // See docs/search-measurement.md.
 import { readFileSync } from "node:fs";
-import { isMain } from "../scripts/args.mjs";
+import { isMain, readArgs } from "../scripts/args.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools } from "../src/worker/find-tool-search.js";
 import { rankTools } from "../src/tools/intent.js";
@@ -69,9 +69,7 @@ export function formatScore({ doable, top1, top3, refused, impossible, wrongOffe
 }
 
 if (isMain(import.meta)) {
-  const { values } = await import("node:util").then(({ parseArgs }) => parseArgs({
-    options: { set: { type: "string", default: "fresh" }, verbose: { type: "string" } },
-  }));
+  const values = readArgs(null, import.meta, { set: { type: "string", default: "fresh" }, verbose: { type: "string" } });
   const queries = loadSet(values.set);
   // Other languages are scored apart: search reads English.
   for (const [label, rows] of [["English", queries.filter((r) => r.kind !== "lang")], ["Other languages", queries.filter((r) => r.kind === "lang")]]) {

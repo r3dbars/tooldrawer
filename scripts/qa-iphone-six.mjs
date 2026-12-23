@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { isMain } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 import { sampleTrack, trimPadding } from "../src/tools/edit-video/sample.js";
 import { websiteApps } from "../src/website.js";
 import { currentQaRun } from "./loop/qa-run.mjs";
@@ -765,6 +765,7 @@ export const FLOWS = {
 };
 
 if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   runTools().then(r => console.log(JSON.stringify(r, null, 2)), e => {
     console.error(String(e?.message || e).split("\n")[0]);
     process.exitCode = 1;

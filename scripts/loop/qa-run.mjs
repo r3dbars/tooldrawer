@@ -5,7 +5,10 @@
 //
 // The id is a random label (src/telemetry/qa-run.js). The collector accepts it
 // only on audit-marked traffic. See docs/telemetry.md#qa-traffic-one-run-id-per-test-run.
-import { isMain } from "../args.mjs";
+//
+//   node scripts/loop/qa-run.mjs              print a new id
+//   node scripts/loop/qa-run.mjs --query <id> print the HogQL for one run
+import { isMain, readArgs } from "../args.mjs";
 import { QA_RUN_RE, newQaRun, validQaRun, withHost } from "../../src/telemetry/qa-run.js";
 
 export { QA_RUN_RE, newQaRun, validQaRun, withHost };
@@ -50,14 +53,10 @@ export function qaRunQuery(run, { days = 2, limit = 1000 } = {}) {
     " ORDER BY timestamp LIMIT " + limit;
 }
 
-// node scripts/loop/qa-run.mjs            print a new id
-// node scripts/loop/qa-run.mjs --query ID print the HogQL for one run
 if (isMain(import.meta)) {
-  const [cmd, arg] = process.argv.slice(2);
+  const { query } = readArgs(null, import.meta, { query: { type: "string" } });
   try {
-    if (!cmd) console.log(newQaRun());
-    else if (cmd === "--query" && arg) console.log(qaRunQuery(arg));
-    else throw Error("Usage: qa-run.mjs [--query ID]");
+    console.log(query ? qaRunQuery(query) : newQaRun());
   } catch (error) {
     console.error(error.message);
     process.exitCode = 2;

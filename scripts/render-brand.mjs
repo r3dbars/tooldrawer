@@ -1,9 +1,12 @@
-// Run from the repository root with node scripts/render-brand.mjs.
 // Use the shared vector artwork for the app icons and the static share card.
+// Run from the repository root with node scripts/render-brand.mjs and Chrome installed.
 import { execFileSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { appIconSvg, appIconDarkSvg, iconBackground, purple, cream, wordmarkSvg, tagline } from "../src/brand.js";
+import { readArgs } from "./args.mjs";
+
+readArgs(null, import.meta);
 
 function wrapPngAsIco(png, size) {
   const header = Buffer.alloc(22);

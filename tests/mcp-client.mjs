@@ -1,9 +1,13 @@
 // Run against a local Worker or an explicitly selected shared preview.
 // The SDK handles negotiation and transport. This test never executes returned HTML.
+//
+//   node tests/mcp-client.mjs [origin]   default http://127.0.0.1:8787
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { guardArgs } from "../scripts/args.mjs";
 
+guardArgs(null, import.meta);
 const endpoint = new URL("/mcp", process.argv[2] || "http://127.0.0.1:8787");
 const client = new Client({ name: "tooldrawer-qa", version: "1.0.0" });
 const tabs = {

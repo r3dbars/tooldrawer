@@ -10,7 +10,7 @@
 // still cannot read those two (scripts/loop/targets.mjs), so it cannot run this script.
 // docs/search-measurement.md says how each set was used.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { isMain } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 import { requestFeatures } from "../src/tools/search-terms.js";
 
 export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"];
@@ -59,8 +59,9 @@ export function moduleText(model) {
 }
 
 if (isMain(import.meta)) {
+  const { check } = readArgs(null, import.meta, { check: { type: "boolean" } });
   const text = moduleText(buildModel());
-  if (process.argv.includes("--check")) {
+  if (check) {
     let current = "";
     try { current = readFileSync(OUT, "utf8"); } catch {}
     if (current !== text) {

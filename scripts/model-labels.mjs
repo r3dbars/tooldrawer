@@ -14,7 +14,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMain } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const OUT = path.join(ROOT, "src/telemetry/model-labels.js");
@@ -175,10 +175,11 @@ export const RUNTIME_LABELS = ${obj(libs)};
 }
 
 if (isMain(import.meta)) {
+  const { check } = readArgs(null, import.meta, { check: { type: "boolean" } });
   const next = render();
   let current = "";
   try { current = readFileSync(OUT, "utf8"); } catch {}
-  if (process.argv.includes("--check")) {
+  if (check) {
     if (current !== next) {
       console.error("src/telemetry/model-labels.js is out of date. Run: node scripts/model-labels.mjs");
       process.exit(1);

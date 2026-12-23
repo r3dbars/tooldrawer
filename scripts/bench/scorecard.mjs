@@ -5,7 +5,7 @@
 // --budgets checks each adapter against the shipped one for its task with the budgets in
 // scripts/loop/budgets.mjs (the proposed swap gates) and exits 1 when any fails.
 import { readFile } from "node:fs/promises";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { loadBudgets, SWAP_MIN_GAIN } from "../loop/budgets.mjs";
 import { compareGroup, FAILING, median } from "../loop/score-cli.mjs";
 import { QUALITY } from "./scores.mjs";
@@ -262,6 +262,7 @@ export function formatBudgets(rows) {
 
 
 if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const args = process.argv.slice(2);
   const budgetArg = args.find(a => a === "--budgets" || a.startsWith("--budgets="));
   const input = args.find(a => !a.startsWith("--")) ?? "dist/bench-" + (process.env.QA_PORT || 8978) + "/results.json";
