@@ -7,25 +7,28 @@ import { registerHooks } from "node:module";
 import { DRAWERS } from "../src/tools/drawers.js";
 
 const NAMES = {
-  "./edit-video/media.js": ["openVideo", "speech", "protectScenes", "exportVideo", "clearSaved"],
-  "./edit-video/analyze.js": ["analyze"], "./edit-video/player.js": ["createPlayer"], "./edit-video/transcript.js": ["createTranscript"],
+  "media.js": ["openVideo", "speech", "protectScenes", "exportVideo", "clearSaved"],
+  "analyze.js": ["analyze"], "player.js": ["createPlayer"], "transcript.js": ["createTranscript"],
 };
 const fake = globalThis.editVideoFakes = {};
 registerHooks({
   resolve(spec, context, next) {
-    if (!NAMES[spec] || !/\/edit-video\.js$/.test(context.parentURL)) return next(spec, context);
+    const names = /\/(edit-video|captions)\.js$/.test(context.parentURL) && NAMES[spec.replace(/^\.\/(edit-video\/)?/, "")];
+    if (!names) return next(spec, context);
     return { shortCircuit: true, format: "module", url: "data:text/javascript," + encodeURIComponent(
-      NAMES[spec].map(name => `export const ${name} = (...args) => globalThis.editVideoFakes.${name}(...args);`).join("\n")) };
+      names.map(name => `export const ${name} = (...args) => globalThis.editVideoFakes.${name}(...args);`).join("\n")) };
   },
 });
 const { mountDrawer } = await import("../src/tools/studio.js");
 const { finishedFiles } = await import("../src/tools/edit-video.js");
 const { actionsFor } = await import("../src/ui/craft/actions.js");
+const { onDiagnostic } = await import("../src/ui/metrics.js");
 
+const picture = new Proxy({}, { get: (_, name) => () => name === "measureText" ? { width: 1 } : undefined, set: () => true });
 class Node extends EventTarget {
   constructor(tag) {
     super();
-    Object.assign(this, { tag, tagName: tag.toUpperCase(), children: [], attributes: {}, dataset: {}, className: "", text: "", hidden: false, disabled: false, style: {} });
+    Object.assign(this, { tag, tagName: tag.toUpperCase(), children: [], attributes: {}, dataset: {}, className: "", text: "", hidden: false, disabled: false, style: { setProperty() {} } });
     const names = () => this.className.split(" ").filter(Boolean);
     this.classList = { add: (...n) => { this.className = [...names(), ...n].join(" "); }, remove: n => { this.className = names().filter(x => x !== n).join(" "); }, toggle() {} };
   }
@@ -34,6 +37,9 @@ class Node extends EventTarget {
   get firstChild() { return this.children[0] ?? null; }
   append(...nodes) { for (const n of nodes) if (n != null) { const c = typeof n === "string" ? { textContent: n } : n; c.parent = this; this.children.push(c); } }
   replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); }
+  insertBefore(node) { this.append(node); }
+  insertAdjacentHTML() {}
+  getContext() { return picture; }
   remove() { this.parent?.children.splice(this.parent.children.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return this.attributes[name] ?? null; }
@@ -55,7 +61,7 @@ const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(setI
 const until = async check => { for (let i = 0; i < 200 && !check(); i++) await settle(); assert.ok(check(), String(check)); };
 const clip = name => new File([new Uint8Array(4)], name, { type: "video/mp4" });
 
-async function open(t, leftovers = []) {
+async function open(t, leftovers = [], id = "edit-video") {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const set = (name, value) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -64,7 +70,7 @@ async function open(t, leftovers = []) {
   };
   for (const name of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) set(name, class {});
   const body = new Node("body"), page = new EventTarget(), cleared = [], exports = [];
-  set("document", { createElement: tag => new Node(tag), body, activeElement: null, hasFocus: () => false, querySelector: () => null, getElementById: () => null });
+  set("document", { createElement: tag => new Node(tag), body, activeElement: null, hasFocus: () => false, querySelector: () => null, getElementById: () => null, fonts: { ready: Promise.resolve() } });
   set("navigator", { userAgent: "", platform: "", maxTouchPoints: 0, storage: { getDirectory: async () => ({ getDirectoryHandle: async name => {
     assert.equal(name, "edited-videos");
     return { async* keys() { yield* leftovers; } };
@@ -78,7 +84,7 @@ async function open(t, leftovers = []) {
     openVideo: async () => ({ input: { dispose() {} }, audio: {}, length: 6 }),
     async *speech() { yield new Float32Array(96000); },
     protectScenes: async () => {},
-    analyze: async () => ({ pieces: [{ text: "Um,", filler: true, start: 0, end: 1 }, { text: "hello", start: 1, end: 3 }, { text: "there.", start: 3, end: 6 }], held: 0 }),
+    analyze: async () => ({ pieces: [{ text: "Um,", filler: true, start: 0, end: 1 }, { text: "hello", start: 1, end: 3 }, { text: "there.", start: 3, end: 6 }], held: 0, words: [{ text: "hello", start: 1, end: 3 }] }),
     createPlayer: () => ({ load() {}, cut() {}, seek() {}, pause() {}, speed() {} }),
     createTranscript: (_, __, on) => (fake.on = on, { paint() {}, range: () => range, mark() {}, caret() {}, destroy() {} }),
     exportVideo: async (_, kept, { signal }) => {
@@ -91,14 +97,14 @@ async function open(t, leftovers = []) {
     hold: null,
   });
   const container = new Node("main");
-  const drawer = mountDrawer(DRAWERS.find(tool => tool.id === "edit-video"), {
+  const drawer = mountDrawer(DRAWERS.find(tool => tool.id === id), {
     container, isStandalone: () => true, isConnected: () => false, onStatus() {}, browserLink: () => new Node("a"),
   });
   t.after(() => drawer.dispose());
   const button = (label, root = container) => root.querySelectorAll("button").find(b => (b.attributes["aria-label"] ?? b.textContent) === label);
   const load = async name => { drawer.acceptFiles([clip(name)]); await until(() => container.querySelector(".ev") && !container.querySelector(".output").inert); };
   return {
-    drawer, container, button, load, cleared, exports,
+    drawer, container, button, load, cleared, exports, set,
     name: () => container.querySelector(".filename").textContent,
     dialog: () => body.querySelector("dialog"),
     answer: label => button(label, body.querySelector("dialog")).click(),
@@ -300,4 +306,35 @@ test("the command menu offers Save video only while it can be pressed", t => {
   assert.deepEqual(menu(key("Save video", true)), []);
   // Background Remover names its second save button after the color a person picked.
   for (const color of ["white", "dark"]) assert.deepEqual(menu(key(`Save with ${color} background`)), [`Save with ${color} background`]);
+});
+
+let later = 0;
+for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it cannot read or save once, at that stage", async t => {
+  const { drawer, container, button, set } = await open(t, [], id);
+  set("window", {});
+  // The same error again within two seconds is not reported.
+  const now = performance.now.bind(performance);
+  t.mock.method(performance, "now", () => now() + later);
+  const reports = [];
+  t.after(onDiagnostic(({ event, action, fields }) => { if (event === "error") reports.push([fields.tool, action, fields.err_code, fields.err_site]); }));
+  const { openVideo } = fake, message = "This file could not be opened.";
+  fake.openVideo = async () => { throw Object.assign(new Error(message), { plain: true, code: "unsupported_format" }); };
+  // Add Captions also takes a video together with its timed words.
+  for (const words of id === "add-captions" ? [[], [new File(["[]"], "words.json")]] : [[]]) {
+    later += 5000;
+    drawer.acceptFiles([clip("one.mp4"), ...words]);
+    await until(() => reports.length);
+    await settle();
+    assert.equal(container.querySelector(".note").textContent, message);
+    assert.deepEqual(reports.splice(0), [[id, "input_decode", "unsupported_format", "video_read"]]);
+  }
+
+  Object.assign(fake, { openVideo, exportVideo: async () => { throw new Error("odd"); } });
+  drawer.acceptFiles([clip("two.mp4")]);
+  await until(() => button("Save video") && !container.querySelector(".output").inert);
+  button("Remove fillers")?.click();
+  button("Save video").click();
+  await until(() => reports.length);
+  await settle();
+  assert.deepEqual(reports, [[id, "export", "encode_failed", "video_save"]]);
 });

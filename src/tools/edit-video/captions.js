@@ -4,7 +4,7 @@ import { transport } from "../transport.js";
 import { transcript } from "./caption-editor.js";
 import { finishCaption } from "./caption-text.js";
 import { actionKey, glyph } from "../../ui/components/controls.js";
-import { finishedFiles, readSound, tooLong } from "../edit-video.js";
+import { failedAt, finishedFiles, readSound, tooLong } from "../edit-video.js";
 import { MAX_VIDEO_MINUTES } from "../limits.js";
 import { analyze } from "./analyze.js";
 import * as media from "./media.js";
@@ -24,10 +24,11 @@ export async function runCaptions(ctx, files) {
   const file = files.find(f => !timingFile(f)), json = files.find(timingFile);
   if (!file || files.length !== (json ? 2 : 1)) throw fail("Choose one video, optionally with its timed words JSON file.");
   ctx.status("Opening your video…", 0);
+  const unread = failedAt("input_decode", { tool: "add-captions", err_site: "video_read" }, signal);
   let words, length;
   if (json) {
     if (json.size > 4e6) throw fail("The timing file is too large. Choose the video alone to transcribe it.", "too_large");
-    const opened = await media.openVideo(file);
+    const opened = await media.openVideo(file).catch(unread);
     length = opened.length;
     opened.input.dispose();
     if (length > MAX_VIDEO_MINUTES * 60) throw tooLong();
@@ -36,7 +37,7 @@ export async function runCaptions(ctx, files) {
     try { words = readWordTimes(JSON.parse(raw), length); }
     catch (e) { throw e.plain ? e : fail("Could not read timed words. Choose the video alone to transcribe it."); }
   } else {
-    const sound = await readSound(media, file, ctx);
+    const sound = await readSound(media, file, ctx).catch(unread);
     length = sound.length;
     ({ words } = await analyze(sound.pcm, data => {
       if (signal.aborted) return;
@@ -262,7 +263,7 @@ function editor(ctx, file, words, length) {
         job.status("Adding captions…", 0);
         result = await media.exportVideo(file, [[0, length]], {
           signal, overlay: draw, onProgress: f => job.status("Adding captions…", f),
-        });
+        }).catch(failedAt("export", { tool: "add-captions", err_site: "video_save" }, signal));
         signal.throwIfAborted();
       });
       if (!disposed && (document.activeElement === play || document.activeElement === document.body))
