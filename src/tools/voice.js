@@ -1519,7 +1519,8 @@ export function createVoiceTool({
     curSegs = take.segs;
     curTotal = take.total;
     showSkips(take.segs);
-    playT = 0;
+    // The listener may have paused while the last sentence was still being made.
+    playT = stream ? queue.time : 0;
     if (!isChatGPT?.()) {
       audio.src = take.url;
       audio.currentTime = 0;
