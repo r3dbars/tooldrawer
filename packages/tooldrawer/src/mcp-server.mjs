@@ -550,9 +550,9 @@ export function createMcpServer({
       title: "Background Remover",
       _meta: { "tooldrawer.app/composition": compositionFor("cutout") },
       description:
-        "Remove the background from a local photo with OR-MBG and save the main subject as a transparent PNG by default. " +
+        "Remove the background from a local photo and save a transparent PNG by default. Pass inputPath to mask the original subject without redrawing faces or products. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. It masks the original subject without generating a new one. " +
+        "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. " +
         "Not for erasing objects inside the picture, enlarging small images (use upscale), or other edits. Pass background, trim or square only when a filled, tight or square result is wanted. " +
         "The first call downloads a ~30 MB model once; the image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. To enlarge a small cutout pass path to upscale.",
