@@ -30,6 +30,8 @@ const expected = {
   "remove hiss from my voice memo": "clean-audio",
   "How do I get my iPhone to read directions I copied at half speed?": "voice",
   "how do i shorten long pauses in recorded lectures without making the professor talk faster": "clean-audio",
+  "jump cuts": "edit-video",
+  "jump cut editor": "edit-video",
 };
 
 for (const [query, id] of Object.entries(expected)) {
