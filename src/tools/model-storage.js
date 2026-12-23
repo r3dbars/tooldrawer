@@ -1,6 +1,7 @@
 // Decimal MB sent over the network for the whole first download, including the
 // Upscaler's runtime. The transfer meter counts unpacked bytes, and says so.
-// Unknown sizes always require permission.
+// Unknown sizes always require permission. tests/tool-facts.test.mjs compares
+// these with DOWNLOAD_SIZE in drawers.js.
 export const downloadMB = {
   kokoro: 35, kitten08: 28, kitten: 24, phonon: 65,
   transcribe: 21, cutout: 30, "clean-audio": 3.2, upscale: 8,

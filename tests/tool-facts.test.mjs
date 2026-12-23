@@ -15,14 +15,24 @@ import { PANELS } from "../scripts/check-fast.mjs";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "../src/tools/quick-voices.js";
 import { firstRun } from "../src/connectors.js";
+import { UPSCALE_MODEL } from "../src/tools/compact-worker.js";
+import { downloadMB } from "../src/tools/model-storage.js";
+import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
+import { REFRAME_TOTAL_BYTES } from "../src/tools/reframe-video/assets.js";
 import { outputName } from "../src/tools/controls.js";
 
-const models = JSON.parse(readFileSync(new URL("../src/tools/model-files.json", import.meta.url)));
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+const models = Object.assign({}, ...["model-files.json", "upscale-model.json"].map(file => JSON.parse(read("src/tools/" + file))));
 const get = async (path, type = "text", headers = {}) => (await worker.fetch(new Request("https://tooldrawer.app" + path, { headers }), {}))[type]();
 // The bytes that cross the network: the compact file, gzip where the mirror has it, or the file itself.
 const sent = file => file.compact?.bytes ?? file.gzip ?? file.bytes;
 const total = id => Object.values(models[id].files).reduce((sum, file) => sum + sent(file), 0) / 1e6;
+// Every line with a number outside tests, scripts and generated files, as "file:line:text".
+const numbered = () => execFileSync("git", ["grep", "-nI", "--no-color", "--untracked", "[0-9]", "--", "*.js", "*.mjs", "*.md", "*.json", "*.html",
+  ":!tests", ":!packages/tooldrawer/test", ":!scripts", ":!*package-lock.json", ":!*skills.generated.json", ":!*/agent-skills/index.json"],
+{ cwd: new URL("..", import.meta.url), encoding: "utf8", maxBuffer: 2 ** 26 }).split("\n");
+const place = line => line.split(":", 2).join(":");
+const SKILLS = "After changing a skill, run node scripts/build-agent-skills.mjs.";
 
 test("the website says 4× and its own model, and chat and the terminal keep 3× and theirs", async () => {
   const { model, size, tagline } = TOOLS_CATALOG.find(tool => tool.id === "upscale");
@@ -59,6 +69,30 @@ test("published download sizes match the pinned model files", () => {
   assert.equal(DOWNLOAD_SIZE.transcribe, Math.round(total("moonshine-tiny-ONNX")) + " MB");
   assert.equal(DOWNLOAD_SIZE.cutout, Math.round(total("ormbg-ONNX")) + " MB");
   assert.equal(DOWNLOAD_SIZE["clean-audio"], Math.round(total("rnnoise")) + " MB");
+  // The video models come whole from their publishers. Captions need only the one that reads words.
+  const words = VIDEO_ASSETS.filter(file => file.path.startsWith("nano/"));
+  assert.equal(DOWNLOAD_SIZE["add-captions"], Math.round(words.reduce((sum, file) => sum + file.bytes, 0) / 1e6) + " MB");
+  assert.equal(DOWNLOAD_SIZE["reframe-video"], Math.round(REFRAME_TOTAL_BYTES / 1e6) + " MB");
+  // Image Upscaler runs another model on the website than in chat. Each figure adds its runtime,
+  // whose compressed size is not pinned: about 2 MB in chat and 3 MB on the website.
+  assert.equal(DOWNLOAD_SIZE.upscale, (UPSCALE_MODEL.bytes / 1e6 + 2).toFixed(1) + " MB");
+  assert.equal(downloadMB.upscale, Math.round(total("realesr-general-x4v3-onnx") + 3));
+});
+
+test("both size tables agree where they mean the same files", () => {
+  // Text to Speech is a range in one table, and Image Upscaler another model.
+  for (const id of ["transcribe", "clean-audio", "cutout", "add-captions", "edit-video", "reframe-video"])
+    assert.equal(DOWNLOAD_SIZE[id], Math.round(downloadMB[id]) + " MB", `${id}: DOWNLOAD_SIZE in src/tools/drawers.js says ${DOWNLOAD_SIZE[id]}, downloadMB in src/tools/model-storage.js says ${downloadMB[id]}`);
+});
+
+test("every sentence about a download names a size some tool has", () => {
+  const stated = /(?:downloads|downloading|models(?: are| first,|,)?|approxSize:|\|) [("]?(?:about |a ~?|~)(\d[\d.]*) MB|\ba (\d[\d.]*) MB (?:first )?download/gi;
+  // The npm package with its libraries is 160 MB.
+  const sizes = new Set([...Object.values(DOWNLOAD_SIZE), QUICK_DOWNLOAD_SIZE, downloadMB.upscale, 160].join(" ").match(/[\d.]+/g));
+  const typed = numbered().flatMap(line => [...line.matchAll(stated)].map(([, a, b]) => [place(line), a ?? b]));
+  assert.ok(typed.length, "No sentence states a download size any more. Update the pattern.");
+  const wrong = typed.filter(([, size]) => !sizes.has(size)).map(([where, size]) => `${where} says ${size} MB`);
+  assert.ok(!wrong.length, `No tool has these sizes now. Compare with DOWNLOAD_SIZE in src/tools/drawers.js. ${SKILLS}\n${wrong.join("\n")}`);
 });
 
 test("every surface names the same download size", async () => {
@@ -68,7 +102,7 @@ test("every surface names the same download size", async () => {
   }
   assert.ok(firstRun("claude").includes(`about ${DOWNLOAD_SIZE.transcribe}`));
   for (const path of Object.keys(guides)) {
-    for (const url of ["/" + path, `/${path}.md`]) assert.ok((await get(url)).includes(`About ${path === "upscale" ? "8 MB" : DOWNLOAD_SIZE[path]} on first use`), url);
+    for (const url of ["/" + path, `/${path}.md`]) assert.ok((await get(url)).includes(`About ${path === "upscale" ? downloadMB.upscale + " MB" : DOWNLOAD_SIZE[path]} on first use`), url);
   }
   // The sizes before the files were compressed.
   for (const page of [...DRAWERS.map(tool => tool.path), "/voice", "/transcribe", "/free-transcription", "/remove-background", "/docs"])
@@ -104,21 +138,18 @@ const TYPED_LIMITS = [
 ];
 
 test("every typed copy of a video or upscaler limit says what limits.js says", () => {
-  const lines = execFileSync("git", ["grep", "-nI", "--no-color", "--untracked", "[0-9]", "--", "*.js", "*.mjs", "*.md", "*.json", "*.html",
-    ":!tests", ":!packages/tooldrawer/test", ":!scripts", ":!*package-lock.json", ":!*skills.generated.json", ":!*/agent-skills/index.json"],
-  { cwd: new URL("..", import.meta.url), encoding: "utf8", maxBuffer: 2 ** 26 }).split("\n");
   const found = new Set(), wrong = [];
-  for (const line of lines) for (const [limit, stated, about] of TYPED_LIMITS) {
+  for (const line of numbered()) for (const [limit, stated, about] of TYPED_LIMITS) {
     if (about && !about.test(line)) continue;
     for (const [, ...groups] of line.matchAll(stated)) {
       const typed = groups.find(Boolean);
       found.add(limit);
-      if (typed.replaceAll(",", "").split(" × ").reduce((a, b) => a * b, 1) !== limit) wrong.push(`${line.split(":", 2).join(":")} says ${typed}, not ${limit}`);
+      if (typed.replaceAll(",", "").split(" × ").reduce((a, b) => a * b, 1) !== limit) wrong.push(`${place(line)} says ${typed}, not ${limit}`);
     }
   }
   for (const limit of [MAX_VIDEO_MINUTES, MAX_UPSCALE_SIDE, MAX_UPSCALE_PIXELS, MAX_UPSCALE_MB])
     assert.ok(found.has(limit), `No sentence states ${limit} any more. Update its pattern in TYPED_LIMITS.`);
-  assert.ok(!wrong.length, `src/tools/limits.js has another number. Fix these lines, then run node scripts/build-agent-skills.mjs if one is a skill:\n${wrong.join("\n")}`);
+  assert.ok(!wrong.length, `src/tools/limits.js has another number. Fix these lines. ${SKILLS}\n${wrong.join("\n")}`);
 });
 
 test("voice counts say how many each surface offers", async () => {

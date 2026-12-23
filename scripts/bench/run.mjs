@@ -20,7 +20,7 @@ import { GUARD_TASKS } from "./guards.mjs";
 import { fixtureCache, clearFixtureCache } from "./fixture-cache.mjs";
 
 // Tasks that download far more than the rest. `all` leaves them out: name one to run it.
-const BY_NAME = { "add-captions": "downloads about 547 MB of speech models for each repeat", "edit-video": "downloads about 600 MB of speech models for each repeat" };
+const BY_NAME = { "add-captions": "downloads about 547 MB of speech models for each repeat", "edit-video": "downloads about 580 MB of speech models for each repeat" };
 const BUDGET_BYTES = { "add-captions": 600e6, "edit-video": 640e6 };
 // The panel's own modules, each bundled with whatever it imports, by the address the page uses.
 const PANEL_MODULES = {
