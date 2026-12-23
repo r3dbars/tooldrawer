@@ -761,10 +761,12 @@ async function runBuild() {
     }
     const js = compactChat(outMap.get("tools"), "module").replace("__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
-    const intent = Object.entries(site.metafile.outputs).find(([, info]) =>
-      info.entryPoint?.replaceAll("\\", "/").endsWith("src/tools/intent.js"));
-    if (!intent) throw Error("Missing standalone search chunk");
-    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, "/" + path.basename(intent[0]));
+    const chunkOf = file => {
+      const hit = Object.entries(site.metafile.outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
+      if (!hit) throw Error("The tool pages no longer load " + file + " on demand, so it has no chunk.");
+      return "/" + path.basename(hit[0]);
+    };
+    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
     const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
