@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { createReadStream, statSync } from "node:fs";
 import { access, constants, link, lstat, mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
@@ -16,6 +16,17 @@ export function sha256(data) {
     input = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }
   return createHash("sha256").update(input).digest("hex");
+}
+
+/** Hash a whole file in pieces, so a long video never fills the memory. */
+export async function hashFile(path, signal) {
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const piece of createReadStream(path, { highWaterMark: 2 ** 20, signal })) {
+    hash.update(piece);
+    bytes += piece.length;
+  }
+  return { sha256: hash.digest("hex"), bytes };
 }
 
 // A synchronous inference can keep a cancellation waiting in the job worker's

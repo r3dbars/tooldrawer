@@ -409,7 +409,7 @@ const COMMAND_HELP = {
     "  --overrides <json>        JSON array of per-scene or time-range framing overrides",
     "  --overrides-file <path>   Read overrides JSON array from a UTF-8 file",
     "  --analysis-out <path>     Save raw analysis JSON to a file",
-    "  --analysis-in <path>      Reuse a saved analysis JSON file and skip ML analysis",
+    "  --analysis-in <path>      Reuse an analysis file saved from this same video and skip ML analysis",
     "  --no-analysis-cache       Bypass reading/writing the automatic local analysis cache",
     "  --overwrite               Replace existing output files",
     "  --offline                 Fail instead of downloading missing model files",

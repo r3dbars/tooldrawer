@@ -8,8 +8,7 @@
 // A stop between any two steps leaves nothing that looks finished and is not.
 // A later run trusts a file only if it still matches the manifest, so a file
 // this batch did not make is never replaced and never counted as a success.
-import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readFile, rename, rm, stat, unlink, utimes } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -17,7 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { planBatch } from "./batch-plan.mjs";
 import { noteFirstFailure } from "./diagnostics.mjs";
 import { ToolError, inputError, serializeError } from "./errors.mjs";
-import { assertOutputFolder, atomicWriteFile, ensureReadableFile, localPath } from "./io.mjs";
+import { assertOutputFolder, atomicWriteFile, ensureReadableFile, hashFile, localPath } from "./io.mjs";
 import { shortSpeechWarning, SPELLING_NOTE } from "./speech-warning.mjs";
 
 export const MANIFEST_NAME = "tooldrawer-batch.json";
@@ -37,16 +36,6 @@ const statOrNull = (path) => lstat(path).catch((err) => {
   if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
   throw err;
 });
-
-async function hashFile(path, signal) {
-  const hash = createHash("sha256");
-  let bytes = 0;
-  for await (const piece of createReadStream(path, { highWaterMark: 2 ** 20, signal })) {
-    hash.update(piece);
-    bytes += piece.length;
-  }
-  return { sha256: hash.digest("hex"), bytes };
-}
 
 const sameVersion = (a, b) =>
   a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;

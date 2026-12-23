@@ -14,6 +14,7 @@ import {
   readCachedAnalysis,
   readExternalAnalysis,
   validateAnalysisObject,
+  videoSource,
   writeCachedAnalysis,
   writeExternalAnalysis,
 } from "../core/reframe-analysis-cache.mjs";
@@ -280,12 +281,18 @@ export async function reframeVideo({
   let cachedAnalysis = null;
   let analysisSource = null;
   let cacheMeta = null;
+  let source = null;
 
   if (analysisIn !== undefined && analysisIn !== null && String(analysisIn).trim() !== "") {
-    const ext = await readExternalAnalysis(analysisIn);
+    const ext = await readExternalAnalysis(analysisIn, absInput, { signal });
     cachedAnalysis = ext.analysis;
     analysisSource = "external";
-  } else if (needsAnalysis && useAnalysisCache) {
+    source = ext.source;
+  } else if (needsAnalysis && analysisOutPath) {
+    // Before anything looks at the video. If it changes later, the saved file will not match it.
+    source = await videoSource(absInput, signal);
+  }
+  if (!cachedAnalysis && needsAnalysis && useAnalysisCache) {
     cacheMeta = await computeAnalysisKey(absInput, parts.origins);
     const hit = await readCachedAnalysis(cacheMeta.key, { expectedPinHash: cacheMeta.modelPinHash });
     if (hit) {
@@ -294,7 +301,7 @@ export async function reframeVideo({
     }
   }
 
-  // Zero-Chrome fast path: analyzeOnly with a cached or supplied analysis runs in Node (<10 ms).
+  // Cached or supplied analysis can be inspected entirely in Node.
   if (analyzeOnly && cachedAnalysis) {
     let planned;
     try {
@@ -313,7 +320,7 @@ export async function reframeVideo({
       scenes: planned.scenes,
     }, { analyzeOnly: true });
     const savedAnalysisPath = analysisOutPath
-      ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, { overwrite, inputPaths: [absInput], signal })
+      ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, { overwrite, inputPaths: [absInput], signal })
       : null;
     onProgress?.({ stage: "done", message: "Scene plan ready", progress: 1 });
     return {
@@ -438,7 +445,7 @@ export async function reframeVideo({
               await writeCachedAnalysis(cacheMeta.key, encodeCacheEnvelope(freshAnalysis, cacheMeta));
             }
             if (analysisOutPath) {
-              savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, freshAnalysis, {
+              savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, freshAnalysis, source, {
                 overwrite,
                 signal: stop.signal,
                 inputPaths: [absInput, ...(outPath ? [outPath] : [])],
@@ -450,7 +457,7 @@ export async function reframeVideo({
         }
       }
     } else if (analysisOutPath && cachedAnalysis) {
-      savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, cachedAnalysis, {
+      savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, {
         overwrite,
         signal: stop.signal,
         inputPaths: [absInput, ...(outPath ? [outPath] : [])],

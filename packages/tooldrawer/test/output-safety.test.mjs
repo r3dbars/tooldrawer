@@ -141,10 +141,12 @@ describe("output path safety", () => {
 
   it("keeps the older analysis file when a scenes-only run is cancelled", async () => {
     const { reframeVideo } = await import("../src/tools/reframe-video.mjs");
+    const { videoSource, writeExternalAnalysis } = await import("../src/core/reframe-analysis-cache.mjs");
     const folder = await mkdtemp(path.join(dir, "analysis-"));
     const [inputPath, analysisIn, analysisOut] = ["talk.mp4", "in.json", "scenes.json"].map(name => path.join(folder, name));
     await writeFile(inputPath, "never decoded");
-    await writeFile(analysisIn, JSON.stringify({ width: 1920, height: 1080, duration: 4, shots: [{ start: 0, end: 4 }], tracks: [] }));
+    const analysis = { width: 1920, height: 1080, duration: 4, shots: [{ id: 0, start: 0, end: 4 }], tracks: [] };
+    await writeExternalAnalysis(analysisIn, analysis, await videoSource(inputPath));
     await writeFile(analysisOut, "original");
     const controller = new AbortController();
     const run = reframeVideo({ inputPath, analysisIn, analysisOut, analyzeOnly: true, overwrite: true, signal: controller.signal });
