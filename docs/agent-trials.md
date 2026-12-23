@@ -31,13 +31,15 @@ In the December 22, 2026 trial, 20 Opus 5.6 agents at high effort used these goa
 
 | File | Tasks | What they are |
 | --- | --- | --- |
-| [tasks-local.json](../tests/agent-trials/tasks-local.json) | 41 | Jobs for the seven local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
-| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 19 | Requests for the seven hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
+| [tasks-local.json](../tests/agent-trials/tasks-local.json) | 45 | Jobs for the eight local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
+| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 20 | Requests for the eight hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
 | `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
 
 The six video tasks share `weekly-update.mp4`, a still picture with the Remove Fillers & Pauses sample's speech: two ums and one two-second pause. ffmpeg builds it when a run includes a video task, with no model. Such a run also needs desktop Chrome and `npm run build:video-cli`, and fetches the video tools' model files (about 600 MB) before the first agent starts. To leave them out, name the other tasks with `--only`. Each video task gets 20 minutes unless `--timeout` is set. Chrome starting inside the write limits that Codex and opencode put on their shells has not been tried.
+
+The local photo trial supplies a file in the working folder. It measures tool choice with a path, not how a host routes an image attachment. Test attachments separately in a fresh conversation. Record the first tool called, and keep explicit requests for ToolDrawer separate from unprompted picks. A host may require its own image editor unless the person names another tool.
 
 **Setups.** Remote setups run the hosted and can't-do tasks. Local and CLI setups run the local and can't-do tasks.
 
@@ -109,7 +111,7 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 | `transcript` | At least 70% of the spoken content words appear (60% for the noisy call), in the file or the answer |
 | `video` | The new file has picture and sound, is shorter by the asked amount, and the local transcriber still hears at least 85% of the script's content words. The original must be unchanged. When the task also asks for subtitles, the last cue must end before the edited video does, so an SRT of the original fails |
 | `subtitles` | Valid SRT or WebVTT timing lines, enough cues, and the expected words |
-| `cutout` | A PNG with 15–95% clear pixels and a solid subject; or, on white, opaque white corners and a subject; exact size or a tight crop when asked |
+| `cutout` | A PNG with 15–95% clear pixels and a solid subject; or, on white, opaque white corners and a subject; exact size or a tight crop when asked. The photo and transparent mug trials also require unchanged input, original dimensions and identical RGB at every fully opaque pixel |
 | `clean` | The noise floor drops by at least 6 dB, the length stays within the tolerance, or the pauses shrink by the asked amount |
 | `upscale` | Width at least the asked multiple of the input, or the asked width; transparency kept when asked |
 | `redact-image` | The boxes where the email, phone or term were drawn are dark, and a line that should stay is unchanged |
@@ -119,7 +121,7 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 
 `outcome_rate` reports how often the job got done at all, by any route. A task the agent finished with its own tools counts toward `outcome_rate` but not `success_rate`.
 
-`--oracle` runs each local task's own CLI command in place of an agent. It must score 41 of 41: that proves every check can pass when the right tool runs. The six video tasks passed an oracle run on December 22, 2026. No agent has run them yet. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
+`--oracle` runs each local task's own CLI command in place of an agent. It must score 45 of 45: that proves every check can pass when the right tool runs. The six video tasks passed an oracle run on December 22, 2026. No agent has run them yet. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
 
 **Targets on every setup:** success at least 90% on the ToolDrawer tasks and false use at most 5% on the can't-do tasks. The command exits 1 when any setup misses them.
 

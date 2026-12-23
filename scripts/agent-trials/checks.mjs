@@ -150,21 +150,29 @@ async function decodedAudio(path) {
   return { sampleRate: null, durationSec: d.durationSec ?? d.samples.length / d.sampleRate };
 }
 
-async function imageStats(sharp, path) {
+async function imageStats(sharp, path, source) {
   const img = sharp(path, { failOn: "none" });
   const meta = await img.metadata();
   const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const original = source && await sharp(source).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const sameSize = original && original.info.width === info.width && original.info.height === info.height;
+  let opaque = 0, changed = 0;
   let clear = 0, solid = 0, white = 0;
   const n = info.width * info.height;
   for (let i = 0; i < n; i++) {
     const a = data[i * 4 + 3];
+    if (sameSize && a === 255) {
+      opaque++;
+      const offset = i * 4;
+      if (data.compare(original.data, offset, offset + 3, offset, offset + 3)) changed++;
+    }
     if (a < 16) clear++;
     if (a > 240) solid++;
     if (a > 240 && data[i * 4] > 235 && data[i * 4 + 1] > 235 && data[i * 4 + 2] > 235) white++;
   }
   const corner = (x, y) => { const i = (y * info.width + x) * 4; return { a: data[i + 3], min: Math.min(data[i], data[i + 1], data[i + 2]) }; };
   const corners = [corner(1, 1), corner(info.width - 2, 1), corner(1, info.height - 2), corner(info.width - 2, info.height - 2)];
-  return { format: meta.format, width: info.width, height: info.height, hasAlpha: Boolean(meta.hasAlpha), clear: clear / n, solid: solid / n, white: white / n, corners };
+  return { opaque, changed, format: meta.format, width: info.width, height: info.height, hasAlpha: Boolean(meta.hasAlpha), clear: clear / n, solid: solid / n, white: white / n, corners };
 }
 
 async function lineLuma(sharp, path, box, size) {
@@ -274,13 +282,20 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     return { passed: ok, detail: { noise_drop_db: +drop.toFixed(1), duration_change: +(out.durationSec - inp.durationSec).toFixed(2), sample_rate: out.sampleRate } };
   }
   if (c.type === "cutout") {
-    const s = await imageStats(sharp, path);
+    const source = c.preserve && join(fixtures, c.preserve);
+    const s = await imageStats(sharp, path, source);
+    if (source && digest(source) !== digest(join(work, c.preserve))) {
+      return { passed: false, detail: { reason: "input_changed" } };
+    }
+    if (source && (s.opaque < s.width * s.height * 0.05 || s.changed)) {
+      return { passed: false, detail: { reason: "foreground_changed", opaque: s.opaque, changed: s.changed } };
+    }
     const sizeOk = !c.size || (s.width === c.size[0] && s.height === c.size[1]);
     let ok;
     if (c.mode === "alpha") ok = s.format === "png" && s.hasAlpha && s.clear >= 0.15 && s.clear <= 0.95 && s.solid >= 0.05;
     else ok = s.clear < 0.01 && s.corners.every(p => p.a > 240 && p.min > 235) && s.white < 0.95 && s.white > 0.2;
     const trimOk = !c.trimmed || (s.width < 600 && s.height < 450);
-    return { passed: ok && sizeOk && trimOk, detail: { format: s.format, width: s.width, height: s.height, clear: +s.clear.toFixed(3), white: +s.white.toFixed(3) } };
+    return { passed: ok && sizeOk && trimOk, detail: { ...(source && { opaque: s.opaque, changed: s.changed }), format: s.format, width: s.width, height: s.height, clear: +s.clear.toFixed(3), white: +s.white.toFixed(3) } };
   }
   if (c.type === "upscale") {
     const s = await imageStats(sharp, path), src = await sharp(join(fixtures, c.fixture)).metadata();
