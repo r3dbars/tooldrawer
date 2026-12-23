@@ -13,6 +13,7 @@ import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, u
 import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
 import { cpuPolicyReason } from "../telemetry/capabilities.js";
 import { voiceFrame } from "./voice-frame.js";
+import { previewBars, previewTimeline, takeBars, timedSegment } from "./voice-timeline.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
@@ -42,8 +43,6 @@ const SAMPLES = [
     "He lit the lamp, sat down in his old chair, and waited for the boats to come home."],
 ].map(([id, label, voice, text]) => ({ id, label, voice, text }));
 
-const CPS = 17.8;
-
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const bind = (el, ev, fn, opt) => el.addEventListener(ev, fn, opt);
 const setAttr = (el, k, v) => el.setAttribute(k, v);
@@ -61,27 +60,6 @@ function fmt(s) {
 
 const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "decode_ms", "transfer_kb", "mirror_fallback", "compact", "threads", "fallback_reason"];
 
-function mulberry32(a) {
-  a = ((a | 0) + 0x6d2b79f5) | 0;
-  let t = Math.imul(a ^ (a >>> 15), 1 | a);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
-
-function wordLen(w) {
-  let n = 0;
-  for (let i = 0; i < w.length; i++) {
-    const c = w.charCodeAt(i);
-    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 39) n++;
-  }
-  return n || 1;
-}
-
-function noise(i, s) {
-  const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453;
-  return x - Math.floor(x);
-}
-
 // Telemetry stage for a failed load or run. The engine has already set one on
 // its own errors (STAGE_BY_CODE in engine.js). This names the rest.
 const FRAME_ERRORS = ["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"];
@@ -97,32 +75,6 @@ export function voiceFailStage(err, phase) {
     if (phase === "run") return "run";
   } catch {}
   return "model_session";
-}
-
-function computePcmPeaks(pcm, barCount) {
-  const peaks = new Float32Array(barCount);
-  const len = pcm ? pcm.length : 0;
-  if (!len) return peaks;
-  const samplesPerBar = len / barCount;
-  let maxVal = 0.001;
-  for (let i = 0; i < barCount; i++) {
-    const start = (i * samplesPerBar) | 0;
-    const end = Math.min(len, Math.max(start + 1, ((i + 1) * samplesPerBar) | 0));
-    let sumSq = 0;
-    for (let j = start; j < end; j++) {
-      const v = pcm[j];
-      sumSq += v * v;
-    }
-    const rms = Math.sqrt(sumSq / (end - start));
-    peaks[i] = rms;
-    if (rms > maxVal) maxVal = rms;
-  }
-  const invMax = 1 / maxVal;
-  for (let i = 0; i < barCount; i++) {
-    const norm = peaks[i] * invMax;
-    peaks[i] = norm < 0.02 ? 0.03 : clamp(norm ** 0.72, 0.04, 1);
-  }
-  return peaks;
 }
 
 // One closure, so every function below shares its state. List the sections with
@@ -680,60 +632,10 @@ export function createVoiceTool({
 
   // ---------- Preview timeline (before synthesis) ----------
   function buildPreviewTimeline() {
-    const v = curVoice;
     let sents = voiceParts(curText);
     if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !scriptId())
       sents = splitOpeningClause(sents);
-    const segs = new Array(sents.length);
-    const invRate = 1 / (CPS * v.rate);
-    const seedBase = v.seed * 7919;
-    let t = 0.14;
-    for (let i = 0; i < sents.length; i++) {
-      const s = sents[i];
-      const words = s.split(" ");
-      const start = t;
-      const ws = new Array(words.length);
-      const sentSeed = seedBase + i * 131;
-      for (let j = 0; j < words.length; j++) {
-        const w = words[j];
-        const len = wordLen(w);
-        const d = (len + 2.4) * invRate;
-        const r = mulberry32(sentSeed + j * 17 + len);
-        const amp = clamp(v.base * (1 - v.varr + 2 * v.varr * r) * (0.86 + Math.min(len, 9) * 0.02), 0.16, 1);
-        ws[j] = { start: t, end: t + d, amp, syl: Math.max(1, Math.round(len / 3)), text: w };
-        const last = w.charCodeAt(w.length - 1);
-        t += d + (last === 44 || last === 59 || last === 58 ? 0.16 : 0);
-      }
-      segs[i] = { start, end: t, words: ws, text: s };
-      t += i < sents.length - 1 ? 0.42 : 0.2;
-    }
-    curSegs = segs;
-    curTotal = segs.length ? t : 0;
-  }
-
-  function buildRealSegment(seg) {
-    const words = seg.text.split(" ");
-    const n = words.length;
-    const weights = new Float64Array(n);
-    let totalWeight = 0;
-    for (let i = 0; i < n; i++) {
-      const wt = wordLen(words[i]) + 1.8;
-      weights[i] = wt;
-      totalWeight += wt;
-    }
-    const scale = Math.max(0.05, seg.end - seg.start) / (totalWeight || 1);
-    let cursor = seg.start;
-    const ws = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const wd = weights[i] * scale;
-      ws[i] = { start: cursor, end: cursor + wd, text: words[i] };
-      cursor += wd;
-    }
-    return { ...seg, words: ws };
-  }
-
-  function buildRealSegments(segMeta) {
-    return segMeta.map(buildRealSegment);
+    ({ segs: curSegs, total: curTotal } = previewTimeline(sents, curVoice));
   }
 
   // ---------- Reader ----------
@@ -1027,39 +929,7 @@ export function createVoiceTool({
 
   function computeTargets(morph) {
     const n = Math.max(1, Math.floor(cw / STEP));
-    let next;
-    if (activeTake) {
-      next = computePcmPeaks(activeTake.peaks, n);
-    } else {
-      next = new Float32Array(n);
-      const T = curTotal;
-      if (!T) {
-        for (let i = 0; i < n; i++) next[i] = 0.02 + noise(i, 3) * 0.015;
-      } else {
-        const v = curVoice, segs = curSegs, segCount = segs.length;
-        const dt = T / n;
-        let si = 0, wi = 0;
-        for (let i = 0; i < n; i++) {
-          const t = (i + 0.5) * dt;
-          const nv = noise(i, v.seed);
-          while (si < segCount && t >= segs[si].end) { si++; wi = 0; }
-          const seg = si < segCount && t >= segs[si].start ? segs[si] : null;
-          if (!seg) { next[i] = 0.02 + nv * 0.02; continue; }
-          const words = seg.words, wLen = words.length;
-          while (wi < wLen && t >= words[wi].end) wi++;
-          const w = wi < wLen && t >= words[wi].start ? words[wi] : null;
-          if (!w) { next[i] = 0.035 + nv * 0.03; continue; }
-          const q = (t - w.start) / (Math.max(0.01, w.end - w.start) * 0.86);
-          if (q >= 1) { next[i] = 0.04 + nv * 0.03; continue; }
-          const body = Math.sin(Math.PI * q) ** 0.6;
-          const syl = 1 - v.syl + v.syl * Math.abs(Math.sin(Math.PI * q * w.syl));
-          const prog = (t - seg.start) / Math.max(0.01, seg.end - seg.start);
-          const contour = 1 - v.fall * prog + 0.08 * Math.sin(prog * Math.PI);
-          const jitter = 1 - v.rough + v.rough * 2 * nv;
-          next[i] = clamp(w.amp * body * syl * contour * jitter, 0.035, 1);
-        }
-      }
-    }
+    const next = activeTake ? takeBars(activeTake.peaks, n) : previewBars(curSegs, curTotal, curVoice, n);
     if (morph && !reducedMotion.matches && disp.length === n) {
       from = disp.slice();
       morphStart = performance.now();
@@ -1842,7 +1712,7 @@ export function createVoiceTool({
               setPlayingVisual(true);
             }
           } else if (i < sentences.length - 1 && (native || queue.ctx.state === "running") && plan.canStart(cursorSec,playSpeed,0)) {
-            for (let n = 0; n < i; n++) Object.assign(curSegs[n], buildRealSegment(segMeta[n]));
+            for (let n = 0; n < i; n++) Object.assign(curSegs[n], timedSegment(segMeta[n]));
             queue.offset = 0;
             queue.resetGaps?.();
             streamed = true;
@@ -1854,7 +1724,7 @@ export function createVoiceTool({
           }
           if (stream) {
             // Keep the rendered words aligned without rebuilding the reader.
-            Object.assign(curSegs[i], buildRealSegment(segMeta[i]));
+            Object.assign(curSegs[i], timedSegment(segMeta[i]));
             curTotal = Math.max(curTotal, cursorSec);
             if (curSegs[i+1]) curSegs[i+1].start = cursorSec;
           }
@@ -1880,7 +1750,7 @@ export function createVoiceTool({
       const total = cursorSec;
       stats.stage = "output";
       const wavBlob = encodeWav(chunks, sampleRate);
-      const segs = buildRealSegments(segMeta);
+      const segs = segMeta.map(timedSegment);
       const url = (typeof __SITE_BUILD__ === "undefined" && grok()) ? await grokVoice.dataAudio(wavBlob) : URL.createObjectURL(wavBlob);
       // A newer request owns the player now. Release this take's object URL.
       if (job !== revision) {
