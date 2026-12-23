@@ -152,7 +152,7 @@ function spokenText(text) {
     .trim();
 }
 // Word error rate of what was heard against what was written, both as spoken words.
-const spokenErrors = (written, heard) => errors(spokenText(written), spokenText(heard) || "");
+const spokenErrors = (written, heard) => errors(spokenText(written), spokenText(heard));
 
 // Two people talking at once have no single right order, so those recordings get no word score.
 const inOrder = ({ events }) => !events.some((e) => e.together);
