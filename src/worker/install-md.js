@@ -6,7 +6,7 @@ import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../setup-prompt.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import { localRecipes } from "./discovery.js";
 
-export const INSTALL_LEDE = "ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal and image upscaling, with no account or API key.";
+export const INSTALL_LEDE = "ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal, image upscaling and video reframing. No account or API key needed.";
 const RESULTS = {
   voice: "WAV voiceover",
   transcribe: "English transcript",

@@ -75,6 +75,6 @@ test("listings share one canonical server description", () => {
   const server = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"));
   assert.equal(serverCard.description, server.description);
   assert.ok(server.description.length <= 100);
-  for (const word of ["voiceovers", "transcripts", "audio", "background", "upscaling"])
+  for (const word of ["voiceovers", "transcripts", "audio", "background", "upscaling", "captions", "video"])
     assert.ok(server.description.includes(word), word);
 });
