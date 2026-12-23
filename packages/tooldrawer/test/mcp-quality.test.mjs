@@ -185,7 +185,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(description("cutout"), /transparent PNG by default/i);
     assert.match(description("edit_video"), /Needs Google Chrome installed\. The first call downloads ~580 MB/);
     assert.match(description("reframe_video"), /Needs Google Chrome installed\. The first call downloads ~23 MB/);
-    assert.match(description("reframe_video"), /watch the result to check speaker choices/i);
+    assert.match(description("reframe_video"), /choice of speaker can be wrong/i);
     assert.doesNotMatch(instructions, /no local command/i);
     assert.match(description("upscale"), /1,024 pixels per side and 600,000 pixels total/);
   });
