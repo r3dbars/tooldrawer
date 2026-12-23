@@ -109,24 +109,8 @@ async function descriptions() {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   }), {}, { waitUntil() {}, passThroughOnException() {} });
   const { result } = await res.json();
-  // A live tool's id is its catalog id; a merged call may serve several ids, so key by call.
-  const ids = new Map();
-  for (const t of TOOLS_CATALOG.filter((t) => t.status === "live")) ids.set(t.mcpToolName, [...(ids.get(t.mcpToolName) ?? []), t]);
   const calls = new Map(result.tools.map((t) => [t.name, t.description]));
-  // A tool served through a sibling's call with a mode (src/tools/call-modes.js)
-  // gets that call's description, its own name and tagline, and the mode.
-  const listedCall = await import("../src/tools/call-modes.js").then((m) => m.listedCall, () => null);
-  return TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => {
-    const listed = listedCall?.(t);
-    if (listed && calls.has(listed.name) && listed.args.mode) {
-      return { id: t.id, call: `${listed.name} with mode ${listed.args.mode}`, description: `${t.name}: ${t.tagline} ${calls.get(listed.name)}` };
-    }
-    return {
-      id: t.id,
-      call: calls.has(t.mcpToolName) ? t.mcpToolName : "open_tool",
-      description: calls.get(t.mcpToolName) ?? `${t.name}: ${t.tagline}`,
-    };
-  });
+  return TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => ({ id: t.id, call: t.mcpToolName, description: calls.get(t.mcpToolName) }));
 }
 
 // Deterministic shuffle so batches mix unrelated tools.

@@ -12,7 +12,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { hostedMcpOmits } from "../src/edition.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_PACKAGE } from "../src/connectors.js";
 import { clientSetup } from "../src/client-setup.js";
 import { localBatch } from "../src/worker/discovery.js";
@@ -26,8 +25,6 @@ const generated = existsSync(path.join(ROOT, "src/worker/html.generated.js"));
 const readJson = (file) => JSON.parse(readFileSync(path.join(ROOT, file), "utf8"));
 const server = readJson("server.json");
 const LIVE = TOOLS_CATALOG.filter((tool) => tool.status === "live");
-// Live on the website and in the CLI, but on neither hosted endpoint (src/edition.js).
-const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
@@ -38,7 +35,7 @@ test("the signed-in review tables include every hosted media tool", () => {
     const body = readFileSync(path.join(ROOT, "docs", file), "utf8");
     const table = body.split(/\n\s*\n/).find(block => block.includes(heading));
     assert.ok(table, file);
-    for (const tool of HOSTED) assert.ok(table.includes(tool.mcpToolName), file + " needs a test for " + tool.mcpToolName);
+    for (const tool of LIVE) assert.ok(table.includes(tool.mcpToolName), file + " needs a test for " + tool.mcpToolName);
   }
 });
 
@@ -116,8 +113,7 @@ test("MCP surfaces list the promised number of tools", { skip: !generated && "ru
   const focused = await mcpTools("/mcp/claude");
   assert.equal(full.length, COUNTS["/mcp"], "/mcp tools/list");
   assert.equal(focused.length, COUNTS["/mcp/claude"], "/mcp/claude tools/list");
-  for (const tool of HOSTED) if (tool.mcpToolName) assert.ok(full.includes(tool.mcpToolName), `/mcp lists the call for ${tool.id}`);
-  for (const id of hostedMcpOmits) assert.ok(!full.includes(TOOLS_CATALOG.find((t) => t.id === id).mcpToolName), `/mcp omits ${id}`);
+  for (const tool of LIVE) assert.ok(full.includes(tool.mcpToolName), `/mcp lists the call for ${tool.id}`);
   for (const name of focused) assert.ok(full.includes(name), `/mcp/claude tool ${name} is also on /mcp`);
   assert.equal(LOCAL_TOOLS.length, COUNTS.local, "local package tools");
 });
@@ -127,9 +123,8 @@ test("llms.txt names every live tool, its call and the install commands", { skip
   assert.ok(text.includes(`MCP endpoint (Streamable HTTP): ${HOSTED_MCP_URL}`));
   for (const tool of LIVE) {
     assert.ok(text.includes(`${ORIGIN}${tool.path}.md`), `llms.txt links ${tool.path}.md`);
-    if (tool.mcpToolName && HOSTED.includes(tool)) assert.ok(namesCall(text, tool), `llms.txt names the call for ${tool.id}`);
+    assert.ok(namesCall(text, tool), `llms.txt names the call for ${tool.id}`);
   }
-  if (hostedMcpOmits.length) assert.ok(text.includes("Browser or CLI only"), "llms.txt marks browser or CLI only tools");
   assert.ok(text.includes(LOCAL_MCP_COMMAND), "llms.txt gives the local MCP command");
   await assertCliCommands("/llms.txt", text, { min: Object.keys(LOCAL_CLI_EXAMPLES).length });
 });
@@ -138,7 +133,7 @@ test("llms-full.txt has a section for every live tool and valid local commands",
   const text = await (await get("/llms-full.txt")).text();
   for (const tool of LIVE) {
     assert.match(text, new RegExp(`^## ${tool.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\|`, "m"), `llms-full.txt section for ${tool.id}`);
-    if (tool.mcpToolName) assert.ok(namesCall(text, tool), `llms-full.txt names the call for ${tool.id}`);
+    assert.ok(namesCall(text, tool), `llms-full.txt names the call for ${tool.id}`);
   }
   await assertCliCommands("/llms-full.txt", text);
 });
@@ -150,9 +145,7 @@ test("tools.json describes every live tool and every localCli runs in the CLI", 
   assert.deepEqual(json.tools.map((tool) => tool.id).sort(), LIVE.map((tool) => tool.id).sort());
   for (const entry of json.tools) {
     const tool = LIVE.find((item) => item.id === entry.id);
-    const hosted = HOSTED.includes(tool);
-    assert.equal(entry.mcpToolName ?? null, hosted ? tool.mcpToolName : null, entry.id);
-    assert.equal(entry.hostedMcp, hosted ? undefined : false, `${entry.id} hostedMcp`);
+    assert.equal(entry.mcpToolName, tool.mcpToolName, entry.id);
     assert.equal(entry.webUrl, ORIGIN + tool.path, entry.id);
     assert.equal(entry.localCli, LOCAL_CLI_EXAMPLES[entry.id], `${entry.id} localCli comes from LOCAL_CLI_EXAMPLES`);
   }
@@ -320,9 +313,9 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   }
 
   // Every hosted tool and call.
-  for (const tool of HOSTED) {
+  for (const tool of LIVE) {
     assert.ok(skill.includes("`" + tool.id + "`"), `skill table has ${tool.id}`);
-    if (tool.mcpToolName) assert.ok(namesCall(skill, tool), `skill names the call for ${tool.id}`);
+    assert.ok(namesCall(skill, tool), `skill names the call for ${tool.id}`);
   }
   // Every local command, each accepted by the CLI.
   const commands = await assertCliCommands("SKILL.md", skill, { min: LOCAL_TOOLS.length });

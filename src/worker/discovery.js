@@ -6,7 +6,6 @@ import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { websiteApps } from "../website.js";
-import { hostedMcpOmits } from "../edition.js";
 
 function callLabel(tool) {
   return `\`${tool.mcpToolName}\``;
@@ -17,8 +16,6 @@ const encoder = new TextEncoder();
 
 const tools = TOOLS_CATALOG.filter(tool => tool.status === "live");
 const catalogToolById = new Map(tools.map(tool => [tool.id, tool]));
-// The hosted MCP endpoint omits these (src/edition.js); they run in the browser and the CLI.
-const hostedCall = t => hostedMcpOmits.includes(t.id) ? "Browser or CLI only" : callLabel(t);
 // The homepage tools lead every agent list. The rest keep catalog order.
 const LEAD_IDS = Object.keys(websiteApps);
 const leadFirst = [...LEAD_IDS.map(id => catalogToolById.get(id)), ...tools.filter(t => !LEAD_IDS.includes(t.id))];
@@ -100,7 +97,7 @@ function quickRow(site, [id, job]) {
   const t = catalogToolById.get(id);
   const cli = QUICK_CLI[id] ?? (LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "");
   const local = cli ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; ums and long pauses only" : ""})` : "") : "Hosted or browser only";
-  return `| ${job} | ${hostedCall(t)} | ${local} | ${site}${t.path} |`;
+  return `| ${job} | ${callLabel(t)} | ${local} | ${site}${t.path} |`;
 }
 const quickStart = site => `## Three ways to use it
 
@@ -261,7 +258,7 @@ function getAgentIndexEntry(site) {
     const t = leadFirst[i];
     const g = guides[t.id];
     if (i > 0) toolLines += "\n";
-    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): ${hostedCall(t)} · ${toolDescription(g)}`;
+    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): ${callLabel(t)} · ${toolDescription(g)}`;
   }
 
   let taskLines = "";
@@ -337,9 +334,7 @@ function renderToolMarkdown(tool, site, level) {
   const { id, name, path } = tool;
   const g = guides[id];
   const steps = staticStepsById.get(id) ?? g.steps.map((step, i) => (i + 1) + ". " + step).join("\n");
-  const call = hostedMcpOmits.includes(id)
-    ? `The hosted MCP endpoint does not offer it. Use the browser link, or the local CLI and stdio MCP, where the tool is ${callLabel(tool)}.`
-    : `Use \`open_tool\` with \`{"tool_id":"${id}"}\` for private input. The direct MCP tool is ${callLabel(tool)}.`;
+  const call = `Use \`open_tool\` with \`{"tool_id":"${id}"}\` for private input. The direct MCP tool is ${callLabel(tool)}.`;
   let related = "";
   for (let i = 0; i < g.related.length; i++) {
     const key = g.related[i];

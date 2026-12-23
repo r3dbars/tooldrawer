@@ -9,7 +9,7 @@
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { directoryIds, hostedMcpOmits } from "../src/edition.js";
+import { directoryIds } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 
 const ORIGIN = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787").origin;
@@ -209,12 +209,8 @@ async function chatgptReview() {
     if (rank !== 1) warnings.push(`${label}: find_tool ranks ${id} at ${rank} for "${c.prompt}"`);
     console.log(`  case "${c.description}": ${tool.name} panel=${id} find_tool rank=${rank}`);
   }
-  // §3.5: no third-party lookups. YouTube Transcript stays on the website and CLI (hostedMcpOmits).
+  // §3.5: no third-party lookups.
   check(!JSON.stringify(tools).toLowerCase().includes("youtube"), `${label}: tools/list must not mention YouTube`);
-  for (const id of hostedMcpOmits) {
-    await expectRejected(path, byId(id).mcpToolName, {}, "a tool the hosted endpoint omits", UA.chatgpt);
-    await expectRejected(path, "open_tool", { tool_id: id }, "an omitted tool_id", UA.chatgpt);
-  }
   const yt = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: "Get the transcript of this YouTube video." } }, UA.chatgpt)).structuredContent;
   check(yt.readyNow.length === 0 && yt.unsupported === "youtube" && !yt.note.includes("/youtube"),
     `${label}: find_tool must not suggest the retired YouTube link`);

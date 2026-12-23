@@ -317,12 +317,11 @@ test("the generated client section of install-links.md is up to date", () => {
 
 test("the README pairs each featured web tool with its listed call and guide", async () => {
   const { TOOLS_CATALOG } = await import("../src/worker/catalog.js");
-  const { hostedMcpOmits } = await import("../src/edition.js");
   const { websiteApps } = await import("../src/website.js");
   const { searchPagesFor } = await import("../src/search-paths.js");
   const readme = read("README.md");
   const origin = new URL(HOSTED_MCP_URL).origin;
-  const hosted = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id));
+  const hosted = TOOLS_CATALOG.filter(t => t.status === "live");
   const calls = new Set(hosted.map(t => t.mcpToolName));
   assert.ok(readme.includes(`${hosted.length} panels available through ${calls.size} tool calls`));
   for (const tool of hosted.filter(t => Object.hasOwn(websiteApps, t.id))) {

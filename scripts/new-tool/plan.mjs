@@ -108,7 +108,7 @@ export function plan(o) {
     `  ${o.snake}: ${q(o.id)},\n`, "catalog calls");
   add("tests/mcp-smoke.mjs", "before", "];\nconst ALIASES = [",
     `  { name: ${q(o.snake)}, tab: ${q(o.id)}${o.text ? ", fields: [\"text\"]" : ""} },\n`, "FILE_DRAWERS");
-  add("tests/mcp-client.mjs", "before", "};\nconst modes = {};",
+  add("tests/mcp-client.mjs", "before", "};\nconst prompts = {",
     `  ${o.snake}: ${q(o.id)},\n`, "MCP client tabs");
   add("tests/mcp-client.mjs", "after", "const prompts = {\n", `  ${q(o.id)}: ${q(o.example)},\n`, "MCP client prompts");
   add("tests/model-bench.test.mjs", "after", "  assert.deepEqual(tools, {\n", `    ${q(o.id)}: ${q(o.model)},\n`, "benchmark inventory");

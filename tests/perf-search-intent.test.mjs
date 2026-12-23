@@ -106,7 +106,6 @@ test("searchCatalog and getToolById preserve exact catalog references and edge c
     assert.equal(getToolById(`  ${t.mcpToolName.toUpperCase()}  `), t);
     const direct = searchCatalog(`  ${t.name.toUpperCase()}  `);
     assert.deepEqual(direct.liveMatches, [t]);
-    assert.deepEqual(direct.upcomingMatches, []);
   }
   assert.equal(getToolById(""), null);
   assert.equal(getToolById(null), null);
@@ -116,7 +115,6 @@ test("searchCatalog and getToolById preserve exact catalog references and edge c
   for (const q of ["", "   ", null, "tools", "list all available tools"]) {
     const res = searchCatalog(q);
     assert.equal(res.liveMatches.length, res.totalLive);
-    assert.equal(res.upcomingMatches.length, 0);
   }
 
   // Null-byte query safety in phrase bonus

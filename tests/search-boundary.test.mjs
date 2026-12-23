@@ -186,7 +186,6 @@ for (const [query, [id, instead]] of Object.entries(unsupported)) {
   test(`"${query}" gets an honest ${id} answer instead of loose matches`, () => {
     const result = searchCatalog(query);
     assert.deepEqual(result.liveMatches, [], `find_tool listed [${mcp(query)}]`);
-    assert.deepEqual(result.upcomingMatches, []);
     assert.equal(result.boundary?.id, id);
     assert.deepEqual(result.boundary.instead, instead);
     assert.match(result.boundary.message, /^ToolDrawer can't /);

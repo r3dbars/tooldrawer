@@ -197,7 +197,7 @@ export function outcomeCategory(row) {
   if (o === "panel_offered") return "panel";
   if (o === "matches" || o === "no_matches") return "search";
   if (o === "ok") return "ok";
-  if (o === "soon" || o === "not_found") return "unavailable";
+  if (o === "not_found") return "unavailable";
   if (o === "error") return "tool_error";
   if (o === "-32602") return "invalid_params";
   if (o === "exception") return "exception";

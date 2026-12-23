@@ -168,7 +168,6 @@ function outcomeScore(id, phrase) {
 
 // The catalog is frozen. Build its index only on the first keyword search.
 const live = TOOLS_CATALOG.filter((entry) => entry.status === "live");
-const soon = TOOLS_CATALOG.filter((entry) => entry.status !== "live");
 let searchIndex;
 
 function indexTool(entry, index) {
@@ -251,7 +250,7 @@ const NAMED_JOB = 20;
 
 /**
  * Search the drawer by plain keywords.
- * Blank queries return everything: live tools first, then the ones in the workshop.
+ * Blank queries return every tool.
  * `jobTerms` is src/tools/search-terms.js, passed in by find_tool through
  * src/worker/find-tool-search.js. Browser bundles call without it, which keeps
  * the job vocabulary out of the self-contained chat panel and the home page.
@@ -273,11 +272,11 @@ export function searchCatalog(query, scope, jobTerms) {
     entry.id === alternate ||
     entry.name.toLowerCase().replace(" & ", " and ") === exact ||
     entry.aliases.some((alias) => alias.toLowerCase() === exact));
-  if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [], clear: true };
+  if (direct) return { ...base, liveMatches: [direct], clear: true };
 
   // Search reads English. A request with no Latin letters or digits has no words to match.
   if (/\p{L}/u.test(typed) && !/[a-z0-9]/i.test(typed)) {
-    return { ...base, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
+    return { ...base, liveMatches: [], boundary: NO_TOOL };
   }
 
   // A job no tool can finish, such as PDF to Word, gets an honest answer
@@ -286,13 +285,13 @@ export function searchCatalog(query, scope, jobTerms) {
   if (boundary) {
     const allowed = new Set(available.map((entry) => entry.id));
     boundary.instead = boundary.instead.filter((id) => allowed.has(id));
-    return { ...base, liveMatches: [], upcomingMatches: [], boundary };
+    return { ...base, liveMatches: [], boundary };
   }
 
   const tokens = [...new Set(tokenize(expandPhrases(raw)))].map((token) => ({ token, root: stem(token) }));
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.
   if (!phrase || !tokens.length) {
-    return { ...base, liveMatches: [...available], upcomingMatches: scope ? [] : [...soon] };
+    return { ...base, liveMatches: [...available] };
   }
 
   searchIndex ??= TOOLS_CATALOG.map(indexTool);
@@ -310,7 +309,7 @@ export function searchCatalog(query, scope, jobTerms) {
   // A request of a few words where no tool shows any sign of its job, only
   // shared words like "photo" or "pdf", is a job ToolDrawer does not do.
   if (jobTerms && tokens.length >= 2 && !scored.some((r) => evidence.has(r.entry.id) || outcomeScore(r.entry.id, phrase) > 0)) {
-    return { ...base, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
+    return { ...base, liveMatches: [], boundary: NO_TOOL };
   }
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
@@ -318,21 +317,19 @@ export function searchCatalog(query, scope, jobTerms) {
   // Keep the other reading of "subtitles for my video" in the list, behind the likelier one.
   const other = scored.find((r) => r.entry.id === "add-captions");
   if (other && other.score < floor && captionsOrFile(phrase)) other.score = floor;
-  const rank = (status) =>
-    scored
-      .filter((r) => (status === "live" ? r.entry.status === "live" : r.entry.status !== "live"))
-      .filter((r) => r.score > 0 && r.score >= floor)
-      // Requests often lead with the action and describe the input later.
-      .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
-      .map((r) => r.entry);
+  const liveMatches = scored
+    .filter((r) => r.score > 0 && r.score >= floor)
+    // Requests often lead with the action and describe the input later.
+    .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
+    .map((r) => r.entry);
 
   // `clear` is false when the words only brush a listing, like "photo" in "make
   // a photo collage": no named outcome and less than two tag words' weight.
   const clear = tokens.length < 2 || top >= 8 || scored.some((r) => outcomeScore(r.entry.id, phrase) > 0);
-  const result = { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon"), clear };
+  const result = { ...base, liveMatches, clear };
   if (jobTerms) {
     // How far the first live tool leads the second, for find_tool's word model.
-    const [first = 0, second = 0] = scored.filter((r) => r.entry.status === "live").map((r) => r.score).sort((a, b) => b - a);
+    const [first = 0, second = 0] = scored.map((r) => r.score).sort((a, b) => b - a);
     result.lead = first - second;
   }
   return result;

@@ -86,7 +86,6 @@ function outcomeCategory(outcome) {
     case "matches":
     case "no_matches": return "search";
     case "ok": return "ok";
-    case "soon":
     case "not_found": return "unavailable";
     case "error": return "tool_error";
     case "-32602": return "invalid_params";
@@ -444,7 +443,6 @@ const label = /^[a-z][a-z0-9_-]{0,39}$/;
 function missingCapability(outcome, tool, reason) {
   if (!tool) return "unknown_tool";
   if (outcome === "no_matches") return "no_match";
-  if (outcome === "soon") return "unavailable";
   if (outcome === "not_found") return "unknown_tool";
   if (outcome === "-32602") {
     if (reason === "unsupported_key") return "unknown_input_key";
@@ -455,22 +453,14 @@ function missingCapability(outcome, tool, reason) {
 
 const argLabel = /^[a-z][a-z0-9_]{0,31}$/;
 const toolIndexCache = new WeakMap();
-// Calls that tools/call still accepts but tools/list no longer shows, such as
-// clip_proof (src/tools/call-modes.js). They are named in call events, not listed.
-const aliasesByList = new WeakMap();
-export function withAliases(tools, aliases) {
-  aliasesByList.set(tools, aliases);
-  return tools;
-}
 function getToolIndex(tools) {
   let index = toolIndexCache.get(tools);
   if (index && index.length === tools.length) return index;
   const len = tools.length;
   const byName = new Map();
   const listedNames = new Array(len);
-  const all = [...tools, ...(aliasesByList.get(tools) ?? [])];
-  for (let i = 0; i < all.length; i++) {
-    const t = all[i];
+  for (let i = 0; i < len; i++) {
+    const t = tools[i];
     if (i < len) listedNames[i] = t.name;
     if (!byName.has(t.name)) {
       const propKeys = t.inputSchema ? Object.keys(t.inputSchema.properties || {}) : null;

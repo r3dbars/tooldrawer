@@ -47,9 +47,7 @@ function cases(tool, liveIds) {
 for (const path of ["/mcp", "/mcp/claude"]) {
   test(`${path}: every tools/call result validates against its outputSchema`, { skip: !built && "run npm run build:ui first" }, async () => {
     const { TOOLS_CATALOG } = await import("../src/worker/catalog.js");
-    // The hosted endpoint omits some live website tools (src/edition.js hostedMcpOmits).
-    const { hostedMcpOmits } = await import("../src/edition.js");
-    const liveIds = TOOLS_CATALOG.filter((t) => t.status === "live" && !hostedMcpOmits.includes(t.id)).map((t) => t.id);
+    const liveIds = TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id);
     const { result } = await rpc(path, "tools/list");
     let checked = 0;
     for (const tool of result.tools) {

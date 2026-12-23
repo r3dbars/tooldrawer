@@ -18,7 +18,7 @@ import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { LOCAL_CLI_EXAMPLES } from "../../src/connectors.js";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 import { ENDPOINTS } from "../bench/mcp-perf-server.mjs";
-import { directoryIds, hostedMcpOmits } from "../../src/edition.js";
+import { directoryIds } from "../../src/edition.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const SURFACES = Object.freeze(["web", "panel", "directory", "cli", "local-mcp"]);
@@ -86,7 +86,7 @@ export function surfaceMatrix({ catalog = TOOLS_CATALOG, hosted, local = LOCAL_T
   // directory list (src/edition.js); the agent discovery and directory tests
   // check those against the real endpoints.
   const lists = Array.isArray(hosted) ? { panel: hosted } : hosted ?? {};
-  const panel = new Set(lists.panel ?? live.filter(t => !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName).filter(Boolean));
+  const panel = new Set(lists.panel ?? live.map(t => t.mcpToolName).filter(Boolean));
   const directory = new Set(lists.directory ?? live.filter(t => directoryIds.includes(t.id)).map(t => t.mcpToolName));
   for (const t of live) {
     if (!t.mcpToolName) continue;

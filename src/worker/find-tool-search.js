@@ -82,7 +82,7 @@ function search(query, scope, rank, terms) {
   if (best.id === current) return result;
 
   if (best.id === "unsupported") {
-    return { ...result, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
+    return { ...result, liveMatches: [], boundary: NO_TOOL };
   }
   const chosen = live.get(best.id);
   const rest = result.boundary

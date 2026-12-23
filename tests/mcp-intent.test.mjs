@@ -51,7 +51,6 @@ test("intent falls back to the live tool id, then unknown", async () => {
 });
 
 test("missing capability separates misses, unavailable and unknown tools without raw keys", async () => {
-  assert.equal((await record("open_tool", { tool_id: "later" }, ok({ status: "soon" }))).missing_capability, "unavailable");
   assert.equal((await record("open_tool", { tool_id: "nope" }, ok({ status: "not_found" }))).missing_capability, "unknown_tool");
   assert.equal((await record("open_tool", { tool_id: live.id }, rejected("unavailable"))).missing_capability, "unavailable");
   assert.equal((await record("open_tool", { tool_id: live.id, text: "ignored" }, rejected("unsupported_key"))).missing_capability, "unknown_input_key");

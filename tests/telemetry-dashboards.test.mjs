@@ -82,9 +82,8 @@ test("MCP error insight bands every declared argument and latency reports p95 by
   if (/properties: textDescription \? \{ text:/.test(src)) declared.add("text");
   // One-line schemas.
   for (const m of src.matchAll(/properties: \{ ([a-z_]+): \{ type:/g)) declared.add(m[1]);
-  // No hosted call declares youtube_url since YouTube Transcript left /mcp
-  // (src/edition.js hostedMcpOmits), but cached tool lists still send it and get
-  // an error, so the error insight keeps its band.
+  // YouTube Transcript is gone, but cached tool lists still send youtube_url and
+  // get an error, so the error insight keeps its band.
   for (const retired of ["youtube_url"]) declared.add(retired);
   assert.deepEqual([...declared].sort(), [...MCP_ARG_KEYS].sort());
   const errors = sql("Call errors");

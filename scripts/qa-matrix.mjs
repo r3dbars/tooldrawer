@@ -4,7 +4,6 @@ import { validQaRun } from "../src/telemetry/qa-run.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
-import { hostedMcpOmits } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 const tools = new Set(TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id));
@@ -77,7 +76,6 @@ export function fullMatrix(report, plan) {
     if (!ids.has(row.qa_id)) matrix.rows.push({...row,qa_status:"blocked"});
   }
   for (const tool of tools) for (const qa_surface of ["web","panel"]) {
-    if (qa_surface==="panel" && hostedMcpOmits.includes(tool)) continue;
     if (!matrix.rows.some(row=>row.tool===tool && [qa_surface,"both"].includes(row.qa_surface)
       && row.qa_status==="passed" && !["dnt","gpc","off","error"].includes(row.qa_case))) {
       matrix.rows.push({tool,qa_case:"missing",qa_status:"blocked",qa_surface});
@@ -91,7 +89,7 @@ export function fullMatrix(report, plan) {
 }
 export function protocolMatrix(log) {
   const labels = new Set([...log.matchAll(/^tools\/call ([a-z_0-9()-]+) OK:/gm)].map(m=>m[1]));
-  const rows=TOOLS_CATALOG.filter(({id})=>!hostedMcpOmits.includes(id)).flatMap(({id,mcpToolName})=>
+  const rows=TOOLS_CATALOG.flatMap(({id,mcpToolName})=>
     [[mcpToolName,"direct"],["open_tool("+id+")","open_tool"]].map(([label,qa_case])=>({
       tool:id,qa_surface:"loopback",qa_case,qa_status:labels.has(label)?"passed":"blocked"
     })));

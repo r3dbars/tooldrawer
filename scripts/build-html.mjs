@@ -489,13 +489,7 @@ async function runBuild() {
       customContents: `export default ${JSON.stringify({ "moonshine-tiny-ONNX": { files: moonshineLocalFiles } })}`,
     });
 
-    // Remove literal schema descriptions and mark unreferenced Zod constructors
-    // pure inside the pinned client SDK. Keep all active validation and server-side
-    // tool descriptions unchanged.
-    const describeRe = /\.describe\((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60$\\]|\\.)*\x60)\)/g;
-    const pureExtAppsZodRe = /(?<![\w$])(Q\.(?:object|looseObject|strictObject|union|discriminatedUnion|intersection|literal|string|number|boolean|record|array|any|unknown|enum|tuple|bigint|null|undefined|void|never|custom|lazy|preprocess|coerce))\(/g;
     const dirSet = new Set(directoryIds);
-    const anyInDir = ids => ids.some(id => dirSet.has(id));
     const dirModels = {};
     if (dirSet.has("voice")) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
     if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
@@ -523,20 +517,6 @@ async function runBuild() {
       },
     };
 
-    const compactMcpClient = {
-      name: "compact-mcp-client",
-      setup(build) {
-        build.onLoad({ filter: /@modelcontextprotocol\/ext-apps\/dist\/src\/app\.js$/ }, async ({ path: p }) => {
-          const js = await fs.promises.readFile(p, "utf8");
-          return { contents: js.replace(describeRe, "").replace(pureExtAppsZodRe, "/*@__PURE__*/$1("), loader: "js" };
-        });
-        build.onLoad({ filter: /@modelcontextprotocol\/(?:core|client)\/dist\/.*\.mjs$/ }, async ({ path: p }) => {
-          const js = await fs.promises.readFile(p, "utf8");
-          return { contents: js.replace(describeRe, ""), loader: "js" };
-        });
-      },
-    };
-
     // The full chat resource uses the same small App as the directory resource
     // (src/ui/directory-app.js, compared with the SDK App in
     // tests/directory-app.test.mjs), so the SDK protocol layer and its schema
@@ -557,9 +537,8 @@ async function runBuild() {
       return Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
-        // __CHAT_RESOURCE__ drops YouTube Transcript from both chat panels (src/edition.js hostedMcpOmits).
-        define: { ...define, __CHAT_RESOURCE__: "true", __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp, editVideo.plugin],
+        define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
+        plugins: [inlineVersion, focused ? dirManifest : compactManifest, focused ? directoryPrune : liteChatApp, editVideo.plugin],
       });
     };
 

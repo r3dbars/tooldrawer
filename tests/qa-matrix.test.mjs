@@ -3,7 +3,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fullMatrix, browserMatrix, eventsFor, post, protocolMatrix, stdioMatrix, hourlyMatrix } from "../scripts/qa-matrix.mjs";
 import { CONTROLS } from "../src/telemetry/controls/index.js";
-import { hostedMcpOmits } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 function spec(id, status, control) {
@@ -26,7 +25,7 @@ test("QA keeps skipped and flaky cases separate and only credits controls from a
   assert.throws(()=>browserMatrix({specs:[spec("a","expected","unknown.text")]}));
 });
 test("QA never infers tool coverage from an empty, partial or skipped report",()=>{
-  assert.equal(protocolMatrix("").rows.length,TOOLS_CATALOG.filter(t=>!hostedMcpOmits.includes(t.id)).length*2+1);
+  assert.equal(protocolMatrix("").rows.length,TOOLS_CATALOG.length*2+1);
   assert(protocolMatrix("").rows.every(r=>r.qa_status==="blocked"));
   assert.equal(stdioMatrix("").rows.length,LOCAL_TOOLS.length);
   assert.equal(stdioMatrix("ok 1 - runs cutout on a synthetic PNG # SKIP").rows.find(r=>r.tool==="cutout").qa_status,"skipped");

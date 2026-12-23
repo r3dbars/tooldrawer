@@ -90,7 +90,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     // A new request drops the previous call until its own result is applied.
     // A result without a call ID leaves the next run unlinked for that reason.
     if (source) unlinkCall(source === "result" && !call_id ? "no_meta" : "no_result");
-    if (payload?.isError || payload?.status === "not_found" || payload?.status === "soon") return launchFailed();
+    if (payload?.isError || payload?.status === "not_found") return launchFailed();
     const hint = payload?.tab ?? payload?.tool_id ?? fallback;
     if (hint === "home") {
       if (source) metric("host", source, { tool: "home", call_id });

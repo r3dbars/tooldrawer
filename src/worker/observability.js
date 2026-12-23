@@ -176,7 +176,7 @@ export function tagReply(response, result, code, reason) {
     outcome = String(code);
   } else if (result?.isError) {
     outcome = "error";
-  } else if (data && (data.status === "soon" || data.status === "not_found")) {
+  } else if (data?.status === "not_found") {
     outcome = data.status;
   } else if (readyNow) {
     outcome = readyNow.length ? "matches" : "no_matches";
