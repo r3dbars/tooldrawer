@@ -1,0 +1,12 @@
+[
+  "remove background music from ./videos/barista_interview.mp4 keeping speech only, offline",
+  "strip soundtrack from ./audio/narrator_plus_score.wav, isolate voice locally",
+  "delete copyrighted music playing behind commentary in ./clips/review.mov, private",
+  "extract speech track without instrumental music from ./mix/podcast_ep5.mp3, no upload",
+  "remove loud store music under dialogue in ./field/boutique_tour.mp4 on device",
+  "separate voiceover from background song in ./ads/draft_mix.wav, browser tool",
+  "user wants to strip the music bed from ./video/keynote_recap.mp4 and keep the speaker",
+  "mute background soundtrack while preserving spoken words in ./clips/trailer_talk.mov",
+  "isolate dialogue from orchestral score in ./archive/doc_clip.mp4 offline",
+  "remove background song from ./rec/gym_coaching.m4a and save clean voice wav"
+]

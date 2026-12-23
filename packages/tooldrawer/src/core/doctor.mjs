@@ -9,10 +9,21 @@ import { existsSync } from "node:fs";
 import { mkdir, statfs, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import findMomentsOrigins from "../shared/find-moments-origins.json" with { type: "json" };
+import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
+import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
 import manifestFile from "../shared/model-files.json" with { type: "json" };
-import { MODEL_ORIGIN, findCachedAsset, getCacheDir } from "./assets.mjs";
+import {
+  FIND_MOMENTS_FOLDER,
+  IDENTIFY_SPEAKERS_FOLDER,
+  MODEL_ORIGIN,
+  REMOVE_MUSIC_FOLDER,
+  findCachedAsset,
+  getCacheDir,
+} from "./assets.mjs";
 import { qaHeaders } from "./diagnostics.mjs";
 import { EXIT_CODES, inputError } from "./errors.mjs";
+import { originCacheStatus } from "./origin-assets.mjs";
 import { PREPARE_TARGETS } from "./prepare.mjs";
 import { reframeCacheStatus } from "./reframe-assets.mjs";
 import { CAPTION_FILES, VIDEO_FILES, VIDEO_MODELS } from "./video-assets.mjs";
@@ -116,6 +127,9 @@ export async function runDoctor({
   cacheDir = getCacheDir(),
   findAsset = findCachedAsset,
   reframeStatus = reframeCacheStatus,
+  findMomentsStatus = () => originCacheStatus(FIND_MOMENTS_FOLDER, findMomentsOrigins),
+  identifySpeakersStatus = () => originCacheStatus(IDENTIFY_SPEAKERS_FOLDER, identifySpeakersOrigins),
+  removeMusicStatus = () => originCacheStatus(REMOVE_MUSIC_FOLDER, removeMusicOrigins),
   manifest = manifestFile,
   nodeVersion = process.versions.node,
   platform = process.platform,
@@ -200,16 +214,31 @@ export async function runDoctor({
   const reframe = (await reframeStatus()).files, saved = reframe.filter(file => file.cached).length;
   tools.push({ tool: "reframe-video", model: null, status: saved === reframe.length ? "ready" : "missing",
     files: reframe.length, verified: null, found: saved });
+  const originMb = {};
+  for (const [tool, getStatus] of [
+    ["find-moments", findMomentsStatus],
+    ["identify-speakers", identifySpeakersStatus],
+    ["remove-music", removeMusicStatus],
+  ]) {
+    const files = (await getStatus()).files;
+    const count = files.filter(file => file.cached).length;
+    tools.push({ tool, model: null, status: count === files.length ? "ready" : "missing",
+      files: files.length, verified: null, found: count });
+    originMb[tool] = Math.round(files.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6);
+  }
   const videoMb = { "add-captions": 547, "edit-video": VIDEO_MB, "reframe-video": Math.round(reframe.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6) };
   const missing = tools.filter(t => t.status === "missing");
-  // The video tools' models come from their publishers, not from the model host below.
-  const needsHost = missing.some(t => !Object.hasOwn(videoMb, t.tool));
+  // The video and HF-origin tools' models come from their publishers, not from the model host below.
+  const needsHost = missing.some(t => !Object.hasOwn(videoMb, t.tool) && !Object.hasOwn(originMb, t.tool));
   const models = { status: missing.length ? "warn" : "ok", tools };
   for (const t of missing) {
-    const mb = videoMb[t.tool], isVideo = mb !== undefined;
-    note("models", "warn", `${t.tool}: ${isVideo ? t.found : t.verified} of ${t.files} model files ${isVideo ? "found" : "verified"} in the cache.`,
+    const vMb = videoMb[t.tool], oMb = originMb[t.tool];
+    const isVideo = vMb !== undefined, isOrigin = oMb !== undefined;
+    const mb = isVideo ? vMb : oMb;
+    const sizeChecked = isVideo || isOrigin;
+    note("models", "warn", `${t.tool}: ${sizeChecked ? t.found : t.verified} of ${t.files} model files ${sizeChecked ? "found" : "verified"} in the cache.`,
       isVideo && support?.error && !(t.tool === "reframe-video" && video.canReframeAac) ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
-        : `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now${isVideo ? ` (about ${mb} MB in all)` : ""}.`);
+        : `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now${sizeChecked ? ` (about ${mb} MB in all)` : ""}.`);
   }
 
   // Model host

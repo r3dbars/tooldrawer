@@ -7,7 +7,7 @@ import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ToolError, inputError } from "./core/errors.mjs";
 import { MANIFEST_NAME } from "./core/batch.mjs";
@@ -87,6 +87,21 @@ function mimeForTranscriptFormat(format) {
     default:
       return "text/plain";
   }
+}
+
+function mimeForSpeakerFormat(format, outputPath) {
+  const ext = typeof outputPath === "string" ? extname(outputPath).toLowerCase() : "";
+  const resolved = format ?? (ext === ".srt" ? "srt" : ext === ".vtt" ? "vtt" : ext === ".txt" ? "txt" : "json");
+  return mimeForTranscriptFormat(resolved);
+}
+
+function mimeForRemoveMusic(result) {
+  const ext = typeof result?.path === "string" ? extname(result.path).toLowerCase() : "";
+  if (ext === ".mp4" || ext === ".m4v") return "video/mp4";
+  if (ext === ".mov") return "video/quicktime";
+  if (ext === ".mkv") return "video/x-matroska";
+  if (ext === ".webm") return "video/webm";
+  return "audio/wav";
 }
 
 // A saved file is answered with a short receipt, so an agent never has to read a
@@ -238,16 +253,19 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 export const LOCAL_INSTRUCTIONS = [
   "ToolDrawer provides free browser tools on phones and computers as well as local file processing. No account, payment or API key is required.",
   "Use absolute paths for inputs and outputs. Relative paths start in the server's launch folder, which may be a different project from the one open in the client.",
-  "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout, upscale, edit_video, add_captions and reframe_video. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
-  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak or transcribe times out, repeat the same call to continue it. clean_audio, edit_video, add_captions and reframe_video start over. If a video call times out, run `tooldrawer edit-video <file>`, `tooldrawer add-captions <file>` or `tooldrawer reframe-video <file>` in a terminal, away from the client's time limit. If clean_audio keeps timing out, split a very long recording. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
+  "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout, upscale, edit_video, add_captions, reframe_video, find_moments, identify_speakers and remove_music. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
+  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak, transcribe, find_moments, identify_speakers or remove_music times out, repeat the same call to continue it. clean_audio, edit_video, add_captions and reframe_video start over. If a video call times out, run `tooldrawer edit-video <file>`, `tooldrawer add-captions <file>` or `tooldrawer reframe-video <file>` in a terminal, away from the client's time limit. If clean_audio keeps timing out, split a very long recording. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
   "Speech and audio",
   "- speak makes an English voiceover WAV from text with a preset voice. No voice cloning or impersonation. https://tooldrawer.app/voice",
-  "- transcribe turns an English recording into text or timed subtitles. No speaker labels or translation. https://tooldrawer.app/transcribe",
+  "- transcribe turns an English recording into text or timed subtitles. For speaker labels use identify_speakers. No translation. https://tooldrawer.app/transcribe",
   "- clean_audio denoises speech and saves a mono WAV. Set shortenPauses to true to also shorten quiet gaps between phrases. Leave it off to keep the timing. https://tooldrawer.app/clean-audio",
+  "- identify_speakers detects who speaks and when (up to 8 speakers) in a local recording and can align an existing JSON, SRT or VTT transcript. https://tooldrawer.app/identify-speakers",
+  "- remove_music separates speech from background music locally and saves a clean 44.1 kHz stereo WAV or stream-copied video. https://tooldrawer.app/remove-music",
   "Images",
   "- cutout isolates the main subject of a photo as a transparent or solid-background PNG. https://tooldrawer.app/cutout",
   "- upscale adds detail when enlarging a small image up to 3x. https://tooldrawer.app/upscale",
   "Video",
+  "- find_moments searches a local video by plain-English query, reference photo or automatic highlights and returns ranked timestamps or exported clips. https://tooldrawer.app/find-moments",
   "- add_captions burns English captions into a new MP4. Pass the path from reframe_video to caption a vertical copy.",
   "- edit_video cuts filler words and shortens long pauses in a local English video up to 30 minutes and saves a re-encoded H.264/AAC MP4. It needs Google Chrome on a Mac or Windows computer, because Chrome on Linux usually cannot make AAC sound. It downloads about 580 MB once. To choose which words to cut, use https://tooldrawer.app/edit-video in desktop Chrome.",
   "- reframe_video crops a local wide video up to 30 minutes to a vertical 9:16 MP4 (720x1280 or 1080x1920) that follows whoever is speaking. Pass analyzeOnly=true to inspect scenes first, then pass overrides to adjust single scenes or ranges quickly from local cache. It needs Chrome with H.264 encoding and downloads about 23 MB once. Silent video and compatible AAC audio work without an AAC encoder. The choice of speaker can be wrong, so check scenes and watch the result. For a visual preview, use https://tooldrawer.app/reframe-video in desktop Chrome.",
@@ -307,6 +325,9 @@ export function createMcpServer({
     "add-captions": ["add-captions", "Choose an English video in desktop Chrome, review the words and save the captioned video."],
     "edit-video": ["edit-video", "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB."],
     "reframe-video": ["reframe-video", "Use desktop Chrome. Choose a wide video up to 30 minutes, play the vertical preview, change any scene that follows the wrong person and save the video. The first use downloads about 23 MB."],
+    "find-moments": ["find-moments", "Choose a local video, search in plain English, by reference photo or for highlights, review ranked moments and save clips."],
+    "identify-speakers": ["identify-speakers", "Choose an audio or video recording, review who spoke when, optionally align a transcript and save the speaker timeline."],
+    "remove-music": ["remove-music", "Choose an audio or video file, compare Original, Voice and Music stems, then save the clean voice WAV or video."],
   };
   const measured = (tool, fn) => wrapHandler((args, extra) => {
     if (browser[tool]) {
@@ -503,8 +524,8 @@ export function createMcpServer({
         "Transcribe English speech in a local recording into plain text, timed segments or subtitles with Moonshine Tiny. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it for voice memos, interviews or meetings. To save a transcript or subtitles, set outputPath, e.g. talk.srt; the reply is then a short receipt with the path, without the words, unless full is true. " +
-        "Not for YouTube links, speaker labels, non-English audio or as a step in voice cloning. For a denoised recording use clean_audio. For many files use run_batch. " +
-        "WAV works directly; MP3, M4A, OGG, WebM, FLAC and MP4 need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
+        "Not for YouTube links, non-English audio or voice cloning. For speaker labels use identify_speakers. For a denoised recording use clean_audio. For many files use run_batch. " +
+        "WAV works directly; other formats need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
         "Without outputPath it returns text, timed segments, SRT, WebVTT and durationSec. Replaces a file only when overwrite is true.",
       inputSchema: z.strictObject({
         inputPath: z
@@ -640,12 +661,12 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("clean-audio") },
       description:
         "Reduce noise in speech recordings and optionally shorten long pauses. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for podcasts or memos. Set shortenPauses=true to tighten gaps of at least 900 ms to 450 ms by default. Omit it to preserve timing. " +
-        "Not for music, separating speakers or transcription (use transcribe). For video pauses use edit_video. " +
+        "For how-to questions or missing input, call with {} for a free browser tool. No account or upload needed. " +
+        "Use it for podcasts or memos. Set shortenPauses=true to tighten gaps of at least 900 ms to 450 ms by default. Omit it to keep timing. " +
+        "Not for music, speaker labels (use identify_speakers) or transcription (use transcribe). For removing background music use remove_music. For video pauses use edit_video. " +
         "RNNoise always denoises first. Pause cuts crossfade room tone and leave leading and trailing silence in place. " +
-        "Downloads nothing and uses no network. WAV works directly; other formats need ffmpeg on PATH. " +
-        "Writes a 48 kHz mono WAV to <name>-clean.wav beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, durations and pause cuts. For a transcript pass path to transcribe.",
+        "Downloads nothing and uses no network. WAV works directly; other formats need ffmpeg. " +
+        "Writes a 48 kHz mono WAV to <name>-clean.wav or outputPath (only replaces if overwrite is true) and returns path, durations and pause cuts.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -739,11 +760,11 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("edit-video") },
       description:
         "Cut filler words and shorten long pauses in a local English talking-head video and save a re-encoded H.264/AAC MP4. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or upload needed. " +
-        "Use it for interviews and lessons up to 30 minutes. Not for cutting chosen words, captions or music. For vertical crop use reframe_video. For captions use add_captions. For audio use clean_audio. " +
-        "Made for Mac and Windows; Chrome on Linux usually lacks AAC. Needs Google Chrome installed. The first call downloads ~580 MB once; the video is never uploaded. " +
-        "If a long video times out, run `tooldrawer edit-video` in a terminal: repeats start over. Large frames may shrink; HDR becomes SDR. " +
-        "Writes <name>-edited.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path and cut counts. Pass path to transcribe for subtitles.",
+        "For how-to questions or missing input, call with {} for a free browser tool. No account or upload needed. " +
+        "Use it for interviews up to 30 minutes. Not for cutting chosen words or captions. For finding moments use find_moments. For removing background music use remove_music. For vertical crop use reframe_video. For captions use add_captions. For audio use clean_audio. " +
+        "Needs Google Chrome installed. The first call downloads ~580 MB once; the video is never uploaded. " +
+        "Chrome on Linux usually lacks AAC; large frames may shrink and HDR becomes SDR. " +
+        "Writes <name>-edited.mp4 or outputPath (only replaces if overwrite is true) and returns path and cut counts. Pass path to transcribe for subtitles.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -840,12 +861,12 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("reframe-video") },
       description:
         "Crop a local wide video to vertical 9:16 so it follows whoever is speaking, and save a new H.264/AAC MP4 (720x1280 or 1080x1920). " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. " +
-        "Use it for interviews, podcasts and calls up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from the local cache. " +
-        "Not for trimming. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
+        "For how-to questions or missing input, call with {} for a free browser tool. " +
+        "Use it for interviews and podcasts up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from cache. " +
+        "Not for trimming. For finding moments use find_moments. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
         "Needs Google Chrome installed. The first call downloads ~23 MB. The video is never uploaded. " +
         "The choice of speaker can be wrong. Watch the result and use full=true to see each scene. " +
-        "Writes <name>-vertical.mp4 beside the input unless overwrite=false blocks it or analyzeOnly=true, and returns path, size, counts, bytes and sha256 (or full scenes with analyzeOnly=true or full=true).",
+        "Writes <name>-vertical.mp4 beside the input unless overwrite=false blocks it or analyzeOnly=true, and returns path, size, counts, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional()
           .describe("Absolute path to a local wide video up to 30 minutes long, e.g. interview.mp4 (MP4, MOV or WebM)."),
@@ -884,6 +905,171 @@ export function createMcpServer({
     }),
   );
 
+  // find_moments (TinyCLIP ViT-40M-32 local visual video search & highlight finder)
+  server.registerTool(
+    "find_moments",
+    {
+      title: "Find Video Moments",
+      _meta: { "tooldrawer.app/composition": compositionFor("find-moments") },
+      description:
+        "Find matching moments in a local video using plain-English queries, a reference photo or automatic highlights with TinyCLIP. " +
+        "For how-to questions or missing input, call with {} for a free browser tool. " +
+        "Use it to locate scenes or highlights and export MP4 clips or JPEG thumbnails via exportClipsDir or thumbnailsDir. " +
+        "Pass query, queries or imagePath to search, or omit them for highlights. " +
+        "Not for speech transcripts (use transcribe), speaker diarization (use identify_speakers), cutting fillers or pauses (use edit_video), or vertical 9:16 cropping (use reframe_video). " +
+        "Requires ffmpeg on PATH; the first call downloads ~61 MB once and runs offline after. The video is never uploaded. " +
+        "Writes JSON when outputPath is set (only replaces if overwrite is true) and returns ranked moments, scores and clip paths.",
+      inputSchema: z.strictObject({
+        inputPath: z.string().trim().min(1).optional()
+          .describe("Absolute path to a local video file, e.g. demo.mp4 (MP4, MOV, MKV or WebM; requires ffmpeg)."),
+        query: z.string().trim().min(1).max(500).optional()
+          .describe('Plain-English visual description to search for, e.g. "whiteboard diagram" (up to 500 chars). Omit for highlights.'),
+        queries: z.array(z.string().trim().min(1).max(500)).min(1).max(25).optional()
+          .describe("List of 1 to 25 plain-English visual queries (up to 500 chars each) to rank against the same indexed video."),
+        imagePath: z.string().trim().min(1).optional()
+          .describe("Optional absolute path to a local reference photo to match visually across the video."),
+        highlights: z.boolean().optional()
+          .describe("Discover standout visual and audio highlight moments automatically (default false unless no query or imagePath is passed)."),
+        top: z.number().int().min(1).max(25).optional()
+          .describe("Maximum number of ranked moments to return, from 1 to 25 (default 5)."),
+        fps: z.number().min(0.1).max(2.0).optional()
+          .describe("Frame sampling rate in frames per second, from 0.1 to 2.0 (default adapts to video length)."),
+        padSec: z.number().min(0).max(60).optional()
+          .describe("Padding in seconds added before and after each matched range, from 0 to 60 (default 2; use 10 to 15 for social highlight clips)."),
+        minScore: z.number().min(-1).max(1).optional()
+          .describe("Minimum similarity floor from -1 to 1 (default 0.16 for text queries, 0.35 for image matches)."),
+        startSec: z.number().min(0).optional()
+          .describe("Optional search window start time in seconds (default 0)."),
+        endSec: z.number().gt(0).optional()
+          .describe("Optional search window end time in seconds, greater than startSec."),
+        exportClipsDir: z.string().trim().min(1).optional()
+          .describe("Optional absolute folder path to export each matched moment as an MP4 clip."),
+        thumbnailsDir: z.string().trim().min(1).optional()
+          .describe("Optional absolute folder path to save a JPEG thumbnail at each moment's peak frame."),
+        outputPath: z.string().trim().min(1).optional()
+          .describe("Optional absolute destination JSON path to save moments and chapters. Omit to return JSON only."),
+        overwrite: z.boolean().optional()
+          .describe("Replace existing output, clip or thumbnail files (default false: refuse). Never replaces the input file."),
+        offline: z.boolean().optional()
+          .describe("Fail instead of downloading missing model assets (default false)."),
+        noIndexCache: z.boolean().optional()
+          .describe("Skip reading and writing the cached frame-embedding index (default false)."),
+        full: FULL_RESULT,
+      }),
+      annotations: WRITE_LOCAL_ANNOTATIONS,
+    },
+    measured("find-moments", async ({ full, ...args }, { signal, onProgress }) => {
+      return await enqueueInference(async () => {
+        const result = await jobs.run("find-moments", { ...args, full: Boolean(full) }, { signal, onProgress });
+        const reply = await toolReply("find-moments", result, "application/json", { full });
+        if (Array.isArray(result?.exportedClips)) {
+          for (const clip of result.exportedClips) {
+            if (typeof clip?.path !== "string" || !clip.path) continue;
+            const absClip = resolve(clip.path);
+            const link = {
+              type: "resource_link",
+              uri: pathToFileURL(absClip).href,
+              name: basename(absClip),
+              mimeType: "video/mp4",
+            };
+            if (typeof clip.bytes === "number") link.size = clip.bytes;
+            reply.content.push(link);
+          }
+        }
+        return reply;
+      }, signal);
+    }),
+  );
+
+  // identify_speakers (Nemotron-3-Diarization ONNX Q4 local speaker diarization)
+  server.registerTool(
+    "identify_speakers",
+    {
+      title: "Identify Speakers",
+      _meta: { "tooldrawer.app/composition": compositionFor("identify-speakers") },
+      description:
+        "Identify who speaks and when (up to 8 speakers) in a local audio or video file with Nemotron-3-Diarization. " +
+        "For how-to questions or missing input, call with {} for a free browser tool. " +
+        "Use it on interviews or podcasts to separate speaker turns and align a transcript via transcriptPath. " +
+        "Pass speakerNames to label voices, or omit outputPath to save <name>-speakers.json beside the input. " +
+        "Not for transcribing speech (use transcribe), finding video moments (use find_moments), or separating music (use remove_music). " +
+        "WAV works directly; other formats need ffmpeg. The first call downloads ~75 MB once, then runs offline; audio is never uploaded. " +
+        "Replaces a file only when overwrite is true and returns path, speakers, speakerCount and turnCount (set full=true for all turns).",
+      inputSchema: z.strictObject({
+        inputPath: z.string().trim().min(1).optional()
+          .describe("Absolute path to a local audio or video file, e.g. interview.wav (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg)."),
+        outputPath: z.string().trim().min(1).optional()
+          .describe("Optional absolute destination path. Default: <name>-speakers.<format> beside the input. Refuses an existing file unless overwrite is true."),
+        format: z.enum(["json", "srt", "vtt", "txt", "text"]).optional()
+          .describe("Output format: one of json, srt, vtt or txt (text is accepted as an alias for txt). Default: inferred from outputPath extension, otherwise json."),
+        transcriptPath: z.string().trim().min(1).optional()
+          .describe("Optional absolute path to a ToolDrawer JSON, SRT or VTT transcript to align with detected speakers."),
+        speakerNames: z.array(z.string().trim().min(1)).max(8).optional()
+          .describe('Optional custom names for speakers in order of appearance, up to 8 names, e.g. ["Host", "Guest"].'),
+        maxSpeakers: z.number().int().min(1).max(8).optional()
+          .describe("Maximum number of speakers to keep, integer from 1 to 8 (default 8)."),
+        minTurnSec: z.number().min(0.05).max(30).optional()
+          .describe("Minimum speaking turn duration in seconds, from 0.05 to 30 (default 0.25)."),
+        overwrite: z.boolean().optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
+        offline: z.boolean().optional()
+          .describe("Fail instead of downloading missing model assets (default false)."),
+        full: z.boolean().optional()
+          .describe("Return the full timed turns array in addition to the compact speaker breakdown (default false)."),
+      }),
+      annotations: WRITE_LOCAL_ANNOTATIONS,
+    },
+    measured("identify-speakers", async ({ full, ...args }, { signal, onProgress }) => {
+      const format = args.format === "text" ? "txt" : args.format;
+      const runArgs = format !== undefined ? { ...args, format } : args;
+      return await enqueueInference(async () => {
+        const result = await jobs.run("identify-speakers", { ...runArgs, full: Boolean(full) }, { signal, onProgress });
+        return await toolReply("identify-speakers", result, mimeForSpeakerFormat(format, result?.path ?? args.outputPath), { full });
+      }, signal);
+    }),
+  );
+
+  // remove_music (SCNet ONNX local voice / background music separation)
+  server.registerTool(
+    "remove_music",
+    {
+      title: "Remove Background Music",
+      _meta: { "tooldrawer.app/composition": compositionFor("remove-music") },
+      description:
+        "Remove background music from a local audio or video file with SCNet and save a clean stereo voice WAV or stream-copied video. " +
+        "For how-to questions or missing input, call with {} for a free browser tool. " +
+        "Use it when speech sits over songs or music beds. " +
+        "Pass stem to save voice (default), music or both, or set keepVideo=false for audio only. " +
+        "Not for room noise or pauses (use clean_audio), cutting video fillers (use edit_video), or speaker labels (use identify_speakers). " +
+        "WAV works directly; other formats need ffmpeg. The first call downloads ~39 MB once, then runs offline; files are never uploaded. " +
+        "Replaces a file only when overwrite is true and returns path, musicPath, durationSec, musicRemovedDb and voiceRatio.",
+      inputSchema: z.strictObject({
+        inputPath: z.string().trim().min(1).optional()
+          .describe("Absolute path to a local audio or video file, e.g. vlog.mp4 (WAV natively; MP3, M4A, FLAC, OGG, MP4, MOV, MKV, WebM via ffmpeg)."),
+        outputPath: z.string().trim().min(1).optional()
+          .describe("Optional absolute destination path (.wav, .mp4, .mov, .mkv or .webm). Default saves beside the input."),
+        stem: z.enum(["voice", "music", "both"]).optional()
+          .describe('Which separated stem to export: "voice" (default), "music" or "both". Melodic lead instruments without vocals can partially appear in the voice stem.'),
+        musicOutputPath: z.string().trim().min(1).optional()
+          .describe("Optional absolute .wav path for the separated music stem when stem is both or you also want the music track."),
+        keepVideo: z.boolean().optional()
+          .describe("For video inputs, copy the video stream with the separated audio (default true unless outputPath ends with .wav)."),
+        overwrite: z.boolean().optional()
+          .describe("Replace existing output files (default false: refuse). Never replaces the input file."),
+        offline: z.boolean().optional()
+          .describe("Fail instead of downloading missing model assets (default false)."),
+        full: FULL_RESULT,
+      }),
+      annotations: WRITE_LOCAL_ANNOTATIONS,
+    },
+    measured("remove-music", async ({ full, ...args }, { signal, onProgress }) => {
+      return await enqueueInference(async () => {
+        const result = await jobs.run("remove-music", { ...args, full: Boolean(full) }, { signal, onProgress });
+        return await toolReply("remove-music", result, mimeForRemoveMusic(result), { full });
+      }, signal);
+    }),
+  );
+
   // run_batch (one plan over many files, in the same worker and queue)
   server.registerTool(
     "run_batch",
@@ -916,7 +1102,7 @@ export function createMcpServer({
         format: z
           .enum(["text", "srt", "vtt", "json"])
           .optional()
-          .describe("Format of the saved transcripts: text, srt, vtt or json (default text). Only when transcribe is the last step."),
+          .describe("Output format: text, srt, vtt or json (default text for transcribe, json for identify-speakers). Only when transcribe or identify-speakers is the last step."),
         offline: z
           .boolean()
           .optional()

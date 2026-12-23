@@ -127,6 +127,19 @@ export const JUDGE = {
       ...REFRAME_LOOKS.map(([t, who]) => check(`reframe-video: shows only the person on the ${who} at ${t} s`, r.shows?.[t] === who, who, r.shows?.[t])),
     ];
   },
+  "find-moments": r => [
+    check("find-moments: saved JSON with ranked moments", !!r.json?.ok && r.json.count >= 1, "at least 1 ranked moment", r.json),
+  ],
+  "identify-speakers": r => [
+    check("identify-speakers: saved JSON with speakers and turns", !!r.json?.ok && r.json.speakers >= 1 && r.json.turns >= 1, "speakers and turns", r.json),
+  ],
+  "remove-music": r => {
+    const c = r.voice;
+    return [
+      check("remove-music: stereo 44100 Hz WAV", c && !c.problems.length && c.format === 1 && c.bits === 16 && c.sample_rate === 44100, "16-bit PCM 44100 Hz", c),
+      check("remove-music: output not silent", c?.rms_dbfs > -45 && c?.nonzero_fraction >= 0.1, "audible voice WAV", c),
+    ];
+  },
 };
 
 // The video mutations leave the run able to finish, so a run that stops early (no release yet, a

@@ -160,7 +160,7 @@ const OPEN_TOOL_TEXT_DESCRIPTION =
 const DRAWER_TOOLS = [
   drawerTool(
     "clean_audio",
-    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. To cut words from footage use edit_video. " + panelCall("audio or video") + " Up to 2 hours; share webUrl if chat blocks large downloads."
+    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For background music use remove_music. For a transcript use transcribe_audio. To cut words from footage use edit_video. " + panelCall("audio or video") + " Up to 2 hours; share webUrl if chat blocks downloads."
   ),
   drawerTool(
     "cutout",
@@ -172,7 +172,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "edit_video",
-    "Cut words, fillers and long pauses from an English video by editing its transcript, then save a shorter copy. For text use transcribe_audio. For noise use clean_audio. For captions use add_captions. For vertical use reframe_video. " + panelCall("a video") + " Up to 30 minutes; share webUrl for desktop Chrome if chat blocks video."
+    "Cut words, fillers and pauses from an English video by its transcript and save a shorter copy. For text use transcribe_audio. For noise use clean_audio. For music use remove_music. For captions use add_captions. For vertical use reframe_video. For scenes use find_moments. " + panelCall("a video") + " Up to 30 min."
   ),
   drawerTool(
     "add_captions",
@@ -180,7 +180,19 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "reframe_video",
-    "Crop a wide video into a vertical 9:16 MP4 following the speaker. Use it for shape, not words. To cut words or pauses use edit_video. For captions use add_captions. For noise use clean_audio. For text use transcribe_audio. " + panelCall("a video") + " Up to 30 minutes; share webUrl for desktop Chrome if chat blocks video."
+    "Crop a wide video into a vertical 9:16 MP4 following the speaker. Use for shape, not edits. To cut words use edit_video. For captions use add_captions. For scene search use find_moments. For text use transcribe_audio. " + panelCall("a video") + " Up to 30 min; share webUrl if chat blocks video."
+  ),
+  drawerTool(
+    "find_moments",
+    "Find matching scenes or highlight clips in footage by query or photo and save clips or JSON. Use for visual search, not editing. To cut words use edit_video. For vertical 9:16 use reframe_video. For text use transcribe_audio. For speakers use identify_speakers. " + panelCall("a video") + " Takes videos up to 60 min."
+  ),
+  drawerTool(
+    "identify_speakers",
+    "Identify who spoke when across multi-speaker recordings and save labeled turns as JSON, SRT, VTT or TXT. Use for speaker turns, not raw words. For transcripts use transcribe_audio. For video scenes use find_moments. " + panelCall("audio or video") + " Up to 8 speakers; check names before sharing."
+  ),
+  drawerTool(
+    "remove_music",
+    "Remove background music behind dialogue and save a voice-only or music-only WAV without changing the original. Use for songs or score, not fan hum. For room noise use clean_audio. To cut words in footage use edit_video. " + panelCall("audio or video") + " Up to 15 min; check voice clarity first."
   ),
 ];
 
@@ -214,7 +226,7 @@ const CALLABLE_TOOLS = [
     name: "transcribe_audio",
     title: getToolById("transcribe_audio").name,
     description:
-      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. To reduce noise use clean_audio. To read text aloud use read_aloud. For captions on video use add_captions. " + panelCall("a recording or microphone") + " Takes one English recording up to 500 MB; share webUrl if no panel shows."),
+      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. For noise use clean_audio. For speaker labels use identify_speakers. For video scenes use find_moments. For captions on video use add_captions. " + panelCall("a recording or microphone") + " Up to 500 MB; share webUrl if no panel shows."),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -253,7 +265,7 @@ const CALLABLE_TOOLS = [
       properties: {
         tool_id: {
           type: "string",
-          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video, add-captions, reframe-video or upscale. Call names such as clean_audio also work.",
+          description: "home for the library, or a lowercase tool ID: voice, transcribe, cutout, clean-audio, edit-video, add-captions, reframe-video, find-moments, identify-speakers, remove-music or upscale.",
         },
         text: {
           type: "string",
@@ -386,6 +398,12 @@ for (const tool of LIVE_TOOLS) {
         ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser. " + VIDEO_CLI_SCOPE
         : tool.id === "reframe-video"
         ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome. " + REFRAME_CLI_NEEDS
+        : tool.id === "find-moments"
+        ? "Choose a video in the panel or try the sample. First use downloads about 61 MB. Search by plain-English description, a reference photo or Best moments, click any thumbnail to preview, then save a clip, frame or timestamps."
+        : tool.id === "identify-speakers"
+        ? "Choose an audio or video recording in the panel or try the sample. First use downloads about 75 MB. Play a voice sample for each speaker, rename or merge speakers, optionally attach a transcript and save JSON, SRT, VTT or TXT."
+        : tool.id === "remove-music"
+        ? "Choose an audio or video file in the panel or try the sample. First use downloads about 39 MB. Switch between Voice only, Original and Music only at the same timestamp, then save the clean voice WAV or music WAV."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,

@@ -86,6 +86,23 @@ export const PARITY_CASES = named("first", {
     cli: ({ input, out }) => ["reframe-video", input, "-o", out, "--no-analysis-cache"],
     mcp: ({ input, out }) => ["reframe_video", { inputPath: input, outputPath: out }],
   },
+  "find-moments": {
+    surfaces: five, output: "text", input: { file: "reframe-video.mp4" },
+    cli: ({ input, out }) => ["find-moments", input, "--highlights", "-o", out],
+    mcp: ({ input, out }) => ["find_moments", { inputPath: input, highlights: true, outputPath: out }],
+    pick: json => JSON.stringify(json.moments ?? []),
+  },
+  "identify-speakers": {
+    surfaces: five, output: "text", input: { file: "transcribe.wav" },
+    cli: ({ input, out }) => ["identify-speakers", input, "-o", out],
+    mcp: ({ input, out }) => ["identify_speakers", { inputPath: input, outputPath: out }],
+    pick: json => JSON.stringify(json.speakers ?? []),
+  },
+  "remove-music": {
+    surfaces: five, output: "wav", input: { file: "clean-audio.wav" },
+    cli: ({ input, out }) => ["remove-music", input, "-o", out],
+    mcp: ({ input, out }) => ["remove_music", { inputPath: input, outputPath: out }],
+  },
 });
 
 // What people bring: a script of several sentences in another voice, and a stereo 44.1 kHz MP3 of

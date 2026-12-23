@@ -93,6 +93,9 @@ const QUICK_JOBS = [
   ["add-captions", "Add word-by-word captions to a video"],
   ["edit-video", "Cut words, ums and pauses from a video"],
   ["reframe-video", "Make a wide video vertical, following the speaker"],
+  ["find-moments", "Find moments or highlights in a video"],
+  ["identify-speakers", "Identify who spoke when in a recording"],
+  ["remove-music", "Remove background music from speech or video"],
   ["upscale", "Enlarge a small image (4× on the web, 3× in chat or locally)"],
 ];
 const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json" };

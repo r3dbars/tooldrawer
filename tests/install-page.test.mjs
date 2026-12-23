@@ -155,7 +155,7 @@ test("the terminal and agent examples produce the same recording", () => {
   }
   assert.match(html, /Play <code>hello\.wav/);
   for (const id of Object.keys(websiteApps)) {
-    if (id === "add-captions") {
+    if (NOT_ON_NPM.includes(id)) {
       assert.ok(NOT_ON_NPM.includes(id));
       continue;
     }
@@ -238,8 +238,8 @@ test("the tool table matches both servers' catalogs", () => {
     .map(([, path, name, result, hosted, local = null]) => ({ name, path, result, hosted, local }));
   assert.deepEqual(rows, INSTALL_TOOLS);
   assert.deepEqual(rows.map((row) => row.path.slice(1)).sort(), Object.keys(websiteApps).sort());
-  // Only Add Captions runs just in chat and on the website.
-  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/add-captions"]);
+  // Development-only tools run in chat, on the website, and in source CLI builds until npm publish.
+  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/add-captions", "/find-moments", "/identify-speakers", "/remove-music"]);
   assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName).sort());
 });
 

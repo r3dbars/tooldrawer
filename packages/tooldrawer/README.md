@@ -15,7 +15,7 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-This development build includes all eight website tools. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. All three video commands need [Google Chrome](#clean-up-a-video). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
+This development build includes all eleven website tools. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Those three video commands need [Google Chrome](#clean-up-a-video). `find-moments`, `identify-speakers` and `remove-music` run directly in Node.js with ONNX Runtime (and ffmpeg for video or non-WAV audio). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -27,6 +27,9 @@ This development build includes all eight website tools. Check `tooldrawer schem
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
 | `add-captions` | `add_captions` | Cohere Transcribe 2 Nano in Chrome | ~547 MB shared with edit-video |
 | `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB |
+| `find-moments` | `find_moments` | TinyCLIP-ViT-40M-32 (quantized ONNX) | ~61 MB gzip |
+| `identify-speakers` | `identify_speakers` | Nemotron-3-Diarization (Q4 ONNX) | ~75 MB gzip |
+| `remove-music` | `remove_music` | SCNet (ONNX) | ~39 MB gzip |
 
 WAV works without a separate decoder. Install ffmpeg for other audio formats and for phone recordings saved as mu-law or ADPCM WAV. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
 
@@ -35,6 +38,9 @@ npx -y tooldrawer speak --text-file script.txt -v Heart -o narration.wav
 npx -y tooldrawer clean-audio noisy.wav -o clean.wav
 npx -y tooldrawer cutout product.jpg --bg transparent -o subject.png
 npx -y tooldrawer upscale small.png -o enlarged.png
+tooldrawer find-moments demo.mp4 -q "whiteboard diagram" --top 5 --json
+tooldrawer identify-speakers interview.wav --speakers "Host,Guest" -o speakers.json --json
+tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4 --json
 ```
 
 Use a new output name for each take. Add `--json` for scripts. Read the result on stdout and progress on stderr. `--quiet` hides progress.
@@ -296,7 +302,7 @@ const transcript = await transcribe({ inputPath: take.path });
 console.log(transcript.text);
 ```
 
-Releases with `edit-video` also export `editVideo({ inputPath, outputPath })`. Its result has the same `path` field, so you can pass it to `transcribe` in the same way. Releases with `reframe-video` export `reframeVideo({ inputPath, outputPath, mode })`.
+Releases with `edit-video` also export `editVideo({ inputPath, outputPath })`. Its result has the same `path` field, so you can pass it to `transcribe` in the same way. Releases with `reframe-video` export `reframeVideo({ inputPath, outputPath, mode })`. This build also exports `findMoments`, `identifySpeakers` and `removeMusic`.
 
 ## Contributing
 

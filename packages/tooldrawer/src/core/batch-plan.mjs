@@ -14,8 +14,23 @@ const OUTPUT_TYPES = new Map([
   ["edit-video", ".mp4"],
   ["add-captions", ".mp4"],
   ["reframe-video", ".mp4"],
+  ["find-moments", ".json"],
+  ["identify-speakers", ".json"],
+  ["remove-music", ".wav"],
 ]);
 const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
+const SPEAKER_TYPES = new Map([["json", ".json"], ["srt", ".srt"], ["vtt", ".vtt"], ["txt", ".txt"], ["text", ".txt"]]);
+const VIDEO_EXTS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv"]);
+
+function removeMusicExt(inputExt) {
+  if (!VIDEO_EXTS.has(inputExt)) return ".wav";
+  if (inputExt === ".webm" || inputExt === ".mov") return inputExt;
+  return ".mp4";
+}
+
+function stepOutputExt(step, inputExt) {
+  return step.tool === "remove-music" ? removeMusicExt(inputExt) : step.ext;
+}
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const statOrNull = (path) => stat(path).catch(() => null);
@@ -35,11 +50,20 @@ function planChain(steps, format, { voice, width, keepPauses, solidBackground })
     }
   }
   if (format !== undefined) {
-    if (!TRANSCRIPT_TYPES.has(format)) {
-      throw inputError(`Unknown transcript format: ${String(format)}`, "Use text, srt, vtt or json.");
-    }
-    if (steps.at(-1) !== "transcribe") {
-      throw inputError("format needs transcribe as the last step.", "Remove format, or end the steps with transcribe.");
+    const lastTool = steps.at(-1);
+    if (lastTool === "transcribe") {
+      if (!TRANSCRIPT_TYPES.has(format)) {
+        throw inputError(`Unknown transcript format: ${String(format)}`, "Use text, srt, vtt or json.");
+      }
+    } else if (lastTool === "identify-speakers") {
+      if (!SPEAKER_TYPES.has(format)) {
+        throw inputError(`Unknown speaker format: ${String(format)}`, "Use json, srt, vtt or txt.");
+      }
+    } else {
+      throw inputError(
+        "format needs transcribe or identify-speakers as the last step.",
+        "Remove format, or end the steps with transcribe or identify-speakers.",
+      );
     }
   }
 
@@ -58,17 +82,32 @@ function planChain(steps, format, { voice, width, keepPauses, solidBackground })
     cutout: solidBackground ? { solidBackground: true } : {},
   };
   const chain = steps.map((tool, i) => {
-    // Earlier transcripts stay plain text so speak can read them.
-    const saved = tool !== "transcribe" ? null : i === steps.length - 1 ? (format ?? "text") : "text";
-    return { tool, ...settings[tool], ext: saved ? TRANSCRIPT_TYPES.get(saved) : OUTPUT_TYPES.get(tool), ...(saved && { format: saved }) };
+    const isLast = i === steps.length - 1;
+    if (tool === "transcribe") {
+      // Earlier transcripts stay plain text so speak can read them.
+      const saved = isLast ? (format ?? "text") : "text";
+      return { tool, ...settings[tool], ext: TRANSCRIPT_TYPES.get(saved), format: saved };
+    }
+    if (tool === "identify-speakers") {
+      const saved = isLast && format !== undefined ? (format === "text" ? "txt" : format) : null;
+      return { tool, ...settings[tool], ext: saved ? SPEAKER_TYPES.get(saved) : OUTPUT_TYPES.get(tool), ...(saved && { format: saved }) };
+    }
+    return { tool, ...settings[tool], ext: OUTPUT_TYPES.get(tool) };
   });
-  for (let i = 1; i < chain.length; i += 1) {
-    const { accepts } = compositionFor(chain[i].tool);
-    if (!accepts.includes(chain[i - 1].ext)) {
-      throw inputError(
-        `${chain[i].tool} cannot open the ${chain[i - 1].ext} file from ${chain[i - 1].tool}.`,
-        `${chain[i].tool} opens ${accepts.join(", ")}. Change the order of the steps.`,
-      );
+  let possible = new Set(compositionFor(chain[0].tool).accepts);
+  for (let i = 0; i < chain.length; i += 1) {
+    const produced = new Set([...possible].map((ext) => stepOutputExt(chain[i], ext)));
+    if (i + 1 < chain.length) {
+      const { accepts } = compositionFor(chain[i + 1].tool);
+      const nextPossible = new Set([...produced].filter((ext) => accepts.includes(ext)));
+      if (!nextPossible.size) {
+        const sampleExt = [...produced][0];
+        throw inputError(
+          `${chain[i + 1].tool} cannot open the ${sampleExt} file from ${chain[i].tool}.`,
+          `${chain[i + 1].tool} opens ${accepts.join(", ")}. Change the order of the steps.`,
+        );
+      }
+      possible = nextPossible;
     }
   }
   return chain;
@@ -160,21 +199,34 @@ export async function planBatch({ inputs, steps, outputDir, format, voice, width
   const folder = localPath(outputDir);
   await assertOutputFolder(folder);
 
-  const found = await collectInputs(inputs, compositionFor(chain[0].tool).accepts, await statOrNull(folder), omitted);
-  const plan = [...found].map(([real, inputPath]) => ({
-    inputPath,
-    steps: chain.map(({ ext, ...step }, i) => {
-      // Players pair subtitles with media by basename. A standalone transcript
-      // still needs its own label as the source lives in a different folder.
-      const sidecar = i > 0 && (ext === ".srt" || ext === ".vtt");
-      const name = outputName(real, labels.slice(0, i + 1), ext);
-      // Keep an earlier batch's .transcribe.srt path so its verified results
-      // can resume. Never take paths directly from a manifest.
-      const filename = sidecar && !Object.hasOwn(previous, name)
-        ? outputName(real, labels.slice(0, i), ext) : name;
-      return { ...step, outputPath: join(folder, filename) };
-    }),
-  }));
+  const firstAccepts = compositionFor(chain[0].tool).accepts.filter((inputExt) => {
+    let cur = inputExt;
+    for (let i = 0; i < chain.length; i += 1) {
+      cur = stepOutputExt(chain[i], cur);
+      if (i + 1 < chain.length && !compositionFor(chain[i + 1].tool).accepts.includes(cur)) return false;
+    }
+    return true;
+  });
+  const found = await collectInputs(inputs, firstAccepts, await statOrNull(folder), omitted);
+  const plan = [...found].map(([real, inputPath]) => {
+    let prevExt = extname(inputPath).toLowerCase();
+    return {
+      inputPath,
+      steps: chain.map(({ ext: defaultExt, ...step }, i) => {
+        const ext = step.tool === "remove-music" ? removeMusicExt(prevExt) : defaultExt;
+        prevExt = ext;
+        // Players pair subtitles with media by basename. A standalone transcript
+        // still needs its own label as the source lives in a different folder.
+        const sidecar = i > 0 && (ext === ".srt" || ext === ".vtt");
+        const name = outputName(real, labels.slice(0, i + 1), ext);
+        // Keep an earlier batch's .transcribe.srt path so its verified results
+        // can resume. Never take paths directly from a manifest.
+        const filename = sidecar && !Object.hasOwn(previous, name)
+          ? outputName(real, labels.slice(0, i), ext) : name;
+        return { ...step, outputPath: join(folder, filename) };
+      }),
+    };
+  });
 
   // Compare by device and inode, so symlinks and hard links count.
   const sources = new Set();

@@ -12,6 +12,9 @@ const calls = {
   edit_video: "edit-video",
   add_captions: "add-captions",
   reframe_video: "reframe-video",
+  find_moments: "find-moments",
+  identify_speakers: "identify-speakers",
+  remove_music: "remove-music",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {

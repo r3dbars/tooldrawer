@@ -90,6 +90,27 @@ export const TOOL_METRICS = {
   } } },
   // The cleanup cases are the shipped story sample under white noise from NOISE_SEED (metrics.mjs).
   "clean-audio": { tasks: ["cleanup"], reference: "scripts/bench/metrics.mjs", thresholds: { cleanup: { "aligned_gain_db.0db": { op: ">=", value: 3 } } } },
+  "find-moments": {
+    tasks: ["find-moments"], reference: "scripts/bench/references/find-moments.json",
+    thresholds: { "find-moments": {
+      "precision_at_1.synthetic": { op: ">=", value: 0.9 },
+      "precision_at_3.interview": { op: ">=", value: 0.9 },
+    } },
+  },
+  "identify-speakers": {
+    tasks: ["identify-speakers"], reference: "scripts/bench/references/identify-speakers.json",
+    thresholds: { "identify-speakers": {
+      "der_250ms.two_speaker": { op: "<=", value: 0.05 },
+      "der_250ms.three_speaker": { op: "<=", value: 0.05 },
+    } },
+  },
+  "remove-music": {
+    tasks: ["remove-music"], reference: "scripts/bench/references/remove-music.json",
+    thresholds: { "remove-music": {
+      "vocal_sisdr_db.0db": { op: ">=", value: 16 },
+      "music_suppression_db.pauses": { op: ">=", value: 40 },
+    } },
+  },
 };
 
 // Tools with only pass/fail sample checks so far. Shrink this list; never grow it: a new tool
@@ -102,6 +123,9 @@ export const SHIPPED = {
   voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise",
   "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano", "add-captions": "cohere-words",
   "reframe-video": "framing-planner",
+  "find-moments": "tinyclip-40m-32",
+  "identify-speakers": "nemotron-3-diarization",
+  "remove-music": "scnet",
 };
 
 // The tool a task's scores belong to.

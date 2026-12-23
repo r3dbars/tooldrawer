@@ -74,7 +74,8 @@ test("landingHead carries the origin into its links and JSON-LD and escapes it",
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
       [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
       [origin + "/upscale", "Image Upscaler"], [origin + "/edit-video", "Remove Fillers & Pauses"], [origin + "/add-captions", "Add Captions"],
-      [origin + "/reframe-video", "Reframe Video"],
+      [origin + "/reframe-video", "Reframe Video"], [origin + "/find-moments", "Find Video Moments"],
+      [origin + "/identify-speakers", "Identify Speakers"], [origin + "/remove-music", "Remove Background Music"],
     ]);
   }
   const hostile = landingHead('https://a"><script>x');

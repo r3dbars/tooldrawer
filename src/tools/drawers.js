@@ -23,6 +23,12 @@ export const DOWNLOAD_SIZE = Object.freeze({
   "edit-video": "580 MB",
   // Six small files that find scenes, faces, people, speech and who is talking.
   "reframe-video": "23 MB",
+  // TinyCLIP vision-text model plus its tokenizer.
+  "find-moments": "61 MB",
+  // Nemotron-3-Diarization 4-bit streaming speaker model.
+  "identify-speakers": "75 MB",
+  // SCNet sparse music-and-voice separation model.
+  "remove-music": "39 MB",
 });
 
 // Speech to Text reads and decodes the whole file in memory, so a larger one
@@ -132,6 +138,52 @@ export const DRAWERS = [
       formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
     }),
     size: DOWNLOAD_SIZE["reframe-video"],
+  },
+  {
+    ...drawer({
+      id: "find-moments",
+      name: "Find Video Moments",
+      category: "Video",
+      model: "TinyCLIP ViT-40M-32",
+      tagline: "Find scenes or highlight moments in a video by description or example frame.",
+      keywords: "video moments search find scene clip highlight timestamp vod stream footage visual query mp4 mov webm",
+      examplePrompt: "Find the moments in my video where someone holds up a red shoe",
+      accept: "video/*",
+      pick: "Choose a video",
+      formats: "MP4, MOV or WebM, up to 60 minutes",
+    }),
+    size: DOWNLOAD_SIZE["find-moments"],
+  },
+  {
+    ...drawer({
+      id: "identify-speakers",
+      name: "Identify Speakers",
+      category: "Audio",
+      model: "Nemotron-3-Diarization",
+      tagline: "Label who spoke when across an audio or video recording.",
+      keywords: "speaker speakers diarize diarization who spoke when speaker turns interview meeting podcast label voices overlap",
+      examplePrompt: "Identify who spoke when in my interview recording",
+      accept: "audio/*,video/*,.json,.srt,.vtt",
+      pick: "Choose a recording",
+      formats: "WAV, MP3, M4A or video (plus optional .json, .srt or .vtt transcript) · up to 8 speakers",
+    }),
+    multiple: true,
+    size: DOWNLOAD_SIZE["identify-speakers"],
+  },
+  {
+    ...drawer({
+      id: "remove-music",
+      name: "Remove Background Music",
+      category: "Audio",
+      model: "SCNet",
+      tagline: "Remove background music from a recording and keep the voice.",
+      keywords: "remove music soundtrack vocal vocals instrumental isolate voice separate song stem karaoke dialogue background music",
+      examplePrompt: "Remove the background music from my podcast recording and keep the voice",
+      accept: media,
+      pick: "Choose file",
+      formats: "WAV, MP3, M4A or video, up to 15 min · exports WAV in browser",
+    }),
+    size: DOWNLOAD_SIZE["remove-music"],
   },
   {
     ...drawer({

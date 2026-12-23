@@ -21,7 +21,10 @@ const EXPECTED_TOOLS = [
   "clean_audio",
   "cutout",
   "edit_video",
+  "find_moments",
+  "identify_speakers",
   "reframe_video",
+  "remove_music",
   "run_batch",
   "speak",
   "transcribe",
@@ -243,7 +246,7 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 9 expected MCP tools with valid input schemas", async () => {
+  it("lists all 12 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(t => t.name), [...LOCAL_TOOLS.map(t => t.mcpName), "run_batch"]);
     const names = tools.map((t) => t.name).sort();
@@ -255,9 +258,12 @@ describe("tooldrawer stdio MCP server", () => {
       const expected = entry.jsonSchema.input;
       const actual = tool.inputSchema;
       assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
-      // These six stdio tools accept {} for browser guidance. The CLI still
+      // These stdio tools accept {} for browser guidance. The CLI still
       // requires an input file and every other schema requirement stays intact.
-      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video"].includes(tool.name);
+      const browserOnly = [
+        "transcribe", "cutout", "clean_audio", "upscale", "edit_video",
+        "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music",
+      ].includes(tool.name);
       const required = [...(expected.required ?? [])];
       if (browserOnly) assert.ok(required.includes("inputPath"), tool.name);
       assert.deepEqual([...(actual.required ?? [])].sort(),

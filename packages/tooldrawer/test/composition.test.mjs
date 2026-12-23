@@ -11,8 +11,11 @@ const summaryOf = (name) => LOCAL_TOOLS.find((tool) => tool.cliName === name);
 const nextTools = (name) => compositionFor(name).next.map((step) => step.tool);
 
 describe("tool composition", () => {
-  it("covers the eight catalog tools", () => {
-    assert.deepEqual([...NAMES].sort(), ["add-captions", "clean-audio", "cutout", "edit-video", "reframe-video", "speak", "transcribe", "upscale"]);
+  it("covers the eleven catalog tools", () => {
+    assert.deepEqual([...NAMES].sort(), [
+      "add-captions", "clean-audio", "cutout", "edit-video", "find-moments",
+      "identify-speakers", "reframe-video", "remove-music", "speak", "transcribe", "upscale",
+    ]);
     for (const name of NAMES) assert.ok(compositionFor(name), name);
   });
 
@@ -46,7 +49,14 @@ describe("tool composition", () => {
     assert.ok(nextTools("edit-video").includes("transcribe"));
     assert.ok(compositionFor("transcribe").accepts.includes(".mp4"));
     assert.ok(nextTools("clean-audio").includes("transcribe"));
+    assert.ok(nextTools("clean-audio").includes("identify-speakers"));
     assert.ok(nextTools("transcribe").includes("speak"));
+    assert.ok(nextTools("find-moments").includes("reframe-video"));
+    assert.ok(nextTools("find-moments").includes("edit-video"));
+    assert.ok(nextTools("remove-music").includes("transcribe"));
+    assert.ok(nextTools("remove-music").includes("clean-audio"));
+    assert.ok(nextTools("remove-music").includes("identify-speakers"));
+    assert.ok(nextTools("remove-music").includes("edit-video"));
   });
 
   it("speaks plain text, never subtitles or data", () => {

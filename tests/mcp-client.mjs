@@ -15,12 +15,18 @@ const tabs = {
   edit_video: "edit-video",
   add_captions: "add-captions",
   reframe_video: "reframe-video",
+  find_moments: "find-moments",
+  identify_speakers: "identify-speakers",
+  remove_music: "remove-music",
 };
 const modes = {};
 const prompts = {
   "add-captions": "Add word-by-word captions to an English video.",
   "edit-video": "Remove the ums and long pauses from my interview video.",
   "reframe-video": "Turn my wide interview video into a vertical one that follows the speaker.",
+  "find-moments": "Find the moments in my video where someone holds up a red shoe.",
+  "identify-speakers": "Identify who spoke when in my podcast recording.",
+  "remove-music": "Remove the background music from my video and keep the voice.",
   upscale: "Enlarge this tiny photo",
   voice: "Read my draft aloud",
   transcribe: "Turn this voice memo into a transcript",

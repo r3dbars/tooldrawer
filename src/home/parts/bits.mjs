@@ -31,6 +31,9 @@ export const TOOLS = [
   { id: 'fillers', path: 'edit-video', name: 'Remove Fillers & Pauses', wide: true, does: 'Pulls the ums out of a video.' },
   { id: 'captions', path: 'add-captions', name: 'Add Captions', wide: true, does: 'Writes what you say onto your video.' },
   { id: 'reframe', path: 'reframe-video', name: 'Reframe Video', wide: true, does: 'Turns a wide video into a tall one.' },
+  { id: 'moments', path: 'find-moments', name: 'Find Video Moments', does: 'Finds scenes or highlights in a video.' },
+  { id: 'speakers', path: 'identify-speakers', name: 'Identify Speakers', does: 'Labels who spoke when in a recording.' },
+  { id: 'music', path: 'remove-music', name: 'Remove Background Music', does: 'Strips music behind a voice.' },
 ];
 // A wide drawer: a front with a label, and a tray with whatever is inside. `id` makes it reachable as #id. See .slot in base.css.
 export const slot = ({ id, label, inside, open = false }) => `<div class="slot${open ? ' open' : ''}" id="${id}"><button class="front" aria-expanded="${open}" aria-controls="${id}-in">${label}</button><div class="tray" id="${id}-in"><div><div class="body">${inside}</div></div></div></div>`;

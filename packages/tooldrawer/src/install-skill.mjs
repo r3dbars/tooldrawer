@@ -8,20 +8,23 @@ import { atomicWriteFile, writeOutputFile } from "./core/io.mjs";
 
 const body = `---
 name: tooldrawer
-description: ToolDrawer CLI syntax for speech, transcripts, audio cleanup, cutouts, upscaling, video edits and captions. Read before --help.
+description: ToolDrawer CLI syntax for speech, transcripts, speakers, audio/music cleanup, cutouts, upscaling, video moments, edits and captions.
 ---
-Run directly. Check help only for unlisted options or errors. Add --offline for cached models, --json for receipts. Verify output and return its path.
+Run directly; check --help only for extra flags. Add --offline for cached models, --json for receipts. Verify output path.
 
-    tooldrawer speak "Hello" -o out.wav   # mono 24 kHz PCM
+    tooldrawer speak "Hello" -o out.wav
     tooldrawer transcribe in.wav -o in.txt
     tooldrawer clean-audio in.wav -o clean.wav
+    tooldrawer identify-speakers in.wav -o spk.json
+    tooldrawer remove-music in.mp4 -o voice.mp4
     tooldrawer cutout in.jpg -o cut.png
     tooldrawer upscale in.jpg -o big.png
-    tooldrawer edit-video in.mp4 -o cut.mp4   # fillers + long pauses
-    tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4   # 720x1280
-    tooldrawer add-captions tall.mp4 -o out.mp4   # gold word highlights
+    tooldrawer find-moments in.mp4 -q "scene" --json
+    tooldrawer edit-video in.mp4 -o cut.mp4
+    tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4
+    tooldrawer add-captions tall.mp4 -o out.mp4
 
-MCP tooldrawer-local uses underscores for hyphens and run_batch for folders.
+MCP tooldrawer-local uses underscores and run_batch for folders.
 `;
 const managed = text => text + "<!-- tooldrawer-install " + createHash("sha256").update(text).digest("hex") + " -->\n";
 const content = managed(body);

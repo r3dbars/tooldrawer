@@ -378,6 +378,8 @@ export const audioControls = {
   "clean-audio": ["pick_file", "start_over", "play", "pause", "end", "seek", "more_opened",
     "compare_original", "compare_clean", "compare_shortened", "shorten", "undo_shorten",
     "save_original", "save_clean", "save_shortened", "transcribe_original", "transcribe_clean", "transcribe_shortened"],
+  "remove-music": ["play", "pause", "end", "seek", "more_opened",
+    "compare_voice", "compare_original", "compare_music", "save_voice", "save_music"],
 };
 const actions = {
   audio_control: [...new Set(Object.values(audioControls).flat())],
@@ -470,6 +472,9 @@ const actions = {
 const options = {
   intent: intentCategories,
   check: [
+    "find_moments_results",
+    "identify_speakers_results",
+    "remove_music_results",
     "reframe_video_results",
     "add_captions_results",
     "edit_video_results",

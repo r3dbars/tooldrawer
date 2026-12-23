@@ -2,7 +2,7 @@ import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
-import { automatic, deferModel, downloadMB, slow, compactBucket, noiseKey, noisePath, reframeBucket, videoBucket } from "../tools/model-storage.js";
+import { automatic, deferModel, downloadMB, slow, compactBucket, noiseKey, noisePath, reframeBucket, videoBucket, momentsBucket, speakersBucket, musicBucket } from "../tools/model-storage.js";
 
 // Typical model transfers. The upscaler includes the local browser runtime.
 const models = {
@@ -54,6 +54,15 @@ const models = {
       { name: "Silero VAD", repo: "istupakov/silero-vad-onnx" },
     ],
   },
+  "find-moments": {
+    name: "TinyCLIP ViT-40M-32", repo: "onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX",
+  },
+  "identify-speakers": {
+    name: "Nemotron-3-Diarization", repo: "onnx-community/Nemotron-3-Diarization-ONNX",
+  },
+  "remove-music": {
+    name: "SCNet", repo: "rostrumstudios/scnet",
+  },
 };
 
 // Each video tool needs every file in its own bucket: its models come from
@@ -68,6 +77,9 @@ async function storedVideo(bucket, remove, speechOnly = false) {
   // Without the list, saved files can still be removed.
   const files = typeof __SITE_BUILD__ !== "undefined" && __SITE_BUILD__ &&
     await (bucket === reframeBucket ? import("../tools/reframe-video/assets.js").then(m => m.REFRAME_ASSETS)
+      : bucket === momentsBucket ? import("../tools/find-moments/assets.js").then(m => m.FIND_MOMENTS_ASSETS)
+      : bucket === speakersBucket ? import("../tools/identify-speakers/assets.js").then(m => m.IDENTIFY_SPEAKERS_ASSETS)
+      : bucket === musicBucket ? import("../tools/remove-music/assets.js").then(m => m.REMOVE_MUSIC_ASSETS)
       : import("../tools/edit-video/assets.js").then(m => m.VIDEO_ASSETS)).catch(() => null);
   const required = speechOnly ? files?.filter(f => f.path.startsWith("nano/")) : files;
   if (remove && required) {
@@ -85,6 +97,9 @@ async function stored(model, remove = false) {
   if (model === models["add-captions"]) return storedVideo(videoBucket, remove, true);
   if (model === models["edit-video"]) return storedVideo(videoBucket, remove);
   if (model === models["reframe-video"]) return storedVideo(reframeBucket, remove);
+  if (model === models["find-moments"]) return storedVideo(momentsBucket, remove);
+  if (model === models["identify-speakers"]) return storedVideo(speakersBucket, remove);
+  if (model === models["remove-music"]) return storedVideo(musicBucket, remove);
   const buckets = [model.compact ? compactBucket : "transformers-cache"];
   if (model === models.kokoro) buckets.push("kokoro-voices");
   let prefix = "https://huggingface.co/" + model.repo + "/resolve/";

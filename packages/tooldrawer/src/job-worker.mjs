@@ -12,11 +12,18 @@ const TOOLS = {
   "edit-video": async () => (await import("./tools/edit-video.mjs")).editVideo,
   "add-captions": async () => (await import("./tools/edit-video.mjs")).addCaptions,
   "reframe-video": async () => (await import("./tools/reframe-video.mjs")).reframeVideo,
+  "find-moments": async () => (await import("./tools/find-moments.mjs")).findMoments,
+  "identify-speakers": async () => (await import("./tools/identify-speakers.mjs")).identifySpeakers,
+  "remove-music": async () => (await import("./tools/remove-music.mjs")).removeMusic,
   batch: async () => (await import("./core/batch.mjs")).runBatch,
 };
-// The video tools run a browser. Ending this process without telling it would leave
-// that browser and its temporary files behind. A batch can include them.
-const CLEANS_UP = new Set(["add-captions", "edit-video", "reframe-video", "batch"]);
+// The video and long-running media tools spawn child processes or hold model
+// sessions. Ending this process without telling them can leave browsers, ffmpeg
+// or temporary files behind. A batch can include them.
+const CLEANS_UP = new Set([
+  "add-captions", "edit-video", "reframe-video",
+  "find-moments", "identify-speakers", "remove-music", "batch",
+]);
 const CLEAN_UP_MS = 3000;
 
 let controller, running, leaving = false;

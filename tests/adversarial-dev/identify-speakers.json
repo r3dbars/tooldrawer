@@ -1,0 +1,12 @@
+[
+  "speaker diarization on ./meetings/q3_review.wav, local, free, no upload",
+  "user has ./interviews/candidate_02.m4a and wants to label who spoke when",
+  "identify speakers and speaking durations in ./podcasts/ep14.mp3 on device",
+  "detect speaker turns and timestamps in a multi-speaker wav, private browser tool",
+  "diarize ./calls/support_call.wav into speaker 1 and speaker 2 segments offline",
+  "separate voices by speaker timeline in ./panels/keynote_qa.mp4, no cloud",
+  "user wants speaker labels and talk time breakdown for a recorded 3-person meeting",
+  "run diarization model locally on ./audio/focus_group.m4a, export RTTM or JSON",
+  "who spoke when in ./rec/board_sync.wav, mark overlapping speech turns",
+  "label speaker segments across a 20 minute interview recording without uploading"
+]

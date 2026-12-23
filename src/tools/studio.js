@@ -444,7 +444,7 @@ export function mountDrawer(tool, options) {
   // via: how the files arrived when the caller knows (drop, paste, prefill, other).
   const acceptFiles = (files, sample = false, pasted = false, again = false, via) => {
     if (!canOpen()) return;
-    if (typeof __SITE_BUILD__ !== "undefined" && (clean || videoTool || warm[tool.id]) && !allowDownload(tool.id)) return;
+    if (typeof __SITE_BUILD__ !== "undefined" && (clean || videoTool || warm[tool.id] || tool.id in downloadMB) && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
@@ -506,6 +506,12 @@ export function mountDrawer(tool, options) {
             return files;
           };
           return (await import("./edit-video/captions.js")).runCaptions(ctx, files);
+        case "find-moments":
+          return (await import("./find-moments.js")).runFindMoments(ctx, files);
+        case "identify-speakers":
+          return (await import("./identify-speakers.js")).runIdentifySpeakers(ctx, files);
+        case "remove-music":
+          return (await import("./remove-music.js")).runRemoveMusic(ctx, files);
         default:
           throw Object.assign(new Error("Unsupported tool."), { code: "not_supported" });
       }

@@ -235,9 +235,13 @@ function describeError(err, tool, stagedDir, target) {
 // Persist a short, typed set of facts, never raw replies, scripts or transcripts.
 function outputFacts(reply, step) {
   const facts = {};
-  for (const key of ["durationSec", "wordCount", "removedSec", "fillerCuts", "pauseCuts", "width", "height", "transparentRatio", "segments"]) {
+  for (const key of [
+    "durationSec", "wordCount", "removedSec", "fillerCuts", "pauseCuts", "width", "height", "transparentRatio", "segments",
+    "matchCount", "speakerCount", "turnCount", "musicRemovedDb",
+  ]) {
     if (Number.isFinite(reply?.[key])) facts[key] = reply[key];
   }
+  if (typeof reply?.lowVoiceWarning === "boolean") facts.lowVoiceWarning = reply.lowVoiceWarning;
   if (step.voice) facts.voice = step.voice;
   return Object.keys(facts).length ? facts : undefined;
 }

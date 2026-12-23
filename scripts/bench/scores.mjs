@@ -114,6 +114,18 @@ Object.assign(QUALITY, AUDIO_QUALITY);
 QUALITY["add-captions"] = editVideoQuality;
 QUALITY["edit-video"] = editVideoQuality;
 QUALITY["reframe-video"] = reframeVideoQuality;
+QUALITY["find-moments"] = (s) => [
+  ...each(s, "precision_at_1", "precisionAt1", "ratio", "higher"),
+  ...each(s, "precision_at_3", "precisionAt3", "ratio", "higher"),
+];
+QUALITY["identify-speakers"] = (s) => [
+  ...each(s, "der_250ms", "der250ms", "ratio", "lower"),
+  ...each(s, "speaker_count_error", "speakerCountError", "count", "lower"),
+];
+QUALITY["remove-music"] = (s) => [
+  ...each(s, "vocal_sisdr_db", "vocalSisdrDb", "db", "higher"),
+  ...each(s, "music_suppression_db", "musicSuppressionDb", "db", "higher"),
+];
 
 export function benchScores(row, { run_id, git, at } = {}) {
   const shipped = SHIPPED[row.task] === row.id;

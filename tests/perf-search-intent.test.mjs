@@ -71,7 +71,7 @@ test("intentFor and serializedIntentFor agree on all discovery, holdout, and edg
   assert.equal(intentFor(""), null);
   assert.equal(intentFor("!!!___"), null);
   assert.equal(intentFor("trimmed pauses in my audio"), "clean-audio");
-  assert.equal(intentFor("remove background music"), null);
+  assert.equal(intentFor("remove background music"), "remove-music");
   assert.equal(intentFor("higher resolution photo"), "upscale");
 });
 

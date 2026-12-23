@@ -7,6 +7,9 @@ export const downloadMB = {
   "add-captions": 547,
   "edit-video": 580,
   "reframe-video": 23,
+  "find-moments": 61,
+  "identify-speakers": 75,
+  "remove-music": 39,
 };
 
 export function requiresPermission(mb) {
@@ -28,7 +31,7 @@ export function deferModel(key) {
 export const slow = connection => !!connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType);
 
 // Too large or multi-file to fetch before someone has chosen a file, on any connection.
-const onFirstUse = new Set(["edit-video", "reframe-video"]);
+const onFirstUse = new Set(["edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
 
 export function automatic(key, connection, online = true) {
   if (onFirstUse.has(key) || manual.has(key) || !online || requiresPermission(downloadMB[key]) || slow(connection)) return false;
@@ -51,5 +54,8 @@ export const compactBucket = "tooldrawer-compact-v1";
 export const videoBucket = "td-edit-video-v1";
 // The same for Reframe Video. src/tools/reframe-video/assets.js fills it.
 export const reframeBucket = "td-reframe-video-v1";
+export const momentsBucket = "td-find-moments-v1";
+export const speakersBucket = "td-identify-speakers-v1";
+export const musicBucket = "td-remove-music-v1";
 export const noisePath = "/models/rnnoise/";
 export const noiseKey = hash => location.origin + noisePath + hash;

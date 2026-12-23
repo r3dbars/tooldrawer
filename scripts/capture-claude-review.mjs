@@ -97,6 +97,9 @@ const STEPS = {
     for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
       if (Date.now() > end) throw Error("the vertical preview has no picture");
   },
+  "find-moments": sample,
+  "identify-speakers": sample,
+  "remove-music": sample,
 };
 
 async function startWorker() {

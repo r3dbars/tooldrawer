@@ -29,6 +29,7 @@ const typoTargets = [
   "noise", "noisy", "silences", "pauses", "upscale", "enlarge", "sharpen", "enhance", "resolution", "bigger",
   "blurry", "generate", "convert", "english", "translate", "summarize", "document", "documents", "spreadsheet",
   "youtube", "video", "audio", "extract", "separate", "isolate", "reduce", "vertical", "horizontal",
+  "moments", "highlights", "diarize", "diarization", "speakers", "speaker", "soundtrack", "vocals", "instrumental",
 ];
 
 // Real words one edit from a target, checked against a word list. Never
@@ -193,6 +194,25 @@ const terms = {
     [String.raw`(?:auto ?)?re ?fram(?:e|es|ed|ing|er) (?!(?:\w+ ){0,3}(?:photos?|pictures?|images?))`, 20],
     [String.raw`(?:horizontal|landscape|wide ?screen|16(?: | ?x ?| by )9) (?:\w+ ){0,5}(?:vertical|portrait|9(?: | ?x ?| by )16)`, 14],
   ],
+  "find-moments": [
+    [String.raw`(?:find|search|locate|scan|spot|jump to|pull) (?:\w+ ){0,5}(?:moments?|scenes?|highlights?|shots?|timestamps?|parts?|clips?) (?:\w+ ){0,4}(?:in|from|inside|across) (?:\w+ ){0,3}(?:videos?|footage|vod|stream|recording|mp4|mov|webm|clip)`, 20],
+    [String.raw`(?:best|top|viral|standout|exciting|key) (?:\w+ ){0,2}(?:moments?|highlights?|clips?) (?:\w+ ){0,3}(?:in|from|of) (?:\w+ ){0,3}(?:videos?|vod|stream|footage|podcast|interview|mp4|mov)`, 18],
+    [String.raw`visual search|search (?:\w+ ){0,2}(?:my |this |the )?(?:videos?|footage|vod)|find (?:\w+ ){0,3}(?:every time|where|when) (?:\w+ ){0,6}(?:holds? up|shows?|appears?|walks?|laughs?|on screen)|reference (?:photo|image) (?:\w+ ){0,3}(?:in|across|from) (?:\w+ ){0,2}(?:video|footage)|(?:moments?|scenes?|highlights?) in (?:\w+ ){0,2}(?:video|footage|vod|stream|mp4|mov)`, 16],
+    [String.raw`highlight finder|clip finder|video moments?|scene search|timestamp(?:ed)? highlights?`, 14],
+    [String.raw`ums?|fillers?|vertical|9 16|captions?|subtitles?|srt|vtt|diari\w*|music|soundtrack`, -10],
+  ],
+  "identify-speakers": [
+    [String.raw`diari[sz](?:e|es|ed|ing|ation)|who (?:spoke|speaks|talked|talks) when|who said what|label (?:\w+ ){0,3}speakers?|identify (?:\w+ ){0,3}speakers?|separate (?:\w+ ){0,3}speakers?|speaker (?:labels?|turns?|diarization|identification|timeline|breakdown|timestamps?)`, 22],
+    [String.raw`tell (?:\w+ ){0,3}speakers? apart|which speaker|how long each (?:person|speaker) (?:spoke|talked)|speaking time (?:per|for each|by) speaker|overlapping speech|multi speaker`, 16],
+    [String.raw`(?:without|no|don t need) (?:\w+ ){0,2}(?:speaker|diari\w*)`, -20],
+    [String.raw`vertical|9 16|reframe|crop|music|soundtrack`, -10],
+  ],
+  "remove-music": [
+    [String.raw`(?:remove|strip|cut|delete|drop|take out|get rid of|clear|separate|split) (?:\w+ ){0,4}(?:background )?(?:music|soundtrack|song|score|bgm|backing track|instrumental|beats?)`, 22],
+    [String.raw`(?:isolate|extract|keep) (?:\w+ ){0,3}(?:voice|vocals?|speech|dialogue|talking) (?:\w+ ){0,3}(?:from|without|over) (?:\w+ ){0,3}(?:music|soundtrack|song|score|bgm|instrumental)`, 20],
+    [String.raw`vocal(?:s)? (?:isolation|separation|extractor|only)|voice only (?:from|without) (?:\w+ ){0,2}(?:music|song|soundtrack)|karaoke|no music|without (?:the )?(?:background )?(?:music|soundtrack|song)`, 16],
+    [String.raw`fan|hiss|hum|static|wind|air conditioner|room tone|pauses?|silences?`, -8],
+  ],
   cutout: [
     [String.raw`(?:photos?|pictures?|images?|logos?|portraits?|selfies?|headshots?|pngs?) without (?:(?:a|the|its|their) )?(?:backgrounds?|backdrops?|bg)`, 10],
     [String.raw`(?:remove|erase|delete|drop|lose|cut|take out|strip|get rid of|clear) (?:\w+ ){0,4}(?:background|backdrop|bg|scenery|scene|room|sky)|background (?:remov|eras)\w*|bg (?:remov|eras)\w*|no background|transparent|see through|alpha|knockout|knock out|clipping (?:mask|path)|clip path|cut ?out|isolate (?:the )?(?:main )?subject|main subject|on (?:a |an )?(?:plain|solid|clean|blank|pure|simple) (?:white |black |grey |gray |colou?red )?background|(?:put|place) (?:\w+ ){0,4}(?:on|onto) (?:a )?(?:plain|white|dark|black|new|different|solid)|(?:everything|whatever|what s|stuff|all|anything) behind|subject isolation|foreground matte|(?:from|off|out of) (?:the|its|their|a) (?:background|backdrop)|white (?:box|square|background|border|backdrop|edges?)`, 10],
@@ -216,6 +236,9 @@ const media = {
   "add-captions": ["video"],
   "edit-video": ["video"],
   "reframe-video": ["video"],
+  "find-moments": ["video"],
+  "identify-speakers": ["audio", "video"],
+  "remove-music": ["audio", "video"],
   cutout: ["image"],
   upscale: ["image", "screenshot"],
 };

@@ -34,7 +34,7 @@ const SOURCE = "https://codeload.github.com/huggingface/transformers.js/tar.gz/"
 // src/tools/reframe-video/worker.js). Edit Video loads none of these three.
 export const JSPI_FILES = ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", "ort-wasm-simd-threaded.jspi.wasm"];
 export const ORT_FILES = ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm", ...JSPI_FILES];
-export const FILES = ["worker.js", "reframe-worker.js", "transformers.min.js", ...ORT_FILES];
+export const FILES = ["worker.js", "reframe-worker.js", "moments-worker.js", "speakers-worker.js", "music-worker.js", "transformers.min.js", ...ORT_FILES];
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 
 const sha256 = data => createHash("sha256").update(data).digest("hex");
@@ -129,10 +129,22 @@ export function writeRuntime(files, out = OUT) {
 }
 
 export async function runtimeFiles() {
-  const [worker, reframe, library] = await Promise.all([
-    bundleWorker(), bundleWorker(path.join(ROOT, "src/tools/reframe-video/worker.js")), transformers(),
+  const [worker, reframe, moments, speakers, music, library] = await Promise.all([
+    bundleWorker(),
+    bundleWorker(path.join(ROOT, "src/tools/reframe-video/worker.js")),
+    bundleWorker(path.join(ROOT, "src/tools/find-moments/worker.js")),
+    bundleWorker(path.join(ROOT, "src/tools/identify-speakers/worker.js")),
+    bundleWorker(path.join(ROOT, "src/tools/remove-music/worker.js")),
+    transformers(),
   ]);
-  const files = { "worker.js": worker, "reframe-worker.js": reframe, "transformers.min.js": library };
+  const files = {
+    "worker.js": worker,
+    "reframe-worker.js": reframe,
+    "moments-worker.js": moments,
+    "speakers-worker.js": speakers,
+    "music-worker.js": music,
+    "transformers.min.js": library,
+  };
   for (const name of ORT_FILES) files[name] = readFileSync(path.join(ORT, name));
   return files;
 }

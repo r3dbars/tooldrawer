@@ -85,4 +85,4 @@ In `text` transcripts the whole meeting is one line, so print only the words aro
 perl -lne 'print "$ARGV: $1" while /(.{0,200}deadline.{0,200})/ig' transcripts/*.txt
 ```
 
-Try other wordings before saying something was never mentioned. Replay the audio for names, dates and deadlines. Separate exact quotes from notes. There are no speaker labels, so attribute a commitment only when the audio identifies the speaker. Pass `--full` (MCP: `full: true`) only when you need the entire transcript in the reply and the tool's help or schema lists it.
+Try other wordings before saying something was never mentioned. Replay the audio for names, dates and deadlines. Separate exact quotes from notes. `transcribe` does not add speaker labels; use `identify-speakers` (or https://tooldrawer.app/identify-speakers) to detect who spoke when and align the transcript, and still confirm commitments against the audio. Pass `--full` (MCP: `full: true`) only when you need the entire transcript in the reply and the tool's help or schema lists it.

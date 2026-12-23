@@ -1,0 +1,6 @@
+<g fill="url(#main)"><rect x="18" y="45" width="9.5" height="30" rx="4.75"/><rect x="31.5" y="30" width="9.5" height="60" rx="4.75"/><rect x="45" y="40" width="9.5" height="40" rx="4.75"/></g>
+<rect x="33.5" y="35" width="2.8" height="22" rx="1.4" fill="#ffffff" opacity=".3"/>
+<g fill="url(#soft)"><ellipse cx="69" cy="77" rx="7.5" ry="5.5" transform="rotate(-18 69 77)"/><ellipse cx="92" cy="71" rx="7.5" ry="5.5" transform="rotate(-18 92 71)"/></g>
+<path d="M74.5 75V40L97.5 34V69M74.5 49L97.5 43" fill="none" stroke="url(#soft)" stroke-width="5.5"/>
+<path d="M63 35L101 84" fill="none" stroke="url(#base)" stroke-width="12.5"/>
+<path d="M63 35L101 84" fill="none" stroke="url(#accent)" stroke-width="7"/>

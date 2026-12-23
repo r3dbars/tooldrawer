@@ -37,8 +37,6 @@ test("the Claude speech fallback explains that its browser link starts empty", a
 for (const path of ["/mcp", "/mcp/claude"]) {
   test(`${path}: distinguish an English transcript from speaker labels or other languages`, async () => {
     for (const [query, reason] of [
-      ["label who is speaking in a meeting recording", "speaker-labels"],
-      ["make a transcript with speaker names", "speaker-labels"],
       ["transcribe Japanese audio", "english-only"],
     ]) {
       const { readyNow, unsupported, note } = await find(query, path);
@@ -46,9 +44,10 @@ for (const path of ["/mcp", "/mcp/claude"]) {
       assert.equal(unsupported, reason, query);
       assert.doesNotMatch(note, /ready tools? for this/i);
     }
-    const partial = await find("transcribe this meeting and label each speaker", path);
-    assert.equal(partial.readyNow[0]?.id, "transcribe");
-    assert.match(partial.note, /without speaker labels/);
+    for (const query of ["label who is speaking in a meeting recording", "make a transcript with speaker names"]) {
+      const speakers = await find(query, path);
+      assert.equal(speakers.readyNow[0]?.id, "identify-speakers", query);
+    }
   });
 
   test(`${path}: no clear match is not a refusal and lists what every tool makes`, async () => {
@@ -155,6 +154,9 @@ test("open_tool accepts the other names people use for a tool", async () => {
     "add-captions": ["add-captions", "video captions", "caption-video"],
     "edit-video": ["video-editor", "video_editor", "edit-by-transcript", "remove-fillers", "remove-um", "remove-ums"],
     "reframe-video": ["auto-reframe", "video_reframer", "vertical-video"],
+    "find-moments": ["find-video-moments", "video-search", "highlight-finder"],
+    "identify-speakers": ["speaker-diarization", "diarize", "who-spoke-when"],
+    "remove-music": ["remove-background-music", "strip-music", "isolate-voice"],
   };
   for (const [id, list] of Object.entries(names)) for (const name of list) assert.equal((await open(name)).tab, id, name);
   // Every display, former and call name, in any spelling, on this server and in the CLI's hints.
@@ -165,8 +167,8 @@ test("open_tool accepts the other names people use for a tool", async () => {
       }
     }
   }
-  // The published package still lacks the development caption command.
-  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["add-captions"]);
+  // The published package still lacks the development-only commands.
+  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["add-captions", "find-moments", "identify-speakers", "remove-music"]);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
     for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);

@@ -106,6 +106,9 @@ export function stdioMatrix(log) {
     add_captions:"runs add_captions and reuses timed words",
     edit_video:"runs edit_video and transcribes its saved MP4",
     reframe_video:"runs reframe_video and saves a vertical MP4 beside the video",
+    find_moments:"runs find_moments on a synthetic video",
+    identify_speakers:"runs identify_speakers on a synthetic WAV",
+    remove_music:"runs remove_music on a synthetic WAV",
     upscale:"upscales a transparent image with the requested width and detail",
   };
   const lines=log.split("\n").map(line=>line.trim());

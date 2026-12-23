@@ -53,6 +53,9 @@ export const SHARED = {
     P("src/tools/edit-video/cuts.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs"),
     P("src/tools/edit-video/edits.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs")],
   "reframe-video": [P("src/tools/reframe-video/planner.js", "src/tools/reframe-video.js", "tests/reframe-video-quality.test.mjs")],
+  "find-moments": [P("src/tools/find-moments/core.js", "src/tools/find-moments.js", "tests/find-moments.test.mjs")],
+  "identify-speakers": [P("src/tools/identify-speakers/core.js", "src/tools/identify-speakers.js", "tests/identify-speakers.test.mjs")],
+  "remove-music": [P("src/tools/remove-music/core.js", "src/tools/remove-music.js", "tests/remove-music.test.mjs")],
   cutout: [P("src/tools/inference.js", "src/tools/local-vision.js", LEGACY)],
 };
 

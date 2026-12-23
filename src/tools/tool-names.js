@@ -22,6 +22,15 @@ export const OTHER_NAMES = {
   "reframe-video": [
     "auto reframe", "video reframer", "vertical video", "vertical video maker", "crop video", "crop to 9:16", "9:16 video", "horizontal to vertical", "landscape to portrait video",
   ],
+  "find-moments": [
+    "find video moments", "video search", "search video", "find scene", "find highlights", "highlight finder", "clip finder", "video moments", "best moments", "tinyclip",
+  ],
+  "identify-speakers": [
+    "identify speakers", "speaker diarization", "diarize", "diarization", "who spoke when", "speaker labels", "label speakers", "separate speakers", "nemotron diarization",
+  ],
+  "remove-music": [
+    "remove background music", "strip music", "remove soundtrack", "vocal isolation", "isolate voice", "separate vocals", "vocal extractor", "remove song", "scnet",
+  ],
   cutout: [
     "background remover", "background removal", "remove background", "remove bg", "bg remover", "bg remove", "no bg",
   ],

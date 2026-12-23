@@ -133,7 +133,7 @@ describe("MCP calls", () => {
     assert.match(await errorText("video_editor"), /Call edit_video\.$/);
     assert.match(await errorText("reframe-video"), /Call reframe_video\.$/);
     assert.match(await errorText("redact"), /removed after ToolDrawer 0\.6\.0.*tooldrawer@0\.6\.0 redact/);
-    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, add_captions, reframe_video, run_batch\.$/);
+    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, add_captions, reframe_video, find_moments, identify_speakers, remove_music, run_batch\.$/);
   });
 
   it("clean_audio accepts offline like the other tools", async () => {
@@ -141,7 +141,7 @@ describe("MCP calls", () => {
   });
 
   it("every tool accepts full as a boolean and nothing else", async () => {
-    for (const name of ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video"]) {
+    for (const name of ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music"]) {
       const inputPath = path.join(dir, "gone.file");
       assert.match(await errorText(name, { inputPath, full: true }), /File not found/, name);
       assert.match(await errorText(name, { inputPath, full: "yes" }), /full/, name);
@@ -230,7 +230,7 @@ describe("MCP calls", () => {
         [{ outputDir: " " }, /outputDir/],
         [{ format: "docx" }, /format/],
         [{ overwrite: true }, /overwrite/],
-        [{ format: "srt" }, /transcribe as the last step/],
+        [{ format: "srt" }, /transcribe or identify-speakers as the last step/],
         [{ steps: ["transcribe", "clean-audio"] }, /clean-audio cannot open the \.txt file from transcribe/],
         [{ steps: ["cutout"] }, /No supported files in this folder/],
         [{ inputs: [inputs, path.join(dir, "gone.wav")] }, /File not found/],
@@ -351,5 +351,65 @@ describe("MCP calls", () => {
     const total = heard.length;
     await new Promise((resolve) => setTimeout(resolve, 1200));
     assert.equal(heard.length, total, "nothing after the reply");
+  });
+
+  it("enforces find_moments query max length, links exported clips, and normalizes identify_speakers format text -> txt", async () => {
+    const seen = [];
+    const clipPath = path.join(dir, "clip-01.mp4");
+    const jsonPath = path.join(dir, "moments.json");
+    const txtPath = path.join(dir, "speakers.txt");
+    await writeFile(clipPath, "mp4");
+    await writeFile(jsonPath, "{}");
+    await writeFile(txtPath, "Speaker 1: hi\n");
+    const fakeJobs = {
+      stop() {},
+      async run(tool, options) {
+        seen.push({ tool, options });
+        if (tool === "find-moments") {
+          return {
+            tool: "find-moments", inputPath: options.inputPath, outputPath: jsonPath, path: jsonPath,
+            mode: "query", query: options.query, durationSec: 10, fps: 1, sampledFrames: 10, matchCount: 1,
+            moments: [{ rank: 1, start: 1, end: 5, peakSec: 3, score: 0.4, confidence: "high", reason: "match", clipPath }],
+            exportedClips: [{ rank: 1, path: clipPath, start: 1, end: 5, bytes: 3 }],
+            thumbnails: [], indexCached: false, bytes: 2, sha256: "a".repeat(64),
+          };
+        }
+        return {
+          tool: "identify-speakers", inputPath: options.inputPath, outputPath: txtPath, path: txtPath,
+          format: options.format, durationSec: 10, speakerCount: 1, turnCount: 1, overlapCount: 0,
+          speakers: [{ id: "speaker_1", label: "Host", color: "#3b82f6", speakingSec: 9, share: 1, turnCount: 1 }],
+          transcriptAligned: false, bytes: 14, sha256: "b".repeat(64),
+        };
+      },
+    };
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const srv = createMcpServer({ jobs: fakeJobs });
+    const cli = new Client({ name: "unit-test", version: "1.0.0" });
+    await Promise.all([srv.connect(a), cli.connect(b)]);
+    try {
+      const tooLong = await cli.callTool({ name: "find_moments", arguments: { inputPath: clipPath, query: "x".repeat(501) } });
+      assert.equal(tooLong.isError, true);
+
+      const fm = await cli.callTool({ name: "find_moments", arguments: { inputPath: clipPath, query: "red shoe" } });
+      assert.ok(!fm.isError, fm.content?.[0]?.text);
+      const links = fm.content.filter((c) => c.type === "resource_link");
+      assert.equal(links.length, 2);
+      assert.deepEqual(links[1], {
+        type: "resource_link",
+        uri: pathToFileURL(clipPath).href,
+        name: "clip-01.mp4",
+        mimeType: "video/mp4",
+        size: 3,
+      });
+      assert.ok(!("thumbnails" in fm.structuredContent));
+
+      const is = await cli.callTool({ name: "identify_speakers", arguments: { inputPath: clipPath, format: "text", outputPath: txtPath } });
+      assert.ok(!is.isError, is.content?.[0]?.text);
+      assert.equal(seen.at(-1).options.format, "txt");
+      assert.equal(is.content.find((c) => c.type === "resource_link").mimeType, "text/plain");
+      assert.ok(!("color" in is.structuredContent.speakers[0]));
+    } finally {
+      await Promise.all([cli.close(), srv.close()]);
+    }
   });
 });

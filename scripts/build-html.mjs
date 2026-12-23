@@ -2,6 +2,7 @@ import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
 import { buildEditVideo } from "./edit-video-asset.mjs";
+import { buildMediaTools } from "./media-tools-asset.mjs";
 import { projectLinks } from "../src/ui/project-links.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
@@ -341,7 +342,7 @@ parentPort.on("message", async (jobs) => {
 // under public/static/<version>/, where the Worker reads them through ASSETS to
 // answer /tools.js?v=… and friends. Both are git-ignored and rewritten each build.
 // No build writes panel-*.js any more. The name stays so old copies get deleted, not deployed.
-export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local)-[\w-]+\.js$/;
+export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local|media-tools-local)-[\w-]+\.js$/;
 export const STATIC_DIR = "static";
 
 export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
@@ -373,7 +374,7 @@ async function runBuild() {
   const sources = ["src/tools", "src/ui"].flatMap(dir =>
     fs.readdirSync(path.join(root, dir), { recursive: true }).map(name => dir + "/" + name));
   for (const file of [...sources, "src/edition.js", "src/brand.js", "src/tagline.js", "src/worker/catalog.js",
-    "scripts/build-html.mjs", "scripts/edit-video-asset.mjs", "scripts/edit-video-runtime.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
+    "scripts/build-html.mjs", "scripts/edit-video-asset.mjs", "scripts/media-tools-asset.mjs", "scripts/edit-video-runtime.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
     if (/\.(?:m?js|html|css|json|svg)$/.test(file))
       digest.update(file).update("\0").update(fs.readFileSync(path.join(root, file))).update("\0");
   }
@@ -550,7 +551,10 @@ async function runBuild() {
 
     // The Edit Video editor and its media library are one file that both surfaces
     // fetch on first use. It is built first, because every page bundle names it.
-    const editVideo = await buildEditVideo({ root, minifyCss });
+    const [editVideo, mediaTools] = await Promise.all([
+      buildEditVideo({ root, minifyCss }),
+      buildMediaTools({ root, minifyCss }),
+    ]);
 
     const buildChat = (define) => {
       const focused = define.__DIRECTORY_BUILD__ === "true";
@@ -559,7 +563,7 @@ async function runBuild() {
         target: "browser", minify: true, write: false,
         // __CHAT_RESOURCE__ drops YouTube Transcript from both chat panels (src/edition.js hostedMcpOmits).
         define: { ...define, __CHAT_RESOURCE__: "true", __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp, editVideo.plugin],
+        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp, editVideo.plugin, mediaTools.plugin],
       });
     };
 
@@ -617,7 +621,7 @@ async function runBuild() {
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [inlineVersion, compactManifest, splitWebsiteTools, editVideo.plugin],
+        plugins: [inlineVersion, compactManifest, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
         define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
@@ -790,7 +794,7 @@ async function runBuild() {
       .replaceAll("__KOKORO_JS_HASH__", localHash)
       .replaceAll("__MOONSHINE_JS_PATH__", speechPath)
       .replaceAll("__MOONSHINE_JS_HASH__", speechHash);
-    const chunks = { [editVideo.path]: editVideo.code, [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
+    const chunks = { [editVideo.path]: editVideo.code, [mediaTools.path]: mediaTools.code, [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
     for (const chunk of siteChunks) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);

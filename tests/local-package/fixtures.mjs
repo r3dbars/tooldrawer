@@ -49,6 +49,9 @@ export const REQUIRED_TOOLS = Object.freeze([
   "edit_video",
   "add_captions",
   "reframe_video",
+  "find_moments",
+  "identify_speakers",
+  "remove_music",
 ]);
 
 const KITE = "The red kite sailed over the dunes.";
@@ -521,6 +524,83 @@ export const FIXTURES = Object.freeze([
       assertResourceLink(second, "video/mp4");
       await assertInputKept(ctx);
       return { follow, fit };
+    },
+  },
+  {
+    cliName: "find-moments",
+    mcpName: "find_moments",
+    dependsOnModels: true,
+    offlineMiss: async (ctx) => ["find-moments", await updateMp4(ctx), "--highlights", "--offline", "--json"],
+    async offline(ctx) {
+      const { json } = await ctx.cli(["find-moments", path.join(ctx.dir, "missing.mp4"), "--offline", "--json"], { expectExit: 2 });
+      assert.equal(json.error.code, "invalid_input");
+    },
+    async cli(ctx) {
+      const input = await updateMp4(ctx);
+      const out = path.join(ctx.dir, "moments.json");
+      const { json } = await ctx.cli(["find-moments", input, "--highlights", "-o", out, "--offline", "--json"]);
+      assert.ok(json.ok && json.matchCount >= 1);
+      await readWritten(json, out);
+      return { matchCount: json.matchCount };
+    },
+    async mcp(ctx) {
+      const input = await updateMp4(ctx);
+      const out = path.join(ctx.dir, "moments-mcp.json");
+      const reply = await ctx.mcp("find_moments", { inputPath: input, highlights: true, outputPath: out, offline: true });
+      assert.ok(reply.data.matchCount >= 1);
+      await readWritten(reply.data, out);
+      return { matchCount: reply.data.matchCount };
+    },
+  },
+  {
+    cliName: "identify-speakers",
+    mcpName: "identify_speakers",
+    dependsOnModels: true,
+    offlineMiss: async (ctx) => ["identify-speakers", await probeWav(ctx), "-o", path.join(ctx.dir, "never-speakers.json"), "--offline", "--json"],
+    async offline(ctx) {
+      const { json } = await ctx.cli(["identify-speakers", path.join(ctx.dir, "missing.wav"), "--offline", "--json"], { expectExit: 2 });
+      assert.equal(json.error.code, "invalid_input");
+    },
+    async cli(ctx) {
+      const input = await probeWav(ctx);
+      const out = path.join(ctx.dir, "speakers.json");
+      const { json } = await ctx.cli(["identify-speakers", input, "-o", out, "--offline", "--json"]);
+      assert.ok(json.ok && typeof json.speakerCount === "number");
+      await readWritten(json, out);
+      return { speakerCount: json.speakerCount };
+    },
+    async mcp(ctx) {
+      const input = await probeWav(ctx);
+      const out = path.join(ctx.dir, "speakers-mcp.json");
+      const reply = await ctx.mcp("identify_speakers", { inputPath: input, outputPath: out, offline: true });
+      assert.ok(typeof reply.data.speakerCount === "number");
+      await readWritten(reply.data, out);
+      return { speakerCount: reply.data.speakerCount };
+    },
+  },
+  {
+    cliName: "remove-music",
+    mcpName: "remove_music",
+    dependsOnModels: true,
+    offlineMiss: async (ctx) => ["remove-music", await probeWav(ctx), "-o", path.join(ctx.dir, "never-voice.wav"), "--offline", "--json"],
+    async offline(ctx) {
+      const { json } = await ctx.cli(["remove-music", path.join(ctx.dir, "missing.wav"), "--offline", "--json"], { expectExit: 2 });
+      assert.equal(json.error.code, "invalid_input");
+    },
+    async cli(ctx) {
+      const input = await probeWav(ctx);
+      const out = path.join(ctx.dir, "voice-only.wav");
+      const { json } = await ctx.cli(["remove-music", input, "-o", out, "--offline", "--json"]);
+      assert.ok(json.ok);
+      await readWritten(json, out);
+      return { durationSec: json.durationSec };
+    },
+    async mcp(ctx) {
+      const input = await probeWav(ctx);
+      const out = path.join(ctx.dir, "voice-only-mcp.wav");
+      const reply = await ctx.mcp("remove_music", { inputPath: input, outputPath: out, offline: true });
+      await readWritten(reply.data, out);
+      return { durationSec: reply.data.durationSec };
     },
   },
 ]);

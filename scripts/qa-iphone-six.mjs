@@ -46,6 +46,9 @@ export const MUTATIONS = {
   "add-captions-original-save": { tool: "add-captions", kind: "video", describe: "Add Captions saves the original video with no text on the picture" },
   "edit-video-unedited-save": { tool: "edit-video", kind: "video", describe: "Edit Video saves the original video under the edited name, with every um and pause still in it" },
   "reframe-video-original-save": { tool: "reframe-video", kind: "video", describe: "Reframe Video saves the original wide video under the vertical name" },
+  "find-moments-empty-json": { tool: "find-moments", kind: "text", describe: "Find Video Moments drops its ranked moments before saving" },
+  "identify-speakers-empty-json": { tool: "identify-speakers", kind: "text", describe: "Identify Speakers drops speaker turn names before saving" },
+  "remove-music-silent-wav": { tool: "remove-music", kind: "audio", describe: "Remove Background Music writes its voice WAV with every sample zeroed" },
 };
 
 export const HOOKS = {
@@ -758,6 +761,47 @@ export const FLOWS = {
       v.load();`, [REFRAME_LOOKS.map(([t]) => t), SHIRTS], 60000);
     if (seen.error) throw Error(seen.error);
     row.shows = Object.fromEntries(seen.looks.map(look => [look.t, whoIsShown(look)]));
+  },
+
+  async "find-moments"({ s, row, qaRun, outDir, hook }) {
+    await openTool(s, "find-moments", qaRun, hook);
+    row.step = "sample";
+    const t = performance.now();
+    await tapButton(s, "find-moments", "Try a sample");
+    await tapButton(s, "find-moments", "Save JSON", COLD);
+    const file = await takeSave(s, 0, 60000);
+    row.ms = ms(t);
+    row.backend = await backend(s);
+    row.file = keep(outDir, "find-moments", file);
+    const parsed = JSON.parse(file.bytes.toString("utf8"));
+    row.json = { ok: Array.isArray(parsed.moments), count: parsed.moments?.length ?? 0 };
+  },
+
+  async "identify-speakers"({ s, row, qaRun, outDir, hook }) {
+    await openTool(s, "identify-speakers", qaRun, hook);
+    row.step = "sample";
+    const t = performance.now();
+    await tapButton(s, "identify-speakers", "Try a sample");
+    await tapButton(s, "identify-speakers", "Save JSON", COLD);
+    const file = await takeSave(s, 0, 60000);
+    row.ms = ms(t);
+    row.backend = await backend(s);
+    row.file = keep(outDir, "identify-speakers", file);
+    const parsed = JSON.parse(file.bytes.toString("utf8"));
+    row.json = { ok: Array.isArray(parsed.turns), speakers: parsed.speakers?.length ?? 0, turns: parsed.turns?.length ?? 0 };
+  },
+
+  async "remove-music"({ s, row, qaRun, outDir, hook }) {
+    await openTool(s, "remove-music", qaRun, hook);
+    row.step = "sample";
+    const t = performance.now();
+    await tapButton(s, "remove-music", "Try a sample");
+    await tapButton(s, "remove-music", "Save voice WAV", COLD);
+    const voice = await takeSave(s, 0, 60000);
+    row.ms = ms(t);
+    row.backend = await backend(s);
+    row.file = keep(outDir, "remove-music", voice);
+    row.voice = wavStats(voice.bytes);
   },
 };
 

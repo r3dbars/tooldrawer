@@ -110,6 +110,9 @@ describe("tooldrawer CLI contract", () => {
       "edit-video",
       "add-captions",
       "reframe-video",
+      "find-moments",
+      "identify-speakers",
+      "remove-music",
       "batch",
       "mcp",
       "list",
@@ -122,7 +125,7 @@ describe("tooldrawer CLI contract", () => {
 
   it("takes --json and --quiet before the command", async () => {
     const list = await runCli(["--json", "list"]);
-    assert.equal(parseCleanJsonStdout(list.stdout, "--json list").count, 8);
+    assert.equal(parseCleanJsonStdout(list.stdout, "--json list").count, 11);
     const wrong = await runCli(["--quiet", "--json", "spek"]);
     assert.equal(wrong.code, 2);
     assert.match(parseCleanJsonStdout(wrong.stdout, "--json spek").error.hint, /tooldrawer speak/);
@@ -152,7 +155,7 @@ describe("tooldrawer CLI contract", () => {
     const data = parseCleanJsonStdout(res.stdout, "list --json");
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
-    assert.equal(data.tools.length, 8, `expected 8 tools, got ${data.tools.length}`);
+    assert.equal(data.tools.length, 11, `expected 11 tools, got ${data.tools.length}`);
     const speech = data.tools.find(tool => tool.id === "speak");
     assert.match(speech.input, /0\.5–2\.0/);
 
@@ -163,7 +166,7 @@ describe("tooldrawer CLI contract", () => {
           : [t.id, t.cliName, t.mcpName, t.name, t.command].filter(Boolean),
       ),
     );
-    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video"]) {
+    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]) {
       assert.ok(names.has(expected), `list --json should include "${expected}"`);
     }
   });
@@ -173,7 +176,7 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(allRes.code, 0, allRes.stderr);
     const allSchema = parseCleanJsonStdout(allRes.stdout, "schema");
     const allSerialized = JSON.stringify(allSchema);
-    for (const tool of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video"]) {
+    for (const tool of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]) {
       assert.ok(allSerialized.includes(tool), `schema should include "${tool}"`);
     }
 
@@ -388,7 +391,7 @@ describe("tooldrawer CLI contract", () => {
 
   it("accepts --full on every tool command", async () => {
     const missing = path.join(tmpDir, "missing-input.bin");
-    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video"]) {
+    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]) {
       const payload = assertValidJsonError(await runCli([command, missing, "--full", "--json"]), `${command} --full`);
       assert.match(payload.error.message, /not found/i, `${command}: --full must parse, then fail on the file`);
     }
@@ -398,10 +401,43 @@ describe("tooldrawer CLI contract", () => {
 
   it("accepts --offline on every tool command", async () => {
     const missing = path.join(tmpDir, "missing-input.bin");
-    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video"]) {
+    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]) {
       const res = await runCli([command, missing, "--offline", "--json"]);
       const payload = assertValidJsonError(res, `${command} --offline`);
       assert.match(payload.error.message, /not found/i, `${command}: --offline must parse, then fail on the file`);
+    }
+  });
+
+  it("exposes help, aliases and flag validation for find-moments, identify-speakers and remove-music", async () => {
+    for (const [cmd, alias] of [
+      ["find-moments", "find_moments"],
+      ["identify-speakers", "identify_speakers"],
+      ["remove-music", "remove_music"],
+    ]) {
+      const help = await runCli([cmd, "--help"]);
+      assert.equal(help.code, 0, `${cmd} --help failed: ${help.stderr}`);
+      assert.ok(help.stdout.includes(`Usage: tooldrawer ${cmd}`), `${cmd} --help usage`);
+      const aliasHelp = await runCli([alias, "--help"]);
+      assert.equal(aliasHelp.code, 0, `${alias} --help failed`);
+      assert.equal(aliasHelp.stdout, help.stdout);
+      const schemaRes = await runCli(["schema", alias]);
+      assert.equal(schemaRes.code, 0, `schema ${alias} failed`);
+      assert.equal(parseCleanJsonStdout(schemaRes.stdout, `schema ${alias}`).cliName, cmd);
+    }
+
+    const dummy = path.join(tmpDir, "dummy-media.mp4");
+    await writeFile(dummy, "dummy");
+    for (const [label, args] of [
+      ["find-moments bad --top", ["find-moments", dummy, "--top", "99", "--json"]],
+      ["find-moments bad --fps", ["find-moments", dummy, "--fps", "5", "--json"]],
+      ["identify-speakers bad --max-speakers", ["identify-speakers", dummy, "--max-speakers", "9", "--json"]],
+      ["identify-speakers bad --min-turn", ["identify-speakers", dummy, "--min-turn", "0", "--json"]],
+      ["remove-music conflicting video flags", ["remove-music", dummy, "--keep-video", "--audio-only", "--json"]],
+      ["remove-music bad --stem", ["remove-music", dummy, "--stem", "drums", "--json"]],
+    ]) {
+      const res = await runCli(args);
+      assert.equal(res.code, 2, `${label}: expected exit 2, got ${res.code}`);
+      assertValidJsonError(res, label);
     }
   });
 
@@ -445,5 +481,21 @@ describe("tooldrawer CLI contract", () => {
     assert.ok(full.required.includes("path") && full.required.includes("scenes"));
     assert.ok(analysis.required.includes("analyzedOnly") && analysis.required.includes("scenes"));
     assert.equal(analysis.properties.path, false);
+  });
+
+  it("handles leading -q before find-moments as --quiet and accepts repeatable --speaker", async () => {
+    // Leading -q must not consume the positional video argument as find-moments --query.
+    const missing = await runCli(["-q", "find-moments", path.join(tmpDir, "missing.mp4"), "--json"]);
+    assert.equal(missing.code, 2);
+    const err = assertValidJsonError(missing, "-q find-moments").error;
+    assert.doesNotMatch(err.message, /Missing video file path/);
+
+    const helpWithQuery = await runCli(["-q", "find-moments", "video.mp4", "-q", "red shoe", "--help"]);
+    assert.equal(helpWithQuery.code, 0, helpWithQuery.stderr);
+
+    const speakerHelp = await runCli([
+      "identify-speakers", "interview.wav", "--speaker", "Host", "--speaker", "Guest", "--format", "text", "--help",
+    ]);
+    assert.equal(speakerHelp.code, 0, speakerHelp.stderr);
   });
 });

@@ -56,6 +56,9 @@ const LOAD_SITES = {
   "src/tools/reframe-video/asd.js": { loaders: 3, labels: "loads.js LABELS_OF: lr-asd (two halves of one model) and silero" },
   "src/tools/reframe-video/detectors.js": { loaders: 2, labels: "loads.js LABELS_OF: yunet and dfine" },
   "src/tools/reframe-video/shots.js": { loaders: 2, labels: "loads.js LABELS_OF: leanscene (two files of one model)" },
+  "src/tools/find-moments/worker.js": { loaders: 1, labels: "find-moments/assets.js FIND_MOMENTS_MODEL_LABELS: TinyCLIP q8 onnxruntime-web" },
+  "src/tools/identify-speakers/worker.js": { loaders: 1, labels: "identify-speakers/assets.js IDENTIFY_SPEAKERS_MODEL_LABELS: Nemotron-3 q4 onnxruntime-web" },
+  "src/tools/remove-music/worker.js": { loaders: 1, labels: "remove-music/assets.js REMOVE_MUSIC_MODEL_LABELS: SCNet fp32 onnxruntime-web" },
 };
 
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.

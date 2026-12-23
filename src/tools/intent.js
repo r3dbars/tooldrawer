@@ -11,6 +11,9 @@ export function intentFor(query) {
   // A request to listen to a draft differs from turning speech into a draft.
   if ((audio && has("word for word|verbatim")) || has("dictate|talk to type") || (has("mic|speak") && has("notes?|typing|words appear"))) return "transcribe";
   if (has("hear|listen|play") && has("reply|answer|draft|email|typos?|what you (just )?wrote") && !audio) return "voice";
+  if (has("diari[sz]\\w*|who spoke when|who said what|(identify|label|separate) (the |each )?speakers?")) return "identify-speakers";
+  if (has("(remove|strip|separate|get rid of) (the )?(background )?(music|soundtrack|song|score)|isolate (the )?(voice|vocals?|dialogue) from music")) return "remove-music";
+  if (has("(find|search|locate) (the )?(best |top )?(moments?|scenes?|highlights?)|highlight finder|clip finder")) return "find-moments";
   if (has("upscale|super resolution") || page && has("enlarge|sharpen|bigger|higher resolution|3x")) return "upscale";
   const hits = {
     voice: !has("voicemail") && (has("tts|voice ?over|speak") || read),

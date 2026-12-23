@@ -30,6 +30,9 @@ const groups = {
   "add-captions": ["cohere-words"],
   "edit-video": ["cohere-nano"],
   "reframe-video": ["framing-planner"],
+  "find-moments": ["tinyclip-40m-32"],
+  "identify-speakers": ["nemotron-3-diarization"],
+  "remove-music": ["scnet"],
 };
 // Tasks that download far more than the rest. `all` leaves them out: name one to run it.
 const BY_NAME = { "add-captions": "downloads about 547 MB of speech models for each repeat", "edit-video": "downloads about 600 MB of speech models for each repeat" };

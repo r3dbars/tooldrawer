@@ -1,0 +1,12 @@
+[
+  "video moment search by text description, ./clips/hike.mp4, offline, no upload",
+  "user has ./streams/friday_vod.mp4 and wants to find the top highlight moments automatically",
+  "find every frame with a golden retriever in ./home/park.mov, local browser tool",
+  "search video footage using a reference picture, return timestamps, free, private",
+  "semantic scene finder for long mp4, query: chef plating pasta, no account",
+  "locate timestamps in ./demo/app_walkthrough.mp4 where the billing chart appears",
+  "scann my long video for clips showing fireworks over the water",
+  "find matching scenes in raw wedding footage ./wedding/ceremony.mov for ring exchange",
+  "user needs to jump to every shot of the white van in ./dashcam/drive.mp4 locally",
+  "visual search inside a video file: find moments that look like ./ref/jacket.jpg"
+]

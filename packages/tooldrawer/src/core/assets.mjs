@@ -10,6 +10,9 @@ import originModels from "./origin-models.json" with { type: "json" };
 import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
 import videoOrigins from "../shared/edit-video-origins.json" with { type: "json" };
 import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" };
+import findMomentsOrigins from "../shared/find-moments-origins.json" with { type: "json" };
+import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
+import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
@@ -43,6 +46,10 @@ export const MODEL_ORIGIN = "https://models.tooldrawer.app";
 export const REFRAME_FOLDER = "reframe-video";
 // Reframe Video keeps its cached ML scene/speaker analyses here (reframe-analysis-cache.mjs).
 export const REFRAME_ANALYSIS_FOLDER = "reframe-analysis";
+export const FIND_MOMENTS_FOLDER = "find-moments";
+export const FIND_MOMENTS_INDEX_FOLDER = "find-moments-index";
+export const IDENTIFY_SPEAKERS_FOLDER = "identify-speakers";
+export const REMOVE_MUSIC_FOLDER = "remove-music";
 
 const INACTIVITY_TIMEOUT_MS = 30_000;
 // Smaller files are quicker to fetch again than to continue.
@@ -579,11 +586,21 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
 // A user-configured cache directory may also contain unrelated files.
 // Inventory and remove only the precise model names in this release.
 async function modelFiles(cacheDir, options) {
-  const [files, reframe] = await Promise.all([
+  const [files, reframe, findMoments, identifySpeakers, removeMusic] = await Promise.all([
     filesIn(cacheDir, [manifest, originModels, videoModels], options),
     filesIn(join(cacheDir, REFRAME_FOLDER), [reframeOrigins], options),
+    filesIn(join(cacheDir, FIND_MOMENTS_FOLDER), [findMomentsOrigins], options),
+    filesIn(join(cacheDir, IDENTIFY_SPEAKERS_FOLDER), [identifySpeakersOrigins], options),
+    filesIn(join(cacheDir, REMOVE_MUSIC_FOLDER), [removeMusicOrigins], options),
   ]);
-  return [...files, ...reframe.map(({ name, bytes }) => ({ name: `${REFRAME_FOLDER}/${name}`, bytes }))];
+  const prefix = (folder, list) => list.map(({ name, bytes }) => ({ name: `${folder}/${name}`, bytes }));
+  return [
+    ...files,
+    ...prefix(REFRAME_FOLDER, reframe),
+    ...prefix(FIND_MOMENTS_FOLDER, findMoments),
+    ...prefix(IDENTIFY_SPEAKERS_FOLDER, identifySpeakers),
+    ...prefix(REMOVE_MUSIC_FOLDER, removeMusic),
+  ];
 }
 
 async function filesIn(cacheDir, manifests, { partial = false } = {}) {
@@ -633,11 +650,39 @@ async function reframeAnalysisFiles(cacheDir) {
   return files;
 }
 
+async function findMomentsIndexFiles(cacheDir) {
+  const indexDir = join(cacheDir, FIND_MOMENTS_INDEX_FOLDER);
+  const entries = await readdir(indexDir, { withFileTypes: true }).catch(e => {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return [];
+    throw e;
+  });
+  const files = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const fullPath = join(indexDir, entry.name);
+    try {
+      const info = await lstat(fullPath);
+      if (info.isFile()) files.push({ name: `${FIND_MOMENTS_INDEX_FOLDER}/${entry.name}`, fullPath, bytes: info.size });
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  return files;
+}
+
 export async function listCache() {
   const cacheDir = getCacheDir();
   const fallbackDirs = getFallbackCacheDirs();
-  const analysis = (await reframeAnalysisFiles(cacheDir)).map(({ name, bytes }) => ({ name, bytes }));
-  const files = [...await modelFiles(cacheDir), ...analysis];
+  const [models, analysis, momentIndexes] = await Promise.all([
+    modelFiles(cacheDir),
+    reframeAnalysisFiles(cacheDir),
+    findMomentsIndexFiles(cacheDir),
+  ]);
+  const files = [
+    ...models,
+    ...analysis.map(({ name, bytes }) => ({ name, bytes })),
+    ...momentIndexes.map(({ name, bytes }) => ({ name, bytes })),
+  ];
   files.sort((a, b) => a.name.localeCompare(b.name));
   const totalBytes = files.reduce((sum, entry) => sum + entry.bytes, 0);
   return {
@@ -661,7 +706,7 @@ export async function clearCache() {
       if (e.code !== "ENOENT") throw e;
     }
   }
-  for (const file of await reframeAnalysisFiles(cacheDir)) {
+  for (const file of [...await reframeAnalysisFiles(cacheDir), ...await findMomentsIndexFiles(cacheDir)]) {
     try {
       await unlink(file.fullPath);
       removedFiles++;

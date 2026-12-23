@@ -437,6 +437,99 @@ export const SEARCH_PAGES = [
     ],
     related: ["/remove-filler-words", "/local-subtitles"],
   },
+  {
+    path: "/find-video-moments",
+    tool: "find-moments",
+    title: "Find Moments in a Video by Text or Photo | ToolDrawer",
+    description: "Search a long video by describing a scene, dropping a reference photo or finding highlights. Jump to timestamps and export clips on your device.",
+    h1: "Find moments in a video",
+    lede: "Scrubbing through hours of footage to locate one shot wastes an afternoon. Index the video once in your browser, search by what appears on screen or scan for highlights, and jump straight to each timestamp.",
+    sections: [
+      {
+        h: "Search the sample clip in seconds",
+        steps: [
+          "Open [Find Video Moments with the sample](/find-moments#example) and pick the sample clip. Your browser scans the frames once and builds a local visual index.",
+          "Type a visual phrase or drop a reference photo like [this board image](/examples/board.webp) to rank matching timestamps.",
+          "Click any match card to jump the player right to that moment, then adjust the window or export the clip.",
+        ],
+      },
+      {
+        h: "When visual search works best",
+        list: [
+          "Objects, props, clothing, slides, whiteboards and camera changes stand out clearly in the visual index.",
+          "Highlight mode ranks visual shifts and energetic segments automatically when you do not have a specific query yet.",
+          "Reuse the saved index JSON across many searches without re-indexing the video.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Does it understand spoken dialogue?", a: "Visual search matches what appears in the frames. To search by spoken words, transcribe the file first with [Speech to Text](/transcribe)." },
+      { q: "Can I turn a found clip into a vertical short?", a: "Yes. Export the matching clip, then open it in [Reframe Video](/reframe-video) and [Add Captions](/add-captions)." },
+    ],
+    related: ["/horizontal-to-vertical-video", "/word-by-word-captions"],
+  },
+  {
+    path: "/who-is-speaking",
+    tool: "identify-speakers",
+    title: "Identify Speakers in Audio or Video Free | ToolDrawer",
+    description: "Find who spoke when in a meeting, interview or podcast. Label up to eight speakers, review overlapping turns and save JSON, SRT, VTT or TXT locally.",
+    h1: "See who spoke when in a recording",
+    lede: "Long meetings and multi-guest podcasts are hard to review when every line runs together. Run speaker diarization on your device, rename each person once and export clean speaker turns.",
+    sections: [
+      {
+        h: "Try it on a two-speaker sample",
+        steps: [
+          "Open [Identify Speakers with the sample](/identify-speakers#example) to hear [speaker one](/examples/speech/v1/af_heart-draft.mp3) and [speaker two](/examples/speech/v1/am_michael-draft.mp3) trade turns.",
+          "Click any colored bar on the timeline to jump to that turn and verify who is talking.",
+          "Rename Speaker 1 and Speaker 2 inline, then save the labeled timeline as JSON, SRT, VTT or plain text.",
+        ],
+      },
+      {
+        h: "Tips for multi-speaker recordings",
+        list: [
+          "Handles up to eight speakers and detects overlapping speech where two people talk at the same time.",
+          "If loud background music covers the conversation, run [Remove Background Music](/remove-music) first.",
+          "Combine with [Speech to Text](/transcribe) to align speaker labels with a written transcript.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Does it recognize real names automatically?", a: "No. It separates voices into Speaker 1, Speaker 2 and so on. You type each person’s name once to relabel every turn." },
+      { q: "Does the audio leave my computer?", a: "No. Diarization runs locally on your device in the browser or terminal." },
+    ],
+    related: ["/free-transcription", "/remove-background-music"],
+  },
+  {
+    path: "/remove-background-music",
+    tool: "remove-music",
+    title: "Remove Background Music from Audio or Video | ToolDrawer",
+    description: "Separate voice from background music, songs or soundtracks on your device. Preview Voice only, Music only or Original and export WAV or video.",
+    h1: "Remove background music and keep the voice",
+    lede: "Noise reducers handle hum and fan noise, not a full song playing behind speech. Split speech from background music locally so dialogue stays clear without re-recording.",
+    sections: [
+      {
+        h: "Compare original, voice and music on the sample",
+        steps: [
+          "Open [Remove Background Music with the sample](/remove-music#example) where narration plays over [this jazz track](/examples/amazing-grace-jazz.mp3).",
+          "Press Play and toggle between Original, Voice only and Music only without losing your place.",
+          "Save Voice only for clean dialogue, or keep Music only if you want the backing track.",
+        ],
+      },
+      {
+        h: "Keep video crisp when stripping a soundtrack",
+        list: [
+          "Audio inputs export as lossless stereo WAV.",
+          "In the terminal, video inputs keep the original video stream without re-encoding while replacing only the audio track.",
+          "For steady room hum or traffic noise instead of music, use [Clean Up Audio](/clean-audio).",
+        ],
+      },
+    ],
+    faq: [
+      { q: "How is this different from Clean Up Audio?", a: "Clean Up Audio reduces steady background noise like fans and traffic. Remove Background Music separates musical instruments and soundtracks from spoken dialogue." },
+      { q: "Can I keep the music track instead?", a: "Yes. Both Voice only and Music only tracks are ready to preview and download after one pass." },
+    ],
+    related: ["/remove-background-noise", "/who-is-speaking"],
+  },
   ...workflowPages(),
 ];
 
@@ -468,6 +561,9 @@ function workflowPages() {
     upscale: "/upscale-small-image",
     "edit-video": "/remove-filler-words",
     "reframe-video": "/horizontal-to-vertical-video",
+    "find-moments": "/find-video-moments",
+    "identify-speakers": "/who-is-speaking",
+    "remove-music": "/remove-background-music",
   };
   const guides = {
     "/podcast-intro": {

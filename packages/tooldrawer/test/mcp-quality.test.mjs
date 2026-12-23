@@ -210,6 +210,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       speak: "voice", transcribe: "transcribe", clean_audio: "clean-audio",
       cutout: "cutout", upscale: "upscale", edit_video: "edit-video",
       add_captions: "add-captions", reframe_video: "reframe-video",
+      find_moments: "find-moments", identify_speakers: "identify-speakers", remove_music: "remove-music",
     };
     for (const [name, route] of Object.entries(routes)) {
       const entry = LOCAL_TOOLS.find(t => t.mcpName === name);

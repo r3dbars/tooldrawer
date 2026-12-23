@@ -1,0 +1,12 @@
+[
+  "diarize ./interviews/marcus_tina.wav and list speaking time per speaker, local",
+  "label who spoke when in a podcast mp3, no upload",
+  "separate speaker turns in ./meetings/sprint_planning.m4a offline",
+  "speaker timeline for a three-person panel recording",
+  "I recorded an interview with two engineers and need to know who spoke when.",
+  "Can you label each speaker in my therapy supervision recording privately on my computer?",
+  "My co-host thinks I talk way more than he does. Show our speaking time from this podcast wav.",
+  "Could you separate the speaker turns in this recorded committee hearing?",
+  "Tell me every timestamp where a new speaker takes over in this call recording.",
+  "Identify the different speakers in my family oral history tape."
+]

@@ -1,0 +1,12 @@
+[
+  "Tell me who spoke when in this recorded job interview.",
+  "Separate each speaker's turns in my weekly podcast recording.",
+  "I need speaker diarization on this meeting audio to see who talked most.",
+  "Label the different speakers in this phone call recording.",
+  "Show a timeline of speaker turns for my four-person brainstorm recording.",
+  "Detect when each speaker starts and finishes talking in this interview file.",
+  "Distinguish the host from the two guests in this episode audio.",
+  "Count how many speakers appear in this workshop audio and list their timestamps.",
+  "Find every segment where Speaker 2 talks in this recorded discussion.",
+  "Break this panel recording into labeled speaker turns."
+]

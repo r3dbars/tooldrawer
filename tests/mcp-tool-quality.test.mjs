@@ -44,9 +44,9 @@ const overlap = (a, b) => {
 
 // Jobs a model could confuse. Each member names at least one sibling to use instead.
 const FAMILIES = {
-  audio: ["read_aloud", "transcribe_audio", "clean_audio"],
-  // The four calls that take a video of someone talking.
-  footage: ["add_captions", "edit_video", "reframe_video", "transcribe_audio", "clean_audio"],
+  audio: ["read_aloud", "transcribe_audio", "clean_audio", "identify_speakers", "remove_music"],
+  // The calls that take a video of someone talking.
+  footage: ["add_captions", "edit_video", "reframe_video", "find_moments", "transcribe_audio", "clean_audio"],
   images: ["cutout", "upscale"],
   meta: ["find_tool", "open_tool"],
 };
@@ -153,7 +153,7 @@ test("tools/list stays compact", async () => {
   // titles, descriptions, input schemas and annotations. Raise only with a reason.
   const withoutOutput = (tools) => JSON.stringify(tools.map(({ outputSchema, ...rest }) => rest)).length;
   assert.ok(withoutOutput(full) <= 47500, `/mcp tools/list without outputSchema is ${withoutOutput(full)} bytes`);
-  assert.ok(withoutOutput(focused) <= 17500, `/mcp/claude tools/list without outputSchema is ${withoutOutput(focused)} bytes`);
+  assert.ok(withoutOutput(focused) <= 22000, `/mcp/claude tools/list without outputSchema is ${withoutOutput(focused)} bytes`);
   // outputSchema was added in December 2026 so hosts can validate results and
   // directory graders stop marking every panel call down for an undocumented
   // result. Hosts use it to check structuredContent; the Claude API's tool
@@ -165,5 +165,5 @@ test("tools/list stays compact", async () => {
   // three panel fields cost about 9 KB more and lift them. Keep them short.
   const outputBytes = (tools) => JSON.stringify(tools).length - withoutOutput(tools);
   assert.ok(outputBytes(full) <= 19200, `/mcp outputSchema adds ${outputBytes(full)} bytes`);
-  assert.ok(outputBytes(focused) <= 7800, `/mcp/claude outputSchema adds ${outputBytes(focused)} bytes`);
+  assert.ok(outputBytes(focused) <= 10500, `/mcp/claude outputSchema adds ${outputBytes(focused)} bytes`);
 });

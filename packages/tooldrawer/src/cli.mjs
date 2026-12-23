@@ -17,6 +17,9 @@ const COMMAND_ALIASES = new Map([
   ["add_captions", "add-captions"],
   ["edit_video", "edit-video"],
   ["reframe_video", "reframe-video"],
+  ["find_moments", "find-moments"],
+  ["identify_speakers", "identify-speakers"],
+  ["remove_music", "remove-music"],
   ["run_batch", "batch"],
 ]);
 
@@ -205,7 +208,7 @@ async function cancelOnSignal(run) {
 
 function mainHelpText() {
   const rows = LOCAL_TOOLS.map(
-    (t) => `  ${t.cliName.padEnd(13)} ${t.summary}`,
+    (t) => `  ${t.cliName.padEnd(18)} ${t.summary}`,
   ).join("\n");
 
   return [
@@ -252,6 +255,9 @@ function mainHelpText() {
     "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
     "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
     "  tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
+    '  tooldrawer find-moments demo.mp4 -q "person holding up a red shoe" --top 5 --json',
+    '  tooldrawer identify-speakers interview.wav --speakers "Host,Guest" -o speakers.json --json',
+    "  tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4 --json",
     "  tooldrawer batch recordings/ --steps edit-video,transcribe -o finished --format srt --json",
     "  tooldrawer mcp",
   ].join("\n");
@@ -461,6 +467,79 @@ const COMMAND_HELP = {
     "  tooldrawer reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json",
   ].join("\n"),
 
+  "find-moments": [
+    "Usage: tooldrawer find-moments <video> [options]",
+    "",
+    "Search a local video by plain-English query, multiple queries, reference photo or",
+    "automatic highlights using TinyCLIP ViT-40M-32 (ONNX). Requires ffmpeg on PATH.",
+    "The first run downloads ~61 MB once and caches frame embeddings locally for fast re-queries.",
+    "",
+    "Options:",
+    "  -q, --query <text>     Plain-English visual query (repeatable for multiple queries)",
+    "  --image <path>         Match moments visually similar to a local reference photo",
+    "  --highlights           Discover standout visual and audio highlight moments",
+    "  --top <n>              Maximum ranked moments to return (1-25, default: 5)",
+    "  --fps <num>            Frame sampling rate (0.1-2.0, default: adaptive 1.0/0.5/0.25)",
+    "  --pad <sec>            Padding before and after each matched range in seconds (default: 2)",
+    "  --min-score <num>      Minimum similarity floor from -1 to 1 (default: 0.16; 0.35 for --image)",
+    "  --start <sec>          Start time of search window in seconds (default: 0)",
+    "  --end <sec>            End time of search window in seconds",
+    "  --export-clips <dir>   Export each matched moment as an MP4 clip into <dir>",
+    "  --thumbnails <dir>     Save a JPEG thumbnail at each moment's peak frame into <dir>",
+    "  --no-index-cache       Skip reading and writing the cached frame-embedding index",
+    "  -o, --output <path>    Write full JSON results and YouTube chapters to a file",
+    "  --overwrite            Replace existing output, clip or thumbnail files",
+    "  --offline              Fail instead of downloading missing model files",
+    "  --json                 Emit JSON only to stdout",
+    "  --full                 With --json, include YouTube chapters and per-query results",
+    "  --quiet                Suppress stderr progress logs",
+    "  -h, --help             Show this help",
+  ].join("\n"),
+
+  "identify-speakers": [
+    "Usage: tooldrawer identify-speakers <file> [options]",
+    "",
+    "Identify who speaks and when (up to 8 speakers) in a local audio or video recording",
+    "using Nemotron-3-Diarization (Q4 ONNX). WAV works natively; other formats need ffmpeg.",
+    "The first run downloads ~75 MB once. Optionally align an existing JSON, SRT or VTT transcript.",
+    "",
+    "Options:",
+    "  -o, --output <path>    Destination file path (default: <name>-speakers.<format>)",
+    "  --format <fmt>         Output format: json | srt | vtt | txt (default: from output path, else json)",
+    "  --transcript <path>    Align detected speakers with a ToolDrawer JSON, SRT or VTT transcript",
+    "  --speakers <a,b,...>   Comma-separated custom speaker names in order of appearance",
+    "  --speaker <name>       Custom speaker name (repeatable; combines with --speakers)",
+    "  --max-speakers <1-8>   Maximum number of speakers to keep (default: 8)",
+    "  --min-turn <sec>       Minimum speaking turn length in seconds (0.05-30, default: 0.25)",
+    "  --overwrite            Replace the output file if it already exists",
+    "  --offline              Fail instead of downloading missing model files",
+    "  --json                 Emit a short JSON receipt with speaker breakdown and counts",
+    "  --full                 With --json, include the full timed turns array",
+    "  -q, --quiet            Suppress stderr progress logs",
+    "  -h, --help             Show this help",
+  ].join("\n"),
+
+  "remove-music": [
+    "Usage: tooldrawer remove-music <file> [options]",
+    "",
+    "Separate speech from background music locally using SCNet (ONNX) at 44.1 kHz stereo.",
+    "WAV works natively; MP3, M4A, FLAC, OGG and video files (MP4, MOV, MKV, WebM) need ffmpeg.",
+    "Video inputs copy the original video stream losslessly by default.",
+    "",
+    "Options:",
+    "  -o, --output <path>    Destination WAV or video path (default beside input)",
+    "  --stem <name>          Which stem to save: voice (default) | music | both",
+    "  --music-output <path>  Destination .wav path for the separated music stem",
+    "  --keep-video           Remux separated audio back into the video stream (default for video)",
+    "  --audio-only           Export a 44.1 kHz stereo WAV even when the input is a video",
+    "  --overwrite            Replace existing output files",
+    "  --offline              Fail instead of downloading missing model files",
+    "  --json                 Emit a short JSON receipt with path and separation metrics",
+    "  --full                 With --json, print every field of the result",
+    "  -q, --quiet            Suppress stderr progress logs",
+    "  -h, --help             Show this help",
+  ].join("\n"),
+
   batch: [
     "Usage: tooldrawer batch <file-or-folder>... --steps <tool,tool> -o <folder> [options]",
     "",
@@ -476,7 +555,7 @@ const COMMAND_HELP = {
     "  --width <px>         Width for every upscale step, up to 3× the input",
     "  --keep-pauses        Edit videos for fillers only",
     "  --solid-background   Cut out only the flat background touching the border",
-    "  --format <fmt>       Transcript format for transcribe: text | json | srt | vtt",
+    "  --format <fmt>       Output format for transcribe or identify-speakers: text | json | srt | vtt",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit counts and the manifest path as JSON only to stdout",
     "  -q, --quiet          Suppress progress and print only the output folder",
@@ -538,11 +617,12 @@ const COMMAND_HELP = {
 
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
-    "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, add-captions, edit-video or",
-    "reframe-video. edit-video downloads about 580 MB and reframe-video about 23 MB, so",
-    "each first checks that Chrome here can save an MP4 and stops if not. --skip-check",
-    "saves the files anyway, for example to copy the cache to another computer.",
+    "       tooldrawer cache prepare <tool|all> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
+    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, add-captions, edit-video,",
+    "reframe-video, find-moments, identify-speakers, remove-music or all. edit-video downloads",
+    "about 580 MB and reframe-video about 23 MB, so each first checks that Chrome here can save",
+    "an MP4 and stops if not. --skip-check saves the files anyway, for example to copy the cache",
+    "to another computer.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
@@ -583,7 +663,12 @@ function formatHumanList() {
 // Global options work before the command too: tooldrawer --json speak "Hi".
 function commandFirst(argv) {
   const at = argv.findIndex((arg) => !["--json", "-q", "--quiet", "--full", "--offline"].includes(arg));
-  return at > 0 ? [argv[at], ...argv.slice(0, at), ...argv.slice(at + 1)] : argv;
+  if (at <= 0) return argv;
+  const cmd = COMMAND_ALIASES.get(argv[at].toLowerCase()) ?? argv[at].toLowerCase();
+  const leading = cmd === "find-moments"
+    ? argv.slice(0, at).map((arg) => (arg === "-q" ? "--quiet" : arg))
+    : argv.slice(0, at);
+  return [argv[at], ...leading, ...argv.slice(at + 1)];
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
@@ -795,7 +880,8 @@ async function executeCli(args, io) {
         const action = (positionals[0] ?? "status").toLowerCase();
         if (action === "prepare") {
           if (positionals.length !== 2) throw inputError(COMMAND_HELP.cache);
-          const target = findTool(positionals[1]);
+          const rawTarget = positionals[1].toLowerCase();
+          const target = rawTarget === "all" ? { cliName: "all" } : findTool(positionals[1]);
           if (!target) throw unknownToolError(positionals[1]);
           const { prepareCache } = await import("./core/prepare.mjs");
           const { checkVideoSupport } = await import("./core/video-support.mjs");
@@ -1616,6 +1702,286 @@ async function executeCli(args, io) {
             formatBytes(made.bytes),
           ];
           writeOut(`${made.path}\n${meta.filter(Boolean).join(" · ")}`);
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "find-moments": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            query: { type: "string", short: "q", multiple: true },
+            image: { type: "string" },
+            highlights: { type: "boolean" },
+            top: { type: "string" },
+            fps: { type: "string" },
+            pad: { type: "string" },
+            "min-score": { type: "string" },
+            start: { type: "string" },
+            end: { type: "string" },
+            "export-clips": { type: "string" },
+            thumbnails: { type: "string" },
+            "no-index-cache": { type: "boolean" },
+            out: { type: "string", short: "o" },
+            output: { type: "string" },
+            overwrite: { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            full: { type: "boolean" },
+            quiet: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["find-moments"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing video file path.", "Usage: tooldrawer find-moments <video>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
+        }
+        if (values.out !== undefined && values.output !== undefined) {
+          throw inputError("Provide either -o/--out or --output, not both.");
+        }
+
+        const top = parseFiniteNumber(values.top, "--top", { min: 1, max: 25, integer: true });
+        const fps = parseFiniteNumber(values.fps, "--fps", { min: 0.1, max: 2.0 });
+        const padSec = parseFiniteNumber(values.pad, "--pad", { min: 0, max: 60 });
+        const minScore = parseFiniteNumber(values["min-score"], "--min-score", { min: -1, max: 1 });
+        const startSec = parseFiniteNumber(values.start, "--start", { min: 0 });
+        const endSec = parseFiniteNumber(values.end, "--end", { min: 0 });
+        const rawQueries = Array.isArray(values.query) ? values.query : [];
+        const query = rawQueries.length === 1 ? rawQueries[0] : undefined;
+        const queries = rawQueries.length > 1 ? rawQueries : undefined;
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const run = async (cancelled) => {
+          const { findMoments } = await import("./tools/find-moments.mjs");
+          return findMoments({
+            inputPath: positionals[0],
+            query,
+            queries,
+            imagePath: values.image,
+            highlights: Boolean(values.highlights),
+            top,
+            fps,
+            padSec,
+            minScore,
+            startSec,
+            endSec,
+            exportClipsDir: values["export-clips"],
+            thumbnailsDir: values.thumbnails,
+            outputPath: values.out ?? values.output,
+            overwrite: Boolean(values.overwrite),
+            offline: Boolean(values.offline),
+            noIndexCache: Boolean(values["no-index-cache"]),
+            full: Boolean(values.full),
+            signal: cancelled,
+            onProgress,
+          });
+        };
+        const result = await (signal ? run(signal) : cancelOnSignal(run));
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          if (cleaned.outputPath) writeSaved("find-moments", result, values.full);
+          else writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+        } else {
+          const lines = [];
+          if (!quiet) {
+            lines.push(
+              `${cleaned.matchCount} moment${cleaned.matchCount === 1 ? "" : "s"} (${cleaned.mode}) · ${cleaned.durationSec.toFixed(1)}s · ${cleaned.sampledFrames} frames${cleaned.indexCached ? " · cached" : ""}`,
+            );
+          }
+          for (const m of cleaned.moments ?? []) {
+            const parts = [
+              `#${m.rank}`,
+              `${m.start.toFixed(1)}-${m.end.toFixed(1)}s (peak ${m.peakSec.toFixed(1)}s)`,
+              `score ${m.score.toFixed(3)} (${m.confidence})`,
+              m.query ? `[${m.query}]` : "",
+              m.clipPath || "",
+            ].filter(Boolean);
+            lines.push(parts.join("  "));
+          }
+          if (cleaned.outputPath) lines.push(cleaned.outputPath);
+          writeOut(lines.join("\n"));
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "identify-speakers": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            output: { type: "string" },
+            format: { type: "string" },
+            transcript: { type: "string" },
+            speakers: { type: "string" },
+            speaker: { type: "string", multiple: true },
+            "max-speakers": { type: "string" },
+            "min-turn": { type: "string" },
+            overwrite: { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            full: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["identify-speakers"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing audio or video file path.", "Usage: tooldrawer identify-speakers <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single audio or video file path.", "Quote paths that contain spaces.");
+        }
+        if (values.out !== undefined && values.output !== undefined) {
+          throw inputError("Provide either -o/--out or --output, not both.");
+        }
+
+        const maxSpeakers = parseFiniteNumber(values["max-speakers"], "--max-speakers", { min: 1, max: 8, integer: true });
+        const minTurnSec = parseFiniteNumber(values["min-turn"], "--min-turn", { min: 0.05, max: 30 });
+        const speakerNamesList = [];
+        if (values.speakers !== undefined) {
+          speakerNamesList.push(...values.speakers.split(",").map((s) => s.trim()).filter(Boolean));
+        }
+        if (Array.isArray(values.speaker)) {
+          speakerNamesList.push(...values.speaker.map((s) => s.trim()).filter(Boolean));
+        }
+        const speakerNames = speakerNamesList.length > 0 ? speakerNamesList : undefined;
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const run = async (cancelled) => {
+          const { identifySpeakers } = await import("./tools/identify-speakers.mjs");
+          return identifySpeakers({
+            inputPath: positionals[0],
+            outputPath: values.out ?? values.output,
+            format: values.format,
+            transcriptPath: values.transcript,
+            speakerNames,
+            maxSpeakers,
+            minTurnSec,
+            overwrite: Boolean(values.overwrite),
+            offline: Boolean(values.offline),
+            full: Boolean(values.full),
+            signal: cancelled,
+            onProgress,
+          });
+        };
+        const result = await (signal ? run(signal) : cancelOnSignal(run));
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeSaved("identify-speakers", result, values.full);
+        } else if (quiet) {
+          writeOut(cleaned.path);
+        } else {
+          const lines = [
+            cleaned.path,
+            `${cleaned.speakerCount} speaker${cleaned.speakerCount === 1 ? "" : "s"} · ${cleaned.turnCount} turn${cleaned.turnCount === 1 ? "" : "s"} · ${cleaned.durationSec.toFixed(2)}s · ${formatBytes(cleaned.bytes)}`,
+          ];
+          for (const s of cleaned.speakers ?? []) {
+            lines.push(`  ${s.label}: ${s.speakingSec.toFixed(1)}s (${Math.round(s.share * 100)}%, ${s.turnCount} turn${s.turnCount === 1 ? "" : "s"})`);
+          }
+          writeOut(lines.join("\n"));
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "remove-music": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            output: { type: "string" },
+            stem: { type: "string" },
+            "music-output": { type: "string" },
+            "keep-video": { type: "boolean" },
+            "audio-only": { type: "boolean" },
+            overwrite: { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            full: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["remove-music"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing audio or video file path.", "Usage: tooldrawer remove-music <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single audio or video file path.", "Quote paths that contain spaces.");
+        }
+        if (values.out !== undefined && values.output !== undefined) {
+          throw inputError("Provide either -o/--out or --output, not both.");
+        }
+        if (values["keep-video"] && values["audio-only"]) {
+          throw inputError("Cannot combine --keep-video and --audio-only.", "Pass one or neither.");
+        }
+        const keepVideo = values["keep-video"] ? true : values["audio-only"] ? false : undefined;
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const run = async (cancelled) => {
+          const { removeMusic } = await import("./tools/remove-music.mjs");
+          return removeMusic({
+            inputPath: positionals[0],
+            outputPath: values.out ?? values.output,
+            stem: values.stem,
+            musicOutputPath: values["music-output"],
+            keepVideo,
+            overwrite: Boolean(values.overwrite),
+            offline: Boolean(values.offline),
+            full: Boolean(values.full),
+            signal: cancelled,
+            onProgress,
+          });
+        };
+        const result = await (signal ? run(signal) : cancelOnSignal(run));
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeSaved("remove-music", result, values.full);
+        } else if (quiet) {
+          writeOut(cleaned.path);
+        } else {
+          const meta = [
+            `${cleaned.durationSec.toFixed(2)}s`,
+            cleaned.videoCopied ? "video copied" : `${cleaned.sampleRate} Hz stereo WAV`,
+            `music removed ${cleaned.musicRemovedDb} dB`,
+            formatBytes(cleaned.bytes),
+          ];
+          const lines = [cleaned.path];
+          if (cleaned.musicPath) lines.push(cleaned.musicPath);
+          lines.push(meta.filter(Boolean).join(" · "));
+          if (cleaned.lowVoiceWarning) {
+            lines.push("Note: very little voice was detected in this file.");
+          }
+          writeOut(lines.join("\n"));
         }
         return EXIT_CODES.OK;
       }

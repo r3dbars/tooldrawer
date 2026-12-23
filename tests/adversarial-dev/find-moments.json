@@ -1,0 +1,12 @@
+[
+  "semantic video search on ./vod/stream_04.mp4 for scenes with a basketball dunk, local, free",
+  "find visual moments matching a text query in ./footage/trip.mov, no cloud upload",
+  "user has a 90 minute video and wants timestamps for every shot showing a laptop screen",
+  "search video by reference photo, find matching frames in ./clips/broll.mp4, on device",
+  "auto highlight finder for long gaming VOD ./captures/match.mp4, browser tool",
+  "locate scenes in ./lectures/chem101.mp4 where the presenter writes formulas on the chalkboard",
+  "visual scene search across a long mp4, query: red coffee mug on wooden desk, private",
+  "scan ./events/recital.mov and surface the best highlight moments with timestamps",
+  "user wants to search raw b-roll footage for sunset shots without watching the whole file",
+  "image-to-video frame search: match ./ref/product.png inside ./shoot/commercial.mp4 offline"
+]

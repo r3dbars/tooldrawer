@@ -57,6 +57,9 @@ const CLAUDE_CASES = {
   "add-captions": { prompt: "Add word-by-word captions to my video." },
   "edit-video": { prompt: "Remove the ums and long pauses from my interview video." },
   "reframe-video": { prompt: "Turn my wide interview video into a vertical one that follows the speaker." },
+  "find-moments": { prompt: "Find the moments in my video where someone holds up a red shoe." },
+  "identify-speakers": { prompt: "Identify who spoke when in my interview recording." },
+  "remove-music": { prompt: "Remove the background music from my podcast recording." },
 };
 
 function checkAnnotations(tool, label) {

@@ -101,7 +101,14 @@ export function pinnedRuntimes(root = ROOT) {
 // A key pinned at two revisions is an error: give each its own key.
 const HF_PIN = /(?<![\w.-])([A-Za-z0-9][\w.-]*\/[\w.-]+)\/resolve\/([0-9a-f]{40})\//g;
 const HF_PAIR = /"([A-Za-z0-9][\w.-]*\/[\w.-]+)"\s*[:,]\s*"([0-9a-f]{40})"/g;
-const VIDEO_PINS = ["src/tools/edit-video/origins.json", "src/tools/edit-video/clarity-origin.json", "src/tools/reframe-video/origins.json"];
+const VIDEO_PINS = [
+  "src/tools/edit-video/origins.json",
+  "src/tools/edit-video/clarity-origin.json",
+  "src/tools/reframe-video/origins.json",
+  "src/tools/find-moments/origins.json",
+  "src/tools/identify-speakers/origins.json",
+  "src/tools/remove-music/origins.json",
+];
 const MP_PIN = /storage\.googleapis\.com\/mediapipe-models\/[\w-]+\/([\w-]+)\/[\w-]+\/\d+\/[\w.-]+"\s*,\s*"([0-9a-f]{64})"/g;
 
 export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {

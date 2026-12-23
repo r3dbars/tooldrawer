@@ -232,8 +232,8 @@ test("README, package README, llms-install.md, docs and /install match the catal
 });
 
 test("setup offers the commands npm has and none it lacks", () => {
-  // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. No version has a captions command.
-  assert.deepEqual(NOT_ON_NPM, ["add-captions"]);
+  // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. Newer dev tools are not on npm yet.
+  assert.deepEqual(NOT_ON_NPM, ["add-captions", "find-moments", "identify-speakers", "remove-music"]);
   const local = (id) => INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local;
   assert.equal(local("edit-video"), "edit_video");
   assert.equal(local("reframe-video"), "reframe_video");

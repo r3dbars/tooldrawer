@@ -29,3 +29,4 @@ coverage/
 packages/*/node_modules
 public/clean-local-*.js
 public/edit-video-local-*.js
+public/media-tools-local-*.js
