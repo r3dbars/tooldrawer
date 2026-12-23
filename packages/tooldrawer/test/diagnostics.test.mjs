@@ -408,3 +408,26 @@ test("a partly failed batch reports the first failure's code and step, and nothi
   await measure("batch","0.8.0",null,false,async () => (await batch([])()).ok ? 0 : 1);
   assert.deepEqual([rows[0].ok, rows[0].err_code, rows[0].stage], [true, undefined, undefined]);
 });
+
+test("a file that is cut short or has no sound reports a code and a step, and nothing about the file", async t => {
+  const rows = await reporting(t);
+  const { openAudio } = await import("../src/core/audio.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "td-lanterns-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // An AIFF that states 9,000 bytes of sound and holds 100.
+  const aiff = Buffer.alloc(154);
+  aiff.write("FORM\0\0\0\x92AIFFCOMM\0\0\0\x12\0\x01\0\0\0\0\0\x10", "latin1");
+  aiff.write("SSND\0\0\x23\x28", 38, "latin1");
+  // A WAV that states none.
+  const wav = Buffer.alloc(144);
+  wav.write("RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data", "latin1");
+  for (const [name, bytes, message] of [["Avery Quinn memo.aiff", aiff, /is incomplete/], ["Avery Quinn memo.wav", wav, /no readable samples/]]) {
+    await writeFile(join(dir, name), bytes);
+    await assert.rejects(measure("transcribe", "0.9.0", null, false, async () => openAudio(join(dir, name), 16000)), message);
+  }
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.deepEqual([row.ok, row.err_code, row.stage], [false, "invalid_input", "input_read"]);
+    assert.doesNotMatch(JSON.stringify(row), /Avery|Quinn|memo|lanterns|incomplete|sound|\//);
+  }
+});
