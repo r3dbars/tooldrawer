@@ -1,7 +1,7 @@
-// The production proof compares served bodies byte for byte, except for the build-path chunk id.
+// Which files the production proof asks the live site for.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalize, linkedPaths, fetchable, sha256, chunkPaths } from "../scripts/proof/lib/served.mjs";
+import { linkedPaths, fetchable, chunkPaths } from "../scripts/proof/lib/served.mjs";
 import { loadProofs } from "../scripts/proof/run.mjs";
 
 const b = s => Buffer.from(s);
@@ -16,28 +16,9 @@ test("production proof requests all static chunks and still understands inline b
   }
 });
 
-test("normalize replaces only the build-path entry id and the versions derived from it", () => {
-  const a = 'var X;t(import.meta.url,["v4vbyp0s",_c,"bf5kfy7z"]);src="/panel.js?v=13da571b82aa" href="/in-chat/page.js?v=d81ded68556c" href="/tools.css?v=0123456789ab"';
-  const c = 'var X;t(import.meta.url,["s2cjyzq9",_c,"bf5kfy7z"]);src="/panel.js?v=f5a4704582a4" href="/in-chat/page.js?v=acd8293fb543" href="/tools.css?v=0123456789ab"';
-  const na = normalize(b(a)), nc = normalize(b(c));
-  assert.equal(na.changed, true);
-  assert.equal(sha256(na.bytes), sha256(nc.bytes));
-  assert.match(na.bytes.toString(), /\["<entry>",_c,"bf5kfy7z"\]/);
-  assert.match(na.bytes.toString(), /\/tools\.css\?v=0123456789ab/);
-  // Any other difference still shows.
-  assert.notEqual(sha256(normalize(b(a.replace("bf5kfy7z", "bf5kfy7y"))).bytes), sha256(nc.bytes));
-  assert.notEqual(sha256(normalize(b(a.replace("/tools.css?v=0123456789ab", "/tools.css?v=0123456789ac"))).bytes), sha256(nc.bytes));
-});
-
-test("normalize leaves binary bodies and untouched text alone", () => {
-  const bin = Buffer.from([0xff, 0xfe, 0x00, 0x81]);
-  assert.equal(normalize(bin).bytes, bin);
-  assert.equal(normalize(b("plain")).changed, false);
-});
-
 test("linkedPaths finds same-origin text links, escaped or not, and relative module imports", () => {
-  const html = '<script src="/in-chat/page.js?v=1"></script><link href="/home.css"><a href="https://example.com/x.js"></a><img src="/art/a.png"><div data-src="/in-chat/drawer.js?v=2" data-css="/in-chat/drawer.css"></div>';
-  assert.deepEqual(linkedPaths(b(html), "/").sort(), ["/home.css", "/in-chat/drawer.css", "/in-chat/drawer.js?v=2", "/in-chat/page.js?v=1"]);
+  const html = '<script src="/panel.js?v=1"></script><link href="/home.css"><a href="https://example.com/x.js"></a><img src="/art/a.png"><div data-src="/viewer.js?v=2" data-css="/viewer.css"></div>';
+  assert.deepEqual(linkedPaths(b(html), "/").sort(), ["/home.css", "/panel.js?v=1", "/viewer.css", "/viewer.js?v=2"]);
   const js = 'import{a}from"./panel-w3mg01k4.js";x=`<script type="module" src=\\"/panel.js?v=abc\\"><\\/script>`;y=`/${t}`';
   assert.deepEqual(linkedPaths(b(js), "/panel.js?v=abc").sort(), ["/panel-w3mg01k4.js", "/panel.js?v=abc"]);
   assert.equal(fetchable("/api/status"), false);
