@@ -1,7 +1,8 @@
 // What measured a retired tool goes when the tool goes. TOOL_METRICS lists exactly the live tools
-// (tests/tool-quality.test.mjs), and this file holds the rest of the benchmark and the loop's
-// targets to that list. Nearby checks: stored scores in tests/noise-gates.test.mjs, audit calls in
-// tests/audit-traffic.test.mjs, and tests/discovery-bench.mjs refuses requests for a missing tool.
+// (tests/tool-quality.test.mjs), and this file holds the rest of the benchmark, the loop's
+// targets and the commands in both guides to that list. Nearby checks: stored scores in
+// tests/noise-gates.test.mjs, audit calls in tests/audit-traffic.test.mjs, and
+// tests/discovery-bench.mjs refuses requests for a missing tool.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -27,6 +28,16 @@ test("loop targets and their guards are about live tools", () => {
   const live = [...TOOL_REGISTRY.map(tool => tool.id), "find_tool", null];
   const named = TARGETS.flatMap(t => [t, ...guardsOf(t)].map(x => [t.id, x.tool]));
   assert.deepEqual(named.filter(([, tool]) => !live.includes(tool)), []);
+});
+
+test("commands in the two guides name live tasks and targets", () => {
+  const live = [...Object.keys(GROUPS), "all", ...TARGETS.map(target => target.id)];
+  const command = /(?:bench:models -- --run(?: --shipped| --guard)?|loop:targets -- --only|loop:fix -- target\.|memorize\.mjs --target) ?([a-z][\w-]*)/g;
+  const named = ["docs/agent-loop.md", "docs/model-benchmarks.md"].map(guide => [guide, [...readFileSync(guide, "utf8").matchAll(command)].map(m => m[1])]);
+  for (const [guide, ids] of named) {
+    assert.ok(ids.length > 1, "no commands found in " + guide);
+    assert.deepEqual(ids.filter(id => !live.includes(id)), [], guide + " shows a command for something that is gone");
+  }
 });
 
 test("every module the benchmark imports exists", () => {
