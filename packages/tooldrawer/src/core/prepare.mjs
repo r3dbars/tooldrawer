@@ -1,19 +1,11 @@
 import { join } from "node:path";
-import { fetchAsset, findCachedAsset, getCacheDir, saveModel } from "./assets.mjs";
+import { PREPARE_TARGETS, fetchAsset, findCachedAsset, getCacheDir, saveModel } from "./assets.mjs";
 import { ToolError, inputError } from "./errors.mjs";
 import { prepareReframeModels, reframeCacheStatus } from "./reframe-assets.mjs";
 import { VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
 
-// Model files each tool needs, by manifest key. `tooldrawer doctor` checks the same list.
-// The video tools use several models, listed in video-assets.mjs and reframe-assets.mjs.
-export const PREPARE_TARGETS = {
-  speak: ["Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "tokenizer.json"],
-  transcribe: ["moonshine-tiny-ONNX", "config.json", "tokenizer.json",
-    "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"],
-  cutout: ["ormbg-ONNX", "onnx/model_quantized.onnx"],
-  upscale: ["super-resolution-10", "super-resolution-10.onnx"],
-};
+export { PREPARE_TARGETS };
 
 const isSaved = {
   "edit-video": async () => (await Promise.all(VIDEO_FILES.map(([model, file]) => findCachedAsset(model, file, { sizeOnly: true })))).every(Boolean),
@@ -58,7 +50,7 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   if (video) await checkBeforeDownload(tool, checkVideo, options);
   const hashes = [];
   for (const [model, file] of files) {
-    const asset = await (video ? fetchVideoFile : fetchAsset)(model, file, { ...options, preferCompact: tool === "speak" && compact });
+    const asset = await (video ? fetchVideoFile : fetchAsset)(model, file, { ...options, voiceId, preferCompact: tool === "speak" && compact });
     signal?.throwIfAborted();
     if (asset.path !== join(cacheDir, asset.sha256 + ".bin")) await saveModel(cacheDir, asset.sha256, asset.bytes);
     hashes.push(asset.sha256);

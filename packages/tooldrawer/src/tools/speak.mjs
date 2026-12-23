@@ -125,21 +125,12 @@ export function floatModel({ bytes, sha256: digest }) {
   } catch { /* Not the graph the rewrite knows. */ }
 }
 
-async function loadSession({ compact, offline, onProgress, signal }) {
+async function loadSession({ compact, offline, onProgress, signal, voiceId }) {
   signal?.throwIfAborted();
+  const assetOptions = { preferCompact: Boolean(compact), offline: Boolean(offline), onProgress, signal, voiceId };
   const [modelAsset, tokenizerAsset] = await Promise.all([
-    fetchAsset(MODEL_KEY, MODEL_FILE, {
-      preferCompact: Boolean(compact),
-      offline: Boolean(offline),
-      onProgress,
-      signal,
-    }),
-    fetchAsset(MODEL_KEY, TOKENIZER_FILE, {
-      preferCompact: Boolean(compact),
-      offline: Boolean(offline),
-      onProgress,
-      signal,
-    }),
+    fetchAsset(MODEL_KEY, MODEL_FILE, assetOptions),
+    fetchAsset(MODEL_KEY, TOKENIZER_FILE, assetOptions),
   ]);
   signal?.throwIfAborted();
 
@@ -175,9 +166,11 @@ export function voiceSessionCache(load) {
     const current = activeSession;
     if (current && current.compact === compact) {
       if (current.loaded) return { ...current.loaded, cachedModel: true };
-      if (current.signal === opts.signal && current.offline === opts.offline) return current.pending;
+      // A missing model's offline instructions depend on the requested voice.
+      if (current.signal === opts.signal && current.offline === opts.offline &&
+          (!opts.offline || current.voiceId === opts.voiceId)) return current.pending;
     }
-    const entry = { compact, signal: opts.signal, offline: opts.offline };
+    const entry = { compact, signal: opts.signal, offline: opts.offline, voiceId: opts.voiceId };
     activeSession = entry;
     entry.pending = load(opts).then(loaded => {
       entry.loaded = loaded;
@@ -240,12 +233,11 @@ export async function speakToBuffer(opts = {}) {
   signal?.throwIfAborted();
   const validated = validateSpeakOptions({ text, voice, speed });
 
+  const voiceId = validated.voiceId;
   const [{ session, vocab, modelHash, identity, cachedModel }, voiceAsset] = await Promise.all([
-    getSession({ compact, offline, onProgress, signal }),
-    fetchAsset(MODEL_KEY, `voices/${validated.voiceId}.bin`, {
-      offline: Boolean(offline),
-      onProgress,
-      signal,
+    getSession({ compact, offline, onProgress, signal, voiceId }),
+    fetchAsset(MODEL_KEY, `voices/${voiceId}.bin`, {
+      offline: Boolean(offline), preferCompact: Boolean(compact), onProgress, signal, voiceId,
     }),
   ]);
   signal?.throwIfAborted();
