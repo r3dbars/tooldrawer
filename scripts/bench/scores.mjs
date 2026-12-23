@@ -17,7 +17,7 @@ const pooled = (scores, metric, unit = "ratio") => {
 };
 
 // Quality values per task, from the row's scores array (see scripts/bench/browser.mjs).
-const QUALITY = {
+export const QUALITY = {
   // roundtrip_wer pools the three fixed sentences, as it has since December 2026; each seeded
   // passage gets its own key (scripts/bench/tasks/legacy.mjs voiceCases).
   voice: (s) => [pooled(s.filter((x) => !Number.isInteger(x.seed)).map((x) => x.wer ?? {}), "roundtrip_wer"),

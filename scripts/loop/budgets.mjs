@@ -23,8 +23,9 @@
 // A "noise" entry never applies to a key that noise.json stores as exact: that key does not drift.
 //
 // Benchmark metrics use the names `scripts/bench/scorecard.mjs --budgets` derives from a
-// results.json: check bench.<task>; metrics wer, wer_<band>, cer, iou, alpha_mae,
+// results.json: check bench.<task>; metrics wer, wer_<band>, iou, alpha_mae,
 // aligned_gain_db_<band>, first_ms, repeat_ms, cold_bytes, rss_delta_mib. Rates are ratios.
+// Every other task keeps the names of its score records (scripts/bench/scores.mjs).
 
 export const BUDGETS = [
   // Proposed swap gates (docs/model-benchmarks.md, "Proposed swap gates").
@@ -34,6 +35,8 @@ export const BUDGETS = [
   { check: "bench.cutout", metric: "iou*", abs: 0.01, limits: [{ op: ">=", value: 0.95 }], gate: "swap", why: "Mean IoU at least 0.95; 0.01 drift guard against the base" },
   { check: "bench.cutout", metric: "alpha_mae*", abs: 0.005, limits: [{ op: "<=", value: 0.03 }], gate: "swap", why: "Alpha MAE at most 0.03; 0.005 drift guard against the base" },
   { check: "bench.cleanup", metric: "aligned_gain_db*", abs: 1, limits: [{ op: ">", value: 0 }], gate: "swap", why: "Positive aligned gain, at most 1 dB behind baseline" },
+  // Swap scorecard only: between commits these scores repeat exactly, so score compare allows no slip.
+  { check: "bench.transcribe-hard", metric: "wer*", abs: 0.01, gate: "swap", scope: "swap", why: "Within 1 WER point per hard clip" },
   // Agent trials (docs/agent-trials.md): real agents vary run to run. Not yet measured: see UNMEASURED.
   { check: "agents-trial", metric: "*false_use_rate", abs: 0.05, limits: [{ op: "<=", value: 0.05 }], gate: "drift", why: "False use at most 5% on can't-do tasks" },
   { check: "agents-trial", abs: 0.05, gate: "drift", why: "Agent runs vary; five points either way is noise" },

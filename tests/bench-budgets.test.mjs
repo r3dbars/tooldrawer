@@ -5,8 +5,10 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { benchMetrics, checkBudgets, formatBudgets, SHIPPED } from "../scripts/bench/scorecard.mjs";
+import { benchMetrics, checkBudgets, formatBudgets } from "../scripts/bench/scorecard.mjs";
+import { SHIPPED } from "../scripts/bench/tool-metrics.mjs";
 import { BUDGETS } from "../scripts/loop/budgets.mjs";
+import { FAILING } from "../scripts/loop/score-cli.mjs";
 
 const SCORECARD = fileURLToPath(new URL("../scripts/bench/scorecard.mjs", import.meta.url));
 const MCP_PERF = fileURLToPath(new URL("../scripts/bench/mcp-perf.mjs", import.meta.url));
@@ -22,7 +24,7 @@ const voice = (id, edits, costs = {}) => ({ task: "voice", id, coldBytes: 40e6, 
 test("shipped adapters match the first id of each benchmark group", () => {
   const src = readFileSync(RUN, "utf8");
   const groups = /const groups = \{([\s\S]*?)\};/.exec(src)[1];
-  for (const [task, id] of Object.entries(SHIPPED)) assert.match(groups, RegExp(`${task}: \\["${id}"`), task);
+  for (const [task, id] of Object.entries(SHIPPED)) assert.match(groups, RegExp(`"?${task}"?: \\["${id}"`), task);
 });
 
 test("bench metrics use budget names and ratio units", () => {
@@ -59,6 +61,40 @@ test("candidates are held to the swap gates against the shipped adapter", () => 
   assert.ok(!rows.some(r => r.id === "kitten" && ["regressed", "missing"].includes(r.status)));
   assert.equal(rows.filter(r => r.metric === "swap_gain").length, 2, "only candidates need a cost gain");
   assert.match(formatBudgets(rows), /Budgets: FAIL \(modnet\)/);
+});
+
+// One case per task as the shipped model scores it, and what a far worse model gets there.
+const WORSE = {
+  voice: [{ name: "s0", wer: { edits: 0, count: 100 } }, { wer: { edits: 60, count: 100 } }],
+  transcribe: [{ name: "clean", rate: 0 }, { rate: 0.6 }],
+  cutout: [{ name: "plain", iou: 0.99, alphaMAE: 0.01 }, { iou: 0.2, alphaMAE: 0.6 }],
+  cleanup: [{ name: "10dB", alignedGainDb: 6 }, { alignedGainDb: -2 }],
+  "transcribe-hard": [{ name: "babble", rate: 0.1, edits: 10, count: 100 }, { rate: 0.95, edits: 95 }],
+  "cutout-hard": [{ name: "hair", iou: 0.97, alphaMAE: 0.01, boundaryF: 1, falseHoles: 0 }, { iou: 0.2, alphaMAE: 0.6, boundaryF: 0.1 }],
+  upscale: [{ name: "text", gainDb: 1.2, psnr: 25 }, { gainDb: -3, psnr: 20 }],
+  "add-captions": [{ name: "clean", wer: 0.02, edgeMs: 60 }, { wer: 0.7, edgeMs: 600 }],
+  "edit-video": [{ name: "clean", fillerRecall: 1, pauseRecall: 1, falseCuts: 0, speechCutMs: 10 }, { fillerRecall: 0.1, speechCutMs: 900 }],
+  "reframe-video": [{ name: "hard", shown: 0.96, cuts: 5, falseCuts: 0, lateMs: 100 }, { shown: 0.3, falseCuts: 4 }],
+};
+const failures = (...results) => checkBudgets({ results }, BUDGETS).filter(r => FAILING.has(r.status)).map(r => r.id + " " + r.metric);
+
+test("every task refuses a far worse model, and one with no shipped result beside it", () => {
+  assert.deepEqual(Object.keys(WORSE).sort(), Object.keys(SHIPPED).sort());
+  for (const [task, [good, bad]] of Object.entries(WORSE)) {
+    const row = (id, score, cost) => ({ task, id, coldBytes: 30e6 * cost, firstMs: 9000 * cost, medianMs: 8000 * cost, deltaMiB: 300 * cost, scores: [score] });
+    const shipped = row(SHIPPED[task], good, 1), cheaper = row("small", good, 0.5), worse = row("small", { ...good, ...bad }, 0.5);
+    assert.deepEqual(failures(shipped, cheaper), [], task + ": as good at half the cost");
+    assert.notDeepEqual(failures(shipped, worse), [], task + ": half the cost does not excuse a far worse result");
+    assert.deepEqual(failures(cheaper), ["small shipped_result"], task);
+  }
+});
+
+test("a case the candidate never ran fails, and repeats count as their median", () => {
+  const short = voice("kitten", 2, { medianMs: 300 }), clip = (id, names) => ({ ...short, task: "transcribe", id, scores: names.map(name => ({ name, rate: 0 })) });
+  assert.deepEqual(failures(clip("moonshine", ["clean", "0dB"]), { ...clip("whisper", ["clean"]), medianMs: 100 }), ["whisper wer_0db"]);
+  const five = (id, times) => times.map(medianMs => voice(id, 2, { medianMs }));
+  assert.deepEqual(failures(...five("kokoro", [600, 590, 2000]), ...five("kitten", [300, 1900, 310])), [], "one slow repeat a side");
+  assert.deepEqual(failures(...five("kokoro", [600, 590, 2000]), ...five("kitten", [600, 610, 100])), ["kitten swap_gain"], "one fast repeat is not a gain");
 });
 
 test("a candidate with no cost gain or a missing cost fails", () => {
