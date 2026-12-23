@@ -303,6 +303,9 @@ export async function reframeVideo({
       analysisSource = "cache";
     }
   }
+  if (analysisOutPath && !needsAnalysis && !cachedAnalysis) {
+    throw inputError("mode fit makes no analysis to save.", "Use --mode auto or split, or leave out --analysis-out.");
+  }
 
   // Cached or supplied analysis can be inspected entirely in Node.
   if (analyzeOnly && cachedAnalysis) {
@@ -428,7 +431,12 @@ export async function reframeVideo({
     if (made.failure) throw pageError(made.failure);
     const facts = checkReframeFacts(made.facts, { analyzeOnly });
 
-    let savedAnalysisPath = null;
+    let savedAnalysisPath = null, warning;
+    // The video is finished by now, so a problem with the file beside it must not cost it.
+    const notSaved = (err) => {
+      if (analyzeOnly) throw err;
+      warning = `The analysis file was not saved: ${err.message}`;
+    };
     if (made.hasAnalysis && captureAnalysis) {
       const [analysisDownload] = await orStop(Promise.all([
         page.waitForEvent("download", { timeout: START_MS }),
@@ -456,7 +464,7 @@ export async function reframeVideo({
             }
           }
         } catch (err) {
-          if (analysisOutPath) throw err;
+          if (analysisOutPath) notSaved(err);
         }
       }
     } else if (analysisOutPath && cachedAnalysis) {
@@ -464,8 +472,9 @@ export async function reframeVideo({
         overwrite,
         signal: stop.signal,
         inputPaths: [absInput, ...(outPath ? [outPath] : [])],
-      });
+      }).catch(notSaved);
     }
+    if (analysisOutPath && !savedAnalysisPath && !warning) notSaved(new ToolError("There was no analysis to save."));
 
     if (analyzeOnly) {
       tell({ stage: "done", message: "Scene plan ready", progress: 1 });
@@ -495,6 +504,7 @@ export async function reframeVideo({
       ...facts,
       analysisCached: Boolean(analysisBytes),
       ...(savedAnalysisPath ? { analysisPath: savedAnalysisPath } : {}),
+      ...(warning && { warning }),
       bytes: saved.bytes,
       sha256: saved.sha256,
     };

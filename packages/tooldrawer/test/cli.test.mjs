@@ -35,9 +35,8 @@ function runCli(args, { env, cwd, timeoutMs = 30_000, stdinText = "" } = {}) {
         resolve({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
       },
     );
-    if (child.stdin) {
-      child.stdin.end(stdinText);
-    }
+    // On a busy computer the command can be done before this reaches it.
+    child.stdin?.on("error", () => {}).end(stdinText);
   });
 }
 
@@ -216,6 +215,8 @@ describe("tooldrawer CLI contract", () => {
       { label: "invalid detail", args: ["upscale", "photo.png", "--detail", "101", "--json"] },
       { label: "invalid width", args: ["upscale", "photo.png", "--width", "10.5", "--json"] },
       { label: "invalid chunk duration", args: ["transcribe", "audio.wav", "--chunk-sec", "31", "--json"] },
+      { label: "pause length without the cleanup", args: ["clean-audio", "audio.wav", "--keep-ms", "100", "--json"], message: /only with --shorten-pauses/ },
+      { label: "shortest pause without the cleanup", args: ["clean-audio", "audio.wav", "--min-ms", "800", "--json"], message: /only with --shorten-pauses/ },
       { label: "invalid cache target", args: ["cache", "prepare", "bad", "--json"] },
       { label: "batch missing inputs", args: ["batch", "--steps", "transcribe", "-o", tmpDir, "--json"] },
       { label: "batch missing steps", args: ["batch", tmpDir, "-o", tmpDir, "--json"] },
@@ -235,7 +236,7 @@ describe("tooldrawer CLI contract", () => {
         2,
         `${tc.label}: expected exit code 2, got ${res.code}\nstdout: ${res.stdout}\nstderr: ${res.stderr}`,
       );
-      assertValidJsonError(res, tc.label);
+      assert.match(assertValidJsonError(res, tc.label).error.message, tc.message ?? /./, tc.label);
     }
   });
 

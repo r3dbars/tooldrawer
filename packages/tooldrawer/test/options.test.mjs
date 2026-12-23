@@ -35,6 +35,7 @@ const dir = import.meta.dirname, file = join(dir, "input.wav"), outputPath = joi
 const NEEDED = {
   speak: [{ text: "Hello." }, ["Hello."]],
   batch: [{ inputs: [file], steps: ["speak"], outputDir: dir }, [file, "--steps=speak", `--out=${dir}`]],
+  "clean-audio": [{ inputPath: file }, [file, "--shorten-pauses"]],
 };
 const SAMPLES = {
   text: "Hello again.", voice: "af_bella", inputPath: file, outputPath, background: "white",

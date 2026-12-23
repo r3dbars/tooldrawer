@@ -610,7 +610,7 @@ A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unles
 | `--no-auto-split` | `autoSplit: false` | Disable automatic split screen during crosstalk in `auto` mode. |
 | `--analyze-only` | `analyzeOnly: true` | Inspect detected `scenes` and speakers without encoding an MP4. The reply has `analyzedOnly: true` and no `path`. |
 | `--overrides <json>` / `--overrides-file <path>` | `overrides: [...]` | Per-scene (`scene`) or time-range (`start`, `end`) overrides with `layout`, `speaker`, `offsetX` (`-1` to `1`) and `panel` (`0` top, `1` bottom). |
-| `--analysis-out <path>` / `--analysis-in <path>` | *(automatic cache)* | Save raw analysis JSON (the reply gives its `analysisPath`) or reuse a saved analysis file without re-running ML. The file holds the size and SHA-256 of its video. `--analysis-in` exits `2` for any other video, a damaged file or one saved without them. A renamed or moved video still matches. |
+| `--analysis-out <path>` / `--analysis-in <path>` | *(automatic cache)* | Save raw analysis JSON (the reply gives its `analysisPath`) or reuse a saved analysis file without re-running ML. The file holds the size and SHA-256 of its video. `--analysis-in` exits `2` for any other video, a damaged file or one saved without them. A renamed or moved video still matches. `--mode fit` alone makes no analysis to save. If the file can't be saved, the video still is, and the reply has a `warning`. |
 | `--no-analysis-cache` | *(cache always on)* | Bypass reading and writing the automatic local analysis cache. |
 | `--overwrite` | `overwrite: true` | Replace an existing output. It never replaces the input. |
 | `--offline` | `offline: true` | Fail instead of downloading missing models |

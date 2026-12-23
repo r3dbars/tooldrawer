@@ -649,6 +649,7 @@ export const LOCAL_TOOLS = Object.freeze([
           },
           analysisCached: { type: "boolean", description: "True when cached or supplied analysis was reused without re-running ML." },
           analysisPath: { type: "string", description: "Saved raw analysis JSON path when CLI --analysis-out is passed." },
+          warning: { type: "string", description: "Present when the video was saved but the --analysis-out file was not." },
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },

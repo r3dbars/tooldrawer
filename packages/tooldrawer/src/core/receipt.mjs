@@ -32,7 +32,7 @@ const FIELDS = {
   "reframe-video": {
     width: "number", height: "number", originalWidth: "number", originalHeight: "number",
     durationSec: "number", shots: "number", speakerCuts: "number", layout: "string",
-    wholePictureScenes: "number", sceneCount: "number", analysisCached: "boolean", analysisPath: "string",
+    wholePictureScenes: "number", sceneCount: "number", analysisCached: "boolean", analysisPath: "string", warning: "string",
   },
 };
 

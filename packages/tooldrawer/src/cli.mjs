@@ -337,8 +337,8 @@ const COMMAND_HELP = {
     "  -o, --out <path>     Output WAV path",
     "  --overwrite          Replace the output file if it already exists",
     "  --shorten-pauses     Shorten long silent intervals between words",
-    "  --keep-ms <num>      Pause length to retain in ms (default: 450)",
-    "  --min-ms <num>       Minimum quiet interval to shorten in ms (default: 900)",
+    "  --keep-ms <num>      With --shorten-pauses, pause length to retain in ms (default: 450)",
+    "  --min-ms <num>       With --shorten-pauses, minimum quiet interval to shorten in ms (default: 900)",
     "  --offline            Accepted; Clean Audio never downloads (bundled runtime)",
     "  --json               Emit a short JSON receipt with the path only to stdout",
     "  --full               With --json, print every field of the result",
@@ -1267,6 +1267,9 @@ async function executeCli(args, io) {
 
         const keepPauseMs = parseFiniteNumber(values["keep-ms"], "--keep-ms", schema.keepPauseMs);
         const minPauseMs = parseFiniteNumber(values["min-ms"], "--min-ms", schema.minPauseMs);
+        if (!values["shorten-pauses"] && (keepPauseMs ?? minPauseMs) !== undefined) {
+          throw inputError("--keep-ms and --min-ms work only with --shorten-pauses.", "Add --shorten-pauses, or leave them out.");
+        }
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
         const { cleanAudio } = await import("./tools/clean-audio.mjs");
@@ -1475,6 +1478,7 @@ async function executeCli(args, io) {
           });
         };
         const made = sanitizeJson(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
+        if (made.warning && !jsonMode) writeErr(made.warning, quiet);
 
         if (jsonMode) {
           if (made.path) writeSaved("reframe-video", made, values.full);
