@@ -747,13 +747,13 @@ function buildFindToolPayload(query, origin, focused) {
   const served = LIVE_TOOLS.filter(t => !focused || DIRECTORY_ID_SET.has(t.id));
   const instead = boundary ? served.filter(t => unclear || boundary.instead.includes(t.id)) : [];
   // Speech to Text covers subtitles, but its panel saves plain text.
-  const subtitles = liveMatches[0]?.id === "transcribe" && wantsSubtitles(query);
+  const subtitles = ["transcribe", "add-captions"].includes(liveMatches[0]?.id) && wantsSubtitles(query) && liveMatches.find(t => t.id === "transcribe");
 
   let note;
   if (unclear) {
     note = `${boundary.message}${/[^\x00-\x7f]/.test(query) ? " Search reads English, so try the request in English." : ""} The tools in instead are everything ToolDrawer makes. Open one only if its makes field is the result the user wants. If none is, say ToolDrawer can't do it. Browse tools at ${drawerLink}.`;
   } else if (subtitles) {
-    note = `The Speech to Text panel saves plain text. For an SRT file run localCli in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles shows the steps. Open the panel only if plain text is enough.`;
+    note = `${liveMatches.some(t => t.id === "add-captions") ? "For words shown on the video open add_captions. " : ""}The Speech to Text panel saves plain text. For an SRT file run localCli in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles shows the steps. Open the panel only if plain text is enough.`;
   } else if (boundary) {
     // Only the first sentence: a second one about a related tool reads as a way to do the job.
     note = `${boundary.message.split(". ")[0].replace(/\.?$/, ".")} No ToolDrawer tool makes this result, so readyNow is empty. Tell the user ToolDrawer can't do it, and don't open a ToolDrawer tool for this request.${instead.length ? " Each tool in instead makes something else, said in its makes field; mention it only if the user wants that result." : ""} Browse tools at ${drawerLink}.`;
@@ -769,9 +769,9 @@ function buildFindToolPayload(query, origin, focused) {
 
   const payload = {
     query,
-    readyNow: liveMatches.map((tool, i) => {
+    readyNow: liveMatches.map((tool) => {
       const summary = summarizeLiveTool(tool, origin, focused);
-      return subtitles && i === 0 ? { ...summary, localCli: SUBTITLE_CLI } : summary;
+      return tool === subtitles ? { ...summary, localCli: SUBTITLE_CLI } : summary;
     }),
     comingSoon: [],
     totalLive,

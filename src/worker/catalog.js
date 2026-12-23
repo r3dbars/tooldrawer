@@ -239,6 +239,11 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   return { entry, index, score, firstHit };
 }
 
+// "Caption generator" can mean words on a video or a file of them. A file, a sound or a still
+// image settles which.
+const plainCaptions = (phrase) => /\bcaption(?:s|ed|ing)?\b/.test(phrase) &&
+  !/\b(?:srt|vtt|webvtt|txt|text|files?|download|extract|transcripts?|closed|audio|podcast|mp3|wav|recordings?|voice memos?|(?:in)?to speech|photos?|images?|pictures?|memes?)\b/.test(phrase);
+
 // Search found no sign of any tool's job. Not proof that none does it, so
 // find_tool lists what every tool makes and lets the agent judge.
 export const NO_TOOL = Object.freeze({ id: "no-tool", message: "No clear match for this request.", instead: Object.freeze([]) });
@@ -267,7 +272,7 @@ export function searchCatalog(query, scope, jobTerms) {
   // An exact name from the picker, MCP or CLI identifies one drawer even
   // when its words alone match other tools.
   const exact = normalize(typed);
-  const alternate = toolIdForName(typed);
+  const alternate = plainCaptions(phrase) ? null : toolIdForName(typed);
   const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
     entry.id === alternate ||
     entry.name.toLowerCase().replace(" & ", " and ") === exact ||
@@ -303,7 +308,10 @@ export function searchCatalog(query, scope, jobTerms) {
     const named = id === "add-captions" && wantsCaptionedVideo(phrase) || id === "reframe-video" && wantsVerticalVideo(phrase);
     match.score += TERM_WEIGHT * Math.max(terms.get(id) ?? 0, jobTerms && named ? NAMED_JOB : 0);
     // Its words name an input ("video") or an upright video, so without the job it is no match at all.
-    if (id === "reframe-video" && !named) match.score = 0;
+    if (id === "reframe-video" && !named) {
+      match.score = 0;
+      evidence.delete(id);
+    }
     return match;
   });
   // A request of a few words where no tool shows any sign of its job, only
@@ -314,9 +322,12 @@ export function searchCatalog(query, scope, jobTerms) {
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
   const floor = Math.max(2, top * 0.4);
-  // Keep the other reading of "subtitles for my video" in the list, behind the likelier one.
+  // List both readings of "captions", Add Captions just ahead of Speech to Text. For "subtitles
+  // for my video" keep it in the list, behind the likelier one.
   const other = scored.find((r) => r.entry.id === "add-captions");
-  if (other && other.score < floor && captionsOrFile(phrase)) other.score = floor;
+  const file = scored.find((r) => r.entry.id === "transcribe");
+  if (other && file && plainCaptions(phrase)) other.score = Math.max(other.score, file.score + 1);
+  else if (other && other.score < floor && captionsOrFile(phrase)) other.score = floor;
   const liveMatches = scored
     .filter((r) => r.score > 0 && r.score >= floor)
     // Requests often lead with the action and describe the input later.
