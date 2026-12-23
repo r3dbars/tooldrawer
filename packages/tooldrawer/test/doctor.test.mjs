@@ -52,6 +52,34 @@ const options = (over = {}) => ({
 });
 
 describe("doctor checks", () => {
+  it("marks a QA status check only on ToolDrawer's own site", async t => {
+    const saved = {...process.env};
+    process.env.TOOLDRAWER_DIAGNOSTICS = "1";
+    t.after(() => {
+      for (const key of ["TOOLDRAWER_QA_RUN", "TOOLDRAWER_DIAGNOSTICS"]) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    });
+    const response = fakeFetch();
+    for (const site of ["https://tooldrawer.app", "https://example.com"]) {
+      for (const id of ["abcd123456", "invalid probe"]) {
+        process.env.TOOLDRAWER_QA_RUN = id;
+        const seen = [];
+        await runDoctor(options({site, fetch: (url, init) => {
+          seen.push([String(url), new Headers(init?.headers)]);
+          return response(url, init);
+        }}));
+        assert.equal(seen.length, 3);
+        for (const [url, headers] of seen) {
+          const own = url === "https://tooldrawer.app/api/status";
+          assert.equal(headers.get("X-ToolDrawer-Probe"), own ? "audit" : null);
+          assert.equal(headers.get("X-ToolDrawer-QA-Run"), own && id === "abcd123456" ? id : null);
+        }
+      }
+    }
+  });
+
   it("reports ready when every check passes", async () => {
     const calls = [];
     const report = await runDoctor(options({ fetch: fakeFetch({ calls }) }));

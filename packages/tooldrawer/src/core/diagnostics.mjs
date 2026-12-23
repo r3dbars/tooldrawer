@@ -147,9 +147,9 @@ export async function download(fn, args) {
 // number of the last reported run is kept, in the cache directory. No ID.
 const DAY_MS = 86400000;
 export const REPORT_DAY_FILE = "report-day";
-export async function returnBand(dir = getCacheDir(), now = Date.now()) {
+export async function returnBand(dir = getCacheDir(), now = Date.now(), audit = false) {
   const today = Math.floor(now / DAY_MS);
-  const file = join(dir, REPORT_DAY_FILE);
+  const file = join(dir, audit ? "report-day-audit" : REPORT_DAY_FILE);
   let band;
   try {
     const raw = (await readFile(file, "utf8")).trim();
@@ -168,12 +168,26 @@ export async function returnBand(dir = getCacheDir(), now = Date.now()) {
 // QA audit mode: a test runner that turns diagnostics on and sets TOOLDRAWER_QA_RUN to a
 // run id in this exact format (src/telemetry/qa-run.js in the ToolDrawer repo)
 // sends its reports as audit rows for that run, kept out of usage counts.
+let processAuditRun;
 const QA_RUN_RE = /^[a-z0-9]{10}(?:-[a-z0-9]{2,16})?$/;
 export const qaRun = () => QA_RUN_RE.test(process.env.TOOLDRAWER_QA_RUN || "") ? process.env.TOOLDRAWER_QA_RUN : undefined;
 
+// Only for requests to tooldrawer.app. A malformed test label must never
+// turn a probe into a usage report or put free text into a header.
+export function qaHeaders() {
+  const audit = process.env.TOOLDRAWER_DIAGNOSTICS === "audit";
+  if (!audit && process.env.TOOLDRAWER_QA_RUN === undefined &&
+      process.env.QA_RUN === undefined && !process.env.NODE_TEST_CONTEXT) return {};
+  const run = qaRun() ?? (audit ? processAuditRun ??= randomUUID().replaceAll("-", "").slice(0, 10) : undefined);
+  return {"X-ToolDrawer-Probe":"audit", ...(run ? {"X-ToolDrawer-QA-Run":run} : {})};
+}
+
 export async function measure(tool, version, client, offline, run) {
   const mode = process.env.TOOLDRAWER_DIAGNOSTICS;
-  if (offline || process.env.DO_NOT_TRACK === "1" || !["1","lab"].includes(mode)) return run();
+  if (offline || /^(1|true)$/i.test(process.env.DO_NOT_TRACK) || !["1","lab","audit"].includes(mode)) return run();
+  // Take the environment once, before a long-running job can change it.
+  const headers = qaHeaders();
+  const audit = headers["X-ToolDrawer-QA-Run"];
   const start = performance.now();
   const row = {tool, version, surface:client === null ? "cli" : "stdio",
     agent:client === null ? "terminal" : agents.get(String(client).toLowerCase()) || "other",
@@ -206,16 +220,16 @@ export async function measure(tool, version, client, offline, run) {
       row.ms = Math.min(row.ms, 86400000);
     }
     try {
-      row.return_band = await returnBand().catch(() => "unknown");
+      row.return_band = await returnBand(getCacheDir(), Date.now(), !!headers["X-ToolDrawer-Probe"] || mode === "lab").catch(() => "unknown");
       const body = JSON.stringify(row);
-      const audit = qaRun();
       if (mode === "lab") {
-        await appendFile(join(homedir(), ".local/share/tooldrawer-qa/cli-lab.jsonl"),
+        const directory = join(homedir(), ".local/share/tooldrawer-qa");
+        await mkdir(directory, {recursive:true, mode:0o700});
+        await appendFile(join(directory, "cli-lab.jsonl"),
           JSON.stringify({...row, at: Date.now(), ...(audit ? {qa_run: audit} : {})})+"\n", {mode:0o600});
       } else {
         await fetch("https://tooldrawer.app/api/local-events", {method:"POST", body,
-          headers:{"Content-Type":"application/json",
-            ...(audit ? {"X-ToolDrawer-Probe":"audit", "X-ToolDrawer-QA-Run":audit} : {})},
+          headers:{"Content-Type":"application/json", ...headers},
           redirect:"error",signal:AbortSignal.timeout(1200)});
       }
     } catch { /* Diagnostics must never change tool output or exit status. */ }

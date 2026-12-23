@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import manifestFile from "../shared/model-files.json" with { type: "json" };
 import { MODEL_ORIGIN, findCachedAsset, getCacheDir } from "./assets.mjs";
+import { qaHeaders } from "./diagnostics.mjs";
 import { EXIT_CODES, inputError } from "./errors.mjs";
 import { PREPARE_TARGETS } from "./prepare.mjs";
 import { reframeCacheStatus } from "./reframe-assets.mjs";
@@ -227,7 +228,8 @@ export async function runDoctor({
     manifest_match: null, mismatches: [] };
   if (!offline) {
     const result = await timed(async () => {
-      const res = await fetchImpl(siteCheck.url, { headers: { accept: "application/json" }, redirect: "error",
+      const headers = { accept: "application/json", ...(site === DEFAULT_SITE ? qaHeaders() : {}) };
+      const res = await fetchImpl(siteCheck.url, { headers, redirect: "error",
         signal: AbortSignal.timeout(timeoutMs) });
       if (res.status !== 200 && res.status !== 503) throw Object.assign(Error("HTTP " + res.status), { status: res.status });
       return res.json();

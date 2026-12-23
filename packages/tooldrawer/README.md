@@ -244,10 +244,16 @@ Prepare the models and install the package before going offline. Add `--offline`
 
 ### Optional usage reports
 
+For synthetic tests on this build, set `TOOLDRAWER_DIAGNOSTICS=audit`.
+Reports carry the audit mark and a random run label. Set `TOOLDRAWER_QA_RUN`
+to a valid QA label to join multiple commands. Audit and lab runs use a
+separate `report-day-audit` file so they cannot affect normal return counts.
+Offline mode and Do Not Track still suppress reports.
+
 Reporting is off by default. Set `TOOLDRAWER_DIAGNOSTICS=1` for the CLI or
 the local MCP server to send one anonymous summary per tool attempt to
 `https://tooldrawer.app/api/local-events`. Remove the setting to stop.
-`--offline`, MCP offline requests and `DO_NOT_TRACK=1` suppress reporting.
+`--offline`, MCP offline requests and `DO_NOT_TRACK=1` or `DO_NOT_TRACK=true` suppress reporting.
 Reports include the command, CLI or MCP, recognized MCP client family, OS,
 package version, success, a fixed error code when a run fails (such as
 `http_503` or `invalid_input`), a fixed reason when a model download fell
