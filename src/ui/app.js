@@ -103,20 +103,21 @@ export async function copyText(text) {
     // Fall through to the legacy path (non-secure contexts, some iframes).
     clipboardError = err;
   }
+  const ta = document.createElement("textarea");
   try {
-    const ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
     ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
     document.body.appendChild(ta);
     ta.select();
     const ok = document.execCommand("copy");
-    ta.remove();
     if (!ok) reportError("ui", clipboardError, { tool: state.activeTab });
     return ok;
   } catch (err) {
     reportError("ui", clipboardError || err, { tool: state.activeTab });
     return false;
+  } finally {
+    ta.remove();
   }
 }
 
