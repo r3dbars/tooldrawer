@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { K, planVideo, cameraAt, cutMarks } from "../src/tools/reframe-video/planner.js";
 import { createEdits, paint, START } from "../src/tools/reframe-video/edits.js";
+import { buildScenes, describeScenes, planForAgent, resolveOverrides } from "../src/tools/reframe-video/agent-plan.js";
 
 let seed = 11;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -322,6 +323,141 @@ test("90 random edits, all undone, all redone", () => {
   while (e.undo()) steps++;
   assert.ok(steps > 40);
   assert.equal(e.version, first);
+  while (e.redo());
+  assert.equal(e.version, last);
+});
+
+// ---------- sections with a flash or a fade inside ----------
+// A and B in turn, a 0.28 s flash of F, then C, then 0.44 s with nobody.
+const flashed = () => video([[0, 20], [20, 20.28], [20.28, 25], [25, 25.44]],
+  [...two().tracks, track("F", 1, [20, 20.28], 1500), track("C", 2, [20.28, 25], 900, [[20.28, 25]])], 25.44);
+const shot = (e, t) => { const { layout, views } = cameraAt(e.plan, t); return JSON.stringify([layout, views]); };
+const range = e => e.segments.map(s => [s.start, s.end]);
+
+test("every edit stops before the flash, and the flash stays as it was", () => {
+  const e = createEdits(flashed()), flash = shot(e, 20.1), before = text(e), sections = range(e), last = 18;
+  assert.equal(e.segments.length, 4);
+  const edits = [() => e.nudge(last, 0.1), () => e.pickFace(last, "B"), () => e.setLayout(last, "split"), () => e.setLayout(last, "follow"),
+    () => { e.startDrag(last); e.drag(0.2); e.endDrag(); return true; }];
+  for (const edit of edits) {
+    assert.ok(edit());
+    sound(e, 25.44);
+    assert.equal(e.state.overrides.at(-1).to, 20, "the choice covers the section's own picture only");
+    assert.equal(shot(e, 20.1), flash);
+    assert.equal(cameraAt(e.plan, 20.1).segment, e.at(last));
+    assert.ok(e.segments.every(s => s.end - s.start >= K.FLASH), "no short section comes back");
+  }
+  while (e.undo());
+  assert.equal(text(e), before);
+  while (e.redo());
+  assert.equal(shot(e, 20.1), flash);
+  assert.ok(e.reset());
+  assert.deepEqual([text(e), range(e)], [before, sections]);
+});
+test("an edit made while the flash is on screen goes to its section", () => {
+  const a = flashed(), during = createEdits(a), before = createEdits(a);
+  for (const [name, ...args] of [["nudge", 0.1], ["pickFace", "B"], ["setLayout", "fit"], ["setLayout", "auto"]]) {
+    assert.equal(during[name](20.1, ...args), before[name](18, ...args), name);
+    assert.equal(during.version, before.version, name);
+  }
+  assert.equal(during.pickFace(20.1, "F"), false, "someone from the flash is not in the section");
+});
+test("the whole picture covers the flash too, and automatic brings its framing back", () => {
+  const e = createEdits(flashed()), flash = shot(e, 20.1);
+  assert.ok(e.setLayout(18, "fit"));
+  assert.equal(cameraAt(e.plan, 20.1).layout, "fit");
+  assert.ok(e.setLayout(18, "auto"));
+  assert.equal(shot(e, 20.1), flash);
+  assert.equal(e.changed, false);
+});
+test("applyAll with a flash and a fade is one step there and back", () => {
+  const e = createEdits(flashed()), before = text(e);
+  e.nudge(18, 0.1);
+  const nudged = text(e);
+  for (const mode of ["fit", "split", "auto"]) {
+    assert.ok(e.applyAll(mode));
+    assert.ok(e.segments.every(s => s.end - s.start >= K.FLASH));
+    sound(e, 25.44);
+    if (mode === "auto") assert.equal(text(e), before);
+    assert.ok(e.undo());
+    assert.equal(text(e), nudged);
+  }
+});
+test("a fade follows the edits of the scene before it", () => {
+  const e = createEdits(flashed());
+  assert.deepEqual([e.at(25.2), e.segments.at(-1).own, e.segments.at(-1).end], [e.segments.at(-1), 25, 25.44]);
+  assert.ok(e.nudge(22, 0.2));
+  assert.equal(shot(e, 25.3), shot(e, 22));
+  assert.ok(e.setLayout(22, "fit"));
+  assert.equal(shot(e, 25.3), shot(e, 22));
+  assert.equal(e.segments.length, 4);
+});
+test("saved work with a flash comes back, also when the flash was framed before it joined", () => {
+  const a = flashed(), e = createEdits(a);
+  e.nudge(18, 0.1);
+  assert.equal(text(createEdits(a, e.save())), text(e));
+  const old = createEdits(a, { v: 1, mode: "auto", autoSplit: true, overrides: [{ from: 20, to: 20.28, layout: "fit" }] });
+  assert.equal(old.segments.length, 5);
+  assert.equal(cameraAt(old.plan, 20.1).layout, "fit");
+  assert.ok(old.setLayout(20.1, "auto"));
+  assert.deepEqual([old.changed, old.segments.length], [false, 4]);
+});
+test("an agent's scene choices match the same edits by hand, byte for byte", () => {
+  const a = flashed(), base = planVideo(a);
+  const cases = [
+    [{ scene: 3, speaker: "right" }, (e, t) => e.pickFace(t, "B")], [{ scene: 3, speaker: "B" }, (e, t) => e.pickFace(t, "B")],
+    [{ scene: 3, layout: "fit" }, (e, t) => e.setLayout(t, "fit")], [{ scene: 3, layout: "split" }, (e, t) => e.setLayout(t, "split")],
+    [{ scene: 3, offsetX: 0.1 }, (e, t) => e.nudge(t, 0.1)], [{ scene: 4, offsetX: -0.1 }, (e, t) => e.nudge(t, -0.1)], [{ scene: 4, layout: "fit" }, (e, t) => e.setLayout(t, "fit")],
+  ];
+  for (const [override, edit] of cases) {
+    const e = createEdits(a), overrides = resolveOverrides(a, { overrides: [override] }), name = JSON.stringify(override);
+    assert.ok(edit(e, base.segments[override.scene - 1].start + 1), name);
+    assert.equal(JSON.stringify(overrides), JSON.stringify(e.state.overrides), name);
+    assert.equal(JSON.stringify(planVideo(a, { overrides }).segments), text(e), name);
+    assert.equal(JSON.stringify(buildScenes(a, planVideo(a, { overrides }))), JSON.stringify(buildScenes(a, e.plan)), name);
+  }
+});
+test("scenes are listed as sections, without gaps, and every side listed can be named", () => {
+  const a = flashed(), { scenes, plan } = planForAgent(a);
+  assert.deepEqual(scenes.map(s => [s.scene, s.end]), plan.segments.map((s, i) => [i + 1, Number(s.end.toFixed(3))]));
+  scenes.forEach((s, i) => { if (i) assert.equal(s.start, scenes[i - 1].end); });
+  assert.deepEqual(scenes.map(s => s.people.map(p => p.id).join()), ["A,B", "A,B", "A,B", "C"], "nobody from the flash");
+  assert.equal(describeScenes, buildScenes);
+  for (const { scene, people } of scenes) for (const { id, side } of people) for (const speaker of [id, side]) {
+    const [o, ...more] = resolveOverrides(a, { overrides: [{ scene, speaker }] });
+    assert.deepEqual([o.targetTrackId, o.from, o.to, more.length], [id, plan.segments[scene - 1].start, plan.segments[scene - 1].own ?? plan.segments[scene - 1].end, 0]);
+  }
+  // By time, an agent can still reach the flash itself.
+  const own = planForAgent(a, { overrides: [{ start: 20, end: 20.28, speaker: "F", offsetX: 0.1 }] });
+  assert.deepEqual(own.scenes.filter(s => s.edited).map(s => [s.start, s.end, s.people.map(p => p.id).join()]), [[20, 20.28, "F"]]);
+});
+test("30 minutes and 240 sections: 120 random edits, all undone, all redone", () => {
+  const shots = [], tracks = [], flashes = [];
+  let at = 0;
+  const add = (len, people) => { const id = shots.length, end = Math.round((at + len) * 1000) / 1000; shots.push([at, end]); for (const [name, x] of people) tracks.push(track(name + id, id, [at, end], x, [[at, end]])); at = end; return id; };
+  for (let i = 0; i < 240; i++) {
+    add(7.2, i % 2 ? [["A", 500 + i % 7 * 100]] : [["A", 560], ["B", 1360]]);
+    if (i % 4 === 0) flashes.push([at + 0.12, "F" + add(0.24, [["F", 1500]])]);
+  }
+  add(0.4, []);
+  const T = at, analysis = video(shots, tracks, T), e = createEdits(analysis), first = e.version, before = text(e), pick = list => list[Math.floor(rnd() * list.length)];
+  assert.ok(T > 1700 && T <= 1800, `${T} s`);
+  assert.equal(e.segments.length, 240);
+  for (let i = 0; i < 120; i++) {
+    const t = rnd() < 0.3 ? pick(flashes)[0] : rnd() * T, r = rnd(), s = e.at(t), id = pick(["A", "B"]) + s.shot;
+    if (r < 0.3) e.pickFace(t, id);
+    else if (r < 0.6) e.setLayout(t, pick(["auto", "split", "fit", "follow"]));
+    else if (r < 0.65) e.setMode(pick(["auto", "split", "fit"]));
+    else if (r < 0.85) e.nudge(t, pick([-0.1, 0, 0.1]), pick([0, 1]));
+    else { e.startDrag(t); e.drag(rnd() - 0.5); e.endDrag(); }
+    assert.equal(e.segments.length, 240, "sections keep their numbers");
+    e.segments.forEach((q, j, all) => { assert.ok(q.end - q.start >= K.FLASH); if (j) assert.equal(q.start, all[j - 1].end); });
+    for (const [mid, who] of flashes) { const { segment, shown } = cameraAt(e.plan, mid); assert.ok(shown === segment ? segment.layout === "fit" : shown.layout === "fit" || shown.targets[0] === who); }
+  }
+  assert.equal(text(e), JSON.stringify(planVideo(analysis, e.state).segments));
+  const last = e.version;
+  while (e.undo());
+  assert.deepEqual([e.version, text(e) === before], [first, true]);
   while (e.redo());
   assert.equal(e.version, last);
 });

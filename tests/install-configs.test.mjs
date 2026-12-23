@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
 import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
@@ -303,9 +304,15 @@ test("the Reframe Video guide matches the command, and reframes the edited video
 
   const { input, output } = LOCAL_TOOLS.find((tool) => tool.id === "reframe-video").jsonSchema;
   const result = JSON.parse(guide.match(/```json\n([\s\S]*?)```/)[1]);
-  // The example shows a normal run, so it may leave out a field that only some options add.
-  for (const key of Object.keys(result)) assert.ok(key === "ok" || key in output.properties, `${key} is in the schema`);
-  for (const key of output.required) assert.ok(key in result, `${key} is in the example`);
+  // The guide shows a full export. A short receipt and an inspection have
+  // different required fields, and none of them includes every optional field.
+  const check = new AjvJsonSchemaValidator().getValidator(output);
+  const verdict = check(result);
+  assert.ok(verdict.valid, verdict.errorMessage);
+  assert.ok(result.scenes?.length && result.path && result.outputPath === result.path);
+  assert.deepEqual(Object.keys(result).filter(key => key !== "ok" && !Object.hasOwn(output.properties, key)), []);
+  assert.equal(check({ ...result, scenes: undefined }).valid, false);
+  assert.equal(check({ ...result, analyzedOnly: true }).valid, false);
   assert.ok(output.properties.layout.enum.includes(result.layout));
   for (const key of Object.keys(input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);
   for (const mode of input.properties.mode.enum) assert.ok(guide.includes(`\`--mode ${mode}\``) && guide.includes(`\`mode: "${mode}"\``), mode);

@@ -2,6 +2,7 @@
 // only posts notes with fixed names, and this turns them into load timelines and
 // error reports. Never boxes, times, file names or browser messages.
 import { modelTimer, reportError } from "../../ui/metrics.js";
+import { gpuReason } from "../../telemetry/fallback.js";
 import { ERROR_CODES, modelLabels } from "../../telemetry/vocab.js";
 
 const ORT = "onnxruntime-web@1.31.1", TOOL = { tool: "reframe-video" };
@@ -23,26 +24,42 @@ const CODE_OF = {
   model_fetch: "fetch_failed", model_session: "session_failed", model_infer: "inference_failed", worker: "worker_failed",
 };
 const STEPS = ["fetch_start", "cache_hit", "cache_miss", "fetch_done", "session_created", "ready", "first_infer"];
+const RUNS_ON = ["webgpu", "wasm"];
 const REPORTED = Symbol.for("td.reported");
 const known = (list, value) => typeof value === "string" && Object.hasOwn(list, value);
 
-// One job's reports. A worker lives for one job, so every load is a cold one.
+// One job's reports. A worker lives for one job, so every load is a cold one. Two
+// workers may tell about the same model: it is one load, and each step counts once.
 // Reporting never breaks a job: the helpers from metrics.js do not throw.
 export function watchLoads() {
-  const loads = new Map(), warned = new Set();
+  const loads = new Map(), warned = new Set(), left = new Set();
   let ended = false, seen = false;
   function start(model) {
     const timer = modelTimer(MODEL_OF[model], { backend: "wasm", helper: model !== MAIN, ...LABELS_OF[model] });
-    const load = { timer, ready: false };
+    const load = { timer, ready: false, backend: "wasm", told: new Set() };
     timer.mark("start", TOOL);
     loads.set(model, load);
     return load;
   }
-  // Loads that will never finish because the job is over.
+  // Loads that will never finish because their workers are gone.
+  function drop() {
+    for (const { timer, ready } of loads.values()) if (!ready) timer.mark("cancelled", TOOL);
+    loads.clear();
+  }
   function close() {
     if (ended) return;
     ended = true;
-    for (const { timer, ready } of loads.values()) if (!ready) timer.mark("cancelled", TOOL);
+    drop();
+  }
+  // The graphics card failed this model, and the worker went on with the processor.
+  function leftGpu(model, name, code) {
+    const load = loads.get(model) ?? start(model), told = { name, code: ERROR_CODES.includes(code) ? code : "webgpu_unavailable" };
+    if (load.backend === "wasm" && load.moved) return;
+    load.moved = true;
+    load.backend = "wasm";
+    left.add(told.code);
+    if (!load.ready) load.timer.mark("fallback", { ...TOOL, backend: "wasm", attempt: 2, fallback: true, fallback_reason: gpuReason(told.code) });
+    reportError(load.ready ? "model_infer" : "model_session", told, { ...TOOL, model_id: MODEL_OF[model], backend: "webgpu", fallback: true });
   }
   function report(error, extra) {
     // An error with no stage came from reading the video, not from a model.
@@ -55,15 +72,17 @@ export function watchLoads() {
     if (load ? !load.ready : model && stage !== "model_infer") {
       (load ?? start(model)).timer.fail(told, stage, { ...TOOL, ...extra });
       loads.delete(model);
-    } else reportError(stage, told, { ...TOOL, backend: "wasm", ...extra, ...(model && { model_id: MODEL_OF[model] }) });
+    } else reportError(stage, told, { ...TOOL, backend: load?.backend ?? "wasm", ...extra, ...(model && { model_id: MODEL_OF[model] }) });
   }
   start(MAIN);
   return {
-    // { model, stage, ms?, cache? } from a load, or { model, warning, name, code }
-    // when browser storage failed and the job went on without it.
-    note({ model, stage, ms, cache, warning, name, code } = {}) {
+    // { model, stage, ms?, cache?, backend? } from a load, or { model, warning, name,
+    // code } when browser storage or the graphics card failed and the job went on
+    // without it.
+    note({ model, stage, ms, cache, backend, warning, name, code } = {}) {
       if (ended || !known(MODEL_OF, model)) return;
       if (warning) {
+        if (warning === "gpu") return leftGpu(model, name, code);
         if (!["model_cache", "model_verify"].includes(warning)) return;
         const fixed = ERROR_CODES.includes(code) ? code : "cache_unavailable";
         // A full disk fails for every file. Say so once.
@@ -73,9 +92,21 @@ export function watchLoads() {
         return;
       }
       if (!STEPS.includes(stage)) return;
-      const load = loads.get(model) ?? start(model);
-      load.timer.mark(stage, { ...TOOL, ms, cache });
+      const load = loads.get(model) ?? start(model), { told } = load;
+      // One worker may have downloaded what the other then found saved.
+      if (told.has(stage) || stage === "cache_hit" && told.has("cache_miss")) return;
+      told.add(stage);
+      if (RUNS_ON.includes(backend)) load.backend = backend;
+      load.timer.mark(stage, { ...TOOL, ms, cache: told.has("cache_miss") && typeof cache === "boolean" ? false : cache, backend: load.backend });
       if (stage === "ready") load.ready = true;
+    },
+    // This try failed, and the job starts again in one worker on the processor.
+    // When a lost graphics card is why, leftGpu() has reported that already.
+    retry(error) {
+      if (ended) return;
+      if (!left.has(error?.code)) report(error, { fallback: true });
+      drop();
+      start(MAIN);
     },
     // The first picture has been looked at.
     seen() {

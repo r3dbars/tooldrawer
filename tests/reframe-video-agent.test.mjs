@@ -2,17 +2,17 @@
 // command around it, its loopback server and its model cache. Chrome, the video
 // and the models are stand-ins, so this says nothing about how a real video looks.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { clearCache, listCache } from "../packages/tooldrawer/src/core/assets.mjs";
 import { EXIT_CODES, networkError } from "../packages/tooldrawer/src/core/errors.mjs";
@@ -20,9 +20,11 @@ import { errorCode } from "../packages/tooldrawer/src/core/reasons.mjs";
 import {
   computeAnalysisKey,
   encodeCacheEnvelope,
+  packAnalysis,
   readCachedAnalysis,
   readExternalAnalysis,
   reframeAnalysisCacheDir,
+  unpackAnalysis,
   validateAnalysisObject,
   videoSource,
   writeCachedAnalysis,
@@ -30,7 +32,8 @@ import {
 } from "../packages/tooldrawer/src/core/reframe-analysis-cache.mjs";
 import { prepareReframeModels, reframeCacheStatus, reframeModels } from "../packages/tooldrawer/src/core/reframe-assets.mjs";
 import { startReframeServer } from "../packages/tooldrawer/src/core/reframe-server.mjs";
-import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo } from "../packages/tooldrawer/src/tools/reframe-video.mjs";
+import { runCli } from "../packages/tooldrawer/src/cli.mjs";
+import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo, resultNotice, sweepChromeHomes } from "../packages/tooldrawer/src/tools/reframe-video.mjs";
 import {
   buildScenes,
   describeScenes,
@@ -73,7 +76,7 @@ afterEach(async () => {
 });
 
 // A browser that records what happens to it. `startServer` may be the real one.
-function stage({ work, made = MP4, size = made.length, launch, startServer, limitMs } = {}) {
+function stage({ work, made = MP4, size = made.length, launch, startServer, limitMs, gpu } = {}) {
   const seen = { closed: 0, serverClosed: 0 }, heard = {}, bound = {};
   const page = {
     on: (name, fn) => { heard[name] = fn; },
@@ -98,7 +101,7 @@ function stage({ work, made = MP4, size = made.length, launch, startServer, limi
     close: async () => { seen.closed++; heard.close?.(); },
   };
   return { seen, parts: {
-    limitMs,
+    limitMs, tempDir: dir,
     chromium: { launchPersistentContext: async (profile, options) => {
       Object.assign(seen, { profile, launch: options });
       return launch ? launch(context) : context;
@@ -106,7 +109,7 @@ function stage({ work, made = MP4, size = made.length, launch, startServer, limi
     startReframeServer: async (options) => {
       seen.server = options;
       const server = await startServer?.(options);
-      return { url: server?.url ?? BASE, close: async () => { seen.serverClosed++; await server?.close(); } };
+      return { url: server?.url ?? BASE, ...(gpu !== undefined && { gpu }), close: async () => { seen.serverClosed++; await server?.close(); } };
     },
   } };
 }
@@ -134,6 +137,8 @@ async function fakeRuntime(names) {
   return folder;
 }
 const ALL = ["reframe-agent.js", "reframe-worker.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
+// The runtime that can use a graphics card.
+const JSPI = ["ort.jspi.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", "ort-wasm-simd-threaded.jspi.wasm"];
 
 describe("reframe video command", () => {
   it("refuses bad options and output paths before opening anything", async () => {
@@ -189,12 +194,21 @@ describe("reframe video command", () => {
   });
 
   it("opens installed Chrome with an empty profile and no way out", async () => {
-    const { seen, parts } = stage();
+    let inside;
+    const { seen, parts } = stage({ work: async ({ seen }) => { inside = await readdir(seen.profile); return { facts: FACTS, size: MP4.length }; } });
     await reframeVideo({ inputPath: clip }, parts);
-    assert.equal(seen.profile, "");
+    const home = path.dirname(seen.profile);
+    assert.equal(path.dirname(home), dir);
+    assert.match(path.basename(home), new RegExp(`^tooldrawer-reframe-chrome-${process.pid}-\\w+$`));
+    assert.deepEqual(inside, [], "a new profile");
+    assert.deepEqual([seen.launch.downloadsPath, seen.launch.artifactsDir], [path.join(home, "files"), path.join(home, "files")]);
+    assert.equal(existsSync(home), false, "nothing is left behind");
     const { channel, headless, chromiumSandbox, serviceWorkers, args } = seen.launch;
     assert.deepEqual({ channel, headless, chromiumSandbox, serviceWorkers }, { channel: "chrome", headless: true, chromiumSandbox: true, serviceWorkers: "block" });
     assert.ok(args.includes("--no-proxy-server"));
+    assert.ok(args.includes("--webrtc-ip-handling-policy=disable_non_proxied_udp"));
+    // Chrome offers WebGPU its software card only when asked for unsafe WebGPU.
+    assert.deepEqual(args.filter((arg) => /gpu|swiftshader|angle|vulkan/i.test(arg)), []);
     assert.ok(args.includes("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE [::1]"));
     const asked = async (url) => {
       let answer;
@@ -220,12 +234,13 @@ describe("reframe video command", () => {
       [{ launch: async () => { throw Error("Chromium distribution 'chrome' is not found at /example"); } },
         (error) => error.exitCode === EXIT_CODES.UNSUPPORTED],
       [{ work: async ({ heard }) => { heard.crash(); return never(); } }, /Chrome stopped/],
-      [{ work: never, limitMs: 20 }, /took too long/],
+      [{ work: never, limitMs: 200 }, /took too long/],
     ]) {
       const { seen, parts } = stage(options);
       await assert.rejects(reframeVideo({ inputPath: clip }, parts), check);
       assert.equal(existsSync(path.join(dir, "interview-vertical.mp4")), false);
-      assert.equal(seen.closed, options.launch ? 0 : 1);
+      // On a busy computer the time can be up before Chrome was opened.
+      assert.equal(seen.closed, options.launch || !seen.launch ? 0 : 1);
     }
     assert.deepEqual((await readdir(dir)).filter((name) => name.endsWith(".tmp") && name !== "download.tmp"), []);
   });
@@ -238,6 +253,61 @@ describe("reframe video command", () => {
     await assert.rejects(reframeVideo({ inputPath: clip, signal: caller.signal }, stopped.parts), /stopped by the caller/);
     for (const { seen } of [offline, stopped]) assert.deepEqual([seen.closed, seen.serverClosed], [1, 1]);
     assert.equal(existsSync(path.join(dir, "interview-vertical.mp4")), false);
+  });
+
+  it("removes what a killed run left, and no other program's folders", async () => {
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid, old = new Date(Date.now() - 3_600_000);
+    const make = async (name, { chrome, fresh } = {}) => {
+      const profile = path.join(dir, name, "profile");
+      await mkdir(profile, { recursive: true });
+      await writeFile(path.join(profile, "Local State"), "{}");
+      if (chrome) await symlink(`${os.hostname()}-${chrome}`, path.join(profile, "SingletonLock"));
+      if (!fresh) for (const folder of [profile, path.dirname(profile)]) await utimes(folder, old, old);
+    };
+    const dead = [`tooldrawer-reframe-chrome-${gone}-dead01`, `tooldrawer-reframe-chrome-${gone}-dead02`];
+    const kept = [
+      "playwright_chromiumdev_profile-abc123", "playwright-artifacts-abc123", `tooldrawer-other-${gone}-abc123`, `my-tooldrawer-reframe-chrome-${gone}-abc123`,
+      `tooldrawer-reframe-chrome-${gone}-just01`, `tooldrawer-reframe-chrome-${process.pid}-live01`,
+    ];
+    await make(dead[0]);
+    await make(dead[1], { chrome: gone });
+    for (const name of kept) await make(name, { fresh: name.includes("just01") });
+    // Chrome can outlive the command that opened it.
+    const held = `tooldrawer-reframe-chrome-${gone}-held01`;
+    if (process.platform !== "win32") await make(held, { chrome: process.pid });
+    // In a shared folder, another computer's Chrome has a process id that means nothing here.
+    const away = `tooldrawer-reframe-chrome-${gone}-away01`;
+    if (process.platform !== "win32") {
+      await make(away);
+      await symlink(`studio-mac.example-${gone}`, path.join(dir, away, "profile", "SingletonLock"));
+      await utimes(path.join(dir, away, "profile"), old, old);
+    }
+    // A link with our name must not lead the sweep somewhere else.
+    await symlink(path.join(dir, kept[0]), path.join(dir, `tooldrawer-reframe-chrome-${gone}-link01`));
+
+    const { parts } = stage();
+    await reframeVideo({ inputPath: clip }, parts);
+    assert.deepEqual(dead.filter((name) => existsSync(path.join(dir, name))), [], "the next run removes them");
+    assert.deepEqual(kept.filter((name) => !existsSync(path.join(dir, name, "profile", "Local State"))), []);
+    if (process.platform !== "win32") for (const name of [held, away]) assert.ok(existsSync(path.join(dir, name, "profile")), name);
+    assert.equal(await sweepChromeHomes(dir), 0);
+    assert.equal(await sweepChromeHomes(dir, { staleMs: 0 }), 1, "only the fresh one was waiting for its age");
+    assert.equal(await sweepChromeHomes(path.join(dir, "missing")), 0);
+  });
+
+  it("cleans up its folder when Chrome cannot start, and says when there is no room for one", async () => {
+    const { parts } = stage({ launch: async () => { throw Error("Target closed"); } });
+    await assert.rejects(reframeVideo({ inputPath: clip }, parts), /could not start/);
+    assert.deepEqual((await readdir(dir)).filter((name) => name.startsWith("tooldrawer-reframe-chrome-")), []);
+    await assert.rejects(reframeVideo({ inputPath: clip }, { ...stage().parts, tempDir: path.join(dir, "missing") }), /temporary folder for Chrome/);
+  });
+
+  it("offers the graphics card only when its runtime is served", async () => {
+    for (const [gpu, options] of [[true, { mode: "auto", gpu: true }], [false, { mode: "auto" }]]) {
+      const { seen, parts } = stage({ gpu });
+      await reframeVideo({ inputPath: clip, overwrite: true }, parts);
+      assert.deepEqual(seen.options.options, options);
+    }
   });
 
   it("--mode fit runs offline on an empty cache and never asks for a model", async (t) => {
@@ -402,22 +472,77 @@ describe("reframe video server", () => {
     assert.match(await (await fetch(url)).text(), /<input type="file"/);
     for (let i = 0; i < 2; i++) assert.deepEqual(Buffer.from(await (await fetch(url + "models/faces/onnx/model.onnx")).arrayBuffer()), big);
     assert.deepEqual(asked, [FACES]);
+    assert.equal(server.gpu, false);
+    for (const name of JSPI) assert.equal((await fetch(url + name)).status, 404, name);
 
     // The worker's own requests for the pinned addresses come back here.
-    const sent = [], self = { fetch: async (input) => { sent.push(String(input)); }, caches: {} };
-    vm.runInNewContext(await (await fetch(url + "reframe-worker.js")).text(), { self, AbortController, Object, String });
+    const sent = [], posts = [], beating = new Set(), waits = [];
+    const self = {
+      fetch: (input) => { sent.push(String(input)); return new Promise((resolve, reject) => waits.push({ resolve, reject })); },
+      postMessage: (message) => posts.push({ ...message }), caches: {},
+    };
+    vm.runInNewContext(await (await fetch(url + "reframe-worker.js")).text(), {
+      self, AbortController, Object, String,
+      setInterval: (work, ms) => { const beat = { work, ms }; beating.add(beat); return beat; }, clearInterval: (beat) => beating.delete(beat),
+    });
     assert.equal(self.ran, true);
     assert.equal(self.caches, undefined);
-    await self.fetch(VOICES);
-    await self.fetch("https://example.com/");
-    assert.deepEqual(sent, [`${url}models/voices/voice.onnx`, "https://example.com/"]);
+    // Node may need minutes to download a model before the first byte gets here. The
+    // page must hear in time that the worker is waiting, or it calls that a hang.
+    const slow = self.fetch(VOICES), [beat] = beating;
+    assert.ok(beat.ms * 3 <= 180_000, "well inside the page's three quiet minutes");
+    for (let i = 0; i < 2; i++) beat.work();
+    assert.deepEqual(posts, [{ beat: true }, { beat: true }]);
+    waits.shift().resolve("the model");
+    assert.equal(await slow, "the model");
+    assert.equal(beating.size, 0, "no more beats once it has come");
+    const broken = self.fetch(VOICES);
+    assert.equal(beating.size, 1);
+    waits.shift().reject(Error("gone"));
+    await assert.rejects(broken, /gone/);
+    assert.equal(beating.size, 0, "or once it has failed");
+    const other = self.fetch("https://example.com/");
+    assert.equal(beating.size, 0);
+    waits.shift().resolve();
+    await other;
+    assert.deepEqual(sent, [...Array(2).fill(`${url}models/voices/voice.onnx`), "https://example.com/"]);
+  });
+
+  it("serves the graphics card's runtime whole or not at all, and never the asyncify build", async (t) => {
+    const { origins } = pins(), other = ["ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm", "ort-wasm-simd-threaded.jsep.wasm"];
+    const runtime = await fakeRuntime([...ALL, ...JSPI, "ort.webgpu.min.mjs", ...other]), start = async (options) => {
+      const server = await startReframeServer({ origins, runtimeDirs: [runtime], onFailure: assert.fail, ...options });
+      t.after(() => server.close());
+      return server;
+    };
+    const { url, gpu } = await start();
+    assert.equal(gpu, true);
+    for (const name of [...ALL, ...JSPI, "ort.webgpu.min.mjs"]) {
+      const response = await fetch(url + name), { headers } = response;
+      assert.equal(response.status, 200, name);
+      assert.equal(headers.get("content-type"), name.endsWith(".wasm") ? "application/wasm" : "text/javascript; charset=utf-8", name);
+      assert.deepEqual(["opener", "embedder", "resource"].map((kind) => headers.get(`cross-origin-${kind}-policy`)), ["same-origin", "require-corp", "same-origin"], name);
+      assert.match(headers.get("content-security-policy"), /^default-src 'none'; .*'wasm-unsafe-eval'/);
+      assert.doesNotMatch(headers.get("content-security-policy"), /'unsafe-eval'/);
+      assert.match(await response.text(), new RegExp(name.replaceAll(".", "\\.")));
+    }
+    for (const name of other) assert.equal((await fetch(url + name)).status, 404, name);
+    // A job without any model has no use for it.
+    const fit = await start({ mode: "fit" });
+    assert.equal(fit.gpu, false);
+    assert.equal((await fetch(fit.url + JSPI[0])).status, 404);
+    await rm(path.join(runtime, "ort-wasm-simd-threaded.jspi.wasm"));
+    const half = await start();
+    assert.equal(half.gpu, false);
+    for (const name of [...JSPI, "ort.webgpu.min.mjs"]) assert.equal((await fetch(half.url + name)).status, 404, name);
+    assert.equal((await fetch(half.url + "ort.wasm.min.mjs")).status, 200, "the processor's runtime still works");
   });
 
   it("answers nothing outside the exact list", async (t) => {
     const { origins } = pins(), server = await startReframeServer({ origins, runtimeDirs: [await fakeRuntime(ALL)] });
     t.after(() => server.close());
-    const { pathname, port } = new URL(server.url);
-    for (const target of ["/", "/reframe-agent.js", "/x" + pathname.slice(2), ...["../interview.mov", "%2e%2e/interview.mov", "worker.js", "models/", "models/faces",
+    const { pathname, port } = new URL(server.url), wrong = pathname[1] === "x" ? "/y" : "/x";
+    for (const target of ["/", "/reframe-agent.js", wrong + pathname.slice(2), ...["../interview.mov", "%2e%2e/interview.mov", "worker.js", "models/", "models/faces",
       "models/../reframe-agent.js", "models/constructor", "constructor"].map((name) => pathname + name)]) assert.equal(await raw(server.url, target), 404, target);
     assert.equal(await raw(server.url, pathname, { headers: { host: "example.com:" + port } }), 404);
     assert.equal(await raw(server.url, pathname, { method: "POST" }), 405);
@@ -438,7 +563,7 @@ describe("reframe video server", () => {
 
 describe("reframe video in the page", () => {
   // The real module and planner, with stand-ins for the video and the analysis.
-  let run;
+  let run, settle;
   const scene = globalThis.reframeStandIn = {};
   beforeEach(async () => {
     Object.assign(scene, { calls: [], opened: { width: 1920, height: 1080, length: 10, format: { mp4: true } }, exported: {}, analysis: null, disposed: 0 });
@@ -458,7 +583,7 @@ describe("reframe video in the page", () => {
     });
     // The worker's address is read from the module's own, which a data: address cannot hold.
     const code = text.replaceAll("import.meta.url", JSON.stringify(BASE + "reframe-agent.js"));
-    ({ run } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64")));
+    ({ run, settle } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64")));
   });
   const names = () => scene.calls.map(([name]) => name);
 
@@ -491,7 +616,7 @@ describe("reframe video in the page", () => {
     const told = [], { shots, speakerCuts, layout, wholePictureScenes } = await run({}, { size: 720 }, (fraction) => told.push(fraction));
     assert.deepEqual(names(), ["open", "analyze", "export"]);
     assert.deepEqual(scene.calls[0][1], { size: 720 });
-    assert.deepEqual(scene.calls[1][1], { workerUrl: BASE + "reframe-worker.js" });
+    assert.deepEqual(scene.calls[1][1], { workerUrl: BASE + "reframe-worker.js", gpu: false });
     assert.equal(scene.calls[2][1].size, 720);
     assert.deepEqual({ shots, speakerCuts, layout, wholePictureScenes }, { shots: 2, speakerCuts: 0, layout: "fit", wholePictureScenes: 2 });
     assert.deepEqual(told, [...told].sort((a, b) => a - b), "progress never goes back");
@@ -514,6 +639,74 @@ describe("reframe video in the page", () => {
     await assert.rejects(run({}), { code: "worker_failed", plain: true });
     scene.openError = Object.assign(Error("This video is already vertical. Choose a wide one."), { code: "unsupported_format", plain: true });
     await assert.rejects(run({}), { message: "This video is already vertical. Choose a wide one.", code: "unsupported_format" });
+  });
+
+  it("passes the graphics card on only when told that its runtime is there", async () => {
+    scene.analysis = makeInterviewAnalysis();
+    scene.opened.length = 16;
+    await run({}, { gpu: true });
+    assert.equal(scene.calls[1][1].gpu, true);
+    await assert.rejects(run({}, { gpu: "yes" }), { code: "invalid_input", plain: true });
+  });
+
+  it("calls a silent analysis a hang, and a silent download a download", async (t) => {
+    t.after(() => { delete scene.analyzeError; });
+    scene.analyzeError = Object.assign(Error("internal"), { code: "stalled", stage: "worker" });
+    await assert.rejects(run({}), { code: "worker_crashed", plain: true, message: /stopped moving/ });
+    scene.analyzeError = Object.assign(Error("internal"), { code: "stalled", stage: "model_fetch" });
+    await assert.rejects(run({}), { code: "stalled", plain: true });
+  });
+
+  it("says when the speaker check broke off, and not when there was nothing to hear", async () => {
+    scene.opened.length = 16;
+    for (const [change, said] of [
+      [{ hasAudio: true, speakerChecked: false, speakerCheckedTo: 9.52 }, [false, 9.52]],
+      [{ hasAudio: true, speakerChecked: false }, [false, undefined]],
+      [{ hasAudio: false, speakerChecked: false }, [undefined, undefined]],
+      [{ hasAudio: true, speakerChecked: true }, [undefined, undefined]],
+    ]) for (const analyzeOnly of [false, true]) {
+      scene.analysis = { ...makeInterviewAnalysis(), ...change };
+      const made = await run({}, { analyzeOnly });
+      assert.deepEqual([made.speakerChecked, made.speakerCheckedTo], said, JSON.stringify(change));
+      assert.ok(made.scenes.length >= 3, "the scores from before still count");
+      assert.equal(made.analysis.speakerChecked, change.hasAudio ? change.speakerChecked : null);
+      assert.equal(encodeCacheEnvelope(made.analysis, { modelPinHash: "x" }) === null, said[0] === false, "only a failed check is kept out of the cache");
+    }
+  });
+
+  it("says how long a damaged original makes the picture stand still, and nothing when it is whole", async () => {
+    scene.opened.length = 16;
+    for (const [frozenSeconds, passed, words] of [[0.334, 0.33, /about 0\.3 s of the new video/], [0.02, 0.02, /about 0\.1 s/], [4, 4, /about 4 s/], [0], [undefined], [NaN]]) {
+      scene.analysis = makeInterviewAnalysis();
+      scene.exported = { frozenSeconds };
+      const { blob, plan, analysis, ...facts } = await run({}), checked = checkReframeFacts(facts), notice = resultNotice(checked);
+      assert.equal(checked.frozenSeconds, passed);
+      if (!words) { assert.deepEqual([notice, "frozenSeconds" in facts], [{}, false]); continue; }
+      assert.deepEqual(Object.keys(notice), ["frozenSeconds", "warning"]);
+      assert.match(notice.warning, words);
+    }
+    // With both troubles, one warning holds the two.
+    const both = resultNotice(checkReframeFacts({ ...FACTS, frozenSeconds: 2, speakerChecked: false, speakerCheckedTo: 9 }));
+    assert.match(both.warning, /^Couldn't check who is speaking after 0:09, .*about 2 s of the new video shows a still picture\./);
+    assert.deepEqual([both.speakerChecked, both.speakerCheckedTo, both.fallbacks.length, both.frozenSeconds], [false, 9, 1, 2]);
+  });
+
+  it("plans a fresh video from exactly the numbers a saved analysis keeps", async () => {
+    scene.opened.length = 16;
+    scene.analysis = makeNoisyAnalysis();
+    const loose = structuredClone(scene.analysis), fresh = await run({});
+    const saved = JSON.parse(JSON.stringify(packAnalysis(JSON.parse(JSON.stringify(fresh.analysis)))));
+    assert.deepEqual(unpackAnalysis(saved), fresh.analysis);
+    const again = await run({}, { analysis: unpackAnalysis(saved) });
+    assert.deepEqual([again.plan, again.scenes], [fresh.plan, fresh.scenes]);
+    assert.equal(fresh.analysis.audio.rms, undefined);
+    assert.deepEqual(settle(structuredClone(fresh.analysis)), fresh.analysis, "rounding twice changes nothing");
+    fresh.analysis.tracks.forEach(({ frames }, k) => frames.forEach((frame, i) => {
+      const was = loose.tracks[k].frames[i];
+      assert.ok(Math.abs(frame.t - was.t) <= 5e-7);
+      for (const box of ["faceBox", "personBox"]) for (const side in was[box]) assert.ok(Math.abs(frame[box][side] - was[box][side]) <= 0.0501);
+      if (was.asdScore !== null) assert.ok(Math.abs(frame.asdScore - was.asdScore) <= 5.1e-5);
+    }));
   });
 
   it("brings no panel, style or report code with it", async () => {
@@ -598,6 +791,24 @@ function makeInterviewAnalysis() {
     ],
     audio: { hop: 0.04, vad: new Array(400).fill(0.95) },
   };
+}
+
+// What the models really give: 25 looks a second, long decimals, hidden faces and eyes.
+function makeNoisyAnalysis() {
+  const analysis = { ...makeInterviewAnalysis(), fps: 25, hasAudio: true, hasSound: true, speakerChecked: true, out: { w: 1080, h: 1920 } };
+  let seed = 7;
+  const noise = (by) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed / 2 ** 32 - 0.5) * by; };
+  const box = (x, y, w, h) => ({ x: x + noise(6), y: y + noise(6), w: w + noise(4), h: h + noise(4) });
+  analysis.tracks = analysis.tracks.map((track, k) => ({ ...track, score: 0.9 + noise(0.1), frames: Array.from({ length: 400 }, (_, i) => {
+    const hidden = i % 97 === 5, cx = k ? 1440 : 480, loud = k ? i >= 125 : i < 225;
+    return {
+      t: i / 25, faceBox: hidden ? null : box(cx - 90, 310, 180, 220),
+      eyes: hidden ? null : [{ x: cx - 40 + noise(3), y: 400 + noise(3) }, { x: cx + 40 + noise(3), y: 400 + noise(3) }],
+      personBox: i % 41 === 7 ? null : box(cx - 200, 266, 400, 660), asdScore: hidden ? null : (loud ? 0.9 : 0.08) + noise(0.1),
+    };
+  }) }));
+  analysis.audio = { hop: 0.04, vad: Array.from({ length: 400 }, () => 0.9 + noise(0.1)), rms: Array.from({ length: 400 }, () => 0.2 + noise(0.1)) };
+  return analysis;
 }
 
 describe("agent-plan: scenes, override validation & compilation", () => {
@@ -1012,6 +1223,191 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     assert.deepEqual(await readdir(cacheSubdir), []);
   });
 
+  it("keeps a packed analysis small and gives back exactly the same one", async () => {
+    // Rounded as the page does it.
+    const rounded = JSON.parse(JSON.stringify(makeNoisyAnalysis(), (key, value) => typeof value === "number"
+      ? key === "t" ? value : ["x", "y", "w", "h"].includes(key) ? Math.round(value * 10) / 10 : Math.round(value * 1e4) / 1e4 : value));
+    delete rounded.audio.rms;
+    const key = hash("packed"), meta = { modelPinHash: "p" }, bytes = encodeCacheEnvelope(rounded, meta);
+    assert.ok(bytes.length * 5 < gzipSync(JSON.stringify(makeNoisyAnalysis())).length, "far smaller than the plain form");
+    assert.equal(JSON.parse(gunzipSync(bytes)).analysis.packed, 1);
+    assert.equal(await writeCachedAnalysis(key, bytes), true);
+    const back = await readCachedAnalysis(key, { expectedPinHash: "p" });
+    assert.deepEqual(back, rounded);
+    const overrides = [{ scene: 1, speaker: "right" }, { start: 10, end: 12, layout: "split" }];
+    for (const mode of ["auto", "split", "fit"]) {
+      const plan = planVideo(rounded, { v: 1, mode, autoSplit: true, overrides: [] });
+      assert.deepEqual(planVideo(back, { v: 1, mode, autoSplit: true, overrides: [] }), plan);
+      assert.deepEqual(buildScenes(back, plan), buildScenes(rounded, plan));
+      assert.deepEqual(resolveOverrides(back, { mode, overrides }), resolveOverrides(rounded, { mode, overrides }));
+    }
+    assert.equal(packAnalysis(packAnalysis(rounded)).packed, 1);
+    assert.equal(unpackAnalysis(rounded), rounded, "a plain analysis passes through");
+
+    // Numbers that do not round, and frames of a shape nobody expected, come back too.
+    for (const frames of [
+      makeNoisyAnalysis().tracks[0].frames, [], [{ t: 0, faceBox: { x: 1, y: 2, w: 3, h: 4, tilt: 5 }, note: "new" }],
+      [{ t: 0, faceBox: null }, { t: 1 }], [{ t: 0, eyes: [{ x: 1, y: 2 }] }],
+    ]) {
+      const odd = { ...rounded, later: { kept: [1.23456789] }, tracks: [{ ...rounded.tracks[0], frames }] };
+      assert.deepEqual(unpackAnalysis(JSON.parse(JSON.stringify(packAnalysis(odd)))), JSON.parse(JSON.stringify(odd)));
+    }
+
+    // A damaged column is a miss, and the file goes.
+    const broken = JSON.parse(gunzipSync(bytes));
+    broken.analysis.tracks[0].frames.fields[1][2].pop();
+    await writeCachedAnalysis(key, gzipSync(JSON.stringify(broken)));
+    assert.equal(await readCachedAnalysis(key), null);
+    assert.equal(existsSync(path.join(reframeAnalysisCacheDir(), `${key}.json.gz`)), false);
+
+    // A saved plan can be packed or plain. Only a plan tied to this video may be reused.
+    const bound = { ...rounded, source: await videoSource(clip) };
+    for (const [name, data] of [["copy.json.gz", encodeCacheEnvelope(bound, meta)], ["plain.json", JSON.stringify(bound)]]) {
+      await writeFile(path.join(dir, name), data);
+      assert.deepEqual((await readExternalAnalysis(path.join(dir, name), clip)).analysis, rounded, name);
+    }
+    await writeFile(path.join(dir, "unbound.json.gz"), bytes);
+    await assert.rejects(readExternalAnalysis(path.join(dir, "unbound.json.gz"), clip), /does not say which video/);
+  });
+
+  it("never saves or reuses an analysis whose speaker check failed", async () => {
+    const { origins } = pins(), poisoned = { ...makeInterviewAnalysis(), hasAudio: true, speakerChecked: false, speakerCheckedTo: 9.52 };
+    const { key, modelPinHash, analyzerVersion } = await computeAnalysisKey(clip, origins);
+    assert.equal(encodeCacheEnvelope(poisoned, { modelPinHash }), null);
+    assert.equal(await writeCachedAnalysis(key, null), false);
+
+    // One that got there some other way is a miss, and it goes.
+    const file = path.join(reframeAnalysisCacheDir(), `${key}.json.gz`);
+    await writeCachedAnalysis(key, gzipSync(JSON.stringify({ v: 1, analyzerVersion, modelPinHash, createdAt: 0, analysis: packAnalysis(poisoned) })));
+    assert.equal(existsSync(file), true);
+    assert.equal(await readCachedAnalysis(key, { expectedPinHash: modelPinHash }), null);
+    assert.equal(existsSync(file), false);
+
+    // The whole command: the video is saved with a warning, and the next run looks again.
+    const failed = [{ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" }], seen = [];
+    const parts = (analysis) => {
+      const { parts, seen: page } = stage({ work: async ({ seen }) => {
+        const { speakerChecked, speakerCheckedTo } = analysis;
+        seen.analysis = analysis;
+        return { facts: { ...FACTS, ...(speakerChecked === false && { speakerChecked, speakerCheckedTo }) }, size: MP4.length, hasAnalysis: true };
+      } });
+      seen.push(page);
+      const { launchPersistentContext } = parts.chromium;
+      parts.chromium.launchPersistentContext = async (...args) => {
+        const context = await launchPersistentContext(...args), [page] = context.pages(), { waitForEvent } = page;
+        let first = true;
+        page.waitForEvent = async (...args) => {
+          if (!first) return waitForEvent(...args);
+          first = false;
+          const download = path.join(dir, "analysis.tmp");
+          await writeFile(download, gzipSync(JSON.stringify(analysis)));
+          return { path: async () => download };
+        };
+        return context;
+      };
+      return { ...parts, origins };
+    };
+    const analysisOut = path.join(dir, "partial.json");
+    const first = await reframeVideo({ inputPath: clip, analysisOut }, parts(poisoned));
+    assert.deepEqual([first.speakerChecked, first.speakerCheckedTo, first.fallbacks], [false, 9.52, failed]);
+    assert.equal(existsSync(first.path), true);
+    assert.equal(existsSync(file), false, "nothing was kept");
+    assert.equal(JSON.parse(await readFile(analysisOut)).speakerChecked, false, "a file somebody asked for says so too");
+
+    const second = await reframeVideo({ inputPath: clip, overwrite: true }, parts({ ...poisoned, speakerChecked: true, speakerCheckedTo: undefined }));
+    assert.deepEqual([second.analysisCached, seen[1].server.analysisBytes, seen[1].options.captureAnalysis], [false, null, true], "the next run checks again");
+    assert.deepEqual(["speakerChecked", "speakerCheckedTo", "fallbacks"].filter((name) => name in second), [], "a good run says nothing");
+    assert.equal(existsSync(file), true, "and a whole analysis is kept");
+  });
+
+  it("never saves or reuses an analysis made while the graphics were failing", async () => {
+    const { origins } = pins(), { key, modelPinHash, analyzerVersion } = await computeAnalysisKey(clip, origins);
+    // Every other part of it looks fine, a finished speaker check included.
+    const doubtful = { ...makeInterviewAnalysis(), hasAudio: true, speakerChecked: true, doubtful: true };
+    assert.equal(encodeCacheEnvelope(doubtful, { modelPinHash }), null);
+    await writeCachedAnalysis(key, gzipSync(JSON.stringify({ v: 1, analyzerVersion, modelPinHash, createdAt: 0, analysis: packAnalysis(doubtful) })));
+    assert.equal(await readCachedAnalysis(key, { expectedPinHash: modelPinHash }), null);
+    assert.equal(existsSync(path.join(reframeAnalysisCacheDir(), `${key}.json.gz`)), false);
+  });
+
+  it("treats every kind of damaged entry as a miss, before it can use much memory", async () => {
+    const good = makeInterviewAnalysis(), packed = packAnalysis(good), [track, ...others] = packed.tracks, { shots: [shot, ...later] } = good;
+    const save = (analysis) => gzipSync(JSON.stringify({ v: 1, analyzerVersion: "reframe-analysis-v3", createdAt: 0, analysis })), key = hash("damaged");
+    const file = path.join(reframeAnalysisCacheDir(), `${key}.json.gz`), frames = (change) => ({ ...packed, tracks: [{ ...track, frames: { ...track.frames, ...change } }, ...others] });
+    assert.ok(await writeCachedAnalysis(key, save(packed)));
+    assert.ok(await readCachedAnalysis(key), "the same entry, whole");
+    const damaged = {
+      "a frame count no video has": frames({ count: 1e9 }), "a count below nothing": frames({ count: -1 }), "a count that is no number": frames({ count: "9" }),
+      "frames without a field": frames({ count: 5, fields: [] }), "a scene that ends before it starts": { ...good, shots: [{ ...shot, end: shot.start - 1 }, ...later] },
+      "a scene with no end": { ...good, shots: [{ ...shot, end: null }, ...later] }, "no scene": { ...good, shots: [null] },
+      "a person without frames": { ...good, tracks: [{ id: "a" }] }, "no person": { ...good, tracks: [null] },
+      "too many frames across tracks": { ...packed, tracks: Array.from({ length: 4 }, (_, i) => ({ ...track, id: `p${i}`, frames: { count: 150_000, fields: track.frames.fields } })) },
+      "too many tracks": { ...packed, tracks: Array.from({ length: 5_001 }, (_, i) => ({ ...track, id: `p${i}`, frames: [] })) },
+    };
+    for (const [what, analysis] of Object.entries(damaged)) {
+      await writeCachedAnalysis(key, save(analysis));
+      assert.equal(await readCachedAnalysis(key), null, what);
+      assert.equal(existsSync(file), false, what);
+      await writeFile(path.join(dir, "bad.json"), JSON.stringify(analysis));
+      await assert.rejects(readExternalAnalysis(path.join(dir, "bad.json")), { exitCode: EXIT_CODES.INPUT }, what);
+    }
+    // One that is far too large goes unread. Zeros after a good entry change nothing else.
+    for (const [bytes, kept] of [[16 * 2 ** 20, true], [16 * 2 ** 20 + 1, false]]) {
+      await writeFile(file, save(packed));
+      await truncate(file, bytes);
+      assert.deepEqual([await readCachedAnalysis(key) !== null, existsSync(file)], [kept, kept], `${bytes} bytes`);
+    }
+  });
+
+  it("looks at the video again if the saved analysis contains a missing frame", async () => {
+    const { origins } = pins(), meta = await computeAnalysisKey(clip, origins), file = path.join(reframeAnalysisCacheDir(), `${meta.key}.json.gz`);
+    const good = makeInterviewAnalysis(), odd = { ...good, tracks: good.tracks.map((track) => ({ ...track, frames: [null] })) };
+    for (const analyzeOnly of [true, false]) {
+      await writeCachedAnalysis(meta.key, encodeCacheEnvelope(odd, meta));
+      assert.ok(existsSync(file), "the cache holds a damaged entry");
+      const { seen, parts } = stage();
+      const made = await reframeVideo({ inputPath: clip, analyzeOnly, overwrite: true }, { ...parts, origins });
+      assert.deepEqual([made.analysisCached, seen.server.analysisBytes, seen.options.captureAnalysis, existsSync(file)], [false, null, true, false]);
+      // Somebody's own file is their choice, so they hear about it.
+      await writeFile(path.join(dir, "odd.json"), JSON.stringify({ ...odd, source: await videoSource(clip) }));
+      const own = stage();
+      await assert.rejects(reframeVideo({ inputPath: clip, analyzeOnly, overwrite: true, analysisIn: path.join(dir, "odd.json") }, own.parts),
+        { exitCode: EXIT_CODES.INPUT, message: /Not a valid analysis file/ });
+      assert.equal(own.seen.launch, undefined, "before Chrome opens");
+    }
+    // A wrong override is told before Chrome opens too, and costs nobody the saved analysis.
+    await writeCachedAnalysis(meta.key, encodeCacheEnvelope(good, meta));
+    const wrong = stage();
+    await assert.rejects(reframeVideo({ inputPath: clip, overwrite: true, overrides: [{ scene: 99, layout: "fit" }] }, { ...wrong.parts, origins }), { exitCode: EXIT_CODES.INPUT });
+    assert.deepEqual([wrong.seen.launch, existsSync(file)], [undefined, true]);
+  });
+
+  it("warns people on stderr and agents in JSON when the speaker check failed", async () => {
+    const file = path.join(dir, "partial.json"), ask = async (...args) => {
+      const said = { out: "", err: "" };
+      const code = await runCli(["reframe-video", clip, "--analyze-only", "--analysis-in", file, ...args], {
+        stdout: { write: (text) => { said.out += text; } }, stderr: { write: (text) => { said.err += text; } },
+      });
+      assert.equal(code, 0, said.err);
+      return said;
+    };
+    const source = await videoSource(clip);
+    await writeFile(file, JSON.stringify({ ...makeInterviewAnalysis(), source, hasAudio: true, speakerChecked: false, speakerCheckedTo: 69.9 }));
+    for (const args of [[], ["--quiet"], ["--json"]]) assert.match((await ask(...args)).err, /^Warning: Couldn't check who is speaking after 1:09, .*largest face/m, args.join());
+    const { speakerChecked, speakerCheckedTo, fallbacks, warning } = JSON.parse((await ask("--json", "--quiet")).out);
+    assert.deepEqual([speakerChecked, speakerCheckedTo], [false, 69.9]);
+    assert.deepEqual(fallbacks, [{ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" }]);
+    assert.match(warning, /Leave it out to check again/);
+
+    // No sound means nobody to hear, which is no failure.
+    for (const change of [{ hasAudio: false, speakerChecked: false }, { hasAudio: true, speakerChecked: true }, {}]) {
+      await writeFile(file, JSON.stringify({ ...makeInterviewAnalysis(), source, ...change }));
+      const { out, err } = await ask("--json");
+      assert.doesNotMatch(err, /Warning/);
+      assert.deepEqual(["speakerChecked", "warning"].filter((name) => name in JSON.parse(out)), []);
+    }
+  });
+
   it("runs analyzeOnly directly in Node (<10 ms, zero Chrome) on cache hit or --analysis-in", async () => {
     const { origins } = pins();
     const analysis = makeInterviewAnalysis();
@@ -1223,7 +1619,8 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
         code: "invalid_input", message: /^Not a valid analysis file/,
       }, name);
 
-      await writeCachedAnalysis(meta.key, encodeCacheEnvelope(analysis, meta));
+      // Insert the damaged value directly. The packer assumes well-formed tracks.
+      await writeCachedAnalysis(meta.key, gzipSync(JSON.stringify({ v: 1, ...meta, createdAt: Date.now(), analysis })));
       const { seen, parts } = stage({ work: () => ({ facts: { ...FACTS, analyzedOnly: true } }) });
       const again = await reframeVideo({ inputPath: clip, analyzeOnly: true }, { ...parts, origins });
       assert.equal(again.analysisCached, false, name);

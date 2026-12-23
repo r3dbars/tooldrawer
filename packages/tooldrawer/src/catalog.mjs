@@ -618,6 +618,22 @@ export const LOCAL_TOOLS = Object.freeze([
           layout: { type: "string", enum: ["follow", "split", "fit", "mixed"], description: "What the result uses. It can differ from mode, for example when no face was found." },
           wholePictureScenes: { type: "integer", description: "Scenes shown whole because there was no one to follow. Check these before sharing." },
           sceneCount: { type: "integer", minimum: 0, description: "Number of detected scenes, in the short receipt." },
+          speakerChecked: { type: "boolean", const: false, description: "Present when the speaker check did not finish. Scenes with several people follow the largest face from that point." },
+          speakerCheckedTo: { type: "number", minimum: 0, description: "Seconds checked before losing the speaker. Absent if no part was checked." },
+          fallbacks: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                from: { type: "string", const: "speaker_check" },
+                to: { type: "string", const: "largest_face" },
+                reason: { type: "string", const: "speaker_check_failed" },
+              },
+              required: ["from", "to", "reason"],
+            },
+          },
+          frozenSeconds: { type: "number", minimum: 0, description: "Seconds of still picture substituted for unreadable frames in the source." },
+          warning: { type: "string", description: "What to check before sharing when the speaker check failed or the picture froze." },
           scenes: {
             type: "array",
             description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason.",

@@ -3,12 +3,12 @@
 import {
   Input, BlobSource, MP4, QTFF, MATROSKA, WEBM, AudioSampleSink, VideoSampleSink, EncodedPacketSink, AudioSample, AudioSampleSource,
   VideoSample, VideoSampleSource, EncodedAudioPacketSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget,
-  canEncodeAudio, canEncodeVideo,
+  Quality, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { speech } from "../edit-video/media.js";
 import { checkWhole } from "../edit-video/cut-short.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
-import { MAX_REFRAME_MINUTES } from "./support.js";
+import { MAX_REFRAME_MINUTES, previewLead } from "./support.js";
 
 const FORMATS = [MP4, QTFF, MATROSKA, WEBM], RATE = 16000, FPS = 25, BATCH = 25;
 const SCENE = 100, LOOK = [640, 360], CROP = 112;
@@ -24,7 +24,35 @@ const canvas = (w, h) => {
   const ctx = new OffscreenCanvas(w, h).getContext("2d", { alpha: false, willReadFrequently: false });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
+  ctx.canvas.addEventListener?.("contextlost", () => lost.add(ctx));
   return ctx;
+};
+// When the browser's graphics process crashes, every canvas goes black, and reading one
+// gives black pictures without an error. Nobody can tell those from real ones, so the
+// whole analysis has to start again. The browser may hand a canvas back before anyone
+// looks at it, so a loss is remembered here.
+const lost = new WeakSet();
+const whole = ctx => {
+  if (lost.has(ctx) || ctx.isContextLost?.()) throw plain("The graphics on this device stopped partway. Close other tabs and try again.", "canvas_lost");
+};
+function read(ctx, w, h) {
+  whole(ctx);
+  let image;
+  try { image = ctx.getImageData(0, 0, w, h); } catch (error) { whole(ctx); throw error; }
+  whole(ctx);
+  return image.data;
+}
+// The news can come a moment after the first black picture. So wait for it before
+// trusting the last ones.
+const NEWS_MS = 100;
+const wholeStill = async ctx => { await new Promise(go => setTimeout(go, NEWS_MS)); whole(ctx); };
+// Lets go of the pixels now, not when the browser next tidies up.
+const letGo = (...all) => { for (const { canvas: used } of all) used.width = used.height = 0; };
+// Waits for `work`, but never longer than this. A stuck codec does not answer at all.
+const SILENCE = new Error("No answer");
+const within = (ms, work) => {
+  let timer;
+  return Promise.race([work, new Promise((_, fail) => { timer = setTimeout(fail, ms, SILENCE); })]).finally(() => clearTimeout(timer));
 };
 
 /** Reads one picture at a time, for a browser that would play the file the wrong way round. */
@@ -35,6 +63,9 @@ export const stillsOf = video => new VideoSampleSink(video);
 // `audio` is sound this browser can hear, for finding who speaks. `sound` is
 // sound that can be saved, which includes kinds that can only be copied. Either
 // may be null. Sizes are upright.
+// Some files start late: a piece cut from a stream can have its first picture at 1.5 s.
+// `start` is where the first picture or sound is, and `length` counts from there. So
+// does everything else that leaves this file. A real gap between the two is kept.
 export async function openVideo(file, { size } = {}) {
   await checkWhole(file);
   const input = new Input({ source: new BlobSource(file), formats: FORMATS });
@@ -46,24 +77,80 @@ export async function openVideo(file, { size } = {}) {
       video.getDisplayWidth(), video.getDisplayHeight(), video.computePacketStats(200), video.getCodec(), video.hasHighDynamicRange(),
       video.getFirstTimestamp(), video.computeDuration(), track?.computeDuration() ?? 0,
     ]);
-    const length = Math.max(videoEnd, audioEnd), sound = audioEnd > 0 ? track : null;
+    const sound = audioEnd > 0 ? track : null, start = Math.max(0, Math.min(first, sound ? await sound.getFirstTimestamp() : first));
+    const length = Math.max(videoEnd, audioEnd) - start;
     if (!(length > 0 && length < Infinity)) throw new Error("No length");
-    if (length > MAX_REFRAME_MINUTES * 60) throw plain(`This video is over ${MAX_REFRAME_MINUTES} minutes. Choose a shorter one.`, "too_large");
+    // Never say how long it is: reports carry our own messages, and a length is the person's business.
+    if (length > MAX_REFRAME_MINUTES * 60) throw plain(`This video is over ${MAX_REFRAME_MINUTES} minutes. Trim it, or choose a shorter one.`, "too_large");
     if (width / height <= 9 / 16 + 0.01) throw plain("This video is already vertical. Choose a wide one.", "unsupported_format");
     const audio = sound && await sound.canDecode() ? sound : null;
-    const info = { input, video, audio, sound, width, height, fps: stats.averagePacketRate, hdr, first, length, codec, bitrate: stats.averageBitrate };
-    return { ...info, format: await saveFormat(info, size) };
+    // The whole file, not its opening: a title card or a still start says little about the rest.
+    const heard = sound ? (await sound.computePacketStats(200)).averageBitrate : 0, bitrate = Math.max(1, file.size * 8 / length - heard);
+    const info = { input, video, audio, sound, width, height, fps: stats.averagePacketRate, hdr, start, length, codec, bitrate };
+    const format = await saveFormat(info, size);
+    // Asked early, since the first answer takes over a second. Saving comes much later.
+    if (format.mp4) followsQuality(format);
+    return { ...info, format };
   } catch (error) {
     input.dispose();
     throw error?.plain ? error : plain("This file could not be opened. Try an MP4, MOV or WebM video.", "unsupported_format", error);
   }
 }
 
-// 1080 or 720 wide, and how many bits a second that needs. Never far above what
-// the original had, since an enlarged crop gains nothing from more.
+// 1080 or 720 wide, and the bits a second for a browser that has to be given a
+// number. An enlarged crop shows nothing the original did not have, so follow the
+// original between what looks clean at this size and what is plenty.
+const enough = (width, fps) => width * width * 16 / 9 * (fps > 35 ? 1.5 : 1), PLENTY = 3;
 export function outputSize({ width, height, fps, codec, bitrate }, size = Math.min(width, height) >= 1000 ? 1080 : 720) {
-  const want = size * size * 16 / 9 * 3.9 * (fps > 35 ? 1.5 : 1), room = (bitrate || Infinity) * (codec === "avc" ? 1.5 : 2.5);
-  return { width: size, height: size * 16 / 9, bitrate: Math.round(Math.max(want * 0.4, Math.min(want, room))) };
+  const least = enough(size, fps), room = (bitrate || Infinity) * (codec === "avc" ? 1 : 2);
+  return { width: size, height: size * 16 / 9, bitrate: Math.round(Math.max(least, Math.min(least * PLENTY, room))) };
+}
+// Frames closer together than TIGHTEST are thinned, so 120 and 240 a second are both
+// saved as 60, and 90 as 45. Encoders share their bits out by this number.
+const TIGHTEST = 1 / 75;
+export const savedRate = fps => fps / Math.max(1, Math.ceil(fps * TIGHTEST - 0.01));
+// How coarse H.264 may be where the browser takes a quality instead of a number: 22
+// for 4K shown smaller, 24 for a 1080p or 720p crop, 28 for 360p. The more a crop
+// is enlarged, the softer it is, and the less there is to lose.
+export const fineness = (source, height) => Math.round(Math.max(22, Math.min(30, 20 + 2.25 * height / source.height)));
+// Whether H.264 here really follows a chosen quality. Firefox says it can, then makes
+// the same large file at any setting. So save one busy picture fine and coarse, and compare.
+// That takes over a second, so each kind of H.264 is asked about once in a tab.
+const follows = new Map();
+function followsQuality({ width, height }, codec = "avc1.640028") {
+  if (!follows.has(codec)) follows.set(codec, tryQuality(codec, width, height).catch(() => {
+    // It failed or was too busy to answer, which settles nothing. Ask again next time.
+    follows.delete(codec);
+    return false;
+  }));
+  return follows.get(codec);
+}
+async function tryQuality(codec, width, height) {
+  const ctx = canvas(width, height), noise = new Uint32Array(width * height).map(() => 0xff000000 | Math.random() * 0xffffff), sizes = [];
+  try {
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(noise.buffer), width, height), 0, 0);
+    for (const quantizer of [20, 44]) {
+      let bytes = 0;
+      const encoder = new VideoEncoder({ output: chunk => { bytes += chunk.byteLength; }, error() {} });
+      try {
+        const frame = new VideoFrame(ctx.canvas, { timestamp: 0 });
+        try {
+          encoder.configure({ codec, width, height, framerate: 30, bitrateMode: "quantizer" });
+          encoder.encode(frame, { keyFrame: true, avc: { quantizer } });
+        } finally {
+          frame.close();
+        }
+        await within(5000, encoder.flush());
+      } finally {
+        if (encoder.state !== "closed") encoder.close();
+      }
+      if (!bytes) throw new Error("The encoder gave nothing");
+      sizes.push(bytes);
+    }
+  } finally {
+    letGo(ctx);
+  }
+  return sizes[1] < sizes[0] * 0.7;
 }
 
 const soundRate = channels => channels > 1 ? 192e3 : 128e3;
@@ -76,9 +163,17 @@ async function soundPlan(sound, mp4, last) {
   if (mp4 ? codec === "aac" && /^mp4a\.40\.(2|5|29)$/.test(await sound.getCodecParameterString()) : codec === "opus" || codec === "vorbis") return copy;
   if (await sound.canDecode()) {
     // What the decoder really hands over. The header can name half the rate.
-    const sample = await new AudioSampleSink(sound).getSample(Math.max(0, await sound.getFirstTimestamp())).catch(() => null);
+    // Opus's first decoded sample often lands a few ms after the first packet, so
+    // getSample(from) can return null when a track starts after zero; pull the first
+    // decoded sample from the stream as fallback.
+    const sink = new AudioSampleSink(sound), first = await sound.getFirstTimestamp(), from = Math.max(0, first);
+    let sample = await sink.getSample(from).catch(() => null);
+    if (!sample) {
+      const stream = sink.samples(first);
+      try { sample = (await stream.next()).value ?? null; } catch {} finally { await stream.return?.().catch(() => {}); }
+    }
     if (sample) {
-      const rate = sample.sampleRate, channels = Math.min(2, sample.numberOfChannels), bitrate = soundRate(channels), to = mp4 ? "aac" : "opus";
+      const { sampleRate: rate, numberOfChannels } = sample, channels = Math.min(2, numberOfChannels), bitrate = soundRate(channels), to = mp4 ? "aac" : "opus";
       sample.close();
       for (const saveRate of mp4 ? new Set([rate, 48000]) : [48000])
         if (await canEncodeAudio(to, { numberOfChannels: channels, sampleRate: saveRate, bitrate })) return { kind: "encode", codec: to, rate, saveRate, channels, bitrate };
@@ -89,13 +184,14 @@ async function soundPlan(sound, mp4, last) {
 
 // H.264 in MP4 where possible, WebM where only that can hold the sound.
 export async function saveFormat(info, size) {
-  const frameRate = Math.min(60, info.fps || 30), best = outputSize(info, size);
+  const frameRate = Math.min(60, savedRate(info.fps || 30)), best = outputSize(info, size);
   for (const [video, mp4, last] of [["avc", true], ["vp9", false], ["vp8", false], ["avc", true, true]]) {
     const audio = await soundPlan(info.sound, mp4, last);
     if (!audio) continue;
     for (const shape of best.width > 720 ? [best, outputSize(info, 720)] : [best])
       if (await canEncodeVideo(video, { ...shape, frameRate })) return { mp4, video, ...shape, audio };
   }
+  if (info.sound && await canEncodeVideo("avc", { ...best, frameRate })) throw plain("This browser cannot read the sound in this video. Try an MP4 copy.", "not_supported");
   throw plain("This browser cannot save video. Use Chrome on a computer.", "not_supported");
 }
 
@@ -104,57 +200,148 @@ export async function saveFormat(info, size) {
 // Decoded frames in order. Each is closed as soon as the loop moves on, stops or
 // fails, so clone one to keep it. Only errors from the decoder become
 // "decode_failed"; a model failing inside the loop keeps its own error.
-async function* pictures(video, signal, from = 0, to) {
-  try {
-    for await (const sample of new VideoSampleSink(video).samples(from, to)) {
-      try {
-        signal?.throwIfAborted();
-        yield sample;
-      } finally {
-        sample.close();
+// Players step over a damaged frame, but a decoder here stops for good. Try once more
+// from the same place, then go on from the next key frame. The last good picture
+// stands until then, for 3 seconds or a twentieth of the video in all. Past that,
+// refuse: a video that froze unseen is worse than one that was not made.
+// A browser may also take back a decoder that sat idle while a model worked or the
+// tab was frozen. Nothing is damaged then, so nothing is skipped.
+// `zero` is the `start` of openVideo(). `from`, `to` and the frames handed over count
+// from there. Everything inside runs on the file's own clock.
+const DAMAGED = 40, RESTARTS = 3;
+const reclaimed = error => error?.name === "QuotaExceededError" && /reclaim/i.test(error.message);
+async function* pictures(video, signal, { from = 0, to = Infinity, zero = 0, onFrozen = () => {} } = {}) {
+  from += zero;
+  to += zero;
+  // `last` is the newest frame handed over, and it shows until `shown`. `cause` is the
+  // damage not yet stepped over, and `failed` what `last` was at the damage before it.
+  let start = from, last = -Infinity, shown = from, cause = null, failed = NaN, frozen = 0, tries = 0, restarts = 0;
+  const refuse = error => plain("The picture in this video could not be read. Try an MP4 copy.", "decode_failed", error);
+  const freeze = async until => {
+    const error = cause, gap = until - shown;
+    cause = null;
+    if (gap < 0.001) return;
+    frozen += gap;
+    if (frozen > Math.max(3, (await video.computeDuration() - zero) / 20)) throw refuse(error);
+    onFrozen(frozen);
+  };
+  for (;;) {
+    try {
+      for await (const sample of new VideoSampleSink(video).samples(start, to)) {
+        try {
+          signal?.throwIfAborted();
+          if (sample.timestamp <= last) continue;
+          if (cause) await freeze(sample.timestamp);
+          last = sample.timestamp;
+          shown = last + sample.duration;
+          restarts = 0;
+          if (zero) sample.setTimestamp(last - zero);
+          yield sample;
+        } finally {
+          sample.close();
+        }
+      }
+      break;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error?.plain) throw error;
+      const again = Math.max(start, last);
+      if (reclaimed(error) && restarts++ < RESTARTS) {
+        start = again;
+        continue;
+      }
+      cause = error ?? new Error("Damaged");
+      if (++tries > DAMAGED) throw refuse(error);
+      if (last !== failed) {
+        failed = last;
+        start = again;
+        continue;
+      }
+      const next = await keyAfter(video, again).catch(() => null);
+      if (next && next.timestamp < to) start = next.timestamp;
+      else if (last === -Infinity) throw refuse(error);
+      else {
+        await freeze(Math.min(to, await video.computeDuration()));
+        break;
       }
     }
-  } catch (error) {
-    signal?.throwIfAborted();
-    throw plain("The picture in this video could not be read. Try an MP4 copy.", "decode_failed", error);
   }
   signal?.throwIfAborted();
+}
+async function keyAfter(video, time) {
+  const sink = new EncodedPacketSink(video), at = await sink.getPacket(time) ?? await sink.getFirstPacket();
+  return at && sink.getNextKeyPacket(at, { verifyKeyPackets: true });
 }
 // Frames before zero are hidden by the file. The one showing at zero may start earlier.
 const timeOf = sample => Math.max(0, sample.timestamp);
 
-// True for the first frame at or past each tick, so any frame rate works and a
-// slow file is never padded.
-export function ticker(fps) {
-  let last = -1;
+// True about `fps` times a second, at any frame rate and without padding a slow file.
+// A frame may come `early` seconds too soon. For the scene pictures that is a few
+// milliseconds: phone and WebM times wobble, and a frame passed over there can be the
+// first one after a cut. The looks for faces take only rounding. With more, a 29.97 a
+// second file is looked at on other frames, and the framing was tuned on these.
+const WOBBLE = 0.007, ROUNDING = 0.002;
+export function ticker(fps, early = WOBBLE) {
+  const step = 1 / fps;
+  let next = 0;
   return at => {
-    const tick = Math.floor(at * fps + 0.01);
-    if (tick <= last) return false;
-    last = tick;
+    if (at < next - early) return false;
+    next = Math.max(next + step, at + step / 2);
     return true;
   };
 }
 
 // The whole soundtrack as 16 kHz mono, on the 16-bit scale the speaker model
-// expects. Sample 0 is the video's zero point. Null when there is nothing to hear.
-export async function readAudioPcm(audioTrack, length, signal, onProgress = () => {}) {
+// expects. Sample 0 is `zero`, the `start` of openVideo(). Null when there is nothing to hear.
+const to16 = value => Math.max(-32768, Math.min(32767, Math.round(value * 32768)));
+export async function readAudioPcm(audioTrack, length, signal, onProgress = () => {}, zero = 0) {
   if (!audioTrack) return null;
   const pcm = new Int16Array(Math.ceil(length * RATE));
-  let at = 0;
+  // speech() starts at the file's own zero, so what comes before ours is left out.
+  let at = -Math.round(zero * RATE);
   try {
     for await (const block of speech(audioTrack, signal)) {
       const count = Math.min(block.length, pcm.length - at);
-      for (let i = 0; i < count; i++) pcm[at + i] = Math.max(-32768, Math.min(32767, Math.round(block[i] * 32768)));
+      for (let i = Math.max(0, -at); i < count; i++) pcm[at + i] = to16(block[i]);
       at += count;
-      onProgress(at / pcm.length);
+      onProgress(Math.max(0, at) / pcm.length);
       if (at === pcm.length) break;
     }
   } catch (error) {
     signal?.throwIfAborted();
     if (error.code === "empty_input") return null;
-    throw error.plain ? error : plain("The sound in this video could not be read. Try an MP4 copy.", "decode_failed", error);
+    if (error.plain) throw error;
+    // One damaged packet ends that reader. Without this, a whole video would lose its speakers.
+    await hearAround(audioTrack, pcm, signal, onProgress, zero).catch(again => {
+      signal?.throwIfAborted();
+      throw plain("The sound in this video could not be read. Try an MP4 copy.", "decode_failed", again);
+    });
   }
   return { pcm, sampleRate: RATE };
+}
+// The same sound from a damaged file, silent where the damage is. Each sample is the
+// mean of the ones it covers: rougher than speech(), and plenty to tell who talks.
+async function hearAround(track, pcm, signal, onProgress, zero) {
+  pcm.fill(0);
+  for await (const sample of timedSamples(track)) {
+    let mono, start, rate;
+    try {
+      signal?.throwIfAborted();
+      ({ timestamp: start, sampleRate: rate } = sample);
+      start -= zero;
+      [mono] = mixTo(1, planesOf(sample));
+    } finally {
+      sample.close();
+    }
+    for (let i = Math.max(0, Math.ceil(start * RATE - 0.01)); i < pcm.length; i++) {
+      const first = Math.max(0, Math.floor((i / RATE - start) * rate + 1e-6)), end = Math.min(mono.length, first + Math.max(1, Math.round(rate / RATE)));
+      if (first >= mono.length) break;
+      let sum = 0;
+      for (let k = first; k < end; k++) sum += mono[k];
+      pcm[i] = to16(sum / (end - first));
+    }
+    onProgress(Math.min(1, Math.max(0, start * RATE / pcm.length)));
+  }
 }
 
 // Cheap measures for telling slides and screens from camera pictures. The picture
@@ -191,34 +378,40 @@ export function cellStats(rgba, before) {
 // - onDetectFrame(rgba, 640, 360, time, cells): about 5 a second. The picture is
 //   stretched to fit, so scale x by width / 640 and y by height / 360. `cells` is
 //   cellStats() when asked for.
-// Times are the frames' own, never counted from an index.
-export async function readPass1(video, { width, height, length, signal, onSceneBatch, onDetectFrame, onProgress = () => {}, cells = false }) {
+// Times are the frames' own, counted from `start`, never from an index.
+export async function readPass1(video, { width, height, length, start = 0, signal, onSceneBatch, onDetectFrame, onProgress = () => {}, cells = false }) {
   const full = { x: 0, y: 0, w: width, h: height }, atlas = canvas(SCENE * BATCH, SCENE), [lookW, lookH] = LOOK, look = canvas(lookW, lookH);
-  const sceneDue = ticker(30), lookDue = ticker(5);
+  const sceneDue = ticker(30), lookDue = ticker(5, ROUNDING);
   let times = [], stats, seen = false;
   const flush = async () => {
     if (!times.length) return;
     const batch = times;
     times = [];
-    await onSceneBatch(atlas.getImageData(0, 0, SCENE * BATCH, SCENE).data, batch, batch.length);
+    await onSceneBatch(read(atlas, SCENE * BATCH, SCENE), batch, batch.length);
   };
-  for await (const sample of pictures(video, signal)) {
-    const at = timeOf(sample);
-    seen = true;
-    if (onSceneBatch && sceneDue(at)) {
-      drawRegion(atlas, sample, full, { x: SCENE * times.length, y: 0, w: SCENE, h: SCENE }, width, height);
-      if (times.push(at) === BATCH) await flush();
+  try {
+    for await (const sample of pictures(video, signal, { zero: start })) {
+      const at = timeOf(sample);
+      seen = true;
+      if (onSceneBatch && sceneDue(at)) {
+        drawRegion(atlas, sample, full, { x: SCENE * times.length, y: 0, w: SCENE, h: SCENE }, width, height);
+        if (times.push(at) === BATCH) await flush();
+      }
+      if (onDetectFrame && lookDue(at)) {
+        drawRegion(look, sample, full, { x: 0, y: 0, w: lookW, h: lookH }, width, height);
+        const data = read(look, lookW, lookH);
+        if (cells) stats = cellStats(data, stats?.luma);
+        await onDetectFrame(data, lookW, lookH, at, stats);
+      }
+      onProgress(Math.min(1, at / length));
     }
-    if (onDetectFrame && lookDue(at)) {
-      drawRegion(look, sample, full, { x: 0, y: 0, w: lookW, h: lookH }, width, height);
-      const { data } = look.getImageData(0, 0, lookW, lookH);
-      if (cells) stats = cellStats(data, stats?.luma);
-      await onDetectFrame(data, lookW, lookH, at, stats);
-    }
-    onProgress(Math.min(1, at / length));
+    if (!seen) throw plain("The picture in this video could not be read. Try an MP4 copy.", "decode_failed");
+    await flush();
+    await wholeStill(atlas);
+    whole(look);
+  } finally {
+    letGo(atlas, look);
   }
-  if (!seen) throw plain("The picture in this video could not be read. Try an MP4 copy.", "decode_failed");
-  await flush();
   signal?.throwIfAborted();
   onProgress(1);
 }
@@ -244,7 +437,7 @@ export function joinRanges(ranges, nearby = 2) {
 // with `frames` pictures one after another in `crops`. present[i] is 0 where the
 // track had no box, and that picture is plain gray. A window is at most 20 s, less
 // with more than four faces, which keeps it under 26 MB.
-export async function readFaceCrops(video, ranges, { width, height, cropSpec = TALKSET, signal, onWindow, onProgress = () => {} }) {
+export async function readFaceCrops(video, ranges, { width, height, start = 0, cropSpec = TALKSET, signal, onWindow, onProgress = () => {} }) {
   const { scale, drop, pad } = { ...TALKSET, ...cropSpec }, AREA = CROP * CROP;
   const jobs = ranges.filter(range => range.tracks.length).map(range => ({
     ...range, next: Math.max(0, Math.ceil(range.start * FPS - 0.01)), stop: Math.ceil(range.end * FPS - 0.01),
@@ -257,7 +450,7 @@ export async function readFaceCrops(video, ranges, { width, height, cropSpec = T
   // Moves the drawn columns from the atlas into the current window.
   const collect = tracks => {
     if (!column) return;
-    const { data } = atlas.getImageData(0, 0, CROP * BATCH, CROP * tracks.length);
+    const data = read(atlas, CROP * BATCH, CROP * tracks.length);
     tracks.forEach((_, row) => {
       const { crops } = part.trackCrops[row];
       for (let c = 0; c < column; c++) for (let y = 0; y < CROP; y++) {
@@ -305,21 +498,26 @@ export async function readFaceCrops(video, ranges, { width, height, cropSpec = T
     else if (column === BATCH) collect(tracks);
   };
 
-  for (const run of joinRanges(jobs)) {
-    let n = 0;
-    for await (const sample of pictures(video, signal, run.start, run.end)) {
-      // A frame shows until its duration ends. If the file claims too little, the
-      // next frame fills the ticks that were missed.
-      const until = timeOf(sample) + (sample.duration || 1 / FPS);
-      for (; n < run.ranges.length; n++) {
-        const job = run.ranges[n];
-        while (job.next < job.stop && job.next / FPS < until - 1e-4) await take(job, sample);
-        if (job.next < job.stop) break;
+  try {
+    for (const run of joinRanges(jobs)) {
+      let n = 0;
+      for await (const sample of pictures(video, signal, { from: run.start, to: run.end, zero: start })) {
+        // A frame shows until its duration ends. If the file claims too little, the
+        // next frame fills the ticks that were missed.
+        const until = timeOf(sample) + (sample.duration || 1 / FPS);
+        for (; n < run.ranges.length; n++) {
+          const job = run.ranges[n];
+          while (job.next < job.stop && job.next / FPS < until - 1e-4) await take(job, sample);
+          if (job.next < job.stop) break;
+        }
+        if (n === run.ranges.length) break;
       }
-      if (n === run.ranges.length) break;
+      // The sound can outlast the picture. Send what there was.
+      if (part) await send(run.ranges[n].tracks);
     }
-    // The sound can outlast the picture. Send what there was.
-    if (part) await send(run.ranges[n].tracks);
+    await wholeStill(atlas);
+  } finally {
+    letGo(atlas);
   }
   signal?.throwIfAborted();
   onProgress(1);
@@ -328,12 +526,17 @@ export async function readFaceCrops(video, ranges, { width, height, cropSpec = T
 // Some browsers turn a flipped phone video the wrong way in a <video>, though the
 // saved file is right. False means they disagree: preview decoded stills instead. A
 // video that will not seek proves nothing, and reports its own error later.
-export async function checkPreviewOrientation(video, videoEl) {
+// `start` and `length` are openVideo()'s, for a file whose first picture comes late.
+export async function checkPreviewOrientation(video, videoEl, { start = 0, length: total = 0 } = {}) {
   const unit = { x: 0, y: 0, w: 1, h: 1 }, place = { x: 0, y: 0, w: 32, h: 32 }, before = videoEl.currentTime;
   const pixels = source => {
     const ctx = canvas(32, 32);
-    drawRegion(ctx, source, unit, place, 1, 1);
-    return ctx.getImageData(0, 0, 32, 32).data;
+    try {
+      drawRegion(ctx, source, unit, place, 1, 1);
+      return read(ctx, 32, 32);
+    } finally {
+      letGo(ctx);
+    }
   };
   const seek = time => new Promise(done => {
     const end = ok => {
@@ -347,12 +550,12 @@ export async function checkPreviewOrientation(video, videoEl) {
     videoEl.addEventListener("error", bad);
     videoEl.currentTime = time;
   });
-  const length = await video.computeDuration(), sink = new VideoSampleSink(video);
+  const length = await video.computeDuration() - start, sink = new VideoSampleSink(video), lead = previewLead({ first: before, duration: videoEl.duration }, start, total);
   try {
     // An almost flat picture looks the same either way up, so look a second time.
     for (const time of [Math.min(1, length / 3), length * 0.6]) {
-      if (!await seek(time)) return true;
-      const sample = await sink.getSample(time);
+      if (!await seek(time + lead)) return true;
+      const sample = await sink.getSample(time + start);
       if (!sample) continue;
       let right;
       try {
@@ -380,7 +583,9 @@ export async function checkPreviewOrientation(video, videoEl) {
 // A file in the browser's private storage, so a long export never sits in memory.
 // Each has its own name and a lock held while the file is still wanted. A worker's
 // locks end with the worker, so keep the worker alive until the download is done.
-const FOLDER = "reframed-videos", DAY = 864e5, IN_MEMORY = 300e6, holds = new Map();
+const FOLDER = "reframed-videos", DAY = 864e5, holds = new Map();
+// How much can wait in memory where there is no private storage. A phone closes the page sooner.
+const inMemory = () => globalThis.matchMedia?.("(pointer: coarse)").matches ? 120e6 : 300e6;
 const folder = async create => (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER, { create });
 const lockName = name => FOLDER + "/" + name;
 const hold = name => new Promise(ready => {
@@ -457,7 +662,7 @@ async function scratchFile(expected) {
     };
   } catch {
     if (name) await clearSaved(name);
-    if (expected > IN_MEMORY) throw plain("This browser has no room to save a video this long. Try a shorter one, or a normal window instead of a private one.", "too_large");
+    if (expected > inMemory()) throw plain("This browser has no room to save a video this long. Try a shorter one, or a normal window instead of a private one.", "too_large");
     const target = new BufferTarget();
     return { name: null, target, result: async type => new Blob([target.buffer], { type }), async discard() {} };
   }
@@ -483,9 +688,9 @@ export async function checkSaved(blob, length, { width, height, hasAudio, audioE
   throw plain("The new video did not come out right. Try saving again.", "encode_failed", cause);
 }
 
-// ---- Sound that has to be encoded again ----
-// planesOf, mixTo and timedSamples are the same as in edit-video/media.js, which
-// does not export them. Change both together.
+// ---- Sound that has to be decoded and encoded again ----
+// planesOf and mixTo are the same as in edit-video/media.js, which does not export
+// them. Change both together.
 function planesOf(sample) {
   return Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
     const plane = new Float32Array(sample.numberOfFrames);
@@ -507,8 +712,8 @@ function mixTo(channels, planes) {
 }
 // Browsers may close small gaps in AAC, which adds up to seconds over a long
 // recording. Each packet decodes to one block, so take the time from the packet.
-async function* timedSamples(track) {
-  const samples = new AudioSampleSink(track).samples(0);
+async function* steadySamples(track, from) {
+  const samples = new AudioSampleSink(track).samples(from);
   if (await track.getCodec() !== "aac") return yield* samples;
   const sink = new EncodedPacketSink(track), options = { metadataOnly: true };
   let packets, shift = 0;
@@ -529,20 +734,78 @@ async function* timedSamples(track) {
     await packets?.return();
   }
 }
+// A damaged packet ends the decoder for good. Try again from the packet after the last
+// good one, then CLEAR seconds further each time, and leave a short silence. Stopping
+// closer would lose less, but Safari and Firefox swallow a broken packet or two without
+// a word, and then everything after them comes early. A file broken in more places than
+// this is refused. Whoever takes a sample closes it.
+const CLEAR = 0.2;
+async function* timedSamples(track) {
+  let from = 0, start = 0, last = -Infinity, failed = NaN;
+  for (let tries = 0; ;) {
+    try {
+      for await (const sample of steadySamples(track, from)) {
+        if (sample.timestamp <= last) {
+          sample.close();
+          continue;
+        }
+        last = sample.timestamp;
+        yield sample;
+      }
+      return;
+    } catch (error) {
+      if (++tries > DAMAGED) throw error;
+      const again = last === failed, sink = new EncodedPacketSink(track);
+      const next = await sink.getPacket(Math.max(start, last) + (again ? CLEAR : 0)).then(packet => packet ? sink.getNextPacket(packet) : sink.getFirstPacket()).catch(() => null);
+      if (!next || next.timestamp <= start) {
+        if (last === -Infinity) throw error;
+        return;
+      }
+      // A new decoder warms up on up to 0.4 seconds before the sound it is asked for.
+      // Ask for late enough that this stays clear of the damage too.
+      start = next.timestamp;
+      from = again ? start + (await track.getPreRollDuration() ?? 0) : start;
+      failed = last;
+    }
+  }
+}
 
 // ---- Saving ----
-// TIGHTEST thins anything above 60 frames a second. A frame held for long is drawn
-// again SMOOTH times a second while the camera moves, so a pan over a still slide glides.
-const TIGHTEST = 1 / 75, SMOOTH = 24, AHEAD = 2, JITTER = 0.005;
+// A frame held for long is drawn again SMOOTH times a second while the camera moves,
+// so a pan over a still slide glides.
+const SMOOTH = 24, AHEAD = 2, JITTER = 0.005;
+// An encoder counts as stuck after STUCK seconds without taking a frame. Counted in
+// beats, so a computer that slept does not count. COARSEST is as far as grain can push the picture.
+const STUCK = 30, BEAT = 5, COARSEST = 44;
 
 // `planAtFn(seconds)` is cameraAt() for this plan. `movesFn(from, to)` says whether
 // the camera changes in that span. `scratch` names the stored file behind the blob,
-// or is null when the blob is in memory.
-export async function exportReframed(file, planAtFn, { size, movesFn, onProgress = () => {}, signal } = {}) {
+// or is null when the blob is in memory. `frozenSeconds` is how long the picture
+// stands still because the original is damaged there, and is almost always 0.
+export async function exportReframed(file, planAtFn, { onProgress = () => {}, ...options } = {}) {
+  let told = -1;
+  const work = { ...options, onProgress: fraction => { if (fraction > told) onProgress(told = fraction); } };
+  try {
+    return await exportOnce(file, planAtFn, work);
+  } catch (error) {
+    // Graphics encoders can fail, stall or drop frames. The slow one in software rarely does.
+    if (error?.code !== "encode_failed" || options.signal?.aborted) throw error;
+    return exportOnce(file, planAtFn, work, true).catch(again => { throw options.signal?.aborted || again?.code !== "encode_failed" ? again : error; });
+  }
+}
+async function exportOnce(file, planAtFn, { size, movesFn, onProgress, signal }, software = false) {
   signal?.throwIfAborted();
-  const { input, video, sound, length, fps, format } = await openVideo(file, { size }), { mp4, width, height, audio } = format;
+  const opened = await openVideo(file, { size }), { input, video, sound, start: zero, length, fps, format } = opened, { mp4, width, height, audio } = format;
   const stop = new AbortController();
-  let output, store, tasks = [], seen = 0, told = -1, wake = () => {};
+  let output, store, tasks = [], seen = 0, told = -1, wake = () => {}, quiet = 0, frozen = 0;
+  // Waits for the encoder, but not past a stop. A stuck one never answers, and would
+  // keep the frame it was given and the file on disk.
+  const orStop = work => new Promise((resolve, reject) => {
+    const give = () => reject(stop.signal.reason);
+    if (stop.signal.aborted) give();
+    stop.signal.addEventListener("abort", give, { once: true });
+    work.then(resolve, reject).finally(() => stop.signal.removeEventListener("abort", give));
+  });
   // One track failing, or a cancel, stops the other. Closing the input wakes a loop
   // waiting for its next frame, and `wake` one waiting for the picture.
   const halt = reason => {
@@ -551,19 +814,36 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
     input.dispose();
   };
   const cancel = () => halt(signal.reason);
+  const watch = setInterval(() => {
+    if (++quiet * BEAT >= STUCK) halt(plain("The new video could not be saved. Try again.", "encode_failed", new Error("The encoder stalled")));
+  }, BEAT * 1000);
   signal?.addEventListener("abort", cancel, { once: true });
   try {
     signal?.throwIfAborted();
     await clearSaved();
     store = await scratchFile((format.bitrate + 2e5) * length / 8);
     stop.signal.throwIfAborted();
-    const audioEnd = sound ? await sound.computeDuration() : 0;
-    // Declaring the rate is what gets H.264 a level fit for 60 frames a second. It
-    // also snaps every time to that rate, so only a steady rate is declared.
-    const steady = mp4 && fps > 31 ? (await video.computeFrameRateMetrics()).underlyingFrameRate : null;
+    const audioEnd = sound ? await sound.computeDuration() - zero : 0;
     output = new Output({ format: mp4 ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(), target: store.target });
-    const picture = new VideoSampleSource({ codec: format.video, bitrate: format.bitrate, keyFrameInterval: 2 });
-    output.addVideoTrack(picture, steady > 31 && steady <= 60 ? { frameRate: steady } : {});
+    // `debt` is bits spent past the ceiling. Every quarter second's worth makes the
+    // picture one step coarser, so grain cannot swell the file.
+    const perSecond = savedRate(fps || 30), fine = fineness(opened, height), ceiling = enough(width, fps) * PLENTY;
+    const byQuality = mp4 && !software && await orStop(followsQuality(format));
+    let constant = false, debt = 0;
+    const picture = new VideoSampleSource({
+      codec: format.video, keyFrameInterval: 2, quality: new Quality({ bitrate: format.bitrate, ...byQuality && { quantizer: fine } }),
+      ...software && { hardwareAcceleration: "prefer-software" },
+      onEncodedPacket: packet => { debt += packet.byteLength * 8; },
+      // Called for each setup before it is tried. Without the frame rate Chrome budgets
+      // for 30 a second and marks 60 with a level too low for it. Naming the rate on the
+      // track would do the same, but moves every frame onto that beat.
+      onEncoderConfig(config) {
+        config.framerate = Math.min(60, Math.max(SMOOTH, perSecond));
+        if (config.framerate > 31) config.codec = config.codec.replace(/^(avc1\.....)1f$/, "$120").replace(/^(avc1\.....)28$/, "$12a");
+        constant = config.bitrateMode === "quantizer";
+      },
+    });
+    output.addVideoTrack(picture);
     const tone = audio.kind === "copy" ? new EncodedAudioPacketSource(audio.codec) : audio.kind === "encode"
       ? new AudioSampleSource({ codec: audio.codec, bitrate: audio.bitrate, ...audio.saveRate !== audio.rate && { transform: { sampleRate: audio.saveRate } } }) : null;
     if (tone) output.addAudioTrack(tone);
@@ -572,17 +852,22 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
     async function draw() {
       const ctx = new OffscreenCanvas(width, height).getContext("2d", { alpha: false }), scratch = createScratch();
       const show = async (sample, from, to) => {
-        const count = movesFn?.(from, to) ? Math.max(1, Math.round((to - from) * SMOOTH)) : 1, duration = (to - from) / count;
-        for (let i = 0; i < count; i++) {
+        const count = movesFn?.(from, to) ? Math.max(1, Math.round((to - from) * SMOOTH)) : 1, step = (to - from) / count;
+        for (let i = 0, n; i < count; i += n) {
           stop.signal.throwIfAborted();
-          const timestamp = from + i * duration;
+          const timestamp = from + i * step;
+          // One frame covers a stretch where nothing moves.
+          for (n = 1; i + n < count && !movesFn(timestamp, timestamp + (n + 1) * step);) n++;
+          const duration = n * step;
           paintFrame(ctx, sample, planAtFn(timestamp), width, height, scratch);
           const frame = new VideoSample(ctx.canvas, { timestamp, duration });
           try {
-            await picture.add(frame);
+            await orStop(picture.add(frame, constant ? { avc: { quantizer: Math.min(COARSEST, fine + Math.floor(debt / ceiling * 4)) } } : undefined));
           } finally {
             frame.close();
           }
+          debt = Math.max(0, debt - ceiling * duration);
+          quiet = 0;
         }
         seen = to;
         wake();
@@ -594,7 +879,7 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
       // A frame lasts until the next one starts, whatever length the file claims.
       let last = null, start = 0;
       try {
-        for await (const sample of pictures(video, stop.signal)) {
+        for await (const sample of pictures(video, stop.signal, { zero, onFrozen: seconds => { frozen = seconds; } })) {
           const at = timeOf(sample);
           if (last) {
             if (at - start < TIGHTEST) continue;
@@ -618,16 +903,18 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
     const pace = async at => {
       while (seen < at - AHEAD && !stop.signal.aborted) await new Promise(go => { wake = go; });
       stop.signal.throwIfAborted();
+      quiet = 0;
     };
     async function copySound() {
       const sink = new EncodedPacketSink(sound), lead = await sound.getPreRollDuration() ?? 0;
       // Keeps the hidden packet the decoder warms up on, and drops any before it.
-      const first = await sink.getPacket(-lead) ?? await sink.getFirstPacket();
+      const first = await sink.getPacket(zero - lead) ?? await sink.getFirstPacket();
       let meta = { decoderConfig: await sound.getDecoderConfig() };
       for await (const packet of sink.packets(first ?? undefined)) {
-        if (packet.timestamp >= length) break;
-        await pace(packet.timestamp);
-        await tone.add(packet, meta);
+        const timestamp = packet.timestamp - zero;
+        if (timestamp >= length) break;
+        await pace(timestamp);
+        await orStop(tone.add(zero ? packet.clone({ timestamp }) : packet, meta));
         meta = undefined;
       }
       tone.close();
@@ -645,7 +932,7 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
         written += filled;
         filled = 0;
         try {
-          await tone.add(sample);
+          await orStop(tone.add(sample));
         } finally {
           sample.close();
         }
@@ -667,7 +954,7 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
           stop.signal.throwIfAborted();
           if (sample.sampleRate !== rate) throw plain("The sound changes format partway through. Try an MP4 copy.", "unsupported_format");
           source = mixTo(channels, planesOf(sample));
-          start = Math.round(sample.timestamp * rate);
+          start = Math.round((sample.timestamp - zero) * rate);
         } finally {
           sample.close();
         }
@@ -686,23 +973,27 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
     }
 
     tasks = [draw(), audio.kind === "copy" ? copySound() : audio.kind === "encode" && encodeSound()];
-    await Promise.all(tasks);
-    stop.signal.throwIfAborted();
-    await output.finalize();
+    await orStop(Promise.all(tasks));
+    await orStop(output.finalize());
+    clearInterval(watch);
     const blob = await store.result(mp4 ? "video/mp4" : "video/webm");
     await checkSaved(blob, length, { width, height, hasAudio: !!tone, audioEnd: Math.min(audioEnd, length) });
     stop.signal.throwIfAborted();
     onProgress(1);
-    return { blob, mp4, width, height, length, scratch: store.name, audioCopied: audio.kind === "copy" };
+    return { blob, mp4, width, height, length, scratch: store.name, audioCopied: audio.kind === "copy", frozenSeconds: Math.round(frozen * 100) / 100 };
   } catch (error) {
     halt(error);
-    if (output && output.state !== "finalized") await output.cancel().catch(() => {});
-    await Promise.allSettled(tasks);
+    // Everything is let go here, except by an encoder stuck on its very last frames.
+    await within(1000, (async () => {
+      if (output && output.state !== "finalized") await output.cancel().catch(() => {});
+      await Promise.allSettled(tasks);
+    })()).catch(() => {});
     await store?.discard();
     signal?.throwIfAborted();
-    if (error?.name === "QuotaExceededError") throw plain("There is not enough free space to save this video. Free some space and try again.", "quota_exceeded", error);
+    if (error?.name === "QuotaExceededError" && !reclaimed(error)) throw plain("There is not enough free space to save this video. Free some space and try again.", "quota_exceeded", error);
     throw error?.plain ? error : plain("The new video could not be saved. Try again.", "encode_failed", error);
   } finally {
+    clearInterval(watch);
     signal?.removeEventListener("abort", cancel);
     input.dispose();
   }

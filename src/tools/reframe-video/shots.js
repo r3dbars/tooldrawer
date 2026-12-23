@@ -8,26 +8,34 @@ const WINDOW = 4096, CONTEXT = 64, BATCH = 8;
 // Which of 4 steps a colour value falls in, rounded exactly as in training.
 const step = Uint8Array.from({ length: 256 }, (_, v) => Math.trunc(Math.fround(Math.fround(v / 255) * Math.fround(4 - 0.001))));
 
+const unit = Float32Array.from({ length: 256 }, (_, v) => v / 255), binOfG = step.map(v => v * 4), binOfB = step.map(v => v * 16);
+
 // Reads picture `index` out of pictures lying side by side. Writes planar B, G, R
 // over 255 into `planar` at `at`, and returns its 64-bin colour histogram and its
 // 10x10 average colours.
 export function readPicture(rgba, columns, index, planar, at = 0) {
-  const hist = new Float32Array(HIST), sums = new Float64Array(BLOCKS);
-  for (let y = 0, i = at; y < SIDE; y++) {
-    const row = (y / 10 | 0) * 30;
-    for (let x = 0, p = (y * columns + index) * SIDE * 4; x < SIDE; x++, i++, p += 4) {
-      const r = rgba[p], g = rgba[p + 1], b = rgba[p + 2], block = row + (x / 10 | 0) * 3;
-      planar[i] = b / 255;
-      planar[i + PX] = g / 255;
-      planar[i + 2 * PX] = r / 255;
-      hist[step[b] * 16 + step[g] * 4 + step[r]]++;
-      sums[block] += r;
-      sums[block + 1] += g;
-      sums[block + 2] += b;
+  const hist = new Float32Array(HIST), counts = new Uint32Array(HIST), blocks = new Uint8Array(BLOCKS);
+  for (let row = 0, block = 0; row < SIDE; row += 10) for (let column = 0; column < SIDE; column += 10, block += 3) {
+    let red = 0, green = 0, blue = 0;
+    for (let y = row; y < row + 10; y++) {
+      let i = at + y * SIDE + column, p = ((y * columns + index) * SIDE + column) * 4;
+      for (const end = i + 10; i < end; i++, p += 4) {
+        const r = rgba[p], g = rgba[p + 1], b = rgba[p + 2];
+        planar[i] = unit[b];
+        planar[i + PX] = unit[g];
+        planar[i + 2 * PX] = unit[r];
+        counts[binOfB[b] + binOfG[g] + step[r]]++;
+        red += r;
+        green += g;
+        blue += b;
+      }
     }
+    blocks[block] = Math.round(red / 100);
+    blocks[block + 1] = Math.round(green / 100);
+    blocks[block + 2] = Math.round(blue / 100);
   }
-  for (let i = 0; i < HIST; i++) hist[i] /= PX;
-  return { hist, blocks: Uint8Array.from(sums, v => Math.round(v / 100)) };
+  for (let i = 0; i < HIST; i++) hist[i] = counts[i] / PX;
+  return { hist, blocks };
 }
 
 // The histogram goes in the middle of the picture values, not at the end.
@@ -52,7 +60,8 @@ export function likeness(a, b) {
 }
 
 // probs holds [same, cut, fade] for each frame. A cut names the first frame of the
-// new shot. A fade names its first and last mixed frame.
+// new shot. A fade names its first and last mixed frame. blocks.at(i) is the small
+// picture of one frame, so a plain array works too.
 export function findTransitions(probs, blocks) {
   const n = probs.length / 3, label = new Uint8Array(n), found = [];
   for (let i = 0; i < n; i++) label[i] = probs[3 * i + 1] >= CUT ? 1 : probs[3 * i + 2] >= FADE ? 2 : 0;
@@ -72,7 +81,7 @@ export function findTransitions(probs, blocks) {
     if (fade) found.push({ kind: "fade", start, end: i - 1 });
     // A camera flash: the picture from before comes straight back. Fades can look
     // that alike too, so they are never dropped for it.
-    else if (best && !(blocks && [1, 2, 3, 4, 6].some(k => i - 1 + k < n && likeness(blocks[start - 1] ?? blocks[0], blocks[i - 1 + k]) >= SAME)))
+    else if (best && !(blocks && [1, 2, 3, 4, 6].some(k => i - 1 + k < n && likeness(blocks.at(Math.max(0, start - 1)), blocks.at(i - 1 + k)) >= SAME)))
       found.push({ kind: "cut", start: best, end: best });
   }
   return found;
@@ -103,13 +112,30 @@ export function toShots(transitions, times, duration) {
   return shots;
 }
 
+// One flat list. Half an hour is 54,000 pictures, and an array object for each takes
+// four times the room of what is in it.
+export function createBlocks() {
+  let all = new Uint8Array(0), count = 0;
+  return {
+    push(one) {
+      if ((count + 1) * BLOCKS > all.length) {
+        const more = new Uint8Array(Math.max(1024, Math.ceil(count * 1.5)) * BLOCKS);
+        more.set(all);
+        all = more;
+      }
+      all.set(one, count++ * BLOCKS);
+    },
+    at: i => all.subarray(i * BLOCKS, (i + 1) * BLOCKS),
+  };
+}
+
 export async function createShotDetector(ort, featuresBytes, headBytes, sessionOpts) {
   const picture = await ort.InferenceSession.create(featuresBytes, sessionOpts);
   let head;
   try { head = await ort.InferenceSession.create(headBytes, sessionOpts); } catch (error) { await picture.release(); throw error; }
   // The second network runs as soon as a window is full, so a long video never
   // holds more than one window of features.
-  const room = WINDOW + 2 * CONTEXT, times = [], blocks = [], probs = [];
+  const room = WINDOW + 2 * CONTEXT, times = [], blocks = createBlocks(), probs = [];
   let features = new Float32Array(0), base = 0, next = 0, planar = new Float32Array(BATCH * 3 * PX);
 
   const grow = frames => {
@@ -119,7 +145,8 @@ export async function createShotDetector(ort, featuresBytes, headBytes, sessionO
     features = more;
   };
   async function readWindow(end) {
-    const x = features.slice(0, (Math.min(times.length, end + CONTEXT) - base) * FEATURES);
+    // The runtime copies what it is given, so a view will do here and in push().
+    const x = features.subarray(0, (Math.min(times.length, end + CONTEXT) - base) * FEATURES);
     const { y } = await head.run({ x: new ort.Tensor("float32", x, [1, x.length / FEATURES, FEATURES]) });
     for (let i = (next - base) * 3; i < (end - base) * 3; i++) probs.push(y.data[i]);
     const keep = Math.max(0, end - CONTEXT);
@@ -136,7 +163,7 @@ export async function createShotDetector(ort, featuresBytes, headBytes, sessionO
       for (let from = 0; from < at.length; from += BATCH) {
         const n = Math.min(BATCH, at.length - from), read = [];
         for (let k = 0; k < n; k++) read.push(readPicture(rgba, columns, from + k, planar, k * 3 * PX));
-        const { y } = await picture.run({ x: new ort.Tensor("float32", planar.slice(0, n * 3 * PX), [n, 3, SIDE, SIDE]) });
+        const { y } = await picture.run({ x: new ort.Tensor("float32", planar.subarray(0, n * 3 * PX), [n, 3, SIDE, SIDE]) });
         for (let k = 0; k < n; k++) {
           const i = times.length - base;
           grow(i + 1);

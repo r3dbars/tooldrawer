@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Keeps Edit Video's pinned model files in dist/qa-models, so QA_MODEL_CACHE=1 runs do not
-// download about 580 MB each time. They are not on our mirror: each comes from its publisher
-// at the revision in src/tools/edit-video/{origins,clarity-origin}.json.
+// Keep the video tools' pinned model files in dist/qa-models. QA_MODEL_CACHE=1
+// can then replay the actual downloads offline, including speaker tracking.
 //
 //   node scripts/qa/video-models.mjs                  # download what is missing
 //   node scripts/qa/video-models.mjs --from <folder>  # first copy matching files from a folder
@@ -17,14 +16,17 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import origins from "../../src/tools/edit-video/origins.json" with { type: "json" };
 import clarity from "../../src/tools/edit-video/clarity-origin.json" with { type: "json" };
+import reframe from "../../src/tools/reframe-video/origins.json" with { type: "json" };
 
 export const QA_MODELS = fileURLToPath(new URL("../../dist/qa-models", import.meta.url));
 
 // The exact addresses the tool requests. tests/qa-video-models.test.mjs compares them with the
 // tool's own list.
-export const VIDEO_PINS = Object.entries({ ...origins, ...clarity }).flatMap(([key, { base, repo = "onnx-community/" + key, revision, files }]) =>
+const allPins = [origins, clarity, reframe].flatMap(Object.entries).flatMap(([key, { base, repo = "onnx-community/" + key, revision, files }]) =>
   Object.entries(files).map(([name, { bytes, sha256 }]) =>
     ({ name, url: (base ?? `https://huggingface.co/${repo}/resolve/${revision}/`) + name, bytes, sha256 })));
+// Both analyzers request the same speech detector.
+export const VIDEO_PINS = [...new Map(allPins.map(pin => [pin.url, pin])).values()];
 
 const size = path => stat(path).then(s => s.size, () => -1);
 

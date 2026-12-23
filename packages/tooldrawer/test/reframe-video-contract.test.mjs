@@ -9,9 +9,12 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { findTool } from "../src/catalog.mjs";
 import { runCli } from "../src/cli.mjs";
 import { prepareReframeModels, reframeCacheStatus, reframeModel, reframeModels } from "../src/core/reframe-assets.mjs";
+import { createMcpServer } from "../src/mcp-server.mjs";
 import { suggestCommand } from "../src/suggest.mjs";
 import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo } from "../src/tools/reframe-video.mjs";
 
@@ -92,7 +95,9 @@ describe("reframeVideo", () => {
     assert.equal(result.sha256, createHash("sha256").update(browser.mp4).digest("hex"));
     const { seen } = browser;
     assert.deepEqual([seen.file, seen.options, seen.server.mode], [input, { mode: "auto" }, "auto"]);
-    assert.deepEqual([seen.profile, seen.launched.channel, seen.launched.headless], ["", "chrome", true]);
+    assert.match(seen.profile, new RegExp(`tooldrawer-reframe-chrome-${process.pid}-\\w+[\\\\/]profile$`));
+    assert.ok(!existsSync(path.dirname(seen.profile)), "Chrome's temporary folder is gone");
+    assert.deepEqual([seen.launched.channel, seen.launched.headless], ["chrome", true]);
     assert.ok(seen.launched.args.some((arg) => arg.startsWith("--host-resolver-rules=MAP * ~NOTFOUND")), "Chrome cannot look up another host");
     assert.deepEqual([seen.closed, seen.stopped], [1, 1], "Chrome and the server are closed");
     assert.equal(await readFile(input, "utf8"), "video", "the original is untouched");
@@ -125,6 +130,32 @@ describe("reframeVideo", () => {
     assert.deepEqual(Object.keys(checkReframeFacts({ ...FACTS, extra: 1 })), Object.keys({ width: 0, height: 0, originalWidth: 0, originalHeight: 0, durationSec: 0, shots: 0, speakerCuts: 0, layout: 0, wholePictureScenes: 0, scenes: 0 }));
     for (const change of [{ width: 721 }, { height: 0 }, { shots: 0 }, { speakerCuts: -1 }, { wholePictureScenes: 0.5 }, { durationSec: 0 }, { layout: "wide" }, { originalWidth: undefined }, { scenes: [] }, { scenes: undefined }])
       assert.throws(() => checkReframeFacts({ ...FACTS, ...change }), /did not come out right/, JSON.stringify(change));
+  });
+
+  it("says when it could not find out who speaks or read all of the video, in a receipt and over MCP", async () => {
+    const input = await video("panel.mp4"), browser = parts({ facts: { ...FACTS, frozenSeconds: 1.2345, speakerChecked: false, speakerCheckedTo: 760.04 } });
+    const result = await reframeVideo({ inputPath: input }, browser);
+    const { properties } = findTool("reframe-video").jsonSchema.output;
+    assert.deepEqual(Object.keys(result).filter((key) => !(key in properties)), []);
+    const [server, client] = InMemoryTransport.createLinkedPair(), agent = new Client({ name: "reframe-test", version: "1.0.0" });
+    await Promise.all([createMcpServer({ jobs: { run: async () => result, stop() {} } }).connect(server), agent.connect(client)]);
+    try {
+      for (const full of [false, true]) {
+        const { structuredContent: said, content } = await agent.callTool({ name: "reframe_video", arguments: { inputPath: input, full } });
+        assert.equal(said.speakerChecked, false);
+        for (const key of ["speakerChecked", "speakerCheckedTo", "fallbacks", "frozenSeconds", "warning"]) {
+          assert.equal(properties[key]?.type, Array.isArray(said[key]) ? "array" : typeof said[key], key);
+        }
+        assert.equal(said.speakerCheckedTo, 760.04);
+        assert.deepEqual(said.fallbacks, [{ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" }]);
+        assert.equal(said.frozenSeconds, 1.23);
+        assert.match(said.warning, /after 12:40, .*largest face.*run it again.*about 1\.2 s of the new video shows a still picture/);
+        assert.deepEqual(JSON.parse(content[0].text), said);
+        assert.equal("scenes" in said, full);
+      }
+    } finally {
+      await agent.close();
+    }
   });
 
   it("passes on wording written for people and hides the rest", () => {
@@ -186,6 +217,27 @@ describe("Reframe Video's models", () => {
     await assert.rejects(reframeModel(model, { waits: [1] }), { code: "network_error", message: /integrity/ });
     assert.deepEqual(urls, [url, url]);
     assert.deepEqual((await readdir(folder).catch(() => [])).filter((name) => name.endsWith(".bin")), []);
+  });
+
+  it("asks a busy host again after the wait it names, and keeps no old leftovers", async (t) => {
+    const folder = await sandbox(t), [model] = await reframeModels(origins), { mkdir, utimes } = await import("node:fs/promises");
+    await mkdir(folder, { recursive: true });
+    const part = (digit) => path.join(folder, `.download-${digit.repeat(64)}.part`), old = new Date(Date.now() - 8 * 86_400_000);
+    for (const digit of ["1", "2"]) await writeFile(part(digit), "a part");
+    await utimes(part("1"), old, old);
+    await writeFile(path.join(folder, "notes.part"), "not ours");
+    await utimes(path.join(folder, "notes.part"), old, old);
+    const at = [];
+    t.mock.method(globalThis, "fetch", async () => {
+      at.push(performance.now());
+      if (at.length === 1) return new Response("slow down", { status: 429, headers: { "retry-after": "1" } });
+      return at.length < 4 ? new Response(null, { status: [408, 425][at.length - 2] }) : new Response(body);
+    });
+    assert.deepEqual((await reframeModel(model, { waits: [1, 1, 1] })).bytes, body);
+    assert.equal(at.length, 4);
+    assert.ok(at[1] - at[0] >= 950, "the host asked for a second");
+    assert.ok(at[3] - at[1] < 900, "the others named no wait");
+    assert.deepEqual([part("1"), part("2"), path.join(folder, "notes.part")].map(existsSync), [false, true, true]);
   });
 
   it("offline, a missing or damaged file is an error that names the way out", async (t) => {
