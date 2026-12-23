@@ -34,6 +34,30 @@ export function line(...children) {
   return node;
 }
 
+// Keep the safe action first. Native confirm is often blocked in chat, and
+// switching tools closes this kind of dialog without discarding anything.
+export function editGuard(id) {
+  let asking = false;
+  return function ask(prompt, go, replaceLabel = "Discard edits") {
+    if (asking) return;
+    asking = true;
+    const dialog = el("dialog", "host-save"), content = el("div", "studio"),
+      message = el("div", "note", prompt);
+    dialog.setAttribute("aria-label", "Unsaved edits");
+    message.id = id + "-unsaved";
+    dialog.setAttribute("aria-describedby", message.id);
+    content.append(message, line(button("Keep editing", () => dialog.close()), button(replaceLabel, () => dialog.close("discard"))));
+    dialog.append(content);
+    dialog.addEventListener("close", () => {
+      asking = false;
+      dialog.remove();
+      if (dialog.returnValue === "discard") go();
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  };
+}
+
 // Let the page draw and take input, then carry on at once. A chained setTimeout(0) waits at least
 // 4 ms after a few rounds (far longer in a hidden tab), which made long files take half as long
 // again. scheduler.yield() runs ahead of the page's frames in Chrome, so it would stall the page.

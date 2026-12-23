@@ -10,7 +10,7 @@ function deferWarm(c = navigator.connection) {
   return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
 }
 
-import { el, button, line, resetPicker } from "./controls.js";
+import { el, button, line, editGuard, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
 // A tool that already reported its error at a more specific stage marks it
 // so the drawer does not report the same failure twice.
@@ -207,7 +207,7 @@ export function mountDrawer(tool, options) {
   container.append(studio);
   let activation = 0;
   // unsaved: set by a result that holds edits, through ctx.guard.
-  let job, unsaved, asking = false, tidied = false,
+  let job, unsaved, tidied = false,
     urls = [],
     disposers = [],
     brief;
@@ -256,28 +256,10 @@ export function mountDrawer(tool, options) {
     job = null;
     warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
   }
-  // Runs `go` at once, unless it would throw away edits nobody has saved. Then
-  // the person decides, and keeping them changes nothing, Undo included. The
-  // dialog works in chat frames, where window.confirm is often blocked. It
-  // shares the save dialog's class, so switching tools closes it.
+  const ask = editGuard(tool.id);
   function ifDiscarded(action, go) {
-    if (asking) return;
     if (!unsaved?.()) return go();
-    asking = true;
-    const dialog = el("dialog", "host-save"), content = el("div", "studio"),
-      message = el("div", "note", action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.");
-    dialog.setAttribute("aria-label", "Unsaved edits");
-    message.id = tool.id + "-unsaved";
-    dialog.setAttribute("aria-describedby", message.id);
-    content.append(message, line(button("Keep editing", () => dialog.close()), button("Discard edits", () => dialog.close("discard"))));
-    dialog.append(content);
-    dialog.addEventListener("close", () => {
-      asking = false;
-      dialog.remove();
-      if (dialog.returnValue === "discard") go();
-    }, { once: true });
-    document.body.append(dialog);
-    dialog.showModal();
+    ask(action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.", go);
   }
   function reset() {
     container.querySelector(".td-feedback")?.remove();

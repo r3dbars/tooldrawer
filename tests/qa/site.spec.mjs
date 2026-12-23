@@ -68,6 +68,54 @@ test("@site @desktop keyboard search, switch through all seven website apps and 
   await expect(search).toBeHidden();
 });
 
+test("@transcribe protect corrections when changing recordings and restore replay after a failed replacement", async ({ page }) => {
+  await page.goto("/transcribe");
+  await page.locator("#tx-sampleBtn").click();
+  const output = page.locator("#tx-output"), file = page.locator("#tx-file"), editor = page.locator("#tx-editor");
+  await expect(output).toContainText(/my fellow Americans/i, { timeout: 120_000 });
+  const original = await page.locator("#tx-original").getAttribute("src");
+  const dialog = page.getByRole("dialog", { name: "Unsaved edits" });
+  const corrected = "The garden opens at seven.";
+  await page.locator("#tx-edit").click();
+  await editor.fill(corrected);
+  await file.setInputFiles("public/examples/story.mp4");
+  await expect(dialog.getByRole("button", { name: "Keep editing" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveValue(corrected);
+  // Let a cancelled read finish late. It must not reset the draft or player.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name !== "slow.wav") return read.call(this);
+      return new Promise(resolve => { window.finishRead = () => resolve(read.call(this)); });
+    };
+  });
+  await file.setInputFiles({ name: "slow.wav", mimeType: "audio/wav", buffer: Buffer.from("slow") });
+  await dialog.getByRole("button", { name: "Replace transcript" }).click();
+  await page.waitForFunction(() => window.finishRead);
+  await page.locator("#tx-cancel").click();
+  await page.evaluate(() => window.finishRead());
+  await expect(editor).toHaveValue(corrected);
+  await page.locator("#tx-edit").click();
+  await file.setInputFiles({ name: "broken.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("broken") });
+  await dialog.getByRole("button", { name: "Replace transcript" }).click();
+  await expect(page.locator("#tx-err")).toContainText("Your previous transcript is still here.");
+  await expect(output).toHaveText(corrected);
+  await expect(page.locator("#tx-original")).toHaveAttribute("src", original);
+  await page.locator("#tx-play").click();
+  await expect.poll(() => page.locator("#tx-original").evaluate(a => a.currentTime)).toBeGreaterThan(0);
+  await page.locator("#tx-play").click();
+  await page.locator("#tx-sampleBtn").click();
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await page.locator("#tx-copyBtn").click();
+  await expect.poll(() => page.evaluate(() => window.copied)).toBe(corrected);
+  expect((await download(page, page.locator("#tx-txtBtn"), /\.txt$/)).toString().trim()).toBe(corrected);
+  await file.setInputFiles("public/examples/story.mp4");
+  await expect(output).toContainText(/red kite flew across the sky/i, { timeout: 120_000 });
+  await expect(page.locator("#tx-original")).not.toHaveAttribute("src", original);
+  await expect(page.locator("#tx-err")).toBeHidden();
+});
+
 test("@transcribe bad file, cancel, retry, copy and TXT", async ({ page }) => {
   await page.goto("/transcribe");
   const file = page.locator("#tx-file");
