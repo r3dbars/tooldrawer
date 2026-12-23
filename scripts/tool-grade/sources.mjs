@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { qaRunUrl } from "../loop/qa-run.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ACCEPT = "application/json, text/event-stream";
@@ -21,6 +22,8 @@ export async function hostedTools(endpoint) {
 }
 
 export async function urlTools(url) {
+  // Our own server counts its calls, so a grading run says that it is a test.
+  if (/(^|\.)tooldrawer\.app$/.test(new URL(url).hostname)) url = qaRunUrl(url);
   const post = (body, headers = {}) => fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: ACCEPT, "mcp-protocol-version": "2025-06-18", ...headers },
