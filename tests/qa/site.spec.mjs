@@ -121,7 +121,9 @@ test("@transcribe protect corrections when changing recordings and restore repla
   await page.locator("#tx-play").click();
   await expect.poll(() => page.locator("#tx-original").evaluate(a => a.currentTime)).toBeGreaterThan(0);
   await page.locator("#tx-play").click();
-  await page.locator("#tx-sampleBtn").click();
+  const replacement = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await replacement).setFiles("public/examples/story.mp4");
   await dialog.getByRole("button", { name: "Keep editing" }).click();
   await page.locator("#tx-copyBtn").click();
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(corrected);

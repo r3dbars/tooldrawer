@@ -290,7 +290,9 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
         ["transcribe.edit_cancel", "transcribe.edit_save"].includes(e.action)).map(e => e.action))
         .toEqual(["transcribe.edit_cancel", "transcribe.edit_save"]);
       expect(JSON.stringify(events)).not.toContain("synthetic-cedar");
-      await panel.locator("#tx-sampleBtn").click();
+      const replacement = page.waitForEvent("filechooser");
+      await panel.locator("#tx-pickBtn").click();
+      await (await replacement).setFiles("public/examples/jfk.wav");
       const guard = panel.getByRole("dialog", { name: "Unsaved edits" });
       await guard.getByRole("button", { name: "Keep editing" }).click();
       await expect(panel.locator("#tx-output")).toContainText("Added after review.");
