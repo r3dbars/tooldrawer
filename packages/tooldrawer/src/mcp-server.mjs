@@ -853,7 +853,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
         "Run a sequence of local tools over files or folders and save each step in outputDir. " +
         "Use it for 100 recordings or to edit videos and then transcribe the edits for subtitles. " +
         "Not for different settings per file. SRT and VTT match the preceding media filename. For a single task use transcribe or edit_video. " +
-        "Models download once and files stay on this computer. Supply existing file or folder paths. Retry a timeout once with the same outputDir, then use tooldrawer batch in a terminal if stalled. " +
+        "Models download once and ToolDrawer runs on this computer. Files are never uploaded. Supply existing file or folder paths. Retry a timeout once with the same outputDir, then use tooldrawer batch in a terminal if stalled. " +
         "Returns counts and manifestPath. Read the linked resource for output paths. Skips count as successes. Check omitted for excluded entries and firstFailure before retrying.",
       inputSchema: z.strictObject({
         inputs: z
