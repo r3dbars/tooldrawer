@@ -12,7 +12,7 @@ QA_PORT=8978 npm run bench:models -- --run all
 QA_PORT=8978 node scripts/bench/scorecard.mjs
 ```
 
-`all` runs `voice`, `transcribe`, `transcribe-hard`, `cutout`, `cutout-hard`, `cleanup`, `upscale` and `reframe-video`, and downloads about 300 MB. To run one task, name it instead. `add-captions` and `edit-video` run only by name, because each repeat downloads about 545 MB or 580 MB. [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs) lists every task and the models it compares. The inputs are synthetic. Models and runtimes come from public hosts.
+`all` runs `voice`, `transcribe`, `transcribe-hard`, `cutout`, `cutout-hard`, `cleanup`, `upscale` and `reframe-video`. Allow about 300 MB of downloads. To run one task, name it instead. `add-captions` and `edit-video` run only by name, because each repeat downloads about 547 MB or 580 MB. [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs) lists every task and the models it compares. The inputs are synthetic. Models and runtimes come from public hosts.
 
 The models run one after another, each in a disposable Chrome with a deadline of 3 minutes (8 for `voice`, 30 for `edit-video`). Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The unit tests cover the scoring code and the task list, not the models.
 
