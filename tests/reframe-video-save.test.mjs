@@ -15,8 +15,9 @@ const width = 1280, height = 720;
 const framing = { layout: "single", width, height, outW: 1080, outH: 1920, views: [{ kind: "crop", src: { x: 400, y: 0, w: 405, h: 720 }, dst: { x: 0, y: 0, w: 1080, h: 1920 } }] };
 const wide = options => video({ seconds: 4, width, height, ...options });
 const save = async (file, options) => {
-  const result = await exportReframed(file, () => framing, options);
-  return { ...result, ...await read(result.blob) };
+  const asked = [], result = await exportReframed(file, at => { asked.push(at); return framing; }, options), out = { ...result, ...await read(result.blob) };
+  out.frames.forEach((frame, i) => assert.ok(Math.abs(asked[i] - frame.at) < 1e-3, `the camera at ${frame.at} is the one for ${asked[i]}`));
+  return out;
 };
 // The original's own sound plays at every moment.
 const soundInStep = ({ soundAt }) => { for (const t of [0.5, 1, 2, 3.5]) assert.ok(Math.abs(soundAt(t) - t * RATE) < 3, `sound at ${t} is from ${soundAt(t) / RATE}`); };
@@ -76,7 +77,7 @@ test("without storage, a video too long for memory is refused before it is read"
 });
 
 test("the file waits in private storage, and nothing is left behind by a crash, a cancel or a full disk", async t => {
-  const files = privateStorage(t), file = await wide({ seconds: 2 });
+  const files = privateStorage(t), file = await wide({ seconds: 12 });
   files.set("from-a-crashed-tab", new Uint8Array(9));
   const { scratch } = await save(file);
   assert.deepEqual([...files.keys()], [scratch]);
@@ -88,4 +89,12 @@ test("the file waits in private storage, and nothing is left behind by a crash, 
   files.full = true;
   await assert.rejects(save(file), { plain: true, code: "quota_exceeded" });
   assert.deepEqual([...files.keys()], [scratch]);
+});
+
+test("a fast video keeps every frame up to 60 a second, and every other one above", async () => {
+  for (const [fps, step] of [[50, 1], [90, 2]]) {
+    const { frames } = await save(await wide({ fps, frames: 4 * fps }));
+    assert.deepEqual(frames.map(frame => frame.id), Array.from({ length: 4 * fps / step }, (_, i) => i * step));
+    for (const { id, at } of frames) assert.ok(Math.abs(at - id / fps) < 1e-3, `frame ${id} at ${at}`);
+  }
 });

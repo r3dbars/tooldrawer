@@ -76,6 +76,7 @@ registerEncoder(class extends CustomAudioEncoder {
   static supports(codec, config) { return codec === "aac" && config.sampleRate === RATE; }
   init() { this.left = []; this.right = []; this.sent = 0; }
   encode(sample) {
+    this.from ??= sample.timestamp;
     for (const [c, list] of [this.left, this.right].entries()) {
       const plane = new Float32Array(sample.numberOfFrames);
       sample.copyTo(plane, { planeIndex: c, format: "f32-planar" });
@@ -87,7 +88,7 @@ registerEncoder(class extends CustomAudioEncoder {
     const data = new Float32Array(2 * BLOCK);
     data.set(this.left.splice(0, BLOCK));
     data.set(this.right.splice(0, BLOCK), BLOCK);
-    this.onPacket(new EncodedPacket(new Uint8Array(data.buffer), "key", this.sent / RATE, BLOCK / RATE), { decoderConfig: AAC });
+    this.onPacket(new EncodedPacket(new Uint8Array(data.buffer), "key", this.from + this.sent / RATE, BLOCK / RATE), { decoderConfig: AAC });
     this.sent += BLOCK;
   }
   flush() { if (this.left.length) this.send(); }
@@ -137,7 +138,9 @@ export async function read(blob) {
   for await (const packet of new EncodedPacketSink(picture).packets()) frames.push({ id: idOf(packet.data), at: packet.timestamp, end: packet.timestamp + packet.duration });
   if (sound) for await (const packet of new EncodedPacketSink(sound).packets()) {
     assert.ok(Math.abs(packet.timestamp * RATE - heard.length) < 1, "sound packets follow each other");
-    for (const v of new Float32Array(packet.data.slice().buffer).subarray(0, BLOCK)) heard.push(v);
+    const pcm = new Float32Array(packet.data.slice().buffer);
+    assert.ok(pcm.subarray(BLOCK).every((v, i) => v + pcm[i] === 0), "the right channel mirrors the left");
+    heard.push(...pcm.subarray(0, BLOCK));
   }
   const size = [await picture.getDisplayWidth(), await picture.getDisplayHeight()];
   const lengths = [await picture.computeDuration(), ...sound ? [await sound.computeDuration()] : []];
