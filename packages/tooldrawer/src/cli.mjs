@@ -83,7 +83,8 @@ function sanitizeJson(value) {
   return undefined;
 }
 
-function parseFiniteNumber(raw, flagName, { min = -Infinity, max = Infinity, integer = false } = {}) {
+// The limits are the ones in the catalog's schema for this option.
+function parseFiniteNumber(raw, flagName, { type, minimum: min = -Infinity, maximum: max = Infinity }) {
   if (raw === undefined) return undefined;
   const trimmed = String(raw).trim();
   if (!trimmed) {
@@ -93,7 +94,7 @@ function parseFiniteNumber(raw, flagName, { min = -Infinity, max = Infinity, int
   if (!Number.isFinite(num)) {
     throw inputError(`${flagName} must be a valid number (received "${raw}").`);
   }
-  if (integer && !Number.isInteger(num)) {
+  if (type === "integer" && !Number.isInteger(num)) {
     throw inputError(`${flagName} must be an integer (received "${raw}").`);
   }
   if (num < min || num > max) {
@@ -259,6 +260,7 @@ const COMMAND_HELP = {
     "  --speed <num>        Speaking rate baked into WAV (0.5–2.0, default: 1.0)",
     "  -o, --out <path>     Output WAV path",
     "  --overwrite          Replace the output file if it already exists",
+    "  --compact            Use the compact ~35 MB weights (the default)",
     "  --no-compact         Use full quantized ~92 MB weights instead of ~35 MB compact",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit a short JSON receipt with the path only to stdout",
@@ -311,7 +313,8 @@ const COMMAND_HELP = {
     "Options:",
     "  -o, --out <path>     Output PNG path",
     "  --overwrite          Replace the output file if it already exists",
-    "  --bg <value>         Background fill: transparent | white | dark | #hex (default: transparent)",
+    "  --bg, --background <value>",
+    "                       Background fill: transparent | white | dark | #hex (default: transparent)",
     "  --solid-background   Remove a uniform outer background, keeping enclosed details",
     "  --trim               Trim transparent padding around the subject",
     "  --square <px>        Center cutout on a square canvas of <px> x <px>",
@@ -608,6 +611,7 @@ async function executeCli(args, io) {
   const command = COMMAND_ALIASES.get(rawCommand) ?? rawCommand;
   const rest = args.slice(1);
   let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(args, "--json");
+  const schema = (command === "batch" ? BATCH : findTool(command))?.jsonSchema.input.properties;
 
   try {
     if (command === "help") {
@@ -955,7 +959,7 @@ async function executeCli(args, io) {
           const runBatch = io.runBatch ?? (await import("./core/batch.mjs")).runBatch;
           return runBatch({
             ...(values.voice !== undefined && { voice: values.voice }),
-            ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", { min: 1, max: 3072, integer: true }) }),
+            ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", schema.width) }),
             ...(values["keep-pauses"] && { keepPauses: true }),
             ...(values["solid-background"] && { solidBackground: true }),
             inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
@@ -1043,7 +1047,7 @@ async function executeCli(args, io) {
           throw inputError("Input text is empty.", "Provide non-empty English text to synthesize.");
         }
 
-        const speed = parseFiniteNumber(values.speed, "--speed", { min: 0.5, max: 2.0 });
+        const speed = parseFiniteNumber(values.speed, "--speed", schema.speed);
         const compact = values["no-compact"] ? false : (values.compact ?? true);
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
@@ -1116,7 +1120,7 @@ async function executeCli(args, io) {
         }
 
         const format = normalizeFormat(values.format);
-        const chunkSec = parseFiniteNumber(values["chunk-sec"], "--chunk-sec", { min: 5, max: 30 });
+        const chunkSec = parseFiniteNumber(values["chunk-sec"], "--chunk-sec", schema.chunkSec);
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
         const { transcribe } = await import("./tools/transcribe.mjs");
@@ -1177,8 +1181,8 @@ async function executeCli(args, io) {
           throw inputError("Expected a single image file path.", "Quote paths that contain spaces.");
         }
 
-        const detail = parseFiniteNumber(values.detail, "--detail", { min: 0, max: 100, integer: true });
-        const width = parseFiniteNumber(values.width, "--width", { min: 1, max: 3072, integer: true });
+        const detail = parseFiniteNumber(values.detail, "--detail", schema.detail);
+        const width = parseFiniteNumber(values.width, "--width", schema.width);
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
         const { upscale } = await import("./tools/upscale.mjs");
@@ -1233,7 +1237,7 @@ async function executeCli(args, io) {
           throw inputError("Expected a single image file path.", "Quote paths that contain spaces.");
         }
 
-        const square = parseFiniteNumber(values.square, "--square", { min: 1, max: 4096, integer: true });
+        const square = parseFiniteNumber(values.square, "--square", schema.square);
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
         const { cutout } = await import("./tools/cutout.mjs");
@@ -1300,8 +1304,8 @@ async function executeCli(args, io) {
           throw inputError("Expected a single audio file path.", "Quote paths that contain spaces.");
         }
 
-        const keepPauseMs = parseFiniteNumber(values["keep-ms"], "--keep-ms", { min: 0, max: 10000 });
-        const minPauseMs = parseFiniteNumber(values["min-ms"], "--min-ms", { min: 50, max: 30000 });
+        const keepPauseMs = parseFiniteNumber(values["keep-ms"], "--keep-ms", schema.keepPauseMs);
+        const minPauseMs = parseFiniteNumber(values["min-ms"], "--min-ms", schema.minPauseMs);
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
         const { cleanAudio } = await import("./tools/clean-audio.mjs");
@@ -1448,13 +1452,9 @@ async function executeCli(args, io) {
           throw inputError(`Unknown mode "${values.mode}".`, "Use --mode auto, split or fit.");
         }
 
-        let size;
-        if (values.size !== undefined) {
-          const parsedSize = Number(values.size);
-          if (parsedSize !== 720 && parsedSize !== 1080) {
-            throw inputError(`--size must be 720 or 1080 (received "${values.size}").`, "Omit --size to match the source resolution.");
-          }
-          size = parsedSize;
+        const size = values.size === undefined ? undefined : Number(values.size);
+        if (size !== undefined && !schema.size.enum.includes(size)) {
+          throw inputError(`--size must be 720 or 1080 (received "${values.size}").`, "Omit --size to match the source resolution.");
         }
 
         if (values.overrides !== undefined && values["overrides-file"] !== undefined) {

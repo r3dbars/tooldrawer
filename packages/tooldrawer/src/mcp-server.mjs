@@ -406,8 +406,8 @@ export function createMcpServer({
       // Each new take is a new file with its own takeId, so repeats are not idempotent.
       annotations: { ...WRITE_LOCAL_ANNOTATIONS, idempotentHint: false },
     },
-    measured("speak", async (args, { signal, onProgress }) => {
-      const prev = args.takeId ? lookupTake(args.takeId) : null;
+    measured("speak", async ({ full, takeId: prevId, ...args }, { signal, onProgress }) => {
+      const prev = prevId ? lookupTake(prevId) : null;
       const text = args.text ?? prev?.text;
       if (!text) {
         throw inputError("Supply English text or a previous takeId.");
@@ -437,7 +437,7 @@ export function createMcpServer({
           if (!existingBytes) continue;
           signal?.throwIfAborted();
           const { text: _script, compact: _compact, ...publicTake } = take;
-          return await toolReply("speak", publicTake, "audio/wav", { full: args.full, size: existingBytes.length });
+          return await toolReply("speak", publicTake, "audio/wav", { full, size: existingBytes.length });
         }
 
         const takeId = randomUUID();
@@ -445,13 +445,13 @@ export function createMcpServer({
         const targetPath = explicitOut ?? join(defaultSpeechDir, `${voiceSlug}-${takeId}.wav`);
 
         const raw = await jobs.run("speak", {
+          ...args,
           text,
           voice,
           speed,
           outputPath: targetPath,
           overwrite: Boolean(explicitOut && args.overwrite),
           compact,
-          offline: args.offline,
         }, { signal, onProgress });
         // The worker returns only after it publishes the WAV. If a cancellation
         // crossed that write, keep its receipt so an identical retry can find
@@ -485,7 +485,7 @@ export function createMcpServer({
         }
 
         signal?.throwIfAborted();
-        return await toolReply("speak", result, "audio/wav", { full: args.full, size: wavBytes.length });
+        return await toolReply("speak", result, "audio/wav", { full, size: wavBytes.length });
       }, signal);
     }),
   );
@@ -541,17 +541,10 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("transcribe", async (args, { signal, onProgress }) => {
+    measured("transcribe", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("transcribe", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          format: args.format,
-          chunkSec: args.chunkSec,
-          offline: args.offline,
-        }, { signal, onProgress });
-        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full: args.full });
+        const result = await jobs.run("transcribe", args, { signal, onProgress });
+        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full });
       }, signal);
     }),
   );
@@ -612,19 +605,10 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("cutout", async (args, { signal, onProgress }) => {
+    measured("cutout", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("cutout", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          background: args.background,
-          trim: args.trim,
-          solidBackground: args.solidBackground,
-          square: args.square,
-          offline: args.offline,
-        }, { signal, onProgress });
-        return await toolReply("cutout", result, "image/png", { full: args.full });
+        const result = await jobs.run("cutout", args, { signal, onProgress });
+        return await toolReply("cutout", result, "image/png", { full });
       }, signal);
     }),
   );
@@ -684,17 +668,10 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("clean-audio", async (args, { signal, onProgress }) => {
+    measured("clean-audio", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("clean-audio", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          shortenPauses: args.shortenPauses,
-          keepPauseMs: args.keepPauseMs,
-          minPauseMs: args.minPauseMs,
-        }, { signal, onProgress });
-        return await toolReply("clean-audio", result, "audio/wav", { full: args.full });
+        const result = await jobs.run("clean-audio", args, { signal, onProgress });
+        return await toolReply("clean-audio", result, "audio/wav", { full });
       }, signal);
     }),
   );

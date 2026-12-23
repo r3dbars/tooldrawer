@@ -59,7 +59,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination WAV file path.",
+            description: "Destination WAV file path (CLI: --out).",
           },
           overwrite: {
             type: "boolean",
@@ -69,7 +69,7 @@ export const LOCAL_TOOLS = Object.freeze([
           compact: {
             type: "boolean",
             default: true,
-            description: "Use the compact ~35 MB Kokoro quantized asset (set false for full ~92 MB quantized weights).",
+            description: "Use the compact ~35 MB model file. False uses the full ~92 MB one (CLI: --no-compact).",
           },
           offline: {
             type: "boolean",
@@ -127,7 +127,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Optional file path to write the transcript.",
+            description: "Optional file path to write the transcript (CLI: --out).",
           },
           overwrite: {
             type: "boolean",
@@ -144,7 +144,7 @@ export const LOCAL_TOOLS = Object.freeze([
             minimum: 5,
             maximum: 30,
             default: 25,
-            description: "Chunk window in seconds for long audio files (clamped to 5–30s).",
+            description: "Chunk window in seconds for long recordings.",
           },
           offline: {
             type: "boolean",
@@ -239,7 +239,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination PNG file path.",
+            description: "Destination PNG file path (CLI: --out).",
           },
           overwrite: {
             type: "boolean",
@@ -320,7 +320,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination WAV file path.",
+            description: "Destination WAV file path (CLI: --out).",
           },
           overwrite: {
             type: "boolean",
@@ -337,14 +337,14 @@ export const LOCAL_TOOLS = Object.freeze([
             minimum: 0,
             maximum: 10000,
             default: 450,
-            description: "Pause length in milliseconds to retain when shortening pauses.",
+            description: "Pause length in milliseconds to retain when shortening pauses (CLI: --keep-ms).",
           },
           minPauseMs: {
             type: "number",
             minimum: 50,
             maximum: 30000,
             default: 900,
-            description: "Minimum quiet interval in milliseconds eligible for shortening.",
+            description: "Minimum quiet interval in milliseconds eligible for shortening (CLI: --min-ms).",
           },
           offline: {
             type: "boolean",
@@ -395,10 +395,10 @@ export const LOCAL_TOOLS = Object.freeze([
         required: ["inputPath"],
         properties: {
           inputPath: { type: "string", minLength: 1, description: "Local image path." },
-          outputPath: { type: "string", minLength: 1, description: "Destination PNG. Defaults to <name>-upscaled.png." },
+          outputPath: { type: "string", minLength: 1, description: "Destination PNG (CLI: --out). Defaults to <name>-upscaled.png." },
           overwrite: { type: "boolean", default: false, description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file." },
           width: { type: "integer", minimum: 1, maximum: 3072, description: "Export width, up to 3× the original (default)." },
-          detail: { type: "integer", minimum: 0, maximum: 100, default: 50 },
+          detail: { type: "integer", minimum: 0, maximum: 100, default: 50, description: "Strength of the added detail." },
           offline: { type: "boolean", default: false, description: "Use only cached model files." },
           full: FULL,
         },
@@ -446,7 +446,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination MP4 file path. Defaults to <name>-edited.mp4 beside the input.",
+            description: "Destination MP4 file path (CLI: --out). Defaults to <name>-edited.mp4 beside the input.",
           },
           overwrite: {
             type: "boolean",
@@ -517,7 +517,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination MP4 file path. Defaults to <name>-vertical.mp4 beside the input. Omit with analyzeOnly=true.",
+            description: "Destination MP4 file path (CLI: --out). Defaults to <name>-vertical.mp4 beside the input. Omit with analyzeOnly=true.",
           },
           mode: {
             type: "string",
@@ -703,14 +703,14 @@ export const BATCH = {
       type: "object", additionalProperties: false, required: ["inputs", "steps", "outputDir"],
       properties: {
         inputs: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "Files or folders, one level deep." },
-        steps: { type: "array", minItems: 1, items: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) } },
-        outputDir: { type: "string", minLength: 1 },
+        steps: { type: "array", minItems: 1, items: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) }, description: "Tools to run on each file in order. Each must open what the one before it saves." },
+        outputDir: { type: "string", minLength: 1, description: "Folder for the results and the manifest (CLI: --out). Use the same one to resume." },
         voice: { type: "string", description: "Preset for all speak steps, e.g. Emma." },
         width: { type: "integer", minimum: 1, maximum: 3072, description: "Output width for upscale, at most 3× input." },
         keepPauses: { type: "boolean", description: "Only remove fillers in edit-video." },
         solidBackground: { type: "boolean", description: "Use cutout on a flat background touching the border." },
         format: { type: "string", enum: ["text", "json", "srt", "vtt"], description: "Only for a final transcribe step." },
-        offline: { type: "boolean" },
+        offline: { type: "boolean", description: "Fail instead of downloading missing model files." },
       },
     },
     output: {

@@ -663,7 +663,7 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 | File | Job |
 | --- | --- |
 | `bin/tooldrawer.mjs` | Entry point. Checks the Node version, then calls `runCli`. It loads before the check, so it can import only files an old Node can parse. |
-| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. It imports only the voice list, so it starts fast. |
+| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema`, help and the CLI's number limits. It imports only the voice list, so it starts fast. |
 | `src/cli.mjs` | One `case` per command in `executeCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
 | `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference` and run in the child process (`jobs.run`). Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
@@ -694,6 +694,15 @@ Design the command and MCP schema alongside the panel. Follow the [agent-first p
 10. **Wire headless discovery.** Add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md` and update the digest in `public/.well-known/agent-skills/index.json`. `tests/agent-discovery.test.mjs` passes every `localCli`, skill and `llms.txt` command through the CLI's own argument parser, so a wrong command or flag fails `npm run check`. Still run the command once yourself to see real output.
 11. **Test with real output.** Add an end-to-end case to `test/e2e.test.mjs` that checks the file itself (audio length, pixels, text), not only `ok: true`. Run the commands below.
 
+### Add an option
+
+1. Add it to `jsonSchema.input` in `src/catalog.mjs` with a description. The CLI reads its number limits from there.
+2. Add the same name and limits to the zod schema in `src/mcp-server.mjs`. Don't give zod a default. A call with `{}` has to stay empty, and `speak` keeps an earlier take's settings for whatever is left out.
+3. Add the flag in `src/cli.mjs`: in `parseArgs`, in `COMMAND_HELP` and in the call to the tool. Write the name in kebab case. If the flag has another name, say so in the catalog description, as in `(CLI: --keep-ms)`.
+4. Add it to the parameters of the tool function in `src/tools/<tool>.mjs`.
+
+`test/options.test.mjs` names any place you missed.
+
 ### Commands to run
 
 ```sh
@@ -713,7 +722,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `s
 | Rule | Enforced by |
 | --- | --- |
 | `src/shared/` matches the web files | `node scripts/sync-cli-shared.mjs --check`. Included in `npm run check`. |
-| MCP schema matches the catalog | `test/mcp-stdio.test.mjs` (keys, required, min, max, enum). |
+| Every option has one name and the same limits in the catalog, over MCP and in the CLI, is in `--help` and reaches the tool | `test/options.test.mjs`. |
 | Every MCP tool states purpose, when to use it and not, side effects and return value, with explicit, accurate annotations; `tools/list` downloads nothing | `test/mcp-quality.test.mjs`. Not in `npm run check`; `npm run check:fast` runs it for package changes. |
 | Every MCP tool scores at least 4.5 of 5 on the directory rubric and near siblings point to each other with "(use <tool>)" | `test/mcp-quality.test.mjs` with the hosted grader in `scripts/tool-grade`; `npm run tools:grade -- --server local -v` explains each score ([tool grading](tool-grading.md)). |
 | The Docker image installs the package, runs `tooldrawer mcp` as a non-root user and fetches no models | `tests/docker-image.test.mjs`, part of `npm run check`. No test builds the image. |
