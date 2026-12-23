@@ -407,11 +407,11 @@ const DIR_UI_META_JSON = JSON.stringify(directoryMeta);
 const DIR_UI_META_PREFIX = DIR_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":';
 
 const INSTRUCTIONS_BASE =
-  "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool.";
+  "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool. Never claim the file has already been processed.";
 const MCP_INSTRUCTIONS = {
   full:
     INSTRUCTIONS_BASE +
-    " ToolDrawer is free and needs no account. When someone asks how to get a supported result, offer the matching panel and explain the next step. They can use the returned webUrl on another device. Respect a chosen alternative. Never claim the file has already been processed.",
+    " ToolDrawer is free and needs no account. When someone asks how to get a supported result, offer the matching panel and explain the next step. They can use the returned webUrl on another device. Respect a chosen alternative.",
   focused: INSTRUCTIONS_BASE + " For other tasks call find_tool, then open the result with open_tool.",
 };
 
