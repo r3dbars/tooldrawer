@@ -10,7 +10,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { websiteFacts } from "../src/website.js";
 import { guides, guideFacts, VOICE_COUNT } from "../src/guides.js";
 import { SEARCH_PAGES } from "../src/search-pages.js";
-import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import { LOCAL_TOOLS, MAX_SPEECH_CHARS } from "../packages/tooldrawer/src/catalog.mjs";
 import { PANELS } from "../scripts/check-fast.mjs";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "../src/tools/quick-voices.js";
@@ -152,7 +152,7 @@ test("published limits are the ones the tools enforce", async () => {
   assert.match(JSON.stringify(SEARCH_PAGES.find(page => page.path === "/shorten-podcast-pauses")), /0\.9 seconds or more becomes 0\.45/);
 });
 
-// Where a sentence, or a check in another package, types a limit instead of reading limits.js.
+// Where a sentence, or a check in another package, types a limit that src/tools/limits.js or the package's catalog holds.
 // The group is the number, or two sides to multiply. "Up to 30 minutes" also describes visits and
 // jobs, so a video limit counts only on a line about video.
 const TYPED_LIMITS = [
@@ -161,9 +161,10 @@ const TYPED_LIMITS = [
   [MAX_UPSCALE_PIXELS, /([\d,]+) pixels(?: in)? total|up to ([\d,]{7,}) pixels|([\d,]+ × [\d,]+) thumbnail fits exactly|MAX_PIXELS = (\d+)/g],
   [MAX_UPSCALE_PIXELS / 1e6, /up to ([\d.]+) megapixels/g],
   [MAX_UPSCALE_MB, /(\d+) MB, [\d,]+ pixels per side|per side and (\d+) MB|image up to (\d+) MB|path\)\)\.size > (\d+)e6/g],
+  [MAX_SPEECH_CHARS, /([\d,]{6,}) characters/g],
 ];
 
-test("every typed copy of a video or upscaler limit says what limits.js says", () => {
+test("every typed copy of a video, upscaler or speech limit names the limit in the code", () => {
   const found = new Set(), wrong = [];
   for (const line of numbered()) for (const [limit, stated, about] of TYPED_LIMITS) {
     if (about && !about.test(line)) continue;
@@ -173,9 +174,9 @@ test("every typed copy of a video or upscaler limit says what limits.js says", (
       if (typed.replaceAll(",", "").split(" × ").reduce((a, b) => a * b, 1) !== limit) wrong.push(`${place(line)} says ${typed}, not ${limit}`);
     }
   }
-  for (const limit of [MAX_VIDEO_MINUTES, MAX_UPSCALE_SIDE, MAX_UPSCALE_PIXELS, MAX_UPSCALE_MB])
+  for (const limit of [MAX_VIDEO_MINUTES, MAX_UPSCALE_SIDE, MAX_UPSCALE_PIXELS, MAX_UPSCALE_MB, MAX_SPEECH_CHARS])
     assert.ok(found.has(limit), `No sentence states ${limit} any more. Update its pattern in TYPED_LIMITS.`);
-  assert.ok(!wrong.length, `src/tools/limits.js has another number. Fix these lines. ${SKILLS}\n${wrong.join("\n")}`);
+  assert.ok(!wrong.length, `src/tools/limits.js, or catalog.mjs in the package, has another number. Fix these lines. ${SKILLS}\n${wrong.join("\n")}`);
 });
 
 test("voice counts say how many each surface offers", async () => {

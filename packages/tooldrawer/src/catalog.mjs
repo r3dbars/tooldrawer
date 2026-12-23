@@ -3,6 +3,9 @@
 
 import { VOICE_LIST } from "./tools/voices.mjs";
 
+// The longest script speak reads. The guides repeat it in words, and tests/tool-facts.test.mjs checks them.
+export const MAX_SPEECH_CHARS = 30_000;
+
 // Every tool takes `full`. A saved file comes back as a short receipt unless it is true.
 const FULL = Object.freeze({
   type: "boolean",
@@ -35,7 +38,7 @@ export const LOCAL_TOOLS = Object.freeze([
           text: {
             type: "string",
             minLength: 1,
-            maxLength: 30000,
+            maxLength: MAX_SPEECH_CHARS,
             description: "English script to synthesize. Required unless revising a previous takeId (MCP) or using --text-file / stdin (CLI).",
           },
           takeId: {
@@ -45,6 +48,8 @@ export const LOCAL_TOOLS = Object.freeze([
           },
           voice: {
             type: "string",
+            minLength: 1,
+            maxLength: 100,
             default: "af_heart",
             description:
               `Voice ID, name, or natural description. Supported voices: ${VOICE_LIST}.`,
@@ -248,6 +253,7 @@ export const LOCAL_TOOLS = Object.freeze([
           },
           background: {
             type: "string",
+            minLength: 1,
             default: "transparent",
             description: 'Background fill: "transparent", "white", "dark", or a hex color such as "#ffffff".',
           },
@@ -706,7 +712,7 @@ export const BATCH = {
         inputs: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "Files or folders, one level deep." },
         steps: { type: "array", minItems: 1, items: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) }, description: "Tools to run on each file in order. Each must open what the one before it saves." },
         outputDir: { type: "string", minLength: 1, description: "Folder for the results and the manifest (CLI: --out). Use the same one to resume." },
-        voice: { type: "string", description: "Preset for all speak steps, e.g. Emma." },
+        voice: { type: "string", minLength: 1, description: "Preset for all speak steps, e.g. Emma." },
         width: { type: "integer", minimum: 1, maximum: 3072, description: "Output width for upscale, at most 3× input." },
         keepPauses: { type: "boolean", description: "Only remove fillers in edit-video." },
         solidBackground: { type: "boolean", description: "Use cutout on a flat background touching the border." },

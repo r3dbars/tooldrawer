@@ -2,6 +2,7 @@
 // It calls the same functions as the commands, with their default settings, and
 // answers with a few facts about the saved file, never with its contents.
 import { readFile, stat } from "node:fs/promises";
+import { MAX_SPEECH_CHARS } from "../catalog.mjs";
 import { compositionFor } from "./composition.mjs";
 import { trackDelivery } from "./diagnostics.mjs";
 import { ToolError, inputError } from "./errors.mjs";
@@ -23,8 +24,8 @@ const FACTS = [
   "bytes", "sha256", "durationSec", "originalDurationSec", "removedSec", "fillerCuts", "pauseCuts",
   "width", "height", "characters", "warning", "voice", "transparentRatio",
 ];
-// speak accepts 30,000 characters, at most 4 bytes each. Leave room for a byte order mark.
-const MAX_TEXT_BYTES = 120_003;
+// A character takes at most 4 bytes, and a byte order mark 3.
+const MAX_TEXT_BYTES = MAX_SPEECH_CHARS * 4 + 3;
 
 function checkOutput(tool, outputPath, format) {
   if (typeof outputPath !== "string" || !outputPath.trim()) {
@@ -44,7 +45,7 @@ function readScript(inputPath, signal, expectedHash) {
   return stage("input_read", async () => {
     const path = await ensureReadableFile(inputPath);
     if ((await stat(path)).size > MAX_TEXT_BYTES) {
-      throw inputError("The text file is too long to read aloud.", "Split it into files of 30,000 characters or fewer.", { path });
+      throw inputError("The text file is too long to read aloud.", `Split it into files of ${MAX_SPEECH_CHARS.toLocaleString("en-US")} characters or fewer.`, { path });
     }
     const bytes = await readFile(path, { signal });
     if (expectedHash && sha256(bytes) !== expectedHash) {

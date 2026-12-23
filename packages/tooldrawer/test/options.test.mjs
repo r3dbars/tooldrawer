@@ -58,7 +58,7 @@ const reachesTool = (name, key) => !["full", "takeId"].includes(key) && !(name =
 
 // Names and limits at every level, without the wording. MCP writes an integer's own ceiling.
 const limits = ({ properties = {}, items, ...field }) => ({
-  ...Object.fromEntries(["minimum", "maximum", "exclusiveMinimum", "minItems", "maxItems", "enum"]
+  ...Object.fromEntries(["minimum", "maximum", "exclusiveMinimum", "minLength", "maxLength", "minItems", "maxItems", "enum"]
     .filter((key) => key in field && field[key] !== Number.MAX_SAFE_INTEGER)
     .map((key) => [key, key === "enum" ? [...field.enum].sort() : field[key]])),
   ...(items && { items: limits(items) }),
@@ -130,7 +130,8 @@ describe("every option is the same everywhere", () => {
     it(`${cliName} reads each one in the tool function`, async () => {
       const { speak, speakToBuffer, ...tool } = cliName === "batch" ? { batch: runBatch } : await tools(cliName);
       const read = new Set();
-      const asked = new Proxy({}, { get: (_, key) => { read.add(key); } });
+      // The options are its own keys, because runBatch collects its settings with `...settings`.
+      const asked = new Proxy(Object.fromEntries(options), { get: (_, key) => { read.add(key); } });
       for (const run of speak ? [speak, speakToBuffer] : [tool[functionName(cliName)]]) {
         await assert.rejects(run(asked), { code: "invalid_input" });
       }

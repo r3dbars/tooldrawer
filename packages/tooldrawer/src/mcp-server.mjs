@@ -16,7 +16,7 @@ import { createJobs } from "./core/jobs.mjs";
 import { compositionFor } from "./core/composition.mjs";
 import { receiptFor } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
-import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { BATCH, LOCAL_TOOLS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
@@ -363,7 +363,7 @@ export function createMcpServer({
           .string()
           .trim()
           .min(1)
-          .max(30000)
+          .max(MAX_SPEECH_CHARS)
           .optional()
           .describe("English script to synthesize. Omit when revising an existing takeId."),
         takeId: z
