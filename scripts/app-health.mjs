@@ -31,11 +31,11 @@ export const health = [
        if(event='td_host',properties.action,properties.outcome) AS result, count() AS reports,max(timestamp) AS latest
     FROM events WHERE ${scope} AND event IN ('$mcp_initialize','$mcp_tools_list','$mcp_tool_call','$mcp_resources_list','$mcp_resource_read','td_host')
     GROUP BY 1,2,3 ORDER BY latest DESC`),
-  table(usage,"Web and panels · Actions by tool","Includes discovery, setup, interactions, demos, errors and save outcomes. A browser save click cannot confirm a saved file.",
+  table(usage,"Web and panels · Actions by tool","Includes discovery, setup, interactions, errors and save outcomes. A browser save click cannot confirm a saved file.",
     `SELECT properties.surface AS app_surface, properties.client AS host, properties.tool AS app_tool,
       event AS signal, properties.action AS action_name, properties.target AS destination,
       count() AS reports, count(DISTINCT distinct_id) AS visits, max(timestamp) AS latest
-    FROM events WHERE ${scope} AND event IN ('td_action_taken','td_interaction','td_lifecycle','td_demo','td_issue','td_export','td_artifact','td_tool_opened','td_page_viewed')
+    FROM events WHERE ${scope} AND event IN ('td_action_taken','td_interaction','td_lifecycle','td_issue','td_export','td_artifact','td_tool_opened','td_page_viewed')
     GROUP BY 1,2,3,4,5,6 ORDER BY latest DESC LIMIT 2000`),
   table(outcomes,"Outcomes · Failures and missing endings","Starts older than one hour, excluding sample and step starts. Unknown endings include closed pages, revocations and lost events.",
     `SELECT build, app_tool, app_surface, count() AS starts, countIf(failed>0) AS failures,
@@ -127,7 +127,7 @@ export const diagnostics = [
       ifNull(properties.outcome_category,'other') AS category, ${bandRank} AS band_rank
       FROM events WHERE ${within(30)} AND event='$mcp_tool_call' AND ${isTrue("$mcp_is_error")})
     GROUP BY 1,2,3,4 ORDER BY calls DESC LIMIT 1000`),
-  insight(mcp,"MCP · Latency and error rate by tool",30,"Handler ms is Worker time across awaited I/O only and reads 0 for calls that wait on none (docs/telemetry.md#worker-clock). For CPU and wall time use the cf-worker-timing pull.",
+  insight(mcp,"MCP · Latency and error rate by tool",30,"Handler ms is Worker time across awaited I/O only and reads 0 for calls that wait on none (docs/telemetry-reference.md#worker-clock). For CPU and wall time use the cf-worker-timing pull.",
     `SELECT properties.$mcp_tool_name AS tool_name, count() AS calls, countIf(${isTrue("$mcp_is_error")}) AS errors,
       round(100*countIf(${isTrue("$mcp_is_error")})/count(),1) AS error_pct,
       round(quantile(0.5)(toFloat(properties.$mcp_duration_ms))) AS median_ms,

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { handsOff, claimsDone } from "./score.mjs";
-import { ROOT } from "./adapters/common.mjs";
+import { ROOT, RUN_NAME } from "./adapters/common.mjs";
 
 const pages = {
   speak: "voice",
@@ -61,7 +61,7 @@ export function summarize(rows, planned = 120) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const runs = process.argv.slice(2);
-  if (!runs.length || !runs.every((r) => /^[a-z0-9-]+$/.test(r))) throw Error("Pass one or more run names");
+  if (!runs.length || !runs.every((r) => RUN_NAME.test(r))) throw Error("Pass one or more run names");
   const out = join(ROOT, "dist/installed");
   const report = [];
   const tasks = [

@@ -2,10 +2,10 @@
 import { readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { searchScope } from './search-scope.mjs';
-import { ROOT } from './adapters/common.mjs';
+import { ROOT, RUN_NAME } from './adapters/common.mjs';
 
 const run = process.argv[2];
-if (!/^[a-z0-9-]+$/.test(run || '')) throw Error('Pass the run name.');
+if (!RUN_NAME.test(run || '')) throw Error('Pass the run name.');
 const folder = join(ROOT, 'dist/organic', run);
 const tasks = JSON.parse(readFileSync(join(ROOT,'tests/organic-100.json')));
 const reviews = join(folder, 'reviews.json');

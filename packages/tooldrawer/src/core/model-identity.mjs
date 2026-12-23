@@ -6,7 +6,7 @@ import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" 
 import manifest from "../shared/model-files.json" with { type: "json" };
 
 // Which pinned model file, weight variant and library a command ran, as the
-// same fixed labels the website sends on td_model_load (docs/telemetry.md,
+// same fixed labels the website sends on td_model_load (docs/telemetry-reference.md,
 // "Which model and runtime ran"). Facts about the package, never about input.
 //
 //   model_rev      <manifest key slug>-<first 7 hex of the pinned revision>,

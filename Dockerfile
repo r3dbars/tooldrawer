@@ -12,6 +12,7 @@
 # The image holds code only. No model weights are baked in or fetched at build or start, so
 # `initialize` and `tools/list` answer offline. Each tool downloads its pinned, SHA-256
 # checked model on first use. ffmpeg, which reads audio other than WAV, is not installed.
+# Neither is Chrome, so edit_video and reframe_video are listed but cannot run here.
 FROM node:24-slim
 
 ENV NODE_ENV=production \

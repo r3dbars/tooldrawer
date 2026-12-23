@@ -410,7 +410,7 @@ test("canaries in every schema field reach no sink, from either collector, at ba
         accepted += Number(res.headers.get("x-accepted-events") || 0);
         // A detailed err_msg of unquoted free text keeps the shape of a developer
         // message, so the collector cannot tell it from one. That is the documented
-        // limit (docs/telemetry.md#scrubbing-and-limits): it is checked below, apart.
+        // limit (docs/telemetry-reference.md#scrubbing-and-limits): it is checked below, apart.
         const sent = s.posthog.splice(before);
         for (const body of sent) {
           for (const row of JSON.parse(body).batch) {

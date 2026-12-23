@@ -3,6 +3,7 @@ import { connectorRows, normalizeProperties } from "./export.mjs";
 import { handoffs, LINK_SKEW_MS } from "./handoffs.mjs";
 import { eventTime } from "./journeys.mjs";
 import { isDiagnostic } from "./diagnostic-events.mjs";
+import { validQaRun } from "../loop/qa-run.mjs";
 import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 
@@ -13,9 +14,7 @@ const legacyColumns = ["uuid","timestamp","distinct_id","event","release","surfa
 const columns = [...legacyColumns,"app_build"];
 const panelEvents = ["td_host","td_run_started","td_run_finished","td_playback","td_export","td_action_taken",
   "td_feedback","td_artifact","td_issue"];
-const panelEventSet = new Set(panelEvents);
 const mcpClients = ["openai","chatgpt"];
-const mcpClientSet = new Set(mcpClients);
 const controlActions = ["paused","resumed","replayed","seek","speed","ended"];
 const controlActionSet = new Set(controlActions);
 const outcomeSet = new Set(["ready","failed","timeout","blocked","empty","cancelled"]);
@@ -54,12 +53,17 @@ function windowFor(sha, from, to) {
   return times;
 }
 
-export function voiceQuery(sha, from, to) {
+// qaRun reads one marked test run instead. Its rows say release 'local' and name the release under
+// test in audit_release, so the export shows that one as release and is scored like any other.
+export function voiceQuery(sha, from, to, qaRun = null) {
   const [lo,hi] = windowFor(sha,from,to);
+  if (qaRun !== null && !validQaRun(qaRun)) throw Error("Invalid QA run id");
   return [
     "SELECT uuid, timestamp, distinct_id, event,",
-    columns.slice(4).map(k => "properties.`"+k+"` AS `"+k+"`").join(", "),
-    "FROM events WHERE properties.release = '"+sha+"' AND properties.audit_release IS NULL",
+    columns.slice(4).map(k => "properties.`"+(qaRun && k === "release" ? "audit_release" : k)+"` AS `"+k+"`").join(", "),
+    "FROM events WHERE "+(qaRun
+      ? "properties.release = 'local' AND properties.audit_release = '"+sha+"' AND properties.qa_run = '"+qaRun+"'"
+      : "properties.release = '"+sha+"' AND properties.audit_release IS NULL"),
     "AND toUnixTimestamp(timestamp) >= "+lo+" AND toUnixTimestamp(timestamp) < "+hi,
     "AND properties.tool = 'voice' AND (",
     "(event = '$mcp_tool_call' AND properties.$mcp_client_name IN ("+mcpClients.map(c => "'"+c+"'").join(",")+
@@ -600,10 +604,11 @@ export function verifyVoice(input, sha, from, to, recipe, {controls=false, build
     source_rows:rows.length, out_of_scope:outside, standalone_restores:standaloneRestores, runs:runs.map(r=>({...r,time:new Date(r.time).toISOString()}))};
 }
 
-const usage = "Usage: node scripts/analytics/voice.mjs --query SHA FROM TO\n" +
+const usage = "Usage: node scripts/analytics/voice.mjs --query SHA FROM TO [--qa-run ID]\n" +
   "       node scripts/analytics/voice.mjs nova|george|retry|inspect SHA FROM TO [--controls] [--build APP_BUILD] [--require-link] < export";
-// Returns {query:[SHA,FROM,TO]} or {mode,sha,from,to,controls,build,link}.
+// Returns {query:[SHA,FROM,TO,ID?]} or {mode,sha,from,to,controls,build,link}.
 export function voiceArgs(argv) {
+  if (argv[0] === "--query" && argv[4] === "--qa-run" && argv.length === 6) return {query:[...argv.slice(1,4),argv[5]]};
   const at = argv.indexOf("--build"), build = at < 0 ? null : argv[at+1];
   if (at >= 0 && (typeof build !== "string" || build.startsWith("-"))) throw Error(usage);
   const rest = at < 0 ? argv : [...argv.slice(0,at), ...argv.slice(at+2)];

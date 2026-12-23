@@ -1,9 +1,10 @@
-// Claude Code adapter: `claude -p --output-format stream-json`, isolated by a throwaway
-// CLAUDE_CONFIG_DIR, --strict-mcp-config and a clean environment.
+// Claude Code adapter: `claude -p --output-format stream-json`, isolated by a throwaway home and
+// CLAUDE_CONFIG_DIR, --strict-mcp-config, a clean environment and a write sandbox (./isolate.mjs).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
+import { sandboxed, scratchTmp } from "./isolate.mjs";
 
 export const cli = "claude";
 
@@ -17,17 +18,18 @@ export function version() {
 
 // The person's saved login, read once from the macOS Keychain and passed only in the child's
 // environment. Never written to disk or printed.
-let token;
+let savedToken;
 function oauthToken() {
-  if (token !== undefined) return token;
+  if (savedToken !== undefined) return savedToken;
   try {
     const raw = execFileSync("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    token = JSON.parse(raw).claudeAiOauth?.accessToken || null;
-  } catch { token = null; }
-  return token;
+    savedToken = JSON.parse(raw).claudeAiOauth?.accessToken || null;
+  } catch { savedToken = null; }
+  return savedToken;
 }
 
-export function build({ prompt, setup, mcpUrl, localMcpCommand, env, home, model }) {
+// Tests pass a fake token, so they never read the person's login.
+export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, home, model, token = oauthToken() }) {
   const servers = setup === "remote" ? { [HOSTED_SERVER]: { type: "http", url: mcpUrl } }
     : setup === "local" ? { [LOCAL_SERVER]: { type: "stdio", command: localMcpCommand[0], args: localMcpCommand.slice(1), env } }
       : {};
@@ -42,8 +44,10 @@ export function build({ prompt, setup, mcpUrl, localMcpCommand, env, home, model
   if (setup === "organic") args.push("--tools", "WebSearch", "--allowedTools", "WebSearch");
   else if (setup === "remote") args.push("--tools", "", "--allowedTools", `mcp__${HOSTED_SERVER}`);
   else args.push("--allowedTools", ...(setup === "local" ? [`mcp__${LOCAL_SERVER}`] : []), "Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill");
-  const t = oauthToken();
-  return { cmd: "claude", args, env: baseEnv({ CLAUDE_CONFIG_DIR: home, ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", ...env, ...(t && { CLAUDE_CODE_OAUTH_TOKEN: t }) }), model };
+  // Claude keeps its own temp files under /tmp unless CLAUDE_CODE_TMPDIR names another folder.
+  const tmp = scratchTmp(home);
+  const command = { cmd: "claude", args, model, env: baseEnv({ HOME: home, CLAUDE_CONFIG_DIR: home, TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", ...env, ...(token && { CLAUDE_CODE_OAUTH_TOKEN: token }) }) };
+  return sandboxed(command, { home, writable: [cwd, home, env.TOOLDRAWER_CACHE_DIR] });
 }
 
 export function parse(text) {

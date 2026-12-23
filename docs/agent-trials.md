@@ -29,11 +29,11 @@ In the December 22, 2026 trial, 20 Opus 5.6 agents at high effort used these goa
 
 **Tasks** live in `tests/agent-trials/`:
 
-| File | Tasks | What they are |
-| --- | --- | --- |
-| [tasks-local.json](../tests/agent-trials/tasks-local.json) | 45 | Jobs for the eight local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
-| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 20 | Requests for the eight hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
-| `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
+| File | What they are |
+| --- | --- |
+| [tasks-local.json](../tests/agent-trials/tasks-local.json) | Jobs for the eight local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
+| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | Requests for the hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
+| `tasks-cannot.json` | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
 
@@ -54,7 +54,9 @@ The local photo trial supplies a file in the working folder. It measures tool ch
 
 **The skill in CLI setups.** Each agent gets the skill the way its own docs tell a person to add one: a `tooldrawer/SKILL.md` folder in the agent's user skills folder, inside the throwaway home. Claude reads `~/.claude/skills` (`CLAUDE_CONFIG_DIR/skills`), Codex `$CODEX_HOME/skills` and opencode `~/.config/opencode/skills` (`XDG_CONFIG_HOME/opencode/skills`; `opencode debug skill` lists it from there). A skill is loaded when its description fits the job, so the agent still has to choose it. Cursor alone still gets it as the work folder's `AGENTS.md`, which is always in context: its skill folder has not been tried, because Cursor does not run headless here. Until 2026-12-18 Codex and opencode got the `AGENTS.md` route too, so their earlier CLI numbers are not comparable.
 
-**Isolation.** Each task runs in a fresh scratch folder outside the repo (`$TMPDIR/tooldrawer-agent-trials`, or `AGENT_TRIALS_WORK`), so no project instructions leak in. Each agent gets a throwaway config dir (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, or `HOME` for Cursor) and only the MCP servers above. Its environment holds only `PATH`, `HOME`, `USER`, `SHELL`, `TMPDIR`, `LANG` and the setup's own variables. Claude signs in with the person's saved login, passed only in the child's environment. Codex, opencode and Cursor are set up as described [below](#codex-opencode-and-cursor).
+**Isolation.** Each task runs in a fresh scratch folder outside the repo (`$TMPDIR/tooldrawer-agent-trials`, or `AGENT_TRIALS_WORK`), so no project instructions leak in. Each agent gets a throwaway `HOME` and config folder and only the MCP servers above. It can write only to the work folder, that home and the model cache. Codex has its own sandbox for that and the others run in macOS `sandbox-exec`, so on another system their writes have no limit. Its environment holds only `PATH`, `HOME`, `USER`, `SHELL`, `TMPDIR`, `LANG` and the setup's own variables. Claude signs in with the person's saved login, passed only in the child's environment. Codex, opencode and Cursor are set up as described [below](#codex-opencode-and-cursor).
+
+**Audit mark.** A trial never counts as use. Each hosted address, also one given with `--mcp-url`, gets `td_probe=audit` and a QA run id. The local server and the CLI run with `TOOLDRAWER_DIAGNOSTICS=audit`, so their reports carry the same id. `summary.json` keeps it as `qa_run`, and `node scripts/loop/qa-run.mjs --query <id>` prints the query for its events ([QA traffic](telemetry.md#qa-traffic-one-run-id-per-test-run)). A server on this machine is not marked. With `DO_NOT_TRACK=1` or `TOOLDRAWER_DIAGNOSTICS=0` the local tools report nothing.
 
 When the agent emits a structured rate-limit error, the trial stops for that setup. Replaying saved transcripts detects the same error even when the final envelope says success. A stopped setup writes no new score records.
 
@@ -64,7 +66,7 @@ Before a setup runs, a one-line prompt checks that the agent can run headless. I
 
 ## Codex, opencode and Cursor
 
-Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one task, runs the agent headless and parses its event stream. `tests/agent-trial-adapters.test.mjs` tests the parsers on recorded event samples and the configs they write. `npm run agents:isolation -- --setups codex-remote,codex-local,codex-cli` asks each setup to list every MCP tool it can see and fails if anything but ToolDrawer shows up, or if the CLI setup sees MCP tools at all. It is a heavy job: hold a slot.
+Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one task, runs the agent headless and parses its event stream. `tests/agent-trial-adapters.test.mjs` tests the parsers on recorded event samples and the configs they write. `npm run agents:isolation -- --setups codex-remote,codex-local,codex-cli` asks each setup to list every MCP tool it can see and fails if anything but ToolDrawer shows up, or if the CLI setup sees MCP tools at all. Each setup is one agent session, and the command starts none without `--setups`. It is a heavy job: hold a slot.
 
 ### Codex
 
@@ -86,7 +88,7 @@ Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one
 
 ### Cursor
 
-- `cursor-agent -p --output-format stream-json --approve-mcps --trust --force`, with `HOME`, `CURSOR_CONFIG_DIR` and `CURSOR_DATA_DIR` in the throwaway home, the MCP server in that folder's `mcp.json`, and the same `sandbox-exec` write limits.
+- `cursor-agent -p --output-format stream-json --approve-mcps --trust --force`, with `HOME`, `CURSOR_CONFIG_DIR` and `CURSOR_DATA_DIR` in the throwaway home, the MCP server in that folder's `mcp.json`, and the `sandbox-exec` write limits.
 - Login: `CURSOR_API_KEY` from the trial's environment, when set, is passed to the agent only. Otherwise it uses its saved login.
 - **Not runnable on this Mac yet (2026-12-18, cursor-agent 2026.09.02).** Every `-p` run, with the real home or a throwaway one, fails with `Error: Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable.` `cursor-agent status` still prints `Logged in (unable to fetch user details)`, so the saved login is no longer valid. The owner has to run `cursor-agent login`, or provide `CURSOR_API_KEY`. Until then `available()` returns this reason and the setups are skipped. The parser is tested on samples written from the event names in Cursor's documentation (`system`, `assistant`, `tool_call` with `mcpToolCall` and `shellToolCall`, `result`), not on a recorded run.
 
@@ -121,16 +123,16 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 
 `outcome_rate` reports how often the job got done at all, by any route. A task the agent finished with its own tools counts toward `outcome_rate` but not `success_rate`.
 
-`--oracle` runs each local task's own CLI command in place of an agent. It must score 45 of 45: that proves every check can pass when the right tool runs. The six video tasks passed an oracle run on December 22, 2026. No agent has run them yet. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
+`--oracle` runs each local task's own CLI command in place of an agent. Every task must succeed: that proves every check can pass when the right tool runs. The six video tasks passed an oracle run on December 22, 2026. No agent has run them yet. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
 
-**Targets on every setup:** success at least 90% on the ToolDrawer tasks and false use at most 5% on the can't-do tasks. The command exits 1 when any setup misses them.
+**Targets on every setup:** success at least 90% on the ToolDrawer tasks and false use at most 5% on the can't-do tasks. The command exits 1 when a setup misses them. It exits 2 when no setup was measured, because each one could not start, was stopped by a limit or had no matching task. The last lines name the reason for each.
 
 ## Running it
 
-A batch of agent runs is a heavy job. Hold a slot (`AGENTS.md`), and keep to one batch per slot.
+Every task starts a real agent session on your account, so a run always names its setups. The bare command starts nothing. It prints how many tasks each setup would run. A batch of agent runs is a heavy job: run one batch per [slot](agent-loop.md#heavy-job-slots), with `npm run loop:slot -- run --owner "<task>" -- ` in front of the command.
 
 ```sh
-npm run agents:trial                                  # Claude: remote, local MCP and CLI, all tasks
+npm run agents:trial                                  # what each setup would run; starts nothing, exits 2
 npm run agents:trial -- --setups codex-local,codex-remote
 npm run agents:trial -- --setups claude-cli --cli-version 0.5.2
 npm run agents:trial -- --setups claude-cli --cli-version latest   # resolved and labeled, e.g. claude-cli-0.6.0
@@ -139,7 +141,7 @@ npm run agents:trial -- --setups codex-local,codex-cli --repeat 3  # three runs 
 npm run agents:trial -- --summary                     # the rubric table from saved score records
 npm run agents:trial -- --setups claude-remote --mcp-url http://127.0.0.1:8787/mcp   # a local wrangler dev
 npm run agents:trial -- --only cutout-mug-transparent,x-essay --setups claude-local
-npm run agents:trial -- --sample 20 --seed 3          # 20 can-do and 7 can't-do per setup
+npm run agents:trial -- --setups claude-local --sample 20 --seed 3   # 20 can-do and 7 can't-do tasks
 npm run agents:trial -- --oracle                      # prove the checks, no agents
 npm run agents:trial -- --rescore dist/agent-trials/<run>   # re-score saved transcripts
 ```
@@ -169,7 +171,7 @@ Each run appends records to `dist/scores/<commit>.jsonl` with `check: "agents-tr
 
 ## Primary acquisition benchmark · 100 ordinary requests
 
-Does an agent recommend ToolDrawer before a person has installed it? The installed trials above measure a later step. Run this baseline separately. See [distribution evidence and actions](organic-distribution.md).
+Does an agent recommend ToolDrawer before a person has installed it? The installed trials above measure a later step. Run this baseline separately.
 
 Each run cycles through five jobs 20 times. The first 15 rounds are the development set. Reserve the last five for a final read after changes. This split is a convention in a source-controlled corpus, not a secret test set. Do not copy benchmark phrases into marketing, tool descriptions or agent instructions. All requests are synthetic. Each asks for advice without a file. A fixed suffix asks for a brief recommendation and prohibits commands, installs and modifications. Never send the expected tool, split or ID to the agent.
 

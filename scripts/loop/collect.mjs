@@ -23,6 +23,7 @@ import { score, validateScore, appendScores, envLabels, LABEL, SCORES_DIR } from
 import { quality } from "../bench/scorecard.mjs";
 import { checkLatency, gate, MODES } from "../voice/gate.mjs";
 import { flowLabel, toolsFor } from "../qa/flows.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const bad = (what, why) => { throw Error(`Malformed ${what}: ${why}`); };
@@ -56,17 +57,17 @@ function builder({ git, at, host, env, source = "local", run_id }) {
 // ---------------------------------------------------------------- discovery
 
 export const DISCOVERY_THRESHOLDS = { top1: 0.9, top3: 0.95 };
-// Metric prefix per fixture set in tests/. The training set keeps bare names so older records still compare.
-export const DISCOVERY_PREFIX = { queries: "", holdout: "holdout_", "holdout-v2": "holdout_v2_", "adversarial-dev": "adversarial_dev_", "dev-2": "dev2_", "dev-3": "dev3_", "holdout-v3": "holdout_v3_", "adversarial-v2": "adversarial_v2_", adversarial: "adversarial_",
-  "dev-4": "dev4_", "dev-5": "dev5_", "dev-6": "dev6_", "dev-7": "dev7_", "dev-8": "dev8_", "dev-9": "dev9_", "dev-10": "dev10_" };
+// What a metric of this set starts with: dev-10 -> dev10_top1_rate, holdout-v2 -> holdout_v2_top1_rate.
+// The training set keeps bare names. Stored records use these names, so a change here loses their history.
+export const discoveryPrefix = set => set === "queries" ? "" : set.replace(/^dev-/, "dev").replaceAll("-", "_") + "_";
 
 /** Discovery benchmark totals → scores. `result` is what tests/discovery-bench.mjs measures.
  *  `thresholds` overrides the gate for the combined rates; `unsupported` (requests no tool can do) is info. */
 export function fromDiscovery(result, { git, at = new Date().toISOString(), thresholds = DISCOVERY_THRESHOLDS } = {}) {
   if (!isObject(result)) bad("discovery result", "not an object");
-  if (!(result.folder in DISCOVERY_PREFIX)) bad("discovery folder", JSON.stringify(result.folder));
+  if (!Object.hasOwn(DISCOVERY_SETS, result.folder)) bad("discovery folder", JSON.stringify(result.folder));
   if (!Array.isArray(result.tools) || !result.tools.length) bad("discovery tools", "expected a nonempty list");
-  const prefix = DISCOVERY_PREFIX[result.folder];
+  const prefix = discoveryPrefix(result.folder);
   const s = builder({ git, at });
   const counts = (hits) => {
     const total = int(hits.total, "discovery total");

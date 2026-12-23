@@ -1,19 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import {
-  extractRefs, resolveRef, makeIndex, buildGraph, plan, junitResults, runScores, parseArgs,
-  isUnitTest, loadGraph, repoFiles, CHECKS, FULL_TRIGGERS, ROOT,
+  extractRefs, resolveRef, makeIndex, buildGraph, affected, plan, runUnitTests, execute, gaps, changedFiles, runScores,
+  parseArgs, isUnitTest, loadGraph, repoFiles, CHECKS, FULL_TRIGGERS, PANELS, ROOT, TEST_FLAGS,
 } from "../scripts/check-fast.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 // A small synthetic repo. Each entry is a file and its source.
 const REPO = {
   "src/a.js": `import { b } from "./b.js"; export const a = b;`,
   "src/b.js": `export const b = 2;`,
   "src/lonely.js": `export const lonely = 1;`,
+  "src/untested.js": `export const untested = 1;`,
   "src/data/list.json": `{}`,
   "src/guides.js": `import { a } from "./a.js";`,
   "scripts/build-html.mjs": `import fs from "node:fs"; fs.readFileSync(path.join(root, "dist/guides.js"), "utf8");`,
@@ -27,6 +30,10 @@ const REPO = {
   "tests/join.test.mjs": `readFileSync(path.join(root, "src", "b.js"));`,
   "tests/fixture.test.mjs": `readFileSync(new URL("./fixtures/sample.json", import.meta.url));`,
   "tests/deleted.test.mjs": `import { gone } from "../src/gone.js";`,
+  "tests/fresh.test.mjs": `const n = await import("../src/lonely.js?copy=1");`,
+  "tests/reads-tests.test.mjs": `readFileSync("tests/a.test.mjs");`,
+  "scripts/places.mjs": `export const PLACES = ["tests/", "src/"];`,
+  "tests/places.test.mjs": `import { PLACES } from "../scripts/places.mjs";`,
   "tests/loop-contracts.test.mjs": ``,
 };
 const files = Object.keys(REPO);
@@ -70,7 +77,7 @@ test("strings resolve to repo files and folders, never to URLs, packages or the 
 test("a test covers what it imports, transitively", () => {
   const p = run(["src/b.js"]);
   assert.equal(p.mode, "selected");
-  assert.deepEqual(testFiles(p), ["tests/a.test.mjs", "tests/join.test.mjs", "tests/loop-contracts.test.mjs", "tests/worker.test.mjs"]);
+  assert.deepEqual(testFiles(p), ["tests/join.test.mjs", "tests/a.test.mjs", "tests/worker.test.mjs", "tests/loop-contracts.test.mjs"], "nearest first");
   assert.match(p.tests.find(t => t.file === "tests/a.test.mjs").why, /src\/b\.js via src\/a\.js/);
   assert.equal(p.tests.find(t => t.file === "tests/loop-contracts.test.mjs").why, "always run");
 });
@@ -91,22 +98,49 @@ test("folder references cover every file inside, except the referrer's own folde
 });
 
 test("a changed test runs itself and a deleted file maps to its importers", () => {
-  assert.deepEqual(testFiles(run(["tests/own.test.mjs"])), ["tests/loop-contracts.test.mjs", "tests/own.test.mjs"]);
-  assert.equal(run(["tests/own.test.mjs"]).tests[1].why, "changed");
+  assert.deepEqual(testFiles(run(["tests/own.test.mjs"])), ["tests/own.test.mjs", "tests/loop-contracts.test.mjs"]);
+  assert.equal(run(["tests/own.test.mjs"]).tests[0].why, "changed");
   assert.ok(testFiles(run(["src/gone.js"])).includes("tests/deleted.test.mjs"));
 });
 
+test("an import with a query string is still that file", () => {
+  assert.deepEqual(testFiles(run(["src/lonely.js"])), ["tests/fresh.test.mjs", "tests/loop-contracts.test.mjs"]);
+});
+
+test("a script that only lists top-level folders does not depend on what is in them", () => {
+  assert.ok(!testFiles(run(["src/untested.js"])).includes("tests/places.test.mjs"));
+  assert.ok(!testFiles(run(["tests/own.test.mjs"])).includes("tests/places.test.mjs"));
+  // Sealing must not miss a reader, so it follows those lists too.
+  assert.ok(affected(graph, ["src/untested.js"], { lists: true }).has("tests/places.test.mjs"));
+});
+
+test("a test is an end point: another test that names it is not selected for what it covers", () => {
+  assert.ok(testFiles(run(["src/a.js"])).includes("tests/a.test.mjs"));
+  assert.ok(!testFiles(run(["src/a.js"])).includes("tests/reads-tests.test.mjs"));
+  assert.ok(testFiles(run(["tests/a.test.mjs"])).includes("tests/reads-tests.test.mjs"), "a changed test still selects what reads it");
+});
+
+test("--direct keeps the tests that name the change and the quick checks", () => {
+  const p = run(["src/b.js"], { direct: true });
+  assert.equal(p.mode, "direct");
+  assert.deepEqual(testFiles(p), ["tests/join.test.mjs"]);
+  const checks = [{ id: "slow", roots: ["src/b.js"] }, { id: "quick", quick: true, roots: ["src/b.js"] }];
+  assert.deepEqual(run(["src/b.js"], { direct: true, checks }).checks.map(c => c.id), ["quick"]);
+  assert.match(gaps(run(["src/untested.js"], { direct: true })).join("\n"), /No test names src\/untested\.js\. Run again without --direct/);
+});
+
 test("uncovered files are reported, not silently passed", () => {
-  const p = run(["src/lonely.js"]);
+  const p = run(["src/untested.js"]);
   assert.deepEqual(testFiles(p), ["tests/loop-contracts.test.mjs"]);
-  assert.deepEqual(p.uncovered, ["src/lonely.js"]);
+  assert.deepEqual(p.uncovered, ["src/untested.js"]);
   assert.deepEqual(run(["src/b.js"]).uncovered, []);
+  assert.match(gaps(p).join("\n"), /No unit test or check covers src\/untested\.js/);
 });
 
 test("dependency and build changes fall back to every unit test", () => {
-  for (const f of ["package.json", "package-lock.json", "scripts/build-html.mjs"]) {
-    assert.ok(FULL_TRIGGERS.includes(f));
-    const p = run([f, "src/lonely.js"]);
+  for (const f of FULL_TRIGGERS) {
+    assert.ok(existsSync(join(ROOT, f)), f + " is not in the repo, so it can never trigger");
+    const p = run([f, "src/untested.js"]);
     assert.equal(p.mode, "full-tests");
     assert.equal(p.tests.length, unitTests.length);
     assert.equal(p.build.needed, true);
@@ -145,12 +179,13 @@ test("the explicit table covers the non-import cases", () => {
     for (const p of ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"])
       assert.ok(byId[id].paths.includes(p), `${id} includes ${p}`);
   }
-  assert.ok(byId.discovery.paths.includes("tests/queries/"));
+  assert.deepEqual(byId.discovery.run.map(args => args.at(-1)), Object.keys(DISCOVERY_SETS), "every discovery set is scored");
+  assert.ok(Object.keys(DISCOVERY_SETS).every(set => byId.discovery.paths.includes(`tests/${set}/`)));
 });
 
 test("unit test patterns match the npm test script", () => {
   const script = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts.test;
-  assert.equal(script, "node --test tests/*.test.mjs tests/voice-loop/*.test.mjs");
+  assert.equal(script, `node ${TEST_FLAGS.join(" ")} --import=./scripts/test-end.mjs --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs`);
   assert.ok(isUnitTest("tests/quote.test.mjs") && isUnitTest("tests/voice-loop/01.test.mjs"));
   assert.ok(!isUnitTest("tests/qa/e2e-audio.spec.mjs") && !isUnitTest("tests/mcp-smoke.mjs") && !isUnitTest("tests/a/b/c.test.mjs"));
 });
@@ -173,13 +208,38 @@ test("the real repo maps a source file to its own test and shared files to the C
   assert.ok(plan({ changed: ["src/tools/model-files.json"], graph: first.graph, unitTests: tests }).checks.some(c => c.id === "add-model"));
 });
 
-test("junit results give one outcome per test file", () => {
-  const xml = `<testsuites>
-    <testcase name="a" file="${ROOT}/tests/a.test.mjs"/>
-    <testsuite name="s"><testcase name="b" file="${ROOT}/tests/b.test.mjs"><failure message="x"/></testcase>
-    <testcase name="c" file="${ROOT}/tests/b.test.mjs"/></testsuite>
-    <testcase name="d" file="${ROOT}/tests/c.test.mjs"><skipped/></testcase></testsuites>`;
-  assert.deepEqual(Object.fromEntries(junitResults(xml)), { "tests/a.test.mjs": "pass", "tests/b.test.mjs": "fail", "tests/c.test.mjs": "pass" });
+// Real test files through the real runner. A report typed by hand once missed that node leaves ">" as
+// it is in a test name, which hid failures behind "check:fast passed".
+test("a run names each failing file, whatever its tests are called, and each skip", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "check-fast-run-")));
+  const file = (name, body) => { writeFileSync(join(dir, name), `import { test } from "node:test";\n${body}\n`); return join(dir, name); };
+  try {
+    const good = file("good.test.mjs", `test("a > b", () => {}); test("needs a model", { skip: "no <weights> here" }, () => {}); test("bare", { skip: true }, () => {});`);
+    const arrow = file("arrow.test.mjs", `test("fine", () => {}); test("a -> b", () => { throw Error("1 > 0"); });`);
+    const nested = file("nested.test.mjs", `test("outer", t => t.test("in > ner", () => { throw Error("x"); }));`);
+    const broken = file("broken.test.mjs", `import "./missing.mjs";`);
+    const todo = file("todo.test.mjs", `test("later", { todo: "known gap" }, () => { throw Error("x"); });`);
+    const r = runUnitTests([good, arrow, nested, broken, todo], { stdio: "ignore" });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.failed.sort(), [arrow, broken, nested], "node does not fail a run for a todo test");
+    assert.deepEqual(r.skipped, [{ file: good, name: "needs a model", why: "no <weights> here" }, { file: good, name: "bare", why: "no reason given" }]);
+    assert.match(gaps(run(["src/a.js"]), r.skipped).join("\n"), /2 skipped test\(s\), which is not a pass/);
+    assert.equal(runUnitTests([good, todo], { stdio: "ignore" }).ok, true);
+    const gone = runUnitTests([good, join(dir, "gone.test.mjs")], { stdio: "ignore" });
+    assert.deepEqual([gone.ok, gone.failed], [false, [join(dir, "gone.test.mjs")]], "a file that never ran did not pass");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a run that fails without naming a test is a failure, never a pass", async () => {
+  const { steps } = await execute({ build: { needed: false }, checks: [], tests: [{ file: "tests/no-such-file.test.mjs" }] }, { log: () => {}, quiet: true });
+  assert.ok(steps.some(s => !s.ok && !s.summary), "a counted step carries the failure");
+  assert.equal(runScores(steps, 1, { git: { commit: "abcdef1", dirty: false } }).find(s => s.metric === "failed").value, 1);
+});
+
+test("each live tool has the panel module that its browser flows are chosen by", () => {
+  assert.deepEqual(Object.keys(PANELS).sort(), TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id).sort());
+  const mounts = ["src/tools/registry-mounts.js", "src/tools/studio.js"].map(f => readFileSync(join(ROOT, f), "utf8")).join("\n");
+  for (const [id, file] of Object.entries(PANELS)) assert.ok(mounts.includes(`"./${file.slice("src/tools/".length)}"`), `${id}: nothing mounts ${file}`);
 });
 
 test("a run becomes valid check-fast score records", () => {
@@ -202,5 +262,9 @@ test("options parse and unknown options are refused", () => {
   assert.equal(parseArgs(["--all"]).all, true);
   assert.equal(parseArgs(["--base=main"]).base, "main");
   assert.equal(parseArgs(["--json", "--no-scores"]).scores, false);
-  assert.throws(() => parseArgs(["--fast"]), /Unknown option/);
+  assert.equal(parseArgs(["--direct"]).direct, true);
+  assert.throws(() => parseArgs(["--fast"]), /Unknown option --fast[\s\S]*--dry-run/, "the message lists the options");
+  assert.throws(() => parseArgs(["--files"]), /--files needs a value/);
+  assert.throws(() => parseArgs(["--base", "--json"]), /--base needs a value/);
+  assert.throws(() => changedFiles("no-such-ref-here"), /no commit in this repository has that name/, "a mistyped base must not pass on the working tree alone");
 });

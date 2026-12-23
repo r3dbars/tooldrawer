@@ -17,6 +17,7 @@ if (args.includes("--list") && args.includes("--json")) {
 } else {
   const cli = join(ROOT, "node_modules/@playwright/test/cli.js");
   const child = spawn(process.execPath, [cli, "test", "--config=" + CONFIG, ...args], { cwd: ROOT, stdio: "inherit" });
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => child.kill(sig));
+  // Always as SIGINT: on any other signal Playwright ends and leaves its local server running.
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => child.kill("SIGINT"));
   child.on("exit", (code, signal) => process.exit(signal ? 1 : code ?? 1));
 }

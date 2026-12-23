@@ -4,12 +4,12 @@
 // justified exemption in scripts/loop/gate-keys.mjs, and when the list stops covering a gate.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendScores, score } from "../scripts/loop/contracts.mjs";
-import { buildEntries, loadNoise, MIN_REPEATS } from "../scripts/loop/noise.mjs";
-import { classify, currentCheck, EXEMPT, exemptionProblems, fillFor, gateOf, inventoryProblems, lastRuns, loadInventory } from "../scripts/loop/gate-keys.mjs";
+import { buildEntries, drifts, loadNoise, MIN_REPEATS, writeNoise } from "../scripts/loop/noise.mjs";
+import { classify, currentCheck, currentKey, EXEMPT, exemptionProblems, fillFor, gateOf, inventoryProblems, lastRuns, loadInventory, writeInventory } from "../scripts/loop/gate-keys.mjs";
 import { releaseRequired } from "../scripts/loop/noise-required.mjs";
 import { noiseMain } from "../scripts/loop/noise-cli.mjs";
 
@@ -38,23 +38,25 @@ test("last run: newest clean run in this checkout's history, every key it wrote"
   assert.deepEqual(Object.keys(dirty.gates.qa), ["qa.e2e-images|-|passed"]);
 });
 
-test("last run: checks outside GATES go to other, and old checks are dropped", () => {
-  const records = [rec(A, "match", { check: "unregistered.voice", tool: "voice" }), rec(A, "passed", { check: "qa.gone" }), rec(A, "completed", { check: "bench.ocr.fast", tool: "extract", unit: "bool" })];
-  const r = lastRuns(records, { current: c => c !== "qa.gone" });
+test("last run: checks outside GATES go to other, and removed checks and tools are dropped", () => {
+  const records = [rec(A, "match", { check: "unregistered.voice", tool: "voice" }), rec(A, "passed", { check: "qa.gone" }), rec(A, "completed", { check: "bench.voice.kitten", tool: "voice", unit: "bool" }),
+    rec(A, "top1_rate", { check: "discovery", tool: "redact" }), rec(A, "top1_rate", { check: "discovery", tool: "voice" }), rec(A, "passed", { check: "parity.redact", tool: "redact" })];
+  const r = lastRuns(records);
   assert.deepEqual(Object.keys(r.other), ["unregistered"]);
-  assert.deepEqual([...r.stale], ["qa.gone"]);
-  assert.deepEqual(Object.keys(r.gates.bench), ["bench.ocr.fast|extract|completed"]);
-  assert.equal(gateOf("bench.ocr.fast"), "bench");
+  assert.deepEqual([...r.stale].sort(), ["parity.redact", "qa.gone", "redact"]);
+  assert.deepEqual(Object.keys(r.gates.bench), ["bench.voice.kitten|voice|completed"]);
+  assert.deepEqual(Object.keys(r.gates.discovery), ["discovery|voice|top1_rate"]);
+  assert.equal(gateOf("bench.voice.kitten"), "bench");
   assert.equal(gateOf("qa.e2e-audio"), "qa");
   assert.equal(gateOf("unregistered.voice"), null);
 });
 
 test("current checks: candidates that became the shipped adapter, gone tasks and removed specs", () => {
-  const shipped = { upscale: "espcn", ocr: "best-int", "cutout-hard": "ormbg", cutout: "ormbg" };
+  const shipped = { upscale: "espcn", voice: "kokoro", "cutout-hard": "ormbg", cutout: "ormbg" };
   const flows = new Set(["e2e-images"]);
   assert.equal(currentCheck("bench.upscale.espcn", { shipped, flows }), false);
-  assert.equal(currentCheck("bench.ocr.fast", { shipped, flows }), true);
-  assert.equal(currentCheck("bench.ocr", { shipped, flows }), true);
+  assert.equal(currentCheck("bench.voice.kitten", { shipped, flows }), true);
+  assert.equal(currentCheck("bench.voice", { shipped, flows }), true);
   assert.equal(currentCheck("bench.cutout-hard.modnet", { shipped, flows }), true);
   assert.equal(currentCheck("bench.retired", { shipped, flows }), false);
   assert.equal(currentCheck("qa.e2e-images", { shipped, flows }), true);
@@ -87,9 +89,9 @@ test("exemptions need a kind, a reason, a command, and for paid keys the owner's
 });
 
 test("fill commands name the gate's own repeat", () => {
-  assert.equal(currentCheck("guard.bench.caption"), true);
+  assert.equal(currentCheck("guard.bench.transcribe-hard"), true);
   assert.equal(currentCheck("guard.bench.gone"), false);
-  assert.match(fillFor("bench", "guard.bench.caption"), /--run caption --repeat 5 --guard$/);
+  assert.match(fillFor("bench", "guard.bench.transcribe-hard"), /--run transcribe-hard --repeat 5 --guard$/);
   assert.match(fillFor("bench", "bench.cutout.modnet"), /--run cutout --repeat 5 --candidates$/);
   assert.match(fillFor("bench", "bench.cutout-hard"), /--run cutout-hard --repeat 5 --shipped$/);
   assert.match(fillFor("qa", "qa.e2e-images"), /score:repeat -- 5 qa -- tests\/qa\/e2e-images\.spec\.mjs$/);
@@ -127,8 +129,46 @@ test("empty history cannot pass the all-gate audit", async () => {
   assert.ok(JSON.parse(out[0]).problems.includes("No stored run: check"));
 });
 
+test("noise build takes in nothing about a removed tool, and noise prune drops what is there except its varying timings", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "noise-prune-")), file = join(dir, "noise.json"), keys = join(dir, "keys.json");
+  const run = async (...args) => { const out = []; assert.equal(await noiseMain(args, { log: s => out.push(s), error: s => out.push(s) }), 0, out.join("\n")); return out.join("\n"); };
+  for (const tool of ["voice", "redact"]) appendScores([1, 2, 3, 4, 5].map(i => rec(A, "top1_rate", { check: "discovery", tool, at: `2026-12-18T10:00:0${i}Z` })), { dir });
+  await run("build", "--dir", dir, "--store", dir, "--out", file);
+  assert.deepEqual(Object.values(loadNoise(file).entries).map(e => e.tool), ["voice"]);
+
+  const entry = { n: 5, median: 9, sigma: 1, unit: "ms", commit: A, date: "2026-12-18" }, exact = { ...entry, sigma: 0, exact: true };
+  writeNoise(tableOf({ "discovery|redact|rank|m5": { ...exact, unit: "count" }, "discovery|voice|rank|m5": { ...exact, unit: "count" }, "qa.gone|-|duration_ms|m5": entry, "qa.gone|-|same_ms|m5": exact }), file);
+  writeInventory({ v: 1, gates: { discovery: ["discovery|redact|rank", "discovery|voice|rank"], qa: ["qa.gone|-|duration_ms"] } }, keys);
+  const written = () => [file, keys].map(f => readFileSync(f, "utf8")), before = written();
+  assert.equal(await run("prune", "--file", file, "--keys", keys, "--dry-run"), "4 noise entries and 3 gate keys before, 2 noise entries and 1 gate keys after a real run.");
+  assert.deepEqual(written(), before, "a dry run writes nothing");
+  assert.equal(await run("prune", "--file", file, "--keys", keys), "4 noise entries and 3 gate keys before, 2 noise entries and 1 gate keys now.");
+  assert.deepEqual(Object.keys(loadNoise(file).entries), ["discovery|voice|rank|m5", "qa.gone|-|duration_ms|m5"]);
+  assert.deepEqual(loadInventory(keys).gates, { discovery: ["discovery|voice|rank"], qa: [] });
+});
+
+test("a noise command refuses an option it does not read, before or after its name", async () => {
+  const temp = join(tmpdir(), "no-such-noise.json"), files = ["--file", temp, "--keys", temp];
+  for (const [refusal, ...argv] of [
+    ["prune does not take --json", "prune", ...files, "--json"],
+    ["prune does not take --out", "--out", temp, "prune", ...files],
+    ["build does not take --file", "build", "--dir", temp, "--store", temp, "--out", temp, "--file", temp],
+    ["show does not take --dry-run", "--dry-run", "show", "--file", temp],
+  ]) {
+    const said = [];
+    assert.equal(await noiseMain(argv, { log: s => said.push(s), error: s => said.push(s) }), 2);
+    assert.equal(said[0].split("\n")[0], "noise " + refusal);
+  }
+});
+
 test("committed inventory covers every gate, shipped task, e2e flow and release requirement", async () => {
   assert.deepEqual(inventoryProblems(loadInventory(), await releaseRequired()), []);
+});
+
+test("the committed score data is about tools and checks that exist", () => {
+  const say = "Run npm run score -- noise prune.";
+  assert.deepEqual(Object.values(loadInventory().gates).flat().filter(k => !currentKey(k)), [], say);
+  assert.deepEqual(Object.entries(loadNoise().entries).filter(([k, e]) => !currentKey(k) && !drifts(e)).map(([k]) => k), [], say);
 });
 
 test("every inventoried key has five measured repeats or a documented exemption", () => {

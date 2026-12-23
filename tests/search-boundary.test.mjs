@@ -5,6 +5,7 @@ import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js"
 import { rankTools } from "../src/tools/intent.js";
 import { startingTools } from "../src/tools/registry.js";
 import { searchBoundary } from "../src/tools/search-boundary.js";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 // Both searches people meet: find_tool in chat, and the search box on the website and in the chat panel.
 const mcp = (q) => searchCatalog(q).liveMatches.map((t) => t.id);
@@ -352,7 +353,7 @@ test("a one-word or browse request still lists tools", () => {
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {
   // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
-  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"]) {
+  for (const folder of Object.keys(DISCOVERY_SETS)) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;

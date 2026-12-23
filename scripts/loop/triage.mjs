@@ -709,7 +709,7 @@ export function demoFindings(now = new Date()) {
     { v: 1, id: "transcribe-load-ms-chat-host", metric: "load_p95_ms", cohort: { tool: "transcribe", host_app: "chatgpt", surface: "mcp" },
       current: 5400, baseline: 3900, lower: 4700, upper: 6100, n: 88, severity: "medium", direction: "regressed", window,
       repro: { qa_flow: "transcribe-host", host_app: "chatgpt" } },
-    { v: 1, id: "redact-ready-rate-desktop", metric: "ready_rate", cohort: { tool: "redact", device_class: "desktop" },
+    { v: 1, id: "cutout-ready-rate-desktop", metric: "ready_rate", cohort: { tool: "cutout", device_class: "desktop" },
       current: 0.97, baseline: 0.93, lower: 0.95, upper: 0.98, n: 300, severity: "low", direction: "improved", window: prior },
   ];
 }

@@ -19,7 +19,7 @@ import { collect, store } from "./collect.mjs";
 import { gitRunner, saveFromDist, storeDir } from "./history.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 // Each gate: the commands one repeat runs, the checks its records use, and the score:collect kind
 // that converts its report when the gate does not write records itself.

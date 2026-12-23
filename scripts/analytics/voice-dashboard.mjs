@@ -115,7 +115,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
         series("artifact", [action("restored")], runs, "Restored take"),
       ],
       ["surface"],
-    ), "No production voice run was cancelled, fell back or was regenerated or restored in the 30 days to 2026-12-18; regenerated and restored are detailed (opt-in) only."),
+    ), "Regenerated and restored takes are detailed (opt-in) events. Restore when posthog-publish --check shows data."),
     trend(
       "Transport controls",
       "control events and distinct runs using each control",

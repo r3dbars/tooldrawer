@@ -58,7 +58,7 @@ await writeFile(out + "/components.html", `<!doctype html>
             <strong>Open a tool</strong>
             <a href="/voice">Text to Speech ↗</a>
             <a href="/transcribe">Speech to Text ↗</a>
-            <a href="/clean-audio">Audio Enhancer ↗</a>
+            <a href="/clean-audio">Clean Up Audio ↗</a>
           </dialog>
           <div class="quote">And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country.</div>
           ${reviewPlayer("sample")}

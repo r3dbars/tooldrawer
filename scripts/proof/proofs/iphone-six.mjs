@@ -75,8 +75,8 @@ export const JUDGE = {
   upscale: r => {
     const i = r.image;
     return [
-      check("upscale: 3x the input size", i && i.width === i.expected_width && i.height === i.expected_height && i.name_3x,
-        i ? i.expected_width + "x" + i.expected_height + " *3x.png" : "3x", i && i.width + "x" + i.height),
+      check("upscale: 4x the input size", i && i.width === i.expected_width && i.height === i.expected_height && i.name_ok,
+        i ? i.expected_width + "x" + i.expected_height + " *-upscaled.png" : "4x", i && i.width + "x" + i.height + (i.name_ok ? "" : " (name)")),
       check("upscale: shrunk back, matches the input", i?.psnr_db >= 30 && i?.input_stddev >= 20,
         "PSNR >= 30 dB on a detailed input", i && `${i.psnr_db} dB, input stddev ${i.input_stddev}`),
     ];

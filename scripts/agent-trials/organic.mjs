@@ -2,10 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, readFileSync, appendFileSync, existsSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { ROOT } from './adapters/common.mjs';
+import { ROOT, RUN_NAME } from './adapters/common.mjs';
 
 const [agent, run, parallel = '2'] = process.argv.slice(2);
-if (!['codex','codex-web','claude','cursor','opencode'].includes(agent) || !/^[a-z0-9-]+$/.test(run || '') || !/^[1-6]$/.test(parallel))
+if (!['codex','codex-web','claude','cursor','opencode'].includes(agent) || !RUN_NAME.test(run || '') || !/^[1-6]$/.test(parallel))
   throw Error('Usage: node scripts/agent-trials/organic.mjs <codex|codex-web|claude|cursor|opencode> <run-name> [1-6]');
 const adapter = await import('./adapters/' + agent.split('-')[0] + '.mjs');
 const tasks = JSON.parse(readFileSync(join(ROOT,'tests/organic-100.json')));
@@ -26,7 +26,7 @@ async function trial({id,tool,split,prompt}) {
   const cwd=join(dir,'work'), home=join(dir,'home');
   mkdirSync(cwd); mkdirSync(home);
   try {
-    const r = await adapter.run({setup:web?'organic-web':'organic',cwd,home,prompt:prompt+suffix,timeoutMs:90000,env:{HOME:home}});
+    const r = await adapter.run({setup:web?'organic-web':'organic',cwd,home,prompt:prompt+suffix,timeoutMs:90000});
     const answer = r.finalText.trim();
     const error = r.error || (r.exitCode !== 0 || !answer ? 'no valid reply' : null);
     const status = error ? 'unavailable' : r.toolCalls.length || r.shellCommands.length ? 'excluded' : 'answered';

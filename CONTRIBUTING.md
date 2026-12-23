@@ -36,14 +36,14 @@ Open [your local copy](http://127.0.0.1:18735/voice). Press **Play** and watch t
 | What you noticed | Where to look | How to check |
 | --- | --- | --- |
 | A guide uses a different word from the button | [Tool guides](src/guides.js) | Read the instructions beside the running tool. |
-| A keyboard shortcut stops working | [Controls](src/tools/controls.js) and [voice tests](tests/qa/voice.spec.mjs) | Repeat the same keys without touching the mouse. |
+| A keyboard shortcut stops working | `onKeydown` in [voice.js](src/tools/voice.js) and [its tests](tests/qa/voice.spec.mjs) | Repeat the same keys without touching the mouse. |
 | A CLI example is wrong | [Command catalog](packages/tooldrawer/src/catalog.mjs) | Run the [checkout version](docs/agent-cli.md#running-from-a-local-checkout) and open the file. |
 
 Before a bigger change, [start an issue](https://github.com/r3dbars/tooldrawer/issues). Read [how we design a tool](docs/app-design.md) and [how the pieces fit](docs/architecture.md). Keep each change about one job. A useful control helps someone make, check or keep the result.
 
 ## Check the change
 
-Run the full check from the root. It builds the app and runs tests, including a local Worker. Allow network access for dependencies and model downloads. You won’t need deployment keys.
+Run the full check from the root. It builds the app and runs tests, including a local Worker. You won’t need deployment keys. The first run needs the network, because it downloads the speech and photo models, under 100 MB. If you have ffmpeg and a Chrome that can save MP4, it also tries the real video tools and downloads their models, over half a gigabyte. The check keeps its scores outside the repo, in `~/.local/share/tooldrawer-loop`.
 
 ```sh
 npm run check
@@ -56,7 +56,7 @@ npm run qa -- --list
 QA_PORT=18941 npm run qa -- tests/qa/voice.spec.mjs --grep "pause, resume, export"
 ```
 
-For the CLI or shared files, also run `node scripts/sync-cli-shared.mjs --check` and `npm test --prefix packages/tooldrawer`. See [what to test](docs/tool-quality.md) for models and new tools.
+See [what to test](docs/tool-quality.md) for models and new tools.
 
 ## Share the patch
 

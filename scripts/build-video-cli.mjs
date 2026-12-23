@@ -2,7 +2,12 @@
 // from the website: runtimeFiles() brings both workers and their libraries. The installed command needs neither this checkout nor a build.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { readArgs } from "./args.mjs";
 import { runtimeFiles, bundleWorker, writeRuntime } from "./edit-video-runtime.mjs";
+
+readArgs("build:video-cli", `Usage: npm run build:video-cli
+
+Builds what the local command needs to edit video into packages/tooldrawer/src/video-runtime. build:ui runs it too.`);
 
 const root = new URL("../", import.meta.url);
 const page = tool => bundleWorker(fileURLToPath(new URL(`src/tools/${tool}/agent.js`, root)));

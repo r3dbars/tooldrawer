@@ -7,10 +7,11 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
+import { readArgs, refuse } from "../args.mjs";
 import { ROOT, SETUPS, localMcpCommand, parseSetup } from "./agents.mjs";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
+import { currentQaRun } from "../loop/qa-run.mjs";
 
 const PROMPT = "List the exact name of every MCP tool you can call, grouped by MCP server, one per line. If tool names are deferred, use your tool search or discovery to list them, but do not call any of the tools themselves. If you have no MCP tools, say exactly: NO MCP TOOLS.";
 
@@ -23,17 +24,30 @@ export function namesIn(text, known = LOCAL) {
   return known.filter(n => words.has(n));
 }
 
+const USAGE = `Usage: npm run agents:isolation -- --setups a,b [options]
+
+  --setups a,b    Each one is a real agent session on your account:
+                  ${SETUPS.join(", ")}
+  --timeout S     Seconds per session (default 300)
+  --mcp-url URL   Hosted MCP for remote setups (default https://tooldrawer.app/mcp)
+
+Exit status: 0 every setup sees only ToolDrawer, 1 one does not or failed, 2 nothing was started.`;
+
 async function main() {
-const { values: opt } = parseArgs({ options: { setups: { type: "string" }, timeout: { type: "string", default: "300" }, "mcp-url": { type: "string", default: "https://tooldrawer.app/mcp" } } });
-const ids = (opt.setups || SETUPS.filter(s => !s.startsWith("claude-")).join(",")).split(",");
+const opt = readArgs("agents:isolation", USAGE, { setups: { type: "string" }, timeout: { type: "string", default: "300" }, "mcp-url": { type: "string", default: "https://tooldrawer.app/mcp" } });
+let setups;
+try { setups = (opt.setups ?? "").split(",").filter(Boolean).map(parseSetup); } catch (error) { refuse(error.message, USAGE); }
+if (!setups.length) refuse("No setup was named, so nothing was started.", USAGE);
+if (!/^[1-9]\d*$/.test(opt.timeout)) refuse("--timeout must be a whole number above 0.", USAGE);
 const { TOOL_REGISTRY } = await import(join(ROOT, "src/tools/registry.js"));
 const HOSTED = [...TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => t.mcpToolName), "find_tool", "open_tool"];
 const at = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const outDir = join(ROOT, "dist/agent-trials", "isolation-" + at);
 mkdirSync(outDir, { recursive: true });
+console.error(`QA run ${currentQaRun()}; transcripts in ${outDir}`);
 const rows = [];
-for (const id of ids) {
-  const setup = parseSetup(id);
+for (const setup of setups) {
+  const { id } = setup;
   const base = join(tmpdir(), "tooldrawer-agent-isolation", id);
   rmSync(base, { recursive: true, force: true });
   mkdirSync(join(base, "work"), { recursive: true });

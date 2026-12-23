@@ -239,8 +239,10 @@ export function cutoutStats({ width, height, rgba }, backdrop = [0xc8, 0xdc, 0xe
     subject_rgb: solid ? [r, g, b].map(v => Math.round(v / solid)) : null };
 }
 
-// Box-shrink the enlarged image by `scale` and compare it with the input: PSNR over RGB.
-export function upscaleStats(out, input, scale = 3) {
+// Box-shrink the enlarged image and compare it with the input: PSNR over RGB. These runs use the
+// website, which enlarges 4x. The chat panel and the command enlarge 3x with another model.
+export const WEB_SCALE = 4;
+export function upscaleStats(out, input, scale = WEB_SCALE) {
   const res = { width: out.width, height: out.height, input_width: input.width, input_height: input.height,
     expected_width: input.width * scale, expected_height: input.height * scale };
   if (out.width !== res.expected_width || out.height !== res.expected_height) return { ...res, psnr_db: null };
@@ -582,7 +584,7 @@ export const FLOWS = {
     row.step = "measure";
     row.backend = await backend(s);
     row.file = keep(outDir, "upscale", file);
-    row.image = { name_3x: /3x\.png$/.test(file.name),
+    row.image = { name_ok: /-upscaled\.png$/.test(file.name),
       ...upscaleStats(decodePng(file.bytes), { width: ref.width, height: ref.height, rgba: Buffer.from(ref.rgba, "base64") }) };
   },
 

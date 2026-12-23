@@ -104,6 +104,7 @@ function verify(sha, fromOrigin = null) {
 
 // npm run release [-- --allow-regression "<reason>"] [--allow-package-drift "<reason>"]
 // npm run release -- --publish <sha> [the same flags]
+// npm run release -- --from-dev <full-commit> <checkout> [any of the above]: an earlier commit of dev, from its own clean clone
 export function parseReleaseArgs(args, sha) {
   const rest = [...args];
   const take = flag => {
@@ -228,6 +229,7 @@ export async function publishRelease(sha, tag, {
     ? "Production now serves " + sha.slice(0, 7) + ". To restore the previous Worker version run:\n  "
     : "Run wrangler deployments list. Only if it shows ToolDrawer " + sha + " as current, restore the previous version with:\n  ") +
     rollbackCommand(sha));
+  process.env.TOOLDRAWER_DEPLOY = "release"; // scripts/guard-deploy.mjs refuses a deploy without it
   try {
     exec(wranglerBin, "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha,
       "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on",

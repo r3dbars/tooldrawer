@@ -2,11 +2,13 @@
 // and one in a chat panel. A tool without one, or one that was skipped, is not a pass.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildListing } from "../scripts/qa/flows.mjs";
-import { main, requiredRows, TAG } from "../scripts/qa/required.mjs";
+import { buildListing, flowsFromReport, toolIndexFrom } from "../scripts/qa/flows.mjs";
+import { main, requiredRows, SURFACES, TAG } from "../scripts/qa/required.mjs";
+import { fullMatrix } from "../scripts/qa-matrix.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 
 const registry = [{ id: "voice", mcpToolName: "read_aloud" }, { id: "upscale", mcpToolName: "upscale" }];
@@ -14,10 +16,26 @@ const spec = (id, tags, status) => ({ id, file: id + ".spec.mjs", line: 1, title
 const report = (...specs) => ({ suites: [{ title: "x.spec.mjs", specs }] });
 const ok = rows => rows.filter(r => r.ok).map(r => r.tool + " " + r.surface);
 
+function coversEveryTool(flows, plan) {
+  const required = flows.filter(f => f.tags.includes(TAG.slice(1)));
+  for (const { id } of TOOL_REGISTRY) for (const surface of SURFACES)
+    assert.ok(required.some(f => f.tools.includes(id) && f.surfaces.includes(surface)), `${id} needs a ${TAG} test on ${surface} in ${plan}`);
+}
+
 test("every live tool has a required run on the website and in a chat panel", async () => {
-  const { flows } = await buildListing(["--grep", TAG]);
-  for (const { id } of TOOL_REGISTRY) for (const surface of ["web", "panel"])
-    assert.ok(flows.some(f => f.tools.includes(id) && f.surfaces.includes(surface)), `${id} needs a ${TAG} test on ${surface}`);
+  coversEveryTool((await buildListing(["--grep", TAG])).flows, "tests/qa");
+});
+
+test("the scheduled browser plan includes the required runs, and passing them all leaves no tool missing", () => {
+  const listing = execFileSync(process.execPath, ["scripts/qa/nightly.mjs", "--list", "--reporter=json"], { encoding: "utf8" });
+  const plan = JSON.parse(listing), passed = JSON.parse(listing);
+  coversEveryTool(flowsFromReport(plan, { tools: toolIndexFrom(TOOL_REGISTRY) }), "the plan of scripts/qa/nightly.mjs");
+  const pass = suite => {
+    for (const spec of suite.specs ?? []) for (const t of spec.tests) Object.assign(t, { status: "expected", results: [{ status: "passed" }] });
+    suite.suites?.forEach(pass);
+  };
+  pass(passed);
+  assert.deepEqual(fullMatrix(passed, plan).rows.filter(row => row.qa_case === "missing"), []);
 });
 
 test("a tool with no run, a skipped run or a flaky run does not pass", () => {

@@ -7,6 +7,8 @@ import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { guides, guideFacts, VOICE_COUNT } from "../src/guides.js";
 import { SEARCH_PAGES } from "../src/search-pages.js";
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import { PANELS } from "../scripts/check-fast.mjs";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "../src/tools/quick-voices.js";
 import { firstRun } from "../src/connectors.js";
@@ -89,6 +91,19 @@ test("voice counts say how many each surface offers", async () => {
   }
   // A restricted chat frame has only the Kokoro voices, so the library card gives no number.
   assert.doesNotMatch(read("src/ui/library.js"), /\d+ voices/);
+});
+
+test("the tool table in AGENTS.md names the calls, commands and files the code uses", () => {
+  const rows = read("AGENTS.md").split("\n").filter(line => /^\| .*`src\/tools\//.test(line))
+    .map(line => line.split("|").slice(1, -1).map(cell => cell.trim().replaceAll("`", "")));
+  const commands = Object.fromEntries(LOCAL_TOOLS.map(tool => [new URL(tool.mcpEmptyInput.webUrl).pathname.slice(1), tool.cliName]));
+  assert.deepEqual(rows.sort(), TOOLS_CATALOG.map(tool => [tool.name, tool.id, tool.mcpToolName, commands[tool.id] ?? "none", PANELS[tool.id]]).sort());
+  // The two sentences under the table.
+  for (const { cliName, mcpName } of LOCAL_TOOLS) {
+    const file = cliName === "add-captions" ? "edit-video" : cliName;
+    assert.ok(read(`packages/tooldrawer/src/tools/${file}.mjs`));
+    assert.equal(mcpName, cliName.replaceAll("-", "_"));
+  }
 });
 
 test("downloads are named after the source file", () => {

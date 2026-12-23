@@ -1,9 +1,11 @@
-// Local browser journeys for the current catalog.
+// Local browser journeys for the current catalog, run on a schedule (docs/browser-qa.md).
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { spawnSync } from "node:child_process";
+import { TAG } from "./required.mjs";
 
 const tools = TOOLS_CATALOG.filter(tool => tool.status === "live").map(({ id }) => id).join("|");
 const scenarios = [
+  TAG + "\\b", // one real job per tool on the website and in a chat panel
   `@e2e (?:@mcp )?@(?:${tools})\\b`,
   "@audio-controls\\b",
   "@host-output @transcribe",
@@ -20,7 +22,6 @@ const scenarios = [
 ];
 const result = spawnSync("node_modules/.bin/playwright", [
   "test", "--config=tests/qa/playwright.config.mjs",
-  "(e2e-(audio|images|shell-app|shell-controls|shell-more|shell-panel)|audio-controls|embedded|telemetry-basic|atelier-tools)\\.spec\\.mjs$",
   "--grep", scenarios.join("|"), "--workers=2", ...process.argv.slice(2),
 ], { stdio: "inherit", env: { ...process.env, TD_QA_MATRIX: "1" } });
 if (result.error) throw result.error;

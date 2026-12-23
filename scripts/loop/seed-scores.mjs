@@ -8,7 +8,7 @@
 //
 //   npm run score:seed -- --baseline --port 9341        the newest live-* tag reachable from HEAD
 //   npm run score:seed -- <sha|tag> --port 9341         any commit
-//   options: --only check,local-package,bench,parity  --tasks voice,ocr  --keep (leave the worktree)  --dry-run
+//   options: --only check,local-package,bench,parity  --tasks voice,cutout  --keep (leave the worktree)  --dry-run
 //            --install (npm ci the commit's own dependencies instead of linking this checkout's)
 //
 // What each part records:
@@ -61,12 +61,12 @@ export function seedPlan({ commit, port, only = PARTS, tasks = benchTasks(), wor
   return { commit, worktree, port, steps };
 }
 
-// What the commit's own scripts support, read from its files: the bench tasks its run.mjs lists and
-// whether its verify-local-package takes --report.
+// What the commit's own scripts support, read from its files: the bench tasks it lists (GROUPS in
+// tool-metrics.mjs, in run.mjs before that) and whether its verify-local-package takes --report.
 export function scriptsAt(worktree, { read = f => readFileSync(f, "utf8") } = {}) {
   const text = f => { try { return read(join(worktree, f)); } catch { return ""; } };
   const bench = text("scripts/bench/run.mjs");
-  const groups = bench.match(/const groups = \{([\s\S]*?)\n\};/)?.[1] ?? "";
+  const groups = (text("scripts/bench/tool-metrics.mjs") + bench).match(/const (?:GROUPS|groups) = \{([\s\S]*?)\n\};/)?.[1] ?? "";
   const tasks = new Set([...groups.matchAll(/^\s*"?([a-z0-9-]+)"?\s*:/gm)].map(m => m[1]));
   return { parity: !!text("scripts/parity/run.mjs"), tasks: bench ? tasks : null, report: text("scripts/verify-local-package.mjs").includes("report: {") };
 }

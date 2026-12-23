@@ -8,7 +8,7 @@
 //   node scripts/posthog-publish.mjs --apply --prune   also take parked charts off the managed dashboards
 //
 // A definition with `parked: "<reason>"` is kept in code but not published: its query cannot
-// return production data today (see docs/telemetry.md#dashboards). --check lists it and says
+// return production data today (see docs/telemetry-reference.md#dashboards). --check lists it and says
 // whether a saved copy still sits on a managed dashboard. Only --apply --prune takes that copy off
 // the dashboard; the insight itself is never deleted.
 //

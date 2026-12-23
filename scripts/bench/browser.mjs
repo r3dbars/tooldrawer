@@ -31,15 +31,12 @@ async function toolScore(task, reference, out, input) {
 export async function prepare(task, id, { guard = false } = {}) {
   const cases = await fixtures(task, { guard });
   const hashes = [];
-  for (const { input, args } of cases) {
-    const value = input instanceof HTMLCanvasElement ? input.toDataURL()
-      : Array.isArray(input) ? JSON.stringify(input.map(v => v instanceof HTMLCanvasElement ? v.toDataURL() : v)) : input;
-    const bytes = typeof value === "string" ? new TextEncoder().encode(value + (args ? JSON.stringify(args) : "")) : value;
+  for (const { input } of cases) {
+    const value = input instanceof HTMLCanvasElement ? input.toDataURL() : Array.isArray(input) ? JSON.stringify(input) : input;
+    const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
     hashes.push(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex());
   }
   let infer;
-  // A case may carry more inputs for the adapter (a guard set's own search phrases).
-  const run = c => infer(c.input, ...(c.args ?? []));
   const outputs = [];
   const clips = [];
   const timings = [];
@@ -58,33 +55,20 @@ export async function prepare(task, id, { guard = false } = {}) {
           return texts.join(" ");
         };
       }
-      if (task === "missing-receipts") {
-        // One receipt photo per file.
-        const one = infer;
-        infer = async images => { const out = []; for (const image of images) out.push(await one(image)); return out; };
-      }
       const ready = performance.now();
-      outputs.push(await run(cases[0]));
+      outputs.push(await infer(cases[0].input));
       const done = performance.now();
       return { loadMs: ready - start, firstMs: done - start };
-    },
-    async firstDigest() {
-      const out = outputs[0];
-      if (!out?.length) throw Error("Empty first result");
-      if (task === "voice") audioStats(out, 24000);
-      const bytes = typeof out === "string" ? new TextEncoder().encode(out)
-        : ArrayBuffer.isView(out) ? out : new TextEncoder().encode(JSON.stringify(out));
-      return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
     },
     async repeat() {
       for (let i = 0; i < (guard ? 0 : 3); i++) {
         const start = performance.now();
-        const output = await run(cases[0]);
+        const output = await infer(cases[0].input);
         timings.push(performance.now() - start);
         if (task === "voice" || task === "cleanup") audioStats(output, task === "voice" ? 24000 : 48000);
-        else if (!(output.length ?? output.lines?.length ?? output.pieces?.length ?? output.segments?.length ?? output.words?.length)) throw Error("Empty repeat");
+        else if (!(output.length ?? output.pieces?.length ?? output.segments?.length ?? output.words?.length)) throw Error("Empty repeat");
       }
-      for (const c of cases.slice(1)) outputs.push(await run(c));
+      for (const c of cases.slice(1)) outputs.push(await infer(c.input));
       return { repeatMs: timings, medianMs: guard ? null : [...timings].sort((a, b) => a - b)[1] };
     },
     async score() {
@@ -93,20 +77,7 @@ export async function prepare(task, id, { guard = false } = {}) {
         const out = outputs[i];
         const tool = await toolScore(task, reference, out, input);
         if (tool) {
-          // Synthetic words with times, for reading a result by eye in results.json.
-          const words = task === "caption" && {
-            words: reference.map(w => [w.text, +w.start.toFixed(3), +w.end.toFixed(3)]),
-            heard: out.map(w => [w.text, +w.start.toFixed(3), +w.end.toFixed(3)]),
-          };
-          // Turns heard, as [speaker, start, end], for the same reason.
-          const turns = task === "speaker-turns" && {
-            said: reference.map(t => [t.id, +t.start.toFixed(2), +t.end.toFixed(2)]),
-            heard: out.map(t => [t.id, +t.start.toFixed(2), +t.end.toFixed(2)]),
-          };
-          // Synthetic text read from each case (one per receipt), so a fixer that cannot run the
-          // bench can see what the app's parser was given.
-          const texts = Array.isArray(out) && out.length && out.every(t => typeof t === "string") && { texts: out };
-          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...tool, ...(typeof out === "string" && { text: out }), ...texts, ...words, ...turns });
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...tool, ...(typeof out === "string" && { text: out }) });
         } else if (task === "voice") {
           const stats = audioStats(out, 24000);
           const ctx = new OfflineAudioContext(1, Math.round(out.length * 2 / 3), 16000);
@@ -123,7 +94,7 @@ export async function prepare(task, id, { guard = false } = {}) {
         } else if (task === "cutout") {
           scores.push({ name, ...maskScores(reference, out) });
         } else {
-          scores.push({ name, ...(Number.isInteger(seed) && { seed }), text: out, ...errors(reference, out, task === "ocr" ? "char" : "word") });
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), text: out, ...errors(reference, out) });
         }
       }
       return { scores, clips };

@@ -76,6 +76,7 @@ function fakeRelease({ fail, release = sha, remoteMain = "b".repeat(40) } = {}) 
     run: (...args) => {
       const step = args.slice(0, 2).join(" ");
       steps.push(step);
+      if (step === "wrangler deploy") assert.equal(process.env.TOOLDRAWER_DEPLOY, "release", "the deploy guard would refuse this");
       if (fail === step) throw Error("Command failed: " + step);
       if (args[1] === "push" && args[3] === sha + ":refs/heads/main") main = sha;
     },
