@@ -1,4 +1,4 @@
-import registry from "../../server.json" with { type: "json" };
+import registry from "../server.json" with { type: "json" };
 
 export const githubLink = `<a class="github" href="${registry.repository.url}" target="_blank" rel="noopener" aria-label="ToolDrawer on GitHub" title="ToolDrawer on GitHub"><img src="/art/apps/github-white.svg" width="22" height="22" alt=""></a>`;
 

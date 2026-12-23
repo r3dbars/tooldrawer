@@ -1,4 +1,4 @@
-import { feedbackHref, githubLink } from "../ui/project-links.js";
+import { feedbackHref, githubLink } from "../project-links.js";
 import * as build from "./html.generated.js";
 import { wordmarkSvg } from "../brand.js";
 import { websiteApps } from "../website.js";

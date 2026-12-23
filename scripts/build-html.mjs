@@ -3,7 +3,7 @@ import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
 import { buildEditVideo } from "./edit-video-asset.mjs";
 import { sourceHash } from "./ui-sources.mjs";
-import { projectLinks } from "../src/ui/project-links.js";
+import { projectLinks } from "../src/project-links.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
 import fs from "node:fs";

@@ -13,10 +13,7 @@ import {
 
 export const CLIENTS_CHECKED = "2026-12-18"; // official docs read
 
-const base64Json = value => {
-  const json = JSON.stringify(value);
-  return typeof btoa === "function" ? btoa(json) : Buffer.from(json, "utf8").toString("base64");
-};
+const base64Json = value => btoa(JSON.stringify(value));
 const remoteEntry = { url: HOSTED_MCP_URL };
 const localEntry = { command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args] };
 

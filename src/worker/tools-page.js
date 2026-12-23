@@ -1,5 +1,5 @@
 import { iconLinks, shareImage, shareImageAlt, wordmarkSvg } from "../brand.js";
-import { projectLinks } from "../ui/project-links.js";
+import { projectLinks } from "../project-links.js";
 import { siteTools, toolIllustration } from "./site-tools.js";
 import { toolPrefetch } from "./landing.js";
 

@@ -9,7 +9,7 @@ import { join } from "node:path";
 // browser downloads them again.
 export const uiSources = root => [
   ...["src/tools", "src/ui", "src/telemetry"].flatMap(dir => readdirSync(join(root, dir), { recursive: true }).map(name => dir + "/" + name)),
-  "src/edition.js", "src/brand.js", "src/tagline.js", "src/connectors.js", "src/search-paths.js", "src/version.js",
+  "src/edition.js", "src/brand.js", "src/project-links.js", "src/tagline.js", "src/connectors.js", "src/search-paths.js", "src/version.js",
   "src/voice-url.js", "src/website.js", "src/worker/catalog.js", "scripts/build-html.mjs", "scripts/ui-sources.mjs",
   "scripts/edit-video-asset.mjs", "scripts/edit-video-runtime.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json",
 ].filter(file => /\.(?:m?js|html|css|json|svg)$/.test(file)).sort();
