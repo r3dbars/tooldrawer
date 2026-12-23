@@ -176,9 +176,9 @@ test("a refused play in the Grok card reports playback, an interruption does not
 
 let mode;
 // The workerless iPhone card: the pinned script's createVoice(progress, signal, assets,
-// report) records reach engine.js through the port, like a worker's messages.
-test("the in-card voice passes engine records through the port and reports each failure once", async t => {
-  mode = undefined;
+// report) records reach engine.js through the port, like a worker's messages. A page loads
+// that script once.
+function servePinnedScript(t) {
   const factory = (progress, signal, assets, report) => async () => {
     report({ type: "td", kind: "model_load", model_id: "kokoro", stage: "start", ms: 0, fields: { backend: "javascript" } });
     const err = Object.assign(new TypeError(mode === "recorded" ? "Load failed" : "Graph failed"), { code: "fetch_failed" });
@@ -193,6 +193,10 @@ test("the in-card voice passes engine records through the port and reports each 
     createElement: () => ({ remove() {} }),
   };
   t.after(() => delete globalThis.document);
+}
+
+test("the in-card voice passes engine records through the port and reports each failure once", async t => {
+  servePinnedScript(t);
   const mark = diagnosticLog().length;
   const run = async () => {
     const port = await localWorker(new AbortController().signal, true);
@@ -223,7 +227,7 @@ test("through engine.js, an in-card download failure is one model_load failed an
   const old = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", { value: { gpu: null, userAgent: "Mozilla/5.0 (iPhone)" }, configurable: true });
   t.after(() => old ? Object.defineProperty(globalThis, "navigator", old) : delete globalThis.navigator);
-  // The factory from the previous test stays loaded, as on a real page.
+  servePinnedScript(t);
   mode = "recorded";
   const mark = diagnosticLog().length;
   const engine = createEngine("voice", { frame: signal => localWorker(signal, true) });

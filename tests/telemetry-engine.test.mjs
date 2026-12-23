@@ -42,6 +42,15 @@ function capture(t) {
   };
 }
 
+// The first engine without WebGPU on a page sends one extra "fallback" event. Send it here, so that a
+// test sees the same events alone as after the others.
+test.before(async () => {
+  const cleanup = [];
+  harness({ after: fn => cleanup.push(fn) }, w => w.reply({ result: "ok" }), { gpu: null });
+  await createEngine("voice").run(voice);
+  for (const fn of cleanup) fn();
+});
+
 test("only real network codes ask the person to check their connection", () => {
   const connection = /Check your connection/;
   assert.match(modelError(new TypeError("Failed to fetch")), connection);
