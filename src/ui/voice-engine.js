@@ -30,8 +30,7 @@ function connect(event) {
   port.onmessage = async ({ data }) => {
     const input = data?.input;
     if (data?.kind !== "voice" || !input) return;
-    if (input.prepare !== true && !(typeof input.text === "string" && input.text.length <= 220 && VOICES.has(input.voice)))
-      return post({ error: "Unknown voice, or text over 220 characters", errorName: "VoiceSynthesisError" });
+    if (input.prepare !== true && !VOICES.has(input.voice)) return post({ error: "Unknown voice", errorName: "VoiceSynthesisError" });
     try {
       // A failed choice must not stick: the next message tries again.
       await (selection ??= select(input).catch(error => { selection = null; throw error; }));

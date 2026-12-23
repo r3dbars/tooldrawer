@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createEngine, preferSmallVoice, recordVoiceSpeed } from "../src/tools/engine.js";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
+import { readable, voiceParts } from "../src/tools/voice-sentences.js";
 
 // Voice model choice: when the engine picks WebGPU or the CPU voice, and how
 // the stored speed history and GPU-failure cooldown steer that choice.
@@ -264,10 +265,16 @@ test("the speech frame speaks every voice in the picker and answers for one it d
     const { reply } = await frameRun(t, { input: { text: "Hello.", voice: id } });
     assert.ok(reply.result, id);
   }
-  // Without an answer the person waits over a minute, then reads advice about a shorter passage.
+  // Without an answer the person waits 90 seconds.
   const { device, reply } = await frameRun(t, { input: { text: "Hello.", voice: "af_river" } });
   assert.equal(reply.errorName, "VoiceSynthesisError");
   assert.equal(device.requests.length, 0);
+});
+
+test("the speech frame speaks a sentence that grew when its Greek letters became words", { timeout: 5000 }, async t => {
+  const [sentence] = voiceParts("Say" + " ω".repeat(100));
+  const { reply } = await frameRun(t, { input: { text: readable(sentence).text, voice: "af_heart" } });
+  assert.ok(reply.result);
 });
 
 test("a buffered integrity download survives 60 seconds but still times out", async t => {
