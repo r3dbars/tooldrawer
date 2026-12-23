@@ -199,8 +199,6 @@ test("a run's last stage is readable for its failure ending", async t => {
   assert.equal(m.runReached("upscale"), "infer");
   finish("failed", { stage: m.runReached("upscale") });
   assert.equal(m.runReached("upscale"), undefined);
-  const studio = readFileSync(new URL("../src/tools/studio.js", import.meta.url), "utf8");
-  assert.match(studio, /const reached = runReached\(tool\.id\);/, "studio failures report the stage the run reached");
 });
 
 test("a run that computed nothing says none, apart from an unknown backend", async t => {

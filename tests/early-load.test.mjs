@@ -290,6 +290,7 @@ test("a job that joins an early load is not warm, and clearing models does not r
   const end = () => entries.find((e) => e.event === "run_finished");
   await until(end);
   assert.equal(end().fields.warm, false);
+  assert.equal(end().fields.stage, "infer", "the run got past the model load");
   assert.deepEqual([made.length, made[0].terminated], [1, undefined]);
   drawer.onDeactivate();
   assert.equal(made[0].terminated, true);
