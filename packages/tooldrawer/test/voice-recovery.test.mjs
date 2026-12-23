@@ -31,6 +31,26 @@ async function withWaveforms(t, name, samples) {
 const phrase = "The harbor is quiet before dawn.";
 const script = `${phrase} The blue plane was ready for the trip.`;
 
+for (const failed of [1, 2]) {
+  test(`a retry on sentence ${failed} reports each sentence once and keeps progress in order`, async (t) => {
+    const { speakToBuffer, sessions } = await withWaveforms(t, "progress-" + failed, (id, line) =>
+      Float32Array.of(id === 0 && line === failed ? NaN : 0.5, 0));
+    const text = script + " The baker opens her shop at six.";
+    const messages = [];
+    const onProgress = ({ stage, message, progress }) => {
+      if (stage === "speech") messages.push([message, progress]);
+    };
+    const expected = [1, 2, 3].map(n => [`Preparing audio: ${n} of 3`, (n - 1) / 3]);
+    const first = await speakToBuffer({ text, onProgress });
+    assert.deepEqual(messages, expected);
+    messages.length = 0;
+    const again = await speakToBuffer({ text, onProgress });
+    assert.deepEqual(messages, expected);
+    assert.equal(first.sha256, again.sha256);
+    assert.deepEqual(sessions.map(s => s.calls), [failed, 3]);
+  });
+}
+
 test("an invalid later sentence restarts the whole script, including cached speech, on one verified alternate", async (t) => {
   const { speakToBuffer, sessions } = await withWaveforms(t, "warm", (id, line) =>
     Float32Array.of(id ? 0.5 : line === 1 ? 0.25 : NaN, 0));
