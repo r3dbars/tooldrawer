@@ -5,24 +5,23 @@ import { constants, copyFile, lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { atomicWriteFile, writeOutputFile } from "./core/io.mjs";
-import skills from "./skills.generated.json" with { type: "json" };
 
-const quickStart = skills.find(s => s.name === "tooldrawer").text
-  .split("## Installed CLI quick start\n")[1].split("\n## ")[0].trim();
 const body = `---
 name: tooldrawer
-description: Use ToolDrawer for local English speech, transcription, audio cleanup, background removal, image upscaling, video filler cuts, vertical reframing and captions.
+description: ToolDrawer CLI syntax for speech, transcripts, audio cleanup, cutouts, upscaling, video edits and captions. Read before --help.
 ---
+Run directly. Check help only for unlisted options or errors. Add --offline for cached models, --json for receipts. Verify output and return its path.
 
-Use the connected tooldrawer-local tools when available. MCP names use underscores instead of CLI hyphens. Check the available tools before assuming support. Use run_batch for folders. Save a new file, verify the result and return its path.
+    tooldrawer speak "Hello" -o out.wav   # mono 24 kHz PCM
+    tooldrawer transcribe in.wav -o in.txt
+    tooldrawer clean-audio in.wav -o clean.wav
+    tooldrawer cutout in.jpg -o cut.png
+    tooldrawer upscale in.jpg -o big.png
+    tooldrawer edit-video in.mp4 -o cut.mp4   # fillers + long pauses
+    tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4   # 720x1280
+    tooldrawer add-captions tall.mp4 -o out.mp4   # gold word highlights
 
-If the CLI is installed, use these commands.
-
-${quickStart}
-
-- \`tooldrawer clean-audio memo.wav -o clean.wav\` reduces noise.
-- \`tooldrawer cutout photo.jpg -o subject.png\` removes the background.
-- \`tooldrawer upscale photo.jpg -o large.png\` enlarges a photo.
+MCP tooldrawer-local uses underscores for hyphens and run_batch for folders.
 `;
 const managed = text => text + "<!-- tooldrawer-install " + createHash("sha256").update(text).digest("hex") + " -->\n";
 const content = managed(body);
