@@ -75,6 +75,13 @@ ToolDrawer Pro is the paid tier for large open-weight models that cannot run on 
 - Describe outside products by their behavior. Keep research notes in local folders outside Git.
 - Keep secrets, traces, reports, downloaded results and model caches out of Git.
 
+## Keep our testing out of adoption metrics
+
+- Before any live test, use an audit connector (`https://tooldrawer.app/mcp?td_probe=audit` or `/mcp/claude?td_probe=audit`), `?td_probe=audit` on website links, or the audit headers from [qa-run.mjs](scripts/loop/qa-run.mjs). For ongoing manual testing on each browser profile open `https://tooldrawer.app/?td_debug=1` first. Never use a personal unmarked connector for tests.
+- Exercise telemetry during QA. Use `TOOLDRAWER_DIAGNOSTICS=audit` with a fresh `TOOLDRAWER_QA_RUN` on supported CLI and stdio builds. On older packages use a verified audit shim. Respect privacy switches and offline mode.
+- For new tools and changed flows, prove the output and the telemetry separately. Run `npm run qa:coverage` and `npm run qa:coverage -- --card --web-only` on unique QA ports. For live checks match expected events in PostHog and confirm zero adoption matches. Never call a collector response alone proof of delivery. See [telemetry](docs/telemetry.md).
+- Report unmarked traffic as unattributed. Never count it as verified external usage.
+
 ## Reproducing user reports
 
 Use [browser QA](docs/browser-qa.md) and `npm run qa -- --list` to find the matching flow. Reproduce the reported action order with synthetic input, verify output contents, and retain regression coverage. Separate standalone browser evidence from simulated MCP host, actual client and production evidence.

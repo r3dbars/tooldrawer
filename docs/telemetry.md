@@ -38,11 +38,30 @@ To bootstrap or rotate the Worker secrets with a release, set `TOOLDRAWER_SECRET
 
 The release tests use `X-ToolDrawer-Probe: smoke` to suppress MCP and discovery writes. Synthetic end-to-end probes use `X-ToolDrawer-Probe: audit`. These appear as `release=local` with `audit_release` set to the deployed commit in PostHog, as `audit-<commit>` in Cloudflare and in the Sentry `audit` environment. These labels are reporting hints, not authentication. Exclude them when measuring adoption.
 
-**New QA traffic must carry the audit mark.** Use the probe header, `?td_probe=audit` or the QA connector above so every report lands with `audit_release` set. The hard-coded QA windows in [posthog-scope.mjs](../scripts/posthog-scope.mjs) cover only signed-in QA from before audit marks existed; do not add windows for new runs. A QA run id is planned to tie each run's reports together.
+**New QA traffic must carry the audit mark.** Use the probe header, `?td_probe=audit` or the QA connector above so every report lands with `audit_release` set. The hard-coded QA windows in [posthog-scope.mjs](../scripts/posthog-scope.mjs) cover only signed-in QA from before audit marks existed; do not add windows for new runs. Give each run [its own id](#qa-traffic-one-run-id-per-test-run) to tie its reports together.
 
 For native hosts that cannot add headers, register a **separate QA connector** at `https://tooldrawer.app/mcp?td_probe=audit` (or `/mcp/claude?td_probe=audit` for the focused catalog). Keep the personal connector unchanged. The Worker signs the audit flag into each tool result’s reporting ticket. A headerless report with that ticket stays in the audit cohort. This does not enable reporting, override privacy settings or identify earlier tests. If the host strips the query or ticket, verify which events arrived before counting the test.
 
 A report sent as a page closes can lose the probe header. So the collector tells an audit page with an `X-ToolDrawer-Probe: audit` reply header, and the page then adds `probe: "audit"` to every later event, including the batch sent on `pagehide`. A website probe can also open any page with `?td_probe=audit` to mark the tab from its first report; `?td_probe=0` clears it. The mark lives in memory and, on the website, in `sessionStorage` for that tab only. The collector treats a batch with the mark like the header and removes the field before validation, so it never reaches PostHog. It can only move reports out of adoption counts.
+
+### Keep internal testing separate
+
+For a manual QA browser profile, open `https://tooldrawer.app/?td_debug=1` before testing. This persists across tabs when local storage works. Clear it with `?td_debug=0`. For individual tabs use `?td_probe=audit` from the first page. The production website also marks WebDriver visits as audit traffic from the first batch. This fallback can include outside automation. It cannot identify manual visitors. Cards need a marked connector.
+
+Agent trials mark hosted ToolDrawer URLs and request audit mode for local runs unless reporting is explicitly disabled. Set `TOOLDRAWER_DIAGNOSTICS=audit` for QA on supported CLI and stdio builds. Set `TOOLDRAWER_QA_RUN` to the same fresh label as the browser test, or the CLI generates a random label per process. Older versions may ignore audit mode. Use a verified audit shim for those versions. Offline mode and Do Not Track still suppress reporting.
+
+Run the coverage matrix on web, simulated cards and CLI first. To prove actual delivery for a deployed audio flow, use a fresh receipt outside Git and a free port. The following example uses synthetic speech.
+
+```sh
+export QA_RUN=$(node scripts/loop/qa-run.mjs)
+export E2E_AUDIT_LOG=$(mktemp)
+QA_PORT=19373 E2E_PROD=1 npx playwright test --config=tests/qa/e2e-prod.config.mjs tests/qa/e2e-audio.spec.mjs --grep '@voice (website|card):' --workers=1
+node scripts/qa/verify-delivery.mjs "$E2E_AUDIT_LOG" "$QA_RUN"
+```
+
+Require both commands to pass. Allow ingestion time and repeat only the last command if events are pending. It checks the last two days by exact event UUID, label, action, surface, tool, QA run and adoption exclusion. This verifies the production website and simulated card. Signed-in hosts need separate evidence.
+
+Check an audit run by querying its random label with and without the shared adoption condition. Require the expected events in QA and zero in adoption. Missing delivery is inconclusive. Unmarked activity can still include internal traffic and must be described as unattributed.
 
 ### QA traffic: one run id per test run
 
