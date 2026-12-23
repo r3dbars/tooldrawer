@@ -1,6 +1,7 @@
 // Phonon 31M in a real browser: verifies all 42 voices in the picker, audition
 // preview, pinned Q8 loading in the inference worker, real speech synthesis,
 // WAV export, seamless second-voice switching without contacting the compact mirror.
+// These voices are paused: the picker shows them only with ?phonon=1.
 import { createServer } from "node:http";
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -81,7 +82,7 @@ test("@voice Phonon 31M lists all 42 voices, loads pinned Q8, speaks and switche
     });
 
     const script = "Quick update before Friday, March 14th. The final invoice came in at $1,240.50.";
-    await page.goto("/voice#text=" + encodeURIComponent(script));
+    await page.goto("/voice?phonon=1#text=" + encodeURIComponent(script));
     await expect(page.locator("#v-reader")).toHaveText(script);
 
     // Open the voice picker and confirm all 42 Phonon voices + section headings are present.
