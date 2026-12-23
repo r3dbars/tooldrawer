@@ -34,6 +34,10 @@ test("only the isolated publish job gets an identity, and it must use the checke
   for (const check of ["openssl dgst -sha512", '"$EXPECTED"', "commits/main", "has($v)", "($v | parts) >"]) {
     assert.ok(publish.includes(check) && publish.indexOf(check) < send, check);
   }
+  const confirm = publish.split("\n  confirm:\n")[1];
+  assert.match(confirm, /needs: publish/);
+  assert.match(confirm, /permissions: \{\}/);
+  assert.doesNotMatch(confirm, /npm publish|id-token|uses:|secrets\./);
   assert.ok(publish.indexOf(".dist.integrity == $hash") > send);
   assert.ok(publish.indexOf('."dist-tags"[$tag] == $v') > send);
   assert.match(publish, /exit 1\s*$/);
