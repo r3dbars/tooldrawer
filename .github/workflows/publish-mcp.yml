@@ -19,8 +19,11 @@ jobs:
       - name: Match the public server and npm version
         run: |
           set -euo pipefail
-          curl -fsS https://tooldrawer.app/health | jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha'
-          curl -fsS https://tooldrawer.app/mcp/server-card | jq -e --slurpfile expected server.json '
+          qa_run=$(node scripts/loop/qa-run.mjs)
+          echo "Registry verification QA run $qa_run"
+          audit=(-H "X-ToolDrawer-Probe: audit" -H "X-ToolDrawer-QA-Run: $qa_run")
+          curl -fsS "${audit[@]}" https://tooldrawer.app/health | jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha'
+          curl -fsS "${audit[@]}" https://tooldrawer.app/mcp/server-card | jq -e --slurpfile expected server.json '
             .name == $expected[0].name and .version == $expected[0].version and
             .packages == $expected[0].packages and .remotes == $expected[0].remotes'
           version=$(jq -er .version server.json)
