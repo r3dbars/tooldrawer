@@ -132,7 +132,7 @@ test("the host script unpacks, commits, runs a patch mutation in a scratch workt
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const src = join(base, "src");
   cpSync(join(import.meta.dirname, "../scripts/proof"), join(src, "scripts/proof"), { recursive: true, filter: p => !p.includes("/proofs/") || p.endsWith("/proofs") });
-  for (const file of ["slots", "history", "contracts"]) cpSync(join(import.meta.dirname, `../scripts/loop/${file}.mjs`), join(src, `scripts/loop/${file}.mjs`));
+  for (const file of ["args", "loop/slots", "loop/history", "loop/contracts"]) cpSync(join(import.meta.dirname, `../scripts/${file}.mjs`), join(src, `scripts/${file}.mjs`));
   writeFileSync(join(src, "feature.txt"), "works\n");
   writeFileSync(join(src, "scripts/proof/proofs/feature.mjs"), `import { readFileSync } from "node:fs";
 import { join } from "node:path";

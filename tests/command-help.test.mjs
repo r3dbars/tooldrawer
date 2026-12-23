@@ -56,7 +56,7 @@ test("--help on every command writes nothing, starts nothing and calls nobody", 
 
 // Typed bare, these start agents, browsers, builds or large downloads, or say what they would start.
 const REAL_WORK = ["agents:isolation", "agents:trial", "build:video-cli", "check", "faults", "loop:auto", "models",
-  "package:plugin", "qa:required", "qa:voice", "qa:voice:loop"];
+  "package:plugin", "proof", "qa:required", "qa:voice", "qa:voice:loop", "score:candidate"];
 
 test("commands that start real work print their usage and refuse a typo or a stray word", () => each(REAL_WORK, async name => {
   const help = await run([fileOf(name), "--help"]);
@@ -81,7 +81,8 @@ test("an empty value, or 5m where seconds belong, is refused before any work", (
 test("a flag that npm kept for itself is named, but only for the command npm started", async () => {
   for (const [name, args, env, flag] of [["models", [], { npm_config_verify: "true" }, "verify"],
     ["loop:auto", ["--run"], { npm_config_max_budget_usd: "1" }, "max-budget-usd"],
-    ["loop:auto", ["--run"], { npm_config_pr: "" }, "no-pr"]]) {
+    ["loop:auto", ["--run"], { npm_config_pr: "" }, "no-pr"], ["proof", [], { npm_config_list: "true" }, "list"],
+    ["score:candidate", [], { npm_config_dry_run: "true" }, "dry-run"]]) {
     const { code, stderr, tried } = await run([fileOf(name), ...args], { npm_lifecycle_event: name, ...env });
     assert.deepEqual([code, tried, stderr.split("\n").at(-1)],
       [2, [], `npm kept --${flag} for itself. Put -- before it: npm run ${name} -- --${flag}`]);

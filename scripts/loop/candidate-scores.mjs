@@ -4,11 +4,7 @@
 // exactly those here inside one heavy-job slot it takes itself, then saves the records to the
 // durable store. It refuses a dirty tree, and stops when HEAD moves during the run (the records
 // written across the move are already marked dirty by the head guard in contracts.mjs).
-//
-//   npm run score:candidate                      QA_PORT from the environment, else a free port
-//   npm run score:candidate -- --port 9401
-//   options: --dry-run (print what is missing and the plan)  --in-slot (you already hold a slot)
-//            --owner <name> (written into the slot)  --wait <minutes> (default 45)
+// Every option: USAGE below, or npm run score:candidate -- --help
 //
 // `npm run release` prints this command when the candidate is missing scores. It never runs the
 // bench itself: the bench is heavy and must wait for a slot, which a release must not.
@@ -17,7 +13,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { readArgs } from "../args.mjs";
 import { saveCommit, scoresDir } from "./gate-scores.mjs";
 import { gitRunner, loadScores } from "./history.mjs";
 import { CANDIDATE_COMMAND, missingRequired } from "./release-scores.mjs";
@@ -158,24 +154,32 @@ export async function candidate({ cwd = ROOT, port, dryRun = false, inSlot = fal
   return result;
 }
 
-const USAGE = `Usage: ${CANDIDATE_COMMAND} [-- --port <QA_PORT>] [--dry-run] [--in-slot] [--owner <name>] [--wait <minutes>]`;
+const USAGE = `Usage: ${CANDIDATE_COMMAND} [-- options]
 
-export async function main(argv, io = {}) {
+Runs every check the release gate still needs at this commit, in one heavy-job slot, and saves the scores.
+
+  --dry-run         Only print what is missing and the commands it would run
+  --port N          QA_PORT of the browser steps (default: QA_PORT from the environment, else a free port)
+  --wait MINUTES    How long to wait for a slot (default 45)
+  --owner NAME      Written into the slot
+  --in-slot         You already hold a slot
+
+Exit status: 0 nothing is missing, 1 something still is, 2 it refused or HEAD moved, 130 stopped.`;
+
+// flags are the values of the options in USAGE.
+export async function main(flags, io = {}) {
   const log = io.log ?? console.log, error = io.error ?? console.error;
-  let values;
+  const wait = Number(flags.wait ?? 45);
+  if (!(wait > 0)) { error(USAGE + "\n\n--wait needs a number of minutes."); return 2; }
   try {
-    ({ values } = parseArgs({ args: argv, options: { port: { type: "string" }, "dry-run": { type: "boolean" }, "in-slot": { type: "boolean" },
-      owner: { type: "string" }, wait: { type: "string" }, help: { type: "boolean", short: "h" } } }));
-  } catch (e) { error(e.message + "\n" + USAGE); return 2; }
-  if (values.help) { log(USAGE); return 0; }
-  const wait = values.wait == null ? 45 : Number(values.wait);
-  if (!(wait > 0)) { error("--wait needs a number of minutes.\n" + USAGE); return 2; }
-  try {
-    const r = await candidate({ ...io, log, port: values.port == null ? undefined : Number(values.port), dryRun: values["dry-run"],
-      inSlot: values["in-slot"], owner: values.owner, waitMs: wait * 60000 });
-    if (values["dry-run"]) return 0;
+    const r = await candidate({ ...io, log, port: flags.port == null ? undefined : Number(flags.port), dryRun: flags["dry-run"],
+      inSlot: flags["in-slot"], owner: flags.owner, waitMs: wait * 60000 });
+    if (flags["dry-run"]) return 0;
     return r.ok ? 0 : r.refused === "stopped" ? 130 : r.refused ? 2 : 1;
   } catch (e) { error(e.message); return 2; }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) process.exitCode = await main(process.argv.slice(2));
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+  const flag = { type: "boolean" }, value = { type: "string" };
+  process.exitCode = await main(readArgs("score:candidate", USAGE, { "dry-run": flag, port: value, wait: value, owner: value, "in-slot": flag }));
+}

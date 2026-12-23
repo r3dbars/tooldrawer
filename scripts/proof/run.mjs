@@ -1,13 +1,5 @@
 // npm run proof: run every end-to-end proof again from scratch and write a dated report.
-//
-//   npm run proof                       every proof, once
-//   npm run proof -- --only a,b         just these proofs
-//   npm run proof -- --skip iphone-six  all but these
-//   npm run proof -- --mutate           also break each proof's feature and expect the proof to fail
-//   npm run proof -- --mutate-only      only the mutation runs
-//   npm run proof -- --list [--json]    list proofs and their mutations
-//   npm run proof -- --timeout-min 20   per-run time limit (default 60)
-//   npm run proof -- --host m1mac ...   run on another computer over SSH (remote.mjs)
+// Every option: USAGE below, or npm run proof -- --help
 //
 // Each run happens in its own process group (child.mjs), so a timeout kills the proof and anything
 // it started, even when it blocks. A mutation counts as caught only when it makes a check fail
@@ -23,7 +15,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, symlin
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { join, dirname, resolve, extname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import os from "node:os";
+import { readArgs } from "../args.mjs";
 import { validateProof, verdict, check } from "./contract.mjs";
 import { loopHome } from "../loop/history.mjs";
 import { acquireSlot, waitingFor } from "../loop/slots.mjs";
@@ -230,26 +224,30 @@ export function markdown(report) {
   return lines.join("\n") + "\n";
 }
 
+const USAGE = `Usage: npm run proof [-- options]
+
+Runs every end-to-end proof from scratch and writes a dated report. A run of every proof needs a paired
+iPhone and Keychain secrets, so start with --list.
+
+  --list            Only list the proofs, what each one needs and its mutations
+  --only a,b        Just these proofs
+  --skip a,b        All but these
+  --mutate          Also break each proof's feature and expect the proof to fail
+  --mutate-only     Only the mutation runs
+  --timeout-min N   Time limit of each run (default 60)
+  --host a,b        Run on these computers over SSH instead (scripts/proof/remote.mjs)
+  --json            Print the report or the list as JSON
+
+Exit status: 0 every proof passed, 1 a proof failed or a mutation went unnoticed, 2 it could not run.`;
+
+const flag = { type: "boolean" }, value = { type: "string" };
+const FLAGS = { list: flag, only: value, skip: value, mutate: flag, "mutate-only": flag, "timeout-min": value, json: flag };
+
 function parse(argv) {
-  const o = { only: null, skip: [], mutate: false, mutateOnly: false, list: false, json: false, timeoutMin: 60 };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    const ids = () => {
-      const v = argv[++i];
-      if (!v || v.startsWith("--")) throw Error(a + " needs a comma-separated list of proof ids");
-      return v.split(",").filter(Boolean);
-    };
-    if (a === "--only") o.only = ids();
-    else if (a === "--skip") o.skip = ids();
-    else if (a === "--mutate") o.mutate = true;
-    else if (a === "--mutate-only") o.mutate = o.mutateOnly = true;
-    else if (a === "--list") o.list = true;
-    else if (a === "--json") o.json = true;
-    else if (a === "--timeout-min") o.timeoutMin = Number(argv[++i]);
-    else throw Error("Unknown argument " + a);
-  }
-  if (!(o.timeoutMin > 0)) throw Error("--timeout-min needs a positive number");
-  return o;
+  const { values: v } = parseArgs({ args: argv, options: FLAGS });
+  const ids = list => list?.split(",").filter(Boolean), timeoutMin = Number(v["timeout-min"] ?? 60);
+  if (!(timeoutMin > 0)) throw Error("--timeout-min needs a positive number");
+  return { only: ids(v.only), skip: ids(v.skip) ?? [], mutate: v.mutate || v["mutate-only"], mutateOnly: v["mutate-only"], list: v.list, json: v.json, timeoutMin };
 }
 
 // Where this run happens: "local" on this Mac, or the label remote.mjs gives a fleet host.
@@ -259,7 +257,7 @@ export function hostOf(env = process.env) {
 }
 
 export async function main(argv = process.argv.slice(2), { log = console.error, proofDir = PROOF_DIR, outBase = join(ROOT, "dist", "proof"), root = ROOT } = {}) {
-  if (argv.includes("--host")) return (await import("./remote.mjs")).remoteMain(argv, { log, outBase, loadProofs: () => loadProofs(proofDir), loopHome, markdown });
+  if (argv.some(a => a.split("=")[0] === "--host")) return (await import("./remote.mjs")).remoteMain(argv, { log, outBase, loadProofs: () => loadProofs(proofDir), loopHome, markdown });
   let o, proofs;
   try { o = parse(argv); proofs = await loadProofs(proofDir); } catch (e) { log(e.message); return 2; }
   const known = new Set(proofs.map(p => p.id));
@@ -376,5 +374,6 @@ async function runAll(o, proofs, chosen, { log, outBase, root }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  readArgs("proof", USAGE, { ...FLAGS, host: value });
   process.exitCode = await main();
 }

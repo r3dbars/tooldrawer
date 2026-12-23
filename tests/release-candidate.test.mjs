@@ -153,7 +153,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) test(`candidate: ${signal}
     process.on("SIGINT", () => { server.kill(); process.exit(); });`);
   put("tests/discovery-bench.mjs", 'console.log("discovery runs");');
   const run = spawn(process.execPath, ["--input-type=module", "-e", `import { main } from ${JSON.stringify(new URL("../scripts/loop/candidate-scores.mjs", import.meta.url).href)};
-    process.exitCode = await main([], { cwd: ${JSON.stringify(cwd)}, git: (...a) => a[0] === "status" ? "" : "${HEAD}", load: () => ${JSON.stringify([...have.parity(HEAD), ...have["qa-required"](HEAD), ...have["local-package"](HEAD)])},
+    process.exitCode = await main({}, { cwd: ${JSON.stringify(cwd)}, git: (...a) => a[0] === "status" ? "" : "${HEAD}", load: () => ${JSON.stringify([...have.parity(HEAD), ...have["qa-required"](HEAD), ...have["local-package"](HEAD)])},
       metrics: {}, deps: () => [], save() { console.log("saved"); } });`], { env: { ...process.env, TOOLDRAWER_LOOP_HOME: home } });
   let out = "", sent = 0;
   run.stdout.on("data", d => { out += d; if (!sent && /check runs/.test(out)) { sent = Date.now(); run.kill(signal); } });
@@ -184,11 +184,11 @@ test("candidate: nothing missing runs nothing; --dry-run prints the plan; a bad 
   assert.deepEqual(c.slots, []);
   const d = checkout();
   const logs = [];
-  assert.equal(await candidateMain(["--dry-run", "--port", "9401"], { ...d.opts(), log: m => logs.push(m) }), 0);
+  assert.equal(await candidateMain({ "dry-run": true, port: "9401" }, { ...d.opts(), log: m => logs.push(m) }), 0);
   assert.deepEqual(d.runs, []);
   assert.match(logs.join("\n"), /QA_PORT=9401 node scripts\/bench\/run\.mjs --run voice transcribe cutout cutout-hard/);
   const errs = [];
-  assert.equal(await candidateMain(["--port", "80"], { ...checkout().opts(), error: m => errs.push(m) }), 2);
+  assert.equal(await candidateMain({ port: "80" }, { ...checkout().opts(), error: m => errs.push(m) }), 2);
   assert.match(errs.join(""), /--port/);
 });
 
