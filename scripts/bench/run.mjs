@@ -12,6 +12,7 @@ import { speechCuts } from "../../src/tools/transcribe-chunks.js";
 import { compactScript } from "../../src/tools/compact-worker.js";
 import { engineScript } from "../../src/tools/engine-runtime.js";
 import modelFiles from "../../src/tools/model-files.json" with { type: "json" };
+import { guardArgs, refuse } from "../args.mjs";
 import { checkTransferBudget, trackTransfers } from "./transfers.mjs";
 import { benchScores } from "./scores.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
@@ -55,6 +56,12 @@ const OFFLINE = new Set(["reframe-video"]);
 // browser, so every key gets N repeated score records for `npm run score -- noise build`.
 // --shipped runs only each task's shipped adapter (scripts/bench/tool-metrics.mjs SHIPPED).
 // --candidates runs only the other adapters, for their repeats.
+const USAGE = `Usage: npm run bench:models -- --run all | ${Object.keys(GROUPS).join(" | ")} [--repeat N] [--shipped | --candidates | --guard]
+Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.
+${Object.entries(BY_NAME).map(([task, why]) => `${task} ${why}, so --run all skips it. Use --run ${task}.`).join("\n")}
+--shipped skips candidate adapters and runs only what each tool ships.
+--guard scores the guard set of a hill-climb target's task instead: ${GUARD_TASKS.join(" | ")}`;
+guardArgs("bench:models", USAGE);
 const argv = process.argv.slice(2);
 const takeOpt = name => { const i = argv.indexOf(name); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v ?? ""; };
 const repeatArg = takeOpt("--repeat");
@@ -63,14 +70,15 @@ const shippedOnly = argv.includes("--shipped") && argv.splice(argv.indexOf("--sh
 const candidatesOnly = argv.includes("--candidates") && argv.splice(argv.indexOf("--candidates"), 1).length > 0;
 const repeats = repeatArg === null ? 1 : Number(repeatArg);
 const [flag, ...tasks] = argv;
-if ((guard && (candidatesOnly || tasks.some(t => t !== "all" && !GUARD_TASKS.includes(t)))) || flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(GROUPS, t) && t !== "all") || !(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) {
-  console.log("npm run bench:models -- --run all | " + Object.keys(GROUPS).join(" | ") + " [--repeat N] [--shipped | --candidates | --guard]");
-  console.log("Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.");
-  for (const [task, why] of Object.entries(BY_NAME)) console.log(`${task} ${why}, so --run all skips it. Use --run ${task}.`);
-  console.log("--shipped skips candidate adapters and runs only what each tool ships.");
-  console.log("--guard scores the guard set of a hill-climb target's task instead: " + GUARD_TASKS.join(" | "));
-  process.exit(flag && flag !== "--help" ? 1 : 0);
+if (!process.argv[2]) {
+  console.log(USAGE);
+  process.exit(0);
 }
+if (flag !== "--run" || !tasks.length) refuse("Name the tasks after --run.", USAGE);
+const known = guard ? GUARD_TASKS : Object.keys(GROUPS), unknown = tasks.filter(t => t !== "all" && !known.includes(t));
+if (unknown.length) refuse(`${unknown.join(", ")}: no such ${guard ? "guard set" : "task"}.`, USAGE);
+if (guard && candidatesOnly) refuse("Pick --guard or --candidates.", USAGE);
+if (!(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) refuse("--repeat takes a whole number from 1 to 20.", USAGE);
 if (tasks.some(t => OWN_PROFILE.has(t)) && !existsSync(RUNTIME + "worker.js")) {
   console.error("Edit Video's analysis worker is not built. Run npm run build:ui first.");
   process.exit(1);

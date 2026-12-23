@@ -28,6 +28,6 @@ Heavy ones also need [a slot](../docs/agent-loop.md#heavy-job-slots).
 
 ## Tests
 
-A new script opens with a comment that says what it does and how to run it. It passes that comment to `readArgs()` from `args.mjs` before any work, as `scripts/build-search-model.mjs` does, so `--help` and a typo are safe. A script that reads its own arguments calls `guardArgs()` first. `tests/command-help.test.mjs` runs `--help` on every script. What should run only when the file itself is started goes inside `if (isMain(import.meta))`, from the same file.
+A new script opens with a comment that says what it does and how to run it. It passes that comment to `readArgs()` from `args.mjs` before any work, as `scripts/build-search-model.mjs` does, so `--help` and a typo are safe. A script that reads its own arguments calls `guardArgs()` first. Give both the npm command's name: npm keeps a flag typed without `--`, and the command must refuse rather than run without it. `tests/command-help.test.mjs` checks every script for this and for `--help`. What should run only when the file itself is started goes inside `if (isMain(import.meta))`, from the same file.
 
 `npm run check:fast -- --direct` finds the tests for a script. `check.mjs` and `check-fast.mjs` each keep their own list of steps, so change both.

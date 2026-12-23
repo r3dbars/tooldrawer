@@ -4,7 +4,7 @@
 // whatever its exit code.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,11 +14,10 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const { scripts } = JSON.parse(readFileSync(root + "package.json", "utf8"));
 const fileOf = name => scripts[name].match(/^node ((?:scripts|tests)\/\S+\.mjs)$/)?.[1];
 
-// Every script: it asks isMain(), or it exports nothing. These are parts, started or loaded by another
-// one, and the last two hand their flags to Playwright, which prints its own help.
+// Every script: it asks isMain(), or it exports nothing. These are parts, started or loaded by another one.
 const PARTS = ["scripts/faults/cli.mjs", "scripts/faults/page.mjs", "scripts/fleet/worker.mjs", "scripts/proof/child.mjs",
   "scripts/qa/capture-local-events.mjs", "scripts/test-end.mjs", "tests/fixtures/loop/memorizing-agent.mjs",
-  "tests/local-package/no-network.mjs", "scripts/qa/nightly.mjs", "scripts/qa/run.mjs"];
+  "tests/local-package/no-network.mjs"];
 const FILES = execFileSync("git", ["ls-files", "scripts", "tests"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => {
   if (!file.endsWith(".mjs") || /\.(?:test|spec|config)\.mjs$/.test(file) || PARTS.includes(file) || !existsSync(root + file)) return false;
   const text = readFileSync(root + file, "utf8");
@@ -98,18 +97,35 @@ test("a flag where a run name belongs starts no agent", () => each([["installed-
   assert.deepEqual([code, tried, stderr.split("\n").at(-1).startsWith("Name ")], [2, [], true], file);
 }));
 
-test("a flag that npm kept for itself is named, but only for the command npm started", async () => {
-  for (const [name, args, env, flag] of [["models", [], { npm_config_verify: "true" }, "verify"],
-    ["loop:auto", ["--run"], { npm_config_max_budget_usd: "1" }, "max-budget-usd"],
-    ["loop:auto", ["--run"], { npm_config_pr: "" }, "no-pr"], ["proof", [], { npm_config_list: "true" }, "list"],
-    ["score:candidate", [], { npm_config_dry_run: "true" }, "dry-run"], ["loop:fix", ["some-finding"], { npm_config_pr: "" }, "no-pr"],
-    ["loop:audit-traffic", [], { npm_config_dry_run: "true" }, "dry-run"], ["qa:fleet", [], { npm_config_dry_run: "true" }, "dry-run"]]) {
-    const { code, stderr, tried } = await run([fileOf(name), ...args], { npm_lifecycle_event: name, ...env });
+// `npm run x --dry-run` without -- starts x without the flag, so the dry run would be a real one.
+test("every command refuses a flag that npm kept for itself", async () => {
+  const kept = (flag, name, args = [], env = { ["npm_config_" + flag.replace(/^no-/, "").replaceAll("-", "_")]: "true" }) =>
+    run([fileOf(name), ...args], { npm_lifecycle_event: name, ...env });
+  const guarded = [];
+  // The voice loop takes no flag. Its usage names those of qa:voice, as two others name --cache of models.
+  await each(Object.keys(scripts).filter(name => fileOf(name) && name !== "qa:voice:loop"), async name => {
+    const help = await run([fileOf(name), "--help"]);
+    assert.equal(help.code, 0, name + " --help");
+    const flag = help.stdout.match(/(?<=--)[a-z][a-z-]*/g)?.find(word => !["silent", "cache"].includes(word));
+    if (!flag) return;
+    guarded.push(name);
+    const { code, stderr, tried } = await kept(flag, name);
     assert.deepEqual([code, tried, stderr.split("\n").at(-1)],
-      [2, [], `npm kept --${flag} for itself. Put -- before it: npm run ${name} -- --${flag}`]);
-  }
-  for (const env of [{ npm_lifecycle_event: "release", npm_config_verify: "true" }, { npm_lifecycle_event: "models", npm_config_cache: "/npm" }])
-    assert.equal((await run([fileOf("models"), "--help"], env)).code, 0);
+      [2, [], `npm kept --${flag} for itself. Put -- before it: npm run ${name} -- --${flag}`], name);
+  });
+  assert.ok(guarded.length > 45, guarded.length + " commands take a flag");
+
+  // --no-pr turns npm's own setting off, and a flag may follow one that did arrive.
+  assert.match((await kept("no-pr", "loop:auto", ["--run"], { npm_config_pr: "" })).stderr, /npm kept --no-pr for itself/);
+  // Only the command npm started looks, and npm's own two folders are no flags.
+  for (const env of [{ npm_lifecycle_event: "release", npm_config_verify: "true" }, { npm_config_cache: "/npm", npm_config_prefix: "/npm" }])
+    assert.equal((await kept("", "models", ["--help"], env)).code, 0);
+});
+
+test("a command that starts another one leaves that one's --help alone", () => {
+  const { status, stdout } = spawnSync(process.execPath, [fileOf("loop:slot"), "run", "--owner", "test", "--", process.execPath, "-p", "process.argv.length", "--help"],
+    { cwd: root, encoding: "utf8", env: { ...process.env, TOOLDRAWER_LOOP_HOME: mkdtempSync(join(tmpdir(), "td-slot-")) } });
+  assert.deepEqual([status, stdout.startsWith("Usage: npm run loop:slot")], [0, false]);
 });
 
 test("isMain() knows the file that was started through a symlink and on an older Node, and not one that was imported", t => {

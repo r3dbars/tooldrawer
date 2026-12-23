@@ -5,7 +5,7 @@
 // labels and counts only: never a message, visit ID, run ID or free text. td_control is not
 // selected; td_run_started rows are counted as the denominator for errors per run.
 import { readFile } from "node:fs/promises";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { exportScope, connectorRows, loadJoin, loadLabelSql, LOAD_LABELS } from "./export.mjs";
 import { quantile, lowerBound } from "./regressions.mjs";
 import { TOOL_IDS } from "./journeys.mjs";
@@ -470,6 +470,8 @@ export function example() {
 }
 
 if (isMain(import.meta)) {
+  const usage = "Usage: npm run --silent analytics:diagnostics -- --query [--baseline] | --demo | current.json [baseline.json]";
+  guardArgs("analytics:diagnostics", usage);
   const args = process.argv.slice(2);
   const read = async file => JSON.parse(await readFile(file, "utf8"));
   try {
@@ -485,8 +487,7 @@ if (isMain(import.meta)) {
       console.log(JSON.stringify({ source: "export", ...result }, null, 2));
     }
   } catch (e) {
-    console.error((e?.message ? e.message + "\n" : "") +
-      "Usage: npm run --silent analytics:diagnostics -- --query [--baseline] | --demo | current.json [baseline.json]");
+    console.error((e?.message ? e.message + "\n" : "") + usage);
     process.exitCode = 1;
   }
 }

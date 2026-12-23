@@ -122,6 +122,19 @@ test("a waiter says once who holds the slots and for how long, and a timeout say
   assert.match(r.stderr, /\nNo heavy-job slot came free within 0 s for waiter\. See who holds them: npm run loop:slot -- status\n$/);
 });
 
+// Number("5m") is no number, and a wait without an end is what that used to mean.
+test("loop:slot refuses a typo or a wrong number and says which", () => {
+  const h = home();
+  for (const [args, reason] of [[[], /Name a command\.$/], [["stat"], /Unknown command stat\.$/], [["status", "--jsn"], /Unknown option '--jsn'$/],
+    [["reap", "--max-gone-min", "soon"], /--max-gone-min takes a number of minutes\.$/], [["run", "--", "true"], /--owner\.$/],
+    [["run", "--owner", "x", "--timeout-min", "5m", "--", "true"], /--timeout-min takes a number of minutes\.$/], [["run", "--owner", "x"], /after --\.$/]]) {
+    const r = spawnSync(process.execPath, [SLOTS, ...args], { env: { ...process.env, TOOLDRAWER_LOOP_HOME: h }, encoding: "utf8" });
+    assert.deepEqual([r.status, r.stdout], [2, ""], args.join(" "));
+    assert.match(r.stderr.trim(), reason);
+  }
+  assert.deepEqual(listSlots({ home: h }).map(s => s.taken), [false, false, false]);
+});
+
 test("loop:slot run holds a slot while the command runs and frees it after", () => {
   const h = home();
   const r = spawnSync(process.execPath, [SLOTS, "run", "--owner", "unit test", "--", process.execPath, "-e",

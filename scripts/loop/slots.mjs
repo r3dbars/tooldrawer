@@ -4,11 +4,7 @@
 // A slot is the directory <loop home>/locks/slot-<1|2|3>; whoever creates it holds it. This module
 // writes an `owner` file inside as JSON: { owner, pid, host, started }. People also take slots by
 // hand (`mkdir .../slot-2`, then a line of text in `owner`), so any slot directory counts as
-// taken, whatever is inside it.
-//
-//   npm run loop:slot -- status [--json]
-//   npm run loop:slot -- reap [--max-gone-min 30] [--json]
-//   npm run loop:slot -- run --owner "<thread or task>" [--timeout-min N] -- <command> [args...]
+// taken, whatever is inside it. The command is `npm run loop:slot`, with USAGE below.
 //
 // Reaping removes a slot only when its owner is certainly gone: the owner pid (same host) has been
 // dead for more than maxGoneMin minutes, or the slot has had no owner file for that long. A live
@@ -18,7 +14,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
-import { isMain } from "../args.mjs";
+import { parseArgs } from "node:util";
+import { guardArgs, isMain } from "../args.mjs";
 import { loopHome } from "./history.mjs";
 
 export const SLOT_COUNT = 3;
@@ -174,38 +171,54 @@ export function releaseSlotsOf(pid, { home = loopHome(), host = os.hostname() } 
 
 // ---- CLI ----
 
+const USAGE = `Usage: npm run loop:slot -- status [--json]
+       npm run loop:slot -- reap [--max-gone-min 30] [--json]
+       npm run loop:slot -- run --owner "<thread or task>" [--timeout-min N] -- <command> [args...]`;
+const OPTIONS = {
+  status: { json: { type: "boolean" } },
+  reap: { json: { type: "boolean" }, "max-gone-min": { type: "string", default: "30" } },
+  run: { owner: { type: "string" }, "timeout-min": { type: "string" } },
+};
+
+// { cmd, values, command }, or an error that says what is wrong. A typo in --timeout-min would wait for ever.
+function read([cmd, ...rest]) {
+  if (!Object.hasOwn(OPTIONS, cmd ?? "")) throw Error(cmd ? `Unknown command ${cmd}.` : "Name a command.");
+  const dash = rest.indexOf("--"), command = dash < 0 ? [] : rest.slice(dash + 1);
+  const { values } = parseArgs({ args: dash < 0 ? rest : rest.slice(0, dash), options: OPTIONS[cmd] });
+  for (const name of ["max-gone-min", "timeout-min"])
+    if (values[name] !== undefined && !/^\d+(\.\d+)?$/.test(values[name])) throw Error(`--${name} takes a number of minutes.`);
+  if (cmd === "run" && !values.owner) throw Error("Say who holds the slot with --owner.");
+  if (cmd === "run" && !command.length) throw Error("Put the command to run after --.");
+  return { cmd, values, command };
+}
+
 export async function main(argv = process.argv.slice(2), { home = loopHome(), out = console.log, err = console.error } = {}) {
-  const [cmd, ...rest] = argv;
-  const dash = rest.indexOf("--");
-  const opts = dash < 0 ? rest : rest.slice(0, dash);
-  const command = dash < 0 ? [] : rest.slice(dash + 1);
-  const flag = name => { const i = opts.indexOf(name); return i < 0 ? undefined : opts[i + 1]; };
-  const json = opts.includes("--json");
+  let cmd, values, command;
+  try { ({ cmd, values, command } = read(argv)); } catch (e) { err(USAGE + "\n\n" + e.message); return 2; }
   if (cmd === "status") {
     const slots = listSlots({ home });
-    if (json) out(JSON.stringify(slots, null, 2)); else slots.forEach(s => out(describe(s)));
+    if (values.json) out(JSON.stringify(slots, null, 2)); else slots.forEach(s => out(describe(s)));
     return 0;
   }
   if (cmd === "reap") {
-    const removed = reapStale({ home, maxGoneMin: Number(flag("--max-gone-min") ?? 30) });
-    if (json) out(JSON.stringify(removed)); else out(removed.length ? removed.map(r => `removed slot-${r.slot}: ${r.reason}`).join("\n") : "Nothing stale.");
+    const removed = reapStale({ home, maxGoneMin: Number(values["max-gone-min"]) });
+    if (values.json) out(JSON.stringify(removed)); else out(removed.length ? removed.map(r => `removed slot-${r.slot}: ${r.reason}`).join("\n") : "Nothing stale.");
     return 0;
   }
-  if (cmd === "run" && flag("--owner") && command.length) {
-    const timeoutMin = Number(flag("--timeout-min") ?? 0);
-    const s = await acquireSlot({ owner: flag("--owner"), home, timeoutMs: timeoutMin > 0 ? timeoutMin * MIN : Infinity })
-      .catch(e => { if (e.code !== "SLOT_TIMEOUT") throw e; err(e.message); });
-    if (!s) return 2;
-    err(`Holding slot-${s.slot} for ${flag("--owner")}.`);
-    const child = spawn(command[0], command.slice(1), { stdio: "inherit" });
-    const forward = sig => () => child.kill(sig);
-    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, forward(sig));
-    const [code, signal] = await new Promise(r => child.on("exit", (c, sg) => r([c, sg])).on("error", () => r([127, null])));
-    s.release();
-    return code ?? (signal ? 128 + (os.constants.signals[signal] || 1) : 1);
-  }
-  err("Usage: npm run loop:slot -- status | reap [--max-gone-min 30] | run --owner <label> [--timeout-min N] -- <command> [args...]");
-  return 2;
+  const timeoutMin = Number(values["timeout-min"] ?? 0);
+  const s = await acquireSlot({ owner: values.owner, home, timeoutMs: timeoutMin > 0 ? timeoutMin * MIN : Infinity })
+    .catch(e => { if (e.code !== "SLOT_TIMEOUT") throw e; err(e.message); });
+  if (!s) return 2;
+  err(`Holding slot-${s.slot} for ${values.owner}.`);
+  const child = spawn(command[0], command.slice(1), { stdio: "inherit" });
+  const forward = sig => () => child.kill(sig);
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, forward(sig));
+  const [code, signal] = await new Promise(r => child.on("exit", (c, sg) => r([c, sg])).on("error", () => r([127, null])));
+  s.release();
+  return code ?? (signal ? 128 + (os.constants.signals[signal] || 1) : 1);
 }
 
-if (isMain(import.meta)) process.exitCode = await main();
+if (isMain(import.meta)) {
+  guardArgs("loop:slot", USAGE);
+  process.exitCode = await main();
+}

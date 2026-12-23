@@ -5,7 +5,7 @@
 //
 // The export holds error event counts per issue, level, release and fixed tags; never titles,
 // messages, culprits or stack frames. Findings keep labels and counts only. See docs/telemetry.md.
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { countChange, makeFinding, readerCli, label, toolPath, MIN_COUNT } from "./edge-findings.mjs";
 
 // Tags the Worker sets on the Sentry events it builds (src/worker/observability.js): td_error
@@ -108,5 +108,6 @@ export function sentryFindings({ rows, skipped = 0, window, days, baseline_days 
 
 const USAGE = "Usage: npm run analytics:sentry -- <sentry-issues.json> [--findings-out file] [--fail-on high|medium|low] [--json]";
 if (isMain(import.meta)) {
+  guardArgs("analytics:sentry", USAGE);
   process.exitCode = readerCli(process.argv.slice(2), { usage: USAGE, read: sentryFindings });
 }

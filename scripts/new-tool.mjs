@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { isMain } from "./args.mjs";
+import { guardArgs, isMain } from "./args.mjs";
 import { DRAWER_ACCEPTS, derivedFiles, plan } from "./new-tool/plan.mjs";
 import { HEADER, OPTIONS_PREFIX, marker } from "./new-tool/templates.mjs";
 
@@ -32,7 +32,7 @@ function options(argv) {
       title: { type: "string" }, does: { type: "string" }, accepts: { type: "string" },
       model: { type: "string" }, category: { type: "string" }, keywords: { type: "string" }, example: { type: "string" },
       related: { type: "string" }, text: { type: "boolean" }, "dry-run": { type: "boolean" },
-      remove: { type: "boolean" }, force: { type: "boolean" }, root: { type: "string" }, help: { type: "boolean", short: "h" },
+      remove: { type: "boolean" }, force: { type: "boolean" }, root: { type: "string" },
     },
   });
   return { values, positionals };
@@ -223,7 +223,6 @@ Run npm run build:ui to drop the tool from the built panel.`);
 
 export function main(argv = process.argv.slice(2)) {
   const { values: v, positionals } = options(argv);
-  if (v.help) return console.log(USAGE);
   const root = resolve(v.root || fileURLToPath(new URL("..", import.meta.url)));
   const id = positionals[0];
   validateId(id);
@@ -234,6 +233,7 @@ export function main(argv = process.argv.slice(2)) {
 }
 
 if (isMain(import.meta)) {
+  guardArgs("new-tool", USAGE);
   try {
     main();
   } catch (error) {

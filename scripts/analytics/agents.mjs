@@ -11,7 +11,7 @@
 // The report prints labels and counts. No ID ever leaves this script. See docs/telemetry.md.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { appendScores, score } from "../loop/contracts.mjs";
 import { linkReason } from "./handoffs.mjs";
@@ -611,7 +611,6 @@ export function parseArgs(argv) {
     else if (a === "--scores") o.scores = true;
     else if (a === "--days") o.days = days(Number(value()));
     else if (a === "--cf") o.cf = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : true;
-    else if (a === "--help" || a === "-h") o.help = true;
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else o.files.push(a);
   }
@@ -629,7 +628,6 @@ function readMeta(file) {
 
 export function main(argv = process.argv.slice(2), { log = console.log } = {}) {
   const o = parseArgs(argv);
-  if (o.help) return log(USAGE);
   if (o.query) {
     if (o.cf) return log(agentsCfQuery({ days: o.days }));
     log(`-- Run read-only in PostHog project ${PROJECT_ID}, or use: npm run telemetry:pull -- agents`);
@@ -661,6 +659,7 @@ export function main(argv = process.argv.slice(2), { log = console.log } = {}) {
 }
 
 if (isMain(import.meta)) {
+  guardArgs("report:agents", USAGE);
   try { main(); } catch (err) {
     console.error(err.message);
     console.error(USAGE);

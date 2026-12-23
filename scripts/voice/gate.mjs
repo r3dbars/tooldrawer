@@ -5,7 +5,7 @@
 // ChatGPT, vendor delivery or a deployment, which need their own receipts.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { requiredTitles } from "./titles.mjs";
 // collect.mjs imports this file too; both only use each other's functions after loading.
 import { fromVoiceGate } from "../loop/collect.mjs";
@@ -188,7 +188,6 @@ export function main(argv, { git = readGit, read = p => readFileSync(p, "utf8"),
   let maxAgeHours = MAX_AGE_HOURS;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--help" || a === "-h") { log(USAGE); return 0; }
     if (a === "--max-age-hours" || a.startsWith("--max-age-hours=")) {
       const v = a.includes("=") ? a.slice(a.indexOf("=") + 1) : argv[++i];
       maxAgeHours = Number(v);
@@ -220,5 +219,6 @@ export function main(argv, { git = readGit, read = p => readFileSync(p, "utf8"),
 }
 
 if (isMain(import.meta)) {
+  guardArgs("qa:voice:gate", USAGE);
   process.exitCode = main(process.argv.slice(2), { write: records => writeGateScores("voice-gate", records, { log: console.log }) });
 }

@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isMain } from "./args.mjs";
+import { guardArgs, isMain } from "./args.mjs";
 import { client, HOST, PROJECT } from "./posthog-publish.mjs";
 import { exportQuery } from "./analytics/export.mjs";
 import { MAX_EVENTS } from "./analytics/handoffs.mjs";
@@ -554,7 +554,6 @@ export function parseArgs(argv) {
     else if (a === "--days") o.days = Number(value());
     else if (a === "--since") o.since = value();
     else if (a === "--qa-run") o.qaRun = value();
-    else if (a === "--help" || a === "-h") o.help = true;
     else if (a.startsWith("--")) throw new PullError("Unknown option " + a);
     else if (o.dataset) throw new PullError("Give one dataset");
     else o.dataset = a;
@@ -567,7 +566,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log, error = deps.error ?? console.error;
   let o;
   try { o = parseArgs(argv); } catch (err) { error(err.message + "\n" + USAGE); return 1; }
-  if (o.help) { log(USAGE); return 0; }
   if (o.list) {
     for (const [name, d] of Object.entries(DATASETS)) log(`${name.padEnd(15)} ${d.source.padEnd(11)} ${d.reader}`);
     return 0;
@@ -585,5 +583,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 }
 
 if (isMain(import.meta)) {
+  guardArgs("telemetry:pull", USAGE);
   main().then(code => { process.exitCode = code; });
 }

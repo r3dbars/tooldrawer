@@ -16,7 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
-import { isMain } from "./args.mjs";
+import { guardArgs, isMain } from "./args.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
@@ -588,7 +588,7 @@ export function gaps(p, skipped = []) {
 }
 
 export function parseArgs(argv) {
-  const opts = { dryRun: false, all: false, direct: false, json: false, files: null, base: null, scores: true, help: false };
+  const opts = { dryRun: false, all: false, direct: false, json: false, files: null, base: null, scores: true };
   const value = (name, v) => { if (!v || v.startsWith("--")) throw new UsageError(`${name} needs a value.\n\n${USAGE}`); return v; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -597,7 +597,6 @@ export function parseArgs(argv) {
     else if (a === "--direct") opts.direct = true;
     else if (a === "--json") opts.json = true;
     else if (a === "--no-scores") opts.scores = false;
-    else if (a === "--help" || a === "-h") opts.help = true;
     else if (a === "--files") opts.files = value(a, argv[++i]);
     else if (a.startsWith("--files=")) opts.files = value("--files", a.slice(8));
     else if (a === "--base") opts.base = value(a, argv[++i]);
@@ -611,7 +610,6 @@ export function parseArgs(argv) {
 async function main() {
   const started = Date.now();
   const opts = parseArgs(process.argv.slice(2));
-  if (opts.help) { console.log(USAGE); return; }
   const info = opts.files ? { files: opts.files, base: null, against: null } : changedFiles(opts.base);
   const files = repoFiles();
   const { graph, scanned, cached } = loadGraph(files);
@@ -643,5 +641,6 @@ async function main() {
 }
 
 if (isMain(import.meta)) {
+  guardArgs("check:fast", USAGE);
   main().catch(err => { console.error(err instanceof UsageError ? err.message : err.stack || String(err)); process.exit(2); });
 }

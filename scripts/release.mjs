@@ -270,7 +270,7 @@ export async function publishRelease(sha, tag, {
 
 // Run as a script; a test imports the checks without releasing.
 if (isMain(import.meta)) {
-  guardArgs("release", import.meta);
+  guardArgs(["release", "deploy"], import.meta);
   release().catch(error => {
     console.error(error.message);
     process.exitCode = 1;

@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { scoreKey, validateScore } from "./contracts.mjs";
 import { gitRunner, RELEASE_TAGS, storeDir } from "./history.mjs";
 import { scoresDir } from "./gate-scores.mjs";
@@ -517,4 +517,7 @@ export async function main(argv = process.argv.slice(2), { git = gitRunner(), en
   } catch (e) { err(e.message); return 2; }
 }
 
-if (isMain(import.meta)) process.exitCode = await main();
+if (isMain(import.meta)) {
+  guardArgs("score:page", USAGE);
+  process.exitCode = await main();
+}

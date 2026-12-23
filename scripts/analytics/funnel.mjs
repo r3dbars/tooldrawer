@@ -3,7 +3,7 @@
 // Aggregates only: the query returns fixed labels and distinct counts, never
 // an ID, and the reader drops any row whose labels are not fixed labels.
 import { readFile } from "node:fs/promises";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 
 export const PROJECT_ID = 817129;
@@ -252,7 +252,6 @@ export function parseArgs(argv) {
     else if (a === "--days") opts.days = days(Number(value()));
     else if (a === "--by") opts.by = value();
     else if (a === "--source") opts.source = value();
-    else if (a === "--help" || a === "-h") opts.help = true;
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else opts.files.push(a);
   }
@@ -263,7 +262,7 @@ export function parseArgs(argv) {
 
 async function main(argv) {
   const opts = parseArgs(argv);
-  if (opts.help || (!opts.query && !opts.demo && !opts.files.length)) return console.log(USAGE);
+  if (!opts.query && !opts.demo && !opts.files.length) return console.log(USAGE);
   if (opts.query) {
     console.log(`-- Run read-only in PostHog project ${PROJECT_ID}. Save the full response in ignored dist/funnel.json.`);
     return console.log(funnelQuery({ days: opts.days }));
@@ -276,6 +275,7 @@ async function main(argv) {
 }
 
 if (isMain(import.meta)) {
+  guardArgs("report:funnel", USAGE);
   main(process.argv.slice(2)).catch(err => {
     console.error(err.message);
     console.error(USAGE);

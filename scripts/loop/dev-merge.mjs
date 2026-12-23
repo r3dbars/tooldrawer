@@ -4,7 +4,7 @@
 // merged on GitHub, run `git fetch origin dev && npm run score:history -- save-merge origin/dev`.
 // Exit 0 merged and saved; 1 merged but no scores to save (run npm run check at it); 2 not merged.
 import { execFileSync } from "node:child_process";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { gitRunner, saveMerged } from "./history.mjs";
 
 export function devMerge(branch, { git = gitRunner(), merge = b => execFileSync("git", ["merge", "--no-edit", b], { stdio: "inherit" }),
@@ -23,5 +23,6 @@ export function devMerge(branch, { git = gitRunner(), merge = b => execFileSync(
 }
 
 if (isMain(import.meta)) {
+  guardArgs("dev:merge", import.meta);
   try { process.exitCode = devMerge(process.argv[2]).ok ? 0 : 1; } catch (e) { console.error(e.message); process.exitCode = 2; }
 }

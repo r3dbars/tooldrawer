@@ -14,7 +14,7 @@
 //   npm run --silent report:channels -- --demo           synthetic example
 //   options: [--by channel|via|ref_cat] [--source web|card|mcp|cli] [--tools] [--json]
 import { readFile } from "node:fs/promises";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { REF_CATS, VIA_LABELS } from "../../src/telemetry/vocab.js";
 import { websiteApps } from "../../src/website.js";
@@ -283,7 +283,6 @@ export function parseArgs(argv) {
     else if (a === "--tools") opts.tools = true;
     else if (a === "--by") opts.by = value();
     else if (a === "--source") opts.source = value();
-    else if (a === "--help" || a === "-h") opts.help = true;
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else opts.files.push(a);
   }
@@ -315,7 +314,6 @@ async function live(deps) {
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const opts = parseArgs(argv);
-  if (opts.help) { log(USAGE); return 0; }
   if (opts.query) { log(QUERY_NOTE); log(channelsQuery()); return 0; }
   let input;
   if (opts.demo) input = { rows: demoRows(), rejected: 0 };
@@ -342,6 +340,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 }
 
 if (isMain(import.meta)) {
+  guardArgs("report:channels", USAGE);
   main().then(code => { process.exitCode = code; }, err => {
     console.error(err.message);
     console.error(USAGE);

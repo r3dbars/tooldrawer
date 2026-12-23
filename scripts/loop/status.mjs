@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { LEGACY, STATUSES, migrate, scanLedger, waitingOn } from "./ledger.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -551,10 +551,13 @@ export function parseArgs(argv, env = process.env) {
   return o;
 }
 
+const USAGE = "Usage: npm run loop:status -- [--json] [--html [file]] [--home <dir>] [--no-gh]";
+
 if (isMain(import.meta)) {
+  guardArgs("loop:status", USAGE);
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:status -- [--json] [--html [file]] [--home <dir>] [--no-gh]");
+    console.error(e.message + "\n" + USAGE);
     process.exit(2);
   }
   const { TASKS } = await import("./schedule-packet.mjs");

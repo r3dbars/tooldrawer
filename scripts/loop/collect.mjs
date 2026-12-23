@@ -18,7 +18,7 @@ import { benchScores } from "../bench/scores.mjs";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { score, validateScore, appendScores, envLabels, LABEL, SCORES_DIR } from "./contracts.mjs";
 import { checkLatency, gate, MODES } from "../voice/gate.mjs";
 import { flowLabel, toolsFor } from "../qa/flows.mjs";
@@ -470,9 +470,8 @@ export function main(argv, { log = console.log, error = console.error, tools } =
   try {
     ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
       all: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" }, dir: { type: "string" },
-      commit: { type: "string" }, help: { type: "boolean", short: "h" } } }));
+      commit: { type: "string" } } }));
   } catch (e) { error(e.message + "\n\n" + USAGE); return 2; }
-  if (values.help) { log(USAGE); return 0; }
   const [kind, ...paths] = positionals;
   if (values.all ? positionals.length : !kind) { error(USAGE); return 2; }
   if (values.commit && !/^[0-9a-f]{7,40}$/.test(values.commit)) { error("--commit needs a git sha"); return 2; }
@@ -505,6 +504,7 @@ export function main(argv, { log = console.log, error = console.error, tools } =
 }
 
 if (isMain(import.meta)) {
+  guardArgs("score:collect", USAGE);
   const argv = process.argv.slice(2);
   // Browser QA scores name tools from the registry; load it only when QA reports are read.
   const tools = argv.includes("qa") || argv.includes("--all")

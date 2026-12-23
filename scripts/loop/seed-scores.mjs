@@ -27,7 +27,7 @@ import os from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { isMain } from "../args.mjs";
+import { guardArgs, isMain } from "../args.mjs";
 import { fromBench, fromLocalPackage } from "./collect.mjs";
 import { score, validateScore } from "./contracts.mjs";
 import { GATES, writeGateScores } from "./gate-scores.mjs";
@@ -226,9 +226,8 @@ export async function main(argv, io = {}) {
   try {
     ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
       baseline: { type: "boolean" }, port: { type: "string" }, only: { type: "string" }, tasks: { type: "string" },
-      keep: { type: "boolean" }, install: { type: "boolean" }, "dry-run": { type: "boolean" }, help: { type: "boolean", short: "h" } } }));
+      keep: { type: "boolean" }, install: { type: "boolean" }, "dry-run": { type: "boolean" } } }));
   } catch (e) { error(e.message + "\n" + USAGE); return 2; }
-  if (values.help) { log(USAGE); return 0; }
   const only = values.only ? values.only.split(",") : PARTS;
   if (only.some(p => !PARTS.includes(p)) || positionals.length > 1 || (values.baseline && positionals.length)) { error(USAGE); return 2; }
   try {
@@ -238,4 +237,7 @@ export async function main(argv, io = {}) {
   } catch (e) { error(e.message); return 2; }
 }
 
-if (isMain(import.meta)) process.exitCode = await main(process.argv.slice(2));
+if (isMain(import.meta)) {
+  guardArgs("score:seed", USAGE);
+  process.exitCode = await main(process.argv.slice(2));
+}
