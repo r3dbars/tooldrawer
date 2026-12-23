@@ -2,11 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { VERSION } from "../src/version.js";
 import { VERSION as PACKAGE_VERSION } from "../packages/tooldrawer/src/version.mjs";
 import { diagnostics } from "../src/tools/capabilities.js";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const json = (file) => JSON.parse(readFileSync(join(root, file), "utf8"));
 const version = json("package.json").version;
 

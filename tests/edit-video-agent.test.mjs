@@ -3,6 +3,7 @@
 // Every picture carries its frame number, so a saved file shows what it kept.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import {
   AudioSample, BlobSource, BufferTarget, CustomAudioDecoder, CustomAudioEncoder, CustomVideoDecoder, CustomVideoEncoder, EncodedAudioPacketSource,
   EncodedPacket, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, VideoSample, registerDecoder, registerEncoder,
@@ -256,7 +257,7 @@ test("a failed analysis or save gives a message that can be shown", async () => 
 
 test("the bundle is one browser module without the page, its reports or Node", async () => {
   const { outputFiles: [{ text }], metafile } = await build({
-    entryPoints: ["src/tools/edit-video/agent.js"], absWorkingDir: new URL("..", import.meta.url).pathname,
+    entryPoints: ["src/tools/edit-video/agent.js"], absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
     bundle: true, minify: true, write: false, metafile: true, platform: "browser", format: "esm", target: "es2022", logLevel: "error",
   });
   assert.match(text, /new URL\("\.\/worker\.js",import\.meta\.url\)/);

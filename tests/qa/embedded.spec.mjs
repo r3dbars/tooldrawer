@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import models from "../../src/tools/model-files.json" with { type: "json" };
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
@@ -765,7 +766,7 @@ test("@mcp @transcribe @connectors @mic Grok Bot iPhone records through the phon
   const chooser = page.waitForEvent("filechooser");
   await panel.locator("#tx-recBtn").click();
   await expect(panel.locator("#tx-err")).toHaveText(/blocks the microphone, so Record uses your camera to capture sound/);
-  await (await chooser).setFiles(new URL("../../public/examples/jfk.wav", import.meta.url).pathname);
+  await (await chooser).setFiles(fileURLToPath(new URL("../../public/examples/jfk.wav", import.meta.url)));
   await expect(panel.locator("#tx-output")).toHaveText(/my fellow Americans,? ask not what your country can do for you/i, { timeout: 240_000 });
   await expect(panel.getByText(/recording\.wav/)).toBeVisible();
   // Later taps go straight to the capture screen.

@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
@@ -329,7 +330,7 @@ test("the guide lists every error code the package can give, with its exit code"
 });
 
 test("the generated client section of install-links.md is up to date", () => {
-  execFileSync(process.execPath, [new URL("../scripts/render-install-links.mjs", import.meta.url).pathname, "--check"], { stdio: "pipe" });
+  execFileSync(process.execPath, [fileURLToPath(new URL("../scripts/render-install-links.mjs", import.meta.url)), "--check"], { stdio: "pipe" });
 });
 
 test("the README pairs each featured web tool with its listed call and guide", async () => {

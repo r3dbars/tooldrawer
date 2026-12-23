@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { appIconSvg, appIconDarkSvg } from "../src/brand.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { serverCard } from "../src/worker/server-card.js";
 
-const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
+const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const PUBLIC_DIR = path.resolve(ROOT, "public/");
 const ORIGIN = "https://tooldrawer.app";
 const PNG_MAGIC = "89504e470d0a1a0a";

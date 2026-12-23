@@ -1,11 +1,12 @@
 // Opt-in inference timings (--voice, --transcribe). Real models run in Chrome; weights come from
 // dist/qa-models when present (npm run models -- --cache). Runtime scripts still need a connection.
 import { existsSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { launch } from "./mcp-perf-app.mjs";
 import { serveWorker, serveModels, routeModels, routePublic } from "./mcp-perf-serve.mjs";
 import { loadWorker } from "./mcp-perf-server.mjs";
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SCRIPT_A = "The red kite flew home over the quiet harbor. Everyone waved from the pier as the evening bell rang.";
 const SCRIPT_B = "A small boat crossed the bay at dawn. The fishermen sang while the gulls circled overhead.";
 
