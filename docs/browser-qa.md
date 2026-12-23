@@ -33,7 +33,7 @@ The browser config runs one worker, no retries, and fails on `test.only`. A pass
 
 ## The required set
 
-Run `npm run qa:required` before a release and after any change to a tool, the panel or the shared kit. It takes a few minutes and runs the tests tagged `@required`: each tool does one real job on the website and one in a simulated chat panel, with its own sample and model, and the test checks the file it saved. The command prints one line per tool and surface and fails when a tool has no run, or one that failed or was skipped. Give it a `QA_PORT` and a heavy-job slot like any other browser run.
+Run `npm run qa:required` before a release and after any change to a tool, the panel or the shared kit. It takes a few minutes and runs the tests tagged `@required`: each tool does one real job on the website and one in a simulated chat panel, with its own sample and model, and the test checks the file it saved. Text to Speech has four more, for what can go wrong while it speaks: a cancel, a new voice, a script that plays while it is still being made and a graphics card that fails. The command prints one line per tool and surface and fails when a tool has no run, or one that failed or was skipped. Give it a `QA_PORT` and a heavy-job slot like any other browser run.
 
 `npm run release` refuses a commit without these scores, and `npm run score:candidate` makes them ([release gate](agent-loop.md#release-gate)). `npm run check` does not run a browser. A new tool needs a `@required` test on both surfaces; `tests/qa-required.test.mjs` names the one that is missing.
 

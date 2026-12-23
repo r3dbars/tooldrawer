@@ -374,7 +374,7 @@ test("@voice a voice changed before, during and after an early render is the onl
   await playAll(page, sentences, "af_bella");
 });
 
-test("@voice Play right after a voice change during the early render plays only the new voice", async ({ page }) => {
+test("@voice Play right after a voice change during the early render plays only the new voice", { tag: "@required" }, async ({ page }) => {
   await openSite(page, 0.6, true);
   await write(page, script);
   await starts(page, 1);
@@ -522,7 +522,7 @@ test("@voice losing the GPU during an early render moves to the CPU, and Play ke
   expect((await backends(page)).filter(Boolean)).toHaveLength(1);
 });
 
-test("@voice Play while the early render loses the GPU plays each word once, all from the CPU", async ({ page }) => {
+test("@voice Play while the early render loses the GPU plays each word once, all from the CPU", { tag: "@required" }, async ({ page }) => {
   const events = await reports(page);
   await openSite(page, 0.6, true);
   await page.evaluate(() => { window.loseGPU = true; });
