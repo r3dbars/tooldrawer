@@ -295,6 +295,7 @@ test("a Kokoro ONNX weights write that fails is noted once as a model_cache reco
 // Kitten and Phonon reach the worker as text. Run that text with eight bytes for each pinned file.
 const refuse = (name) => async () => { throw new DOMException("Not today", name); };
 const empty = { match: async () => undefined, put: async () => {}, delete: async () => true };
+const roomFor = (fits) => async () => ({ ...empty, put: async (url) => { if (!fits(url)) throw new DOMException("Not today", "QuotaExceededError"); } });
 const { weights, tokenizer, config } = phononRuntime().phononAssets();
 for (const [name, runtime, files] of [
   ["kitten", kittenRuntime, kittenRuntime().kittenAssets().map(([url, sha256]) => ({ url, sha256 }))],
@@ -312,7 +313,8 @@ for (const [name, runtime, files] of [
     ["storage refused", refuse("SecurityError"), "model_cache", "cache_unavailable"],
     ["saved copy unreadable", async () => ({ ...empty, match: async () => ({ arrayBuffer: refuse("NotReadableError") }) }), "model_cache", "cache_unavailable"],
     ["saved copy damaged", async () => ({ ...empty, match: async () => new Response("damaged!") }), "model_verify", "hash_mismatch"],
-    ["disk full", async () => ({ ...empty, put: refuse("QuotaExceededError") }), "model_cache", "quota_exceeded"],
+    ["no room for the model", roomFor((url) => url !== files[0].url), "model_cache", "quota_exceeded"],
+    ["room for the model only", roomFor((url) => url === files[0].url), "model_cache", "quota_exceeded"],
   ]) {
     const notes = [], downloaded = [];
     const fetch = async (url) => { downloaded.push(url); return new Response(served.get(url)); };
