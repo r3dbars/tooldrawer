@@ -76,8 +76,6 @@ test("rejected audio calls keep the target but open nothing", async () => {
   assert.deepEqual(audio(badLink), ["transcribe", "none"]);
   const extra = await record("open_tool", { tool_id: "clean-audio", text: "x" }, rejected("unsupported_key"));
   assert.deepEqual([...audio(extra), extra.missing_capability], ["clean-audio", "none", "unknown_input_key"]);
-  const focused = await record("open_tool", { tool_id: "voice" }, rejected("unavailable"));
-  assert.deepEqual([...audio(focused), focused.missing_capability], ["voice", "none", "unavailable"]);
 });
 
 test("other calls gain no audio properties", async () => {

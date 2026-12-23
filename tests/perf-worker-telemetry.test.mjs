@@ -421,7 +421,7 @@ test("rpcSummary resolves direct, open_tool, find_tool, and rejected calls accur
   assert.equal(s3.first, "cutout");
   assert.equal(s3.count, 1);
 
-  const s4 = rpcSummary({ method: "initialize" }, tagReply(new Response("{}"), null, -32602, "unknown_tool"));
+  const s4 = rpcSummary({ method: "initialize" }, tagReply(new Response("{}"), null, -32602, "unsupported_key"));
   assert.equal(s4.mode, "rejected");
-  assert.equal(s4.reason, "unknown_tool");
+  assert.equal(s4.reason, "unsupported_key");
 });

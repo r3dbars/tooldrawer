@@ -301,7 +301,7 @@ async function continueSession(header, secret, edition) {
 // message or an argument can never reach it.
 export const MCP_ERROR_MESSAGES = Object.freeze([
   "unknown_tool", "object_required", "missing", "unsupported_key", "null_value", "wrong_type",
-  "invalid_value", "unavailable", "error", "exception", "other",
+  "invalid_value", "error", "exception", "other",
 ]);
 const MCP_ERROR_MESSAGE_SET = new Set(MCP_ERROR_MESSAGES);
 export function mcpErrorMessage(value) {
@@ -354,17 +354,13 @@ function intentProps(name, query, tool) {
   return { intent: "unknown", intent_source: "none" };
 }
 
-// Bounded reason a call found no usable tool: a search miss, a known tool
-// that is not available here, an unknown tool, or an unknown input key.
+// Bounded reason a call found no usable tool: a search miss, an unknown tool
+// or an unknown input key.
 function missingCapability(outcome, tool, reason) {
   if (!tool) return "unknown_tool";
   if (outcome === "no_matches") return "no_match";
   if (outcome === "not_found") return "unknown_tool";
-  if (outcome === "-32602") {
-    if (reason === "unsupported_key") return "unknown_input_key";
-    if (reason === "unavailable" || reason === "unknown_tool") return reason;
-  }
-  return undefined;
+  if (outcome === "-32602" && reason === "unsupported_key") return "unknown_input_key";
 }
 
 // Argument shape: counts, types and size bands. Never values, never unknown key names.

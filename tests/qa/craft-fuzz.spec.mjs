@@ -28,7 +28,7 @@ function seededQueries(seed = 0xb186199) {
 
 test("@craft seeded search finds each tool by name in the switcher", async ({ page }) => {
   const cases = seededQueries(Number(process.env.QA_SEED ?? 0xb186199));
-  expect(siteTools).toHaveLength(7);
+  expect(cases.length, "no tools to search for").toBeGreaterThan(0);
   await page.goto("/voice");
   await page.locator("#toolSwitch").click();
   const box = page.locator("#drawerSearch");

@@ -190,11 +190,7 @@ export function rpcSummary(msg, response) {
   const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
   const count = tag ? tag.count : 0;
   const rawFirst = tag ? tag.first : undefined;
-  const rawReason = tag ? tag.reason : undefined;
-  const reason =
-    rawReason === "unsupported_key" || rawReason === "unavailable" || rawReason === "unknown_tool"
-      ? rawReason
-      : undefined;
+  const reason = tag?.reason === "unsupported_key" ? tag.reason : undefined;
   const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
   const rejected = outcome === "-32602";
 
