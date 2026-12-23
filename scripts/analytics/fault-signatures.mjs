@@ -14,9 +14,9 @@ import { COHORT_KEYS } from "../loop/contracts.mjs";
 import { MCP_METHODS } from "../../src/worker/observability.js";
 
 // Stages a cause can name: the error stages (src/telemetry/vocab.js ERROR_STAGES), the run stages
-// a tab note keeps (RUN_MARK_STAGES), and two for the server: `server` (a Worker route failed)
-// and `delivery` (telemetry could not reach PostHog or Sentry).
-export const SERVER_STAGES = Object.freeze(["server", "delivery"]);
+// a tab note keeps (RUN_MARK_STAGES), and three for the server: `mcp` (an MCP request failed),
+// `server` (a Worker route failed) and `delivery` (telemetry could not reach PostHog or Sentry).
+export const SERVER_STAGES = Object.freeze(["mcp", "server", "delivery"]);
 
 const HTTP_5XX_LIST = ["http_500", "http_502", "http_503", "http_504", "http_5xx"];
 const HTTP_5XX = HTTP_5XX_LIST;

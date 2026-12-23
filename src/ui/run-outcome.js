@@ -20,7 +20,7 @@ const LABEL = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const CODES = new Set(ERROR_CODES);
 const STAGES = new Set(OUTCOME_STAGES);
 const KINDS = new Set(OUTPUT_KINDS);
-// run_finished actions (src/worker/observability.js) to the three statuses.
+// run_finished actions (src/worker/event-schema.js) to the three statuses.
 const STATUS = {
   __proto__: null,
   ready: "ok", step_complete: "ok", empty: "ok",

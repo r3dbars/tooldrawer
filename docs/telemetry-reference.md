@@ -567,7 +567,7 @@ All lists live in [src/telemetry/vocab.js](../src/telemetry/vocab.js). Scrubbing
 | --- | --- |
 | Model | `model_fetch`, `model_cache`, `model_verify`, `model_decode`, `model_session`, `model_infer` |
 | Input and work | `input_read`, `input_decode`, `run`, `output`, `export`, `playback`, `record` |
-| Environment | `host`, `panel`, `mcp`, `worker`, `storage`, `network`, `ui` |
+| Environment | `host`, `panel`, `worker`, `storage`, `network`, `ui` |
 | Uncaught | `script`, `promise` |
 
 An unknown stage becomes `ui`. For model failures the engine picks the stage from the fixed code first (storage codes are `model_cache`, hash and size are `model_verify`, format and parse are `model_decode`, `worker_*` is `worker`, session, GPU, Wasm and memory are `model_session`, network and module loading are `model_fetch`), then a stage hint from the worker, then how far the load got.

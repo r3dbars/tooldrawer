@@ -583,7 +583,7 @@ function clean(data, keys) {
 function backendLabel(v) {
   if (typeof v !== "string" || !v) return undefined;
   v = v.toLowerCase();
-  return v === "js" ? "javascript" : v === "webgl2" ? "webgl" : BACKENDS.includes(v) ? v : "other";
+  return v === "js" ? "javascript" : BACKENDS.includes(v) ? v : "other";
 }
 
 // Per-tool model context. One card or page can run several tools, so the

@@ -68,7 +68,7 @@ export const ERROR_CODES = [
 export const ERROR_STAGES = [
   "model_fetch", "model_cache", "model_verify", "model_decode", "model_session", "model_infer",
   "input_read", "input_decode", "run", "output", "export", "playback", "record",
-  "host", "panel", "mcp", "worker", "storage", "network", "ui", "script", "promise",
+  "host", "panel", "worker", "storage", "network", "ui", "script", "promise",
 ];
 
 // Where in our own code a caught error was reported (`err_site`), and the code

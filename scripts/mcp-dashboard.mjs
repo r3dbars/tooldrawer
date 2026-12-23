@@ -58,7 +58,7 @@ export const insights = [
   trend("First search suggestion", "Top result only. Agents can choose a different tool.", call, "top_match", [
     eq("route", "search"),
   ]),
-  trend("Inputs provided", "Panel launch, text prefill or video link. Values are excluded.", call, "input_kind", [
+  trend("Inputs provided", "Panel launch or text prefill. Values are excluded.", call, "input_kind", [
     eq("route", "^(open|direct)$", "regex"),
   ]),
   trend(

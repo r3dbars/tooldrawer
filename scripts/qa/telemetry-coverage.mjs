@@ -34,7 +34,7 @@ export const WEB_ITEMS = ["valid", "tool_opened", "run_started", "capability", "
 export const MODEL_ITEMS = ["model_load", "load", "backend", "model_rev", "model_variant", "runtime", "run_backend"];
 // A run ending names where it ran, cold or on a prepared worker: a backend the page could name
 // (`other` is a gap) or `none` for a run with no model load that computed nothing.
-export const COMPUTE_BACKENDS = ["javascript", "webgpu", "wasm", "webgl"];
+export const COMPUTE_BACKENDS = ["javascript", "webgpu", "wasm"];
 // Required items for one CLI command run with TOOLDRAWER_DIAGNOSTICS=1.
 // `cohort`: CPU architecture, Node major, OS major and the random process ID that group rows.
 export const CLI_ITEMS = ["reported", "valid", "accepted", "command", "outcome", "durations", "delivery", "cohort",
