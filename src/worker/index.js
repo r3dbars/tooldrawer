@@ -1291,12 +1291,6 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
   }
 }
 
-function brandSlogan() {
-  return typeof BRAND?.slogan === "string" && BRAND.slogan.trim()
-    ? BRAND.slogan.trim()
-    : "Your AI is the brain. ToolDrawer is the hands.";
-}
-
 const SEARCH_PAGE_PATHS = SEARCH_PAGES.map(page => page.path);
 const WEBSITE_TOOL_IDS = new Set(websiteCatalog.map(t => t.id));
 const INDEXED_SEARCH_PAGE_PATHS = SEARCH_PAGES.filter(page => WEBSITE_TOOL_IDS.has(page.tool)).map(page => page.path);
@@ -1306,8 +1300,6 @@ const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH
 const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set([...publicPaths, "/support", "/pro"]);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
-const HEALTH_BRAND = typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer";
-const HEALTH_SLOGAN = brandSlogan();
 const HEALTH_TOOLS = TOOLS.map((t) => t.name);
 const HEALTH_LIVE_IDS = LIVE_TOOLS.map((t) => t.id);
 const HEALTH_TOTAL = CATALOG_LIST.length;
@@ -1665,8 +1657,8 @@ async function getHealthJsonBytes(origin, release) {
       release,
       name: SERVER_INFO.name,
       version: SERVER_INFO.version,
-      brand: HEALTH_BRAND,
-      slogan: HEALTH_SLOGAN,
+      brand: BRAND.name,
+      slogan: BRAND.slogan,
       mcpUrl,
       claudeDomain: await computeClaudeDomain(mcpUrl),
       tools: HEALTH_TOOLS,

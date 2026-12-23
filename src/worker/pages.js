@@ -11,7 +11,6 @@ import { retiredTool } from "../tools/tool-names.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import * as build from "./html.generated.js";
 
-const EM_DASH = /\u2014/g;
 const ESC_TEST = /[\u2014&<>"']/;
 const ESC_ALL = /[\u2014&<>"']/g;
 const ESC_MAP = {
@@ -22,10 +21,6 @@ const ESC_MAP = {
   '"': "&quot;",
   "'": "&#39;",
 };
-
-function clean(value) {
-  return String(value ?? "").replace(EM_DASH, " - ");
-}
 
 function escapeHtml(value) {
   const s = String(value ?? "");
@@ -38,13 +33,8 @@ function jsonEscapeFragment(str) {
   return JSON_ESC_TEST.test(str) ? JSON.stringify(str).slice(1, -1).replaceAll("<", "\\u003c") : str;
 }
 
-const BRAND_NAME = typeof BRAND?.name === "string" && BRAND.name ? clean(BRAND.name) : "ToolDrawer";
-const BRAND_SLOGAN =
-  typeof BRAND?.slogan === "string" && BRAND.slogan
-    ? clean(BRAND.slogan)
-    : "Your AI is the brain. ToolDrawer is the hands.";
-const ESC_BRAND_NAME = escapeHtml(BRAND_NAME);
-const ESC_BRAND_SLOGAN = escapeHtml(BRAND_SLOGAN);
+const ESC_BRAND_NAME = escapeHtml(BRAND.name);
+const ESC_BRAND_SLOGAN = escapeHtml(BRAND.slogan);
 const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
 
 // Precompute catalog partitions and path lookup once at module load.
