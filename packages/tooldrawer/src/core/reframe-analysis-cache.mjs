@@ -24,7 +24,6 @@ export const DEFAULT_MAX_TOTAL_BYTES = 64 * 2 ** 20;
 export const DEFAULT_TTL_MS = 7 * 86_400_000;
 
 const FINGERPRINT_BYTES = 65_536;
-const UNWRITABLE_CODES = new Set(["EACCES", "EPERM", "EROFS", "ENOSPC", "EDQUOT", "ENOTDIR"]);
 
 export const reframeAnalysisCacheDir = () => join(getCacheDir(), REFRAME_ANALYSIS_FOLDER);
 
@@ -205,8 +204,7 @@ export async function writeCachedAnalysis(key, gzBytes, {
     await atomicWriteFile(filePath, bytes, { mode: 0o600, preserveMode: true });
     const stamp = new Date(now);
     await utimes(filePath, stamp, stamp).catch(() => {});
-  } catch (err) {
-    if (UNWRITABLE_CODES.has(err?.code)) return false;
+  } catch {
     return false;
   }
 

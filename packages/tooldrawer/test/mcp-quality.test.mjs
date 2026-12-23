@@ -272,7 +272,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
         assert.match(text, /only (when|replaces if) overwrite is true|requires overwrite=true/i, `${label}: say that it keeps an existing file`);
       }
       assert.match(text, /\b[Rr]eturns?\b/, `${label}: describe the return value`);
-      assert.match(text, /\b(download|network|offline|uploaded|youtube\.com)/i, `${label}: say what leaves the machine`);
+      assert.match(text, /\b(download|network|offline|uploaded)/i, `${label}: say what leaves the machine`);
       for (const [, other] of text.matchAll(/\(use ([a-z_]+)/g)) {
         assert.ok(names.has(other), `${label}: points to unknown tool ${other}`);
         assert.notEqual(other, tool.name, `${label}: points to itself`);

@@ -24,7 +24,7 @@ import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 const MAX_TAKES = 32;
 const BATCH_STEPS = LOCAL_TOOLS.map((tool) => tool.cliName);
 
-// Process-wide queue so concurrent heavy ONNX/WASM/OCR calls never OOM or corrupt shared sessions.
+// Process-wide queue so concurrent heavy ONNX/WASM calls never OOM or corrupt shared sessions.
 // A failed or cancelled job can never poison the queue.
 let inferenceQueue = Promise.resolve();
 
@@ -225,8 +225,8 @@ const FULL_RESULT = z
 // Annotations describe the whole tool, not one call. A tool that can write a file is not
 // read-only, and since it can replace a file already at its output path (overwrite: true) it is destructive.
 // Repeating a call with the same arguments leaves the same file (it is rewritten with overwrite: true
-// and refused without), so writers are idempotent unless they name a new file each time. Model downloads come from ToolDrawer's own pinned
-// mirror and do not make a tool open-world; reaching public sites such as YouTube does.
+// and refused without), so writers are idempotent unless they name a new file each time. A tool
+// fetches nothing but its pinned model files, so no tool is open-world.
 const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
   readOnlyHint: false,
   destructiveHint: true,
