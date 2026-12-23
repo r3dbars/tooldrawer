@@ -257,7 +257,8 @@ test("the real repo maps a source file to its own test and shared files to the C
     if (!source.includes("readdir")) return [];
     // A test may call its throwaway folder root too. The repo's own comes from import.meta.url.
     const root = /const (root|ROOT) = .*import\.meta\.url/.exec(source)?.[1];
-    const named = [...source.matchAll(/\((?:(\w+), )?"([\w.-]+)"\)/g)].filter(m => !m[1] || m[1] === root).map(m => m[2]);
+    // A method call such as img.getAttribute("src") names no folder. A function such as walk() does, also after "...".
+    const named = [...source.matchAll(/(?<!\w|(?<!\.)\.)\w+\("([\w.-]+)"\)|\((\w+), "([\w.-]+)"\)/g)].filter(m => m[1] || m[2] === root).map(m => m[1] ?? m[3]);
     return named.filter(d => repo.some(r => r.startsWith(d + "/")) && !affected(first.graph, [d + "/new.js"]).has(f)).map(d => `${f}: "${d}"`);
   });
   assert.deepEqual(unpicked, [], 'check:fast does not pick these tests for a new file in the folder they read. Write it with a slash: "src/".');
