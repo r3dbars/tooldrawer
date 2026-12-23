@@ -264,6 +264,9 @@ test("every LOCAL_CLI_EXAMPLES command is accepted by the CLI", async () => {
   for (const [id, command] of Object.entries(LOCAL_CLI_EXAMPLES)) {
     assert.match(command, /^npx -y tooldrawer \S/, id);
     await assertCliCommands(`LOCAL_CLI_EXAMPLES.${id}`, command);
+    const local = LOCAL_TOOLS.find((tool) => tool.cliName === command.split(" ")[3]);
+    const page = ORIGIN + LIVE.find((tool) => tool.id === id).path;
+    assert.equal(local.mcpEmptyInput.webUrl, page, `${local.mcpName}: its mcpEmptyInput in the package's catalog has to name ${page}`);
   }
 });
 

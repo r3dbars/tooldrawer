@@ -73,9 +73,9 @@ describe("saved results", () => {
     assert.equal(new AjvJsonSchemaValidator().getValidator(findTool(name).jsonSchema.output)(body).errorMessage, undefined, name);
 
   for (const { cliName: name } of LOCAL_TOOLS) {
-    const args = saved[name];
-    assert.ok(args && RESULTS[name], `add ${name} to RESULTS and saved in this file`);
     it(`${name} --json is a short receipt with the path, and --full has every field`, async () => {
+      const args = saved[name];
+      assert.ok(args && RESULTS[name], `add ${name} to RESULTS and saved in this file`);
       const short = await json([...args, "--json"]);
       assert.equal(short.code, 0, short.stdout);
       assert.equal(short.body.ok, true);

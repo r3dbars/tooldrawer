@@ -297,22 +297,22 @@ export function createMcpServer({
   );
   // Empty arguments are a request for guidance, never a processing attempt.
   // Handle them before diagnostics, model loading, or resolving input paths.
+  // The catalog has the address of each page. This says what to do there.
   const browser = {
-    speak: ["voice", "Paste your English script, choose a voice, listen and save the WAV."],
-    transcribe: ["transcribe", "Choose a recording or record English speech. Replay it to check the words, then copy the text or save a TXT file."],
-    "clean-audio": ["clean-audio", "Choose your speech recording, compare Original and Cleaned, then save the WAV."],
-    cutout: ["cutout", "Choose a photo, inspect the subject edges and save the transparent PNG."],
-    upscale: ["upscale", "Choose a small image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check fine edges at 100% and save the enlarged PNG."],
-    "edit-video": ["edit-video", "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB."],
-    "reframe-video": ["reframe-video", "Use desktop Chrome. Choose a wide video up to 30 minutes, play the vertical preview, change any scene that follows the wrong person and save the video. The first use downloads about 23 MB."],
+    speak: "Paste your English script, choose a voice, listen and save the WAV.",
+    transcribe: "Choose a recording or record English speech. Replay it to check the words, then copy the text or save a TXT file.",
+    "clean-audio": "Choose your speech recording, compare Original and Cleaned, then save the WAV.",
+    cutout: "Choose a photo, inspect the subject edges and save the transparent PNG.",
+    upscale: "Choose a small image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check fine edges at 100% and save the enlarged PNG.",
+    "edit-video": "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB.",
+    "reframe-video": "Use desktop Chrome. Choose a wide video up to 30 minutes, play the vertical preview, change any scene that follows the wrong person and save the video. The first use downloads about 23 MB.",
   };
   const measured = (tool, fn) => wrapHandler((args, extra) => {
     if (browser[tool]) {
       if (Object.keys(args).length === 0) {
-        const [path, next] = browser[tool];
-        const webUrl = "https://tooldrawer.app/" + path;
-        const note = "No input was processed or file created. Open " + webUrl + " to work privately in your browser. " + next;
-        return { structuredContent: { status: "awaiting_input", completed: false, webUrl, note }, content: [{ type: "text", text: note }] };
+        const { mcpEmptyInput } = findTool(tool);
+        const note = `No input was processed or file created. Open ${mcpEmptyInput.webUrl} to work privately in your browser. ${browser[tool]}`;
+        return { structuredContent: { ...mcpEmptyInput, note }, content: [{ type: "text", text: note }] };
       }
       if (tool === "speak" && !args.text && !args.takeId) throw inputError("Supply English text or a previous takeId, or pass {} for the browser link.");
       if (tool !== "speak" && !args.inputPath) throw inputError("Provide inputPath to process a local file, or pass {} for the browser link.");

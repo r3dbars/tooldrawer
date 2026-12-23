@@ -11,20 +11,10 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 import sharp from "sharp";
+import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-
-const EXPECTED_TOOLS = [
-  "clean_audio",
-  "cutout",
-  "edit_video",
-  "reframe_video",
-  "run_batch",
-  "speak",
-  "transcribe",
-  "upscale",
-];
 
 function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
@@ -241,9 +231,9 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 8 expected MCP tools", async () => {
+  it("lists every tool in the catalog", async () => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), EXPECTED_TOOLS, `Unexpected MCP tool list (stderr:\n${stderrOutput})`);
+    assert.deepEqual(tools.map((t) => t.name), [...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName), `server stderr:\n${stderrOutput}`);
   });
 
   it("runs speak and supports takeId revision at a different speed", async () => {
