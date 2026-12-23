@@ -140,7 +140,7 @@ test("the CPU policy names its reason, first match first", async t => {
     assert.equal(["save_data", "slow_net"].includes(reason), deferVoiceDownload(nav.connection), JSON.stringify(nav));
   }
   const iphone = { ...DESKTOP, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)", platform: "iPhone" };
-  assert.equal(cpuPolicyReason(iphone, { allowIPhoneGPU: true }), undefined, "only measurement scripts ask for an iPhone GPU");
+  assert.equal(cpuPolicyReason(iphone, { allowIPhoneGPU: true }), undefined, "only code in scripts/ asks for an iPhone GPU");
   assert.equal(cpuPolicyReason(null), undefined, "a missing navigator never throws");
 });
 

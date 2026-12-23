@@ -88,7 +88,7 @@ export const helperCount = (left, n = navigator) =>
     : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
 
 // Q8 Moonshine measured faster on WASM. Phones and tablets keep the voice on
-// the CPU. Only measurement scripts pass allowIPhoneGPU: the GPU crashed the
+// the CPU. Only code in scripts/ passes allowIPhoneGPU: the GPU crashed the
 // page on a real iPhone, see docs/local-runtime-plan.md.
 // Resolves {gpu, reason}: reason is a CPU_REASONS label when gpu is false.
 // The adapter request is shared with the page's capability report
