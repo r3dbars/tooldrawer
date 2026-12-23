@@ -734,7 +734,7 @@ The precision of a file whose name does not state it was read from the file once
 | Shared engine, Kokoro | Kokoro | `fp32` on WebGPU, `q8` on Wasm, `compact` when the compact file served it | `kokoro-js-1-2-1` |
 | Shared engine, Moonshine | Moonshine | `q8` | `transformers-4-3-2` |
 | Shared engine and forwarded records, Kitten | Kitten Nano 0.8 int8 or Nano 0.2 (the worker's record says which) | `q8` | `ort-1-22-0` |
-| Shared engine and forwarded records, Phonon | Phonon 31M | `q8` | `phonon-tts-0-10-0` |
+| Shared engine and forwarded records, Phonon | Phonon 31M | `q8` | `phonon-0-10-0` |
 | JavaScript Kokoro and Moonshine workers | Kokoro, Moonshine | `q8` | `tooldrawer-js` |
 | Cutout on the CPU | ormbg | `q8` | `transformers-4-3-2` |
 | Cutout on the GPU | ormbg | `fp16`, or `fp32` on a GPU without `shader-f16`. The same `q8` file downloads and the worker widens it, so this is what ran, not what was downloaded. | `ort-1-31-0-dev-20260914` |
