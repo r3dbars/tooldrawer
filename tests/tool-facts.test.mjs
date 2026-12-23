@@ -1,18 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
 import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "../src/tools/drawers.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { guides, guideFacts, VOICE_COUNT } from "../src/guides.js";
 import { SEARCH_PAGES } from "../src/search-pages.js";
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import { PANELS } from "../scripts/check-fast.mjs";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "../src/tools/quick-voices.js";
 import { firstRun } from "../src/connectors.js";
 import { outputName } from "../src/tools/controls.js";
-import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
-import { PANELS } from "../scripts/check-fast.mjs";
 
 const models = JSON.parse(readFileSync(new URL("../src/tools/model-files.json", import.meta.url)));
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
@@ -98,7 +98,7 @@ test("the tool table in AGENTS.md names the calls, commands and files the code u
   assert.deepEqual(rows.sort(), TOOLS_CATALOG.map(tool => [tool.name, tool.id, tool.mcpToolName, commands[tool.id] ?? "none", PANELS[tool.id]]).sort());
   // The two sentences under the table.
   for (const { cliName, mcpName } of LOCAL_TOOLS) {
-    assert.ok(existsSync(new URL(`../packages/tooldrawer/src/tools/${cliName}.mjs`, import.meta.url)), cliName);
+    assert.ok(read(`packages/tooldrawer/src/tools/${cliName}.mjs`));
     assert.equal(mcpName, cliName.replaceAll("-", "_"));
   }
 });
