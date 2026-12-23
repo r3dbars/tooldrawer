@@ -5,7 +5,7 @@ import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { EXIT, scriptOf, benchCandidates, compareCandidates, findingCandidates, fixArgs, marginOf, mergeCandidates, parseArgs, plan, protectFor,
+import { EXIT, scriptOf, benchCandidates, compareCandidates, findingCandidates, fixArgs, marginOf, mergeCandidates, optionsFrom, plan, protectFor,
   reapAutoRuns, renderTargetBrief, skipReason, targetCandidates, targetId, writeBriefs, latestScores, offBaseHeads } from "../scripts/loop/auto.mjs";
 import { EXIT as FIX_EXIT } from "../scripts/loop/fix.mjs";
 import { interruptRun, listRuns, readLock, reapRuns, takeRunLock, writeJson } from "../scripts/loop/runs.mjs";
@@ -133,7 +133,7 @@ test("targets with a goal rank by the room left to it, after failing ones; a tar
   assert.match(renderTargetBrief(far), /\| goal \| 0\.9 \(44\.4% of the way still to go\) \|/);
 });
 
-test("loop:auto --dry-run ranks every hill-climb target in scripts/loop/targets.mjs from the score store", () => {
+test("loop:auto without --run ranks every hill-climb target, starts nothing and says what --run would cost", () => {
   const dir = mkdtempSync(join(tmpdir(), "loop-auto-dry-"));
   const home = join(dir, "home"), store = join(home, "scores");
   mkdirSync(store, { recursive: true });
@@ -143,8 +143,9 @@ test("loop:auto --dry-run ranks every hill-climb target in scripts/loop/targets.
     { ...rec("bench.transcribe-hard", "transcribe", "wer_hard", 0.75, null, { better: "lower" }), commit: "b".repeat(40), at },
     { ...rec("mcp-perf", null, "app.app.1x.not_ready", 0, null, { unit: "count", better: "lower" }), commit: "b".repeat(40), at },
   ].map(r => JSON.stringify(r)).join("\n") + "\n");
-  const r = spawnSync(process.execPath, [AUTO, "--dry-run", "--json", "--max", "2"], { encoding: "utf8",
+  const auto = (...args) => spawnSync(process.execPath, [AUTO, ...args], { encoding: "utf8",
     env: { ...process.env, TOOLDRAWER_LOOP_HOME: home, TOOLDRAWER_LOOP_ROOT: dir } });
+  const r = auto("--json", "--max", "2");
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout);
   const targets = out.candidates.filter(c => c.source === "target");
@@ -155,7 +156,16 @@ test("loop:auto --dry-run ranks every hill-climb target in scripts/loop/targets.
   assert.equal(out.candidates.find(c => c.id === "target.chat-panels-ready").skip, "already at its goal (0)");
   assert.equal(out.picks[0], "target.transcribe-hard-wer");
   assert.ok(out.briefs["dist/loop/briefs/target.transcribe-hard-wer.md"].includes("wer_hard"));
-  assert.ok(!existsSync(join(dir, "dist")), "a dry run writes nothing");
+  assert.match(auto("--max", "2").stdout, /\nNothing was started\. Add --run to start 2 fixers, at most \$5 each and \$10 in all\.\n$/);
+  assert.match(auto("--max", "1", "--max-budget-usd", "2").stdout, /Add --run to start 1 fixer, at most \$2\.\n$/);
+  // A mistyped id must not end in "nothing to do", and a mistyped flag must not start anything.
+  for (const [args, reason] of [[["--only", "transcribe-hard-wer,no-such-id"], /no-such-id/], [["--run", "--only", "no-such-id"], /no-such-id/],
+    [["--run", "--only", ""], /--only/], [["--run", "--max", "0"], /--max must be/], [["--run", "--bogus"], /Unknown option '--bogus'/]]) {
+    const refused = auto(...args);
+    assert.equal(refused.status, EXIT.broken, args.join(" "));
+    assert.match(refused.stderr, reason);
+  }
+  assert.ok(!existsSync(join(dir, "dist")) && !existsSync(join(home, "fix-runs")), "nothing was written");
 });
 
 test("field findings come from briefed or reverted ledger entries, with the brief's repro", () => {
@@ -237,9 +247,8 @@ test("fixArgs: repro, port, the target and its repeats, pass-through flags; defa
   // A field finding: its repro only.
   assert.deepEqual(fixArgs({ id: "f", source: "finding", check: "field", metric: "m", repro: "npm run qa -- voice", score: null }, {}, 9170),
     ["f", "--json", "--repro", "npm run qa -- voice", "--port", "9170"]);
-  assert.deepEqual(parseArgs(["--dry-run", "--max", "2", "--only", "a,b", "--no-pr"]), { dryRun: true, max: 2, only: ["a", "b"], pr: false });
-  assert.throws(() => parseArgs(["--max", "0"]), /positive/);
-  assert.throws(() => parseArgs(["--bogus"]), /Unknown option/);
+  const o = optionsFrom({ run: true, max: "2", only: "a, b", "no-pr": true, "cooldown-days": "0" });
+  assert.deepEqual([o.run, o.max, o.only, o.pr, o.slot, o.cooldownDays], [true, 2, ["a", "b"], false, true, 0]);
 });
 
 // ---- Locks and reaping ----
@@ -373,7 +382,7 @@ test("loop:fix SIGTERM mid-agent: the agent dies, the slot and base worktree go,
 
 // A real hill-climb target from scripts/loop/targets.mjs whose score command is an npm script.
 const KILL_TARGET = "transcribe-hard-wer";
-const autoArgs = ctx => [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.agent, "--no-pr", "--port", "9171"];
+const autoArgs = ctx => [AUTO, "--run", "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.agent, "--no-pr", "--port", "9171"];
 
 test("loop:auto SIGTERM mid-agent: exit 3, no lock, no slot, no base worktree; the next start removes the rest", async () => {
   const ctx = setup();
@@ -444,7 +453,7 @@ test("a second loop:auto exits 2 while the first holds the lock", async () => {
   const ctx = setup();
   const first = spawn(process.execPath, autoArgs(ctx), { env: ctx.env, stdio: "ignore" });
   await waitFor(() => agentPid(ctx), "the agent");
-  const second = spawnSync(process.execPath, [AUTO, "--max", "1"], { env: ctx.env, encoding: "utf8" });
+  const second = spawnSync(process.execPath, [AUTO, "--run", "--max", "1"], { env: ctx.env, encoding: "utf8" });
   assert.equal(second.status, EXIT.broken);
   assert.match(second.stderr, /auto is already running \(pid \d+/);
   first.kill("SIGINT");
@@ -495,7 +504,7 @@ execFileSync(process.execPath, ["score.mjs", (guard ? "guard." : "") + "bench.tr
 
 test("a fake-agent loop:auto pass runs loop:fix on a real target with --target and --repeat, and the ledger records the keep", () => {
   const ctx = e2eRepo();
-  const r = spawnSync(process.execPath, [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.fixAgent, "--no-pr", "--port", "9171", "--json"],
+  const r = spawnSync(process.execPath, [AUTO, "--run", "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.fixAgent, "--no-pr", "--port", "9171", "--json"],
     { env: ctx.env, encoding: "utf8", timeout: 240000 });
   assert.equal(r.status, EXIT.done, r.stderr.slice(-2000));
   const summary = JSON.parse(r.stdout);
@@ -538,7 +547,7 @@ test("a fake-agent loop:auto pass runs loop:fix on a real target with --target a
 
 test("a fake-agent loop:auto pass reverts an overfit: the target rises but its held-out guard drops", () => {
   const ctx = e2eRepo();
-  const r = spawnSync(process.execPath, [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.overfitAgent, "--no-pr", "--port", "9171", "--json"],
+  const r = spawnSync(process.execPath, [AUTO, "--run", "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.overfitAgent, "--no-pr", "--port", "9171", "--json"],
     { env: ctx.env, encoding: "utf8", timeout: 240000 });
   assert.equal(r.status, EXIT.done, r.stderr.slice(-2000));
   const res = JSON.parse(r.stdout).results[0];
@@ -583,12 +592,13 @@ test("a provider usage limit leaves the remaining briefs queued without starting
   const ctx = e2eRepo();
   const stub = join(ctx.dir, "claude");
   writeFileSync(stub, `#!/bin/sh
+echo "$@" > "${join(ctx.dir, "claude-args.txt")}"
 cat >/dev/null
 echo '{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"private detail"}'
 exit 1
 `);
   chmodSync(stub, 0o755);
-  const r = spawnSync(process.execPath, [AUTO, "--max", "2", "--only", KILL_TARGET + ",cutout-discovery", "--no-pr", "--json"],
+  const r = spawnSync(process.execPath, [AUTO, "--run", "--max", "2", "--only", KILL_TARGET + ",cutout-discovery", "--no-pr", "--json"],
     { env: { ...ctx.env, PATH: ctx.dir + ":" + ctx.env.PATH }, encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, EXIT.pick_broken, r.stderr);
   const s = JSON.parse(r.stdout);
@@ -596,6 +606,7 @@ exit 1
   assert.deepEqual(s.deferred, [s.picks[1].id]);
   assert.equal(s.status, "broken");
   assert.equal(s.results[0].reason, "agent usage limit reached");
+  assert.match(readFileSync(join(ctx.dir, "claude-args.txt"), "utf8"), / --max-budget-usd 5\n/, "the cap the plan names is the one the agent gets");
   assert.equal(listRuns({ home: ctx.home }).length, 1);
   assert.doesNotMatch(r.stdout, /private detail/);
   assert.deepEqual(slots(ctx), []);

@@ -638,7 +638,7 @@ The score store holds every record saved for a commit, including other gates' ru
 
 ## Hill-climb loop
 
-`npm run loop:auto` is one unattended pass of the whole loop: pick the weakest scores, brief them, run a fixer on each, and leave a pull request against `dev` only where the gates say keep. The owner reviews and merges. It never merges, releases, deploys, publishes or pushes to `main`.
+`npm run loop:auto` prints what the next pass would do and starts nothing. With `--run` it is one unattended pass of the whole loop: pick the weakest scores, brief them, run a fixer on each, and leave a pull request against `dev` only where the gates say keep. Each fixer is a real agent that may spend up to `--max-budget-usd` ($5 by default). The owner reviews and merges. It never merges, releases, deploys, publishes or pushes to `main`.
 
 1. **Start**: takes `locks/auto.lock` in the loop home, so two runs never overlap (exit 2 while a live run holds it; a dead holder's lock is replaced). Then it reaps: stale [heavy-job slots](#heavy-job-slots), `git worktree prune`, fix runs whose process is gone (recorded `interrupted`, slot freed, both worktrees removed), worktrees of `interrupted` runs and the empty `loop/fix-*` branches they leave, and folders under `worktrees/` that no run registered and nothing touched for 6 hours. A live run and a verdict's kept worktree are never touched.
 2. **Candidates**, merged and ranked:
@@ -661,10 +661,10 @@ The score store holds every record saved for a commit, including other gates' ru
 On SIGINT, SIGTERM, SIGHUP or a crash it sends SIGTERM to every fixer, which cleans up as in [Stopping a run](#fixer-loop), waits for them, cleans any whose supervisor died too, writes the summary and releases the lock. If loop:auto itself is killed with SIGKILL, each fixer sees its parent is gone within a second and stops itself; if everything is killed at once, the next start's reaper records the run as interrupted and removes what it left. Every path was proven with a fake agent that sleeps (`tests/loop-auto.test.mjs`).
 
 ```sh
-npm run loop:auto -- --dry-run                      # the ranked plan and the briefs it would write; starts nothing
-npm run loop:auto -- --dry-run --json
-npm run loop:auto                                   # up to 3 fixers, one at a time, PRs on keep
-npm run loop:auto -- --max 1 --only receipts-small-f1 --max-budget-usd 5 --no-pr
+npm run loop:auto                                   # the ranked plan and the briefs it would write; starts nothing
+npm run loop:auto -- --json                         # the same with every candidate
+npm run loop:auto -- --run                          # up to 3 fixers, one at a time, PRs on keep
+npm run loop:auto -- --run --max 1 --only transcribe-hard-wer --no-pr
 npm run loop:auto -- --reap                         # only the start's cleanup
 ```
 
@@ -767,7 +767,7 @@ Both run in `~/.local/share/tooldrawer-loop/runner`, a detached worktree at `ori
 | | Daily triage | Weekly auto-fix |
 | --- | --- | --- |
 | When | Every day 06:15 America/Chicago (`15 6 * * *`), before the working day | Sundays 02:30 (`30 2 * * 0`), when the slots are quiet |
-| Runs | `npm run loop:triage`, `npm run loop:ledger -- sync` (when present), `npm run loop:status -- --html …/status.html` | `npm run loop:auto -- --dry-run --max 3`, then `npm run loop:auto -- --max 3 --max-budget-usd 5 --max-minutes 240`, then `loop:status -- --html` |
+| Runs | `npm run loop:triage`, `npm run loop:ledger -- sync` (when present), `npm run loop:status -- --html …/status.html` | `npm run loop:auto -- --max 3`, then `npm run loop:auto -- --run --max 3 --max-budget-usd 5 --max-minutes 240`, then `loop:status -- --html` |
 | Reads | PostHog key (Keychain `posthog-personal-api-key`, query read scope), `gh` read-only, `git fetch` | `claude` login, `gh` login, git push access for `loop/fix-*` |
 | Writes | `dist/telemetry`, `dist/loop` in the runner; `ledger.jsonl`, `runs.jsonl`, `status.html` | `fix-runs/`, `worktrees/` (REVERT and BROKEN only), `scores/`, the ledger; `loop/fix-*` branches and pull requests against `dev` labelled `needs-owner-approval` |
 | Slots | none | one per fixer, one at a time; waits when all three are taken |

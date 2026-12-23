@@ -303,7 +303,8 @@ test("schedule packet: exact, bounded task definitions that never merge or relea
   assert.match(daily.prompt, /`npm run loop:triage`/);
   assert.match(daily.prompt, /Never run `npm run loop:fix` or `npm run loop:auto`/);
   assert.deepEqual(weekly.schedule.weekdays, [0]);
-  assert.match(weekly.prompt, new RegExp(`npm run loop:auto -- --max ${MAX_FIXES} --max-budget-usd ${FIXER_BUDGET_USD} --max-minutes \\d+`));
+  assert.match(weekly.prompt, new RegExp(`3\\. \`npm run loop:auto -- --max ${MAX_FIXES}\``));
+  assert.match(weekly.prompt, new RegExp(`4\\. \`npm run loop:auto -- --run --max ${MAX_FIXES} --max-budget-usd ${FIXER_BUDGET_USD} --max-minutes \\d+\``));
   assert.match(weekly.prompt, /needs-owner-approval/);
   assert.match(weekly.cost, new RegExp(`\\$${MAX_FIXES * FIXER_BUDGET_USD} per week`));
   const md = packetMarkdown();
