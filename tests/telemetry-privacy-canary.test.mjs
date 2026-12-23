@@ -687,7 +687,8 @@ test("chat host payloads with canaries reach no sink, before and after a detaile
   const s = sinks(t);
   // host-input.js imports the plain metrics module, so this test drives that one instance.
   const p = await page(t, s, { embedded: true, plain: true });
-  const { connectHost, reportHostError } = await import("../src/ui/host-input.js");
+  const { connectHost } = await import("../src/ui/host-input.js");
+  const { reportHostError } = await import("../src/ui/host-error.js");
   const ticket = await issueTicket(KEY, Date.now(), "claude");
   const app = new EventTarget();
   let handshake;

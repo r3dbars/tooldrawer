@@ -1,5 +1,6 @@
 import { localWorker, localSpeech, dataAudio, nativeQueue, hintVoice, spelledNote } from "./grok-voice.js";
-import { connectHost, reportHostError } from "./host-input.js";
+import { connectHost } from "./host-input.js";
+import { reportHostError } from "./host-error.js";
 import { App } from "./directory-app.js";
 import { boot } from "./boot.js";
 

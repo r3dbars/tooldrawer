@@ -155,7 +155,7 @@ export const FAULTS = [
     path: "src/ui/panel-app.js watchPanel: the host's connect() rejects",
     inject: [["panel_voice_claude__handshake", 60]] },
   { fault: "host_no_model_context", stage: "host", cohort: { host_app: "claude_web" }, method: "real",
-    path: "src/ui/host-input.js reportHostError: ui/update-model-context answers -32601 Method not found",
+    path: "src/ui/host-error.js reportHostError: ui/update-model-context answers -32601 Method not found",
     inject: [["panel_voice_claude__no_context", 60]] },
   { fault: "worker_exception", stage: "server", cohort: {}, method: "real",
     path: "src/worker/index.js: a discovery route's asset fetch throws",

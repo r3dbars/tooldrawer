@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectHost, reportHostError } from "../src/ui/host-input.js";
+import { connectHost } from "../src/ui/host-input.js";
+import { reportHostError } from "../src/ui/host-error.js";
 import { nativeQueue, localWorker } from "../src/ui/grok-voice.js";
 import { encodeWav } from "../src/tools/encode-wav.js";
 import { createEngine } from "../src/tools/engine.js";

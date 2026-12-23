@@ -1,7 +1,7 @@
 // One browser visit for the fault suite, run in its own worker thread so every visit gets fresh
 // module state. It loads the real page telemetry (src/ui/metrics.js), the real shared model
 // engine (src/tools/engine.js), the real panel lifecycle watcher (src/ui/panel-app.js), the real
-// host error classifier (src/ui/host-input.js), and on the model worker side the real verified
+// host error classifier (src/ui/host-error.js), and on the model worker side the real verified
 // delivery (src/tools/delivery.js) and model cache (src/tools/cached-model.js). Only the browser
 // itself is faked: globals, the network and the model Web Worker, whose messages follow the
 // protocol of src/tools/engine-runtime.js. Every request the page sends is returned to the parent,
@@ -179,7 +179,7 @@ m.startMetrics("app", embedded);
 if (embedded) {
   const { watchPanel } = await import("../../src/ui/panel-app.js");
   const { hostApp } = await import("../../src/telemetry/host-app.js");
-  const { reportHostError } = await import("../../src/ui/host-input.js");
+  const { reportHostError } = await import("../../src/ui/host-error.js");
   const app = {
     connect: async () => {
       await sleep(20);
