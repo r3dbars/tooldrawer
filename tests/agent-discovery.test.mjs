@@ -15,6 +15,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { hostedMcpOmits } from "../src/edition.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_PACKAGE } from "../src/connectors.js";
 import { clientSetup } from "../src/client-setup.js";
+import { localBatch } from "../src/worker/discovery.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
 
@@ -85,6 +86,11 @@ async function cliAccepts(argv) {
   const code = await runCli([...argv, "--help"], { stdout: sink, stderr: err });
   return { code, message: (err.text + sink.text).trim().split("\n")[0].slice(0, 300) };
 }
+async function cliJson(argv) {
+  let text = "";
+  assert.equal(await runCli([...argv, "--json"], { stdout: { write(chunk) { text += chunk; return true; } }, stderr: { write: () => true } }), 0, argv.join(" "));
+  return JSON.parse(text);
+}
 async function assertCliCommands(source, text, { min = 1 } = {}) {
   const commands = cliCommands(text);
   assert.ok(commands.length >= min, `${source}: expected at least ${min} tooldrawer commands, found ${commands.length}`);
@@ -130,7 +136,7 @@ test("llms-full.txt has a section for every live tool and valid local commands",
 test("tools.json describes every live tool and every localCli runs in the CLI", { skip: !generated && "run npm run build:ui first" }, async () => {
   const json = await (await get("/tools.json")).json();
   assert.equal(json.mcpUrl, HOSTED_MCP_URL);
-  assert.deepEqual(json.localCli, { package: LOCAL_PACKAGE, mcpCommand: LOCAL_MCP_COMMAND });
+  assert.deepEqual(json.localCli, { package: LOCAL_PACKAGE, mcpCommand: LOCAL_MCP_COMMAND, batch: localBatch });
   assert.deepEqual(json.tools.map((tool) => tool.id).sort(), LIVE.map((tool) => tool.id).sort());
   for (const entry of json.tools) {
     const tool = LIVE.find((item) => item.id === entry.id);
@@ -143,6 +149,9 @@ test("tools.json describes every live tool and every localCli runs in the CLI", 
   const withCli = json.tools.filter((tool) => tool.localCli);
   assert.equal(withCli.length, Object.keys(LOCAL_CLI_EXAMPLES).length, "every LOCAL_CLI_EXAMPLES entry is a live tool");
   for (const entry of withCli) await assertCliCommands(`tools.json ${entry.id}.localCli`, entry.localCli);
+  // An older copy lacks these commands, so the catalog names the first version with each.
+  assert.deepEqual(Object.fromEntries(withCli.filter((tool) => tool.cliMinVersion).map((tool) => [tool.id, tool.cliMinVersion])),
+    { upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0" });
 });
 
 test("the local video command edits a file and the hosted call only opens the editor", { skip: !generated && "run npm run build:ui first" }, async () => {
@@ -175,7 +184,37 @@ test("every page that offers the local video command says it can't cut chosen wo
   assert.match(index, /`edit-video` needs tooldrawer 0\.8\.0 or later/);
   const entry = (await (await get("/tools.json")).json()).tools.find((tool) => tool.id === "edit-video");
   assert.ok(entry.localRecipe.check.includes(scope) && entry.howToOpen.includes(scope));
-  assert.ok(!index.includes("tooldrawer batch") && !index.includes("tooldrawer add-captions"), "npm has neither");
+});
+
+test("agents find batch and Reframe Video with their first version, and no local Add Captions", { skip: !generated && "run npm run build:ui first" }, async () => {
+  for (const page of ["/llms.txt", "/llms-full.txt"]) {
+    const text = await (await get(page)).text();
+    assert.match(text, /`reframe-video [^`]+` \(0\.9\.0 or later\)/, page);
+    assert.match(text, /`reframe-video` needs tooldrawer 0\.9\.0 or later/, page);
+    assert.match(text, /\| Add word-by-word captions to a video \| `add_captions` \| Hosted or browser only \|/, page);
+    for (const part of [localBatch.versionCheck, localBatch.cliCommand, JSON.stringify(localBatch.call), "It needs tooldrawer 0.9.0 or later", "`--full`", "`composition`"]) assert.ok(text.includes(part), `${page}: ${part}`);
+  }
+  // The example call fits the contract the CLI prints, and matches the command beside it.
+  const { input } = await cliJson(["schema", "batch"]);
+  const { name, arguments: args } = localBatch.call;
+  assert.equal(name, "run_batch");
+  for (const key of input.required) assert.ok(key in args, key);
+  for (const key of Object.keys(args)) assert.ok(key in input.properties, key);
+  const [argv] = await assertCliCommands("localBatch", localBatch.cliCommand);
+  assert.deepEqual(argv[argv.indexOf("--steps") + 1].split(","), args.steps);
+  assert.equal(argv[argv.indexOf("--format") + 1], args.format);
+  // Everything the pages tell an agent to use in 0.9.0 exists in this package.
+  assert.ok("composition" in await cliJson(["schema", "reframe-video"]));
+  await assertCliCommands("--full", LOCAL_TOOLS.map((tool) => `tooldrawer ${tool.cliName} x --json --full`).join("\n"), { min: LOCAL_TOOLS.length });
+
+  // No page, guide or skill offers a caption command, a batch without a version, or a file path for the hosted panel.
+  const skills = (await (await get("/.well-known/agent-skills/index.json")).json()).skills.map((skill) => skill.url);
+  for (const page of ["/llms.txt", "/llms-full.txt", "/tools.json", "/add-captions.md", "/edit-video.md", "/reframe-video.md", "/install.md", ...skills]) {
+    const text = await (await get(page)).text();
+    assert.doesNotMatch(text, /tooldrawer(?:@latest)? (?:schema |cache prepare )?add-captions|--steps [^\s`"]*add-captions|"steps":\[[^\]]*add-captions/, page);
+    if (/\brun_batch\b|tooldrawer batch|td batch/.test(text)) assert.match(text, /0\.9\.0/, `${page} names the first version with batch`);
+  }
+  assert.equal((await (await get("/tools.json")).json()).tools.find((tool) => tool.id === "add-captions").cliCommand, undefined);
 });
 
 // The skill's shell example runs as written, with stand-ins for npx and ffmpeg.
@@ -292,12 +331,12 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   assert.doesNotMatch(skill, /tooldrawer@\d/, "skill follows the latest release");
 });
 
-test("the six local recipes match stdio schemas and link the output checks from each guide", { skip: !generated && "run npm run build:ui first" }, async () => {
+test("the seven local recipes match stdio schemas and link the output checks from each guide", { skip: !generated && "run npm run build:ui first" }, async () => {
   const json = await (await get("/tools.json")).json();
   const index = await (await get("/llms.txt")).text();
   const full = await (await get("/llms-full.txt")).text();
   assert.ok(index.includes(`[Local stdio calls and output checks](${ORIGIN}/tools.json)`));
-  const expected = { voice: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale", "edit-video": "edit_video" };
+  const expected = { voice: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale", "edit-video": "edit_video", "reframe-video": "reframe_video" };
   const recipes = json.tools.filter(entry => entry.localRecipe);
   assert.deepEqual(Object.fromEntries(recipes.map(entry => [entry.id, entry.localRecipe.call.name])), expected);
   for (const { id, guideUrl, localRecipe, cliCommand } of recipes) {

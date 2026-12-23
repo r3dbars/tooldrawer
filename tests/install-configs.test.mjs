@@ -13,7 +13,7 @@ import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
-import { INSTALL_TOOLS, NOT_ON_NPM, VIDEO_NOTE, installMarkdown } from "../src/worker/install-md.js";
+import { BATCH_NOTE, INSTALL_TOOLS, NOT_ON_NPM, VIDEO_NOTE, installMarkdown } from "../src/worker/install-md.js";
 
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const VERSION = JSON.parse(read("packages/tooldrawer/package.json")).version;
@@ -225,10 +225,11 @@ test("README, package README, llms-install.md, docs and /install match the catal
 });
 
 test("setup offers the commands npm has and none it lacks", () => {
-  // npm 0.8.0 and 0.8.1 have edit-video. Neither has batch or a captions command.
-  assert.deepEqual(NOT_ON_NPM, ["reframe-video"]);
+  // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. No version has a captions command.
+  assert.deepEqual(NOT_ON_NPM, []);
   const local = (id) => INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local;
   assert.equal(local("edit-video"), "edit_video");
+  assert.equal(local("reframe-video"), "reframe_video");
   assert.equal(local("add-captions"), null);
   const guides = [...DOCS, "docs/edit-video.md", "docs/reframe-video.md", "docs/mcp-tools.md", "docs/agent-skills.md", "docs/app-design.md", "docs/architecture.md"];
   for (const id of NOT_ON_NPM) {
@@ -239,20 +240,27 @@ test("setup offers the commands npm has and none it lacks", () => {
     const text = read(file);
     for (const line of text.split("\n").filter((line) => /edit[-_]video|Remove Fillers/.test(line))) {
       assert.doesNotMatch(line, /(?:n[’']t|not) (?:on|in) (?:the )?(?:published )?npm(?: package)? yet/, `${file}: npm has edit-video`);
-      assert.doesNotMatch(line, /npx [^`]*tooldrawer(?:@latest)? edit-video[^`]* --full/, `${file}: npm has no --full`);
     }
-    // The package README tells people to try `batch --help` first, because it ships with every release.
-    for (const id of [...NOT_ON_NPM, "add-captions", ...(file === "packages/tooldrawer/README.md" ? [] : ["batch"])]) {
+    assert.doesNotMatch(text, /(?:reframe|batch)[^\n]*(?:source checkout only|not (?:on|in) (?:the )?(?:published )?npm)/i, `${file}: 0.9.0 has both`);
+    if (/npx [^\n`]*tooldrawer(?:@latest)? (?:batch|reframe-video)|`run_batch`/.test(text)) assert.match(text, /0\.9\.0 or later/, `${file}: names the first version`);
+    for (const id of [...NOT_ON_NPM, "add-captions"]) {
       assert.doesNotMatch(text, new RegExp(`npx [^\\n\`]*tooldrawer(?:@latest)? (?:cache prepare )?${id}`), `${file}: npx can't run ${id}`);
     }
   }
   const page = installMarkdown("https://tooldrawer.app");
   assert.ok(page.includes(VIDEO_NOTE) && read("public/install.html").includes(VIDEO_NOTE));
+  assert.ok(page.includes(BATCH_NOTE) && decodeHtml(read("public/install.html")).includes(BATCH_NOTE.replaceAll("`", "")));
+  assert.match(VIDEO_NOTE, /Reframe Video needs the same setup\. Its local command needs version 0\.9\.0 or later/);
+  // The setup prompt and llms-install.md say how many calls a current server lists: each tool and run_batch.
+  assert.equal(LOCAL_TOOLS.length + 1, 8);
+  assert.match(SETUP_PROMPT, /0\.9\.0 or later has eight, including reframe_video and run_batch/);
+  const install = read("llms-install.md");
+  for (const name of [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]) assert.ok(install.includes("`" + name + "`"), `llms-install.md: ${name}`);
   assert.match(VIDEO_NOTE, /local command cuts ums and long pauses only.*choose which words to cut, open it in chat or on the website/);
-  // It ships inside the package, so it can't name a release. It says how to check instead.
+  // It ships inside the package and can be read beside an older copy, so it says how to check.
   const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];
-  for (const title of ["Clean up a video", "Make a wide video vertical"]) {
-    const check = shipped(title).indexOf("npx -y tooldrawer list");
+  for (const [title, command] of [["Clean up a video", "list"], ["Make a wide video vertical", "list"], ["Run the same steps on many files", "batch --help"]]) {
+    const check = shipped(title).indexOf("npx -y tooldrawer " + command);
     assert.ok(check > 0 && check < shipped(title).indexOf("```sh"), title + ": check the release before the command");
   }
   assert.match(shipped("Clean up a video"), /your release doesn't include it/);
@@ -281,7 +289,7 @@ test("the Remove Fillers & Pauses guide runs from npm or a checkout, then hands 
 
 test("the Reframe Video guide matches the command, and reframes the edited video last", async () => {
   const guide = read("docs/agent-cli.md").split("### 7. Reframe Video")[1].split("\n## ")[0];
-  const commands = [...guide.matchAll(/^node packages\/tooldrawer\/bin\/tooldrawer\.mjs (.+)$/gm)].map((m) => m[1].split(" "));
+  const commands = [...guide.matchAll(/^npx -y tooldrawer (.+)$/gm)].map((m) => m[1].split(" "));
   const sink = { write: () => true };
   for (const argv of commands) assert.equal(await runCli([...argv, "--help"], { stdout: sink, stderr: sink }), 0, argv.join(" "));
   const edit = commands.find(([command]) => command === "edit-video"), last = commands.at(-1);

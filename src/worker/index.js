@@ -27,7 +27,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { BRAND, TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
 import { retiredTool } from "../tools/tool-names.js";
-import { VIDEO_CLI_SCOPE, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
+import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { installMarkdown } from "./install-md.js";
 import { serverCard } from "./server-card.js";
 import { acceptsBrotli, prefersMarkdown } from "./accept.js";
@@ -361,6 +361,8 @@ const HOSTED_OMIT_SET = new Set(hostedMcpOmits);
 const onHostedMcp = (tool) => !HOSTED_OMIT_SET.has(tool?.id);
 const HOSTED_LIVE_TOOLS = LIVE_TOOLS.filter(onHostedMcp);
 const BROWSER_ONLY_HOW = "Browser or CLI only: share webUrl or run cliCommand. The hosted MCP endpoint does not offer it.";
+// What an agent must know before it runs localCli in place of the panel.
+const CLI_LIMITS = { "edit-video": VIDEO_CLI_SCOPE, "reframe-video": REFRAME_CLI_NEEDS };
 const LIVE_TOOL_BY_PATH = new Map();
 const LIVE_TOOL_BY_MD_PATH = new Map();
 const TOOL_HOW_TO_OPEN = new Map();
@@ -383,7 +385,7 @@ for (const tool of LIVE_TOOLS) {
         : tool.id === "edit-video"
         ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser. " + VIDEO_CLI_SCOPE
         : tool.id === "reframe-video"
-        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome."
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome. " + REFRAME_CLI_NEEDS
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,
@@ -533,7 +535,7 @@ function toolWebUrl(tool, origin) {
 function howToOpenText(tool) {
   const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
   if (!tool?.mcpToolName) return `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`;
-  return `Call ${tool.mcpToolName} directly, or ${viaOpen}.${tool.id === "edit-video" ? " " + VIDEO_CLI_SCOPE : ""}`;
+  return `Call ${tool.mcpToolName} directly, or ${viaOpen}.${CLI_LIMITS[tool.id] ? " " + CLI_LIMITS[tool.id] : ""}`;
 }
 
 function howToOpen(tool) {
@@ -545,6 +547,8 @@ function callFields(tool) {
 }
 
 const SUBTITLE_CLI = LOCAL_CLI_EXAMPLES.transcribe.replace("--format text -o transcript.txt", "--format srt -o captions.srt");
+// The hosted server has no batch call, so say where one is.
+const LOCAL_BATCH_NOTE = ` For many files, coding agents can use the batch command. See npx -y tooldrawer batch --help (${BATCH_SINCE} or later).`;
 const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
 // The panel reports how a run ended (src/ui/run-outcome.js). Kept before the CLI hint.
 const RUN_OUTCOME_NOTE = " When a run in the panel ends, hosts that accept model context get a tooldrawer_run status: ok, failed or cancelled, a time band and whether it was saved. It never holds the person's text or files.";
@@ -829,6 +833,8 @@ function buildFindToolPayload(query, origin, focused) {
   if (liveMatches[0]?.id === "transcribe" && /\bspeakers?\b/i.test(query)) {
     note = "Speech to Text makes an English transcript without speaker labels. " + note;
   }
+  if (!boundary && /\b(?:batch|folders?|director(?:y|ies)|many files|multiple files)\b/i.test(query) &&
+      liveMatches.some(tool => LOCAL_CLI_EXAMPLES[tool.id])) note += LOCAL_BATCH_NOTE;
 
   const payload = {
     query,
@@ -852,6 +858,7 @@ function buildFindToolPayload(query, origin, focused) {
 // The local server and saved prompts use other names for the same tools. Say
 // which call works here. Never repeats the caller's text.
 function unknownCallMessage(name) {
+  if (name === localBatch.call.name) return `Unknown tool. ${name} is on the local server only, in tooldrawer ${BATCH_SINCE} or later. To process many files in a terminal, run ${localBatch.cliCommand}`;
   const tool = getToolById(name);
   if (!tool) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
   const localCli = LOCAL_CLI_EXAMPLES[tool.id];
@@ -1633,14 +1640,16 @@ function toolDirectory(origin) {
     localCli: {
       package: "tooldrawer",
       mcpCommand: LOCAL_MCP_COMMAND,
+      batch: localBatch,
     },
     docs: origin + "/docs",
-    usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
+    usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. cliMinVersion is the first tooldrawer version with that command. For many files or several steps, use localCli.batch on this computer. The hosted server has no batch call. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
     tools: LIVE_TOOLS.map(tool => {
       const cliCommand = LOCAL_CLI_EXAMPLES[tool.id];
       return {
         ...summarizeLiveTool(tool, origin),
         ...(cliCommand ? { cliCommand } : {}),
+        ...(CLI_SINCE[tool.id] ? { cliMinVersion: CLI_SINCE[tool.id] } : {}),
         ...(localRecipes[tool.id] ? { localRecipe: localRecipes[tool.id] } : {}),
         description: [guides[tool.id].description, guides[tool.id].agentNote].filter(Boolean).join(" "),
         input: guides[tool.id].input,

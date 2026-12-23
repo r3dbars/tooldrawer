@@ -19,7 +19,7 @@ Pass the returned `path` to the next tool. Add `--shorten-pauses` (MCP: `shorten
 
 ## A folder of recordings
 
-Newer builds have a batch command. The version number does not prove it, so the script checks and otherwise goes file by file. Batch has no pause option. Set `TRIM_PAUSES=yes` to use the file-by-file path for that. Subfolders are not searched.
+The batch command needs 0.9.0 or later. The script checks for it and otherwise goes file by file. Batch has no pause option. Set `TRIM_PAUSES=yes` to use the file-by-file path for that. Subfolders are not searched.
 
 ```sh
 set -eu

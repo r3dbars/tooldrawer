@@ -2,9 +2,9 @@
 
 ToolDrawer runs seven of the eight website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all eight tools in Claude or ChatGPT.
 
-Add Captions is available on the website and in hosted panels only. Some of this page describes the source checkout, not the npm package. The version number alone can't tell you which commands a copy has.
+Add Captions is available on the website and in hosted panels only. This page describes 0.9.0 or later. An older copy lacks some commands:
 
-| | npm 0.8.1 (checked December 22, 2026) | This source checkout |
+| | npm 0.8.1 (checked December 22, 2026) | 0.9.0 or later |
 | --- | --- | --- |
 | `speak`, `transcribe`, `cutout`, `clean-audio`, `upscale` | Yes | Yes |
 | [`edit-video`](#remove-fillers-and-pauses-locally) / `edit_video` | Yes, since 0.8.0 | Yes |
@@ -13,9 +13,9 @@ Add Captions is available on the website and in hosted panels only. Some of this
 | [Short replies and `--full`](#short-replies-for-saved-files) | No | Yes |
 | [`composition` in `list` and `schema`](#find-the-next-step) | No | Yes |
 
-Check the copy you will run. `tooldrawer schema edit-video`, `tooldrawer schema reframe-video` and `tooldrawer batch --help` fail when it doesn't have them. For MCP, look for `run_batch` in `tools/list`.
+Check the copy you will run. `tooldrawer schema edit-video`, `tooldrawer schema reframe-video` and `tooldrawer batch --help` fail when it doesn't have them. The plain `tooldrawer list` leaves out `batch`, but `tooldrawer list --json` has it. For MCP, look for `run_batch` in `tools/list`.
 
-`upscale` needs 0.6.0 or later and `edit-video` needs 0.8.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`. `tooldrawer doctor` compares your copy with npm and says which case you have.
+`upscale` needs 0.6.0 or later, `edit-video` needs 0.8.0 or later, and `reframe-video` and `batch` need 0.9.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`. `tooldrawer doctor` compares your copy with npm and says which case you have.
 
 Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
 
@@ -32,15 +32,15 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Clean Up Audio | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
 | Remove Fillers & Pauses | `edit-video` (automatic cuts) | `edit_video` (automatic cuts) | `edit_video` (opens the editor) |
-| Reframe Video | `reframe-video` (source checkout) | `reframe_video` (source checkout) | `reframe_video` |
+| Reframe Video | `reframe-video` (0.9.0 or later) | `reframe_video` (0.9.0 or later) | `reframe_video` |
 
 ## Which tools are installed?
 
-The website has all seven tools plus Add Captions. npm 0.8.1 includes the first six. The source checkout also offers Reframe Video and `run_batch` for working through a folder.
+The website has all seven tools plus Add Captions. Version 0.9.0 or later has the seven tools, plus `batch` (MCP: `run_batch`) for working through a folder. npm 0.8.1 has the first six and no `batch`.
 
-Compare `npx -y tooldrawer@latest list` with `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response.
+To compare npm with your checkout, run `npx -y tooldrawer@latest list` and `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. In 0.9.0 or later it has eight calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video` and `run_batch`.
 
-Release 0.6.0 also had `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. In 0.8.1 and this checkout those names exit `2` with the command for the release that still has them.
+Release 0.6.0 also had `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. In 0.8.1 or later those names exit `2` with the command for the release that still has them.
 
 For a persistent agent such as OpenClaw, install the package on the machine that can read the files. Use the local stdio server there. The hosted connector opens a panel or returns a browser link.
 
@@ -61,7 +61,7 @@ Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce,
 
 Requires Node.js 20.12 or later. An older Node prints the version it needs and exits `4`.
 
-`tooldrawer install` sets up Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It is in npm 0.8.1 and in this checkout.
+`tooldrawer install` sets up Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It is in npm 0.8.1 and later.
 
 ```sh
 tooldrawer install --dry-run
@@ -223,7 +223,7 @@ Use `--offline` to prevent a model download. Clean Up Audio uses a bundled runti
 
 ## Combine tools and process many files
 
-This section describes the source checkout. In the examples, `tooldrawer` stands for `node packages/tooldrawer/bin/tooldrawer.mjs`.
+This section needs 0.9.0 or later. Use `npx -y tooldrawer` in place of `tooldrawer` if you have not installed the package globally. `tooldrawer batch --help` fails in an older copy.
 
 ### Find the next step
 
@@ -238,7 +238,7 @@ This section describes the source checkout. In the examples, `tooldrawer` stands
 }
 ```
 
-Two tools can be joined when the first one `produces` a type the second one `accepts`. `next` is one useful pairing, not the full list. A matching type doesn't check length or image size, so read `purpose` for the limits. The [six-tool audit](app-design.md#the-six-tools-against-these-rules) has them side by side.
+Two tools can be joined when the first one `produces` a type the second one `accepts`. `next` is one useful pairing, not the full list. A matching type doesn't check length or image size, so read `purpose` for the limits. The [six-tool audit](app-design.md#the-six-local-tools-against-these-rules) has them side by side.
 
 ### Short replies for saved files
 
@@ -336,7 +336,7 @@ tooldrawer transcribe kite.wav -o kite.srt --json
 
 The output file's extension picks the format: `.srt`, `.vtt` or `.json`, and plain text for anything else. `--format` overrides it. Each segment is one subtitle cue of at most 84 characters and 7 seconds. The files put a longer cue on two lines. Moonshine returns words without times, so cues are timed from the pauses in the audio ([how closely](parity.md#subtitle-timing)).
 
-In this checkout the reply is a [short receipt](#short-replies-for-saved-files):
+In 0.9.0 or later the reply is a [short receipt](#short-replies-for-saved-files):
 
 ```json
 {
@@ -351,7 +351,7 @@ In this checkout the reply is a [short receipt](#short-replies-for-saved-files):
 }
 ```
 
-With `--full`, or without `-o`, the reply also has `text`, `segments`, `srt` and `vtt`. npm 0.8.1 always returns those and has no `--full`.
+With `--full`, or without `-o`, the reply also has `text`, `segments`, `srt` and `vtt`. Version 0.8.1 always returns those and has no `--full`.
 
 ### 3. Background Remover — `cutout` (OR-MBG ONNX)
 
@@ -449,7 +449,7 @@ npx -y tooldrawer edit-video update.mp4 -o update-edited.mp4 --json
 npx -y tooldrawer transcribe update-edited.mp4 -o update-edited.srt --json
 ```
 
-Pass the `path` from the first result to `transcribe`. Subtitles made from the original would drift after the first cut. The SRT is a separate file, and nothing is drawn on the picture. `transcribe` needs ffmpeg on `PATH` to read an MP4. npm 0.8.1 returns the reply below without `outputPath`, which repeats `path`.
+Pass the `path` from the first result to `transcribe`. Subtitles made from the original would drift after the first cut. The SRT is a separate file, and nothing is drawn on the picture. `transcribe` needs ffmpeg on `PATH` to read an MP4. Version 0.8.1 returns the reply below without `outputPath`, which repeats `path`.
 
 ```json
 {
@@ -479,7 +479,7 @@ Pass the `path` from the first result to `transcribe`. Subtitles made from the o
 | `--keep-pauses` | `shortenPauses: false` | Only cut fillers |
 | `--overwrite` | `overwrite: true` | Replace an existing output. It never replaces the input. |
 | `--offline` | `offline: true` | Fail instead of downloading missing models |
-| `--full` | `full: true` | Source checkout only. Return every field instead of the [short receipt](#short-replies-for-saved-files) |
+| `--full` | `full: true` | 0.9.0 or later. Return every field instead of the [short receipt](#short-replies-for-saved-files) |
 
 Both edits run by default. Turning both off is an error.
 
@@ -492,7 +492,7 @@ For a local agent, [connect the local server](#setup-for-coding-agents-local-std
 ]
 ```
 
-For a folder of videos, a source checkout can run [one batch](#many-files-in-one-command) instead of repeating these calls. npm 0.8.1 has no `batch`.
+For a folder of videos, run [one batch](#many-files-in-one-command) instead of repeating these calls. It needs 0.9.0 or later.
 
 If a single call is cut short, the next one starts the edit over. If it then says the output already exists, the earlier call may have finished, so check that file first.
 
@@ -509,16 +509,20 @@ Play the MP4 and listen across the cuts before you share it.
 
 <a id="reframe-video-local"></a>
 
-### 7. Reframe Video — `reframe-video` / MCP `reframe_video` (source checkout)
+### 7. Reframe Video — `reframe-video` / MCP `reframe_video` (0.9.0 or later)
 
 Crops a wide video to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. The length and sound stay the same, and so does the original file. A video can be up to 30 minutes long.
 
-It uses the same Chrome setup as [Remove Fillers & Pauses from a source checkout](#edit-video-from-a-source-checkout), and `npm run build:video-cli` builds both. Then prepare its models, about 23 MB:
+It needs the same Chrome as [Remove Fillers & Pauses](#remove-fillers-and-pauses-locally). Prepare its models first, about 23 MB:
 
 ```sh
-node packages/tooldrawer/bin/tooldrawer.mjs cache prepare reframe-video
-node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 -o interview-vertical.mp4 --json
+npx -y tooldrawer cache prepare reframe-video
+npx -y tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
 ```
+
+To run it from this repository, use the [source checkout setup](#edit-video-from-a-source-checkout). `npm run build:video-cli` builds both video tools.
+
+The command above returns a [short receipt](#short-replies-for-saved-files) with `sceneCount`. Add `--full` for the whole reply, including `scenes`:
 
 ```json
 {
@@ -583,8 +587,8 @@ A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unles
 Reframe Video automatically caches its gzipped ML analysis under `~/.cache/tooldrawer/reframe-analysis/` (owner-only permissions, cleared by `tooldrawer cache clear`). Inspect scenes once with `--analyze-only`, then apply `--overrides` to re-export without re-running the 23 MB ML worker:
 
 ```sh
-node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 --analyze-only --json
-node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 --overrides '[{"scene":2,"speaker":"right"},{"start":10,"end":15,"layout":"split"}]' --size 1080 -o interview-vertical.mp4 --json
+npx -y tooldrawer reframe-video interview.mp4 --analyze-only --json
+npx -y tooldrawer reframe-video interview.mp4 --overrides '[{"scene":2,"speaker":"right"},{"start":10,"end":15,"layout":"split"}]' --size 1080 -o interview-vertical.mp4 --json
 ```
 
 Repeated `--analyze-only` calls on a cached video plan directly in Node without launching Chrome.
@@ -592,8 +596,8 @@ Repeated `--analyze-only` calls on a cached video plan directly in Node without 
 Cut the words first, then change the shape. Pass the `path` from each result to the next step:
 
 ```sh
-node packages/tooldrawer/bin/tooldrawer.mjs edit-video talk.mp4 -o talk-edited.mp4 --json
-node packages/tooldrawer/bin/tooldrawer.mjs reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json
+npx -y tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json
+npx -y tooldrawer reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json
 ```
 
 The choice of speaker can be wrong. Check `scenes` and watch the MP4 before you share it. For a visual preview, use the [browser tool](reframe-video.md). From Node.js, call `reframeVideo({ inputPath, outputPath, mode, size, autoSplit, analyzeOnly, overrides })`.
@@ -613,7 +617,7 @@ Local processes with the same cache directory take turns downloading each missin
 
 ## Privacy
 
-The tools process files locally. The calling agent can see results. In this checkout, a saved transcript stays out of the reply unless the agent asks for it. In npm 0.8.1, `transcribe` returns the text, timed segments, SRT and WebVTT even when it saves a file. Budget for that before processing a folder with the npm version. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the three connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
+The tools process files locally. The calling agent can see results. In 0.9.0 or later, a saved transcript stays out of the reply unless the agent asks for it. In 0.8.1, `transcribe` returns the text, timed segments, SRT and WebVTT even when it saves a file. Budget for that before processing a folder with an older version. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the three connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
 
 ## Maintaining the package
 

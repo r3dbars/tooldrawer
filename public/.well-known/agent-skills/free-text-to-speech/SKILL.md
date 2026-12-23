@@ -21,7 +21,7 @@ Pass the returned `path` to the next tool. With local MCP, call `speak` with `te
 
 Make one narration first and get the voice approved. Then run the folder once. Name files in order, such as `01-intro.txt`.
 
-Newer builds have a batch command. The version number does not prove it, so the script checks and otherwise goes file by file. Heart is the default. If batch help lists `--voice`, set it once for the whole folder. For MCP, check for `voice` on `run_batch`. Subfolders are not searched.
+The batch command needs 0.9.0 or later. The script checks for it and otherwise goes file by file. Heart is the default. If batch help lists `--voice`, set it once for the whole folder. For MCP, check for `voice` on `run_batch`. Subfolders are not searched.
 
 ```sh
 set -eu

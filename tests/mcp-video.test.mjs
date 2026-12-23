@@ -37,6 +37,26 @@ test("edit_video opens its panel and says nothing has run", async () => {
   }
 });
 
+test("reframe_video names the version and browser its local command needs, and batch has a version too", async () => {
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    const { note, localCli } = (await call("reframe_video", {}, path)).result.structuredContent;
+    assert.equal(localCli, LOCAL_CLI_EXAMPLES["reframe-video"]);
+    assert.match(note, /No file has been processed yet/);
+    assert.match(note, /local command needs tooldrawer 0\.9\.0 or later and Google Chrome.*run localCli instead\.$/);
+    assert.doesNotMatch(note, /batch --help/);
+    const single = (await call("find_tool", { query: "make a wide video vertical" }, path)).result.structuredContent;
+    assert.doesNotMatch(single.note, /batch --help/);
+    // Add Captions has nothing to run locally, so its reply offers no command at all.
+    const captions = (await call("add_captions", {}, path)).result.structuredContent;
+    assert.equal(captions.localCli, undefined);
+    assert.doesNotMatch(captions.note, /localCli|npx/);
+    const found = (await call("find_tool", { query: "make a folder of wide videos vertical" }, path)).result.structuredContent;
+    assert.equal(found.readyNow[0].id, "reframe-video");
+    assert.match(found.readyNow[0].howToOpen, /0\.9\.0 or later/);
+    assert.match(found.note, /tooldrawer batch --help \(0\.9\.0 or later\)/);
+  }
+});
+
 test("edit_video takes no file, path or link, and never repeats one", async () => {
   for (const args of [{ file: "/Users/robin/interview.mp4" }, { url: "https://example.com/interview.mp4" }, { text: "interview" }]) {
     const { error, result } = await call("edit_video", args);

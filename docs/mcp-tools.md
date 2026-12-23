@@ -163,7 +163,7 @@ The local stdio server has a call with the same name and a different job:
 | Server | Arguments | What comes back |
 | --- | --- | --- |
 | Hosted (`/mcp`, `/mcp/claude`) | `{}` only. It takes no file or path. | A panel, or a `webUrl`. Nothing has been edited yet. |
-| Local stdio, [0.8.0 or later](agent-cli.md#remove-fillers-and-pauses-locally) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline` | A finished MP4 at `path`. Pass it to the local `transcribe` for a separate SRT file. |
+| Local stdio, [0.8.0 or later](agent-cli.md#remove-fillers-and-pauses-locally) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline`. 0.9.0 or later adds `full`. | A finished MP4 at `path`. Pass it to the local `transcribe` for a separate SRT file. |
 
 With `{}`, the local call returns the web link and makes no file. The local call cuts fillers and long pauses only. Cutting chosen words needs the panel or the website. The hosted result also carries `localCli`, and its note says the same. Neither one adds captions to the picture.
 
@@ -177,7 +177,7 @@ Run `QA_PORT=9456 npm run qa -- embedded.spec.mjs --grep '@edit-video'`. The ful
 
 ### Reframe Video in chat
 
-`reframe_video` takes `{}` and opens the Reframe Video panel. The person picks a wide video up to 30 minutes long, checks the vertical preview and saves it there. The hosted call returns a panel or a `webUrl`, and nothing has been reframed yet. The local stdio call has the same name. It takes `inputPath`, with optional `outputPath`, `mode`, `overwrite` and `offline`, and returns a finished MP4 at `path` ([from a source checkout](agent-cli.md#7-reframe-video--reframe-video--mcp-reframe_video-source-checkout)).
+`reframe_video` takes `{}` and opens the Reframe Video panel. The person picks a wide video up to 30 minutes long, checks the vertical preview and saves it there. The hosted call returns a panel or a `webUrl`, and nothing has been reframed yet. The local stdio call has the same name. It takes `inputPath`, with [optional framing and output settings](agent-cli.md#reframe-video-local), and returns a finished MP4 at `path`. It needs tooldrawer 0.9.0 or later.
 
 - **Shared files.** It uses the same `/edit-video-local-<hash>.js` file, `/edit-video-runtime/` folder and `blob:` worker as Edit Video, so the notes above apply. Its own models are about 23 MB, all from Hugging Face.
 - **Hosts without video codecs.** The panel needs `VideoDecoder`, `VideoEncoder` and `OffscreenCanvas` ([support.js](../src/tools/reframe-video/support.js)). If one is missing it says so and links to the website before the file picker opens.

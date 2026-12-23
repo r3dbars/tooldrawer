@@ -115,6 +115,7 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
   "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
   upscale: "npx -y tooldrawer upscale ./photo.png -o enlarged.png --json",
   "edit-video": "npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json",
+  "reframe-video": "npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json",
 });
 
 // Coding agents run the published package on the person's computer, so files never leave it.

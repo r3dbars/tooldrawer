@@ -15,7 +15,7 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-These commands match the website. `edit-video` and `reframe-video` are newer than some releases and need [their own setup](#clean-up-a-video). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the commands in your installation.
+These commands match the website, except for [Add Captions](https://tooldrawer.app/add-captions), which has no local command. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Both need [Google Chrome](#clean-up-a-video). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -47,11 +47,11 @@ tooldrawer transcribe meeting.wav -o meeting.srt --json
 tooldrawer transcribe meeting.wav -o meeting-full.srt --json --full
 ```
 
-**Upgrading a script:** older releases always return every field. If your script saves a transcript and reads `text`, `segments`, `srt` or `vtt` from the reply, upgrade and add `--full`. MCP callers add `full: true`. Older releases reject `--full`, so look for it in `npx -y tooldrawer transcribe --help` first. The [Node.js functions](#call-it-from-nodejs) still return every field.
+**Upgrading a script:** releases before 0.9.0 always return every field. If your script saves a transcript and reads `text`, `segments`, `srt` or `vtt` from the reply, upgrade and add `--full`. MCP callers add `full: true`. Older releases reject `--full`, so look for it in `npx -y tooldrawer transcribe --help` first. The [Node.js functions](#call-it-from-nodejs) still return every field.
 
 ### Find tools that fit together
 
-`tooldrawer list --json` describes every tool. `tooldrawer schema edit-video --json` describes one. In releases with short receipts, each has a `composition` object:
+`tooldrawer list --json` describes every tool. `tooldrawer schema edit-video --json` describes one. In 0.9.0 or later, each has a `composition` object:
 
 - `accepts` and `produces` list file extensions.
 - `purpose` says what the tool does.
@@ -74,11 +74,11 @@ tooldrawer transcribe update-edited.mp4 -o update-edited.srt --json
 
 Play `update-edited.mp4` to check the cuts. The second line makes a separate subtitle file timed to the edit. It needs ffmpeg to read the MP4. No captions are added to the picture. In an MCP client, pass the `path` that `edit_video` returns to `transcribe` as `inputPath`.
 
-Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`.
+The command chooses the cuts. To pick which words go, use the [browser editor](https://tooldrawer.app/edit-video). Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`.
 
 ## Make a wide video vertical
 
-`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It needs the same Chrome as `edit-video`, and `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
+`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It needs the same Chrome as `edit-video`, and tooldrawer 0.9.0 or later. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
 
 ```sh
 tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
@@ -88,7 +88,7 @@ Add `--mode split` to stack two people, or `--mode fit` to keep the whole pictur
 
 ## Run the same steps on many files
 
-`batch` takes files, folders or both. Each step opens the file the last one saved. Run `npx -y tooldrawer batch --help` first. If the command is unknown, your release doesn't include it. You can [run it from a source checkout](#contributing).
+`batch` takes files, folders or both. Each step opens the file the last one saved. It needs 0.9.0 or later. Run `npx -y tooldrawer batch --help` first. If the command is unknown, your release doesn't include it. Try `npx -y tooldrawer@latest` in place of `tooldrawer` below.
 
 ```sh
 tooldrawer batch recordings/ extra.mp4 --steps edit-video,transcribe -o finished --format srt --json
@@ -142,7 +142,7 @@ npx -y tooldrawer@latest install
 
 It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
 
-You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `edit_video`, `reframe_video` and `run_batch` appear only if your release includes them. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
+You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `run_batch` appears there too in 0.9.0 or later. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIi0taWdub3JlLXNjcmlwdHMiLCItLWZldGNoLXJldHJpZXM9MCIsInRvb2xkcmF3ZXJAbGF0ZXN0IiwibWNwIl19)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522--ignore-scripts%2522%252C%2522--fetch-retries%253D0%2522%252C%2522tooldrawer%2540latest%2522%252C%2522mcp%2522%255D%257D)

@@ -110,7 +110,7 @@ npx -y tooldrawer transcribe kite.wav
 
 Play `kite.wav` and compare it with the transcript. You should see “The red kite sailed over the dunes.”
 
-The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the website tools. Add Captions is available through the website or a hosted panel. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
+The [npm package](https://www.npmjs.com/package/tooldrawer) runs seven of the eight website tools in version 0.9.0 or later. Add Captions is available only through the website or a hosted panel. Run `npx -y tooldrawer list` to see which tools your copy has. [Compare versions](docs/agent-cli.md#which-tools-are-installed).
 
 To cut the ums and long pauses out of an English video, use version 0.8.0 or later with Google Chrome on a Mac or Windows computer.
 
@@ -120,7 +120,11 @@ npx -y tooldrawer edit-video talk.mp4 -o talk-edited.mp4
 
 The first run downloads about 580 MB. Your agent can pass the new MP4 to `transcribe` for a separate subtitle file. To choose which words to cut, use the [browser editor](https://tooldrawer.app/edit-video). [See the `edit-video` options](docs/agent-cli.md#remove-fillers-and-pauses-locally).
 
-From a source checkout you can also [turn a wide video into a vertical MP4](docs/agent-cli.md#reframe-video-local) with `reframe-video`.
+With version 0.9.0 or later and the same Chrome, `reframe-video` [turns a wide video into a vertical MP4](docs/agent-cli.md#reframe-video-local) that follows the speaker:
+
+```sh
+npx -y tooldrawer reframe-video talk-edited.mp4 -o talk-vertical.mp4
+```
 
 If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs from npm with one command. Your agent may pass results back to its provider.
 
@@ -143,10 +147,10 @@ The hosted server has 8 panels available through 8 tool calls. Two more calls he
 
 ## Local media workflows
 
-In this checkout, an agent can [process a folder with one command](docs/agent-cli.md#many-files-in-one-command). For example, to save a transcript for each meeting, run the command below.
+With version 0.9.0 or later, an agent can [process a folder with one command](docs/agent-cli.md#many-files-in-one-command). For example, to save a transcript for each meeting, run the command below.
 
 ```sh
-node packages/tooldrawer/bin/tooldrawer.mjs batch meetings/ --steps transcribe -o transcripts --json
+npx -y tooldrawer batch meetings/ --steps transcribe -o transcripts --json
 ```
 
 The reply gives counts and a manifest path. The words stay in the files until the agent needs them. Run the same command to resume, or use `run_batch` through local MCP. For a folder of interviews that need shorter pauses and matching subtitles, use `--steps edit-video,transcribe --format srt` with a separate output folder.

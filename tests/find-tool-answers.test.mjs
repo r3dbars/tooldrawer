@@ -164,8 +164,8 @@ test("open_tool accepts the other names people use for a tool", async () => {
       }
     }
   }
-  // Local hints include commands in development. Hosted examples cover the published package.
-  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["add-captions", "reframe-video"]);
+  // Only Add Captions has no local command.
+  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["add-captions"]);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
     for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);
@@ -203,5 +203,10 @@ test("a call by its name on the local server says which call works here", async 
     assert.ok(!error.message.includes("canary"));
   }
   assert.match((await call("transcribe", {})).error.message, /takes no file path.*npx -y tooldrawer transcribe/);
+  // The hosted server has no batch. Name the version that does, without repeating a path.
+  const { error } = await call("run_batch", { inputs: ["/private/canary"], steps: ["transcribe"], outputDir: "/private/out" });
+  assert.equal(error.code, -32602);
+  assert.match(error.message, /local server only, in tooldrawer 0\.9\.0 or later\. .*npx -y tooldrawer batch /);
+  assert.ok(!error.message.includes("canary"));
   assert.equal((await call("nope", {})).error.message, "Unknown tool. Call tools/list for the tool names.");
 });

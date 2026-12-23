@@ -16,7 +16,7 @@ Use only the chosen files. Confirm the output folder and permission to run downl
 
 ## Use the local MCP tool
 
-Not every version can batch. If the server lists `run_batch`, make one call:
+Batch needs 0.9.0 or later. If the server lists `run_batch`, make one call:
 
 `{"inputs":["/full/path/selected"],"steps":["cutout"],"outputDir":"/full/path/result"}`
 
@@ -24,7 +24,7 @@ Not every version can batch. If the server lists `run_batch`, make one call:
 
 ## Or run it from a terminal
 
-The shell example needs Node.js 20.12 or later and npm. Put only the approved images in `selected`, and save outside it. It uses `batch` when the installed version has it. Otherwise it cuts out the lowercase `.png` files one by one into a fresh `result` folder.
+The shell example needs Node.js 20.12 or later and npm. Put only the approved images in `selected`, and save outside it. It uses `batch` when the installed version has it (0.9.0 or later). Otherwise it cuts out the lowercase `.png` files one by one into a fresh `result` folder.
 
 ```sh
 set -eu
