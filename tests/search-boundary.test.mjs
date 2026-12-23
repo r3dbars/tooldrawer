@@ -13,6 +13,9 @@ const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
+  "show word by word captions on my video": "add-captions",
+  "put the words on my video as I talk": "add-captions",
+  "make subtitles for my mp4": "transcribe",
   "clean up a voice memo": "clean-audio",
   "remove background noise from my recording": "clean-audio",
   "make this photo bigger": "upscale",
@@ -60,6 +63,8 @@ const unsupported = {
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
 const unsupportedFindTool = {
+  "burn my SRT into an MP4": ["import-subtitles", ["add-captions"]],
+  "remove the existing captions from this video": ["remove-captions", []],
   "Back up my receipts to the cloud": ["external-action", []],
   "Get the creation date of this screenshot": ["metadata", []],
   "Count the words in this contract": ["document-statistics", []],
@@ -90,7 +95,7 @@ const unsupportedFindTool = {
   "fix the TypeError in my python script": ["code", []],
   "strip EXIF GPS data from my vacation photos": ["metadata", []],
   "detect the BPM and key of a song": ["make-audio", []],
-  "cut the first 5 seconds off clip.mp4 and export the video": ["video-trim", []],
+  "cut the first 5 seconds off clip.mp4 and export the video": ["video-trim", ["edit-video"]],
   "rip the audio track from talk.mov as an mp3": ["media-format", []],
   "make a bar chart from these sales numbers": ["make-chart", []],
   "design an infographic about recycling": ["make-chart", []],
@@ -101,7 +106,7 @@ const unsupportedFindTool = {
   "shift the subtitles in my srt 2 seconds later": ["subtitle-timing", []],
   "convert this floor plan scan into a dwg": ["file-format", []],
   "convert ./notes/a.m4a to mp3": ["media-format", []],
-  "trim my video so it only keeps the first 30 seconds": ["video-trim", []],
+  "trim my video so it only keeps the first 30 seconds": ["video-trim", ["edit-video"]],
   "make animated gif from video clip": ["media-edit", []],
   "merge two excel workbooks into one sheet matching rows by customer id": ["spreadsheet-edit", []],
   "write an excel formula that adds up column b": ["spreadsheet-edit", []],
@@ -115,7 +120,6 @@ const unsupportedFindTool = {
   "remove a stranger from my beach photo": ["object-removal", []],
   "make an ai version of my grandfather's voice": ["make-audio", []],
   "make it sound like a famous actor is talking": ["make-audio", []],
-  "burn the captions into my video": ["captions-in-video", ["transcribe"]],
   "make this video hd": ["video-upscale", ["upscale"]],
   "remove the background from a talking head video": ["video-background", ["cutout"]],
   "image to text": ["image-text", []],
@@ -166,7 +170,7 @@ for (const [query, [id, instead]] of Object.entries(unsupported)) {
     assert.match(result.boundary.message, /^ToolDrawer can't /);
     assert.doesNotMatch(result.boundary.message, /\u2014/, "no em dashes");
 
-    // The search box says so too, moves nothing up and keeps all five tools listed.
+    // The search box says so too, moves nothing up and keeps every tool listed.
     const found = rankTools(query, startingTools);
     assert.deepEqual(likely(found), [], `site search moved up [${web(query)}]`);
     assert.equal(found.message, result.boundary.message);
@@ -188,6 +192,9 @@ const supported = {
   "jpg to png with a transparent background": "cutout",
   "shrink the long pauses in my lecture": "clean-audio",
   "make this image 3x larger": "upscale",
+  "burn the captions into my video": "add-captions",
+  "cut the first two ums from my video": "edit-video",
+  "remove the hesitations from the last 5 minutes of my mp4": "edit-video",
   // Near the rules for video, web links, object removal and voice imitation.
   "remove background noise from a video": "clean-audio",
   "remove the background from a video thumbnail": "cutout",
@@ -225,6 +232,28 @@ for (const query of ["book a flight to Denver", "what is the weather this weeken
     assert.match(result.boundary?.message, result.boundary?.id === "no-tool" ? /^No clear match/ : /^ToolDrawer can't /);
   });
 }
+
+// "Vertical" describes a video that is already upright as often as the shape someone wants.
+test("Reframe Video takes a change to vertical, and leaves upright videos to the other tools", () => {
+  for (const query of ["convert video 16x9 to 9x16", "vertical video converter", "turn my landscape mp4 into portrait",
+    "crop landscape recording ./shoot/talk.mp4 into portrait", "Make this video vertical, not horizontal"]) {
+    assert.equal(mcp(query)[0], "reframe-video", `find_tool: ${query} -> [${mcp(query)}]`);
+    assert.equal(web(query)[0], "reframe-video", `site search: ${query} -> [${web(query)}]`);
+  }
+  for (const [query, id] of Object.entries({
+    "add captions to my vertical video": "add-captions",
+    "transcribe my vertical video": "transcribe",
+    "remove noise from my vertical mp4": "clean-audio",
+    "cut the ums out of my vertical video": "edit-video",
+    "shorten the pauses in my 9:16 video": "edit-video",
+    "take the ums out of my wide interview video for Reels": "edit-video",
+    "make my portrait photo sharper": "upscale",
+  })) assert.equal(mcp(query)[0], id, `${query} -> [${mcp(query)}]`);
+  for (const query of ["shoot a vertical video", "make my vertical video horizontal", "convert 9:16 video to 16:9",
+    "flip my video vertically", "resize my image to 9:16", "make my vertical video without the ums"]) {
+    assert.ok(!mcp(query).includes("reframe-video"), `${query} -> [${mcp(query)}]`);
+  }
+});
 
 test("a one-word or browse request still lists tools", () => {
   for (const query of ["photo", "audio tools", "video"]) assert.ok(mcp(query).length, query);

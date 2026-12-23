@@ -11,8 +11,10 @@ import { PARITY_CASES, SECOND_CASES, VARIANTS, VOICE_SCRIPT, SAME_RUNTIME, pairs
 import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { compareCase, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
-import { wavBytes } from "../scripts/parity/media.mjs";
+import { compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
+import { CLOCK, cropOf, editSpans, framingProblems, reframeReportProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
+import { runPackage } from "../scripts/parity/package.mjs";
+import { sampleTrack } from "../src/tools/edit-video/sample.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { GATES } from "../scripts/loop/gate-scores.mjs";
 
@@ -23,21 +25,27 @@ const tmp = () => mkdtempSync(join(tmpdir(), "parity-"));
 
 test("every tool on two or more surfaces has a parity case covering exactly its surfaces", () => {
   assert.deepEqual(parityGaps(matrix, PARITY_CASES), []);
-  // A second case runs on the same surfaces as its tool's first.
-  for (const [tool, c] of Object.entries(SECOND_CASES)) assert.deepEqual(c.surfaces, PARITY_CASES[tool].surfaces, tool);
-  assert.equal(multiSurface(matrix).length, 5, "the matrix reads the whole catalog");
+  // A second case runs on the same surfaces as its tool's first. One that needs a page says why.
+  for (const [tool, c] of Object.entries(SECOND_CASES))
+    assert.deepEqual(c.surfaces, c.pageOnly ? ["web", "panel", "directory"] : PARITY_CASES[tool].surfaces, tool);
+  assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.pageOnly).map(c => c.id), ["edit-video+second"]);
+  assert.equal(multiSurface(matrix).length, 8, "the matrix reads the whole catalog");
 });
 
 test("the matrix comes from the surfaces' own code", () => {
   // Every package tool is a CLI command and a registered stdio tool.
   const names = localMcpNames();
-  assert.deepEqual([...names].sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());
+  assert.deepEqual([...names].sort(), [...LOCAL_TOOLS.map(t => t.mcpName), "run_batch"].sort());
   for (const t of LOCAL_TOOLS) assert.ok(matrix.some(r => r.surfaces.cli === t.cliName && r.surfaces["local-mcp"] === t.mcpName), t.id);
   // A package tool sits on the web tool whose local command runs it.
   assert.equal(cliForWebTool().voice, "speak");
   assert.equal(cliForWebTool().cutout, "cutout");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "directory", "cli", "local-mcp"]);
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "upscale")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "add-captions")), ["web", "panel", "directory"]);
+  // The package edits video in the Chrome it finds, so the video tools have all five surfaces too.
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "edit-video")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "reframe-video")), ["web", "panel", "directory", "cli", "local-mcp"]);
   // The hosted lists, when the UI build exists, are each edition's real tools/list.
   if (hosted) for (const r of matrix) {
     if (r.surfaces.panel) assert.ok(hosted.panel.includes(r.surfaces.panel), r.tool);
@@ -58,7 +66,7 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.equal(inDirectory.length, 5, "the directory edition's tools");
+  assert.equal(inDirectory.length, 8, "the directory edition's tools");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
 });
 
@@ -155,6 +163,138 @@ test("compare: images by size, pixels and alpha", async () => {
   assert.deepEqual(off.pairs[0].failing, ["pixel_mae", "alpha_iou", "alpha_mae"]);
 });
 
+// A decoded video as readVideo returns it, made from stretches of an original (6 seconds unless
+// `length` says so) whose picture shows its clock and whose sound is noise, so every moment is its
+// own. No ffmpeg needed.
+// Steps of 32 samples (2 ms) with a slope between them, so the sound is as smooth as speech is to a
+// search that moves 4 samples at a time.
+let seed = 101;
+const STEPS = Array.from({ length: 12 * 500 + 2 }, () => (seed = seed * 48271 % 2147483647) / 2147483647 * 2 - 1);
+const NOISE = Float32Array.from({ length: 12 * 16000 }, (_, i) => 9000 * (STEPS[i >> 5] + (STEPS[(i >> 5) + 1] - STEPS[i >> 5]) * (i & 31) / 32));
+function video(kept = [[0, 6]], { late = 0, length = 6 } = {}) {
+  const at = kept.flatMap(([a, b]) => Array.from({ length: Math.round((b - a) * 30) }, (_, i) => a + i / 30));
+  const frames = Buffer.concat(at.map(t => {
+    const row = Buffer.alloc(160 * 3), edge = 160 * (CLOCK[0] + CLOCK[1] * t / length);
+    for (let x = 0; x < 160; x++) row.fill(80 + 95 * Math.max(0, Math.min(1, edge - x)), 3 * x, 3 * x + 3);
+    return Buffer.concat(Array(9).fill(row));
+  }));
+  const sound = kept.flatMap(([a, b]) => [...NOISE.subarray(Math.round(a * 16000), Math.round(b * 16000))]);
+  const samples = Int16Array.from([...Array(late).fill(0), ...sound].slice(0, sound.length));
+  return { tracks: "2 h264 640 360 aac 48000 2", duration: at.length / 30, times: at.map((_, i) => i / 30), frames, samples };
+}
+const PARTS = { gone: [{ name: "um", start: 2, end: 2.5 }], kept: [{ name: "one", start: 0.5, end: 1.8 }, { name: "two", start: 4.5, end: 5.5 }],
+  short: { start: 2.6, end: 4.4 } };
+
+test("an edited video is checked for its cuts, its words and its sync, not only against other surfaces", () => {
+  const good = [[0, 2], [2.5, 2.8], [4.2, 6]], check = (kept, how) => videoProblems(video(kept, how), video(), PARTS).join("; ");
+  assert.equal(check(good), "");
+  assert.match(check([[0, 6]]), /um is still in the video; the pause still lasts 1\.\d+ s/);
+  assert.match(check([[0, 2], [2.5, 2.8], [4.2, 5]]), /part of two is missing/);
+  assert.match(check([[0, 2], [2.5, 2.6], [4.4, 6]]), /no beat/);
+  assert.match(check([[2.5, 2.8], [4.2, 6], [0, 2]]), /out of order/);
+  assert.match(check(good, { late: 1600 }), /the sound of one is 100 ms off the picture/);
+  const swapped = { ...video(good), samples: video().samples.slice(0, video(good).samples.length) };
+  assert.match(videoProblems(swapped, video(), PARTS).join("; "), /the sound of two does not match/);
+  assert.match(videoProblems({ ...video(good), samples: new Int16Array(16000) }, video(), PARTS).join("; "), /do not cover the same time/);
+});
+
+// Where the real input's parts are placed (scripts/parity/inputs.mjs). The words do not matter here.
+const TRACK = sampleTrack(new Float32Array(308400)), MARKS = TRACK.marks, LENGTH = TRACK.pcm.length / TRACK.sampleRate;
+const [FIRST, SECOND] = [PARITY_CASES["edit-video"], SECOND_CASES["edit-video"]];
+// What each case leaves of it: both ums and most of the long pause go, and by hand the opening too.
+const UMS = MARKS.filter(m => m.name === "um"), DAYS = MARKS.find(m => m.name === "days");
+const CLEANED = [[0, UMS[0].start], [UMS[0].end, DAYS.end + 0.25], [UMS[1].start - 0.2, UMS[1].start], [UMS[1].end, LENGTH]];
+const BY_HAND = [[0, 0.05], [MARKS[0].end + 0.05, CLEANED[0][1]], ...CLEANED.slice(1)];
+
+test("Edit Video's two cases want different videos: a cleanup keeps every sentence, a cut by hand loses one", () => {
+  const check = (kept, c) => videoProblems(video(kept, { length: LENGTH }), video([[0, LENGTH]], { length: LENGTH }), editSpans(MARKS, c.edit)).join("; ");
+  assert.equal(check(CLEANED, FIRST), "");
+  assert.equal(check(BY_HAND, SECOND), "");
+  // Neither passes for the other, so the cleanup cannot stand in for the deletion.
+  assert.equal(check(BY_HAND, FIRST), "part of opening is missing");
+  assert.equal(check(CLEANED, SECOND), "opening is still in the video");
+  // Doing half the job, or none of it, fails: --keep-pauses, --keep-fillers and a plain copy.
+  assert.match(check([[0, UMS[0].start], [UMS[0].end, UMS[1].start], [UMS[1].end, LENGTH]], FIRST), /^the pause still lasts [\d.]+ s$/);
+  assert.match(check([[0, DAYS.end + 0.25], [UMS[1].start - 0.2, LENGTH]], FIRST), /^um is still in the video; um is still in the video$/);
+  assert.match(check([[0, LENGTH]], FIRST), /um is still in the video.*the pause still lasts/);
+  // Every part of the input is either gone or kept, so nothing can vanish unnoticed.
+  for (const c of [FIRST, SECOND]) assert.deepEqual([...c.edit.gone, ...c.edit.kept].sort(), [...new Set(MARKS.map(m => m.name))].sort(), c.id);
+  assert.equal(FIRST.edit.cuts.fillers, UMS.length);
+});
+
+test("a command's report on its edited video has to match the file it saved", () => {
+  const bytes = Buffer.from("edited"), edited = { duration: 7.8 }, original = { duration: 11.14 }, input = "/in/edit-video.mp4", out = "/out/cli.mp4";
+  const good = { tool: "edit-video", inputPath: input, path: out, durationSec: 7.77, originalDurationSec: 11.137, removedSec: 3.367,
+    fillerCuts: 2, pauseCuts: 1, held: 0, bytes: bytes.length, sha256: sha256(bytes) };
+  const check = change => reportProblems({ ...good, ...change }, { input, out, bytes, edited, original, cuts: FIRST.edit.cuts });
+  assert.deepEqual(check({}), []);
+  assert.deepEqual(check({ held: 1 }), [], "a cut held back is reported, not wrong");
+  const wrong = { tool: "clean-audio", inputPath: "/in/other.mp4", path: "/out/other.mp4", originalDurationSec: 10, durationSec: 11.137, removedSec: 0,
+    fillerCuts: 1, pauseCuts: 0, held: -1, bytes: 1, sha256: "0".repeat(64) };
+  assert.deepEqual(Object.keys(wrong).sort(), Object.keys(good).sort(), "every field is checked");
+  for (const [field, value] of Object.entries(wrong)) {
+    const pattern = new RegExp(`^the result's ${field} is wrong`);
+    assert.ok(check({ [field]: value }).some(p => pattern.test(p)), field);
+    assert.ok(check({ [field]: undefined }).some(p => pattern.test(p)), field + " missing");
+  }
+});
+
+test("a vertical copy has to be an undistorted cut of the original around the person", () => {
+  const { framing } = PARITY_CASES["reframe-video"];
+  // A picture without repeats: 320 x 180, and the part of it a 9:16 cut shows.
+  const wide = { width: 320, height: 180, gray: Uint8Array.from({ length: 320 * 180 }, (_, i) => ((i % 320) * 7 + ((i / 320) | 0) * 13 + ((i % 320) ** 2 >> 5)) % 256) };
+  const cut = (at, scale = 1) => ({ width: 101, height: 180, gray: Uint8Array.from({ length: 101 * 180 }, (_, i) => wide.gray[((i / 101) | 0) * 320 + at + Math.floor((i % 101) * scale)]) });
+  const right = cropOf(wide, cut(100));
+  assert.deepEqual([right.middle, right.error], [150.5 / 320, 0]);
+  const original = { tracks: "2 h264 640 360 aac 48000 2", duration: 8, samples: new Int16Array(128000), times: [0, 4, 7.97] };
+  const made = { ...original, tracks: "2 h264 720 1280 aac 48000 2" };
+  const check = (crops, change) => framingProblems({ ...made, ...change }, original, crops, framing).join("; ");
+  assert.equal(check([right]), "");
+  assert.match(check([cropOf(wide, cut(0))]), /^the framing misses the person \(0\.16 across\)$/);
+  assert.match(check([cropOf(wide, cut(0, 3.1))]), /not an undistorted part/, "a squeezed picture");
+  assert.match(check([right], { tracks: original.tracks }), /it is 640x360, not 720x1280/);
+  assert.match(check([right], { duration: 5 }), /it lasts 5 s and the original 8 s/);
+  assert.match(check([right], { samples: new Int16Array(16000) }), /do not cover the same time/);
+
+  const bytes = Buffer.from("tall"), input = "/in/reframe-video.mp4", out = "/out/cli.mp4";
+  const good = { tool: "reframe-video", inputPath: input, path: out, width: 720, height: 1280, originalWidth: 640, originalHeight: 360, durationSec: 8,
+    shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0, bytes: bytes.length, sha256: sha256(bytes) };
+  const report = change => reframeReportProblems({ ...good, ...change }, { input, out, bytes, made, original });
+  assert.deepEqual(report({}), []);
+  for (const field of Object.keys(good)) for (const value of [undefined, "other", -1])
+    assert.ok(report({ [field]: value }).some(p => p.startsWith(`the result's ${field} is wrong`)), `${field}: ${value}`);
+});
+
+test("the package runs the automatic cleanup with its defaults, and a wrong video is a problem even when it was saved", async () => {
+  const dir = tmp(), inputs = "/in", out = join(dir, "local-mcp.mp4"), json = { path: out }, calls = [];
+  assert.deepEqual(FIRST.cli({ input: "a.mp4", out: "b.mp4" }), ["edit-video", "a.mp4", "-o", "b.mp4"]);
+  const mcp = { call: async (...args) => { calls.push(args); writeFileSync(out, "saved"); return json; } };
+  const run = check => runPackage(FIRST, "local-mcp", { inputs, dir, mcp, check });
+  const seen = await run(async (...args) => { calls.push(args); return ["um is still in the video"]; });
+  assert.deepEqual(calls[0], ["edit_video", { inputPath: "/in/edit-video.mp4", outputPath: out }, FIRST.timeout]);
+  assert.deepEqual(calls[1], [FIRST, out, inputs, json], "the check gets the saved file and what the call reported");
+  assert.deepEqual([seen.file, seen.problems], [out, ["um is still in the video"]]);
+  assert.equal(readFileSync(out, "utf8"), "saved", "kept for the comparison");
+  assert.deepEqual((await run(async () => { throw Error("no such file"); })).problems, ["it could not be checked: no such file"]);
+});
+
+test("compare: videos by tracks, frames, picture and sound, and only the saved bytes may differ", async () => {
+  const hear = async r => r.words, result = (sha, v, words = "The launch is on track") => ({ type: "video", sha, bytes: words, video: v, words });
+  const a = result("a", video([[0, 2]])), diff = b => fieldDiff(a, b, { hear });
+  const same = { hash_equal: 0, tracks_equal: 1, duration_diff_ms: 0, frames_diff: 0, pixel_mae: 0, pcm_mae: 0, heard_wer: 0 };
+  assert.deepEqual(await diff(result("b", video([[0, 2]]))), same);
+  const other = await diff(result("b", { ...video([[0, 1.5]]), tracks: "2 vp9 640 360 opus 48000 2" }, "The launch is on"));
+  assert.deepEqual([other.tracks_equal, other.duration_diff_ms, other.frames_diff], [0, 500, 15]);
+  assert.ok(other.heard_wer > 0);
+  assert.ok((await diff(result("b", video([[2, 4]])))).pixel_mae > 0);
+  // Every surface runs the same code in Chrome, the package's too, so each field is held to exact.
+  for (const c of [FIRST, SECOND]) for (const pair of pairsOf(c.surfaces)) for (const [field, value] of Object.entries(same))
+    assert.equal(limitFor(c.id, pair, field), field === "hash_equal" ? null : value, c.id + " " + pair + " " + field);
+  // A file that does not open is a missing result, never a match.
+  const broken = await compareCase({ tool: "edit-video", surfaces: ["web", "panel"] }, results({ "web.mp4": "not a video", "panel.mp4": "not a video" }));
+  assert.deepEqual(broken.pairs.map(p => [p.match, p.missing.length]), [[null, 2]]);
+});
+
 test("the second cases bring what the short ones cannot show", async () => {
   // Several sentences, so a surface that cuts a script elsewhere sounds different.
   assert.ok(VOICE_SCRIPT.match(/[.?!]/g).length >= 5 && VOICE_SCRIPT.length > 220);
@@ -164,6 +304,10 @@ test("the second cases bring what the short ones cannot show", async () => {
   const p = await plan({ tools: ["voice", "cutout"] });
   assert.deepEqual(p.cases.map(c => c.id + " " + c.surfaces.join(",")).sort(), ["cutout", "voice", "voice+second"].map(id => id + " " + SURFACES.join(",")));
   assert.deepEqual((await plan({ tools: ["voice"], variants: ["second"] })).cases.map(c => c.id), ["voice+second"]);
+  // Edit Video's cleanup runs everywhere. Its cut by hand never reaches the package.
+  const video = async options => (await plan({ tools: ["edit-video"], ...options })).cases.map(c => c.id + " " + c.surfaces.join(","));
+  assert.deepEqual(await video(), ["edit-video " + SURFACES.join(","), "edit-video+second web,panel,directory"]);
+  assert.deepEqual(await video({ surfaces: ["cli", "local-mcp"] }), ["edit-video cli,local-mcp"]);
 });
 
 test("a second case scores beside the first: second.<pair>.<field>, with its own limits", async () => {

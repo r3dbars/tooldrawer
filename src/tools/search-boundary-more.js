@@ -20,6 +20,9 @@ export const toolResults = {
   "clean-audio": "A WAV of a recording with less background noise or shorter pauses",
   cutout: "A transparent PNG of the main subject of one photo, or of one video frame saved as an image",
   upscale: "A PNG up to three times larger of one small image, or of one video frame saved as an image",
+  "add-captions": "An English video with permanent captions",
+  "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
+  "reframe-video": "A vertical 9:16 copy of a wide video that follows the speaker",
 };
 
 // One frame of a video is an image, and the image tools take those.
@@ -64,6 +67,8 @@ export const moreBoundaryRules = [
     instead: ["upscale"],
     test: (q) =>
       boundaryVideo.test(q) && !boundaryStill.test(q) && !boundarySound.test(q) &&
+      // "Make this video 1080p vertical" is a change of shape, which Reframe Video does.
+      !(/\b(?:vertical|portrait)\b/.test(q) && !/\b(?:upscal\w*|enlarge\w*|sharpen\w*)\b/.test(q)) &&
       /\b(?:upscal\w*|enlarge\w*|sharpen\w*|unblur|super ?resolution|(?:increase|improve|raise|boost) (?:\w+ ){0,3}resolution|(?:(?:to|in|into)|make (?:\w+ ){0,2}(?:videos?|footage|film|movie|reel)) (?:hd|4k|8k|1080p?|2160p?)|higher res\w*)\b/.test(q),
   },
   {
@@ -84,11 +89,30 @@ export const moreBoundaryRules = [
       !/\b(?:background (?:of|from|behind)|backdrop|transparent|cutout|everything (?:else|behind)|sticker)\b/.test(q),
   },
   {
-    id: "captions-in-video",
-    message: "ToolDrawer can't burn captions into a video.",
-    instead: ["transcribe"],
+    id: "video-record",
+    message: "ToolDrawer can't record video or your screen.",
+    test: (q) => /^ (?:(?:please|can you|could you|help me|how do i|i want to) ){0,2}(?:record|film|capture) (?:(?:a|my|the|short|quick|new) ){0,3}(?:videos?|screen|webcam)\b/.test(q) &&
+      !/\b(?:transcri\w*|text|words)\b/.test(q),
+  },
+  {
+    id: "video-overlay",
+    message: "ToolDrawer can't add titles, text or logos to a video.",
     test: (q) =>
-      /\b(?:captions?|subtitles?|subs)\b/.test(q) && /\b(?:burn\w*|hard ?cod\w*|embed\w*|permanently|overlay)\b/.test(q),
+      boundaryVideo.test(q) &&
+      /\b(?:add|adding|put|insert|overlay) (?:\w+ ){0,3}(?:titles?|title card|text|logos?|watermarks?|lower thirds?|emojis?)\b/.test(q),
+  },
+  {
+    id: "video-object",
+    message: "ToolDrawer can't erase a person or object from a video.",
+    test: (q) =>
+      /\b(?:remove|erase|delete|blur|hide|paint out|get rid of) (?:\w+ ){0,3}(?:strangers?|people|persons?|man|woman|faces?|crowds?|cars?|watermarks?|logos?|objects?) (?:\w+ ){0,2}(?:from|in|out of) (?:\w+ ){0,3}(?:videos?|mp4|mov|footage|film|movie|reels?|vlogs?)\b/.test(q),
+  },
+  {
+    id: "document-edit",
+    message: "ToolDrawer can't edit documents or text.",
+    test: (q) =>
+      /\b(?:cut|delete|remove|take out|strike|edit) (?:\w+ ){0,3}(?:words?|sentences?|phrases?|lines?|paragraphs?) (?:\w+ ){0,2}(?:from|in|out of|of) (?:\w+ ){0,2}(?:word doc\w*|documents?|docx?|essays?|emails?|letters?|pdfs?|articles?|resume)\b/.test(q) &&
+      !/\b(?:videos?|mp4|mov|footage|audio|recordings?|aloud|narrat\w*|read)\b/.test(q),
   },
   {
     id: "duplicate-files",
@@ -122,6 +146,8 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't resize, crop, filter or retouch photos.",
     test: (q) =>
       /\b(?:resiz\w*|crop|rotate|flip (?:it|this|the|them|horizontally|vertically|image|photo|picture)|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|white balance|exposure|brightness|contrast|saturation|make (?:it|the \w+) (?:blue|brighter|darker|warmer|cooler|pop)|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
+      // "Landscape" and "portrait" are also the shapes of a video, which Reframe Video changes.
+      !(boundaryVideo.test(q) && !boundaryStill.test(q) && /\b(?:landscape|portrait)\b/.test(q)) &&
       /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|selfies?|portraits?|landscape)\b/.test(q) &&
       !/\b(?:white ?board|board|product|listing|shop|store|marketplace|square|corners|upscal\w*|enlarge|bigger|larger|\d ?x|double|triple|times|pdfs?|figures?|charts?|exhibits|tables|graphs|transparent|background|cut ?out|isolate|sticker)\b/.test(q),
   },
@@ -129,8 +155,8 @@ export const moreBoundaryRules = [
     id: "media-edit",
     message: "ToolDrawer can't add effects to video or audio, such as speed changes, transitions, music or stabilizing.",
     test: (q) =>
-      /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?|mp3s|audio files|tracks|songs|recordings)|dub\w*|lip ?sync|reverse (?:the |a )?(?:video|clip)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
-      /\b(?:videos?|clips?|mp4|mov|footage|film|movie|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
+      /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?|mp3s|audio files|tracks|songs|recordings)|dub\w*|lip ?sync|reverse (?:the |a |my |this )?(?:video|clip)|play\w* (?:\w+ ){0,3}(?:backwards?|in reverse)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
+      /\b(?:videos?|clips?|mp4|mov|footage|film|movie|vlogs?|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
       (/\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,6}(?:in)?to (?:an? )?(?:animated |looping )?gifs?\b/.test(q) ||
         /\b(?:make|create|turn|export|save|generate) (?:an? )?(?:animated |looping |short )?gifs? (?:from|of|out of) (?:\w+ ){0,3}(?:videos?|clips?|footage|mp4|mov|screen recordings?)\b/.test(q)) &&
       !/\b(?:dumpling|selfie|face|expressions?|sticker)\b/.test(q),
@@ -168,6 +194,22 @@ export const moreBoundaryRules = [
     test: (q) => /\b(?:(?:repair|recover|fix|restore|rescue) (?:\w+ ){0,3}(?:corrupt\w*|broken|damaged|truncated)|corrupt(?:ed)? (?:\w+ )?(?:file|video|mov|mp4|pdf|zip|archive|photo))\b/.test(q),
   },
   {
+    id: "remove-captions",
+    message: "ToolDrawer can't remove captions already in a video.",
+    test: q => /\b(?:remove|erase|strip|delete) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)\b/.test(q) && boundaryVideo.test(q),
+  },
+  {
+    id: "subtitle-track",
+    message: "ToolDrawer can't add a selectable subtitle track to a video.",
+    test: q => /\b(?:srt|vtt|webvtt|subtitles?|captions?)\b/.test(q) && /\b(?:selectable|optional|switchable) (?:subtitle |caption )?track\b/.test(q),
+  },
+  {
+    id: "import-subtitles",
+    message: "ToolDrawer can't burn an existing SRT or VTT file into a video.",
+    instead: ["add-captions"],
+    test: q => /\b(?:srt|vtt|webvtt)\b/.test(q) && /\b(?:burn\w*|hard ?cod\w*|embed\w*|overlay)\b/.test(q),
+  },
+  {
     id: "subtitle-timing",
     message: "ToolDrawer can't shift or retime existing subtitles.",
     test: (q) =>
@@ -194,12 +236,14 @@ export const moreBoundaryRules = [
   },
   {
     id: "video-trim",
-    message: "ToolDrawer can't trim, cut or export video files.",
+    // Cutting by what was said is Edit Video's job. Cutting by the clock is not.
+    message: "ToolDrawer can't trim a video to exact times.",
+    instead: ["edit-video"],
     test: (q) =>
       boundaryVideo.test(q) &&
       /\b(?:trim|cut|chop|shave|shorten|remove|drop) (?:\w+ ){0,9}(?:seconds?|secs?|minutes?|mins?|intro|outro|ending|beginning|start|end)\b/.test(q) &&
-      /\b(?:(?:first|last|opening|final|initial) (?:\d+|few|couple|two|three|five|ten|half)|\d+ (?:seconds?|secs?|minutes?|mins?)|(?:export|save|keep|render) (?:\w+ ){0,3}(?:video|mp4|mov|clip))\b/.test(q) &&
-      !/\b(?:quote|audio file|sound file|wav|mp3|transcripts?|words?|sentences?|fillers?|silences?|pauses?|takes|thumbs?|captions?|subtitles?|noise)\b/.test(q),
+      /\b(?:(?:first|last|opening|final|initial) (?:\d+|few|couple|two|three|five|ten|half|seconds?|minutes?)|\d+ (?:seconds?|secs?|minutes?|mins?)|(?:export|save|keep|render) (?:\w+ ){0,3}(?:video|mp4|mov|clip))\b/.test(q) &&
+      !/\b(?:quote|audio file|sound file|wav|mp3|transcripts?|words?|phrases?|sentences?|fillers?|ums?|uhs?|hesitations?|stumbles?|dead air|silences?|pauses?|takes|thumbs?|captions?|subtitles?|noise)\b/.test(q),
   },
   {
     id: "media-format",

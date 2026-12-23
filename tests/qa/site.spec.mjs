@@ -27,7 +27,7 @@ test("@site @mobile setup dialog copies the connector and the text pages fit", a
   }
 });
 
-test("@site @desktop keyboard search, switch through all five website apps and escape", async ({ page }) => {
+test("@site @desktop keyboard search, switch through all seven website apps and escape", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/voice");
   await page.keyboard.press("Control+k");
@@ -41,7 +41,7 @@ test("@site @desktop keyboard search, switch through all five website apps and e
   for (const tool of apps) {
     await page.locator("#toolSwitch").click();
     await expect(page.locator(".dr-item b")).toHaveText(Object.values(websiteApps));
-    await expect(page.locator(".dr-cat")).toHaveCount(3);
+    await expect(page.locator(".dr-cat")).toHaveCount(4);
     await search.fill(websiteApps[tool.id]);
     await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", tool.id);
     await page.locator('.dr-item[data-tool="' + tool.id + '"]').click();

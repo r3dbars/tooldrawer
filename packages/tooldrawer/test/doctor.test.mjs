@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import manifest from "../src/shared/model-files.json" with { type: "json" };
 import { runCli } from "../src/cli.mjs";
-import { EXIT_CODES } from "../src/core/errors.mjs";
+import { EXIT_CODES, unsupportedError } from "../src/core/errors.mjs";
 import {
   compareModels, diskBand, formatDoctor, isGlobalInstall, manifestDigest, modelRows, probePath, resolveSite, runDoctor,
 } from "../src/core/doctor.mjs";
@@ -43,9 +43,12 @@ function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [], 
   };
 }
 const allCached = async (key, file) => ({ path: "/cache/" + key + "/" + file, sha256: "a", source: "cache" });
+// Reframe Video keeps its files in a folder of its own, so it reports them itself.
+const reframeStatus = (cached) => async () => ({ files: Array.from({ length: 6 }, (_, i) => ({ name: "m/" + i, bytes: 5e6, cached })) });
 const options = (over = {}) => ({
-  version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached,
-  nodeVersion: "22.3.0", platform: "darwin", arch: "arm64", site: "https://example.com", ...over,
+  version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached, reframeStatus: reframeStatus(true),
+  nodeVersion: "22.3.0", platform: "darwin", arch: "arm64", site: "https://example.com",
+  checkVideo: async () => ({ chrome: "ready", error: null }), ...over,
 });
 
 describe("doctor checks", () => {
@@ -56,14 +59,16 @@ describe("doctor checks", () => {
     assert.equal(report.exitCode, EXIT_CODES.OK);
     assert.deepEqual(report.problems, []);
     const c = report.checks;
-    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "models", "network", "site", "release"]);
+    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "models", "video", "network", "site", "release"]);
     assert.deepEqual(c.node, { status: "ok", version: "22.3.0", required: ">=" + MIN_NODE });
     assert.deepEqual(c.disk, { status: "ok", free_band: "over_20gb" });
     assert.equal(c.cache.writable, true);
     assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
     assert.deepEqual(c.models.tools.map(t => t.tool),
-      ["speak", "transcribe", "cutout", "upscale", "clean-audio"]);
+      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "edit-video", "reframe-video"]);
     assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
+    assert.deepEqual(c.video, { status: "ok", chrome: "ready" });
+    assert.match(formatDoctor(report), /\[ok {2}\] edit-video and reframe-video: Google Chrome can save an H\.264\/AAC MP4/);
     assert.equal(c.network.status, "ok");
     assert.equal(c.site.status, "ok");
     assert.equal(c.site.manifest_match, true);
@@ -126,6 +131,35 @@ describe("doctor checks", () => {
     const speak = report.checks.models.tools.find(t => t.tool === "speak");
     assert.deepEqual([speak.status, speak.verified, speak.files], ["missing", 2, 3]);
     assert.ok(report.problems.some(p => p.hint.includes("tooldrawer cache prepare speak")));
+  });
+
+  it("reports Chrome apart from the model cache, and never as a failure", async () => {
+    const error = unsupportedError("Chrome on this computer cannot save an MP4 video.", "Use a Mac or Windows computer.");
+    const checkVideo = async () => ({ chrome: "no_mp4", error });
+    const cached = await runDoctor(options({ offline: true, checkVideo }));
+    assert.equal(cached.exitCode, EXIT_CODES.OK);
+    assert.deepEqual(cached.checks.video, { status: "warn", chrome: "no_mp4" });
+    assert.equal(cached.checks.models.status, "ok", "the files are there all the same");
+    assert.match(formatDoctor(cached), /\[warn\] edit-video and reframe-video: Google Chrome cannot save an H\.264\/AAC MP4/);
+
+    const empty = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));
+    for (const tool of ["edit-video", "reframe-video"]) {
+      const hint = empty.problems.find(p => p.check === "models" && p.message.startsWith(tool)).hint;
+      assert.doesNotMatch(hint, /cache prepare/, tool + ": no advice to download files that this Chrome cannot use");
+    }
+
+    const unasked = await runDoctor(options({ offline: true, checkVideo: null }));
+    assert.deepEqual(unasked.checks.video, { status: "skipped", chrome: "unknown" });
+    assert.deepEqual(unasked.problems, []);
+  });
+
+  it("counts Reframe Video's own files, and a miss there never fails the network check", async () => {
+    const report = await runDoctor(options({ reframeStatus: reframeStatus(false), fetch: fakeFetch({ mirror: "down" }) }));
+    assert.deepEqual(report.checks.models.tools.at(-1),
+      { tool: "reframe-video", model: null, status: "missing", files: 6, verified: null, found: 0 });
+    assert.match(formatDoctor(report), /reframe-video: 0 of 6 model files found in the cache\. Run `tooldrawer cache prepare reframe-video` .*about 30 MB/);
+    assert.equal(report.checks.network.status, "warn", "its files are not on the model host");
+    assert.equal(report.exitCode, EXIT_CODES.OK);
   });
 
   it("asks the asset lookup for compact Kokoro only for speak", async () => {
@@ -281,6 +315,8 @@ describe("tooldrawer doctor command", () => {
       assert.equal(report.checks.cache.writable, true);
       assert.equal(report.checks.network.status, "skipped");
       assert.ok(["ok", "warn"].includes(report.checks.models.status));
+      // Depends on the Chrome here, if any. It is asked either way, and exit 0 holds.
+      assert.ok(["ready", "missing", "no_mp4", "failed"].includes(report.checks.video.chrome));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

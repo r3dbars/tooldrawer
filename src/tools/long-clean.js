@@ -138,7 +138,11 @@ export async function longClean(ctx, file, model, limit, nextTask, markFirst, co
       const out = new Float32Array(length), voice = new Float32Array(Math.ceil(length / size));
       let slice = performance.now();
       for (let i = 0; i < pcm.length + (flush ? delay : 0); i += size) {
-        for (let j = 0; j < size; j++) frame[j] = (pcm[i + j] || 0) * 32768;
+        for (let j = 0; j < size; j++) {
+          // One infinite sample in a damaged file would silence the model for the rest of it.
+          const sample = pcm[i + j] || 0;
+          frame[j] = Number.isFinite(sample) ? sample * 32768 : 0;
+        }
         const heard = state.processFrame(frame);
         if (markFirst) { markFirst(); markFirst = null; }
         const at = i + tail.length - delay;

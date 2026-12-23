@@ -15,7 +15,7 @@ const FIXED = [
 const NEXT = { Redact: "Redact transcript", "Sort notes": "Sort notes" };
 // Studio exports that only download a file.
 const SAVE =
-  /^Save ((?:clean|original|shortened) WAV|with selected color|TXT|CSV|GIF|PDF|PNG|SRT|VTT|WAV|transparent PNG|timing TXT|all|all as ZIP|full audiobook)$/;
+  /^Save ((?:clean|original|shortened) WAV|with selected color|TXT|CSV|GIF|PDF|PNG|SRT|VTT|WAV|transparent PNG|timing TXT|video|all|all as ZIP|full audiobook)$/;
 const BAD = /mic|send|share|delete|remove|clear|reset|undo|upload/i;
 
 function usable(b, root) {

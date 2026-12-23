@@ -5,6 +5,7 @@ export const FORMER_NAMES = Object.freeze({
   "clean-audio": ["Clean Audio", "Audio Enhancer"],
   cutout: ["Cutout"],
   upscale: ["Photo Upscaler"],
+  "edit-video": ["Edit Video"],
 });
 
 // What the first use of each tool downloads. Every surface reads these, and
@@ -17,12 +18,20 @@ export const DOWNLOAD_SIZE = Object.freeze({
   cutout: "30 MB",
   // A 240 KB model plus the 2 MB compressed ONNX runtime.
   upscale: "2.2 MB",
+  // The speech model plus the smaller ones that place each cut.
+  "add-captions": "547 MB",
+  "edit-video": "580 MB",
+  // Six small files that find scenes, faces, people, speech and who is talking.
+  "reframe-video": "23 MB",
 });
 
 // Speech to Text reads and decodes the whole file in memory, so a larger one
 // is refused before reading starts. A microphone take stops itself at the limit.
 export const MAX_FILE_MB = 500;
 export const MAX_RECORDING_MINUTES = 60;
+
+// Edit Video and Reframe Video refuse a longer video before they start work.
+export const MAX_VIDEO_MINUTES = 30;
 
 // Shared by the website, MCP discovery, and the in-app switcher.
 function drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats }) {
@@ -77,6 +86,52 @@ export const DRAWERS = [
       formats: "JPG, PNG or WebP",
     }),
     size: DOWNLOAD_SIZE.cutout,
+  },
+  {
+    ...drawer({
+      id: "edit-video",
+      name: "Remove Fillers & Pauses",
+      category: "Video",
+      model: "Cohere Transcribe 2 Nano",
+      tagline: "Cut words, ums and long pauses from an English video by editing its transcript.",
+      keywords: "video transcript edit cut delete words filler ums uhs hesitation pauses silences interview talking footage mp4 mov webm",
+      examplePrompt: "Remove the ums and long pauses from my interview video",
+      accept: "video/*",
+      pick: "Choose a video",
+      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
+    }),
+    size: DOWNLOAD_SIZE["edit-video"],
+  },
+  {
+    ...drawer({
+      id: "add-captions",
+      name: "Add Captions",
+      category: "Video",
+      model: "Cohere Transcribe 2 Nano",
+      tagline: "Add word-by-word captions to an English video.",
+      keywords: "caption captions subtitle subtitles burn overlay animated karaoke highlight video mp4",
+      examplePrompt: "Add word-by-word captions to my video",
+      accept: "video/*,.json",
+      pick: "Choose a video",
+      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer.`,
+    }),
+    multiple: true,
+    size: DOWNLOAD_SIZE["add-captions"],
+  },
+  {
+    ...drawer({
+      id: "reframe-video",
+      name: "Reframe Video",
+      category: "Video",
+      model: "LeanScene, YuNet, D-FINE Nano, LR-ASD, Silero VAD",
+      tagline: "Turn a wide video into a vertical one that follows the speaker.",
+      keywords: "video reframe vertical portrait 9:16 16:9 horizontal landscape widescreen crop resize split",
+      examplePrompt: "Make my wide interview video vertical and follow the speaker",
+      accept: "video/*",
+      pick: "Choose a video",
+      formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
+    }),
+    size: DOWNLOAD_SIZE["reframe-video"],
   },
   {
     ...drawer({

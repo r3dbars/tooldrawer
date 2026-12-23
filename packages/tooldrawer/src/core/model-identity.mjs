@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import originModels from "./origin-models.json" with { type: "json" };
+import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
+import videoOrigins from "../shared/edit-video-origins.json" with { type: "json" };
+import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
 
 // Which pinned model file, weight variant and library a command ran, as the
@@ -10,8 +13,10 @@ import manifest from "../shared/model-files.json" with { type: "json" };
 //                  or of the file's SHA-256 when the entry has no revision
 //   model_variant  q8 for quantized weights and Tesseract's integer file,
 //                  compact for a decoded compact Kokoro download, bundled for
-//                  RNNoise's weights compiled into its package, else fp32
-//   runtime        <library>-<version> of the pinned inference package
+//                  RNNoise's weights compiled into its package, else fp32.
+//                  Edit Video's transcriber is q4
+//   runtime        <library>-<version> of the pinned inference package, or of
+//                  the browser library in a video tool's page
 
 const LABEL = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -30,9 +35,23 @@ const library = (pkg, prefix) => (pinned(pkg) ? label(prefix + "-" + slug(pinned
 export const RUNTIMES = Object.freeze({
   onnx: library("onnxruntime-node", "ort-node"),
   rnnoise: library("@shiguredo/rnnoise-wasm", "rnnoise"),
+  // The two libraries in src/video-runtime/, which are not npm dependencies.
+  // Keep equal to src/tools/edit-video/loads.js. tests/local-events.test.mjs checks.
+  videoSpeech: "transformers-4-4-0-next-1",
+  videoChecks: "ort-1-31-1",
 });
 
-const entryFor = (key) => manifest[key] ?? originModels[key];
+// The video tools' models run in a browser page. Edit Video's transcriber is by
+// far its largest, so it names the run. For Reframe Video that is the finder of
+// people. Both pin the same speech detector.
+const videoModels = { ...reframeOrigins, ...videoOrigins, ...clarityOrigin };
+const VIDEO_VARIANTS = { "cohere-transcribe-2.0-nano-ONNX": "q4", "ced-tiny": "q8" };
+const videoLabels = (key) => ({
+  model_variant: VIDEO_VARIANTS[key] ?? "fp32",
+  runtime: key === "cohere-transcribe-2.0-nano-ONNX" ? RUNTIMES.videoSpeech : RUNTIMES.videoChecks,
+});
+
+const entryFor = (key) => manifest[key] ?? originModels[key] ?? videoModels[key];
 
 export function revLabel(key) {
   const entry = entryFor(key);
@@ -51,6 +70,7 @@ export function modelIdentity(key, fileName, source) {
   const entry = entryFor(key);
   const file = entry?.files?.[fileName];
   if (!file) return undefined;
+  if (Object.hasOwn(videoModels, key)) return clean({ model_rev: revLabel(key), ...videoLabels(key), bytes: Number(file.bytes) || 0 });
   const compact = source === "compact" || source === "compact-cache";
   const model_variant = compact ? "compact" : /quantized/.test(fileName) ? "q8" : "fp32";
   const runtime = RUNTIMES.onnx;
@@ -67,7 +87,7 @@ export function bundledRnnoise() {
 
 // Every label this package can send, for the collector's test.
 export function knownLabels() {
-  const revs = [...Object.keys(manifest), ...Object.keys(originModels)].map(revLabel);
+  const revs = [manifest, originModels, videoModels].flatMap(Object.keys).map(revLabel);
   return { model_revs: [...revs, bundledRnnoise().model_rev].filter(Boolean), runtimes: Object.values(RUNTIMES).filter(Boolean) };
 }
 

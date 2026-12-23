@@ -62,6 +62,8 @@ export const ERROR_CODES = [
   // or a rejected promise with no thrown value; the browser's benign
   // ResizeObserver loop notice, kept apart so it can be filtered out.
   "media_failed", "script_no_value", "promise_no_value", "resize_loop",
+  // The browser dropped a 2D canvas, as when its graphics process crashes.
+  "canvas_lost",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.
@@ -86,6 +88,8 @@ export const ERROR_SITE_CODES = {
   lazy_chunk: "module_load_failed",
   studio_runner: "module_load_failed", studio_warm: "module_load_failed",
   tool_icon: "fetch_failed",
+  // The browser's video reader and writer, whose errors name no cause we know.
+  video_read: "decode_failed", video_save: "encode_failed",
 };
 export const ERROR_SITES = Object.keys(ERROR_SITE_CODES);
 
@@ -99,7 +103,8 @@ export const MODEL_STAGES = [
 export const MODEL_IDS = [
   "kokoro", "kokoro_compact", "kitten", "phonon", "moonshine", "whisper", "parakeet", "silero_vad",
   "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
-  "yamnet", "ner", "translate", "diarize", "handwriting", "face", "other",
+  "yamnet", "ner", "translate", "diarize", "handwriting", "face",
+  "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "leanscene", "yunet", "dfine", "lr-asd", "other",
 ];
 
 // Panel lifecycle. Used as the action of `td_panel`.

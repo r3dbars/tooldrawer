@@ -6,6 +6,9 @@ export const websiteApps = Object.freeze({
   cutout: "Background Remover",
   "clean-audio": "Clean Up Audio",
   upscale: "Image Upscaler",
+  "edit-video": "Remove Fillers & Pauses",
+  "add-captions": "Add Captions",
+  "reframe-video": "Reframe Video",
 });
 
 // The line under a tool's name on its own page. The server sends it and the app
@@ -17,6 +20,8 @@ export const websiteIntros = Object.freeze({
   cutout: "Cut out the subject of a photo.",
   upscale: "Enlarge a small photo to four times its size.",
   "clean-audio": "",
+  "edit-video": "Cut words, ums and long pauses from an English video.",
+  "reframe-video": "Turn a wide video into a vertical one that follows the speaker.",
 });
 
 export const websiteArt = id => `<img alt="" width="60" height="42" src="/art/tools/${id}.svg">`;

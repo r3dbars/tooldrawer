@@ -1,0 +1,374 @@
+// Edit Video. Read the words in a video, cut some of them, save the video
+// without them. This file is the panel. The video itself is handled by
+// edit-video/media.js and the speech models by edit-video/analyze.js, which
+// load once someone has chosen a video.
+import { el, button, line, followWords, outputName, save, scrollSafe } from "./controls.js";
+import { mediaError, playFailed, trackScrub } from "./transport.js";
+import { actionKey, glyph } from "../ui/components/controls.js";
+import { formatTime } from "../ui/components/clock.js";
+import { setupSpeedKey } from "../ui/tape-keys.js";
+import { control, reportError } from "../ui/metrics.js";
+import { precisePieces, keptLength } from "./edit-video/cuts.js";
+import { createPlayer } from "./edit-video/player.js";
+import { createEdits } from "./edit-video/edits.js";
+import { createTranscript } from "./edit-video/transcript.js";
+
+const RATE = 16000, LIMIT = 30 * 60;
+const fail = (message, code) => Object.assign(new Error(message), { code, plain: true });
+const tooLong = () => fail("Choose a video up to 30 minutes long.", "too_large");
+const REPORTED = Symbol.for("td.reported");
+// Reports a failure to read or save the video at its own stage and passes it on.
+// The mark stops the drawer, which shows the message, from reporting it again.
+export const failedAt = (stage, site, signal) => error => {
+  if (!signal.aborted && error && typeof error === "object" && !error[REPORTED]) {
+    const unread = /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(error.name);
+    reportError(unread ? "input_read" : stage, error, { tool: "edit-video", ...site });
+    try { Object.defineProperty(error, REPORTED, { value: true }); } catch {}
+  }
+  throw error;
+};
+const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
+
+// The sound as 16 kHz mono, which is what the speech models read.
+export async function readSound({ openVideo, speech }, file, ctx) {
+  const { input, audio, length } = await openVideo(file);
+  try {
+    if (length > LIMIT) throw tooLong();
+    let pcm = new Float32Array(Math.ceil((length + 1) * RATE)), total = 0;
+    for await (const block of speech(audio, ctx.signal)) {
+      ctx.signal.throwIfAborted();
+      const end = total + block.length;
+      if (end > (LIMIT + 1) * RATE) throw tooLong();
+      if (end > pcm.length) {
+        const more = new Float32Array(Math.ceil(end * 1.2));
+        more.set(pcm.subarray(0, total));
+        pcm = more;
+      }
+      pcm.set(block, total);
+      total = end;
+      ctx.status("Reading the sound…", 0.04 * Math.min(1, total / (length * RATE)));
+    }
+    return { pcm: pcm.subarray(0, total), length };
+  } finally {
+    input.dispose();
+  }
+}
+
+export async function run(ctx, files) {
+  const file = files[0], { signal } = ctx;
+  ctx.status("Opening your video…", 0);
+  const [media, { analyze }] = await Promise.all([import("./edit-video/media.js"), import("./edit-video/analyze.js")]);
+  signal.throwIfAborted();
+  const { pcm, length } = await readSound(media, file, ctx).catch(failedAt("input_decode", { err_site: "video_read" }, signal));
+  const { pieces: found, held = 0 } = await analyze(pcm, data => {
+    // A late message from cancelled work must not touch the page.
+    if (signal.aborted) return;
+    if (data.type === "words") ctx.status("Reading the words…", data.fraction);
+    if (data.type === "progress") ctx.status(data.label, data.fraction, data.transfer);
+  }, signal);
+  signal.throwIfAborted();
+  if (!found.some(piece => !piece.pause)) throw fail("No speech found. Try a video with a clear voice.", "empty_input");
+  ctx.status("Checking the picture during pauses…", 0.95);
+  // Marks pauses where the picture changes, so the bulk action leaves them.
+  await media.protectScenes(file, found, signal);
+  signal.throwIfAborted();
+  const pieces = precisePieces(found, length, pcm);
+  ctx.measure?.("edit_video_results", pieces.filter(piece => !piece.pause).length, held);
+  ctx.show(videoEditor(ctx, { file, media, pieces, length, held }));
+}
+
+// Deletes finished videos that a closed or crashed page left in private
+// storage. One that another open tab still holds is left alone.
+export async function clearLeftovers() {
+  await (await import("./edit-video/media.js")).clearSaved();
+}
+
+// A finished video is a file in private storage until it is replaced or the
+// editor closes. A download reads it after save() returns, so it stays for the
+// minute save() keeps its address alive, plus time to copy a large one.
+const readTime = blob => 60000 + blob.size / 5000;
+export function finishedFiles(clear) {
+  const reading = new Map();
+  return {
+    // `saving` is the promise for one save. It can end in no download at all.
+    reading({ scratch, blob }, saving) {
+      if (scratch) reading.set(scratch, saving.catch(() => {}).then(() => new Promise(done => setTimeout(done, readTime(blob)))));
+    },
+    async drop(file) {
+      if (!file?.scratch) return;
+      await reading.get(file.scratch);
+      reading.delete(file.scratch);
+      await clear(file.scratch);
+    },
+  };
+}
+
+// The sentence above the transcript, before anything is cut.
+export function foundLine(fillers, pauses) {
+  const parts = [fillers && count(fillers, "filler"), pauses && count(pauses, "long pause")].filter(Boolean);
+  return parts.length ? "Found " + parts.join(" and ") + "." : "No fillers or long pauses found.";
+}
+export function changeLine(verb, { words, pauses }, seconds, noun = "word") {
+  const what = [words && count(words, noun), pauses && count(pauses, "pause")].filter(Boolean).join(" and ");
+  return `${verb} ${what}. Your video is now ${formatTime(seconds)}.`;
+}
+function hintLine(review, held) {
+  const touch = matchMedia("(pointer: coarse)").matches;
+  return (touch ? "Tap a word, or hold and drag to pick more, then tap Delete. Tap a crossed-out word to put it back."
+    : "Select words and press Delete. Click a crossed-out word to put it back.") +
+    (review ? " Pauses marked “review” stay in until you delete them, because the picture changes." : "") +
+    (held ? ` Left ${count(held, "possible cut")} alone to protect speech.` : "");
+}
+
+const PLAY = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M6 5a2 2 0 0 1 3-1.73l12 7a2 2 0 0 1 0 3.46l-12 7A2 2 0 0 1 6 19Z"/><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>';
+// iPhones and iPads play one video at a time, so the preview seeks there.
+const oneVideo = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+
+export function videoEditor(ctx, { file, media, pieces, length, held }) {
+  const edits = createEdits(pieces, length), life = new AbortController();
+  const root = el("div", "ev"), stage = el("div", "ev-stage"), note = el("p", "ev-note"), size = el("span", "ev-size"),
+    words = el("div", "ev-text"), hint = el("p", "note ev-hint");
+  // Two copies take turns, so a cut plays without a stall.
+  const videos = [0, 1].map(i => {
+    const video = el("video");
+    video.playsInline = true;
+    video.preload = "auto";
+    video.tabIndex = -1;
+    if (i) video.setAttribute("aria-hidden", "true");
+    else video.setAttribute("aria-label", "Your edited video");
+    return video;
+  });
+  stage.append(...videos);
+  note.setAttribute("role", "status");
+  size.setAttribute("aria-hidden", "true");
+  hint.id = "ev-hint";
+  words.setAttribute("aria-label", "Transcript");
+  words.setAttribute("aria-describedby", hint.id);
+  const say = text => { note.textContent = text; };
+
+  // ---- Playing ----
+  const play = button("", () => toggle(), true), seek = scrollSafe(el("input")), clock = el("span", "timecode"), speed = button("", null);
+  play.classList.add("round");
+  play.innerHTML = PLAY;
+  play.setAttribute("aria-label", "Play");
+  play.dataset.focusResult = "";
+  speed.append(el("span"));
+  speed.classList.add("ev-speed");
+  Object.assign(seek, { type: "range", min: 0, max: 1000, step: "any", value: 0 });
+  seek.setAttribute("aria-label", "Seek playback");
+  const follow = followWords(words);
+  let broken = false, position = 0;
+  const player = createPlayer(videos, {
+    single: oneVideo(),
+    onTime({ source, edited, total }) {
+      position = edited;
+      seek.value = total ? 1000 * edited / total : 0;
+      const time = formatTime(edited), end = formatTime(total);
+      seek.setAttribute("aria-valuetext", time + " of " + end);
+      if (clock.textContent !== time + " / " + end) clock.textContent = time + " / " + end;
+      const word = text.mark(source);
+      if (player?.playing && !text.range()) follow(word);
+    },
+    onState(playing) { play.setAttribute("aria-label", playing ? "Pause" : "Play"); },
+    onError() {
+      const { error } = videos.find(video => video.error) ?? {};
+      if (broken || life.signal.aborted || !error) return;
+      broken = true;
+      reportError("playback", mediaError(error));
+      say("This browser can’t play this video. Try an MP4 copy.");
+    },
+  });
+  const toggle = () => {
+    control(player.playing ? "player.pause" : "player.play");
+    if (player.playing) player.pause();
+    else Promise.resolve(player.play()).catch(playFailed);
+  };
+  stage.onclick = toggle;
+  seek.oninput = () => player.seekEdited(edits.now * seek.valueAsNumber / 1000);
+  trackScrub(seek, { get duration() { return edits.now; }, get currentTime() { return position; } });
+  setupSpeedKey(speed);
+  speed.addEventListener("change", () => {
+    player.speed(Number(speed.value));
+    control("player.speed", { rate_pct: Number(speed.value) * 100 });
+  });
+
+  // ---- Cutting ----
+  const text = createTranscript(words, pieces, {
+    onCut: (first, last) => changed("Cut", "cut", edits.cut(first, last)),
+    onRestore: i => changed("Put back", "put_back", edits.putBackRun(i)),
+    onSeek(i) {
+      player.seek((pieces[i].spokenAt ?? pieces[i].start) + 0.005);
+      edited("seek_word");
+    },
+    onPlay: toggle,
+    onUndo: undo,
+    onRedo: redo,
+    onSelect: choice,
+  });
+  // Fixed names and counts only, never the words.
+  function edited(name, count) {
+    control("edit_video." + name, { tool: "edit-video", ...(count && { count }) });
+  }
+  function changed(verb, name, result, noun) {
+    if (!result) return;
+    edited(name, result.words + result.pauses);
+    show(verb, result, noun);
+  }
+  function cleanUp() {
+    const result = edits.cleanUp(), focused = document.activeElement === clean;
+    if (!result) return;
+    edited("clean_up", result.words + result.pauses);
+    show("Cleaned up", result, "filler");
+    // The button is now disabled and would drop the keyboard. Checking the cut comes next.
+    if (focused) play.focus({ preventScroll: true });
+  }
+  function show(verb, result, noun) {
+    apply();
+    say(edits.empty ? "Nothing left to save. Put some words back." : changeLine(verb, result, edits.now, noun));
+  }
+  function undo() {
+    if (edits.undo()) moved("Undone.", "undo");
+  }
+  function redo() {
+    if (edits.redo()) moved("Redone.", "redo");
+  }
+  function moved(label, name) {
+    edited(name);
+    apply();
+    say(`${label} Your video is now ${formatTime(edits.now)}.`);
+  }
+  function apply() {
+    text.paint();
+    player.cut(edits.kept);
+    refresh();
+  }
+
+  const clean = button("Clean up video", cleanUp, true),
+    fillers = button("Remove fillers", () => changed("Removed", "remove_fillers", edits.removeFillers(), "filler")),
+    pauses = button("Shorten pauses", () => changed("Shortened", "shorten_pauses", edits.shortenPauses()));
+  const label = el("span", "", "Delete"), remove = button("", () => {
+    const range = text.range();
+    if (!range) return;
+    if (edits.isCut(...range)) changed("Put back", "put_back", edits.putBack(...range));
+    else changed("Cut", "cut", edits.cut(...range));
+    text.caret(range[0]);
+  });
+  remove.classList.add("ev-delete");
+  remove.append(label);
+  const icon = (name, path, fn) => {
+    const node = button("", fn);
+    node.innerHTML = glyph(path);
+    node.setAttribute("aria-label", name);
+    node.title = name;
+    return node;
+  };
+  const back = icon("Undo", "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", undo),
+    again = icon("Redo", "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3", redo);
+  // Pressing a tool must not drop the selection it is about to act on.
+  for (const node of [remove, back, again]) for (const type of ["pointerdown", "mousedown"])
+    node.addEventListener(type, event => event.preventDefault());
+
+  function choice(range) {
+    remove.disabled = !range;
+    label.textContent = range && edits.isCut(...range) ? "Put back" : "Delete";
+  }
+  function refresh() {
+    choice(text.range());
+    back.disabled = !edits.canUndo;
+    again.disabled = !edits.canRedo;
+    const ums = edits.fillers(), gaps = edits.pauses();
+    for (const [node, list] of [[clean, [...ums, ...gaps]], [fillers, ums], [pauses, gaps]]) {
+      node.hidden = !list.length;
+      node.disabled = list.every(piece => piece.cut);
+    }
+    keep.disabled = edits.empty;
+    size.textContent = length - edits.now > 0.001 ? formatTime(length) + " → " + formatTime(edits.now) : formatTime(length);
+  }
+  root.addEventListener("keydown", event => {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && /^[zy]$/i.test(event.key)) {
+      event.preventDefault();
+      if (event.shiftKey || event.key.toLowerCase() === "y") redo();
+      else undo();
+    }
+  });
+
+  // ---- Saving ----
+  const keep = actionKey("Save video", { primary: true }), keys = el("div", "transport td-keys");
+  keys.append(keep);
+  // The last finished file, so saving the same cut again is instant.
+  let made = null, saved = "";
+  const files = finishedFiles(media.clearSaved);
+  const version = () => JSON.stringify(edits.kept);
+  keep.addEventListener("click", async () => {
+    player.pause();
+    const wanted = version();
+    if (made?.version !== wanted) {
+      files.drop(made);
+      made = null;
+      let result, work;
+      await ctx.run(async job => {
+        work = job.signal;
+        job.status("Making your video…", 0);
+        result = await media.exportVideo(file, edits.kept, {
+          signal: job.signal,
+          onProgress(fraction) { if (!job.signal.aborted) job.status("Making your video…", fraction); },
+        }).catch(failedAt("export", { err_site: "video_save" }, job.signal));
+        job.signal.throwIfAborted();
+      });
+      // Cancel can land after the file is finished. Nobody will download it.
+      if (work?.aborted || life.signal.aborted) {
+        files.drop(result);
+        result = null;
+      }
+      if (life.signal.aborted) return;
+      if (document.activeElement === document.body || document.activeElement === play) keep.focus({ preventScroll: true });
+      // Cancelled or failed. The drawer says which, and the cuts are still here.
+      if (!result) return;
+      made = { version: wanted, blob: result.blob, scratch: result.scratch, name: outputName(file.name, "edited." + (result.mp4 ? "mp4" : "webm")) };
+    }
+    const { blob, name } = made;
+    try {
+      const saving = (async () => save(blob, name))();
+      files.reading(made, saving);
+      const ok = await saving;
+      if (life.signal.aborted) return;
+      if (ok) saved = wanted;
+      say(ok ? `${name} is ${formatTime(keptLength(JSON.parse(wanted)))} long.` : "Not saved yet. Press Save video to try again.");
+    } catch {
+      // save() has already reported why.
+      if (!life.signal.aborted) say("The download was blocked. Press Save video to try again.");
+    }
+  });
+  const unsaved = () => edits.changed && version() !== saved;
+  // Start over and a new video ask first. So does leaving the page.
+  ctx.guard?.(unsaved);
+  if (ctx.isStandalone?.()) addEventListener("beforeunload", event => {
+    if (!unsaved()) return;
+    event.preventDefault();
+    // Older browsers only look at this.
+    event.returnValue = true;
+  }, { signal: life.signal });
+
+  // ---- Putting it together ----
+  const deck = el("div", "playback ev-player"), helpers = line(clean, fillers, pauses, size), tools = el("div", "ev-tools");
+  deck.append(line(play, seek, clock, speed));
+  helpers.classList.add("ev-helpers");
+  tools.setAttribute("role", "toolbar");
+  tools.setAttribute("aria-label", "Edit");
+  tools.append(remove, back, again, keys);
+  root.append(stage, deck, helpers, note, words, tools, hint);
+  hint.textContent = hintLine(pieces.filter(piece => piece.manual).length, held);
+  say(foundLine(edits.fillers().length, edits.pauses().length));
+  player.load(ctx.url(file));
+  apply();
+  // Phones show a black frame until the video has been asked for a moment.
+  player.seek(0.001);
+  ctx.cleanup(() => {
+    life.abort();
+    text.destroy();
+    player.load("");
+    files.drop(made);
+    made = null;
+  });
+  return root;
+}

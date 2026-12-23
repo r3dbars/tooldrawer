@@ -228,7 +228,7 @@ test("a run that computed nothing says none, apart from an unknown backend", asy
 test("Audio Enhancer and claimed workers name their backend for every run", () => {
   const read = p => readFileSync(new URL(p, import.meta.url), "utf8");
   assert.match(read("../src/tools/sound.js"), /setBackend\("wasm", undefined, CLEAN\);/);
-  assert.match(read("../src/tools/inference.js"), /let main = claim\(type\);[\s\S]{0,300}setBackend\("wasm", undefined, ctx\?\.tool\?\.id\);/);
+  assert.match(read("../src/tools/inference.js"), /let main = claim\(slotOf\(type\)\);[\s\S]{0,400}setBackend\(backendOf\(type\), undefined, ctx\?\.tool\?\.id\);/);
 });
 
 // Source scan: a storage, network or media-element failure must say which

@@ -16,17 +16,10 @@ const icons = '<span class="triangle">'+play+'</span><span class="bars">'+pause+
 const track = '<svg viewBox="0 0 264 32" preserveAspectRatio="none" aria-hidden="true"><path stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>'
 
 const drawer = svg('<g class="upper"><path d="M3 10V4.7A1.7 1.7 0 0 1 4.7 3h14.6A1.7 1.7 0 0 1 21 4.7V10"/><path d="M10 6.5h4"/></g><g class="lower"><rect x="2" y="10.5" width="20" height="10.5" rx="2.6"/><path d="M9.6 14.6h4.8"/></g>')
-const cross=svg('<path d="m6 6 12 12M6 18 18 6"/>')
-const glyphs={
-  voice:'<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',
-  transcribe:'<path d="M3 4h15a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-6 3V4Z"/><path d="M7 9h10M7 13h6"/>',
-  cutout:'<path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM12 1v22M3 16l5-5 4 4m3-8 4-4m-4 10 6-6m-6 12 6-6"/>',
-  "clean-audio":'<path d="M3 11v4m4-8v12m4-9v6m5-14q1 5 5 5-4 1-5 5-1-4-5-5 4 0 5-5Zm0 14v4m5-8v4"/>',
-  upscale:'<rect x="3" y="12" width="9" height="9" rx="2"/><path d="M11 3h10v10m0-10-6 6M3 8V5q0-2 2-2h2m9 18h3q2 0 2-2v-2"/>'
-}
-const toolLinks=tools.map(t=>'<a href="'+t.path+'" data-tool-card data-tool="'+t.id+'">'+svg(glyphs[t.id] || glyphs.voice)+'<span>'+t.name+'</span>'+arrow+'</a>').join('')
+const toolLinks = tools.map(t => `<a href="${t.path}" data-tool-card data-tool="${t.id}">${t.name}</a>`).join("");
 // The illustrated samples have a fixed order independent of the directory.
-const samples = Object.keys(glyphs).map(id => tools.find(tool => tool.id === id))
+const samples = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "add-captions", "edit-video"]
+  .map(id => tools.find(tool => tool.id === id));
 const timers=samples.map(({id,name},i)=>'<button data-sample="'+id+'" data-index="'+i+'" aria-label="Preview '+name+'"><i><span></span></i></button>').join('')
 const split=svg('<path d="m9 8-4 4 4 4m6-8 4 4-4 4"/>')
 function compare(name,label){
@@ -56,7 +49,7 @@ export function homepage(site) {
 <div class="message">
 <h1>Free AI tools<br> that run on<br> your device.</h1>
 <p class="lede-copy">Your files stay on your device.<br> No account or installation needed.</p>
-<a href="/tools" class="browse" aria-haspopup="dialog" aria-controls="chooser">${drawer}<span>Browse all tools</span></a>
+<a href="/tools" class="browse" aria-haspopup="dialog" id="toolSwitch" aria-controls="toolDrawer" aria-expanded="false">${drawer}<span>Browse all tools</span></a>
 </div>
 <div id="stage" class="stage" role="region" aria-label="Tool samples" aria-roledescription="carousel">
 <div class="showcase" aria-label="Sample result">
@@ -72,6 +65,13 @@ export function homepage(site) {
     <input type="range" min="0" max="1" step="0.005" value="0" aria-label="Seek in Clean Up Audio sample">
   </div>
   ${compare('detail','Compare the illustration at original and three times the resolution')}
+  <div class="picture caption-preview">
+    <img src="/art/tools/add-captions.svg" alt="Video frame with a highlighted caption">
+  </div>
+  <div class="picture cuts">
+    <p>The launch is still on track, <s>um</s> but I need two more days for testing. <s class="gap">pause</s> <s>Um</s> can we move the review to Tuesday?</p>
+    <div class="strip" aria-hidden="true"><i></i><i class="cut"></i><i></i><i class="cut"></i><i></i></div>
+  </div>
 </div>
 <div class="dock">
 <div class="audio-demo">
@@ -179,12 +179,8 @@ export function homepage(site) {
         </nav>
       </section>
     </div></div></main>
-<dialog id="chooser" aria-labelledby="title">
-<div class="sheet">
-<div class="sheethead"><h2 id="title">All tools</h2><button aria-label="Close" autofocus>${cross}</button></div>
-<nav class="tool-shortcuts" id="drawer" aria-label="Choose a tool">${toolLinks}</nav>
-</div>
-</dialog>
+<div hidden id="sample-links">${toolLinks}</div>
+<div class="standalone home-picker">${build.DESIGN.drawer}</div>
 <audio preload="none" id="voice" src="/examples/speech/v1/af_heart-radio.mp3"></audio>
 <audio preload="none" id="transcribe" src="/examples/podcast.mp3"></audio>
 <div class="end"><div class="wrap"><footer>

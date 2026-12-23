@@ -11,7 +11,8 @@ const RUNTIME = /^https:\/\/cdn\.jsdelivr\.net\/npm\/(?:@huggingface\/transforme
 
 for (const { id, path } of TOOL_REGISTRY) {
   test(`@design @resize @${id} stays stable across the 560px breakpoint`, async ({ page, context, baseURL }) => {
-    if (id === "voice") await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+    // Opening a tool downloads its model, except with Data Saver.
+    await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
     const blocked = [];
     const origin = new URL(baseURL).origin;
     await context.route(/^https?:/, route => {

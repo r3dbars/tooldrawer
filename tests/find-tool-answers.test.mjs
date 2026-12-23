@@ -4,9 +4,12 @@ import worker from "../src/worker/index.js";
 import { DRAWERS, FORMER_NAMES } from "../src/tools/drawers.js";
 import { TOOLS_CATALOG, getToolById } from "../src/worker/catalog.js";
 import { OTHER_NAMES, retiredTool } from "../src/tools/tool-names.js";
+import { LOCAL_CLI_EXAMPLES } from "../src/connectors.js";
 import { suggestCommand } from "../packages/tooldrawer/src/suggest.mjs";
+import { rankTools } from "../src/tools/intent.js";
+import { startingTools } from "../src/tools/registry.js";
 
-const FIVE = TOOLS_CATALOG.map((t) => t.id);
+const ALL = TOOLS_CATALOG.map((t) => t.id);
 async function call(name, args, path = "/mcp") {
   const res = await worker.fetch(new Request("https://tooldrawer.app" + path, {
     method: "POST",
@@ -25,7 +28,7 @@ for (const path of ["/mcp", "/mcp/claude"]) {
       const { readyNow, unsupported, instead, note } = await find(query, path);
       assert.deepEqual(readyNow, [], query);
       assert.equal(unsupported, "no-tool", query);
-      assert.deepEqual(instead.map((t) => t.id).sort(), [...FIVE].sort(), query);
+      assert.deepEqual(instead.map((t) => t.id).sort(), [...ALL].sort(), query);
       assert.ok(instead.every((t) => t.mcpToolName && t.makes), query);
       assert.match(note, /^No clear match/);
       assert.doesNotMatch(note, /Tell the user ToolDrawer can't do it/);
@@ -48,16 +51,58 @@ for (const path of ["/mcp", "/mcp/claude"]) {
   });
 }
 
-test("translating, retiming and burning in subtitles stay unsupported", async () => {
-  for (const [query, id] of [["translate an srt file into French", "translate"], ["shift my subtitles two seconds later", "subtitle-timing"],
-    ["burn subtitles into my video", "captions-in-video"]]) {
+test("translating and retiming subtitles stay unsupported", async () => {
+  for (const [query, id] of [["translate an srt file into French", "translate"], ["shift my subtitles two seconds later", "subtitle-timing"]]) {
     const { readyNow, unsupported, note } = await find(query);
     assert.deepEqual([readyNow, unsupported], [[], id], query);
     assert.match(note, /^ToolDrawer can't .*Tell the user ToolDrawer can't do it/);
   }
 });
 
-test("a request with no English words is not presented as five matches", async () => {
+test("Remove Fillers & Pauses answers cuts to what was said, on find_tool and in the site search", async () => {
+  const first = async (query) => [(await find(query)).readyNow[0]?.id, rankTools(query, startingTools).tools[0].id];
+  for (const query of ["Remove Fillers & Pauses", "remove fillers and pauses", "Edit Video", "remove the ums from my video", "shorten the pauses in my screen recording", "edit my video by deleting words from the transcript",
+    "I say um a lot in this video. Can you cut those?", "video editor"]) {
+    assert.deepEqual(await first(query), ["edit-video", "edit-video"], query);
+  }
+  // The same words about sound alone, or for another result, keep their tool.
+  for (const [query, id] of [["shorten the pauses in my podcast", "clean-audio"], ["remove background noise from my video", "clean-audio"],
+    ["get the words from my video", "transcribe"], ["make subtitles for my mp4", "transcribe"], ["burn subtitles into my video", "add-captions"]]) {
+    assert.deepEqual(await first(query), [id, id], query);
+  }
+});
+
+test("words and ums in sound alone are not sent to the video-only tool", async () => {
+  for (const query of ["remove filler words from a voice memo", "cut the ums out of my audio recording", "delete the uhs in interview.mp3",
+    "take a sentence out of my voice note", "filler word remover for audio", "cut the ums from this audio clip"]) {
+    const { readyNow, unsupported, instead } = await find(query);
+    assert.deepEqual([readyNow, unsupported, instead.map((t) => t.id)], [[], "audio-words", ["clean-audio"]], query);
+    const site = rankTools(query, startingTools);
+    assert.deepEqual([site.matched, site.message], [0, "ToolDrawer can't cut words or ums out of an audio recording."], query);
+  }
+  // A recording that is a video, and a transcript of sound, keep their tools.
+  for (const [query, id] of [["cut the ums from my screen recording", "edit-video"], ["remove the filler words from this mp4 recording", "edit-video"],
+    ["remove filler words", "edit-video"], ["transcribe my podcast without filler words", "transcribe"]]) {
+    assert.equal((await find(query)).readyNow[0]?.id, id, query);
+    assert.equal(rankTools(query, startingTools).tools[0].id, id, query);
+  }
+});
+
+test("a video job no tool does is not sent to Edit Video", async () => {
+  for (const [query, id] of [["add a title to my video", "video-overlay"], ["remove a person from my video", "video-object"],
+    ["blur faces in my footage", "video-object"], ["record a video with my webcam", "video-record"], ["cut the last minute off this video", "video-trim"],
+    ["play my video backwards", "media-edit"], ["add music to my vlog", "media-edit"], ["delete a sentence from my word document", "document-edit"],
+    ["cut a line from my essay", "document-edit"]]) {
+    const { readyNow, unsupported } = await find(query);
+    assert.deepEqual([readyNow, unsupported], [[], id], query);
+  }
+  // The site search has fewer rules. It must not call an input match a clear one.
+  for (const query of ["stabilize my footage", "add music to my vlog", "make my video black and white", "rotate my mp4"]) {
+    assert.match(rankTools(query, startingTools).message, /^No clear match/, query);
+  }
+});
+
+test("a request with no English words is not presented as a match for everything", async () => {
   for (const query of ["画像の背景を透明にする", "удалить фон с фотографии"]) {
     const { readyNow, unsupported, note } = await find(query);
     assert.deepEqual([readyNow, unsupported], [[], "no-tool"], query);
@@ -66,7 +111,7 @@ test("a request with no English words is not presented as five matches", async (
   // Asking what there is still lists everything.
   for (const query of ["", "what tools do you have"]) {
     const all = await find(query);
-    assert.equal(all.readyNow.length, FIVE.length, query);
+    assert.equal(all.readyNow.length, ALL.length, query);
     assert.doesNotMatch(all.note, /for this/);
   }
 });
@@ -78,6 +123,9 @@ test("open_tool accepts the other names people use for a tool", async () => {
     cutout: ["background-remover", "background_remover", "remove-background"],
     "clean-audio": ["clean-up-audio", "clean_up_audio", "denoise", "audio-enhancer"],
     upscale: ["image-upscaler", "photo-upscaler", "image_upscaler"],
+    "add-captions": ["add-captions", "video captions", "caption-video"],
+    "edit-video": ["video-editor", "video_editor", "edit-by-transcript"],
+    "reframe-video": ["auto-reframe", "video_reframer", "vertical-video"],
   };
   for (const [id, list] of Object.entries(names)) for (const name of list) assert.equal((await open(name)).tab, id, name);
   // Every display, former and call name, in any spelling, on this server and in the CLI's hints.
@@ -88,11 +136,14 @@ test("open_tool accepts the other names people use for a tool", async () => {
       }
     }
   }
-  // The CLI's hint knows the same names.
+  // Local hints include commands in development. Hosted examples cover the published package.
+  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["edit-video", "add-captions", "reframe-video"]);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
     for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);
-      assert.equal(getToolById(suggestCommand(known, { toolsOnly: true }))?.id, id, `CLI: ${known}`);
+      const hint = suggestCommand(known, { toolsOnly: true });
+      if (id === "add-captions") assert.equal(hint, null, `CLI: ${known} has no local command`);
+      else assert.equal(getToolById(hint)?.id, id, `CLI: ${known}`);
     }
   }
 });

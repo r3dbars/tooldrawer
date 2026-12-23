@@ -163,6 +163,16 @@ The page is one HTML file with inline CSS, no scripts and a content security pol
 
 The owner can accept named regressions with `--allow-regression "<reason>"` on both the check and the publish run. The release prints every regressed key, records `allow_regression = 1` in its `release` scores (never the reason) and puts the reason and the keys in the release tag message. It does not cover a missing baseline or a missing required check.
 
+### Release a previously approved commit after dev moves
+
+Keep the normal release command for the tip of dev. If the owner explicitly approved an earlier commit, keep its clean, prepared clone on local `dev` at that exact SHA. Run the command below from another clean clone on current, pushed `dev`. Both clones must use the same origin. The earlier commit must contain the current main and still be in the history of origin/dev.
+
+```sh
+npm run release -- --from-dev <full-commit> <path-to-approved-clone>
+```
+
+Put any approved exception flags after the path. The command runs the approved clone’s own score gate, package verification, checks and deployment code. Run `npm run score:candidate` in that clone if required scores are missing. Review the checks, then use the exact publish command printed by the script from the same current-dev clone. Newer dev commits stay on dev. This procedure never moves either local branch.
+
 ### Candidate scores: one command
 
 The release runs `check` (including discovery) and `local-package` itself. The required browser set, parity and the bench need a heavy-job slot. Fill in missing scores on a clean checkout of the exact commit before releasing.

@@ -15,6 +15,8 @@
 | `dev-4` to `dev-8` | Written between rounds two and three by `claude -p` and `codex exec`: plain (`dev-4`, `dev-5`, `dev-7`, `dev-8`) and agent-style (`dev-6`), plus unsupported requests. `dev-7` and `dev-8` were written as different people, with near duplicates of other sets dropped. Each was scored once before tuning on it. | Training |
 | `dev-9`, `dev-10` | Plain requests. `dev-10` was written December 21, 2026 for the five current tools (ten each, 25 unsupported) and scored 94.7% (71/75) once before training on it. | Training |
 
+Reframe Video joined every set on December 22, 2026 with ten requests each (160). They were scored once before the word model or the shape rule in `src/worker/catalog.js` saw them: 141/160 (88.1%). They have been training data since, so their later scores are not an independent result. Twenty more requests, written after the first round of rule fixes, scored 13/20 and then 17/20 once `9x16`, `16x9` and similar spellings were read. The 1,946 older requests kept the same first answer throughout.
+
 Plain sets (`holdout*`) are requests from people, of varying length. Agent-style sets (`adversarial*`) are written the way agents call `find_tool`: terse keyword strings, long task sentences with file paths, near-miss words, constraints such as offline or free, several wants in one request, typos and trade jargon. Their unsupported requests are near-miss file jobs (PDF to Word, compressing, voice cloning) and jobs outside the drawer (flights, code, math).
 
 `npm run check` runs every set with `--check` and the per-set minimums in `DISCOVERY_SETS` in the bench, and `--scores` writes score records (`discovery` check; `top1_rate`, `top3_rate` with a set prefix such as `adversarial_`, and `<prefix>unsupported_rate`). `npm run score -- compare <base> <head>` compares them.
@@ -59,6 +61,14 @@ Two results went the wrong way. Hosted `find_tool` offered a tool for one more i
 The CLI hint corrects a mistyped command. It reads one or two words, so it says nothing for a whole request. Search reads English: of the 25 requests in other languages `find_tool` answers 2, and its reply to the rest lists what all five tools make.
 
 `tests/search-surfaces.test.mjs` runs both sets in `npm test` with a floor just under each score.
+
+### Adding Remove Fillers & Pauses
+
+Remove Fillers & Pauses joined on December 22, 2026 with ten requests in each of the 16 training sets. Hosted `find_tool` ranks all 160 first, but the word model trained on them. With each set left out of the model in turn, it ranks 157 of 160 first. The website and panel search box, which has no word model, ranks 133 of 160 first. Its phrase rules were tuned on these requests.
+
+The `sealed` set has no Remove Fillers & Pauses requests, so it shows only what the sixth tool cost the other five: nothing on either surface (176/180 and 162/180 first, 3/60 and 8/60 wrong offers, as before). It was run several times during this work and its misses were never read. On `fresh`, hosted top-1 went from 137 to 136 of 140. An independent score for Remove Fillers & Pauses needs a new sealed set.
+
+A video named as the input is not a sign of Remove Fillers & Pauses’ job. The ranker needs a request to cut what was said, and the word model may not offer the tool unless a video or a spoken filler is named. Cutting words from sound alone gets `audio-words`, which points to Clean Up Audio for pauses.
 
 ### Homepage tool regressions
 

@@ -6,6 +6,7 @@
 //   wav    the saved audio: same sample rate and length, then sample differences
 //   png    the saved picture: same size, then pixel and alpha differences
 //   text   the saved or returned text: exact after trimming, then word and character errors
+//   video  the saved video: same tracks and length, then frame, picture, sample and heard-word differences
 // Text inputs are written here. Binary inputs are built at run time (scripts/parity/inputs.mjs).
 // All names, addresses and numbers are fictional.
 
@@ -15,7 +16,7 @@ export const VOICE_SCRIPT = "The harbor was quiet when the ticket office opened.
   "The ferry leaves in twenty minutes. If the wind turns, the captain waits at the pier. " +
   "By morning the fog had lifted, and the gulls were back on the rail. Bring a coat, a map and something warm to drink.";
 
-// All five tools run across every surface.
+// Every tool runs on all five surfaces.
 const five = ["web", "panel", "directory", "cli", "local-mcp"];
 
 // Tools whose surfaces each get the same input. `cli` and `mcp` build the package call
@@ -44,6 +45,9 @@ const image = (tool, file) => ({
   mcp: ({ input, out }) => [tool, { inputPath: input, outputPath: out }],
 });
 
+// About 580 MB of models on the CPU, in the page or in the Chrome the package starts.
+const VIDEO = { output: "video", input: { file: "edit-video.mp4" }, heard: true, timeout: 900_000 };
+
 const named = (variant, cases) => Object.freeze(Object.fromEntries(Object.entries(cases).map(([tool, c]) =>
   [tool, { tool, id: variant === "first" ? tool : tool + "+" + variant, variant, ...c }])));
 
@@ -54,14 +58,42 @@ export const PARITY_CASES = named("first", {
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
   upscale: image("upscale", "upscale.png"),
+  "add-captions": {
+    surfaces: ["web", "panel", "directory"], output: "video", input: { file: "edit-video.mp4" }, heard: true,
+  },
+  // The automatic cleanup: Clean up video on a page, the defaults of the command and the MCP tool.
+  // `edit` names the parts of the input (edit-video.json) that go and stay, and how many cuts that
+  // takes. Every saved video is checked against it (videoProblems), not only against the others.
+  "edit-video": {
+    ...VIDEO, surfaces: five,
+    edit: { gone: ["um"], kept: ["opening", "launch", "days", "question"], cuts: { fillers: 2, pauses: 1 } },
+    cli: ({ input, out }) => ["edit-video", input, "-o", out],
+    mcp: ({ input, out }) => ["edit_video", { inputPath: input, outputPath: out }],
+  },
+  // The automatic framing: Save video on a page, the defaults of the command and the MCP tool.
+  // `framing` is what a right result shows: the picture's size, and where across the original
+  // (0 left, 1 right) the middle of the vertical picture has to be to hold the one person in it.
+  "reframe-video": {
+    ...VIDEO, input: { file: "reframe-video.mp4" }, surfaces: five,
+    framing: { width: 720, height: 1280, middle: [0.36, 0.6] },
+    cli: ({ input, out }) => ["reframe-video", input, "-o", out],
+    mcp: ({ input, out }) => ["reframe_video", { inputPath: input, outputPath: out }],
+  },
 });
 
 // What people bring: a script of several sentences in another voice, and a stereo 44.1 kHz MP3 of
-// over a minute, which every surface has to decode, resample and split into parts.
+// over a minute, which every surface has to decode, resample and split into parts. For video, a
+// sentence chosen by hand.
 export const SECOND_CASES = named("second", {
   voice: speak(VOICE_SCRIPT, "bm_george"),
   transcribe: transcribe("recording.mp3"),
   "clean-audio": cleanAudio("recording.mp3"),
+  // Everything a person can do: delete a sentence in the transcript, remove the ums, then shorten
+  // the pause. `pageOnly` says why the package's surfaces are left out.
+  "edit-video": {
+    ...VIDEO, surfaces: ["web", "panel", "directory"], pageOnly: "The command and the MCP tool only clean up. Choosing words needs the transcript.",
+    edit: { from: /^quick$/i, to: /^friday\W?$/i, gone: ["opening", "um"], kept: ["launch", "days", "question"] },
+  },
 });
 export const VARIANTS = Object.freeze({ first: PARITY_CASES, second: SECOND_CASES });
 
@@ -69,5 +101,6 @@ export const VARIANTS = Object.freeze({ first: PARITY_CASES, second: SECOND_CASE
 // same app code, in the same browser. Their results must be identical;
 // any difference is a bug. The other pairs cross from the browser (onnxruntime-web, Web Audio,
 // canvas) to Node (onnxruntime-node, sharp, ffmpeg) and get a measured tolerance (TOLERANCES).
+// The video tools have none: the package runs the page's own code in Chrome, so every pair is held to exact.
 export const SAME_RUNTIME = new Set(["web:panel", "web:directory", "panel:directory", "cli:local-mcp"]);
 export const pairsOf = surfaces => surfaces.flatMap((a, i) => surfaces.slice(i + 1).map(b => a + ":" + b));

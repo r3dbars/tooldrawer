@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { writeMonoWav } from "../src/core/audio.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const PKG_PATH = fileURLToPath(new URL("../package.json", import.meta.url));
@@ -105,6 +107,9 @@ describe("tooldrawer CLI contract", () => {
       "cutout",
       "upscale",
       "clean-audio",
+      "edit-video",
+      "reframe-video",
+      "batch",
       "mcp",
       "list",
       "schema",
@@ -116,7 +121,7 @@ describe("tooldrawer CLI contract", () => {
 
   it("takes --json and --quiet before the command", async () => {
     const list = await runCli(["--json", "list"]);
-    assert.equal(parseCleanJsonStdout(list.stdout, "--json list").count, 5);
+    assert.equal(parseCleanJsonStdout(list.stdout, "--json list").count, 7);
     const wrong = await runCli(["--quiet", "--json", "spek"]);
     assert.equal(wrong.code, 2);
     assert.match(parseCleanJsonStdout(wrong.stdout, "--json spek").error.hint, /tooldrawer speak/);
@@ -146,7 +151,7 @@ describe("tooldrawer CLI contract", () => {
     const data = parseCleanJsonStdout(res.stdout, "list --json");
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
-    assert.equal(data.tools.length, 5, `expected 5 tools, got ${data.tools.length}`);
+    assert.equal(data.tools.length, 7, `expected 7 tools, got ${data.tools.length}`);
 
     const names = new Set(
       data.tools.flatMap((t) =>
@@ -155,7 +160,7 @@ describe("tooldrawer CLI contract", () => {
           : [t.id, t.cliName, t.mcpName, t.name, t.command].filter(Boolean),
       ),
     );
-    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio"]) {
+    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video", "reframe-video"]) {
       assert.ok(names.has(expected), `list --json should include "${expected}"`);
     }
   });
@@ -165,7 +170,7 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(allRes.code, 0, allRes.stderr);
     const allSchema = parseCleanJsonStdout(allRes.stdout, "schema");
     const allSerialized = JSON.stringify(allSchema);
-    for (const tool of ["speak", "transcribe", "upscale", "cutout", "clean-audio"]) {
+    for (const tool of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video", "reframe-video"]) {
       assert.ok(allSerialized.includes(tool), `schema should include "${tool}"`);
     }
 
@@ -210,6 +215,10 @@ describe("tooldrawer CLI contract", () => {
       { label: "invalid width", args: ["upscale", "photo.png", "--width", "10.5", "--json"] },
       { label: "invalid chunk duration", args: ["transcribe", "audio.wav", "--chunk-sec", "31", "--json"] },
       { label: "invalid cache target", args: ["cache", "prepare", "bad", "--json"] },
+      { label: "batch missing inputs", args: ["batch", "--steps", "transcribe", "-o", tmpDir, "--json"] },
+      { label: "batch missing steps", args: ["batch", tmpDir, "-o", tmpDir, "--json"] },
+      { label: "batch missing output folder", args: ["batch", tmpDir, "--steps", "transcribe", "--json"] },
+      { label: "batch unknown step", args: ["batch", tmpDir, "--steps", "translate", "-o", tmpDir, "--json"] },
       { label: "transcribe missing file", args: ["transcribe", "--json"] },
       {
         label: "transcribe nonexistent file",
@@ -244,6 +253,12 @@ describe("tooldrawer CLI contract", () => {
       ["clean_up_audio", "clean-audio"],
       ["photo-upscaler", "upscale"],
       ["setup", "install"],
+      ["video-editor", "edit-video"],
+      ["remove filler words", "edit-video"],
+      ["edit-vido", "edit-video"],
+      ["reframe-vido", "reframe-video"],
+      ["auto-reframe", "reframe-video"],
+      ["vertical video", "reframe-video"],
     ];
     for (const [typed, expected] of cases) {
       const res = await runCli([typed, "--json"]);
@@ -321,12 +336,71 @@ describe("tooldrawer CLI contract", () => {
     }
   });
 
+  it("answers a saved file with a short receipt, and adds nothing but fields with --full", async () => {
+    const input = path.join(tmpDir, "tone.wav");
+    const tone = Float32Array.from({ length: 48000 }, (_, i) => Math.sin(i / 20) * 0.2);
+    await writeMonoWav(input, [tone], tone.length, 48000);
+    const clean = async (...args) => {
+      const res = await runCli(["clean-audio", input, "-o", path.join(tmpDir, "tone-clean.wav"), "--overwrite", "--json", ...args]);
+      assert.equal(res.code, 0, res.stdout + res.stderr);
+      return parseCleanJsonStdout(res.stdout, "clean-audio");
+    };
+    const [short, full] = [await clean(), await clean("--full")];
+    const saved = await readFile(short.path);
+    assert.equal(short.bytes, saved.length);
+    assert.equal(short.sha256, createHash("sha256").update(saved).digest("hex"));
+    assert.equal(short.outputPath, short.path);
+    for (const [key, value] of Object.entries(short)) {
+      assert.ok(["string", "number", "boolean"].includes(typeof value), `${key} is not one short value`);
+      if (key in full) assert.deepEqual(full[key], value, key);
+    }
+  });
+
+  it("accepts --full on every tool command", async () => {
+    const missing = path.join(tmpDir, "missing-input.bin");
+    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video", "reframe-video"]) {
+      const payload = assertValidJsonError(await runCli([command, missing, "--full", "--json"]), `${command} --full`);
+      assert.match(payload.error.message, /not found/i, `${command}: --full must parse, then fail on the file`);
+    }
+    const speak = assertValidJsonError(await runCli(["speak", "--full", "--json"]), "speak --full");
+    assert.doesNotMatch(speak.error.message, /unknown option/i);
+  });
+
   it("accepts --offline on every tool command", async () => {
     const missing = path.join(tmpDir, "missing-input.bin");
-    for (const command of ["transcribe", "upscale", "cutout", "clean-audio"]) {
+    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video", "reframe-video"]) {
       const res = await runCli([command, missing, "--offline", "--json"]);
       const payload = assertValidJsonError(res, `${command} --offline`);
       assert.match(payload.error.message, /not found/i, `${command}: --offline must parse, then fail on the file`);
     }
+  });
+
+  it("validates reframe-video agent-control flags and exposes new fields in schema", async () => {
+    const dummyVideo = path.join(tmpDir, "clip.mp4");
+    const dummyOverrides = path.join(tmpDir, "overrides.json");
+    await writeFile(dummyVideo, "video");
+    await writeFile(dummyOverrides, '[{"scene":1,"layout":"fit"}]');
+
+    const badCases = [
+      { label: "bad --size", args: ["reframe-video", dummyVideo, "--size", "500", "--json"] },
+      { label: "--analyze-only with -o", args: ["reframe-video", dummyVideo, "--analyze-only", "-o", path.join(tmpDir, "out.mp4"), "--json"] },
+      { label: "--overrides with --overrides-file", args: ["reframe-video", dummyVideo, "--overrides", "[]", "--overrides-file", dummyOverrides, "--json"] },
+      { label: "malformed --overrides JSON", args: ["reframe-video", dummyVideo, "--overrides", "{bad", "--json"] },
+      { label: "invalid override scene 0", args: ["reframe-video", dummyVideo, "--overrides", '[{"scene":0,"layout":"fit"}]', "--json"] },
+    ];
+    for (const tc of badCases) {
+      const res = await runCli(tc.args);
+      assert.equal(res.code, 2, `${tc.label}: expected exit code 2, got ${res.code}\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
+      assertValidJsonError(res, tc.label);
+    }
+
+    const schemaRes = await runCli(["schema", "reframe-video"]);
+    assert.equal(schemaRes.code, 0, schemaRes.stderr);
+    const schema = parseCleanJsonStdout(schemaRes.stdout, "schema reframe-video");
+    for (const prop of ["size", "autoSplit", "analyzeOnly", "overrides"]) {
+      assert.ok(prop in schema.input.properties, `schema reframe-video input missing ${prop}`);
+    }
+    assert.ok("scenes" in schema.output.properties, "schema reframe-video output missing scenes");
+    assert.ok(schema.output.required.includes("scenes"), "schema reframe-video output requires scenes");
   });
 });

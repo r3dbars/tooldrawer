@@ -1,6 +1,7 @@
 import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
+import { buildEditVideo } from "./edit-video-asset.mjs";
 import { projectLinks } from "../src/ui/project-links.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
@@ -341,7 +342,7 @@ parentPort.on("message", async (jobs) => {
 // under public/static/<version>/, where the Worker reads them through ASSETS to
 // answer /tools.js?v=… and friends. Both are git-ignored and rewritten each build.
 // No build writes panel-*.js any more. The name stays so old copies get deleted, not deployed.
-export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local)-[\w-]+\.js$/;
+export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local)-[\w-]+\.js$/;
 export const STATIC_DIR = "static";
 
 export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
@@ -373,7 +374,7 @@ async function runBuild() {
   const sources = ["src/tools", "src/ui"].flatMap(dir =>
     fs.readdirSync(path.join(root, dir), { recursive: true }).map(name => dir + "/" + name));
   for (const file of [...sources, "src/edition.js", "src/brand.js", "src/tagline.js", "src/worker/catalog.js",
-    "scripts/build-html.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
+    "scripts/build-html.mjs", "scripts/edit-video-asset.mjs", "scripts/edit-video-runtime.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
     if (/\.(?:m?js|html|css|json|svg)$/.test(file))
       digest.update(file).update("\0").update(fs.readFileSync(path.join(root, file))).update("\0");
   }
@@ -553,6 +554,10 @@ async function runBuild() {
       },
     };
 
+    // The Edit Video editor and its media library are one file that both surfaces
+    // fetch on first use. It is built first, because every page bundle names it.
+    const editVideo = await buildEditVideo({ root, minifyCss });
+
     const buildChat = (define) => {
       const focused = define.__DIRECTORY_BUILD__ === "true";
       return Bun.build({
@@ -560,7 +565,7 @@ async function runBuild() {
         target: "browser", minify: true, write: false,
         // __CHAT_RESOURCE__ drops YouTube Transcript from both chat panels (src/edition.js hostedMcpOmits).
         define: { ...define, __CHAT_RESOURCE__: "true", __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
+        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp, editVideo.plugin],
       });
     };
 
@@ -618,7 +623,7 @@ async function runBuild() {
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [inlineVersion, compactManifest, splitWebsiteTools],
+        plugins: [inlineVersion, compactManifest, splitWebsiteTools, editVideo.plugin],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
         define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
@@ -646,11 +651,11 @@ async function runBuild() {
     ]);
 
     const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
-    const tpl = ui("template.html").replace("{{tool-switch}}", toolSwitch).replace("{{sound-switch}}", soundSwitch);
+    const tpl = ui("template.html").replace("{{drawer}}", ui("drawer.html")).replace("{{drawer-css}}", ui("drawer.css")).replace("{{tool-switch}}", toolSwitch).replace("{{sound-switch}}", soundSwitch);
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
-    const theme = minifyCss(["apps", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
+    const theme = minifyCss(["apps", "picker", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
       .replace(/\.standalone(?![\w-])/g, ".td-theme");
     const panelCss = css + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
@@ -792,14 +797,17 @@ async function runBuild() {
       .replaceAll("__KOKORO_JS_HASH__", localHash)
       .replaceAll("__MOONSHINE_JS_PATH__", speechPath)
       .replaceAll("__MOONSHINE_JS_HASH__", speechHash);
-    const chunks = { [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
+    const chunks = { [editVideo.path]: editVideo.code, [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
     for (const chunk of siteChunks) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
     }
     const js = compactChat(outMap.get("tools"), "module").replace("__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
-    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild);
+    const intent = Object.entries(site.metafile.outputs).find(([, info]) =>
+      info.entryPoint?.replaceAll("\\", "/").endsWith("src/tools/intent.js"));
+    if (!intent) throw Error("Missing standalone search chunk");
+    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, "/" + path.basename(intent[0]));
     const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
@@ -812,7 +820,7 @@ async function runBuild() {
     const html = makeHtml(uiChatCode);
     const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
-    const siteToolChunks = { shared: [], voice: [], transcribe: [], studio: [] };
+    const siteToolChunks = { shared: [], voice: [], transcribe: [], studio: [], later: [] };
     const siteStaticPreloads = [...new Set([...js.matchAll(/from"\.\/(chunk-[^"]+\.js)"/g)].map(m => "/" + m[1]))];
     siteToolChunks.shared = siteStaticPreloads;
     if (site.metafile?.outputs) {
@@ -840,7 +848,8 @@ async function runBuild() {
       siteToolChunks.transcribe = findSite("src/tools/transcribe.js");
       siteToolChunks.studio = findSite("src/tools/studio.js");
       // standalone.js also starts the help and keyboard code on every tool page.
-      siteToolChunks.shared = [...siteStaticPreloads, ...findSite("src/ui/craft/commands.js")];
+      // The tool works before it arrives, so it is fetched after the rest.
+      siteToolChunks.later = findSite("src/ui/craft/commands.js");
     }
     const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.querySelector("main>*,.td-recovery"))return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
     // Match the website while leaving embedded panels in their host’s theme.

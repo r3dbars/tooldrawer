@@ -5,6 +5,7 @@ import { validQaRun } from "../telemetry/qa-run.js";
 import { DEV_FAULT } from "./dev-fault.js";
 import { sample } from "./sample.js";
 import { homepage, stylePage } from "./site.js";
+import { videoRuntime, VIDEO_RUNTIME_PATH } from "./video-runtime.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL, withAliases } from "./mcp-analytics.js";
 import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply, timeUpstream } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
@@ -49,6 +50,10 @@ const SERVER_INFO = {
   icons: serverCard.icons,
 };
 
+// PyPI serves one file, Edit Video's pinned sound preprocessors
+// (src/tools/edit-video/origins.json). It is fetched as data and never run, so
+// it is a connect domain only.
+const VIDEO_CONNECT_DOMAIN = "https://files.pythonhosted.org";
 const CSP_CONFIG = {
   connectDomains: [
     "https://storage.googleapis.com",
@@ -59,6 +64,7 @@ const CSP_CONFIG = {
     "https://*.xethub.hf.co",
     "https://cdn.jsdelivr.net",
     "https://fastly.jsdelivr.net",
+    VIDEO_CONNECT_DOMAIN,
   ],
   resourceDomains: [
     "https://storage.googleapis.com",
@@ -75,8 +81,9 @@ const CSP_CONFIG = {
 // Neither endpoint lists YouTube thumbnails (i.ytimg.com): no hosted panel shows
 // YouTube Transcript (src/edition.js hostedMcpOmits).
 // The focused Claude edition loads runtimes from jsDelivr and models from
-// models.tooldrawer.app with a pinned Hugging Face fallback. It does not need
-// MediaPipe's Google Cloud Storage models.
+// models.tooldrawer.app with a pinned Hugging Face fallback. Edit Video's models
+// come from Hugging Face and PyPI. It does not need MediaPipe's Google Cloud
+// Storage models.
 const FOCUSED_DROPPED_DOMAINS = new Set(["https://storage.googleapis.com"]);
 const FOCUSED_CSP_CONFIG = {
   connectDomains: CSP_CONFIG.connectDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
@@ -153,7 +160,7 @@ const OPEN_TOOL_TEXT_DESCRIPTION =
 const DRAWER_TOOLS = [
   drawerTool(
     "clean_audio",
-    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. " + panelCall("audio or video") + " Clean up to 2 hours. For long recordings, share webUrl if chat blocks large downloads."
+    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. To cut words from footage use edit_video. " + panelCall("audio or video") + " Up to 2 hours; share webUrl if chat blocks large downloads."
   ),
   drawerTool(
     "cutout",
@@ -162,6 +169,18 @@ const DRAWER_TOOLS = [
   drawerTool(
     "upscale",
     "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG or WebP up to 0.6 megapixels; detail can alter small lettering."
+  ),
+  drawerTool(
+    "edit_video",
+    "Cut words, fillers and long pauses from an English video by editing its transcript, then save a shorter copy. For text use transcribe_audio. For noise use clean_audio. For captions use add_captions. For vertical use reframe_video. " + panelCall("a video") + " Up to 30 minutes; share webUrl for desktop Chrome if chat blocks video."
+  ),
+  drawerTool(
+    "add_captions",
+    "Add word-by-word captions to an English video and save a captioned copy. For text use transcribe_audio. To cut words or pauses use edit_video. For vertical use reframe_video. " + panelCall("a video") + " Up to 30 minutes; check words before saving, and share webUrl for desktop Chrome if chat blocks video."
+  ),
+  drawerTool(
+    "reframe_video",
+    "Crop a wide video into a vertical 9:16 MP4 following the speaker. Use it for shape, not words. To cut words or pauses use edit_video. For captions use add_captions. For noise use clean_audio. For text use transcribe_audio. " + panelCall("a video") + " Up to 30 minutes; share webUrl for desktop Chrome if chat blocks video."
   ),
 ];
 
@@ -195,7 +214,7 @@ const CALLABLE_TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio",
     description:
-      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. Use it for speech to text, not audio cleanup. To reduce noise use clean_audio. To read text aloud use read_aloud. " + panelCall("a recording or microphone") + " Takes one English recording up to 500 MB; share webUrl if no panel shows."),
+      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. To reduce noise use clean_audio. To read text aloud use read_aloud. For captions on video use add_captions. " + panelCall("a recording or microphone") + " Takes one English recording up to 500 MB; share webUrl if no panel shows."),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -234,7 +253,7 @@ const CALLABLE_TOOLS = [
       properties: {
         tool_id: {
           type: "string",
-          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio or upscale. Call names such as clean_audio also work.",
+          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video, add-captions, reframe-video or upscale. Call names such as clean_audio also work.",
         },
         text: {
           type: "string",
@@ -324,7 +343,7 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
       entry.inputSchema = {
         ...t.inputSchema,
         properties: {
-          tool_id: { type: "string", enum: ["home", ...directoryIds], description: "home for the library, or a tool ID: voice, transcribe, cutout, clean-audio or upscale." },
+          tool_id: { type: "string", enum: ["home", ...directoryIds], description: `home for the library, or a tool ID: ${directoryIds.slice(0, -1).join(", ")} or ${directoryIds.at(-1)}.` },
           text: { type: "string", description: OPEN_TOOL_TEXT_DESCRIPTION },
           voice: { type: "string", enum: KOKORO_VOICES, description: "Optional voice ID for tool_id voice, such as af_heart. Other tools ignore it." },
         },
@@ -359,6 +378,12 @@ for (const tool of LIVE_TOOLS) {
     const next =
       tool.id === "cutout"
         ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
+        : tool.id === "add-captions"
+        ? "Choose a video in the panel or try the sample. English speech up to 30 minutes. First use downloads about 547 MB. Choose a style, check the words and select Save video. Captions are permanent in the copy. If chat blocks video, share webUrl for desktop Chrome."
+        : tool.id === "edit-video"
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser."
+        : tool.id === "reframe-video"
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,
@@ -822,7 +847,8 @@ function buildFindToolPayload(query, origin, focused) {
 function unknownCallMessage(name) {
   const tool = getToolById(name);
   if (!tool) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
-  const file = tool.id === "voice" ? "" : ` It takes no file path: the user picks the file in its panel. To process a local file in a terminal, run ${LOCAL_CLI_EXAMPLES[tool.id]}`;
+  const localCli = LOCAL_CLI_EXAMPLES[tool.id];
+  const file = tool.id === "voice" ? "" : " It takes no file path: the user picks the file in its panel." + (localCli ? ` To process a local file in a terminal, run ${localCli}` : "");
   return `Unknown tool. On this server the call is ${tool.mcpToolName}.${file}`;
 }
 
@@ -978,8 +1004,8 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         uri,
         name: "ToolDrawer Interactive App",
         description: focused
-          ? "ToolDrawer local audio and image tools."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio and Image Upscaler).",
+          ? "ToolDrawer local audio, image and video tools."
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Remove Fillers & Pauses, Add Captions, Reframe Video and Image Upscaler).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },
@@ -1380,7 +1406,7 @@ function brandSlogan() {
 const SEARCH_PAGE_PATHS = SEARCH_PAGES.map(page => page.path);
 const WEBSITE_TOOL_IDS = new Set(websiteCatalog.map(t => t.id));
 const INDEXED_SEARCH_PAGE_PATHS = SEARCH_PAGES.filter(page => WEBSITE_TOOL_IDS.has(page.tool)).map(page => page.path);
-// Search engines see the five flagship tools and their task landing pages.
+// Search engines see the website tools and their task landing pages.
 // Bookmarks, the machine catalog and chat panels still use the complete route table.
 const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH_PAGE_PATHS, "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
 const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
@@ -1531,7 +1557,7 @@ const VOICE_ENGINE_INIT = Object.freeze({
     "content-security-policy":
       "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
       "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +
-      "connect-src https://tooldrawer.app " + CSP_CONFIG.connectDomains.join(" "),
+      "connect-src https://tooldrawer.app " + CSP_CONFIG.connectDomains.filter(d => d !== VIDEO_CONNECT_DOMAIN).join(" "),
   }),
 });
 
@@ -1995,6 +2021,9 @@ async function route(request, env, ctx) {
       // Versioned site scripts and styles. Hashed chunks never reach the Worker.
       const asset = STATIC_ASSET_MAP.get(pathname);
       if (asset !== undefined) return staticAssetResponse(asset, url, request, env, isHead);
+
+      if (pathname.startsWith(VIDEO_RUNTIME_PATH))
+        return videoRuntime(url, request, APP_BUILD, req => env?.ASSETS && timeUpstream(env, "asset", "assets", () => env.ASSETS.fetch(req)));
 
       const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
 

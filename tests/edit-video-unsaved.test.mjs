@@ -1,0 +1,263 @@
+// The real drawer and the real editor around stand-ins for the video, the
+// speech models, the preview and the transcript: unsaved edits are never
+// dropped without asking, and finished videos do not pile up in storage.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { DRAWERS } from "../src/tools/drawers.js";
+
+const NAMES = {
+  "./edit-video/media.js": ["openVideo", "speech", "protectScenes", "exportVideo", "clearSaved"],
+  "./edit-video/analyze.js": ["analyze"], "./edit-video/player.js": ["createPlayer"], "./edit-video/transcript.js": ["createTranscript"],
+};
+const fake = globalThis.editVideoFakes = {};
+registerHooks({
+  resolve(spec, context, next) {
+    if (!NAMES[spec] || !/\/edit-video\.js$/.test(context.parentURL)) return next(spec, context);
+    return { shortCircuit: true, format: "module", url: "data:text/javascript," + encodeURIComponent(
+      NAMES[spec].map(name => `export const ${name} = (...args) => globalThis.editVideoFakes.${name}(...args);`).join("\n")) };
+  },
+});
+const { mountDrawer } = await import("../src/tools/studio.js");
+const { finishedFiles } = await import("../src/tools/edit-video.js");
+const { actionsFor } = await import("../src/ui/craft/actions.js");
+
+class Node extends EventTarget {
+  constructor(tag) {
+    super();
+    Object.assign(this, { tag, tagName: tag.toUpperCase(), children: [], attributes: {}, dataset: {}, className: "", text: "", hidden: false, disabled: false, style: {} });
+    const names = () => this.className.split(" ").filter(Boolean);
+    this.classList = { add: (...n) => { this.className = [...names(), ...n].join(" "); }, remove: n => { this.className = names().filter(x => x !== n).join(" "); }, toggle() {} };
+  }
+  get textContent() { return this.text + this.children.map(c => c.textContent).join(""); }
+  set textContent(value) { this.children = []; this.text = value; }
+  get firstChild() { return this.children[0] ?? null; }
+  append(...nodes) { for (const n of nodes) if (n != null) { const c = typeof n === "string" ? { textContent: n } : n; c.parent = this; this.children.push(c); } }
+  replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); }
+  remove() { this.parent?.children.splice(this.parent.children.indexOf(this), 1); }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  all() { return this.children.flatMap(c => c.all ? [c, ...c.all()] : []); }
+  querySelectorAll(query) {
+    return this.all().filter(n => query.split(",").some(q => q.trim()[0] === "." ? n.className.split(" ").includes(q.trim().slice(1)) : n.tag === q.trim()));
+  }
+  querySelector(query) { return this.querySelectorAll(query)[0] ?? null; }
+  focus() {}
+  pause() {}
+  load() {}
+  click() { const event = new Event("click"); this.onclick?.(event); this.dispatchEvent(event); }
+  showModal() { this.open = true; this.returnValue = ""; }
+  close(value) { this.open = false; if (value !== undefined) this.returnValue = value; this.dispatchEvent(new Event("close")); }
+}
+
+const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(setImmediate); };
+const until = async check => { for (let i = 0; i < 200 && !check(); i++) await settle(); assert.ok(check(), String(check)); };
+const clip = name => new File([new Uint8Array(4)], name, { type: "video/mp4" });
+
+async function open(t, leftovers = []) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const set = (name, value) => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    t.after(() => old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]);
+  };
+  for (const name of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) set(name, class {});
+  const body = new Node("body"), page = new EventTarget(), cleared = [], exports = [];
+  set("document", { createElement: tag => new Node(tag), body, activeElement: null, hasFocus: () => false, querySelector: () => null, getElementById: () => null });
+  set("navigator", { userAgent: "", platform: "", maxTouchPoints: 0, storage: { getDirectory: async () => ({ getDirectoryHandle: async name => {
+    assert.equal(name, "edited-videos");
+    return { async* keys() { yield* leftovers; } };
+  } }) } });
+  set("matchMedia", () => ({ matches: false }));
+  set("addEventListener", page.addEventListener.bind(page));
+  t.mock.method(URL, "createObjectURL", () => "blob:x");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  let range = null;
+  Object.assign(fake, {
+    openVideo: async () => ({ input: { dispose() {} }, audio: {}, length: 6 }),
+    async *speech() { yield new Float32Array(96000); },
+    protectScenes: async () => {},
+    analyze: async () => ({ pieces: [{ text: "Um,", filler: true, start: 0, end: 1 }, { text: "hello", start: 1, end: 3 }, { text: "there.", start: 3, end: 6 }], held: 0 }),
+    createPlayer: () => ({ load() {}, cut() {}, seek() {}, pause() {}, speed() {} }),
+    createTranscript: (_, __, on) => (fake.on = on, { paint() {}, range: () => range, mark() {}, caret() {}, destroy() {} }),
+    exportVideo: async (_, kept, { signal }) => {
+      const out = { blob: new Blob(["video"]), mp4: true, scratch: "file-" + (exports.length + 1) };
+      exports.push(kept);
+      await fake.hold?.(signal);
+      return out;
+    },
+    clearSaved: async name => { cleared.push(name); },
+    hold: null,
+  });
+  const container = new Node("main");
+  const drawer = mountDrawer(DRAWERS.find(tool => tool.id === "edit-video"), {
+    container, isStandalone: () => true, isConnected: () => false, onStatus() {}, browserLink: () => new Node("a"),
+  });
+  t.after(() => drawer.dispose());
+  const button = (label, root = container) => root.querySelectorAll("button").find(b => (b.attributes["aria-label"] ?? b.textContent) === label);
+  const load = async name => { drawer.acceptFiles([clip(name)]); await until(() => container.querySelector(".ev") && !container.querySelector(".output").inert); };
+  return {
+    drawer, container, button, load, cleared, exports,
+    name: () => container.querySelector(".filename").textContent,
+    dialog: () => body.querySelector("dialog"),
+    answer: label => button(label, body.querySelector("dialog")).click(),
+    save: async () => { button("Save video").click(); await until(() => !container.querySelector(".output").inert); await settle(); },
+    leaving: () => { const event = new Event("beforeunload", { cancelable: true }); page.dispatchEvent(event); return event.defaultPrevented; },
+    async pass(ms) { t.mock.timers.tick(ms); await settle(); },
+  };
+}
+
+test("Start over asks once about unsaved edits, and keeping them keeps Undo", async t => {
+  const { button, load, dialog, answer, container, leaving } = await open(t);
+  await load("one.mp4");
+  assert.equal(leaving(), false);
+  button("Remove fillers").click();
+  assert.equal(leaving(), true);
+  const editor = container.querySelector(".ev");
+  button("Start over").click();
+  assert.match(dialog().textContent, /^Start over and lose your edits\? Save the video first to keep them\./);
+  assert.equal(dialog().querySelector("button").textContent, "Keep editing", "the safe answer comes first");
+  button("Start over").click();
+  assert.equal(globalThis.document.body.querySelectorAll("dialog").length, 1);
+  answer("Keep editing");
+  assert.equal(dialog(), null);
+  assert.equal(container.querySelector(".ev"), editor);
+  assert.equal(button("Undo").disabled, false);
+  button("Start over").click();
+  dialog().close(); // Escape, or a tool switch.
+  assert.equal(container.querySelector(".ev"), editor);
+  button("Start over").click();
+  answer("Discard edits");
+  assert.equal(container.querySelector(".ev"), null);
+  assert.equal(dialog(), null);
+  assert.equal(leaving(), false, "one answer is enough");
+});
+
+test("another video asks too, then opens without a second question", async t => {
+  const { button, load, dialog, answer, drawer, name, container } = await open(t);
+  await load("one.mp4");
+  button("Remove fillers").click();
+  drawer.acceptFiles([clip("two.mp4")], false, false, false, "drop");
+  assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
+  assert.equal(name(), "one.mp4");
+  answer("Keep editing");
+  assert.equal(name(), "one.mp4");
+  assert.ok(container.querySelector(".ev"));
+  drawer.acceptFiles([clip("two.mp4")], false, false, false, "drop");
+  answer("Discard edits");
+  assert.equal(name(), "two.mp4");
+  assert.equal(dialog(), null);
+  await until(() => container.querySelector(".ev"));
+});
+
+test("nothing is asked when no edit would be lost", async t => {
+  const { button, load, dialog, save, container } = await open(t);
+  await load("one.mp4");
+  button("Start over").click();
+  assert.equal(container.querySelector(".ev"), null, "no edits yet");
+  await load("one.mp4");
+  button("Remove fillers").click();
+  button("Undo").click();
+  button("Start over").click();
+  assert.equal(container.querySelector(".ev"), null, "everything was undone");
+  await load("one.mp4");
+  button("Remove fillers").click();
+  await save();
+  button("Start over").click();
+  assert.equal(container.querySelector(".ev"), null, "already saved");
+  assert.equal(dialog(), null);
+});
+
+test("a replaced video is deleted once its download has had time to read it", async t => {
+  const { button, load, save, cleared, exports, pass } = await open(t);
+  await load("one.mp4");
+  button("Remove fillers").click();
+  await save();
+  await save();
+  assert.equal(exports.length, 1, "the same cut saves again without a new export");
+  fake.on.onCut(1, 1);
+  await save();
+  assert.equal(exports.length, 2);
+  await pass(59000);
+  assert.deepEqual(cleared, []);
+  await pass(2000);
+  assert.deepEqual(cleared, ["file-1"], "the current one stays");
+  button("Start over").click();
+  await settle();
+  assert.deepEqual(cleared, ["file-1", "file-2"]);
+});
+
+test("a video finished as the person cancels or leaves is deleted at once and never offered", async t => {
+  const { button, load, cleared, exports, drawer } = await open(t);
+  await load("one.mp4");
+  button("Remove fillers").click();
+  let finish;
+  fake.hold = () => new Promise(done => { finish = done; });
+  button("Save video").click();
+  await until(() => finish);
+  button("Cancel").click();
+  finish();
+  await settle();
+  assert.deepEqual(cleared, ["file-1"]);
+  finish = null;
+  button("Save video").click();
+  await until(() => finish);
+  drawer.dispose();
+  finish();
+  await settle();
+  assert.deepEqual(cleared, ["file-1", "file-2"]);
+  assert.equal(exports.length, 2);
+});
+
+test("a failed or refused save still waits, since the file may be on its way out", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cleared = [], files = finishedFiles(async name => { cleared.push(name); });
+  const big = { scratch: "big", blob: { size: 1e9 } };
+  let settleSave;
+  files.reading(big, new Promise((_, no) => { settleSave = no; }));
+  files.drop(big);
+  files.drop({ scratch: null, blob: { size: 1 } });
+  files.drop(null);
+  t.mock.timers.tick(1e6);
+  await settle();
+  assert.deepEqual(cleared, [], "the save dialog is still open");
+  settleSave(new Error("refused"));
+  await settle();
+  t.mock.timers.tick(200000);
+  await settle();
+  assert.deepEqual(cleared, [], "a gigabyte gets longer than a minute");
+  t.mock.timers.tick(60000);
+  await settle();
+  assert.deepEqual(cleared, ["big"]);
+});
+
+test("opening the tool clears what an earlier visit left, once, after its download can finish", async t => {
+  const { drawer, cleared, pass } = await open(t, ["from-a-crashed-tab"]);
+  drawer.onActivate();
+  await pass(59000);
+  assert.deepEqual(cleared, []);
+  await pass(1000);
+  await until(() => cleared.length);
+  drawer.onActivate();
+  await pass(120000);
+  assert.deepEqual(cleared, [undefined], "no name: only files no open tab holds");
+});
+
+test("opening the tool with nothing left behind loads no editor", async t => {
+  const { drawer, cleared, pass } = await open(t);
+  drawer.onActivate();
+  await pass(60000);
+  assert.deepEqual(cleared, []);
+});
+
+test("the command menu offers Save video only while it can be pressed", t => {
+  const old = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ visibility: "visible" });
+  t.after(() => { globalThis.getComputedStyle = old; });
+  const key = (label, disabled = false) => ({ tagName: "BUTTON", id: "", textContent: label, disabled, getAttribute: () => null, closest: () => null, getClientRects: () => [1] });
+  const menu = (...keys) => actionsFor({ closest: query => query === "main" ? {} : null, contains: () => true, querySelector: () => null,
+    querySelectorAll: query => query.includes(".td-keys") ? keys : [] }).map(({ name }) => name);
+  assert.deepEqual(menu(key("Save video"), key("Delete"), key("Remove fillers")), ["Save video"]);
+  assert.deepEqual(menu(key("Save video", true)), []);
+});

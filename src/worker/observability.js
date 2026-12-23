@@ -470,6 +470,9 @@ const actions = {
 const options = {
   intent: intentCategories,
   check: [
+    "reframe_video_results",
+    "add_captions_results",
+    "edit_video_results",
     "split_song_results",
     "depth_pop_results",
     "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",

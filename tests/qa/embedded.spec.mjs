@@ -5,10 +5,16 @@ import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { devices } from "@playwright/test";
+import { canvasLook, checkReframed, chooseRight, reframeReady, savedVideo, who, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
+import { routeVideoRuntime } from "./helpers/video.mjs";
+import { standInSpeech } from "./helpers/video-stand-in.mjs";
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
+  ["add_captions", "add-captions", "Add Captions", "Choose a video"],
+  ["edit_video", "edit-video", "Remove Fillers & Pauses", "Choose a video"],
+  ["reframe_video", "reframe-video", "Reframe Video", "Choose a video"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
@@ -243,7 +249,8 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
 }
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")) {
+// The video tools save a new video instead, so they have their own tests below.
+for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video", "add-captions", "reframe-video"].includes(id))) {
   test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
@@ -301,6 +308,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
         })).toBe(true);
       }
       const save = {
+        "add-captions": "Save video",
         "clean-audio": "Save clean WAV",
         cutout: "Save transparent PNG",
         upscale: "Save PNG",
@@ -371,6 +379,157 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     }
   });
 }
+
+async function openEditVideo(page, request, host = "Claude", policy = "") {
+  // The panel asks the website for its worker. Answer from this build and check
+  // that a page on another origin may load every file it asks for.
+  const runtime = [];
+  await page.context().route(/^https:\/\/tooldrawer\.app\/edit-video-(?:runtime\/|local-)/, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    const response = await request.get(pathname + search);
+    runtime.push({ pathname, status: response.status(), cors: response.headers()["access-control-allow-origin"] });
+    await route.fulfill({ response });
+  });
+  await connect(page, request, true, host, null, policy);
+  const result = await rpc(request, "tools/call", { name: "edit_video", arguments: {} });
+  expect(result.structuredContent).toMatchObject({ tab: "edit-video" });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = page.frameLocator("iframe").getByRole("main");
+  await expect(panel).toHaveAttribute("data-panel", "edit-video");
+  return { panel, runtime };
+}
+
+for (const missing of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) {
+  test(`@mcp @edit-video @connectors a chat without ${missing} offers the website before the file picker`, async ({ page, request }) => {
+    await page.addInitScript(name => { delete globalThis[name]; }, missing);
+    const requests = [];
+    page.on("request", req => {
+      if (/edit-video-runtime|models\.tooldrawer|huggingface|\.onnx/i.test(req.url())) requests.push(req.url());
+    });
+    const { panel } = await openEditVideo(page, request, "Restricted");
+    await panel.evaluate(() => {
+      window.intake = 0;
+      document.addEventListener("click", e => { if (e.target.type === "file") { e.preventDefault(); window.intake++; } }, true);
+    });
+    for (const name of ["Choose a video", "Try a sample"]) {
+      await panel.getByRole("button", { name }).click();
+      const notice = panel.locator(".readout div.note");
+      await expect(notice).toContainText("This chat can't edit video");
+      await expect(notice.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/edit-video");
+    }
+    expect(await panel.evaluate(() => window.intake)).toBe(0);
+    expect(requests).toEqual([]);
+    expect(await page.evaluate(() => [window.sent.length, window.saves.length])).toEqual([0, 0]);
+  });
+}
+
+// The whole job in a panel: a real transcript, both cleanups, and an MP4 that is
+// shorter than the sample. It needs about 580 MB of models, so it runs only
+// against the verified local cache (npm run models -- --cache).
+// No models: a stand-in worker answers, so this checks only how the editor arrives.
+test("@mcp @edit-video a chat fetches the editor once, after a video is chosen", async ({ page, request }) => {
+  const { panel, runtime } = await openEditVideo(page, request);
+  await standInSpeech(page.context());
+  const editors = () => runtime.filter(file => file.pathname.startsWith("/edit-video-local-"));
+  expect(editors()).toEqual([]);
+  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
+  await expect(panel.locator(".ev-text")).toHaveCSS("overflow-y", "auto");
+  expect(editors()).toEqual([{ pathname: editors()[0].pathname, status: 200, cors: "*" }]);
+});
+
+test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4", async ({ page, request }) => {
+  test.skip(process.env.QA_MODEL_CACHE !== "1", "needs the cached Remove Fillers & Pauses models");
+  test.setTimeout(900_000);
+  const uploads = [];
+  page.on("request", req => {
+    if (req.method() !== "GET" && !/\/(?:mcp|api\/panel-events)$/.test(new URL(req.url()).pathname)) uploads.push(req.method() + " " + req.url());
+  });
+  const { panel, runtime } = await openEditVideo(page, request);
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await button("Try a sample").click();
+  await expect(panel.getByRole("textbox", { name: "Transcript" })).toContainText(/two more days/i, { timeout: 600_000 });
+  const video = panel.locator("video").first();
+  const before = await video.evaluate(v => v.duration);
+  await button("Remove fillers").click();
+  await button("Shorten pauses").click();
+  await expect(button("Undo")).toBeEnabled();
+  await button("Save video").click();
+  await page.frameLocator("iframe").getByRole("button", { name: "Save via chat app" }).click({ timeout: 180_000 });
+  await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(1);
+  const saved = await page.evaluate(async () => {
+    const { uri, mimeType, blob } = window.saves[0];
+    const v = document.createElement("video");
+    v.src = "data:" + mimeType + ";base64," + blob;
+    await new Promise((resolve, reject) => { v.onloadedmetadata = resolve; v.onerror = () => reject(Error("saved video does not open")); });
+    return { uri, mimeType, seconds: v.duration, width: v.videoWidth };
+  });
+  expect(saved.uri).toMatch(/-edited\.mp4$/);
+  expect(saved.mimeType).toBe("video/mp4");
+  expect(saved.width).toBeGreaterThan(0);
+  expect(saved.seconds).toBeGreaterThan(1);
+  expect(saved.seconds).toBeLessThan(before - 1);
+  expect(runtime.length).toBeGreaterThan(0);
+  for (const file of runtime) expect(file, file.pathname).toMatchObject({ status: 200, cors: "*" });
+  // No video, words or file name leaves the panel on its own.
+  expect(uploads).toEqual([]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// The sample needs no model, so this is the whole job in a panel on every machine.
+test("@mcp @embedded @host-output @reframe-video reframes the sample and tells the chat only how the run ended", { tag: "@required" }, async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const uploads = [];
+  page.on("request", req => {
+    if (req.method() !== "GET" && !/\/(?:mcp|api\/panel-events)$/.test(new URL(req.url()).pathname)) uploads.push(req.method() + " " + req.url());
+  });
+  await routeVideoRuntime(page.context(), request);
+  await connect(page, request, true);
+  const result = await rpc(request, "tools/call", { name: "reframe_video", arguments: {} });
+  expect(result.structuredContent).toMatchObject({ tab: "reframe-video" });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const app = page.frameLocator("iframe"), panel = app.getByRole("main"), note = panel.locator(".rf-note");
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await expect(panel).toHaveAttribute("data-panel", "reframe-video");
+  await expect(button("Choose a video")).toBeVisible();
+  const outcomes = () => page.evaluate(() => window.outcomes ?? []);
+  expect(await outcomes(), "opening the panel tells the chat nothing").toEqual([]);
+  await button("Try a sample").click();
+  await reframeReady(panel);
+  await expect(note).toHaveText(SAMPLE_NOTE);
+  await expect.poll(async () => (await outcomes()).length).toBeGreaterThan(0);
+
+  await button("Split screen").click();
+  await expect(note).toHaveText("Section 1 now shows two people, one above the other.");
+  await expect.poll(async () => who(await canvasLook(panel.locator(".rf-stage canvas")))).toBe("both");
+  await button("Follow speaker").click();
+  await expect(note).toHaveText("Section 1 now follows the person on the left.");
+  await chooseRight(panel);
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await button("Save video").click();
+  await app.getByRole("button", { name: "Save via chat app" }).click({ timeout: REFRAME_SAVE });
+  await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(1);
+  const { uri, blob } = await page.evaluate(() => window.saves[0]);
+  expect(uri).toMatch(VERTICAL_NAME);
+  checkReframed(await savedVideo(page, Buffer.from(blob, "base64"), [1, 6.9, 9]), ["right", "left", "right"]);
+  await expect.poll(async () => (await outcomes()).at(-1).structuredContent?.tooldrawer_run?.saved).toBe("yes");
+
+  // Fixed labels only: which tool, how it ended, roughly how long, the kind of file and whether it was saved.
+  for (const update of await outcomes()) {
+    const { tooldrawer_run, ...rest } = update.structuredContent;
+    expect(rest).toEqual({});
+    expect(Object.keys(tooldrawer_run).filter(key => !["tool", "status", "err_code", "stage", "ms_band", "output_kind", "saved"].includes(key))).toEqual([]);
+    for (const value of Object.values(tooldrawer_run)) expect(value).toMatch(/^[a-z0-9][a-z0-9_-]{0,39}$/);
+    expect(tooldrawer_run).toMatchObject({ tool: "reframe-video", status: "ok" });
+    expect(JSON.stringify(update)).not.toMatch(/sample|vertical|\.mp4|\.webm|scene|speaker|frame[^-]|left|right|face|\b(?:x|y|w|h)"?:/i);
+  }
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+  expect(uploads).toEqual([]);
+});
 
 for (const host of ["Claude", "ChatGPT"]) {
   test(`@mcp @connectors @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: ["@lab", "@transcribe"] }, async ({ page, request }) => {
@@ -843,7 +1002,7 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
     // Capture the actual buffer scheduled on the browser's audio graph, excluding UI sounds.
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
-      if (this.buffer.duration > 1) window.speech = this.buffer;
+      if (this.buffer.duration > 1) window.speech = this.buffer, window.parts?.push(this.buffer);
       return start.apply(this, args);
     };
     document.addEventListener("securitypolicyviolation", e => {
@@ -885,6 +1044,7 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   await expect(frame.locator("#v-speed")).toHaveAccessibleName("Playback speed: 1×");
   await frame.locator("#v-reader").click();
   await frame.locator("#v-editor").fill("The red kite sailed over the dunes. It landed beside a blue bicycle.");
+  await play.evaluate(() => { window.parts = []; });
   await play.click();
   await expect(play).toHaveAccessibleName("Pause", { timeout: 30_000 });
   await expect.poll(position).toBeGreaterThan(.1);
@@ -900,9 +1060,15 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   const bytes = Buffer.from(file.blob, "base64");
   expect(wav(bytes)).toBeGreaterThan(3);
   const scheduled = await play.evaluate(async () => {
-    const samples = Int16Array.from(window.speech.getChannelData(0), x => x * 32768);
-    const hash = await crypto.subtle.digest("SHA-256", samples);
-    return { hash: Array.from(new Uint8Array(hash)), rate: window.speech.sampleRate };
+    // Speech is scheduled by sentence, and a seek schedules some of it again.
+    // Each different piece once, joined in order, must be the whole WAV.
+    const digest = async data => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
+    const pieces = new Map();
+    for (const part of window.parts) {
+      const samples = Int16Array.from(part.getChannelData(0), x => x * 32768), key = String(await digest(samples));
+      if (!pieces.has(key)) pieces.set(key, samples);
+    }
+    return { hash: await digest(await new Blob([...pieces.values()]).arrayBuffer()), rate: window.speech.sampleRate };
   });
   expect(scheduled.rate).toBe(bytes.readUInt32LE(24));
   expect(scheduled.hash).toEqual([...createHash("sha256").update(bytes.subarray(44)).digest()]);

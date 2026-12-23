@@ -42,7 +42,7 @@ test("removed outlines keep a visible keyboard focus", () => {
   const template = read("src/ui/template.html");
   assert.match(template, /:focus\{outline:none\}\n:focus-visible\{outline:2px solid/);
   assert.match(template, /\.editor:focus-visible[^{]*\{outline:2px solid/);
-  assert.match(template, /\.dr-search:focus-within\{\n  box-shadow:var\(--inset\),inset 0 0 0 1\.5px var\(--purple\);/);
+  assert.match(read("src/ui/drawer.css"), /\.dr-search:focus-within\{\n  box-shadow:var\(--inset\),inset 0 0 0 1\.5px var\(--purple\);/);
   assert.match(read("src/ui/craft/commands.css"), /#td-commands \.td-filter:focus-within \{\n  border-color: var\(--td-gold\);/);
 });
 

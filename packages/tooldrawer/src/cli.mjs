@@ -5,12 +5,17 @@ import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
-import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { compositionFor } from "./core/composition.mjs";
+import { receiptFor } from "./core/receipt.mjs";
+import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
+  ["edit_video", "edit-video"],
+  ["reframe_video", "reframe-video"],
+  ["run_batch", "batch"],
 ]);
 
 function unknownCommandError(name) {
@@ -171,6 +176,25 @@ function createProgressLogger(logErr, quiet) {
   };
 }
 
+// Stopping a video edit also has to close its browser, so the first Ctrl-C or
+// SIGTERM cancels the job and lets it clean up. A later one ends the process.
+async function cancelOnSignal(run) {
+  const controller = new AbortController();
+  let first = 0;
+  const stop = (_name, number) => {
+    // bin/tooldrawer.mjs sends the first signal a second time, at once.
+    if (first && performance.now() - first > 500) process.exit(128 + number);
+    first ||= performance.now();
+    controller.abort();
+  };
+  for (const name of ["SIGINT", "SIGTERM"]) process.on(name, stop);
+  try {
+    return await run(controller.signal);
+  } finally {
+    for (const name of ["SIGINT", "SIGTERM"]) process.off(name, stop);
+  }
+}
+
 function mainHelpText() {
   const rows = LOCAL_TOOLS.map(
     (t) => `  ${t.cliName.padEnd(13)} ${t.summary}`,
@@ -185,6 +209,9 @@ function mainHelpText() {
     "AI Tools:",
     rows,
     "",
+    "Many files:",
+    "  batch         Run one or more tools over files and folders, and resume where it stopped",
+    "",
     "Utility & Agent Commands:",
     "  install       Add ToolDrawer to the AI apps on this computer",
     `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools)`,
@@ -196,6 +223,8 @@ function mainHelpText() {
     "",
     "Global Options:",
     "  --json        Emit strict JSON only to stdout ({ ok: true, ... } or { ok: false, error })",
+    "  --offline     Run tools and batches with cached models only",
+    "  --full        With --json on a single tool, print every field of a saved result",
     "  -q, --quiet   Suppress progress notes on stderr",
     "  -h, --help    Show help",
     "  -V, --version Print version",
@@ -206,6 +235,9 @@ function mainHelpText() {
     "  tooldrawer upscale photo.jpg -o enlarged.png --json",
     "  tooldrawer cutout photo.jpg --bg transparent --trim -o subject.png --json",
     "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
+    "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
+    "  tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
+    "  tooldrawer batch recordings/ --steps edit-video,transcribe -o finished --format srt --json",
     "  tooldrawer mcp",
   ].join("\n");
 }
@@ -219,14 +251,15 @@ const COMMAND_HELP = {
     "",
     "Options:",
     "  --text-file <path>   Read English script from a UTF-8 text file",
-    "  -v, --voice <name>   Voice ID, name, or description (default: af_heart / Heart)",
+    "  -v, --voice <name>   Voice name or description, e.g. Emma (British). Default Heart (US)",
     "                       Voices: Heart, Bella, Nova, Sky, Michael, Adam, Emma, George",
     "  --speed <num>        Speaking rate baked into WAV (0.5–2.0, default: 1.0)",
     "  -o, --out <path>     Output WAV path",
     "  --overwrite          Replace the output file if it already exists",
     "  --no-compact         Use full quantized ~92 MB weights instead of ~35 MB compact",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -244,7 +277,9 @@ const COMMAND_HELP = {
     "                       without times; the others have them",
     "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit JSON only to stdout. With --out it is a short receipt",
+    "                       with the path; without --out it holds the transcript",
+    "  --full               With --json and --out, include the whole transcript too",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -255,10 +290,12 @@ const COMMAND_HELP = {
     "Enlarge a still image up to 3×. Choose up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
     "  -o, --out <file>     Save PNG (default <name>-upscaled.png)",
     "  --overwrite          Replace the output file if it already exists",
+    "  Preserves existing transparency. Skip cutout if the background is already clear.",
     "  --width <px>         Export width up to 3× the original (default), preserving aspect ratio",
     "  --detail <0-100>     Strength of added detail (default 50)",
     "  --offline            Use only cached model files",
-    "  --json               Print result metadata as JSON",
+    "  --json               Print a short JSON receipt with the path",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress progress and print only the output path",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -272,10 +309,12 @@ const COMMAND_HELP = {
     "  -o, --out <path>     Output PNG path",
     "  --overwrite          Replace the output file if it already exists",
     "  --bg <value>         Background fill: transparent | white | dark | #hex (default: transparent)",
+    "  --solid-background   Remove a uniform outer background, keeping enclosed details",
     "  --trim               Trim transparent padding around the subject",
     "  --square <px>        Center cutout on a square canvas of <px> x <px>",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -295,9 +334,125 @@ const COMMAND_HELP = {
     "  --keep-ms <num>      Pause length to retain in ms (default: 450)",
     "  --min-ms <num>       Minimum quiet interval to shorten in ms (default: 900)",
     "  --offline            Accepted; Clean Audio never downloads (bundled runtime)",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
+  ].join("\n"),
+
+  "edit-video": [
+    "Usage: tooldrawer edit-video <file> [options]",
+    "",
+    "Cut filler words and shorten long pauses in an English talking-head video up to",
+    "30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
+    "",
+    "Needs desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
+    "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
+    "command stops before downloading. Chrome runs in the background and opens no window.",
+    "Check yours with `tooldrawer doctor`.",
+    "The first run downloads about 580 MB of model files. The video is never uploaded.",
+    "",
+    "The whole video is re-encoded, even with nothing to cut. A picture too large for",
+    "Chrome's encoder is made smaller, and HDR becomes standard color (SDR).",
+    "Doubtful cuts, such as a pause where the picture changes, stay in the video and are",
+    "counted in `held`.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Output MP4 path (default: <name>-edited.mp4)",
+    "  --overwrite          Replace the output file if it already exists",
+    "  --keep-fillers       Only shorten pauses",
+    "  --keep-pauses        Only cut filler words",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --full               With --json, print every field of the result",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+    "",
+    "The saved MP4 works as input for the next command (transcribe needs ffmpeg for MP4):",
+    "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
+    "  tooldrawer transcribe update-edited.mp4 -o update.srt --json",
+  ].join("\n"),
+
+  "reframe-video": [
+    "Usage: tooldrawer reframe-video <file> [options]",
+    "",
+    "Turn a wide video up to 30 minutes long into a vertical 9:16 MP4 (720x1280 or 1080x1920)",
+    "that follows whoever is speaking. The length and sound stay the same, and so does",
+    "the original file.",
+    "",
+    "Needs desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
+    "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
+    "command stops. Chrome runs in the background and opens no window.",
+    "Check yours with `tooldrawer doctor`.",
+    "The first run downloads about 23 MB of model files. The video is never uploaded.",
+    "",
+    "The choice of speaker can be wrong. Inspect scenes with --analyze-only, adjust scenes",
+    "or time ranges with --overrides (reusing the automatic local analysis cache), or open",
+    "https://tooldrawer.app/reframe-video in desktop Chrome for a visual preview.",
+    "If the check of who is speaking cannot finish, the video is still saved. A warning says",
+    "so, --json has speakerChecked: false, and the next run checks again.",
+    "A 720p source saves at 720x1280, and 1080p or larger at 1080x1920, unless --size is set.",
+    "",
+    "Options:",
+    "  -o, --out <path>          Output MP4 path (default: <name>-vertical.mp4)",
+    "  --mode <mode>             auto   follow the speaker (default)",
+    "                            split  stack two people; a scene with one keeps following them",
+    "                            fit    keep the whole picture over a blurred copy; no models needed",
+    "  --size <720|1080>         Output width in pixels (720x1280 or 1080x1920)",
+    "  --no-auto-split           Disable automatic split screen during crosstalk in auto mode",
+    "  --analyze-only            Inspect detected scenes and speakers without encoding an MP4",
+    "  --overrides <json>        JSON array of per-scene or time-range framing overrides",
+    "  --overrides-file <path>   Read overrides JSON array from a UTF-8 file",
+    "  --analysis-out <path>     Save raw analysis JSON to a file",
+    "  --analysis-in <path>      Reuse a saved analysis JSON file and skip ML analysis",
+    "  --no-analysis-cache       Bypass reading/writing the automatic local analysis cache",
+    "  --overwrite               Replace existing output files",
+    "  --offline                 Fail instead of downloading missing model files",
+    "  --json                    Emit a short JSON receipt with the path only to stdout",
+    "  --full                    With --json, print every field including detected scenes",
+    "  -q, --quiet               Suppress stderr progress logs",
+    "  -h, --help                Show this help",
+    "",
+    "Inspect scenes first, then override a scene quickly from cache:",
+    "  tooldrawer reframe-video interview.mp4 --analyze-only --json",
+    '  tooldrawer reframe-video interview.mp4 --overrides \'[{"scene":2,"speaker":"right"}]\' --size 1080 -o interview-vertical.mp4 --json',
+    "",
+    "Cut the words first, then change the shape:",
+    "  tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json",
+    "  tooldrawer reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json",
+  ].join("\n"),
+
+  batch: [
+    "Usage: tooldrawer batch <file-or-folder>... --steps <tool,tool> -o <folder> [options]",
+    "",
+    "Run the same steps over many files on this computer. Each step opens the file the",
+    "step before it saved. A file that fails does not stop the others. Run the same",
+    "command again to continue: finished files are skipped and failed ones are retried.",
+    "A folder adds the files directly inside it that the first step can open.",
+    "",
+    "Options:",
+    "  --steps <a,b>        Tools to run in order, by command name, separated by commas",
+    "  -o, --out <folder>   Folder for the results and the manifest",
+    "  -v, --voice <name>   Voice for every speak step, e.g. Emma (British)",
+    "  --width <px>         Width for every upscale step, up to 3× the input",
+    "  --keep-pauses        Edit videos for fillers only",
+    "  --solid-background   Cut out only the flat background touching the border",
+    "  --format <fmt>       Transcript format for transcribe: text | json | srt | vtt",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit counts and the manifest path as JSON only to stdout",
+    "  -q, --quiet          Suppress progress and print only the output folder",
+    "  -h, --help           Show this help",
+    "",
+    "Each step saves a file. A short hash separates inputs with the same name.",
+    "SRT and VTT files share the preceding media file's name. Check the",
+    "manifest for exact paths. Review captions against the source script.",
+    "Skipped files are included in succeeded. Fix failures before retrying.",
+    "",
+    "Examples:",
+    "  tooldrawer batch scripts/ --steps speak,transcribe --format vtt -o narrated",
+    "  tooldrawer batch memos/ --steps transcribe,speak -o readings",
+    "  tooldrawer batch photos/ --steps upscale,cutout -o products",
+    "  tooldrawer batch recordings/ --steps edit-video,transcribe -o finished --format srt --json",
   ].join("\n"),
 
   install: [
@@ -318,7 +473,7 @@ const COMMAND_HELP = {
   mcp: [
     "Usage: tooldrawer mcp",
     "",
-    `Start ToolDrawer's stdio MCP server exposing ${LOCAL_TOOLS.length} local tools:`,
+    `Start ToolDrawer's stdio MCP server exposing ${LOCAL_TOOLS.length} local tools plus run_batch:`,
     "  " + LOCAL_TOOLS.map(t => t.mcpName).join(", "),
   ].join("\n"),
 
@@ -337,8 +492,11 @@ const COMMAND_HELP = {
 
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
-    "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, upscale or clean-audio.",
+    "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
+    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, edit-video or",
+    "reframe-video. edit-video downloads about 580 MB and reframe-video about 23 MB, so",
+    "each first checks that Chrome here can save an MP4 and stops if not. --skip-check",
+    "saves the files anyway, for example to copy the cache to another computer.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
@@ -350,6 +508,8 @@ const COMMAND_HELP = {
     "Check that this machine can run the local tools: Node version, OS and CPU,",
     "a writable model cache, free disk, verified model files per tool, the model",
     "host, and whether the site's /api/status pins the same models as this CLI.",
+    "For edit-video and reframe-video it opens Chrome in the background and asks if it",
+    "can save an MP4.",
     "Read-only: it never downloads models or reads your files.",
     "",
     "Options:",
@@ -376,17 +536,17 @@ function formatHumanList() {
 
 // Global options work before the command too: tooldrawer --json speak "Hi".
 function commandFirst(argv) {
-  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet"].includes(arg));
+  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet", "--full", "--offline"].includes(arg));
   return at > 0 ? [argv[at], ...argv.slice(0, at), ...argv.slice(at + 1)] : argv;
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
   argv = commandFirst(argv.map(String));
-  const first = argv[0]?.toLowerCase();
-  const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
-  const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
+  const first = COMMAND_ALIASES.get(argv[0]?.toLowerCase()) ?? argv[0]?.toLowerCase();
+  const tool = LOCAL_TOOLS.find(t => t.cliName === first);
+  const skip = (!tool && first !== "batch") || argv.some(x => ["--help","-h","--offline"].includes(x));
   const run = () => trackDelivery(() => executeCli(argv, io));
-  return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
+  return skip ? run() : measure(tool?.cliName ?? "batch", VERSION, null, false, run);
 }
 
 async function executeCli(args, io) {
@@ -408,6 +568,16 @@ async function executeCli(args, io) {
       const str = String(text ?? "");
       stderr.write(str.endsWith("\n") ? str : `${str}\n`);
     }
+  };
+
+  // A saved result answers --json with a short receipt, so the file's contents
+  // stay out of an agent's context until it asks for them with --full.
+  // Nothing saved means the reply is the only copy, so it is always complete.
+  // `more` holds fields the short receipt leaves out but nobody should miss.
+  const writeSaved = (cliName, result, full, more) => {
+    const path = result.path ?? result.outputPath;
+    const body = path && !full ? receiptFor(cliName, result) : { ...sanitizeJson(result), path, outputPath: path };
+    writeOut(JSON.stringify({ ok: true, ...body, ...more, ...deliveryFields() }));
   };
 
   const first = args[0];
@@ -468,7 +638,8 @@ async function executeCli(args, io) {
               name: "tooldrawer",
               version: VERSION,
               count: LOCAL_TOOLS.length,
-              tools: LOCAL_TOOLS,
+              batch: BATCH,
+              tools: LOCAL_TOOLS.map((tool) => ({ ...tool, composition: compositionFor(tool.cliName) })),
             }),
           );
         } else {
@@ -496,7 +667,7 @@ async function executeCli(args, io) {
           throw inputError("Expected at most one tool name.", "Usage: tooldrawer schema [tool]");
         }
         if (positionals.length === 1) {
-          const tool = findTool(positionals[0]);
+          const tool = ["batch", "run_batch"].includes(positionals[0]) ? BATCH : findTool(positionals[0]);
           if (!tool) throw unknownToolError(positionals[0]);
           writeOut(
             JSON.stringify(
@@ -510,6 +681,7 @@ async function executeCli(args, io) {
                 approxSize: tool.approxSize,
                 summary: tool.summary,
                 exampleCli: tool.exampleCli,
+                ...(tool !== BATCH && { composition: compositionFor(tool.cliName) }),
                 input: tool.jsonSchema.input,
                 output: tool.jsonSchema.output,
                 jsonSchema: tool.jsonSchema,
@@ -532,6 +704,7 @@ async function executeCli(args, io) {
             approxSize: tool.approxSize,
             summary: tool.summary,
             exampleCli: tool.exampleCli,
+            composition: compositionFor(tool.cliName),
             input: tool.jsonSchema.input,
             output: tool.jsonSchema.output,
           };
@@ -544,6 +717,7 @@ async function executeCli(args, io) {
               name: "tooldrawer",
               version: VERSION,
               tools: toolsMap,
+              batch: BATCH,
             },
             null,
             2,
@@ -560,6 +734,7 @@ async function executeCli(args, io) {
           options: {
             voice: { type: "string" },
             "no-compact": { type: "boolean" },
+            "skip-check": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
@@ -577,15 +752,17 @@ async function executeCli(args, io) {
           const target = findTool(positionals[1]);
           if (!target) throw unknownToolError(positionals[1]);
           const { prepareCache } = await import("./core/prepare.mjs");
+          const { checkVideoSupport } = await import("./core/video-support.mjs");
           const info = await prepareCache(target.cliName, {
             voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
+            checkVideo: values["skip-check"] ? undefined : io.checkVideo ?? checkVideoSupport,
             onProgress: createProgressLogger(writeErr, Boolean(values.quiet)),
           });
           writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info, ...deliveryFields() }) :
             `Ready for offline use — ${info.tool}${info.voice ? " (" + info.voice + ")" : ""}. Verified ${info.hashes.length} model files.`);
           return EXIT_CODES.OK;
         }
-        if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values.offline) {
+        if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values["skip-check"] || values.offline) {
           throw inputError(COMMAND_HELP.cache);
         }
         if (action === "status" || action === "list") {
@@ -662,8 +839,9 @@ async function executeCli(args, io) {
         }
         jsonMode = Boolean(values.json);
         const { runDoctor, formatDoctor, resolveSite } = await import("./core/doctor.mjs");
+        const { checkVideoSupport } = await import("./core/video-support.mjs");
         const site = resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
-        const report = await runDoctor({ ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
+        const report = await runDoctor({ checkVideo: checkVideoSupport, ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
         if (jsonMode) {
           const failed = report.problems.find((p) => p.status === "fail");
           const error = failed
@@ -726,6 +904,78 @@ async function executeCli(args, io) {
         return EXIT_CODES.OK;
       }
 
+      case "batch": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            steps: { type: "string" },
+            voice: { type: "string", short: "v" },
+            width: { type: "string" },
+            "keep-pauses": { type: "boolean" },
+            "solid-background": { type: "boolean" },
+            out: { type: "string", short: "o" },
+            format: { type: "string" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.batch);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const usage = "Usage: tooldrawer batch <file-or-folder>... --steps <tool,tool> -o <folder>";
+        if (positionals.length === 0) throw inputError("Missing files or folders to work on.", usage);
+        if (!values.steps?.trim()) throw inputError("Missing --steps.", usage);
+        if (!values.out?.trim()) throw inputError("Missing output folder.", usage);
+        const steps = values.steps.split(",").map((raw) => {
+          const name = raw.trim();
+          if (!name) throw inputError("--steps has an empty step.", "Separate tools with one comma and no spaces, such as edit-video,transcribe.");
+          const step = findTool(name);
+          if (!step) throw unknownToolError(name);
+          return step.cliName;
+        });
+        const format = normalizeFormat(values.format);
+        const quiet = Boolean(values.quiet);
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const work = async (cancelled) => {
+          const runBatch = io.runBatch ?? (await import("./core/batch.mjs")).runBatch;
+          return runBatch({
+            ...(values.voice !== undefined && { voice: values.voice }),
+            ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", { min: 1, max: 3072, integer: true }) }),
+            ...(values["keep-pauses"] && { keepPauses: true }),
+            ...(values["solid-background"] && { solidBackground: true }),
+            inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
+            signal: cancelled, onProgress,
+          });
+        };
+        const { ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure } =
+          await (signal ? work(signal) : cancelOnSignal(work));
+        const done = ok && failed === 0;
+        const problem = failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.";
+        const hint = `Check ${manifestPath} for details. Fix the failed inputs or output conflicts before rerunning the same command.`;
+
+        if (jsonMode) {
+          writeOut(JSON.stringify({
+            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure,
+            ...(!done && { error: { code: "batch_incomplete", message: problem, hint, exitCode: EXIT_CODES.ERROR } }),
+          }));
+        } else {
+          // `succeeded` already includes the files an earlier run finished.
+          const meta = [`${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`, failed > 0 && `${failed} failed`];
+          if (omitted) meta.push(`${omitted.files} unsupported files and ${omitted.folders} subfolders left out`);
+          if (warning) meta.push(warning);
+          writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
+          if (!done) writeErr(`Error: ${problem}\nHint: ${hint}`);
+        }
+        return done ? EXIT_CODES.OK : EXIT_CODES.ERROR;
+      }
+
       case "speak": {
         const { values, positionals } = parseArgs({
           args: rest,
@@ -741,6 +991,7 @@ async function executeCli(args, io) {
             "no-compact": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -804,7 +1055,7 @@ async function executeCli(args, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeSaved("speak", result, values.full);
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -834,6 +1085,7 @@ async function executeCli(args, io) {
             "chunk-sec": { type: "string" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -873,7 +1125,7 @@ async function executeCli(args, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, path: cleaned.outputPath, ...cleaned, ...deliveryFields() }));
+          writeSaved("transcribe", result, values.full);
         } else if (values.out) {
           writeOut(cleaned.outputPath);
         } else if (format === "json") {
@@ -898,6 +1150,7 @@ async function executeCli(args, io) {
             width: { type: "string" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -932,7 +1185,7 @@ async function executeCli(args, io) {
           onProgress,
         });
 
-        if (jsonMode) writeOut(JSON.stringify({ ok: true, ...result, ...deliveryFields() }));
+        if (jsonMode) writeSaved("upscale", result, values.full);
         else if (quiet) writeOut(result.path);
         else writeOut(`${result.path}\n${result.width}x${result.height} · ${formatBytes(result.bytes)}`);
         return EXIT_CODES.OK;
@@ -948,10 +1201,12 @@ async function executeCli(args, io) {
             overwrite: { type: "boolean" },
             bg: { type: "string" },
             background: { type: "string" },
+            "solid-background": { type: "boolean" },
             trim: { type: "boolean" },
             square: { type: "string" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -980,6 +1235,7 @@ async function executeCli(args, io) {
           overwrite: Boolean(values.overwrite),
           background: values.bg ?? values.background,
           trim: Boolean(values.trim),
+          solidBackground: values["solid-background"],
           square,
           offline: Boolean(values.offline),
           signal,
@@ -988,7 +1244,7 @@ async function executeCli(args, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeSaved("cutout", result, values.full);
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -1017,6 +1273,7 @@ async function executeCli(args, io) {
             "min-ms": { type: "string" },
             offline: { type: "boolean" }, // accepted for scripts; runs locally
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -1053,7 +1310,7 @@ async function executeCli(args, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeSaved("clean-audio", result, values.full);
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -1068,6 +1325,224 @@ async function executeCli(args, io) {
             const meta = [dur, cuts, size].filter(Boolean).join(" · ");
             writeOut(meta ? `${outPath}\n${meta}` : outPath);
           }
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "edit-video": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
+            "keep-fillers": { type: "boolean" },
+            "keep-pauses": { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            full: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["edit-video"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing video file path.", "Usage: tooldrawer edit-video <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
+        }
+        if (values["keep-fillers"] && values["keep-pauses"]) {
+          throw inputError("Nothing to edit: --keep-fillers and --keep-pauses leave the video as it is.", "Pass only one of them, or neither.");
+        }
+
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+        const edit = async (cancelled) => {
+          const { editVideo } = await import("./tools/edit-video.mjs");
+          return editVideo({
+            inputPath: positionals[0],
+            outputPath: values.out,
+            overwrite: Boolean(values.overwrite),
+            removeFillers: !values["keep-fillers"],
+            shortenPauses: !values["keep-pauses"],
+            offline: Boolean(values.offline),
+            signal: cancelled,
+            onProgress,
+          });
+        };
+        const cleaned = sanitizeJson(await (signal ? edit(signal) : cancelOnSignal(edit)));
+
+        if (jsonMode) {
+          writeSaved("edit-video", cleaned, values.full);
+        } else if (quiet) {
+          writeOut(cleaned.path);
+        } else {
+          const { fillerCuts, pauseCuts, held } = cleaned;
+          const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+          const meta = [
+            `${cleaned.durationSec.toFixed(2)}s`,
+            fillerCuts > 0 && `${count(fillerCuts, "filler")} cut`,
+            pauseCuts > 0 && `${count(pauseCuts, "pause")} shortened`,
+            fillerCuts + pauseCuts > 0 ? `-${cleaned.removedSec}s` : "nothing cut, saved a re-encoded copy",
+            held > 0 && `${count(held, "possible cut")} left in`,
+            formatBytes(cleaned.bytes),
+          ];
+          writeOut(`${cleaned.path}\n${meta.filter(Boolean).join(" · ")}`);
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "reframe-video": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            mode: { type: "string" },
+            size: { type: "string" },
+            "no-auto-split": { type: "boolean" },
+            "analyze-only": { type: "boolean" },
+            overrides: { type: "string" },
+            "overrides-file": { type: "string" },
+            "analysis-in": { type: "string" },
+            "analysis-out": { type: "string" },
+            "no-analysis-cache": { type: "boolean" },
+            overwrite: { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            full: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["reframe-video"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing video file path.", "Usage: tooldrawer reframe-video <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
+        }
+        if (values.mode !== undefined && !["auto", "split", "fit"].includes(values.mode)) {
+          throw inputError(`Unknown mode "${values.mode}".`, "Use --mode auto, split or fit.");
+        }
+
+        let size;
+        if (values.size !== undefined) {
+          const parsedSize = parseFiniteNumber(values.size, "--size", { integer: true });
+          if (parsedSize !== 720 && parsedSize !== 1080) {
+            throw inputError(`--size must be 720 or 1080 (received "${values.size}").`, "Omit --size to match the source resolution.");
+          }
+          size = parsedSize;
+        }
+
+        if (values.overrides !== undefined && values["overrides-file"] !== undefined) {
+          throw inputError(
+            "Provide either --overrides or --overrides-file, not both.",
+            "Pass inline JSON with --overrides or a JSON file path with --overrides-file.",
+          );
+        }
+        let overrides;
+        if (values.overrides !== undefined) {
+          try {
+            overrides = JSON.parse(values.overrides);
+          } catch (err) {
+            throw inputError(
+              `Invalid JSON for --overrides: ${err?.message || err}`,
+              'Pass a JSON array of override objects, e.g. \'[{"scene":2,"speaker":"right"}]\'.',
+            );
+          }
+        } else if (values["overrides-file"] !== undefined) {
+          let rawOverrides;
+          try {
+            rawOverrides = await readFile(localPath(values["overrides-file"]), "utf8");
+          } catch (err) {
+            throw inputError(
+              `Could not read --overrides-file "${values["overrides-file"]}": ${err?.message || err}`,
+              "Check that the overrides file exists and is readable.",
+            );
+          }
+          try {
+            overrides = JSON.parse(rawOverrides);
+          } catch (err) {
+            throw inputError(
+              `Invalid JSON in --overrides-file "${values["overrides-file"]}": ${err?.message || err}`,
+              "The overrides file must contain a JSON array of override objects.",
+            );
+          }
+        }
+
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+        const { reframeVideo, resultNotice } = await import("./tools/reframe-video.mjs");
+        const reframe = async (cancelled) => {
+          return reframeVideo({
+            inputPath: positionals[0],
+            outputPath: values.out,
+            mode: values.mode,
+            size,
+            autoSplit: !values["no-auto-split"],
+            analyzeOnly: Boolean(values["analyze-only"]),
+            overrides,
+            analysisIn: values["analysis-in"],
+            analysisOut: values["analysis-out"],
+            useAnalysisCache: !values["no-analysis-cache"],
+            overwrite: Boolean(values.overwrite),
+            offline: Boolean(values.offline),
+            signal: cancelled,
+            onProgress,
+          });
+        };
+        const made = sanitizeJson(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
+        // The video is finished but may follow the wrong person or stand still for a while.
+        // --quiet hides progress, not this.
+        const notice = resultNotice(made, { supplied: Boolean(values["analysis-in"]) });
+        if (notice.warning) writeErr(`Warning: ${notice.warning}`);
+
+        if (jsonMode) {
+          if (made.path) writeSaved("reframe-video", made, values.full, notice);
+          else writeOut(JSON.stringify({ ok: true, ...made, ...notice, ...deliveryFields() }));
+        } else if (made.analyzedOnly) {
+          const formatScene = (s) => {
+            const who = s.speaker ? `speaker:${s.speaker}` : "";
+            const ppl = s.people?.length
+              ? `people:[${s.people.map((p) => `${p.id}:${p.side}${p.speaking ? "*" : ""}`).join(", ")}]`
+              : "";
+            const ed = s.edited ? "[edited]" : "";
+            return [`#${s.scene}`, `${s.start.toFixed(2)}-${s.end.toFixed(2)}s`, s.layout, who, ppl, `(${s.why})`, ed]
+              .filter(Boolean)
+              .join("  ");
+          };
+          const header = `${made.originalWidth}x${made.originalHeight} · ${made.durationSec.toFixed(2)}s · ${made.scenes.length} scene${made.scenes.length === 1 ? "" : "s"}${made.analysisCached ? " · cached" : ""}`;
+          const lines = quiet ? made.scenes.map(formatScene) : [header, ...made.scenes.map(formatScene)];
+          if (made.analysisPath) lines.push(made.analysisPath);
+          writeOut(lines.join("\n"));
+        } else if (quiet) {
+          writeOut(made.path);
+        } else {
+          const { shots, speakerCuts, wholePictureScenes } = made;
+          const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+          const meta = [
+            `${made.width}x${made.height}`,
+            `${made.durationSec.toFixed(2)}s`,
+            values.mode === "fit" ? "whole picture" : count(shots, "camera shot"),
+            speakerCuts > 0 && count(speakerCuts, "speaker change"),
+            values.mode !== "fit" && wholePictureScenes > 0 && `${count(wholePictureScenes, "scene")} kept whole`,
+            formatBytes(made.bytes),
+          ];
+          writeOut(`${made.path}\n${meta.filter(Boolean).join(" · ")}`);
         }
         return EXIT_CODES.OK;
       }
@@ -1088,6 +1563,9 @@ async function executeCli(args, io) {
 
     const serialized = serializeError(normalizedErr);
     noteFailure(normalizedErr);
+    if (command === "batch" && serialized.error.code === "aborted") {
+      serialized.error.hint = "Finished files were kept. Run the same command again to continue.";
+    }
     const exitCode = Number.isInteger(normalizedErr?.exitCode)
       ? normalizedErr.exitCode
       : Number.isInteger(serialized?.error?.exitCode)

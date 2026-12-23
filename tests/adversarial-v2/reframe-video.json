@@ -1,0 +1,12 @@
+[
+  "active speaker crop, 16:9 mp4 in and 9:16 mp4 out",
+  "user wants to reframe ./course/lecture3.mp4 for phone viewers, tall format",
+  "wide two-shot to vertical video, alternate between speakers, no cloud",
+  "reformat landscape vlog footage to portrait, subject stays in frame",
+  "auto framing tool for vertical video from horizontal source, private",
+  "reframing a widescreen customer interview for reels, fix the framing on one scene by hand",
+  "need ./booth/demo.mov cropped to 9x16, keep the presenter's face visible",
+  "virtual camera that pans to the speaker, turn wide video into portrait video",
+  "change video orientation from horizontal to vertical by cropping, not rotating",
+  "user says 'the sides get cut off on tiktok', wants wide video made vertical around the speaker"
+]

@@ -483,6 +483,7 @@ export async function transcribe({
   outputPath,
   format,
   chunkSec = DEFAULT_CHUNK_SEC,
+  captionScript,
   offline = false,
   overwrite = false,
   signal,
@@ -516,6 +517,11 @@ export async function transcribe({
     }
   })());
 
+  // A batch can supply the words it just narrated. Only use the whole
+  // script if it fits one timing window. Never put script text in the
+  // audio recognition cache, where another job could pick it up.
+  const scripted = captionScript && ["srt", "vtt"].includes(savedFormat) &&
+    !/[<>]/.test(captionScript) && audio.seconds > 0 && audio.seconds < clampedChunkSec;
   const { texts, segments } = await enqueueInference(async () => {
     const texts = [], segments = [];
     let runtime;
@@ -530,7 +536,7 @@ export async function transcribe({
           ...(audio.seconds && { progress: Math.min(0.95, done / audio.seconds) }),
         });
         const key = sha256(new Uint8Array(chunk.samples.buffer, chunk.samples.byteOffset, chunk.samples.byteLength));
-        let text = heard.get(key);
+        let text = scripted ? captionScript.trim() : heard.get(key);
         if (text === undefined) {
           runtime ??= await loadMoonshine({ offline, signal, onProgress });
           text = await decodeChunk(runtime, chunk.samples, { signal });

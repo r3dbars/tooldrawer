@@ -7,9 +7,9 @@ import { stripUnsafeFields, validEvent } from "../../src/worker/observability.js
 import { issueTicket } from "../../src/worker/panel-ticket.js";
 import { intercepted } from "./capture-metrics.mjs";
 import { createRuntime } from "../../src/tools/engine-runtime.js";
-import { UPSCALE_MODEL } from "../../src/tools/compact-worker.js";
+import { webUpscaler } from "../../src/tools/real-upscale.js";
 
-const UPSCALE = UPSCALE_MODEL.url;
+const UPSCALE = webUpscaler.url;
 
 async function capture(page) {
   const events = [], posts = [];
@@ -36,6 +36,8 @@ function accepted(events) {
 
 test("@telemetry @upscale a prewarm whose cached model cannot start is reported at its stage, and the job fails fast with the same cause", async ({ page }) => {
   const { events } = await capture(page);
+  // On the CPU path. A GPU that cannot start falls back to it (upscale-gpu.spec.mjs).
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
   await page.goto("/health");
   // The saved model is good, and this browser's runtime cannot start it. (A
   // damaged copy never reaches a session: model-recovery.spec.mjs.)
@@ -51,8 +53,9 @@ test("@telemetry @upscale a prewarm whose cached model cannot start is reported 
   await page.goto("/upscale");
   await expect.poll(() => named(events, "model_load", "upscale").map(e => e.action), { timeout: 60_000 }).toContain("failed");
   const load = named(events, "model_load", "upscale");
-  expect(load.map(e => e.action)).toEqual(["start", "failed"]);
-  expect(load[1]).toMatchObject({ model_id: "upscale", backend: "wasm", runtime: "ort-1-23-2" });
+  // fetch_start covers reading a saved copy too.
+  expect(load.map(e => e.action)).toEqual(["start", "fetch_start", "failed"]);
+  expect(load[2]).toMatchObject({ model_id: "upscale", backend: "wasm", runtime: "ort-1-23-2" });
   const prewarm = named(events, "error", "upscale");
   expect(prewarm).toHaveLength(1);
   expect(prewarm[0]).toMatchObject({ action: "model_session", fallback: true, model_id: "upscale", load: load[0].load });

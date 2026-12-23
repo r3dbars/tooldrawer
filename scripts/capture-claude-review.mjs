@@ -66,6 +66,37 @@ const STEPS = {
   "clean-audio": sample,
   cutout: sample,
   upscale: sample,
+  async "add-captions"(panel) {
+    await button(panel, "Try a sample").click();
+    await ready(panel, 900_000);
+    await button(panel, "Highlight").click();
+    await panel.locator("video").evaluate(video => new Promise(resolve => {
+      video.onseeked = resolve;
+      video.currentTime = 1.12;
+    }));
+  },
+  async "edit-video"(panel) {
+    // The first run downloads about 580 MB and reads the words on the CPU.
+    await button(panel, "Try a sample").click();
+    await ready(panel, 900_000);
+    await button(panel, "Remove fillers").click();
+    await button(panel, "Shorten pauses").click();
+    await panel.locator(".ev-note").getByText(/^Shortened \d+ pauses?\./).waitFor({ timeout: 30_000 });
+    // Wait for a decoded frame, or the picture is black.
+    const video = panel.locator(".ev-stage video.on");
+    for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
+      if (Date.now() > end) throw Error("the video preview has no picture");
+  },
+  async "reframe-video"(panel) {
+    // The sample's scenes were found ahead of time, so no model is downloaded here.
+    await button(panel, "Try a sample").click();
+    await ready(panel, 600_000);
+    await button(panel, "Save video").waitFor({ timeout: 600_000 });
+    // Wait for a decoded frame, or the preview is black.
+    const video = panel.locator(".rf-source");
+    for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
+      if (Date.now() > end) throw Error("the vertical preview has no picture");
+  },
 };
 
 async function startWorker() {
@@ -132,6 +163,17 @@ async function mount(page, resource) {
   page.on("pageerror", err => problems.push("page error: " + err.message));
   await page.goto(origin + "/health");
   await page.route("https://tooldrawer.app/**", localArt);
+  // A panel loads Edit Video's code from tooldrawer.app. Serve this build's copy
+  // from the local Worker, so a capture never shows what production has.
+  await page.route(/^https:\/\/tooldrawer\.app\/edit-video-(?:runtime\/|local-)/, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    try {
+      await route.fulfill({ response: await page.request.get(origin + pathname + search) });
+    } catch {
+      // The page closed mid-request. While it is open, the panel reports the failed load.
+      await route.abort().catch(() => {});
+    }
+  });
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>html,body{margin:0;background:#fff}iframe{display:block;width:${WIDTH}px;height:600px;border:0}</style><iframe></iframe>`);
   await page.evaluate(({ html, policy }) => {

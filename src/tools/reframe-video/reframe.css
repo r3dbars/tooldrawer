@@ -1,0 +1,735 @@
+/* Reframe Video. Only what the shared drawer styles do not already cover. */
+.studio .rf {
+  --gold: light-dark(#a77a08, #f5cc58);
+  --gold-tint: light-dark(rgba(167, 122, 8, 0.12), rgba(245, 204, 88, 0.16));
+  /* The shape of the vertical video. Save stays on screen under it. */
+  --stage: clamp(190px, min(54svh, 100svh - 360px), 480px);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  outline: none;
+}
+/* A chat frame grows with its contents, so its own height says nothing. */
+body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56), 460px) }
+.studio .rf p { margin: 0 }
+
+/* The time left can take a second or third line. Its room is there from the start, and
+   the download has the same, so Cancel stays put. */
+[data-panel="reframe-video"] .activity .td-meter { --lines: 1; min-height: calc(var(--lines) * 1.35em + 16px); align-content: space-between }
+@media (max-width: 560px) { [data-panel="reframe-video"] .activity .td-meter { --lines: 2 } }
+@media (max-width: 380px) { [data-panel="reframe-video"] .activity .td-meter { --lines: 3 } }
+/* On a short screen that card has nowhere to go but over the sample button. Out of sight
+   and not out of the layout, so nothing moves when the work begins or ends. */
+@media (max-width: 640px) and (max-height: 600px), (max-height: 480px) {
+  [data-panel="reframe-video"]:has(.activity progress:not([hidden])) .example { visibility: hidden }
+}
+
+/* Mobile/compact 2-segment Preview | Framing switch (hidden >= 760px). */
+.rf-view-switch {
+  width: 100%;
+  max-width: 280px;
+  justify-self: center;
+}
+
+.rf-stage {
+  position: relative;
+  justify-self: center;
+  height: var(--stage);
+  max-width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0d0d0f;
+  cursor: pointer;
+}
+.rf canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100% }
+/* Kept in the layout. A video that is not displayed stops handing out frames. */
+.studio video.rf-source {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  opacity: .01;
+  pointer-events: none;
+}
+.rf-wide {
+  position: relative;
+  display: none;
+  align-self: start;
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0d0d0f;
+}
+.rf.framing .rf-wide { display: block }
+/* On a small screen the wide picture takes the stage's place. The stage keeps a
+   sliver of itself because the video inside it must stay in the layout. */
+.rf.framing .rf-stage { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none }
+
+/* Sideways drags move the gold box when movable. Up and down still scroll the page. */
+.rf-people { position: absolute; inset: 0; touch-action: pan-y; cursor: default }
+.rf-wide.movable .rf-people { cursor: ew-resize }
+.rf-wide.dragging .rf-people,
+.rf-wide.dragging .rf-face { cursor: grabbing }
+.rf-face {
+  position: absolute;
+  translate: -50% -50%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+.rf-face[hidden] { display: none }
+.studio .rf-face:focus-visible { outline: 3px solid #fff; outline-offset: 1px; box-shadow: 0 0 0 6px #0d0d0f }
+
+/* ---- Segmented scene timeline & fine scrub rail ---- */
+.rf-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+
+.rf-line {
+  --thumb: 16px;
+  --track-h: 44px;
+  --scrub-h: 44px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rf-strip { min-width: 0 }
+.rf-tape {
+  position: relative;
+  padding-top: 4px; /* room for playhead cap */
+}
+/* Many short sections: the strip scrolls and the bar under it stays the whole video. */
+.rf-long {
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.rf-long::-webkit-scrollbar { display: none }
+/* The needle's layer is as wide as the tape and slides with it. Nothing past the end may scroll. */
+.rf-long .rf-tape { overflow: clip }
+.rf-long .rf-playhead-stage { bottom: 0 }
+.studio .rf-long .rf-seg:focus-visible { outline-offset: -4px }
+
+/* Proportional section strip aligned exactly to the scrub thumb's travel axis. */
+.rf-track {
+  position: relative;
+  height: var(--track-h);
+  margin-inline: calc(var(--thumb) / 2);
+  border-radius: 10px;
+  background: var(--card-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  touch-action: pan-y;
+  cursor: pointer;
+}
+.rf-track.scrubbing {
+  cursor: ew-resize;
+}
+
+.rf-seg {
+  /* Per-kind quiet Atelier palette (all text/icon pairs >= 6.9:1 light & >= 8.1:1 dark). */
+  --seg-bg: light-dark(#f2f2f5, #1e1e21);
+  --seg-border: light-dark(#d6d6dc, #38383d);
+  --seg-ink: var(--soft);
+
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  min-width: 3px;
+  padding-inline: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 5px;
+  border: 1px solid var(--seg-border);
+  background: var(--seg-bg);
+  color: var(--seg-ink);
+  font: 560 12px/1 var(--sans);
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  container-type: inline-size;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+/* Outer ends match the track's 10px shell radius cleanly. */
+.rf-seg:first-child { border-top-left-radius: 10px; border-bottom-left-radius: 10px }
+.rf-seg:last-child { border-top-right-radius: 10px; border-bottom-right-radius: 10px }
+
+/* Tiny sections sit slightly above standard borders so they never vanish. */
+.rf-seg[data-tiny="true"] { z-index: 1; padding-inline: 0 }
+
+/* Quiet editorial tint per framing choice. */
+.rf-seg[data-kind="single-left"] {
+  --seg-bg: light-dark(#eef4f3, #192423);
+  --seg-border: light-dark(#c7dad7, #2e4542);
+  --seg-ink: light-dark(#244744, #b7dbd6);
+}
+.rf-seg[data-kind="single-right"] {
+  --seg-bg: light-dark(#f5f1ec, #231f1a);
+  --seg-border: light-dark(#dfd2c3, #453c31);
+  --seg-ink: light-dark(#4d3d2b, #dfd0be);
+}
+.rf-seg[data-kind="split"] {
+  --seg-bg: light-dark(#f0eef7, #201d2b);
+  --seg-border: light-dark(#d2cce6, #3d3654);
+  --seg-ink: light-dark(#3b3161, #ccc2ec);
+}
+.rf-seg[data-kind="slides"] {
+  --seg-bg: light-dark(#eef2f8, #1b212b);
+  --seg-border: light-dark(#cad6e8, #334054);
+  --seg-ink: light-dark(#2a4160, #bccfe8);
+}
+.rf-seg[data-kind="fit"] {
+  --seg-bg: light-dark(#f4f4f5, #1a1a1c);
+  --seg-border: light-dark(#d2d2d7, #3a3a3f);
+  --seg-ink: light-dark(#525259, #b2b2b8);
+  border-style: dashed;
+}
+
+/* Active / selected section: unmistakable ToolDrawer gold highlight. */
+.rf-seg[aria-selected="true"] {
+  z-index: 2;
+  background: light-dark(#fdf6df, #2d2511);
+  border-style: solid;
+  border-color: var(--gold);
+  color: light-dark(#5c4100, #fde6a2);
+  box-shadow: inset 0 0 0 1px var(--gold), 0 1px 3px light-dark(#a77a0826, #00000055);
+}
+
+@media (hover: hover) {
+  .rf-seg:hover:not([aria-selected="true"]) {
+    filter: brightness(light-dark(0.96, 1.14));
+  }
+}
+
+.studio .rf-seg:focus-visible {
+  z-index: 3;
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+/* Hard camera cut notch on the left seam (distinct from speaker changes). */
+.rf-seg[data-cut="shot"]::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--line-strong);
+  pointer-events: none;
+}
+.rf-seg[data-cut="shot"][aria-selected="true"]::before {
+  background: var(--gold);
+}
+
+/* Crisp edited-by-hand indicator dot. */
+.rf-seg[data-edited="true"]::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 0 1.5px var(--seg-bg);
+  pointer-events: none;
+}
+.rf-seg[data-edited="true"][aria-selected="true"]::after {
+  background: light-dark(#7c5800, #ffd86b);
+  box-shadow: 0 0 0 1.5px light-dark(#fdf6df, #2d2511);
+}
+
+.rf-seg-ico {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+.rf-seg-ico svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.rf-seg-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Progressive collapse per section width: zero clipped text on any screen. */
+@container (max-width: 67px) {
+  .rf-seg-label { display: none }
+  .rf-seg { padding-inline: 2px }
+}
+@container (max-width: 27px) {
+  .rf-seg-ico { display: none }
+  .rf-seg { padding-inline: 0 }
+}
+@container (max-width: 15px) {
+  .rf-seg[data-edited="true"]::after {
+    top: 4px;
+    right: auto;
+    left: 50%;
+    translate: -50% 0;
+    width: 4px;
+    height: 4px;
+  }
+}
+
+/* ---- Docked native scrub rail ---- */
+.rf-scrub-row {
+  position: relative;
+  height: var(--scrub-h);
+  min-width: 0;
+}
+.rf-rail-track {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--thumb) / 2);
+  right: calc(var(--thumb) / 2);
+  height: 4px;
+  translate: 0 -50%;
+  border-radius: 99px;
+  background: var(--line-strong);
+  overflow: hidden;
+  pointer-events: none;
+}
+.rf-rail-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: var(--gold);
+  border-radius: 99px;
+}
+
+.studio .rf-scrub {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: var(--scrub-h);
+  min-height: 44px;
+  margin: 0;
+  appearance: none;
+  background: none;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+.rf-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 2.5px solid var(--card);
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.rf-scrub::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 2.5px solid var(--card);
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+/* ---- Unified gold playhead needle ---- */
+.rf-playhead-stage {
+  position: absolute;
+  top: 0;
+  bottom: calc(var(--scrub-h) / -2); /* down to the middle of the bar */
+  left: calc(var(--thumb) / 2);
+  right: calc(var(--thumb) / 2);
+  z-index: 4;
+  pointer-events: none;
+}
+.rf-playhead {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+.rf-playhead-cap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 7px;
+  height: 5px;
+  translate: -50% 0;
+  background: var(--gold);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.rf-needle {
+  position: absolute;
+  top: 4px;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  translate: -50% 0;
+  background: var(--gold);
+  box-shadow: 0 0 0 1px var(--card);
+  border-radius: 1px;
+}
+
+/* ---- Timecode, output size & section jump controls ---- */
+.rf-cuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin-top: -6px; /* pulls cleanly under the 44px scrub touch box without overlapping it */
+}
+.rf-size {
+  margin-right: auto;
+  font: 500 13px var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.studio .rf .timecode {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--soft);
+}
+.rf-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}
+/* A counter is as wide as it will ever need to be, so the keys beside it stay put. */
+.rf-cuts [data-room] { display: inline-grid }
+.rf-cuts [data-room]::after { content: attr(data-room); height: 0; overflow: hidden; visibility: hidden }
+.rf-badge-count { justify-items: end }
+.rf-tl-badge {
+  padding-inline: 4px;
+  font: 550 12.5px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+.studio .rf .td-keys {
+  --height: 52px;
+  --travel: 5px;
+  grid-template-columns: minmax(52px, .8fr) minmax(52px, .7fr) minmax(0, 2.2fr);
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+/* Save leads here. Play and speed sit on a quiet face that still shows as a key. */
+.studio .rf .td-keys button[data-key]:not([data-key=primary]) { --face: light-dark(#ececee, #333336); color: var(--text) }
+/* Chat has no colors of its own for the leading key. */
+body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--text); color: var(--card) }
+.rf [aria-label="Play"] path:last-child, .rf [aria-label="Pause"] path:first-child { display: none }
+
+/* ---- Shared icon buttons & segmented groups ---- */
+.studio .rf .rf-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.rf-icon svg { width: 18px; height: 18px }
+.rf-group {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--card-2);
+}
+.studio .rf .rf-group .studio-btn {
+  flex: 1 1 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  white-space: nowrap;
+}
+.studio .rf .rf-group .studio-btn[aria-pressed="true"] {
+  border-color: var(--line-strong);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 2px light-dark(#00000012, #00000044);
+}
+.studio .rf [aria-disabled="true"] { opacity: .55; cursor: default }
+.studio .rf .rf-group:has([aria-pressed]) .studio-btn:not([aria-pressed="true"]) { color: var(--soft) }
+
+/* ---- Section Inspector Card ---- */
+.rf-inspector {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card-2);
+}
+.rf-inspector .rf-group {
+  border: 1px solid var(--line);
+  background: light-dark(#e9e9ed, #151517);
+}
+/* The words wrap beside the keys and never push them down. Two lines fit in a key's height. */
+.rf-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.rf-sec-meta {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.rf-sec-name {
+  font: 600 13.5px/1.2 var(--sans);
+  letter-spacing: -0.015em;
+  color: var(--text);
+  white-space: nowrap;
+}
+.rf-sec-time {
+  font: 500 13px/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.rf-edited-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--gold);
+  border-radius: 99px;
+  background: var(--gold-tint);
+  color: light-dark(#6c4d00, #fde6a2);
+  font: 600 11.5px/1.2 var(--sans);
+  white-space: nowrap;
+}
+.rf-edited-badge[hidden] { display: none }
+.rf-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}
+
+.rf-sec-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rf-sec-layout .rf-group {
+  flex: 1 1 220px;
+}
+.studio .rf .rf-apply-all {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: auto;
+  padding: 8px 12px;
+  border-color: var(--line);
+  background: var(--card);
+  color: var(--soft);
+  font: 550 13px/1.2 var(--sans);
+  box-shadow: none;
+  white-space: nowrap;
+}
+.studio .rf .rf-apply-all[hidden] { display: none }
+
+.rf-sec-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.rf-sec-detail[hidden] { display: none }
+.rf-detail-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rf-detail-item[hidden] { display: none }
+.rf-frame-row { margin-left: auto }
+.rf-sub-label {
+  flex: none;
+  font: 550 12.5px/1.2 var(--sans);
+  color: var(--mute);
+  white-space: nowrap;
+}
+.rf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.studio .rf .rf-chips .rf-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--soft);
+  font: 560 13px/1 var(--sans);
+  box-shadow: none;
+  white-space: nowrap;
+}
+.studio .rf .rf-chips .rf-chip[hidden] { display: none }
+.studio .rf .rf-chips .rf-chip[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: var(--gold-tint);
+  color: light-dark(#5c4100, #fde6a2);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+.rf-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+.rf-dot[hidden] { display: none }
+
+.rf-nudge { flex: 0 0 auto }
+.studio .rf .rf-nudge .rf-nudge-step {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+.studio .rf .rf-nudge .rf-nudge-step svg {
+  width: 18px;
+  height: 18px;
+}
+.studio .rf .rf-nudge .rf-nudge-center {
+  flex: 0 0 auto;
+  min-width: 60px;
+  min-height: 44px;
+  padding-inline: 10px;
+  font-size: 13px;
+}
+
+/* Two lines, so a longer message does not move the controls. */
+.rf-note { min-height: 2.8em; font: 500 14px/1.4 var(--sans); color: var(--soft); overflow-wrap: anywhere; text-wrap: pretty }
+
+.studio .output[inert] .rf { opacity: .65 }
+
+/* Compact phones & narrow chat cards */
+@container (max-width: 480px) {
+  .rf-rest { display: none }
+  .rf-frame-row { margin-left: 0 }
+  .rf-sec-layout .rf-group { flex-basis: 180px }
+}
+@container (max-width: 380px) {
+  .rf-cuts { gap: 4px 6px }
+  .rf-badge-word { display: none }
+}
+/* Too narrow for the words beside the keys, so they go above. "Edited" appears on the
+   keys' own row, where there is room, and moves nothing. */
+@container (max-width: 340px) {
+  .rf-sec-head { display: grid; grid-template-columns: auto minmax(0, 1fr) }
+  .rf-sec-meta { display: contents }
+  .rf-history, .rf-edited-badge { grid-row: 2 }
+  .rf-history { grid-column: 1 / -1; justify-self: end }
+  .rf-edited-badge { grid-column: 1; justify-self: start }
+}
+
+/* Room for both pictures side by side. The chat panel stays on the phone layout until here too. */
+@container (min-width: 760px) {
+  .studio .rf {
+    --stage: clamp(320px, 100svh - 368px, 600px);
+    grid-template:
+      "stage wide" auto
+      "stage inspector" auto
+      "stage note" minmax(0, 1fr)
+      "deck deck" auto
+      / auto minmax(0, 1fr);
+    column-gap: 20px;
+  }
+  body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .68), 540px) }
+  .rf-view-switch { display: none }
+  .rf-stage, .rf.framing .rf-stage {
+    position: relative;
+    grid-area: stage;
+    width: auto;
+    height: var(--stage);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .rf-wide { display: block; grid-area: wide }
+  .rf-inspector { grid-area: inspector }
+  .rf-note { grid-area: note }
+  .rf-deck { grid-area: deck }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .rf *, .rf *::before, .rf *::after { transition: none !important; animation: none !important }
+}
+
+/* Windows High Contrast / forced-colors */
+@media (forced-colors: active) {
+  .rf-track { background: Canvas; box-shadow: inset 0 0 0 1px CanvasText }
+  .rf-seg { background: ButtonFace; color: ButtonText; border: 1px solid ButtonBorder }
+  .rf-seg[aria-selected="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+    box-shadow: inset 0 0 0 1px Canvas;
+  }
+  .rf-seg[data-cut="shot"]::before { background: CanvasText }
+  .rf-seg[data-edited="true"]::after { background: CanvasText; box-shadow: none; forced-color-adjust: none }
+  .rf-seg[data-edited="true"][aria-selected="true"]::after { background: HighlightText; forced-color-adjust: none }
+  .rf-rail-track { background: CanvasText }
+  .rf-rail-fill, .rf-needle, .rf-playhead-cap { background: Highlight; box-shadow: none; forced-color-adjust: none }
+  .rf-scrub::-webkit-slider-thumb, .rf-scrub::-moz-range-thumb { background: ButtonText; border-color: Canvas }
+  .studio .rf [aria-pressed="true"] { border-color: Highlight; border-width: 2px }
+  .rf-edited-badge { border-color: Highlight; border-width: 2px }
+  .rf-dot { background: Highlight; forced-color-adjust: none }
+}

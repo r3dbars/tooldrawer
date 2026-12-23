@@ -1,8 +1,8 @@
 // Builds the binary inputs for the parity cases at run time. The short ones come from the same
 // seeded builders the model benchmark uses (scripts/bench/fixtures.mjs and tool-fixtures.mjs). They
 // draw on a canvas and decode audio, so they run in Chrome on a virtual loopback origin with no
-// listener, as scripts/bench/run.mjs does. The recording is made with ffmpeg from the site's own
-// voice samples. Nothing is stored in Git; every file is written under the run's own folder.
+// listener, as scripts/bench/run.mjs does. The recording and the video are made with ffmpeg from the
+// site's own voice samples. Nothing is stored in Git; every file is written under the run's own folder.
 import { chromium } from "playwright";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -10,7 +10,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { wavBytes } from "./media.mjs";
+import { CLOCK, wavBytes } from "./media.mjs";
+import { sampleTrack, trimPadding } from "../../src/tools/edit-video/sample.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ORIGIN = "http://127.0.0.1:1";
@@ -84,6 +85,33 @@ async function recording(path) {
     "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", "-map_metadata", "-1", "-bitexact", path]);
 }
 
+// The spoken track of Edit Video's own sample (two "ums", a two-second pause) over a picture that
+// shows the time: see CLOCK in media.mjs. The colors are close together, so the change across the
+// pause is not taken for a new scene. Where each part was placed goes in edit-video.json.
+async function talkingVideo(path) {
+  const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error", "-i", join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3"),
+    "-ac", "1", "-ar", "24000", "-f", "f32le", "-"], { encoding: "buffer", maxBuffer: 1 << 26 });
+  const { pcm, sampleRate, marks } = sampleTrack(trimPadding(new Float32Array(new Uint8Array(stdout).buffer)));
+  const sound = path.replace(/mp4$/, "wav"), length = pcm.length / sampleRate, size = "s=640x360:r=30:d=" + length;
+  await writeFile(sound, wavBytes(pcm, sampleRate));
+  await writeFile(path.replace(/mp4$/, "json"), JSON.stringify(marks));
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x305070:" + size, "-f", "lavfi", "-i", "color=c=0xa0b0a0:" + size,
+    "-i", sound, "-filter_complex", `[0][1]overlay=x='W*(${CLOCK[0]}+${CLOCK[1]}*t/${length})-w':eval=frame:format=yuv420[v]`,
+    "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-map_metadata", "-1", "-bitexact", path]);
+}
+
+// One person at a microphone, left of the middle of a wide picture (the site's own illustration),
+// with the same spoken track. The picture stands still, so any moment shows the framing.
+async function wideTalk(path) {
+  const sound = join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3");
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-y", "-loop", "1", "-framerate", "30", "-i", join(ROOT, "public/examples/podcast.webp"), "-i", sound,
+    "-vf", "scale=640:360:force_original_aspect_ratio=increase,crop=640:360", "-map", "0:v", "-map", "1:a", "-shortest", "-t", "8",
+    "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-map_metadata", "-1", "-bitexact", path]);
+}
+const FFMPEG = { "recording.mp3": recording, "edit-video.mp4": talkingVideo, "reframe-video.mp4": wideTalk };
+
 // Writes each input file the cases name to <dir> and returns { file: { path, sha256, bytes } }.
 export async function buildInputs(files, dir) {
   const wanted = [...new Set(files)];
@@ -92,7 +120,7 @@ export async function buildInputs(files, dir) {
   for (const file of wanted) {
     const path = join(dir, file);
     if (made[file]) await writeFile(path, made[file]);
-    else await recording(path);
+    else await FFMPEG[file](path);
     const bytes = await readFile(path);
     out[file] = { path, sha256: sha(bytes), bytes: bytes.length };
   }

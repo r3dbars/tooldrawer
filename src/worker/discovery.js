@@ -22,7 +22,7 @@ const hostedCall = t => hostedMcpOmits.includes(t.id) ? "Browser or CLI only" : 
 // The homepage tools lead every agent list. The rest keep catalog order.
 const LEAD_IDS = Object.keys(websiteApps);
 const leadFirst = [...LEAD_IDS.map(id => catalogToolById.get(id)), ...tools.filter(t => !LEAD_IDS.includes(t.id))];
-const summary = "Free local AI tools for people and AI agents: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account, API key or signup. The models run on the person's own device.";
+const summary = "Free local AI tools for people and AI agents: text to speech, speech to text, background removal, audio cleanup, video editing by transcript, vertical video and image upscaling. No account, API key or signup. The models run on the person's own device.";
 const privacy = "Files selected in a panel are processed on the device. Model downloads need a connection. Chat arguments reach the hosted MCP server. The user chooses whether to share a result or pass a download to the chat app.";
 const instructions = "Use `find_tool` with a generic task description. For private material call `open_tool` with only the tool ID, then have the user pick a file or paste text inside the panel. Opening a panel does not return a processed file. If panels are unavailable, link to the browser tool.";
 
@@ -66,6 +66,9 @@ const QUICK_JOBS = [
   ["transcribe", "Transcribe a recording"],
   ["cutout", "Remove a photo background"],
   ["clean-audio", "Reduce background noise in speech"],
+  ["add-captions", "Add word-by-word captions to a video"],
+  ["edit-video", "Cut words, ums and pauses from a video"],
+  ["reframe-video", "Make a wide video vertical, following the speaker"],
   ["upscale", "Enlarge a small image 3×"],
 ];
 const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json" };
@@ -232,7 +235,7 @@ ${taskLines}
 
 ## Reference
 
-- [All five tool guides](${site}/llms-full.txt)
+- [All tool guides](${site}/llms-full.txt)
 - [Tool IDs, browser links and MCP input schemas](${site}/tools.json)
 - [Connect Claude or ChatGPT](${site}/docs)
 - [Model directory](${site}/local-models.html)

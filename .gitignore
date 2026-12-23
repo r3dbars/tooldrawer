@@ -8,6 +8,9 @@ dist/
 src/worker/html.generated.js
 # Static build output from scripts/build-html.mjs (writeStaticFiles).
 public/static/
+# Edit Video worker and libraries from scripts/edit-video-runtime.mjs.
+public/edit-video-runtime/
+packages/tooldrawer/src/video-runtime/
 public/chunk-*.js
 public/panel-*.js
 public/voice-engine-*.js
@@ -25,3 +28,4 @@ coverage/
 .idea/
 packages/*/node_modules
 public/clean-local-*.js
+public/edit-video-local-*.js

@@ -12,6 +12,8 @@ import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../sr
 import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import { runCli } from "../packages/tooldrawer/src/cli.mjs";
+import { INSTALL_TOOLS, NOT_ON_NPM, VIDEO_NOTE, installMarkdown } from "../src/worker/install-md.js";
 
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const VERSION = JSON.parse(read("packages/tooldrawer/package.json")).version;
@@ -215,11 +217,68 @@ test("README, package README, llms-install.md, docs and /install match the catal
       assert.equal(version, VERSION, `${file}: says ${version}, package is ${VERSION}`);
     }
     // Local tool count.
-    const words = { 5: "five", 10: "ten" };
+    const words = { 5: "five", 6: "six", 7: "seven", 10: "ten" };
     for (const [, count] of text.matchAll(/\b(\w+) (?:tools on local files|local tools)\b/gi)) {
       assert.ok([String(LOCAL_TOOLS.length), words[LOCAL_TOOLS.length], words[LOCAL_TOOLS.length][0].toUpperCase() + words[LOCAL_TOOLS.length].slice(1)].includes(count), `${file}: "${count} tools on local files", package has ${LOCAL_TOOLS.length}`);
     }
   }
+});
+
+test("setup never says the npm release has a command it lacks", () => {
+  assert.deepEqual(NOT_ON_NPM, ["edit-video", "reframe-video"]);
+  for (const id of NOT_ON_NPM) {
+    assert.ok(LOCAL_TOOLS.some((tool) => tool.id === id), `${id} is in this checkout`);
+    assert.equal(INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local, null, id);
+    for (const file of [...DOCS, "docs/edit-video.md", "docs/reframe-video.md", "docs/mcp-tools.md"]) {
+      assert.doesNotMatch(read(file), new RegExp(`npx [^\\n\`]*tooldrawer(?:@latest)? (?:cache prepare )?${id}`), `${file}: npx can't run ${id}`);
+    }
+  }
+  const page = installMarkdown("https://tooldrawer.app");
+  assert.ok(page.includes(VIDEO_NOTE) && read("public/install.html").includes(VIDEO_NOTE));
+  // It ships inside the package, so it can't name a release. It says how to check instead.
+  const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];
+  for (const title of ["Clean up a video", "Make a wide video vertical"]) {
+    const check = shipped(title).indexOf("npx -y tooldrawer list");
+    assert.ok(check > 0 && check < shipped(title).indexOf("```sh"), title + ": check the release before the command");
+  }
+  assert.match(shipped("Clean up a video"), /your release doesn't include it/);
+});
+
+test("the Remove Fillers & Pauses guide sets up a checkout, then hands the MP4 to transcribe", async () => {
+  const guide = read("docs/agent-cli.md").split("### 6. Remove Fillers & Pauses")[1].split("\n## ")[0];
+  const setup = ["npm ci\n", "npm ci --prefix packages/tooldrawer\n", "npm run build:video-cli\n"].map((line) => guide.indexOf(line));
+  assert.ok(setup.every((at, i) => at > (setup[i - 1] ?? 0)), "the setup lines come in order");
+
+  // Every command parses. --help stops it before any work.
+  const commands = [...guide.matchAll(/^node packages\/tooldrawer\/bin\/tooldrawer\.mjs (.+)$/gm)].map((m) => m[1].split(" "));
+  const sink = { write: () => true };
+  for (const argv of commands) assert.equal(await runCli([...argv, "--help"], { stdout: sink, stderr: sink }), 0, argv.join(" "));
+  const [edit, transcribe] = ["edit-video", "transcribe"].map((name) => commands.find(([command]) => command === name));
+  assert.equal(transcribe[1], edit[edit.indexOf("-o") + 1], "transcribe reads the edited file");
+  assert.match(transcribe[transcribe.indexOf("-o") + 1], /\.srt$/);
+
+  const [result, calls] = [...guide.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
+  const schema = Object.fromEntries(LOCAL_TOOLS.map((tool) => [tool.mcpName, tool.jsonSchema]));
+  assert.deepEqual(Object.keys(result).filter((key) => key !== "ok").sort(), Object.keys(schema.edit_video.output.properties).sort());
+  for (const { name, arguments: args } of calls) for (const key of Object.keys(args)) assert.ok(key in schema[name].input.properties, `${name}.${key}`);
+  assert.equal(calls[1].arguments.inputPath, calls[0].arguments.outputPath);
+  for (const key of Object.keys(schema.edit_video.input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);
+});
+
+test("the Reframe Video guide matches the command, and reframes the edited video last", async () => {
+  const guide = read("docs/agent-cli.md").split("### 7. Reframe Video")[1].split("\n## ")[0];
+  const commands = [...guide.matchAll(/^node packages\/tooldrawer\/bin\/tooldrawer\.mjs (.+)$/gm)].map((m) => m[1].split(" "));
+  const sink = { write: () => true };
+  for (const argv of commands) assert.equal(await runCli([...argv, "--help"], { stdout: sink, stderr: sink }), 0, argv.join(" "));
+  const edit = commands.find(([command]) => command === "edit-video"), last = commands.at(-1);
+  assert.deepEqual([last[0], last[1]], ["reframe-video", edit[edit.indexOf("-o") + 1]], "it reads the edited file");
+
+  const { input, output } = LOCAL_TOOLS.find((tool) => tool.id === "reframe-video").jsonSchema;
+  const result = JSON.parse(guide.match(/```json\n([\s\S]*?)```/)[1]);
+  assert.deepEqual(Object.keys(result).filter((key) => key !== "ok").sort(), Object.keys(output.properties).sort());
+  assert.ok(output.properties.layout.enum.includes(result.layout));
+  for (const key of Object.keys(input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);
+  for (const mode of input.properties.mode.enum) assert.ok(guide.includes(`\`--mode ${mode}\``) && guide.includes(`\`mode: "${mode}"\``), mode);
 });
 
 test("the generated client section of install-links.md is up to date", () => {
@@ -258,6 +317,7 @@ test("/privacy names every host the npm package contacts", () => {
   const pages = read("src/worker/pages.js");
   const paragraph = pages.split("\n").find((line) => line.includes("<code>tooldrawer</code> npm package runs tools on your computer"));
   assert.ok(paragraph, "npm package paragraph");
+  assert.ok(paragraph.includes("<code>files.pythonhosted.org</code>"));
   const hosts = new Set(["assets", "doctor", "diagnostics"].flatMap((file) =>
     [...read(`packages/tooldrawer/src/core/${file}.mjs`).matchAll(/https:\/\/([a-z0-9.-]+\.[a-z]+)/g)].map((m) => m[1])));
   hosts.delete("tooldrawer.app"); // "this site"

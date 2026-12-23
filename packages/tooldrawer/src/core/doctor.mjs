@@ -2,7 +2,8 @@
 // the CLI and the website pin the same models? Every check is read-only. The
 // only requests are one HEAD to the model host, one GET of the site's
 // /api/status and one GET of the latest version on npm; all are skipped with
-// --offline. Nothing about the person's files is read or sent.
+// --offline. Nothing about the person's files is read or sent. For the video tools it
+// opens Chrome in the background for a moment, with the network blocked.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, statfs, unlink, writeFile } from "node:fs/promises";
@@ -12,6 +13,8 @@ import manifestFile from "../shared/model-files.json" with { type: "json" };
 import { MODEL_ORIGIN, findCachedAsset, getCacheDir } from "./assets.mjs";
 import { EXIT_CODES, inputError } from "./errors.mjs";
 import { PREPARE_TARGETS } from "./prepare.mjs";
+import { reframeCacheStatus } from "./reframe-assets.mjs";
+import { VIDEO_FILES, VIDEO_MODELS } from "./video-assets.mjs";
 import { MIN_NODE, compareVersions } from "../version.mjs";
 
 export const DEFAULT_SITE = "https://tooldrawer.app";
@@ -20,6 +23,8 @@ export const SUPPORTED_PLATFORMS = ["darwin-arm64", "linux-x64", "linux-arm64", 
 const NPM_LATEST = "https://registry.npmjs.org/tooldrawer/latest";
 const GB = 1024 ** 3;
 const DEFAULT_VOICE_FILE = "voices/af_heart.bin";
+const VIDEO_TOOLS = "edit-video and reframe-video";
+const VIDEO_MB = Math.round(VIDEO_MODELS.reduce((sum, { bytes }) => sum + bytes, 0) / 1e7) * 10;
 
 // SHA-256 of the lock's compact JSON; /api/status reports the same digest.
 export function manifestDigest(manifest = manifestFile) {
@@ -109,6 +114,7 @@ export async function runDoctor({
   fs = { mkdir, writeFile, unlink, statfs },
   cacheDir = getCacheDir(),
   findAsset = findCachedAsset,
+  reframeStatus = reframeCacheStatus,
   manifest = manifestFile,
   nodeVersion = process.versions.node,
   platform = process.platform,
@@ -116,6 +122,7 @@ export async function runDoctor({
   globalInstall = isGlobalInstall(),
   timeoutMs = 5000,
   now = () => performance.now(),
+  checkVideo = null, // checkVideoSupport from video-support.mjs. The command passes it.
 } = {}) {
   const problems = [];
   const note = (check, status, message, hint = null) => problems.push({ check, status, message, hint });
@@ -154,6 +161,12 @@ export async function runDoctor({
   const disk = { status: band === "unknown" ? "skipped" : band === "under_1gb" ? "warn" : "ok", free_band: band };
   if (band === "under_1gb") note("disk", "warn", "Less than 1 GB free for model files.", "Free some space before the first download.");
 
+  // Whether Chrome can save the video tools' MP4, whatever is in the cache. Never a
+  // failure: every other tool works without Chrome.
+  const support = checkVideo ? await checkVideo() : null;
+  const video = { status: !support ? "skipped" : support.error ? "warn" : "ok", chrome: support?.chrome ?? "unknown" };
+  if (support?.error) note("video", "warn", `${VIDEO_TOOLS}: ${support.error.message}`, support.error.hint);
+
   // Verified model files per tool
   const tools = [];
   for (const plan of modelPlan()) {
@@ -166,11 +179,27 @@ export async function runDoctor({
       files: plan.files.length, verified });
   }
   tools.push({ tool: "clean-audio", model: null, status: "bundled", files: 0, verified: 0 });
+  // Hashing every Edit Video model would read about half a gigabyte, so this
+  // looks for files of the right size. The tool checks each hash as it loads.
+  let found = 0;
+  for (const [model, file] of VIDEO_FILES) {
+    if (await findAsset(model, file, { preferCompact: false, sizeOnly: true }).catch(() => null)) found++;
+  }
+  tools.push({ tool: "edit-video", model: null, status: found === VIDEO_FILES.length ? "ready" : "missing",
+    files: VIDEO_FILES.length, verified: null, found });
+  const reframe = (await reframeStatus()).files, saved = reframe.filter(file => file.cached).length;
+  tools.push({ tool: "reframe-video", model: null, status: saved === reframe.length ? "ready" : "missing",
+    files: reframe.length, verified: null, found: saved });
+  const videoMb = { "edit-video": VIDEO_MB, "reframe-video": Math.round(reframe.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6) };
   const missing = tools.filter(t => t.status === "missing");
+  // The video tools' models come from their publishers, not from the model host below.
+  const needsHost = missing.some(t => !Object.hasOwn(videoMb, t.tool));
   const models = { status: missing.length ? "warn" : "ok", tools };
   for (const t of missing) {
-    note("models", "warn", `${t.tool}: ${t.verified} of ${t.files} model files verified in the cache.`,
-      `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now.`);
+    const mb = videoMb[t.tool], isVideo = mb !== undefined;
+    note("models", "warn", `${t.tool}: ${isVideo ? t.found : t.verified} of ${t.files} model files ${isVideo ? "found" : "verified"} in the cache.`,
+      isVideo && support?.error ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
+        : `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now${isVideo ? ` (about ${mb} MB in all)` : ""}.`);
   }
 
   // Model host
@@ -185,9 +214,9 @@ export async function runDoctor({
     }, now);
     network.ms = result.ms;
     if (result.error) {
-      network.status = missing.length ? "fail" : "warn";
+      network.status = needsHost ? "fail" : "warn";
       note("network", network.status, `Could not reach ${network.host}.`,
-        missing.length ? "Check your connection; missing models cannot download." : "Cached tools still work offline.");
+        needsHost ? "Check your connection; missing models cannot download." : "Cached tools still work offline.");
     } else {
       network.status = "ok";
     }
@@ -249,12 +278,14 @@ export async function runDoctor({
     ok: !failed,
     version,
     exitCode,
-    checks: { node, platform: platformCheck, cache, disk, models, network, site: siteCheck, release },
+    checks: { node, platform: platformCheck, cache, disk, models, video, network, site: siteCheck, release },
     problems,
   };
 }
 
 const MARK = { ok: "ok  ", warn: "warn", fail: "FAIL", skipped: "skip" };
+const CHROME_TEXT = { ready: "can save an H.264/AAC MP4", missing: "is not installed", no_mp4: "cannot save an H.264/AAC MP4",
+  failed: "did not start, so its video support is unknown", unknown: "was not checked" };
 const BAND_TEXT = { under_1gb: "under 1 GB", "1_5gb": "1-5 GB", "5_20gb": "5-20 GB", over_20gb: "over 20 GB", unknown: "unknown" };
 
 export function formatDoctor(report) {
@@ -268,8 +299,10 @@ export function formatDoctor(report) {
   for (const t of c.models.tools) {
     const status = t.status === "missing" ? "warn" : "ok";
     lines.push(line(status, t.status === "bundled" ? `${t.tool}: bundled, nothing to download`
+      : t.verified === null ? `${t.tool}: ${t.found} of ${t.files} model files found (hashes are checked when it runs)`
       : `${t.tool}: ${t.verified} of ${t.files} model files verified`));
   }
+  lines.push(line(c.video.status, `${VIDEO_TOOLS}: Google Chrome ${CHROME_TEXT[c.video.chrome]}`));
   lines.push(line(c.network.status, c.network.status === "skipped" ? `Model host ${c.network.host}: skipped (--offline)`
     : `Model host ${c.network.host}${c.network.status === "ok" ? " reachable" : " unreachable"} (${c.network.ms} ms)`));
   lines.push(line(c.site.status, c.site.status === "skipped" ? `Site status: skipped (--offline)`

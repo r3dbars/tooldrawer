@@ -1,10 +1,10 @@
-// The five tools on a physical iPhone in Safari, against production.
+// The website's tools on a physical iPhone in Safari, against production.
 //
 //   QA_IPHONE_UDID=<paired id> node scripts/qa-iphone-six.mjs > receipt.json
 //
 // Each tool runs from its own page with its built-in sample, the way a person would: a trusted tap, a wait for the result, then the tool's own
 // Save. The saved file is caught in the page before iOS shows a download sheet and measured
-// here: decoded PCM, PNG pixels, transcript words. The receipt holds labels and numbers only:
+// here: decoded PCM, PNG pixels, transcript words, video tracks. The receipt holds labels and numbers only:
 // no device name or id, no transcript text, no media. scripts/proof/proofs/iphone-six.mjs
 // judges the numbers.
 //
@@ -13,10 +13,13 @@
 // IPHONE_SIX_ONLY=voice,cutout (a subset), IPHONE_SIX_MUTATION=<id> (break one tool's output
 // in the page, see MUTATIONS), IPHONE_SIX_OUT=<dir> (also keep the saved files there),
 // QA_RUN (the audit run id, else a new one).
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { sampleTrack, trimPadding } from "../src/tools/edit-video/sample.js";
 import { websiteApps } from "../src/website.js";
 import { currentQaRun } from "./loop/qa-run.mjs";
 import { parseWav } from "./voice-wav.mjs";
@@ -27,6 +30,9 @@ export const TOOLS = Object.keys(websiteApps);
 // Fixed synthetic inputs and the words each result must contain.
 export const VOICE_TEXT = "The orange drawer slides open. A calm voice reads this short line, then the kettle starts to sing.";
 export const JFK_WORDS = "and so my fellow americans ask not what your country can do for you ask what you can do for your country";
+// What the Edit Video sample says once its two "ums" are gone.
+export const VIDEO_WORDS = "Quick update before Friday. The launch is still on track, but I need two more days for testing. Can we move the review to Tuesday?";
+const VIDEO_SPEECH = new URL("../public/examples/speech/v1/af_heart-draft.mp3", import.meta.url);
 const SAMPLE_IMAGE = "/art/drawer.webp", SAMPLE_BACKDROP = "#c8dce7", UPSCALE_INPUT_WIDTH = 256;
 
 // Breaks applied inside the page before the tool runs. Production cannot be patched, so each
@@ -37,9 +43,12 @@ export const MUTATIONS = {
   "cutout-blank-png": { tool: "cutout", kind: "image", describe: "Background Remover encodes a blank canvas instead of the cutout" },
   "upscale-blank-png": { tool: "upscale", kind: "image", describe: "Image Upscaler encodes blank canvases instead of the picture" },
   "transcribe-truncated-text": { tool: "transcribe", kind: "text", describe: "Speech to Text keeps only the first word of each result from its model" },
+  "add-captions-original-save": { tool: "add-captions", kind: "video", describe: "Add Captions saves the original video with no text on the picture" },
+  "edit-video-unedited-save": { tool: "edit-video", kind: "video", describe: "Edit Video saves the original video under the edited name, with every um and pause still in it" },
+  "reframe-video-original-save": { tool: "reframe-video", kind: "video", describe: "Reframe Video saves the original wide video under the vertical name" },
 };
 
-const HOOKS = {
+export const HOOKS = {
   // Zero the PCM of every WAV the page encodes (the 44-byte header stays valid).
   audio: `(() => {
     const B = window.Blob;
@@ -76,6 +85,20 @@ const HOOKS = {
       set(fn) { d.set.call(this, wrap(fn)); } });
     const add = Worker.prototype.addEventListener;
     Worker.prototype.addEventListener = function (type, fn, o) { return add.call(this, type, type === "message" ? wrap(fn) : fn, o); };
+  })()`,
+  // Hand the save the video that was opened instead of the new one. The file is a sound MP4 with
+  // the right name, so only a check of what was cut, or of the picture, can catch it. The opened video is a
+  // File and the finished one a plain Blob (sample.js, media.js).
+  video: `(() => {
+    const make = URL.createObjectURL;
+    let opened = null;
+    URL.createObjectURL = function (blob) {
+      if (/^video\\//.test(blob && blob.type || "")) {
+        if (blob instanceof File) opened = blob;
+        else if (opened) blob = new Blob([opened], { type: opened.type });
+      }
+      return make.call(URL, blob);
+    };
   })()`,
 };
 
@@ -239,6 +262,102 @@ export function upscaleStats(out, input, scale = 3) {
     input_stddev: Math.round(Math.sqrt(spread / (input.width * input.height)) * 100) / 100 };
 }
 
+// Samples of a mono 16-bit WAV as floats.
+function wavSamples(buf) {
+  const w = parseWav(buf);
+  if (w.problems.length || w.fmt.bits !== 16 || w.fmt.format !== 1 || w.fmt.channels !== 1) throw Error("expected a mono 16-bit WAV");
+  return Float32Array.from({ length: (w.data.end - w.data.start) >> 1 }, (_, i) => buf.readInt16LE(w.data.start + 2 * i) / 32768);
+}
+
+// The sound of any file macOS can read, as a mono 24 kHz WAV. afconvert ships with the Mac that
+// drives the phone, so the saved video is decoded by something other than the page that made it.
+const VIDEO_RATE = 24000;
+export function decodeSound(bytes, ext) {
+  const dir = mkdtempSync(join(tmpdir(), "iphone-six-"));
+  try {
+    const from = join(dir, "in." + ext), to = join(dir, "out.wav");
+    writeFileSync(from, bytes);
+    execFileSync("afconvert", ["-f", "WAVE", "-d", "LEI16@" + VIDEO_RATE, "-c", "1", from, to], { stdio: "pipe", timeout: 60000 });
+    return readFileSync(to);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The Edit Video sample as the page builds it: { pcm, marks }, with the true place of each line
+// and each "um".
+export const videoSample = () => sampleTrack(trimPadding(wavSamples(decodeSound(readFileSync(fileURLToPath(VIDEO_SPEECH)), "mp3"))));
+
+// How closely `clip` can be found anywhere in `sound`: 1 is the same waveform at any level.
+// Both are averaged down to 4 kHz first, which keeps the voice and the search short. The windows
+// overlap, so a clip that lands between two of those samples still matches.
+function bestMatch(sound, clip) {
+  const small = pcm => Float32Array.from({ length: Math.max(0, Math.floor(pcm.length / 6) - 1) }, (_, i) => {
+    let sum = 0;
+    for (let j = 0; j < 12; j++) sum += pcm[i * 6 + j];
+    return sum / 12;
+  });
+  const hay = small(sound), needle = small(clip), n = needle.length;
+  let own = 0, power = 0, best = 0;
+  for (let i = 0; i < n; i++) { own += needle[i] ** 2; power += (hay[i] ?? 0) ** 2; }
+  for (let at = 0; at + n <= hay.length; at++) {
+    if (power > 1e-6 && own > 1e-6) {
+      let dot = 0;
+      for (let i = 0; i < n; i++) dot += hay[at + i] * needle[i];
+      best = Math.max(best, dot / Math.sqrt(own * power));
+    }
+    power += (hay[at + n] ?? 0) ** 2 - hay[at] ** 2;
+  }
+  return Math.round(best * 1000) / 1000;
+}
+
+// What is left of the sample in an edited recording: the least complete spoken line, the most
+// complete "um", and the longest quiet stretch between the first and last sound.
+export function editStats(sound, { pcm, marks }) {
+  const lines = [], ums = [];
+  for (const { name, start, end } of marks)
+    (name === "um" ? ums : lines).push(bestMatch(sound, pcm.subarray(Math.round(start * VIDEO_RATE), Math.round(end * VIDEO_RATE))));
+  const win = VIDEO_RATE / 50;
+  let last = -1, quiet = 0;
+  for (let i = 0; i + win <= sound.length; i += win) {
+    let sum = 0;
+    for (let j = i; j < i + win; j++) sum += sound[j] ** 2;
+    if (Math.sqrt(sum / win) < 0.005) continue;
+    if (last >= 0) quiet = Math.max(quiet, (i - last) / VIDEO_RATE - 0.02);
+    last = i;
+  }
+  const f = x => Math.round(x * 1000) / 1000;
+  return { duration_s: f(sound.length / VIDEO_RATE), original_s: f(pcm.length / VIDEO_RATE),
+    weakest_line: Math.min(...lines), strongest_um: Math.max(...ums), longest_quiet_s: f(quiet) };
+}
+
+// Tracks of a saved MP4 or WebM, read from the file without decoding it.
+export async function videoTracks(bytes) {
+  const { BufferSource, Input, MATROSKA, MP4, QTFF, WEBM } = await import("mediabunny");
+  const input = new Input({ source: new BufferSource(bytes), formats: [MP4, QTFF, MATROSKA, WEBM] });
+  try {
+    const [video, audio] = [await input.getPrimaryVideoTrack(), await input.getPrimaryAudioTrack()];
+    const f = x => Math.round(x * 1000) / 1000;
+    return { mp4: bytes.toString("latin1", 4, 8) === "ftyp", video: video && await video.getCodec(), audio: audio && await audio.getCodec(),
+      width: video ? await video.getCodedWidth() : null, height: video ? await video.getCodedHeight() : null,
+      frames: video ? (await video.computePacketStats()).packetCount : 0,
+      video_s: video ? f(await video.computeDuration()) : null, audio_s: audio ? f(await audio.computeDuration()) : null };
+  } finally {
+    input.dispose();
+  }
+}
+
+// The Reframe Video sample is drawn (src/tools/reframe-video/sample.js): someone in teal on the
+// left, someone in amber on the right. The shirt says who a picture shows.
+const SHIRTS = [[47, 143, 131], [217, 150, 43]];
+export function whoIsShown({ teal, amber }) {
+  const left = teal > 0.03, right = amber > 0.03;
+  return left && right ? "both" : left ? "left" : right ? "right" : "nobody";
+}
+// When to look at the saved sample. The flow gives the first scene, up to 3.44 s, to the person on
+// the right. At 6.8 s the person on the left speaks, and after 7.92 s only the right one is there.
+export const REFRAME_LOOKS = [[1, "right"], [6.8, "left"], [9, "right"]];
+
 // ---- The phone run.
 
 export const ms = t => Math.round(performance.now() - t);
@@ -347,10 +466,15 @@ export function keep(outDir, tool, file) {
   return path;
 }
 
+// "1:05" to 65.
+const clockSeconds = text => String(text).trim().split(":").reduce((sum, n) => sum * 60 + Number(n), 0);
+
 export const backend = s => s.js('return document.querySelector("[data-backend]")?.dataset.backend || null');
 export const COLD = 6 * 60000; // first use downloads the model over the phone's network
+// Edit Video downloads about 580 MB, then reads the words on the phone's processor.
+export const VIDEO_COLD = 15 * 60000, VIDEO_SAVE = 3 * 60000;
 
-const FLOWS = {
+export const FLOWS = {
   async voice({ s, row, qaRun, outDir, hook }) {
     await openTool(s, "voice", qaRun, hook);
     row.step = "edit text";
@@ -460,6 +584,178 @@ const FLOWS = {
     row.file = keep(outDir, "upscale", file);
     row.image = { name_3x: /3x\.png$/.test(file.name),
       ...upscaleStats(decodePng(file.bytes), { width: ref.width, height: ref.height, rgba: Buffer.from(ref.rgba, "base64") }) };
+  },
+
+  async "add-captions"({ s, row, qaRun, outDir, hook }) {
+    const id = "add-captions";
+    await openTool(s, id, qaRun, hook);
+    const t = performance.now();
+    row.step = "sample";
+    await tapButton(s, id, "Try a sample");
+    await s.until('document.querySelector(".cc-grid") && !document.querySelector(".cc").closest(".output").inert', VIDEO_COLD, 1000);
+    row.ready_ms = ms(t);
+    await tapButton(s, id, "Highlight");
+    row.step = "save video";
+    await tapButton(s, id, "Save video");
+    const file = await takeSave(s, 0, VIDEO_SAVE);
+    row.ms = ms(t);
+    row.backend = await backend(s);
+    row.file = keep(outDir, id, file);
+    row.video = { name_ok: /-captioned\.mp4$/.test(file.name), ...await videoTracks(file.bytes) };
+    row.step = "reopen";
+    row.gold = await s.jsAsync(`const v = document.createElement("video"), url = URL.createObjectURL(window.__six.saves[0].blob);
+      v.playsInline = v.muted = true;
+      v.onerror = () => { URL.revokeObjectURL(url); done(0); };
+      v.onloadedmetadata = () => { v.currentTime = 1.12; };
+      v.onseeked = () => {
+        const c = document.createElement("canvas"), g = c.getContext("2d");
+        c.width = 270; c.height = 480;
+        g.drawImage(v, 0, 0, 270, 480);
+        const p = g.getImageData(0, 270, 270, 150).data;
+        let n = 0;
+        for (let i = 0; i < p.length; i += 4) if (p[i] > 210 && p[i+1] > 190 && p[i+2] < 125) n++;
+        URL.revokeObjectURL(url);
+        done(n);
+      };
+      v.src = url;`);
+  },
+
+  async "edit-video"({ s, row, qaRun, outDir, hook }) {
+    const main = 'main[data-panel="edit-video"]', play = main + " .ev-player .round";
+    const $ = (sel, rest = "") => `document.querySelector(${JSON.stringify(main + " " + sel)})${rest}`;
+    await openTool(s, "edit-video", qaRun, hook);
+    row.step = "sample";
+    const t = performance.now();
+    await tapButton(s, "edit-video", "Try a sample");
+    row.step = "transcript";
+    // Stop waiting as soon as the panel gives up, or the page reloads because the phone ran out of memory.
+    const found = $(".ev-text", '?.querySelector("[data-i]")'), says = $(".activity .readout", '?.textContent.trim() || ""');
+    const stopped = `([...document.querySelectorAll(${JSON.stringify(main + " .activity button")})]
+      .some(b => b.textContent.trim() === "Retry" && b.getClientRects().length) || /can.t edit video/.test(${says}))`;
+    await s.until(`!window.__six || ${found} || ${stopped}`, VIDEO_COLD, 1000);
+    const state = await s.js(`return { reloaded: !window.__six, ready: !!(${found}), says: ${says} }`);
+    if (state.reloaded) throw Error("the page reloaded during the analysis");
+    if (!state.ready) throw Error("the panel stopped: " + state.says.slice(0, 180));
+    row.ready_ms = ms(t);
+    await s.until(`!${$(".output", ".inert")}`, 10000);
+    const count = () => s.js(`const n = q => document.querySelectorAll(${JSON.stringify(main)} + " .ev-text " + q).length;
+      return { fillers: n(".filler"), cut_fillers: n(".filler.cut"), cut_pauses: n(".pause.cut"), cut_words: n("[data-i].cut:not(.filler):not(.pause)") }`);
+    const shown = await s.js(`return [...document.querySelectorAll(${JSON.stringify(main + " .ev-text [data-i]:not(.pause):not(.filler)")})].map(e => e.textContent).join(" ")`);
+    row.text = { words: words(shown).length, wer_screen: wer(VIDEO_WORDS, shown) };
+    row.step = "remove fillers";
+    await tapButton(s, "edit-video", "Remove fillers");
+    row.after_fillers = await count();
+    row.step = "shorten pauses";
+    await tapButton(s, "edit-video", "Shorten pauses");
+    row.after_pauses = await count();
+    // Play the edit through to its end, as a person checking the cuts would.
+    row.step = "preview";
+    const label = `document.querySelector(${JSON.stringify(play)})?.getAttribute("aria-label")`;
+    await s.click(play);
+    await s.until(label + ' === "Pause"', 20000);
+    await s.until(label + ' === "Play"', 60000);
+    const clock = await s.js(`return ${$(".ev-player .timecode", ".textContent")}`);
+    row.preview = { at_s: clockSeconds(clock.split("/")[0]), total_s: clockSeconds(clock.split("/")[1]) };
+    row.step = "save video";
+    await tapButton(s, "edit-video", "Save video");
+    const file = await takeSave(s, 0, VIDEO_SAVE);
+    row.ms = ms(t);
+    await s.until(`/ is \\d+:\\d\\d long\\.$/.test(${$(".ev-note", ".textContent")})`, 20000);
+    row.shown_s = clockSeconds((await s.js(`return ${$(".ev-note", ".textContent")}`)).match(/ is (\d+:\d\d) long\.$/)[1]);
+    row.step = "measure";
+    row.backend = await backend(s);
+    row.file = keep(outDir, "edit-video", file);
+    row.video = { name_ok: /-edited\.mp4$/.test(file.name), ...await videoTracks(file.bytes) };
+    row.sound = editStats(wavSamples(decodeSound(file.bytes, "mp4")), videoSample());
+    // The phone reopens the saved file. The spread of gray levels is 0 for a blank picture.
+    row.step = "reopen";
+    row.picture = await s.jsAsync(`const v = document.createElement("video"), url = URL.createObjectURL(window.__six.saves[0].blob);
+      const end = value => { v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); done(value); };
+      v.muted = v.playsInline = true;
+      v.preload = "auto";
+      v.onerror = () => end({ error: "the saved video does not open" });
+      v.onloadedmetadata = () => { v.currentTime = v.duration / 2; };
+      v.onseeked = () => setTimeout(() => {
+        const c = document.createElement("canvas"), g = c.getContext("2d");
+        c.width = c.height = 64;
+        g.drawImage(v, 0, 0, 64, 64);
+        const px = g.getImageData(0, 0, 64, 64).data, gray = [];
+        for (let i = 0; i < px.length; i += 4) gray.push((px[i] + px[i + 1] + px[i + 2]) / 3);
+        const mean = gray.reduce((a, b) => a + b) / gray.length;
+        end({ contrast: Math.round(Math.sqrt(gray.reduce((a, b) => a + (b - mean) ** 2, 0) / gray.length) * 10) / 10 });
+      }, 300);
+      v.src = url;
+      v.load();`, [], 30000);
+    if (row.picture.error) throw Error(row.picture.error);
+  },
+
+  // The sample opens without the models: its scenes were found ahead of time. This checks the
+  // framing, the encoder and the save on the phone, not how well the phone finds people.
+  async "reframe-video"({ s, row, qaRun, outDir, hook }) {
+    const main = 'main[data-panel="reframe-video"]', play = main + " .td-keys button";
+    const $ = (sel, rest = "") => `document.querySelector(${JSON.stringify(main + " " + sel)})${rest}`;
+    await openTool(s, "reframe-video", qaRun, hook);
+    row.step = "sample";
+    const t = performance.now();
+    await tapButton(s, "reframe-video", "Try a sample");
+    row.step = "preview ready";
+    const says = $(".activity .readout", '?.textContent.trim() || ""');
+    const stopped = `([...document.querySelectorAll(${JSON.stringify(main + " .activity button")})]
+      .some(b => b.textContent.trim() === "Retry" && b.getClientRects().length) || /can.t save/.test(${says}))`;
+    await s.until(`!window.__six || ${$(".rf")} || ${stopped}`, 2 * 60000, 500);
+    const state = await s.js(`return { reloaded: !window.__six, ready: !!${$(".rf")}, says: ${says} }`);
+    if (state.reloaded) throw Error("the page reloaded while the sample was opening");
+    if (!state.ready) throw Error("the panel stopped: " + state.says.slice(0, 180));
+    row.ready_ms = ms(t);
+    await s.until(`!${$(".output", ".inert")}`, 10000);
+    // Follow the other person in the first scene, as someone correcting the choice would.
+    row.step = "pick a face";
+    await tapButton(s, "reframe-video", "Show framing");
+    const face = main + ' .rf-people [aria-label="Follow the person on the right"]';
+    await s.until(`document.querySelector(${JSON.stringify(face)})`, 20000);
+    await s.click(face);
+    row.picked = await s.js(`return ${$(".rf-note", ".textContent")} === "This scene now follows the person on the right."`);
+    await tapButton(s, "reframe-video", "Show framing");
+    row.step = "preview";
+    const label = `document.querySelector(${JSON.stringify(play)})?.getAttribute("aria-label")`;
+    await s.click(play);
+    await s.until(label + ' === "Pause"', 20000);
+    await s.until(label + ' === "Play"', 60000);
+    const clock = await s.js(`return ${$(".timecode", ".textContent")}`);
+    row.preview = { at_s: clockSeconds(clock.split("/")[0]), total_s: clockSeconds(clock.split("/")[1]) };
+    row.step = "save video";
+    await tapButton(s, "reframe-video", "Save video");
+    const file = await takeSave(s, 0, VIDEO_SAVE);
+    row.ms = ms(t);
+    row.step = "measure";
+    row.backend = await backend(s);
+    row.file = keep(outDir, "reframe-video", file);
+    row.video = { name_ok: /-vertical\.mp4$/.test(file.name), ...await videoTracks(file.bytes) };
+    row.sound = wavStats(decodeSound(file.bytes, "mp4"));
+    // The phone reopens the saved file and looks for the shirts.
+    row.step = "reopen";
+    const seen = await s.jsAsync(`const v = document.createElement("video"), url = URL.createObjectURL(window.__six.saves[0].blob);
+      const [times, shirts] = arguments, looks = [], shares = [];
+      const end = value => { v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); done(value); };
+      v.muted = v.playsInline = true;
+      v.preload = "auto";
+      v.onerror = () => end({ error: "the saved video does not open" });
+      v.onloadedmetadata = () => { v.currentTime = times[0]; };
+      v.onseeked = () => setTimeout(() => {
+        const c = document.createElement("canvas"), g = c.getContext("2d");
+        c.width = 90;
+        c.height = 160;
+        g.drawImage(v, 0, 0, 90, 160);
+        const px = g.getImageData(0, 0, 90, 160).data, near = shirts.map(() => 0);
+        for (let i = 0; i < px.length; i += 4) shirts.forEach((s, n) => { if (Math.hypot(px[i] - s[0], px[i + 1] - s[1], px[i + 2] - s[2]) < 40) near[n]++; });
+        looks.push({ t: times[looks.length], teal: near[0] * 4 / px.length, amber: near[1] * 4 / px.length });
+        if (looks.length < times.length) v.currentTime = times[looks.length];
+        else end({ looks });
+      }, 300);
+      v.src = url;
+      v.load();`, [REFRAME_LOOKS.map(([t]) => t), SHIRTS], 60000);
+    if (seen.error) throw Error(seen.error);
+    row.shows = Object.fromEntries(seen.looks.map(look => [look.t, whoIsShown(look)]));
   },
 };
 

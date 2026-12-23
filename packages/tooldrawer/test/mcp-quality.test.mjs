@@ -1,3 +1,4 @@
+import { compositionFor } from "../src/core/composition.mjs";
 // Directory-grade checks for the stdio MCP server's tool definitions, the way a registry
 // inspects it: start `tooldrawer mcp` in a fresh home with the network blocked, send
 // `initialize` and `tools/list` over raw stdio, and judge every listed tool's purpose,
@@ -181,14 +182,21 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(description("clean_audio"), /always denoises/i);
     assert.match(description("clean_audio"), /leading and trailing silence/i);
     assert.match(description("cutout"), /transparent PNG by default/i);
+    assert.match(description("edit_video"), /Needs Google Chrome installed\. The first call downloads ~580 MB/);
+    assert.match(description("reframe_video"), /Needs Google Chrome installed\. The first call downloads ~23 MB/);
+    assert.match(description("reframe_video"), /choice of speaker can be wrong/i);
+    assert.doesNotMatch(instructions, /no local command/i);
     assert.match(description("upscale"), /1,024 pixels per side and 600,000 pixels total/);
   });
 
   it("lists every catalog tool without touching the network or the model cache", () => {
     const names = tools.map((tool) => tool.name);
     for (const entry of LOCAL_TOOLS) {
+      assert.deepEqual(tools.find(t => t.name === entry.mcpName)._meta["tooldrawer.app/composition"], compositionFor(entry.cliName));
       assert.ok(names.includes(entry.mcpName), `${entry.mcpName} missing from tools/list`);
     }
+    // run_batch combines the catalog tools, so it is the one name outside the catalog.
+    assert.deepEqual(names, [...LOCAL_TOOLS.map((entry) => entry.mcpName), "run_batch"]);
     assert.equal(new Set(names).size, names.length, "duplicate tool names");
     assert.ok(!client.stderr.includes(NETWORK_MARKER), `network attempted:\n${client.stderr}`);
     const cached = existsSync(cacheDir) ? readdirSync(cacheDir) : [];
@@ -199,7 +207,8 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
   it("returns guidance only for empty calls, without processing or reporting", async () => {
     const routes = {
       speak: "voice", transcribe: "transcribe", clean_audio: "clean-audio",
-      cutout: "cutout", upscale: "upscale",
+      cutout: "cutout", upscale: "upscale", edit_video: "edit-video",
+      reframe_video: "reframe-video",
     };
     for (const [name, route] of Object.entries(routes)) {
       const entry = LOCAL_TOOLS.find(t => t.mcpName === name);
@@ -223,6 +232,12 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
         assert.equal(invalid.isError, true, name + " must reject an incomplete job");
         assert.equal(invalid.structuredContent, undefined);
       }
+    }
+    // A batch has no browser page to point to. An empty one is a mistake, not a question.
+    for (const args of [{}, { inputs: [], steps: ["clean-audio"], outputDir: "out" }]) {
+      const batch = await client.request("tools/call", { name: "run_batch", arguments: args });
+      assert.equal(batch.isError, true);
+      assert.equal(batch.structuredContent, undefined);
     }
     assert.deepEqual(readdirSync(home), [], "no cache, diagnostics or files");
     assert.ok(!client.stderr.includes(NETWORK_MARKER), client.stderr);
@@ -289,6 +304,27 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     }
   });
 
+  it("offers the short receipt by default and the whole result on request", () => {
+    for (const { mcpName } of LOCAL_TOOLS) {
+      const tool = tools.find(({ name }) => name === mcpName);
+      const { full } = tool.inputSchema.properties;
+      assert.equal(full?.type, "boolean", `${mcpName}.full`);
+      assert.match(full.description, /default false/i, `${mcpName}.full: state the default`);
+      assert.ok(!tool.inputSchema.required?.includes("full"), `${mcpName}.full is optional`);
+    }
+    assert.match(initialized.instructions, /short receipt/i);
+  });
+
+  it("describes a batch as inputs, command-name steps and one output folder", () => {
+    const { properties, required } = tools.find(({ name }) => name === "run_batch").inputSchema;
+    assert.deepEqual(Object.keys(properties).sort(), ["format", "inputs", "keepPauses", "offline", "outputDir", "solidBackground", "steps", "voice", "width"]);
+    assert.deepEqual([...required].sort(), ["inputs", "outputDir", "steps"]);
+    assert.deepEqual([properties.inputs.type, properties.inputs.items.type], ["array", "string"]);
+    assert.equal(properties.steps.type, "array");
+    assert.deepEqual(properties.steps.items.enum, LOCAL_TOOLS.map(({ cliName }) => cliName));
+    assert.deepEqual([...properties.format.enum].sort(), ["json", "srt", "text", "vtt"]);
+  });
+
   it("sets every annotation explicitly and consistently with what the tool does", () => {
     for (const tool of tools) {
       const a = tool.annotations ?? {};
@@ -296,9 +332,9 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
         assert.equal(typeof a[hint], "boolean", `${tool.name}: ${hint} must be explicit`);
       }
       const props = tool.inputSchema.properties ?? {};
-      const writesFiles = "outputPath" in props;
+      const writesFiles = "outputPath" in props || "outputDir" in props;
       if (writesFiles) {
-        assert.equal(a.readOnlyHint, false, `${tool.name}: writes outputPath, so it is not read-only`);
+        assert.equal(a.readOnlyHint, false, `${tool.name}: writes files, so it is not read-only`);
         assert.equal(a.destructiveHint, true, `${tool.name}: replaces a file at outputPath`);
       } else {
         assert.equal(a.readOnlyHint, true, `${tool.name}: writes nothing, so it is read-only`);

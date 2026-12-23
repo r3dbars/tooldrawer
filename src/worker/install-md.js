@@ -13,11 +13,20 @@ const RESULTS = {
   "clean-audio": "WAV with less noise",
   cutout: "Transparent PNG",
   upscale: "Larger PNG",
+  "edit-video": "Video without the ums and long pauses",
+  "add-captions": "Video with permanent captions",
+  "reframe-video": "Vertical video that follows the speaker",
 };
+// In the source but not in the npm package these pages install. Empty this once npm has the command,
+// and update the table and note in public/install.html with it.
+export const NOT_ON_NPM = ["edit-video", "reframe-video"];
 export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
   const tool = TOOLS_CATALOG.find(t => t.id === id);
-  return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: localRecipes[id].call.name };
+  return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: NOT_ON_NPM.includes(id) ? null : localRecipes[id]?.call.name ?? null };
 });
+// A tool the npm package has no command for.
+const NO_LOCAL = "No local command";
+export const VIDEO_NOTE = "Remove Fillers & Pauses and Reframe Video need Chrome on a computer. Their local commands aren’t in the npm package yet, so open them in chat or on the website.";
 
 const block = (language, text) => "```" + language + "\n" + text + "\n```";
 const steps = list => list.map((step, i) => `${i + 1}. ${step}`).join("\n");
@@ -34,7 +43,9 @@ ${INSTALL_LEDE}
 
 | Tool | Result | Hosted call | Local call |
 | --- | --- | --- | --- |
-${INSTALL_TOOLS.map(t => `| [${t.name}](${site}${t.path}) | ${t.result} | \`${t.hosted}\` | \`${t.local}\` |`).join("\n")}
+${INSTALL_TOOLS.map(t => `| [${t.name}](${site}${t.path}) | ${t.result} | \`${t.hosted}\` | ${t.local ? "`" + t.local + "`" : NO_LOCAL} |`).join("\n")}
+
+${VIDEO_NOTE}
 
 ## Coding agents: local server
 

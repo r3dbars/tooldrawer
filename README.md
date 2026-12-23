@@ -8,7 +8,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-[Read a draft aloud](https://tooldrawer.app/free-text-to-speech), [transcribe a voice memo](https://tooldrawer.app/transcribe) or [cut the background out of a photo](https://tooldrawer.app/cutout). You can try all five tools on your phone without an account or an install.
+[Read a draft aloud](https://tooldrawer.app/free-text-to-speech), [transcribe a voice memo](https://tooldrawer.app/transcribe) or [cut the background out of a photo](https://tooldrawer.app/cutout). Most of the tools work on a phone, and none needs an account or an install.
 
 ## Text to Speech
 
@@ -37,6 +37,20 @@ Use your own files or download the [headphones](public/examples/studio.webp) and
 | --- | --- |
 | ![Original and cleaned versions of a street recording with a shared playhead](docs/images/clean-audio.webp) | ![The seven words transcribed from kite.wav, with the recording beside the text](docs/images/transcribe.webp) |
 | Try the street recording. Switch between **Original** and **Cleaned** as it plays. Listen for the quiet words before you save the WAV. | Choose a recording or record yourself. Replay names and numbers, fix any mistakes, then copy the words or download a TXT file. |
+
+## Cut words out of a video
+
+[Add Captions](https://tooldrawer.app/add-captions) puts the words on an English video as they’re spoken. Choose a video in desktop Chrome, try six styles, fix any mistakes in **Edit text** and select **Save video**. The captions stay visible in the saved copy. [Show each word as it’s spoken](https://tooldrawer.app/word-by-word-captions) · [How caption timing works](docs/add-captions.md)
+
+Open [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in Chrome on a computer and choose a video of someone speaking English, up to 30 minutes long. Press **Clean up video** to cut the ums and shorten the long pauses. **Remove fillers** and **Shorten pauses** do one at a time, and you can delete any other words in the transcript. Play the preview before you choose **Save video**. Your original file doesn't change.
+
+The models are about 580 MB on first use and run on your processor. The tool removes parts of a video. It doesn't add captions, music or effects. [Remove ums and pauses from a video](https://tooldrawer.app/remove-filler-words) · [What to check and where the models come from](docs/edit-video.md)
+
+## Make a wide video vertical
+
+Open [Reframe Video](https://tooldrawer.app/reframe-video) in Chrome on a computer and choose a wide video, up to 30 minutes long. It crops to 9:16 and follows the person talking. Step through the scenes. If one follows the wrong person, pick another face, stack two people or keep the whole picture. Then choose **Save video**. Your original file doesn't change.
+
+The models are about 23 MB. If you want to cut words as well, do that in Edit Video first. [Turn a horizontal video vertical](https://tooldrawer.app/horizontal-to-vertical-video) · [What to check and where the models come from](docs/reframe-video.md)
 
 ## Why I built it
 
@@ -96,7 +110,9 @@ npx -y tooldrawer transcribe kite.wav
 
 Play `kite.wav` and compare it with the transcript. You should see “The red kite sailed over the dunes.”
 
-The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the five website tools. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
+The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the website tools. Add Captions is available through the website or a hosted panel. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
+
+The `edit-video` command isn’t on npm yet. From a source checkout, it cuts the ums and long pauses out of an English video and saves an MP4. Your agent can pass that file to `transcribe` for a separate subtitle file. [Set up `edit-video`](docs/agent-cli.md#edit-video-from-a-source-checkout). The same checkout has `reframe-video`, which saves a vertical 9:16 MP4 of a wide video.
 
 If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs from npm with one command. Your agent may pass results back to its provider.
 
@@ -109,12 +125,23 @@ If your agent needs to read and write files, [connect the local MCP server](llms
 | [Clean Up Audio](https://tooldrawer.app/clean-audio) | `clean_audio` |
 | [Background Remover](https://tooldrawer.app/cutout) | `cutout` |
 | [Image Upscaler](https://tooldrawer.app/upscale) | `upscale` |
+| [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) | `edit_video` |
+| [Add Captions](https://tooldrawer.app/add-captions) | `add_captions` |
+| [Reframe Video](https://tooldrawer.app/reframe-video) | `reframe_video` |
 
-The hosted server has 5 panels available through 5 tool calls. Two more calls help an assistant find a tool (`find_tool`) or open one by name (`open_tool`).
+The hosted server has 8 panels available through 8 tool calls. Two more calls help an assistant find a tool (`find_tool`) or open one by name (`open_tool`).
 
 [CLI and local MCP names](docs/agent-cli.md) · [Live schemas](https://tooldrawer.app/tools.json) · [Follow a request through the code](docs/architecture.md)
 
 ## Local media workflows
+
+In this checkout, an agent can [process a folder with one command](docs/agent-cli.md#many-files-in-one-command). For example, to save a transcript for each meeting, run the command below.
+
+```sh
+node packages/tooldrawer/bin/tooldrawer.mjs batch meetings/ --steps transcribe -o transcripts --json
+```
+
+The reply gives counts and a manifest path. The words stay in the files until the agent needs them. Run the same command to resume, or use `run_batch` through local MCP. For a folder of interviews that need shorter pauses and matching subtitles, use `--steps edit-video,transcribe --format srt` with a separate output folder.
 
 [Explore eight agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
 

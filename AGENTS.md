@@ -1,12 +1,14 @@
 # ToolDrawer
 
-ToolDrawer turns local AI models into small tools that run on the person's own device. The goal is scaffolding that makes the next tool fast: one model, shrunk for download, running on GPU or CPU, served as a web app, an MCP tool with a chat panel and a CLI command. Start any new tool with the [new tool playbook](docs/new-tool-playbook.md).
+ToolDrawer gives people and their agents a library of small AI tools that run on their own devices. Each tool does one job. The agent chooses how to combine tools for the outcome the person wants. Skills capture combinations worth repeating. Start any new tool with the [new tool playbook](docs/new-tool-playbook.md).
 
 ## Public forks
 
 If you cloned the public repository or a fork of it, start with [Contributing](CONTRIBUTING.md). Branch from public `main` in your fork. The `dev` branch, development pushes and release steps below apply only to the private maintainer checkout.
 
 ## How we build
+
+**Design for agents from the start.** Read the [seven product rules](docs/app-design.md#agent-first-product-rules) before proposing or changing a tool, command or skill. An agent must be able to finish the job without operating a graphical interface. Keep local inference free, pass usable files between tools and let the agent choose what to read. One plan should handle hundreds of files. Name a useful combination and [prove it](docs/tool-quality.md#agent-execution-and-handoff).
 
 **One clear job per tool. Every control should help someone produce, check or keep the result.** Keep the first action obvious, the controls steady under a thumb and the technical choices out of the way.
 
@@ -39,7 +41,7 @@ When delegating product work, include the user outcome and these guide paths in 
 - Functions serialized into workers (`installDelivery`, `decodeKokoroCompact`, `cachedKokoroQ8`, `createRuntime`) must stay self-contained: no imports or outside variables.
 - A smaller model file ships only with a pinned decoded SHA-256, a tested fallback to the original, and a guard for any host not yet tried on a real device. Judge lossy files on held-out inputs, paired per clip against the shipped file.
 - Measure download savings through the app, not `bench:models`; the benchmark bypasses the app's delivery layer.
-- Run new models on CPU first. Add a GPU path only with a benchmark and a test on a physical phone.
+- Run new models on CPU first. Add a GPU path only with a benchmark and a CPU fallback. It may go into `dev` for computers only. Phones and tablets stay on the CPU until a test on a physical phone passes.
 - Never commit model weights, compact files, captured activations or evaluation audio.
 - Mirror objects at `models.tooldrawer.app` are content-addressed. Upload new ones with Justin's OK before the manifest points at them. Never overwrite or delete one.
 
