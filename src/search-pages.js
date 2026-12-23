@@ -1,6 +1,7 @@
 import { VOICE_COUNT } from "./guides.js";
 import { SEARCH_PATHS } from "./search-paths.js";
-import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
+import { DOWNLOAD_SIZE } from "./tools/drawers.js";
+import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 
 // Task pages answer one search with the working tool on the page. Every claim
@@ -597,7 +598,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "Why did a short clip work but the interview failed?", a: "Above 10 minutes or 200 MB the browser has to decode the sound in pieces, and some browsers cannot. Update the browser, or split the file at a natural break and clean each part." },
-        { q: "What is missing for long recordings?", a: "Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For a longer one, save the WAV and open it in [Speech to Text](/transcribe). Its 500 MB limit fits about 90 minutes of this WAV." },
+        { q: "What is missing for long recordings?", a: `Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For a longer one, save the WAV and open it in [Speech to Text](/transcribe). Its ${MAX_FILE_MB} MB limit fits about 90 minutes of this WAV.` },
       ],
     },
     "/clean-voice-memo": {
@@ -646,7 +647,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "Does it say who made the promise?", a: "No. Replay the line and add the name yourself. If two voices sound alike, ask before you assign the task." },
-        { q: "Can I record the meeting here?", a: "Yes, up to 60 minutes. Tell everyone first. Longer meetings can be recorded elsewhere and opened as a file of up to 500 MB." },
+        { q: "Can I record the meeting here?", a: `Yes, up to ${MAX_RECORDING_MINUTES} minutes. Tell everyone first. Longer meetings can be recorded elsewhere and opened as a file of up to ${MAX_FILE_MB} MB.` },
       ],
     },
     "/verify-voice-memo": {
@@ -724,7 +725,7 @@ function workflowPages() {
           code: 'grep -il "spring tide" lectures/*.txt' },
       ],
       faq: [
-        { q: "Can I record the lecture here?", a: "Yes, for up to 60 minutes. The recording stops at the limit and is transcribed. Ask the lecturer first." },
+        { q: "Can I record the lecture here?", a: `Yes, for up to ${MAX_RECORDING_MINUTES} minutes. The recording stops at the limit and is transcribed. Ask the lecturer first.` },
         { q: "What about equations?", a: "Copy them from the slide. Spoken math loses its layout, and “x squared over two” can be read more than one way." },
       ],
     },
@@ -745,7 +746,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "What if I restart a sentence?", a: "Both attempts stay in the text. Say the full sentence again from the beginning, so you can delete the first one cleanly." },
-        { q: "How long can I talk?", a: "Up to 60 minutes in one recording. It stays in browser memory until you clear it or close the tab, so copy the text first." },
+        { q: "How long can I talk?", a: `Up to ${MAX_RECORDING_MINUTES} minutes in one recording. It stays in browser memory until you clear it or close the tab, so copy the text first.` },
       ],
     },
     "/proofread-aloud": {

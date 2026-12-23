@@ -14,7 +14,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 1. **Declare a drawer.** Follow [stage 6](new-tool-playbook.md#6-build-the-panel-from-shared-components). Check the entry in [drawers.js](../src/tools/drawers.js) or the [registry](../src/tools/registry.js) and the matching [guide](../src/guides.js).
 2. **Describe the result.** Read `DRAWER_TOOLS` in [src/worker/mcp.js](../src/worker/mcp.js). Use a specific verb, name the result and distinguish similar tasks. Someone who wants to hear a script needs `read_aloud`. Someone who wants words from a recording needs `transcribe_audio`.
 3. **Decide what the host can send.** File tools take `{}`. The person picks a file in the panel. For a script already in chat, Text to Speech can accept text. Check both [host input](../src/ui/host-input.js) and the Worker schema before extending that contract.
-4. **Update the hand-written contracts.** These lists do not read the catalog on purpose. Each fails until you add the tool.
+4. **Update the hand-written contracts.** These lists do not read the catalog on purpose. Each fails until you add the tool. `npm run new-tool` ends with a search for other hand-written lists that still miss it.
    - `calls` in [tests/catalog.test.mjs](../tests/catalog.test.mjs).
    - `FILE_DRAWERS` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs), with `fields: ["text"]` if it takes text.
    - Drawers only: `calls` in [tests/qa/embedded.spec.mjs](../tests/qa/embedded.spec.mjs), with the label and first button name.

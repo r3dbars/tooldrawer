@@ -1,5 +1,4 @@
 import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./limits.js";
-export { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./limits.js";
 
 // Names a tool used before it took its current one. Saved prompts, host
 // payloads and searches can still use them, so they keep resolving.

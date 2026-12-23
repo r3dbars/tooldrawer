@@ -11,7 +11,8 @@ import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from ".
 import { mixInSteps } from "./mono.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { assetBase } from "./asset-base.js";
-import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./drawers.js";
+import { DOWNLOAD_SIZE } from "./drawers.js";
+import { MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./limits.js";
 import { outputName, resetPicker, save } from "./controls.js";
 import { quoteReview } from "./quote-review.js";
 import { tick } from "../ui/sfx.js";
