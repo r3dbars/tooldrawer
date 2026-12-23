@@ -1,5 +1,6 @@
-// The limits the tools enforce, and the only place to change one. Numbers alone
-// and no imports, because the video editor bundled for the CLI reads this too.
+// The limits that several files enforce or name. Clean Audio's are in sound.js.
+// Numbers alone and no imports, because the video editor bundled for the CLI
+// reads this too.
 
 // Speech to Text reads and decodes the whole file in memory, so a larger one
 // is refused before reading starts. A microphone take stops itself at the limit.
