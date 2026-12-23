@@ -4,7 +4,6 @@
 @media screen and (min-width:600px){
   .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){max-width:624px}
 }
-.sw-ico img[src^="/art/flat/"]{filter:none}
 .switcher,.dr-name b,.wave .tip,.tb-link,.tb-back,.sb-link,.app .hd #sound[aria-pressed],
 .app .voices summary #v-voiceMeta,
 .app .hw-btn:not(.primary){color:#5421e2}
@@ -124,9 +123,3 @@
   #tool-guide details[open] { padding-bottom: 12px }
   #tool-guide nav a { padding: 8px 13px }
 }
-#tool-guide:is([data-tool=voice],[data-tool=transcribe]):has(> details > summary h2) { padding: 0; }
-#tool-guide:is([data-tool=voice],[data-tool=transcribe]) > details:has(summary h2) { margin: 0; border: none; background: none; }
-#tool-guide summary h2 { display: inline; font-size: 15px; letter-spacing: -.02em; font-weight: 600; }
-#standaloneBar:has(> details) { column-gap: 16px; }
-#standaloneBar summary { padding: 13px 0; min-height:44px; cursor:pointer; }
-#standaloneBar summary:focus-visible { outline:2px solid #5421e2; }

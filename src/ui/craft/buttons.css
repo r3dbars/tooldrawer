@@ -20,9 +20,6 @@
   transform: none;
   box-shadow: none;
 }
-:where(body.standalone) .studio .studio-btn[aria-busy="true"] {
-  cursor: progress;
-}
 @media (hover: hover) {
   :where(body.standalone)
     .studio

@@ -5,13 +5,9 @@
   color: var(--td-ink);
   box-shadow: inset 0 0 0 1px var(--td-ink);
 }
-:where(body.standalone) .chip:focus-visible,
-:where(body.standalone) .studio :is(input[type="radio"], input[type="checkbox"]):focus-visible {
+:where(body.standalone) .chip:focus-visible {
   outline: 2px solid var(--td-ring);
   outline-offset: 2px;
-}
-:where(body.standalone) .studio :is(input[type="radio"], input[type="checkbox"]) {
-  accent-color: var(--td-ink);
 }
 @media (hover: hover) {
   :where(body.standalone) .chip:not([aria-pressed="true"], :disabled):hover {

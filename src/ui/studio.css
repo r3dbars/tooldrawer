@@ -23,7 +23,7 @@ body:not(.standalone) .studio {
 .studio :empty:is(.output, .plot, .output > div:not(.checker)) {
   display: none;
 }
-.studio :is(button, select, summary, input[type="range"]) {
+.studio :is(button, summary, input[type="range"]) {
   cursor: pointer;
   touch-action: manipulation;
   scroll-margin-block: 12px;
@@ -166,11 +166,6 @@ body:not(.standalone) .studio {
 .studio .rail:has(> [aria-pressed]) > .studio-btn {
   min-width: max-content;
 }
-.studio .output > .rail > .note:not(:only-child) {
-  flex: 1;
-  text-align: center;
-  text-wrap: balance;
-}
 .studio .filename {
   flex: 1;
   min-width: 0;
@@ -262,14 +257,6 @@ body:not(.standalone) .studio {
   min-height: 120px;
   max-height: calc(var(--panel-height) * .48);
 }
-.studio .output > textarea.paper:last-of-type {
-  background: var(--field);
-  color: var(--text);
-  font-size: 17px;
-  min-height: 220px;
-  border-color: var(--line);
-  box-shadow: var(--raise);
-}
 .studio .note,
 .studio summary {
   font-size: 14px;
@@ -354,10 +341,6 @@ body:not(.standalone) .studio {
   max-height: calc(var(--panel-height) * .42);
   border-radius: 12px;
 }
-.studio video + .studio-btn {
-  width: 100%;
-  margin-top: 12px;
-}
 /* A real waveform with the same rounded bars as Voice. */
 .studio .signal {
   display: block;
@@ -383,14 +366,6 @@ body:not(.standalone) .studio {
     gap: 7px;
   }
   /* Pair export actions, leaving a full row for an odd action. */
-  .studio .output > .rail:has(> button:nth-child(3)):not(:has(> [aria-pressed], > .note)) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: stretch;
-  }
-  .studio .output > .rail > .primary:nth-child(odd):nth-last-child(odd) {
-    grid-column: 1 / -1;
-  }
   .studio .rail:has(> [aria-pressed]) > .studio-btn {
     padding-inline: 6px;
   }

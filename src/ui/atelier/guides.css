@@ -97,21 +97,6 @@
     margin-bottom: 8px;
   }
 
-  /* The featured tools fold the whole guide into one summary row. */
-  .standalone #tool-guide:has(
-      > details > summary h2
-    ) {
-    padding: 0;
-    border-top: 0;
-  }
-  .standalone #tool-guide > details:has(summary h2) {
-    padding: 0;
-  }
-  .standalone #tool-guide summary h2 {
-    color: inherit;
-    letter-spacing: -0.01em;
-  }
-
   /* Related tools: quiet chips that keep 44px touch targets. */
   .standalone #tool-guide nav {
     gap: 6px;

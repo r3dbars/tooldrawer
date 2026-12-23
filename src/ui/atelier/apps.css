@@ -123,7 +123,7 @@
     width: 19px;
   }
 
-  /* Keep select arrows and input sizes, including the 16px mobile editing size. */
+  /* Keep input sizes, including the 16px mobile editing size. */
   .standalone
     :is(
       .studio-btn,
@@ -135,7 +135,7 @@
       .script-sheet,
       .voice-row,
       .tx-deck),
-  .standalone .studio :is(input[type="text"], input[type="search"], textarea, select),
+  .standalone .studio :is(input[type="text"], input[type="search"], textarea),
   .standalone .tx #tx-editor {
     border-radius: var(--control-radius);
   }
@@ -226,13 +226,13 @@
     border-radius: var(--control-radius);
   }
 
-  .standalone .studio :is(input:not([type="range"]), textarea, select) {
+  .standalone .studio :is(input:not([type="range"]), textarea) {
     border-color: var(--line-strong);
   }
   .standalone .rail[aria-label="Preview background"] > span {
     flex-basis: 100%;
   }
-  .standalone .studio :is(input, textarea, select):focus-visible {
+  .standalone .studio :is(input, textarea):focus-visible {
     outline: 2px solid var(--text);
     outline-offset: 1px;
   }
@@ -279,7 +279,7 @@
     font-weight: 550;
     letter-spacing: -0.02em;
   }
-  .standalone #tool-guide :is(summary, summary h2, h3, nav a) {
+  .standalone #tool-guide :is(summary, h3, nav a) {
     font-size: 14px;
     font-weight: 500;
   }
