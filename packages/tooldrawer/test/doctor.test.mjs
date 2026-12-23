@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -143,6 +143,7 @@ describe("doctor checks", () => {
     const fs = { ...okFs(), writeFile: async () => { throw Object.assign(Error("denied"), { code: "EACCES" }); } };
     const report = await runDoctor(options({ fs, offline: true }));
     assert.equal(report.exitCode, EXIT_CODES.ERROR);
+    assert.equal(report.error.code, "cache_error");
     assert.equal(report.checks.cache.status, "fail");
     assert.equal(report.checks.cache.writable, false);
   });

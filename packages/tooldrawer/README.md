@@ -15,7 +15,7 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-This development build includes all eleven website tools. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Those three video commands need [Google Chrome](#clean-up-a-video). `find-moments`, `identify-speakers` and `remove-music` run directly in Node.js with ONNX Runtime (and ffmpeg for video or non-WAV audio). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
+Version 0.10.0 includes eight website tools; this development build adds `find-moments`, `identify-speakers` and `remove-music` for eleven total. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Those three video commands need [Google Chrome](#clean-up-a-video). `find-moments`, `identify-speakers` and `remove-music` run directly in Node.js with ONNX Runtime (and ffmpeg for video or non-WAV audio). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ The reply stays small for any number of files:
 
 `skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false` and the command exits with `1`.
 
-In an MCP client, call `run_batch`. `steps` uses CLI names, such as `clean-audio`. `format` and `offline` are optional. If the call times out, retry once with the same arguments. If no new files finish, raise the client timeout or run the equivalent CLI batch with the same destination.
+In an MCP client, call `run_batch`. `steps` takes CLI or MCP names, such as `clean-audio` or `clean_audio`. `format` and `offline` are optional. If the call times out, retry once with the same arguments. If no new files finish, raise the client timeout or run the equivalent CLI batch with the same destination.
 
 ```json
 {
@@ -149,7 +149,9 @@ npx -y tooldrawer@latest install
 
 It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
 
-In this development build, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
+In version 0.10.0, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
+
+Some agents use an image generator for edits unless you explicitly choose another tool. Attach a photo the agent can read locally, then ask “Use ToolDrawer locally to remove the background from this photo. Keep the original subject and save a transparent PNG.” Check the edges and any faces against the original. Installing the skill leaves the agent’s image editing defaults alone.
 
 Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex, Gemini CLI, Cursor and VS Code share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SLOT_COUNT, acquireSlot, acquireSlotSync, listSlots, locksDir, pidAlive, pidFromText, readSlot, reapStale, releaseSlotsOf,
-  tryAcquire, withSlot } from "../scripts/loop/slots.mjs";
+  tryAcquire, waitingFor, withSlot } from "../scripts/loop/slots.mjs";
 
 const SLOTS = fileURLToPath(new URL("../scripts/loop/slots.mjs", import.meta.url));
 const home = () => mkdtempSync(join(tmpdir(), "loop-slots-"));
@@ -105,6 +105,34 @@ test("acquireSlot waits for a free slot; the sync form times out; withSlot relea
   await assert.rejects(withSlot("boom", () => { throw Error("boom"); }, { home: h }), /boom/);
   assert.equal(readSlot(3, { home: h }).taken, false);
   assert.equal(await withSlot("ok", s => s.slot, { home: h }), 3);
+});
+
+test("a waiter says once who holds the slots and for how long, and a timeout says where to look", () => {
+  const h = home(), old = new Date(Date.now() - 42 * MIN);
+  mkdirSync(join(locksDir(h), "slot-1"), { recursive: true });
+  writeFileSync(join(locksDir(h), "slot-1", "owner"), "by hand 99174\n");
+  tryAcquire({ owner: "score:candidate 0123456", home: h });
+  tryAcquire({ owner: "loop:fix clean-tail", home: h });
+  for (const n of [1, 2]) utimesSync(join(locksDir(h), "slot-" + n), old, old);
+  assert.match(waitingFor(listSlots({ home: h })), /^All heavy-job slots are taken; waiting\.\nslot-1: by hand 99174 .*held 42 min\nslot-2: score:candidate 0123456 pid \d+, held 42 min\nslot-3: loop:fix clean-tail pid \d+, held \d+ s$/);
+  const r = spawnSync(process.execPath, [SLOTS, "run", "--owner", "waiter", "--timeout-min", "0.002", "--", "true"],
+    { env: { ...process.env, TOOLDRAWER_LOOP_HOME: h }, encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr.match(/slots are taken/g).length, 1);
+  assert.match(r.stderr, /\nNo heavy-job slot came free within 0 s for waiter\. See who holds them: npm run loop:slot -- status\n$/);
+});
+
+// Number("5m") is no number, and a wait without an end is what that used to mean.
+test("loop:slot refuses a typo or a wrong number and says which", () => {
+  const h = home();
+  for (const [args, reason] of [[[], /Name a command\.$/], [["stat"], /Unknown command stat\.$/], [["status", "--jsn"], /Unknown option '--jsn'$/],
+    [["reap", "--max-gone-min", "soon"], /--max-gone-min takes a number of minutes\.$/], [["run", "--", "true"], /--owner\.$/],
+    [["run", "--owner", "x", "--timeout-min", "5m", "--", "true"], /--timeout-min takes a number of minutes\.$/], [["run", "--owner", "x"], /after --\.$/]]) {
+    const r = spawnSync(process.execPath, [SLOTS, ...args], { env: { ...process.env, TOOLDRAWER_LOOP_HOME: h }, encoding: "utf8" });
+    assert.deepEqual([r.status, r.stdout], [2, ""], args.join(" "));
+    assert.match(r.stderr.trim(), reason);
+  }
+  assert.deepEqual(listSlots({ home: h }).map(s => s.taken), [false, false, false]);
 });
 
 test("loop:slot run holds a slot while the command runs and frees it after", () => {

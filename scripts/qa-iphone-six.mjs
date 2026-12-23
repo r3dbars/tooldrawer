@@ -18,7 +18,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "./args.mjs";
 import { sampleTrack, trimPadding } from "../src/tools/edit-video/sample.js";
 import { websiteApps } from "../src/website.js";
 import { currentQaRun } from "./loop/qa-run.mjs";
@@ -242,8 +243,10 @@ export function cutoutStats({ width, height, rgba }, backdrop = [0xc8, 0xdc, 0xe
     subject_rgb: solid ? [r, g, b].map(v => Math.round(v / solid)) : null };
 }
 
-// Box-shrink the enlarged image by `scale` and compare it with the input: PSNR over RGB.
-export function upscaleStats(out, input, scale = 3) {
+// Box-shrink the enlarged image and compare it with the input: PSNR over RGB. These runs use the
+// website, which enlarges 4x. The chat panel and the command enlarge 3x with another model.
+export const WEB_SCALE = 4;
+export function upscaleStats(out, input, scale = WEB_SCALE) {
   const res = { width: out.width, height: out.height, input_width: input.width, input_height: input.height,
     expected_width: input.width * scale, expected_height: input.height * scale };
   if (out.width !== res.expected_width || out.height !== res.expected_height) return { ...res, psnr_db: null };
@@ -585,7 +588,7 @@ export const FLOWS = {
     row.step = "measure";
     row.backend = await backend(s);
     row.file = keep(outDir, "upscale", file);
-    row.image = { name_3x: /3x\.png$/.test(file.name),
+    row.image = { name_ok: /-upscaled\.png$/.test(file.name),
       ...upscaleStats(decodePng(file.bytes), { width: ref.width, height: ref.height, rgba: Buffer.from(ref.rgba, "base64") }) };
   },
 
@@ -715,12 +718,12 @@ export const FLOWS = {
     await s.until(`!${$(".output", ".inert")}`, 10000);
     // Follow the other person in the first scene, as someone correcting the choice would.
     row.step = "pick a face";
-    await tapButton(s, "reframe-video", "Show framing");
+    await tapButton(s, "reframe-video", "Framing");
     const face = main + ' .rf-people [aria-label="Follow the person on the right"]';
     await s.until(`document.querySelector(${JSON.stringify(face)})`, 20000);
     await s.click(face);
-    row.picked = await s.js(`return ${$(".rf-note", ".textContent")} === "This scene now follows the person on the right."`);
-    await tapButton(s, "reframe-video", "Show framing");
+    row.picked = await s.js(`return ${$(".rf-note", ".textContent")} === "Section 1 now follows the person on the right."`);
+    await tapButton(s, "reframe-video", "Preview");
     row.step = "preview";
     const label = `document.querySelector(${JSON.stringify(play)})?.getAttribute("aria-label")`;
     await s.click(play);
@@ -805,7 +808,8 @@ export const FLOWS = {
   },
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   runTools().then(r => console.log(JSON.stringify(r, null, 2)), e => {
     console.error(String(e?.message || e).split("\n")[0]);
     process.exitCode = 1;

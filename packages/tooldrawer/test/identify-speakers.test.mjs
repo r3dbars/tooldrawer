@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, symlink, mkdir, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   identifySpeakers,
   identifySpeakersCacheStatus,
@@ -205,7 +206,7 @@ test(
       assert.match(vttBody, /<v Guest>/);
 
       // 3. Also verify our composed 2-speaker browser sample WAV detects 2 speakers cleanly!
-      const speechDir = new URL("../../../public/examples/speech/v1/", import.meta.url).pathname;
+      const speechDir = fileURLToPath(new URL("../../../public/examples/speech/v1/", import.meta.url));
       if (existsSync(join(speechDir, "af_heart-draft.mp3")) && existsSync(join(speechDir, "am_michael-draft.mp3"))) {
         const { composeTwoSpeakerConversation } = await import("../../../src/tools/identify-speakers/sample.js");
         const decode16k = (p) => {

@@ -1,4 +1,4 @@
-import { captionsOrFile, cutsVideoSpeech, otherVideoJob, wantsCaptionedVideo, wantsVerticalVideo } from "../tools/video-intent.js";
+import { captionsOrFile, cutsVideoSpeech, otherVideoJob, plainCaptions, wantsCaptionedVideo, wantsVerticalVideo } from "../tools/video-intent.js";
 import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
@@ -128,7 +128,7 @@ const outcomes = {
   voice: /\b(?:voice ?over|audiobook|narrat(?:e|es|ion|or)|greeting|recording that says|spoken (?:audio|line|recording|clip)|(?:file|recording|wav) of (?:\w+ ){0,2}(?:saying|reading)|read (?:\w+ ){0,3}aloud|(?:phone|iphone|ipad|laptop|computer) (?:to )?read|by ear|speak (?!into|my)|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
   transcribe: /\b(?:stt|transcri\w*|dictat\w*|voicemail|subtitles?|captions?|srt|vtt|deaf|into writing|written (?:copy|version)|speech recognition|write (?:out|down)|type up)\b/,
   "clean-audio": /\b(?:denoise|noise|noisy|hiss\w*|buzz\w*|static\w*|hum(?:ming)?|rumble|chatter|barking|echo\w*|(?:traffic|fan|wind|air conditioner)(?! noise)|keyboard clicks|muffle\w*|fuzzy(?! (?:photo|image|picture))|clear(?:er|ly)|clean up|sharpen (?:the |my |this |his |her |their )?(?:voice|audio|speech|sound|dialogue))\b/,
-  "edit-video": /\b(?:(?:videos?|footage) edit\w*|edit (?:\w+ ){0,3}(?:videos?|footage|vlogs?|mp4|mov)|(?:text|transcript) based (?:video )?edit\w*|(?:remove|cut|delete) filler words?|filler word remov\w*)\b/,
+  "edit-video": /\b(?:(?:videos?|footage) edit\w*|edit (?:\w+ ){0,3}(?:videos?|footage|vlogs?|mp4|mov)|(?:text|transcript) based (?:video )?edit\w*|(?:remove|cut|delete) filler words?|filler word remov\w*|jump cuts?)\b/,
   "find-moments": /\b(?:(?:find|search|locate|jump to|scan|pull|spot) (?:\w+ ){0,5}(?:moments?|scenes?|highlights|highlight (?:clips?|moments?|reels?)|timestamps?|shots?)|(?:best|top|viral|standout|key) (?:\w+ ){0,2}(?:moments?|highlights|clips?)|visual search|reference (?:photo|image) (?:\w+ ){0,3}video|look(?:s|ing)? like this (?:photo|image|picture))\b/,
   "identify-speakers": /(?<!\b(?:without|no|not) (?:\w+ ){0,2})\b(?:diari[sz]\w*|who (?:spoke|speaks|said what|is talking|is speaking)|speaker (?:labels?|names?|turns?|identification|breakdown|timeline|separation)|(?:identify|label|separate|detect|tell apart) (?:\w+ ){0,3}speakers?)\b/,
   "remove-music": /\b(?:(?:remove|strip|cut|get rid of|take out|drop|clear|delete|separate|split) (?:\w+ ){0,4}(?:background )?(?:music|soundtrack|song|score|bgm|beat|instrumental|backing track)|(?:isolate|extract|keep) (?:\w+ ){0,3}(?:voice|vocals?|dialogue|talking|speech) (?:\w+ ){0,3}(?:from|without|over) (?:\w+ ){0,3}(?:music|soundtrack|song|score)|vocal(?:s)? (?:isolation|separation|extractor)|without (?:the )?(?:background )?(?:music|soundtrack))\b/,
@@ -177,7 +177,6 @@ function outcomeScore(id, phrase) {
 
 // The catalog is frozen. Build its index only on the first keyword search.
 const live = TOOLS_CATALOG.filter((entry) => entry.status === "live");
-const soon = TOOLS_CATALOG.filter((entry) => entry.status !== "live");
 let searchIndex;
 
 function indexTool(entry, index) {
@@ -260,7 +259,7 @@ const NAMED_JOB = 20;
 
 /**
  * Search the drawer by plain keywords.
- * Blank queries return everything: live tools first, then the ones in the workshop.
+ * Blank queries return every tool.
  * `jobTerms` is src/tools/search-terms.js, passed in by find_tool through
  * src/worker/find-tool-search.js. Browser bundles call without it, which keeps
  * the job vocabulary out of the self-contained chat panel and the home page.
@@ -277,16 +276,16 @@ export function searchCatalog(query, scope, jobTerms) {
   // An exact name from the picker, MCP or CLI identifies one drawer even
   // when its words alone match other tools.
   const exact = normalize(typed);
-  const alternate = toolIdForName(typed);
+  const alternate = plainCaptions(phrase) ? null : toolIdForName(typed);
   const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
     entry.id === alternate ||
     entry.name.toLowerCase().replace(" & ", " and ") === exact ||
     entry.aliases.some((alias) => alias.toLowerCase() === exact));
-  if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [], clear: true };
+  if (direct) return { ...base, liveMatches: [direct], clear: true };
 
   // Search reads English. A request with no Latin letters or digits has no words to match.
   if (/\p{L}/u.test(typed) && !/[a-z0-9]/i.test(typed)) {
-    return { ...base, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
+    return { ...base, liveMatches: [], boundary: NO_TOOL };
   }
 
   // A job no tool can finish, such as PDF to Word, gets an honest answer
@@ -295,16 +294,16 @@ export function searchCatalog(query, scope, jobTerms) {
   if (boundary) {
     const allowed = new Set(available.map((entry) => entry.id));
     boundary.instead = boundary.instead.filter((id) => allowed.has(id));
-    return { ...base, liveMatches: [], upcomingMatches: [], boundary };
+    return { ...base, liveMatches: [], boundary };
   }
 
   const tokens = [...new Set(tokenize(expandPhrases(raw)))].map((token) => ({ token, root: stem(token) }));
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.
   if (!phrase || !tokens.length) {
-    return { ...base, liveMatches: [...available], upcomingMatches: scope ? [] : [...soon] };
+    return { ...base, liveMatches: [...available] };
   }
 
-  searchIndex ??= TOOLS_CATALOG.map(indexTool);
+  searchIndex ??= live.map(indexTool);
   const index = scope ? searchIndex.filter(t => scope[t.entry.id]) : searchIndex;
   const { scores: terms, evidence } = jobTerms ? jobTerms.scoreTerms(raw) : NO_TERMS;
   const scored = index.map(tool => {
@@ -316,38 +315,41 @@ export function searchCatalog(query, scope, jobTerms) {
       id === "remove-music" && outcomeScore(id, phrase) >= 46;
     match.score += TERM_WEIGHT * Math.max(terms.get(id) ?? 0, jobTerms && named ? NAMED_JOB : 0);
     // Its words name an input ("video") or an upright video, so without the job it is no match at all.
-    if (id === "reframe-video" && !named) match.score = 0;
+    if (id === "reframe-video" && !named) {
+      match.score = 0;
+      evidence.delete(id);
+    }
     return match;
   });
   // A request of a few words where no tool shows any sign of its job, only
   // shared words like "photo" or "pdf", is a job ToolDrawer does not do.
   if (jobTerms && tokens.length >= 2 && !scored.some((r) => evidence.has(r.entry.id) || outcomeScore(r.entry.id, phrase) > 0)) {
-    return { ...base, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
+    return { ...base, liveMatches: [], boundary: NO_TOOL };
   }
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
   const floor = Math.max(2, top * 0.4);
-  // Keep the other reading of "subtitles for my video" in the list, behind the likelier one.
+  // List both readings of "captions", Add Captions just ahead of Speech to Text. For "subtitles
+  // for my video" keep it in the list, behind the likelier one.
   const other = scored.find((r) => r.entry.id === "add-captions");
-  if (other && other.score < floor && captionsOrFile(phrase)) other.score = floor;
+  const file = scored.find((r) => r.entry.id === "transcribe");
+  if (other && file && plainCaptions(phrase)) other.score = Math.max(other.score, file.score + 1);
+  else if (other && other.score < floor && captionsOrFile(phrase)) other.score = floor;
   // When someone asks to transcribe AND label speakers, keep Speech to Text behind Identify Speakers.
-  const stt = scored.find((r) => r.entry.id === "transcribe");
-  if (stt && stt.score < floor && /\btranscri\w*\b/.test(phrase) && outcomeScore("identify-speakers", phrase) >= 46) stt.score = floor;
-  const rank = (status) =>
-    scored
-      .filter((r) => (status === "live" ? r.entry.status === "live" : r.entry.status !== "live"))
-      .filter((r) => r.score > 0 && r.score >= floor)
-      // Requests often lead with the action and describe the input later.
-      .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
-      .map((r) => r.entry);
+  if (file && file.score < floor && /\btranscri\w*\b/.test(phrase) && outcomeScore("identify-speakers", phrase) >= 46) file.score = floor;
+  const liveMatches = scored
+    .filter((r) => r.score > 0 && r.score >= floor)
+    // Requests often lead with the action and describe the input later.
+    .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
+    .map((r) => r.entry);
 
   // `clear` is false when the words only brush a listing, like "photo" in "make
   // a photo collage": no named outcome and less than two tag words' weight.
   const clear = tokens.length < 2 || top >= 8 || scored.some((r) => outcomeScore(r.entry.id, phrase) > 0);
-  const result = { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon"), clear };
+  const result = { ...base, liveMatches, clear };
   if (jobTerms) {
     // How far the first live tool leads the second, for find_tool's word model.
-    const [first = 0, second = 0] = scored.filter((r) => r.entry.status === "live").map((r) => r.score).sort((a, b) => b - a);
+    const [first = 0, second = 0] = scored.map((r) => r.score).sort((a, b) => b - a);
     result.lead = first - second;
   }
   return result;

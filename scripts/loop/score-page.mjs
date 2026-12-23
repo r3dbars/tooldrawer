@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { scoreKey, validateScore } from "./contracts.mjs";
 import { gitRunner, RELEASE_TAGS, storeDir } from "./history.mjs";
 import { scoresDir } from "./gate-scores.mjs";
@@ -60,7 +60,6 @@ export const isCost = r => ["ms", "bytes", "mib"].includes(r.unit) || /(^|\.)(fi
 export function buildModel({ ref = "origin/dev", commits, releases = [], metrics = TOOL_METRICS, pending = PENDING,
   budgets = BUDGETS, window = 40, generatedAt = new Date().toISOString(), invalid = 0, dirtySkipped = 0 }) {
   const head = commits[0] ?? null;
-  const fp = new Map(commits.map((c, i) => [c.sha, i]));
   const scored = commits.map((c, i) => ({ ...c, pos: i })).filter(c => c.records.length);
   const groupsAt = new Map(scored.map(c => [c.sha, groupCommit(c.records)]));
   // The shared time axis: the newest `window` scored commits, oldest first.
@@ -92,7 +91,7 @@ export function buildModel({ ref = "origin/dev", commits, releases = [], metrics
 
   const tools = [];
   for (const [tool, entry] of Object.entries(metrics)) {
-    const row = { tool, same: entry.same ?? null, info: entry.info ?? null, reference: entry.reference ?? null, metrics: [], status: "pass", link: null };
+    const row = { tool, info: entry.info ?? null, reference: entry.reference ?? null, metrics: [], status: "pass", link: null };
     for (const [task, gates] of Object.entries(entry.thresholds ?? {})) {
       for (const [metric, threshold] of Object.entries(gates)) {
         const s = seriesOf(g => g.check === "bench." + task && g.metric === metric && (g.tool == null || g.tool === tool));
@@ -114,7 +113,7 @@ export function buildModel({ ref = "origin/dev", commits, releases = [], metrics
           change: latest?.median != null && prev ? { delta: latest.median - prev.median, sha: prev.sha } : null });
       }
     }
-    row.status = row.same ? "same" : !row.metrics.length ? "info"
+    row.status = !row.metrics.length ? "info"
       : row.metrics.some(m => m.status === "fail") ? "fail" : row.metrics.some(m => m.status === "missing") ? "missing" : "pass";
     const measured = row.metrics.map(m => m.latest).filter(Boolean).sort((a, b) => a.age - b.age)[0];
     const sha = measured?.sha ?? head?.sha;
@@ -122,7 +121,7 @@ export function buildModel({ ref = "origin/dev", commits, releases = [], metrics
       row.link = REPO_BLOB + sha + "/" + row.reference;
     tools.push(row);
   }
-  const ORDER = ["fail", "missing", "pass", "info", "same"];
+  const ORDER = ["fail", "missing", "pass", "info"];
   tools.sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
 
   // Regressions: the release gate's keys, newest dev value against the newest value at or before
@@ -136,7 +135,7 @@ export function buildModel({ ref = "origin/dev", commits, releases = [], metrics
     regressions.baselineStored = !!atRelease;
     const newest = new Map(), base = new Map();
     for (const c of scored) {
-      const gs = groupCommit(gated(c.records, required));
+      const gs = groupCommit(gated(c.records, required, { baseline: c.pos >= latestRelease.pos }));
       for (const [k, g] of gs) {
         if (!newest.has(k)) newest.set(k, { c, g });
         if (c.pos >= latestRelease.pos && !base.has(k)) base.set(k, { c, g });
@@ -223,7 +222,7 @@ export function fmt(v, unit) {
 }
 const op = o => ({ ">=": "≥", "<=": "≤", "==": "=" }[o] ?? esc(o));
 const STATUS = {
-  pass: ["✓", "Pass"], fail: ["✕", "Fail"], missing: ["?", "Not measured"], info: ["i", "No gate"], same: ["=", "Shared"],
+  pass: ["✓", "Pass"], fail: ["✕", "Fail"], missing: ["?", "Not measured"], info: ["i", "No gate"],
 };
 const badge = s => `<span class="st st-${esc(s)}"><span class="ic" aria-hidden="true">${STATUS[s][0]}</span>${STATUS[s][1]}</span>`;
 
@@ -267,7 +266,7 @@ function toolRows(t, model) {
   const fixture = t.link ? `<a href="${esc(t.link)}">fixture</a>` : "";
   const name = `<th scope="rowgroup" rowspan="${Math.max(1, t.metrics.length)}" class="tool">${esc(t.tool)}</th>`;
   if (!t.metrics.length) {
-    const note = t.same ? `Covered by <b>${esc(t.same)}</b>'s metric` : t.info ? "Reported without a gate" : "No gated metric";
+    const note = t.info ? "Reported without a gate" : "No gated metric";
     return `<tbody class="g g-${t.status}"><tr>${name}<td colspan="4" class="muted" data-label="Metric">${note}</td><td data-label="Status">${badge(t.status)}</td><td data-label="Fixture">${fixture}</td></tr></tbody>`;
   }
   return `<tbody class="g g-${t.status}">` + t.metrics.map((m, i) => {
@@ -306,7 +305,7 @@ tbody.g>tr:first-child>*{border-top:2px solid var(--line)}th.tool{font-weight:60
 .num{font-variant-numeric:tabular-nums;white-space:nowrap}.tier{font-size:12px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--text2)}
 .st{display:inline-flex;gap:5px;align-items:center;font-size:12px;font-weight:600;padding:1px 7px;border-radius:999px;white-space:nowrap}
 .st .ic{font-weight:700}.st-pass{color:var(--good);background:var(--goodbg)}.st-fail{color:var(--crit);background:var(--critbg)}
-.st-missing{color:var(--warn);background:var(--warnbg)}.st-info,.st-same{color:var(--text2);border:1px solid var(--line)}
+.st-missing{color:var(--warn);background:var(--warnbg)}.st-info{color:var(--text2);border:1px solid var(--line)}
 svg.spark{display:block;overflow:visible}.ln{fill:none;stroke:var(--series);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 .pt{fill:var(--series);stroke:var(--surface);stroke-width:1.5}.pt.bad{fill:var(--crit)}.pt.ok{fill:var(--good)}
 .wh{stroke:var(--series);stroke-width:1;opacity:.55}.thr{stroke:var(--text2);stroke-width:1;stroke-dasharray:3 3}
@@ -518,4 +517,7 @@ export async function main(argv = process.argv.slice(2), { git = gitRunner(), en
   } catch (e) { err(e.message); return 2; }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) process.exitCode = await main();
+if (isMain(import.meta)) {
+  guardArgs("score:page", USAGE);
+  process.exitCode = await main();
+}

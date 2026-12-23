@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import models from "../../src/tools/model-files.json" with { type: "json" };
-import { hostedMcpOmits } from "../../src/edition.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { devices } from "@playwright/test";
 import { canvasLook, checkReframed, chooseRight, reframeReady, savedVideo, who, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
 import { routeVideoRuntime } from "./helpers/video.mjs";
@@ -24,6 +24,7 @@ const calls = [
   ["cutout", "cutout", "Background Remover", "Choose a photo"],
   ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
 ];
+for (const { id, status } of TOOLS_CATALOG) if (status === "live" && !calls.some(row => row[1] === id)) throw Error(`Add ${id} to calls in tests/qa/embedded.spec.mjs.`);
 
 async function openVoiceLibrary(frame) {
   await frame.locator("#toolSwitch").click();
@@ -205,7 +206,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
 // Replay one permutation on each host so differences can be compared directly.
 function connectorRoute(seed) {
   let state = seed;
-  const route = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id)).map(t => t.id);
+  const route = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
   for (let i = route.length - 1; i > 0; i--) {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
     const j = Math.floor(state / 2 ** 32 * (i + 1));
@@ -1042,7 +1043,7 @@ test("@mcp @transcribe @connectors @mic Grok Bot iPhone records through the phon
   const chooser = page.waitForEvent("filechooser");
   await panel.locator("#tx-recBtn").click();
   await expect(panel.locator("#tx-err")).toHaveText(/blocks the microphone, so Record uses your camera to capture sound/);
-  await (await chooser).setFiles(new URL("../../public/examples/jfk.wav", import.meta.url).pathname);
+  await (await chooser).setFiles(fileURLToPath(new URL("../../public/examples/jfk.wav", import.meta.url)));
   await expect(panel.locator("#tx-output")).toHaveText(/my fellow Americans,? ask not what your country can do for you/i, { timeout: 240_000 });
   await expect(panel.getByText(/recording\.wav/)).toBeVisible();
   // Later taps go straight to the capture screen.
@@ -1258,6 +1259,21 @@ test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser t
   }
   expect(await frame.locator("body").evaluate(() => window.picks)).toBe(0);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// A dark device reaches the panel by itself, whether or not the host sends a theme.
+test("@mcp @visual every chat panel keeps the neutral dark colors on a dark device", async ({ page, request }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await connect(page, request);
+  const frame = page.frameLocator("iframe");
+  for (const [name, id, , , args = {}] of calls) {
+    const result = await rpc(request, "tools/call", { name, arguments: args });
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    await expect(frame.getByRole("main")).toHaveAttribute("data-panel", id);
+    await expect(frame.locator("#app"), name).toHaveCSS("background-color", "rgb(11, 11, 12)");
+  }
 });
 
 async function restrictedVoice(page, request, frames, opaque = false, host = "Restricted") {

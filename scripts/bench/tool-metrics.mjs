@@ -3,12 +3,11 @@
 // scores.mjs turns each result into score records (docs/agent-loop.md).
 //
 // Each entry:
-//   tasks      bench tasks in scripts/bench/run.mjs that measure this tool
+//   tasks      bench tasks (GROUPS below) that measure this tool
 //   reference  the generator or small JSON the fixture is built from
 //   thresholds proposed gates for the shipped model, by task and then metric name (see scores.mjs)
-//   same       another tool whose bench covers this one (same model and output path)
 //   info       a reason the metric is reported without a gate
-//   todo       set by `npm run new-tool`: tests/tool-metrics.test.mjs fails until it is filled
+//   todo       set by `npm run new-tool`: tests/tool-quality.test.mjs fails until it is filled
 //
 // Thresholds were set from the shipped model's December 18, 2026 run with some headroom (see
 // docs/model-benchmarks.md#tool-quality-metrics). Move one only with a new measured run.
@@ -118,15 +117,23 @@ export const TOOL_METRICS = {
 export const PENDING = [
 ];
 
-// The adapter in scripts/bench/run.mjs that matches what each task's tool ships.
-export const SHIPPED = {
-  voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise",
-  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano", "add-captions": "cohere-words",
-  "reframe-video": "framing-planner",
-  "find-moments": "tinyclip-40m-32",
-  "identify-speakers": "nemotron-3-diarization",
-  "remove-music": "scnet",
+// Every bench task and the adapters it compares. The first is the one the task's tool ships.
+export const GROUPS = {
+  voice: ["kokoro", "kitten", "kitten08"],
+  transcribe: ["moonshine", "whisper"],
+  cutout: ["ormbg", "modnet"],
+  cleanup: ["rnnoise", "jitsi"],
+  "transcribe-hard": ["moonshine", "whisper"],
+  "cutout-hard": ["ormbg", "modnet"],
+  upscale: ["espcn"],
+  "add-captions": ["cohere-words"],
+  "edit-video": ["cohere-nano"],
+  "reframe-video": ["framing-planner"],
+  "find-moments": ["tinyclip-40m-32"],
+  "identify-speakers": ["nemotron-3-diarization"],
+  "remove-music": ["scnet"],
 };
+export const SHIPPED = Object.fromEntries(Object.entries(GROUPS).map(([task, [shipped]]) => [task, shipped]));
 
 // The tool a task's scores belong to.
 export function toolOf(task) {

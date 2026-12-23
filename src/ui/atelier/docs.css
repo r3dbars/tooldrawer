@@ -1,4 +1,4 @@
-/* Docs code examples, tables and copy buttons. Loaded after the inline page styles. */
+/* Docs code examples and copy buttons. Loaded after the inline page styles. */
 .content {
   --doc-bg: #fff;
   --doc-fg: #272729;
@@ -26,7 +26,7 @@
 }
 
 /* Inline code */
-.content :not(pre, .codebox) > code {
+.content :not(.codebox) > code {
   font: 450 0.86em/1.5 var(--doc-mono);
   letter-spacing: 0;
   color: var(--doc-fg);
@@ -165,85 +165,6 @@
   margin: 0;
 }
 
-/* Multi-line code examples */
-.content pre {
-  margin: 14px 0;
-  padding: 14px 16px;
-  border: 1px solid var(--doc-line);
-  border-radius: 10px;
-  background: var(--doc-panel);
-  font: 450 13px/1.6 var(--doc-mono);
-  letter-spacing: 0;
-  color: var(--doc-fg);
-  overflow-x: auto;
-  tab-size: 2;
-  scrollbar-width: thin;
-  scrollbar-color: var(--doc-line) transparent;
-}
-.content pre:focus-visible {
-  outline: 2px solid var(--doc-mid);
-  outline-offset: 2px;
-}
-.content pre code {
-  font: inherit;
-  background: none;
-  border: 0;
-  padding: 0;
-  white-space: pre;
-}
-
-/* Tables */
-.content table {
-  width: 100%;
-  margin: 18px 0;
-  border-collapse: collapse;
-  font-size: 14px;
-  line-height: 1.45;
-  font-variant-numeric: tabular-nums;
-}
-.content caption {
-  caption-side: top;
-  text-align: left;
-  padding-bottom: 8px;
-  font-size: 13px;
-  color: var(--doc-dim);
-}
-.content th,
-.content td {
-  padding: 9px 12px 9px 0;
-  text-align: left;
-  vertical-align: top;
-  border-bottom: 1px solid var(--doc-line);
-  overflow-wrap: anywhere;
-}
-.content th:last-child,
-.content td:last-child {
-  padding-right: 0;
-}
-.content thead th {
-  font-size: 12px;
-  font-weight: 540;
-  letter-spacing: 0.02em;
-  color: var(--doc-dim);
-  border-bottom: 1px solid var(--doc-gold);
-}
-.content tbody th {
-  font-weight: 540;
-  color: var(--doc-fg);
-}
-.content tbody tr {
-  transition: background 0.15s;
-}
-@media (hover: hover) {
-  .content tbody tr:hover {
-    background: var(--doc-panel);
-  }
-}
-.content td code,
-.content th code {
-  font-size: 12px;
-}
-
 /* Touch and narrow screens */
 @media (pointer: coarse) {
   .content .copy {
@@ -266,13 +187,6 @@
   .content .copy {
     width: 100%;
   }
-  .content table {
-    font-size: 13px;
-  }
-  .content th,
-  .content td {
-    padding-right: 8px;
-  }
 }
 
 @media (forced-colors: active) {
@@ -286,12 +200,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .content .codebox,
-  .content .codebox::before,
-  .content .copy,
-  .content tbody tr {
-    transition: none;
-  }
   .content .copy:active {
     scale: none;
   }

@@ -5,6 +5,12 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSy
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
+import { readArgs } from "./args.mjs";
+
+readArgs("package:plugin", `Usage: npm run package:plugin
+
+Checks plugin/ and packs it into dist/: tooldrawer-plugin.zip, the same file as tooldrawer-portable.zip, and
+tooldrawer-openai-review.zip. Uploads nothing.`);
 
 const config = JSON.parse(readFileSync("plugin/mcp.json", "utf8"));
 const server = config.mcpServers.tooldrawer;

@@ -1,6 +1,6 @@
 import { test, expect, download } from "./fixture.mjs";
 import { capture } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, HOSTED_MCP_URL } from "../../src/connectors.js";
 
 async function open(page, path, width = 1280) {

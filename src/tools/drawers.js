@@ -1,3 +1,5 @@
+import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./limits.js";
+
 // Names a tool used before it took its current one. Saved prompts, host
 // payloads and searches can still use them, so they keep resolving.
 export const FORMER_NAMES = Object.freeze({
@@ -8,8 +10,10 @@ export const FORMER_NAMES = Object.freeze({
   "edit-video": ["Edit Video"],
 });
 
-// What the first use of each tool downloads. Every surface reads these, and
-// tests/tool-facts.test.mjs holds them to the compressed bytes in model-files.json.
+// What the first use of each tool downloads, or "No download needed".
+// tests/tool-facts.test.mjs and tests/model-note.test.mjs hold these to the
+// pinned bytes, and to the sentences in the npm package, skills and guides that
+// type them.
 // Text to Speech uses the smaller file on a GPU and the larger one on a CPU.
 export const DOWNLOAD_SIZE = Object.freeze({
   voice: "32–35 MB",
@@ -31,14 +35,6 @@ export const DOWNLOAD_SIZE = Object.freeze({
   "remove-music": "39 MB",
 });
 
-// Speech to Text reads and decodes the whole file in memory, so a larger one
-// is refused before reading starts. A microphone take stops itself at the limit.
-export const MAX_FILE_MB = 500;
-export const MAX_RECORDING_MINUTES = 60;
-
-// Edit Video and Reframe Video refuse a longer video before they start work.
-export const MAX_VIDEO_MINUTES = 30;
-
 // Shared by the website, MCP discovery, and the in-app switcher.
 function drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats }) {
   const aliases = FORMER_NAMES[id] || [];
@@ -57,6 +53,7 @@ function drawer({ id, name, category, model, tagline, keywords, examplePrompt, a
     tags: [...keywords.split(" "), ...aliases.map(a => a.toLowerCase())],
     aliases,
     status: "live",
+    size: DOWNLOAD_SIZE[id],
     mcpToolName: id.replaceAll("-", "_"),
     art: id,
     path: "/" + id,
@@ -91,7 +88,6 @@ export const DRAWERS = [
       pick: "Choose a photo",
       formats: "JPG, PNG or WebP",
     }),
-    size: DOWNLOAD_SIZE.cutout,
   },
   {
     ...drawer({
@@ -106,7 +102,6 @@ export const DRAWERS = [
       pick: "Choose a video",
       formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
     }),
-    size: DOWNLOAD_SIZE["edit-video"],
   },
   {
     ...drawer({
@@ -122,7 +117,6 @@ export const DRAWERS = [
       formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer.`,
     }),
     multiple: true,
-    size: DOWNLOAD_SIZE["add-captions"],
   },
   {
     ...drawer({
@@ -137,7 +131,6 @@ export const DRAWERS = [
       pick: "Choose a video",
       formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
     }),
-    size: DOWNLOAD_SIZE["reframe-video"],
   },
   {
     ...drawer({
@@ -150,7 +143,7 @@ export const DRAWERS = [
       examplePrompt: "Find the moments in my video where someone holds up a red shoe",
       accept: "video/*",
       pick: "Choose a video",
-      formats: "MP4, MOV or WebM, up to 60 minutes",
+      formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes`,
     }),
     size: DOWNLOAD_SIZE["find-moments"],
   },
@@ -196,8 +189,7 @@ export const DRAWERS = [
       examplePrompt: "Make this small photo bigger and sharper",
       accept: "image/jpeg,image/png,image/webp",
       pick: "Choose a small photo",
-      formats: "JPG, PNG or WebP · up to 0.6 MP and 1,024 px per side",
+      formats: `JPG, PNG or WebP · up to ${MAX_UPSCALE_PIXELS / 1e6} MP and ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side`,
     }),
-    size: DOWNLOAD_SIZE.upscale,
   },
 ];

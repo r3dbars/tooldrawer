@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { functionBody } from "../src/tools/denoise-simd.js";
+import { readArgs } from "./args.mjs";
 
+const { check } = readArgs(null, import.meta, { check: { type: "boolean" } });
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.join(root, "src/tools/denoise-simd.js");
 const dir = mkdtempSync(path.join(tmpdir(), "denoise-simd-"));
@@ -23,7 +25,7 @@ try {
   const wasm = new Uint8Array(readFileSync(file)), { start, end } = functionBody(wasm, 0);
   const body = Buffer.from(wasm.subarray(start, end)).toString("base64");
   const source = readFileSync(out, "utf8"), next = source.replace(/(const BODY = ")[^"]*(";)/, `$1${body}$2`);
-  if (process.argv.includes("--check")) {
+  if (check) {
     if (next !== source) throw new Error("denoise-simd.js is out of date. Run node scripts/denoise-simd.mjs");
   } else writeFileSync(out, next);
   console.log(`${end - start} byte body, ${next === source ? "unchanged" : "written"}`);

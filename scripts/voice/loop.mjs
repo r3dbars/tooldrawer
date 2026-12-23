@@ -1,7 +1,12 @@
 // One clean local candidate, one run directory. Serial phases keep model benchmarks isolated.
 // Each phase is scored (voice-loop records, scripts/loop/gate-scores.mjs), pass or fail.
 import { execFileSync } from "node:child_process";
+import { readArgs } from "../args.mjs";
 import { stepRunner, writeGateScores } from "../loop/gate-scores.mjs";
+readArgs("qa:voice:loop", `Usage: npm run qa:voice:loop
+
+Proves Text to Speech on one clean commit, one phase after the other: npm run check, then qa:voice with
+--quick, without a flag and with --bench, then qa:voice:gate. This takes long. Commit first.`);
 const git = (...args) => execFileSync("git", args, {encoding:"utf8"}).trim();
 const head = git("rev-parse","HEAD");
 const port = process.env.QA_PORT;

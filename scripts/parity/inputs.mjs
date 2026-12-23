@@ -22,7 +22,7 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 // canvas or data URL, a WAV from Float32 PCM at the fixture's rate as 16-bit mono.
 const BROWSER = {
   "transcribe.wav": { task: "transcribe", name: "clean", rate: 16000 },
-  "clean-audio.wav": { task: "clean-audio", name: "10dB", rate: 48000 },
+  "clean-audio.wav": { task: "cleanup", name: "10dB", rate: 48000 },
   "cutout.png": { task: "cutout", name: "striped" },
 };
 
@@ -33,8 +33,6 @@ async function inputPage(browser) {
   await page.route(ORIGIN + "/**", route => {
     const path = new URL(route.request().url()).pathname.slice(1);
     if (!path) return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Parity inputs</title>" });
-    // /verified-import.js imports this shared, side-effect-free reason mapper.
-    if (path === "telemetry/fallback.js") return route.fulfill({ path: "src/telemetry/fallback.js" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
     if (/^examples\/speech\/v1\/[a-z0-9_-]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });

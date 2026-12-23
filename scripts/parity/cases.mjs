@@ -1,6 +1,7 @@
 // The parity cases for each tool that runs on two or more surfaces (scripts/parity/inventory.mjs).
-// tests/parity.test.mjs fails when a tool's surfaces and its case's surfaces differ, so a tool
-// that gains a surface needs a case here before `npm run check` passes again.
+// A case lists each surface of its tool: in `surfaces` to compare it, or in `leftOut` with the
+// reason it cannot give the same result. tests/parity.test.mjs fails when one is missing, so a
+// tool that gains a surface needs a case here before `npm run check` passes again.
 //
 // Each case names the surfaces it runs on, its input and the kind of output it compares:
 //   wav    the saved audio: same sample rate and length, then sample differences
@@ -57,7 +58,8 @@ export const PARITY_CASES = named("first", {
   transcribe: transcribe("transcribe.wav"),
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
-  upscale: image("upscale", "upscale.png"),
+  upscale: { ...image("upscale", "upscale.png"), surfaces: ["panel", "directory", "cli", "local-mcp"],
+    leftOut: { web: "The website makes 4x with a larger model. The others make 3x." } },
   "add-captions": {
     // Also check each normal export against that surface's repeatable software render.
     encoder: true, softwareReference: true,
@@ -105,6 +107,8 @@ export const PARITY_CASES = named("first", {
   },
 });
 
+const ONLY_CLEANS = "Only cleans up. Choosing words needs the transcript.";
+
 // What people bring: a script of several sentences in another voice, and a stereo 44.1 kHz MP3 of
 // over a minute, which every surface has to decode, resample and split into parts. For video, a
 // sentence chosen by hand.
@@ -113,9 +117,9 @@ export const SECOND_CASES = named("second", {
   transcribe: transcribe("recording.mp3"),
   "clean-audio": cleanAudio("recording.mp3"),
   // Everything a person can do: delete a sentence in the transcript, remove the ums, then shorten
-  // the pause. `pageOnly` says why the package's surfaces are left out.
+  // the pause.
   "edit-video": {
-    ...VIDEO, surfaces: ["web", "panel", "directory"], pageOnly: "The command and the MCP tool only clean up. Choosing words needs the transcript.",
+    ...VIDEO, surfaces: ["web", "panel", "directory"], leftOut: { cli: ONLY_CLEANS, "local-mcp": ONLY_CLEANS },
     edit: { from: /^quick$/i, to: /^friday\W?$/i, gone: ["opening", "um"], kept: ["launch", "days", "question"] },
   },
 });

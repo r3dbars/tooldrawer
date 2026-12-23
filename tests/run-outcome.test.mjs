@@ -5,7 +5,7 @@ import {
   buildOutcome, outcomeText, outcomeContext, msBand, runEnded, resultSaved, setOutcomeSink, resetOutcomes,
   latestOutcome, OUTCOME_STATUSES, MS_BANDS, OUTPUT_KINDS, OUTCOME_STAGES, OUTCOME_KEY, OUTCOME_META,
 } from "../src/ui/run-outcome.js";
-import { ERROR_CODES } from "../src/telemetry/vocab.js";
+import { ERROR_CODES, ERROR_STAGES, RUN_MARK_STAGES } from "../src/telemetry/vocab.js";
 
 const RESULTS = ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"];
 const CANARIES = [
@@ -63,6 +63,11 @@ test("a failure keeps a fixed error code and stage, never the message", () => {
   assert.equal(buildOutcome({ tool: "cutout", result: "blocked", ms: 1 }).err_code, "sandbox_blocked");
   assert.equal(buildOutcome({ tool: "voice", result: "failed", ms: 1, info: { stage: "Jordan's file" } }).stage, undefined);
   assert.equal(buildOutcome({ tool: "voice", result: "failed", ms: 1, err: { code: "robin.vale@example.org" } }).err_code, "unknown");
+});
+
+test("the chat is told every stage a failed run can reach", () => {
+  for (const stage of [...ERROR_STAGES, ...RUN_MARK_STAGES])
+    assert.equal(buildOutcome({ tool: "upscale", result: "failed", ms: 1, info: { stage } }).stage, stage);
 });
 
 test("output kind comes from the tool or the saved file, and empty results say none", () => {

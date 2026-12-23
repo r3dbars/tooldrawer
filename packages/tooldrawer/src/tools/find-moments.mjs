@@ -1,20 +1,16 @@
 // Native Node implementation of Find Video Moments using onnxruntime-node,
 // sharp, and ffmpeg with TinyCLIP ViT-40M-32.
-import { execFile, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
-import { promisify } from "node:util";
+import { mkdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import ort from "onnxruntime-node";
 import sharp from "sharp";
-import { getCacheDir } from "../core/assets.mjs";
-import { inputError, ToolError, unsupportedError } from "../core/errors.mjs";
+import { inputError, ToolError } from "../core/errors.mjs";
 import {
   assertOutputFolder,
   assertOutputPathAllowed,
-  atomicWriteFile,
   ensureReadableFile,
   localPath,
+  resolveOutputPath,
   sha256,
   writeOutputFile,
 } from "../core/io.mjs";
@@ -39,19 +35,25 @@ import {
   rankQueryMoments,
   rgbToClipTensor,
 } from "../shared/find-moments/core.js";
-
-const execFileAsync = promisify(execFile);
+import {
+  checkAndProbeVideo,
+  emitProgress,
+  exportMomentClip,
+  exportMomentThumbnail,
+  extractAudioRmsStreaming,
+  formatFileStamp,
+  indexCachePath,
+  readIndexCache,
+  streamEncodeVideoFrames,
+  writeIndexCache,
+} from "./find-moments-media.mjs";
 
 const MODEL_FOLDER = "find-moments";
-const INDEX_CACHE_FOLDER = "find-moments-index";
 const TOOL_TITLE = "Find Video Moments";
 const PINS_SHARED = "find-moments-origins.json";
 const PINS_CHECKOUT = "../../../../src/tools/find-moments/origins.json";
 const MODEL_FILE = "onnx/model_quantized.onnx";
 const TOKENIZER_FILE = "tokenizer.json";
-const BATCH_SIZE = 8;
-const FRAME_BYTES = CLIP_SIZE * CLIP_SIZE * 3;
-const AUDIO_RATE = 16000;
 
 let cachedPinsPromise = null;
 let cachedRuntimeKey = null;
@@ -85,17 +87,6 @@ export async function findMomentsCacheStatus({ origins } = {}) {
 
 function round2(n) {
   return Math.round(n * 100) / 100;
-}
-
-function formatFileStamp(sec) {
-  const whole = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
-  const m = String(Math.floor(whole / 60)).padStart(2, "0");
-  const s = String(whole % 60).padStart(2, "0");
-  return `${m}m${s}s`;
-}
-
-function emitProgress(onProgress, event) {
-  if (typeof onProgress === "function") onProgress(event);
 }
 
 async function loadRuntime({ offline = false, signal, onProgress, origins } = {}) {
@@ -182,51 +173,6 @@ async function loadRuntime({ offline = false, signal, onProgress, origins } = {}
   }
 }
 
-function ffmpegMissingError(cause) {
-  return unsupportedError(
-    "Find Video Moments requires ffmpeg on PATH.",
-    "Install ffmpeg (for example `brew install ffmpeg` on macOS) and try again.",
-    cause ? { cause: cause.message } : undefined,
-  );
-}
-
-async function checkAndProbeVideo(inputPath, signal) {
-  signal?.throwIfAborted();
-  let stderr = "";
-  try {
-    await execFileAsync("ffmpeg", ["-hide_banner", "-i", inputPath], {
-      signal,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-  } catch (err) {
-    if (signal?.aborted) throw signal.reason;
-    if (err?.code === "ENOENT") throw ffmpegMissingError(err);
-    stderr = String(err?.stderr ?? "");
-  }
-
-  const hasVideo = /Stream\s+#\d+:\d+.*:\s+Video:/i.test(stderr);
-  if (!hasVideo) {
-    throw inputError(
-      `No readable video stream found in ${inputPath}.`,
-      "Pass a playable video file such as MP4, MOV, MKV, or WebM.",
-      { inputPath },
-    );
-  }
-  const hasAudio = /Stream\s+#\d+:\d+.*:\s+Audio:/i.test(stderr);
-  const durMatch = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
-  const durationSec = durMatch
-    ? Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3])
-    : null;
-  if (!(Number.isFinite(durationSec) && durationSec > 0)) {
-    throw inputError(
-      `Could not determine duration for ${inputPath}.`,
-      "Check that the video file is complete and playable.",
-      { inputPath },
-    );
-  }
-  return { durationSec, hasAudio };
-}
-
 async function encodeImageBatch(runtime, rgbBatch, signal) {
   signal?.throwIfAborted();
   const b = rgbBatch.length;
@@ -257,184 +203,6 @@ async function encodeImageBatch(runtime, rgbBatch, signal) {
     pixelTensor.dispose?.();
     out?.image_embeds?.dispose?.();
   }
-}
-
-async function streamEncodeVideoFrames(
-  runtime,
-  inputPath,
-  { fps, startSec, endSec, estimatedFrames, signal, onProgress },
-) {
-  signal?.throwIfAborted();
-  const args = ["-v", "error", "-nostdin"];
-  if (startSec > 0) args.push("-ss", String(startSec));
-  if (Number.isFinite(endSec) && endSec > startSec) args.push("-to", String(endSec));
-  args.push(
-    "-i",
-    inputPath,
-    "-vf",
-    `fps=${fps},scale=${CLIP_SIZE}:${CLIP_SIZE}:flags=bicubic`,
-    "-pix_fmt",
-    "rgb24",
-    "-f",
-    "rawvideo",
-    "pipe:1",
-  );
-
-  const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
-  let errText = "";
-  let spawnErr = null;
-  let exitCode = null;
-  child.stderr.on("data", (chunk) => {
-    if (errText.length < 4096) errText += chunk.toString("utf8");
-  });
-
-  const exitPromise = new Promise((resolve) => {
-    child.once("error", (err) => {
-      spawnErr = err;
-      resolve();
-    });
-    child.once("close", (code) => {
-      exitCode = code;
-      resolve();
-    });
-  });
-
-  const onAbort = () => {
-    try { child.kill("SIGKILL"); } catch {}
-    child.stdout.destroy();
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-
-  const embeddings = [];
-  let dim = 512;
-  let batch = [];
-  let frameBuf = Buffer.allocUnsafe(FRAME_BYTES);
-  let frameOffset = 0;
-  const estTotal = Math.max(1, Math.round(estimatedFrames || 1));
-
-  async function flushBatch() {
-    if (!batch.length) return;
-    const toEncode = batch;
-    batch = [];
-    const encoded = await encodeImageBatch(runtime, toEncode, signal);
-    dim = encoded.dim;
-    for (const emb of encoded.embeddings) embeddings.push(emb);
-    const done = embeddings.length;
-    const denom = Math.max(estTotal, done);
-    emitProgress(onProgress, {
-      stage: "index",
-      message: `Indexing video frames (${done}/${denom})`,
-      progress: 0.36 + 0.49 * Math.min(1, done / denom),
-    });
-  }
-
-  try {
-    for await (const chunk of child.stdout) {
-      signal?.throwIfAborted();
-      let offset = 0;
-      while (offset < chunk.length) {
-        const needed = FRAME_BYTES - frameOffset;
-        const take = Math.min(needed, chunk.length - offset);
-        chunk.copy(frameBuf, frameOffset, offset, offset + take);
-        frameOffset += take;
-        offset += take;
-        if (frameOffset === FRAME_BYTES) {
-          batch.push(frameBuf);
-          frameBuf = Buffer.allocUnsafe(FRAME_BYTES);
-          frameOffset = 0;
-          if (batch.length >= BATCH_SIZE) {
-            await flushBatch();
-          }
-        }
-      }
-    }
-    signal?.throwIfAborted();
-    await flushBatch();
-    await exitPromise;
-    signal?.throwIfAborted();
-
-    if (spawnErr) {
-      throw spawnErr?.code === "ENOENT" ? ffmpegMissingError(spawnErr) : spawnErr;
-    }
-    if (exitCode !== 0) {
-      throw inputError(
-        `Could not decode video frames from ${inputPath}.`,
-        errText.trim() || "Check that the file is a valid playable video.",
-      );
-    }
-    return { embeddings, dim };
-  } catch (err) {
-    if (child.exitCode === null && !child.killed) {
-      try { child.kill("SIGKILL"); } catch {}
-    }
-    child.stdout.destroy();
-    if (signal?.aborted) throw signal.reason || err;
-    throw err;
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    if (child.exitCode === null && !child.killed) {
-      try { child.kill("SIGKILL"); } catch {}
-    }
-  }
-}
-
-function extractAudioRmsStreaming(inputPath, stepSec, { startSec, endSec, signal }) {
-  return new Promise((resolve) => {
-    const args = ["-v", "error", "-nostdin"];
-    if (startSec > 0) args.push("-ss", String(startSec));
-    if (Number.isFinite(endSec) && endSec > startSec) args.push("-to", String(endSec));
-    args.push("-i", inputPath, "-vn", "-ac", "1", "-ar", String(AUDIO_RATE), "-f", "f32le", "pipe:1");
-
-    const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "ignore"] });
-    const samplesPerBin = Math.max(1, stepSec * AUDIO_RATE);
-    const rmsBins = [];
-    let carry = Buffer.alloc(0);
-    let sampleIdx = 0;
-    let curBin = 0;
-    let sumSq = 0;
-    let binCount = 0;
-
-    const onAbort = () => {
-      try { child.kill("SIGKILL"); } catch {}
-      resolve(null);
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-
-    child.stdout.on("data", (chunk) => {
-      const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
-      const usableBytes = buf.length - (buf.length % 4);
-      carry = usableBytes < buf.length ? Buffer.from(buf.subarray(usableBytes)) : Buffer.alloc(0);
-
-      for (let off = 0; off < usableBytes; off += 4) {
-        const sample = buf.readFloatLE(off);
-        const bin = Math.floor(sampleIdx / samplesPerBin);
-        while (curBin < bin) {
-          rmsBins.push(binCount > 0 ? Math.sqrt(sumSq / binCount) : 0);
-          sumSq = 0;
-          binCount = 0;
-          curBin++;
-        }
-        sumSq += sample * sample;
-        binCount++;
-        sampleIdx++;
-      }
-    });
-    child.on("error", () => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve(null);
-    });
-    child.on("close", (code) => {
-      signal?.removeEventListener("abort", onAbort);
-      if (signal?.aborted || code !== 0 || sampleIdx === 0) {
-        resolve(null);
-        return;
-      }
-      if (binCount > 0) {
-        rmsBins.push(Math.sqrt(sumSq / binCount));
-      }
-      resolve(rmsBins);
-    });
-  });
 }
 
 async function encodeTextQueries(runtime, queries, signal) {
@@ -518,188 +286,6 @@ async function encodeReferenceImage(runtime, imagePath, signal) {
     pixelTensor.dispose?.();
     out?.image_embeds?.dispose?.();
   }
-}
-
-function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, startSec, endSec }) {
-  const key = createHash("sha256")
-    .update(
-      JSON.stringify({
-        v: 1,
-        model: modelSha256,
-        file: filePath,
-        size,
-        mtimeMs: Math.round(mtimeMs),
-        fps: Math.round(fps * 1000) / 1000,
-        startSec: Math.round(startSec * 1000) / 1000,
-        endSec: endSec === null ? null : Math.round(endSec * 1000) / 1000,
-      }),
-    )
-    .digest("hex");
-  return join(getCacheDir(), INDEX_CACHE_FOLDER, `${key}.json`);
-}
-
-async function readIndexCache(cachePath) {
-  try {
-    const raw = JSON.parse(await readFile(cachePath, "utf8"));
-    if (raw?.v !== 1 || !Array.isArray(raw.timestamps) || typeof raw.embeddingsBase64 !== "string") {
-      return null;
-    }
-    const dim = Number(raw.dim);
-    const count = raw.timestamps.length;
-    if (!(dim > 0 && count > 0)) return null;
-    const buf = Buffer.from(raw.embeddingsBase64, "base64");
-    if (buf.byteLength !== count * dim * 4) return null;
-    const flat = new Float32Array(buf.buffer, buf.byteOffset, count * dim);
-    const frames = [];
-    for (let i = 0; i < count; i++) {
-      frames.push({
-        t: raw.timestamps[i],
-        embedding: flat.slice(i * dim, (i + 1) * dim),
-        audioRms: Array.isArray(raw.audioRms) ? raw.audioRms[i] : null,
-      });
-    }
-    return { durationSec: raw.durationSec, fps: raw.fps, frames };
-  } catch {
-    return null;
-  }
-}
-
-async function writeIndexCache(cachePath, { durationSec, fps, frames, dim }) {
-  try {
-    const flat = new Float32Array(frames.length * dim);
-    const timestamps = new Array(frames.length);
-    const audioRms = new Array(frames.length);
-    let hasAudio = false;
-    for (let i = 0; i < frames.length; i++) {
-      timestamps[i] = frames[i].t;
-      flat.set(frames[i].embedding, i * dim);
-      audioRms[i] = frames[i].audioRms;
-      if (frames[i].audioRms !== null) hasAudio = true;
-    }
-    const bytes = Buffer.from(flat.buffer, flat.byteOffset, flat.byteLength);
-    const payload = JSON.stringify({
-      v: 1,
-      durationSec,
-      fps,
-      dim,
-      timestamps,
-      audioRms: hasAudio ? audioRms : null,
-      embeddingsBase64: bytes.toString("base64"),
-    });
-    await atomicWriteFile(cachePath, payload);
-  } catch {
-    // Cache write failures must never break indexing.
-  }
-}
-
-async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal }) {
-  const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths: [inputPath] });
-  const dir = dirname(target);
-  await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp.mp4`);
-  const duration = Math.max(0.5, endSec - startSec);
-  const args = [
-    "-v",
-    "error",
-    "-nostdin",
-    "-y",
-    "-ss",
-    String(Math.max(0, startSec)),
-    "-t",
-    String(duration),
-    "-i",
-    inputPath,
-    "-map",
-    "0:v:0",
-    "-map",
-    "0:a?",
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-crf",
-    "20",
-    "-pix_fmt",
-    "yuv420p",
-    "-c:a",
-    "aac",
-    "-b:a",
-    "128k",
-    "-af",
-    "aresample=async=1:first_pts=0",
-    "-avoid_negative_ts",
-    "make_zero",
-    "-movflags",
-    "+faststart",
-    tmp,
-  ];
-  let renamed = false;
-  try {
-    await execFileAsync("ffmpeg", args, { signal, maxBuffer: 4 * 1024 * 1024 });
-    signal?.throwIfAborted();
-    if (overwrite) {
-      await rename(tmp, target);
-      renamed = true;
-    } else {
-      try {
-        await link(tmp, target);
-      } catch (err) {
-        if (err?.code === "EEXIST") {
-          throw inputError(
-            `Output file already exists: ${target}`,
-            "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-            { path: target },
-          );
-        }
-        if (await lstat(target).then(() => true, () => false)) {
-          throw inputError(
-            `Output file already exists: ${target}`,
-            "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-            { path: target },
-          );
-        }
-        signal?.throwIfAborted();
-        await rename(tmp, target);
-        renamed = true;
-      }
-    }
-    const info = await stat(target);
-    return { path: target, bytes: info.size };
-  } finally {
-    if (!renamed) {
-      await rm(tmp, { force: true }).catch(() => {});
-    }
-  }
-}
-
-async function exportMomentThumbnail(inputPath, outPath, peakSec, { overwrite, signal }) {
-  const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths: [inputPath] });
-  const { stdout } = await execFileAsync(
-    "ffmpeg",
-    [
-      "-v",
-      "error",
-      "-nostdin",
-      "-ss",
-      String(Math.max(0, peakSec)),
-      "-i",
-      inputPath,
-      "-frames:v",
-      "1",
-      "-f",
-      "image2pipe",
-      "-vcodec",
-      "png",
-      "pipe:1",
-    ],
-    { signal, encoding: "buffer", maxBuffer: 25 * 1024 * 1024 },
-  );
-  const jpeg = await sharp(stdout)
-    .resize({ width: 640, withoutEnlargement: true })
-    .jpeg({ quality: 84 })
-    .toBuffer();
-  await writeOutputFile(target, jpeg, { overwrite, inputPaths: [inputPath], signal });
-  return { path: target, bytes: jpeg.length };
 }
 
 /**
@@ -793,7 +379,7 @@ export async function findMoments({
   else if (highlights) mode = "highlights";
 
   const jsonOutputPath = outputPath
-    ? await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [input] })
+    ? await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "json", "-moments"), { overwrite, inputPaths: [input] })
     : null;
   const clipsDir = exportClipsDir ? localPath(exportClipsDir) : null;
   if (clipsDir) await assertOutputFolder(clipsDir);
@@ -853,11 +439,12 @@ export async function findMoments({
       : Promise.resolve(null);
 
     const [{ embeddings, dim }, audioRms] = await Promise.all([
-      streamEncodeVideoFrames(runtime, input, {
+      streamEncodeVideoFrames(input, {
         fps: resolvedFps,
         startSec: rangeStart,
         endSec: effectiveEnd,
         estimatedFrames,
+        encodeBatch: (rgbBatch, batchSignal) => encodeImageBatch(runtime, rgbBatch, batchSignal),
         signal,
         onProgress,
       }),

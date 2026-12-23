@@ -28,7 +28,7 @@ import { sameEncoderInput } from "./encoder.mjs";
 // Every surface is deterministic, so the runs agree exactly and the limit is that value, rounded
 // up in its second significant digit: a change that widens the gap fails.
 export const TOLERANCES = {
-  // The website's CPU voice runs Kokoro in the app's own graph engine (src/tools/kokoro-js); the
+  // The website's CPU voice runs Kokoro through the npm library kokoro-js in WebAssembly; the
   // package runs the same Q8 model in onnxruntime-node. Same tokens, same style vector, but the
   // duration predictor rounds differently, so the take is 125 ms longer in Node and every sample
   // after the first shifted word moves. Samples cannot be compared; the words heard and the length can.

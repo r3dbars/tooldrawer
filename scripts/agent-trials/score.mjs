@@ -133,6 +133,15 @@ export function summarize(results) {
 }
 
 export const TARGETS = { success_rate: 0.9, false_use_rate: 0.05 };
+
+// 0: every measured setup met the targets. 1: one missed them. 2: none was measured, because each
+// could not start, was stopped by a limit or had no task, so the run is neither a pass nor a miss.
+export function exitCode(setups) {
+  const measured = setups.filter(s => !s.unavailable && !s.stopped && s.runs);
+  if (!measured.length) return 2;
+  return measured.some(({ summary }) => (summary.success_rate ?? 1) < TARGETS.success_rate || (summary.false_use_rate ?? 0) > TARGETS.false_use_rate) ? 1 : 0;
+}
+
 const label = s => String(s).toLowerCase().replace(/[^a-z0-9_.:-]/g, "-").slice(0, 64);
 
 // Score records: one set per setup (metric prefixed with the setup label) and per tool.

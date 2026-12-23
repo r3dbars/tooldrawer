@@ -118,7 +118,7 @@ npx -y tooldrawer transcribe kite.wav
 
 Play `kite.wav` and compare it with the transcript. You should see “The red kite sailed over the dunes.”
 
-The [npm package](https://www.npmjs.com/package/tooldrawer) runs seven of the eight website tools in version 0.9.0 or later. Add Captions is available only through the website or a hosted panel. Run `npx -y tooldrawer list` to see which tools your copy has. [Compare versions](docs/agent-cli.md#which-tools-are-installed).
+The [npm package](https://www.npmjs.com/package/tooldrawer) runs all eight website tools in version 0.10.0 or later. Reframe Video and batch jobs need 0.9.0 or later. Run `npx -y tooldrawer list` to see which tools your copy has. [Compare versions](docs/agent-cli.md#which-tools-are-installed).
 
 To cut the ums and long pauses out of an English video, use version 0.8.0 or later with Google Chrome on a Mac or Windows computer.
 
@@ -166,7 +166,7 @@ npx -y tooldrawer batch meetings/ --steps transcribe -o transcripts --json
 
 The reply gives counts and a manifest path. The words stay in the files until the agent needs them. Run the same command to resume, or use `run_batch` through local MCP. For a folder of interviews that need shorter pauses and matching subtitles, use `--steps edit-video,transcribe --format srt` with a separate output folder.
 
-[Explore eight agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
+[Explore the agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
 
 [Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)
 

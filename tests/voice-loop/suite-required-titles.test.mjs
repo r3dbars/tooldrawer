@@ -1,10 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { buildListing } from "../../scripts/qa/flows.mjs";
 import { requiredTitles, verifySuite } from "../../scripts/voice/qa.mjs";
 
 const clean = (extra = {}) => ({ expected: 0, unexpected: 0, flaky: 0, skipped: 0, ...extra });
 const once = () => ({ status: "expected", results: [{ status: "passed", retry: 0 }] });
 const report = (specs, stats) => ({ stats: clean(stats), suites: [{ title: "voice.spec.mjs", specs }] });
+
+test("every required title is in the name of a browser test", async () => {
+  const { flows } = await buildListing([]);
+  const titles = [...new Set(["quick", "sweep", "bench"].flatMap(requiredTitles))];
+  assert.deepEqual(titles.filter(title => !flows.some(flow => flow.title.includes(title))), [], "renamed or deleted: update scripts/voice/titles.mjs");
+});
 
 test("each required title passing in its own test certifies quick and sweep", () => {
   for (const mode of ["quick", "sweep"]) {
@@ -20,6 +27,13 @@ test("one passing test cannot satisfy several unrelated required titles", () => 
     const data = report([{ title, tests: [once()] }], { expected: 1 });
     assert.throws(() => verifySuite(data, mode), /Incomplete Voice suite/, mode);
   }
+});
+
+test("a skipped test fails the sweep by name, even when every required one passed", () => {
+  const names = requiredTitles("sweep");
+  const data = report([...names.map(title => ({ title, tests: [once()] })), { title: "needs a saved model", tests: [{ status: "skipped", results: [] }] }],
+    { expected: names.length, skipped: 1 });
+  assert.throws(() => verifySuite(data, "sweep"), /^Error: Incomplete Voice suite\. Failed, flaky or skipped: needs a saved model\.$/);
 });
 
 test("a test that only passed on retry cannot satisfy a required title", () => {

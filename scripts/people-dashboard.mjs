@@ -1,6 +1,8 @@
 // The top dashboard: what people do with ToolDrawer, in one place. Offline definitions.
 // scripts/posthog-publish.mjs saves the new tables and attaches the shared charts by name.
-import { pathToFileURL } from "node:url";
+//
+//   node scripts/people-dashboard.mjs   prints them as JSON
+import { isMain, readArgs } from "./args.mjs";
 import { ADOPTION_SQL } from "./posthog-scope.mjs";
 
 export const dashboard = {
@@ -56,5 +58,7 @@ export const shared = [
 // Tile order on the dashboard.
 export const order = [insights[0].name, insights[1].name, ...shared];
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   console.log(JSON.stringify({ dashboard, insights, shared }, null, 2));
+}

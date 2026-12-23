@@ -30,6 +30,12 @@ export const websiteIntros = Object.freeze({
   "remove-music": "Separate voice from background music and save a clean voice track.",
 });
 
+// The catalog describes each tool as it runs in chat and in the terminal. The website's
+// upscaler is a larger model, so the website has its own facts for it.
+export const websiteFacts = Object.freeze({
+  upscale: { model: "Real-ESRGAN General x4v3", size: "8 MB", tagline: websiteIntros.upscale },
+});
+
 export const websiteArt = id => `<img alt="" width="60" height="42" src="/art/tools/${id}.svg">`;
 
 export function websiteIcon(id) {

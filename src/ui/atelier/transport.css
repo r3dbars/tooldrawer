@@ -1,4 +1,4 @@
-/* Standalone audio controls. Keep the original key travel and canvas sizing. */
+/* Audio controls on tool pages and in chat. Keep the original key travel and canvas sizing. */
 @media screen {
   .standalone
     :is(.td-keys, .td-review, .tx-screen, .tx-status-deck, [data-panel="voice"] .deck) {

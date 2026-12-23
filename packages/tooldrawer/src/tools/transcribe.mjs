@@ -491,7 +491,7 @@ export async function transcribe({
 } = {}) {
   signal?.throwIfAborted();
 
-  const savedFormat = transcriptFormat(format, typeof outputPath === "string" ? outputPath.trim() : outputPath);
+  const savedFormat = transcriptFormat(format, outputPath);
   const clampedChunkSec = normalizeChunkSec(chunkSec);
 
   const hasOutputPath = outputPath !== undefined && outputPath !== null && outputPath !== "";

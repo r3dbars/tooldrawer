@@ -2,27 +2,36 @@
 // Change-aware fast check for agent loops. Finds the files changed against the merge base with
 // origin/dev plus the working tree, maps them to the unit tests and checks that cover them and
 // runs only those. `npm run check` stays the final gate before handoff.
-//
-//   npm run check:fast                     changed files against origin/dev
-//   npm run check:fast -- --dry-run        list the plan and why, run nothing
-//   npm run check:fast -- --files a,b      pretend only these files changed
-//   npm run check:fast -- --all            every unit test and every mapped check
-//   npm run check:fast -- --base <ref>     compare with another ref
-//   npm run check:fast -- --json           print the plan (and results) as JSON
+// Options: USAGE below, or `npm run check:fast -- --help`.
 //
 // Coverage comes mostly from a static scan: a test covers a file when it imports it or names
 // its path in a string, directly or through other files. The scan is cached in dist/check-fast.
 // CHECKS below adds the coverage an import scan cannot see. See docs/agent-loop.md.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { once } from "node:events";
-import { setTimeout as delay } from "node:timers/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { setImmediate as yieldNow } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
+import { guardArgs, isMain } from "./args.mjs";
+import { withLocalWorker } from "./local-worker.mjs";
+import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
+import { inRepo } from "./test-results.mjs";
+
+const USAGE = `npm run check:fast                     the tests and checks that cover what changed since origin/dev
+npm run check:fast -- --direct         only the tests that name a changed file themselves (seconds)
+npm run check:fast -- --dry-run        list the plan and why, run nothing
+npm run check:fast -- --files a,b      pretend only these files changed
+npm run check:fast -- --all            every unit test and every mapped check
+npm run check:fast -- --base <ref>     compare with another ref
+npm run check:fast -- --json           print the plan (and results) as JSON
+npm run check:fast -- --no-scores      do not write score records
+
+Which tests cover a file: npm run check:fast -- --direct --dry-run --files <file>
+Exit status: 0 everything passed, 1 something failed, 2 the command could not run.`;
 
 const posix = path.posix;
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -34,9 +43,16 @@ const MAX_SCAN_BYTES = 2_000_000;
 // Must match the "test" script in package.json (a unit test checks this).
 export const UNIT_TESTS = [/^tests\/[^/]+\.test\.mjs$/, /^tests\/voice-loop\/[^/]+\.test\.mjs$/];
 export const isUnitTest = f => UNIT_TESTS.some(r => r.test(f));
-export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs"];
+// The CLI package's own tests. The package-tests check runs them all; --direct picks from them.
+const PACKAGE = "packages/tooldrawer/";
+const isPackageTest = f => /^packages\/tooldrawer\/test\/[^/]+\.test\.mjs$/.test(f);
+// No unit test takes near five minutes, so a wait that never ends fails and names the test. A loop that never
+// gives control back does not end: the reporter names its file every minute. package.json has the same flags.
+export const TEST_FLAGS = ["--test", "--test-timeout=300000"];
+// These hold for the whole repo, so the scan ties no single change to them.
+export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs", "tests/source-rules.test.mjs", "tests/tool-facts.test.mjs"];
 // Changes the map cannot judge: dependencies, the build itself. Run every unit test.
-export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", "bunfig.toml", ".node-version", ".nvmrc"];
+export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", ".bun-version"];
 // Generated outputs and the inputs that produce them. The scan follows these like imports, and
 // a change that reaches one rebuilds the UI before tests run.
 export const GENERATED = {
@@ -48,26 +64,36 @@ export const GENERATED = {
   "public/edit-video-runtime/reframe-worker.js": ["scripts/edit-video-runtime.mjs", "src/tools/reframe-video/worker.js"],
 };
 
+// The module that draws each tool's panel. A change that reaches one can break what a person sees,
+// and nothing here opens a browser, so the summary names the flows to run.
+export const PANELS = {
+  voice: "src/tools/voice.js", transcribe: "src/tools/transcribe.js", "clean-audio": "src/tools/sound.js",
+  cutout: "src/tools/local-vision.js", upscale: "src/tools/photos.js", "edit-video": "src/tools/edit-video.js",
+  "add-captions": "src/tools/edit-video/captions.js", "reframe-video": "src/tools/reframe-video.js",
+  "find-moments": "src/tools/find-moments.js", "identify-speakers": "src/tools/identify-speakers.js",
+  "remove-music": "src/tools/remove-music.js",
+};
+
 const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];
-// Fixture sets scored by tests/discovery-bench.mjs (DISCOVERY_SETS there holds their thresholds).
-export const DISCOVERY_SET_NAMES = ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"];
+const DISCOVERY_SET_NAMES = Object.keys(DISCOVERY_SETS);
 
 // Checks beyond `node --test`. A check runs when a changed file is under one of `paths`, or when
 // a changed file is reachable from one of `roots` (only directly when `shallow`).
-// `worker: true` checks run against one local Worker, started once.
+// `worker: true` checks run against one local Worker, started once. `quick: true` checks take well
+// under a second, so --direct runs them too.
 export const CHECKS = [
-  { id: "add-model", run: [["node", "scripts/add-model.mjs", "--check"]],
+  { id: "add-model", quick: true, run: [["node", "scripts/add-model.mjs", "--check"]],
     roots: ["scripts/add-model.mjs"], paths: ["src/tools/model-files.json"] },
-  { id: "sync-cli-shared", run: [["node", "scripts/sync-cli-shared.mjs", "--check"]],
+  { id: "sync-cli-shared", quick: true, run: [["node", "scripts/sync-cli-shared.mjs", "--check"]],
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
   { id: "package-tests", run: [["npm", "test", "--prefix", "packages/tooldrawer"]],
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
   { id: "discovery", run: DISCOVERY_SET_NAMES.map(set => ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set]),
     roots: ["tests/discovery-bench.mjs"], paths: DISCOVERY_SET_NAMES.map(set => `tests/${set}/`) },
-  { id: "search-model", run: [["node", "scripts/build-search-model.mjs", "--check"]],
+  { id: "search-model", quick: true, run: [["node", "scripts/build-search-model.mjs", "--check"]],
     roots: ["scripts/build-search-model.mjs"], paths: [...DISCOVERY_SET_NAMES.map(set => `tests/${set}/`), "src/tools/search-terms.js"] },
   { id: "metrics-smoke", run: [["node", "tests/metrics-smoke.mjs"]], roots: ["tests/metrics-smoke.mjs"] },
-  { id: "wrangler-dry-run", run: [["wrangler", "deploy", "--dry-run"]],
+  { id: "wrangler-dry-run", run: [["npm", "run", "check:worker"]],
     roots: ["src/worker/index.js"], paths: ["src/worker/", "wrangler.toml"] },
   { id: "mcp-smoke", worker: true, run: [["node", "tests/mcp-smoke.mjs", "$BASE"]],
     roots: ["tests/mcp-smoke.mjs"], paths: WORKER_PATHS },
@@ -83,7 +109,7 @@ export const CHECKS = [
 
 // ---- Static scan ---------------------------------------------------------------------------
 
-function walk(node, visit) {
+export function walk(node, visit) {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) { for (const n of node) walk(n, visit); return; }
   if (typeof node.type === "string") visit(node);
@@ -148,11 +174,13 @@ export function makeIndex(files) {
 
 // Resolve one string from `from` to a repo file or directory, or null.
 export function resolveRef(ref, from, index, { isImport = false } = {}) {
+  // "../src/ui/sfx.js?test=1" loads a fresh copy of that file.
+  if (/^\.\.?\//.test(ref ?? "")) ref = ref.replace(/[?#].*$/, "");
   if (!ref || /[\s*?<>|"'`\\{}]/.test(ref) || /^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.startsWith("/") || ref.startsWith("#")) return null;
   const fromDir = posix.dirname(from);
   const relative = ref.startsWith("./") || ref.startsWith("../");
   if (isImport && !relative) return null; // a package, not a repo file
-  const candidates = relative ? [posix.join(fromDir, ref)] : (ref.includes("/") || /\.[A-Za-z0-9]+$/.test(ref) || ref === "LICENSE")
+  const candidates = relative ? [posix.join(fromDir, ref)] : (ref.includes("/") || /\.[A-Za-z0-9]+$/.test(ref) || index.files.has(ref))
     ? [posix.normalize(ref), posix.join(fromDir, ref)] : [];
   for (const raw of candidates) {
     const c = raw.replace(/\/+$/, "");
@@ -165,6 +193,12 @@ export function resolveRef(ref, from, index, { isImport = false } = {}) {
   if (isImport) return { file: posix.join(fromDir, ref) };
   return null;
 }
+
+// A folder named outside a test is often a list of places, not something the file reads: gate
+// paths, templates, the archive for another host (scripts/fleet/plan.mjs). Following those would
+// select half the suite for a one-line change. So a whole top-level folder ("tests/", "src/") does
+// not count there.
+const onlyLists = (file, dir) => !isUnitTest(file) && (!dir.includes("/") || file === "scripts/fleet/plan.mjs");
 
 // files: repo-relative paths. refsOf(file) -> {imports, literals} for scannable files.
 export function buildGraph(files, refsOf) {
@@ -180,7 +214,7 @@ export function buildGraph(files, refsOf) {
       for (const r of list) {
         const hit = resolveRef(r, f, index, { isImport });
         if (hit?.file && hit.file !== f) out(f).add(hit.file);
-        else if (hit?.dir) dirEdges.push([f, hit.dir]);
+        else if (hit?.dir) dirEdges.push([f, hit.dir, onlyLists(f, hit.dir)]);
       }
     }
   }
@@ -191,20 +225,23 @@ export function buildGraph(files, refsOf) {
 }
 
 // Who depends on `file`, including through directory references. Works for deleted files too.
-function dependents(graph, file) {
+function dependents(graph, file, lists) {
   const out = new Set(graph.reverse.get(file) ?? []);
-  for (const [from, dir] of graph.dirEdges) if (file.startsWith(dir + "/")) out.add(from);
+  for (const [from, dir, listOnly] of graph.dirEdges) if (file.startsWith(dir + "/") && (lists || !listOnly)) out.add(from);
   return out;
 }
 
-// Everything that depends on any changed file. Map: file -> {changed, via} (the hop it came from).
-export function affected(graph, changed) {
+// Everything that depends on any changed file. Map: file -> {changed, via, hops} (the hop it came from).
+// `lists: true` also follows folders that a file only lists, for callers that must not miss a reader.
+export function affected(graph, changed, { lists = false } = {}) {
   const seen = new Map(changed.map(f => [f, { changed: f, via: null, hops: 0 }]));
   const queue = [...changed];
   while (queue.length) {
     const f = queue.shift();
     const why = seen.get(f);
-    for (const d of dependents(graph, f)) {
+    // A test is an end point. Another test that names it does not run its code.
+    if (why.hops && isUnitTest(f)) continue;
+    for (const d of dependents(graph, f, lists)) {
       if (seen.has(d)) continue;
       seen.set(d, { changed: why.changed, via: why.hops ? f : null, hops: why.hops + 1 });
       queue.push(d);
@@ -218,32 +255,37 @@ function directRefs(graph, file) {
   return out;
 }
 
-// Decide what to run. Returns { mode, reasons, tests: [{file, why}], checks: [{id, why}], build, uncovered }.
-export function plan({ changed, graph, unitTests, all = false, checks = CHECKS }) {
+// Decide what to run. Returns { mode, reasons, tests: [{file, why, hops}], checks: [{id, why}], build,
+// uncovered, browser }. `browser` lists the tools whose panel the change reaches. `stale` says why the
+// UI build on disk is old whatever changed (staleBuild).
+export function plan({ changed, graph, unitTests, all = false, direct = false, stale = null, checks = CHECKS }) {
   const reasons = [];
   const tests = new Map();
   const chosen = new Map();
   let mode = "selected";
   const triggers = changed.filter(f => FULL_TRIGGERS.includes(f));
   if (all) { mode = "all"; reasons.push("--all: every unit test and every mapped check"); }
+  else if (direct) { mode = "direct"; reasons.push("--direct: only tests that name a changed file themselves, and the checks that take under a second"); }
   else if (triggers.length) { mode = "full-tests"; reasons.push(`${triggers.join(", ")} changed: the map cannot judge this, running every unit test`); }
 
   const hit = affected(graph, changed);
-  if (mode !== "selected") for (const t of unitTests) tests.set(t, mode === "all" ? "--all" : "full fallback");
-  for (const [f, why] of hit) {
-    if (!isUnitTest(f) || tests.has(f) || !unitTests.includes(f)) continue;
-    tests.set(f, why.hops === 0 ? "changed" : why.via ? `${why.changed} via ${why.via}` : `imports or reads ${why.changed}`);
+  const everything = mode === "all" || mode === "full-tests";
+  if (everything) for (const t of unitTests) tests.set(t, { why: mode === "all" ? "--all" : "full fallback", hops: 0 });
+  for (const [f, { changed: from, via, hops }] of hit) {
+    if (tests.has(f) || !(unitTests.includes(f) || (direct && isPackageTest(f) && graph.files.has(f))) || (direct && hops > 1)) continue;
+    tests.set(f, { why: hops === 0 ? "changed" : via ? `${from} via ${via}` : `imports or reads ${from}`, hops });
   }
-  for (const t of ALWAYS_TESTS) if (!tests.has(t)) tests.set(t, "always run");
+  if (!direct) for (const t of ALWAYS_TESTS) if (!tests.has(t)) tests.set(t, { why: "always run", hops: Infinity });
 
   for (const c of checks) {
     if (all) { chosen.set(c.id, "--all"); continue; }
+    if (direct && !c.quick) continue;
     const byPath = changed.find(f => (c.paths ?? []).some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
     if (byPath) { chosen.set(c.id, `${byPath} is in its paths`); continue; }
     for (const root of c.roots ?? []) {
       if (c.shallow) {
-        const direct = directRefs(graph, root);
-        const f = changed.find(x => direct.has(x));
+        const named = directRefs(graph, root);
+        const f = changed.find(x => named.has(x));
         if (f) { chosen.set(c.id, `${root} names ${f}`); break; }
       } else if (hit.has(root)) {
         const why = hit.get(root);
@@ -254,13 +296,23 @@ export function plan({ changed, graph, unitTests, all = false, checks = CHECKS }
   }
 
   const generated = Object.keys(GENERATED).filter(g => hit.has(g));
-  const build = all || mode === "full-tests" ? { needed: true, why: mode === "all" ? "--all" : "full fallback" }
-    : generated.length ? { needed: true, why: `${hit.get(generated[0]).changed} feeds ${generated[0]}` } : { needed: false, why: "no change reaches the UI build" };
+  const nearest = generated.sort((a, b) => hit.get(a).hops - hit.get(b).hops)[0];
+  const old = nearest ? `${hit.get(nearest).changed} feeds ${nearest}` : stale;
+  // --direct builds only for a test that would read the old build.
+  const readsBuild = direct && old && affected(graph, Object.keys(GENERATED));
+  const build = everything ? { needed: true, why: mode === "all" ? "--all" : "full fallback" }
+    : !old ? { needed: false, why: "no change reaches the UI build" }
+    : readsBuild && ![...tests.keys()].some(t => readsBuild.has(t)) ? { needed: false, why: "no selected test reads the UI build" }
+    : { needed: true, why: old };
+
+  // A style or template change reaches the page without passing through a panel module.
+  const panels = Object.keys(PANELS).filter(id => hit.has(PANELS[id]));
+  const browser = hit.has("src/worker/html.generated.js") ? (panels.length ? panels : Object.keys(PANELS)) : [];
 
   // A changed file nothing selected depends on. Docs-only or untested code shows up here.
   const covering = new Set([...tests.keys()].filter(t => !ALWAYS_TESTS.includes(t) || changed.includes(t)));
   const checkRoots = checks.filter(c => chosen.has(c.id));
-  const uncovered = mode !== "selected" ? [] : changed.filter(f => {
+  const uncovered = everything ? [] : changed.filter(f => {
     const a = affected(graph, [f]);
     if ([...covering].some(t => a.has(t))) return false;
     return !checkRoots.some(c => (c.paths ?? []).some(p => p.endsWith("/") ? f.startsWith(p) : f === p)
@@ -269,9 +321,10 @@ export function plan({ changed, graph, unitTests, all = false, checks = CHECKS }
 
   return {
     mode, reasons,
-    tests: [...tests].map(([file, why]) => ({ file, why })).sort((a, b) => a.file.localeCompare(b.file)),
+    // Nearest first: the tests that name the change head the list.
+    tests: [...tests].map(([file, { why, hops }]) => ({ file, why, hops })).sort((a, b) => a.hops - b.hops || a.file.localeCompare(b.file)),
     checks: checks.filter(c => chosen.has(c.id)).map(c => ({ id: c.id, why: chosen.get(c.id) })),
-    build, uncovered,
+    build, uncovered, browser,
   };
 }
 
@@ -292,7 +345,7 @@ export function sealPlan(p, sealed, { graph, files, source, checks = CHECKS }) {
   if (!sealed.length) return p;
   const tokens = [...new Set(sealed.map(sealedToken).filter(Boolean))];
   const under = f => sealed.some(s => s.endsWith("/") ? f.startsWith(s) : f === s);
-  const reach = affected(graph, files.filter(under));
+  const reach = affected(graph, files.filter(under), { lists: true });
   const named = f => { try { const t = source(f); return tokens.some(k => t.includes(k)); } catch { return false; } };
   const tests = p.tests.filter(t => under(t.file) || reach.has(t.file) || named(t.file));
   const byId = new Map(checks.map(c => [c.id, c]));
@@ -312,6 +365,9 @@ export function sealPlan(p, sealed, { graph, files, source, checks = CHECKS }) {
 
 // ---- Repo access ---------------------------------------------------------------------------
 
+// A mistake in how the command was called: the message is enough, a stack would bury it.
+class UsageError extends Error {}
+
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 const lines = s => s.split("\n").map(x => x.trim()).filter(Boolean);
 
@@ -320,11 +376,16 @@ export function repoFiles() {
     .filter(f => existsSync(path.join(ROOT, f)));
 }
 
+// A clone of the public repository has main and no dev.
+const BASE_REFS = ["origin/dev", "dev", "origin/main", "main"];
+
 export function changedFiles(baseRef) {
   let base = null, against = null;
-  for (const ref of baseRef ? [baseRef] : ["origin/dev", "dev"]) {
+  for (const ref of baseRef ? [baseRef] : BASE_REFS) {
     try { base = git("merge-base", "HEAD", ref); against = ref; break; } catch {}
   }
+  // Without this, a mistyped ref would check the working tree alone and call the branch passed.
+  if (baseRef && !base) throw new UsageError(`--base ${baseRef}: no commit in this repository has that name or shares history with HEAD.`);
   const committed = base ? lines(git("diff", "--name-only", "--no-renames", base, "HEAD")) : [];
   const working = lines(git("diff", "--name-only", "--no-renames", "HEAD"));
   const untracked = lines(git("ls-files", "--others", "--exclude-standard"));
@@ -358,80 +419,70 @@ export function loadGraph(files, { cacheFile = path.join(ROOT, OUT_DIR, "graph.j
   return { graph, scanned, cached: Object.keys(next).length - scanned };
 }
 
-// ---- Running -------------------------------------------------------------------------------
-
-// Per-file outcome from node's junit report: file -> "pass" | "fail".
-export function junitResults(xml, root = ROOT) {
-  const out = new Map();
-  for (const m of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
-    const file = /\sfile="([^"]*)"/.exec(m[1])?.[1];
-    if (!file) continue;
-    const rel = path.relative(root, file).split(path.sep).join("/");
-    const failed = /<failure\b/.test(m[2] ?? "");
-    if (failed) out.set(rel, "fail");
-    else if (!out.has(rel)) out.set(rel, "pass");
+// Git ignores the UI build, so a pull or a branch switch leaves the old one behind. Says which file is
+// newer than it, or null. A build that is only made again costs seconds, so file times are enough here.
+export function staleBuild(graph, time = f => statSync(path.join(ROOT, f), { throwIfNoEntry: false })?.mtimeMs) {
+  const built = time("src/worker/html.generated.js");
+  if (!built) return "there is no UI build yet";
+  const inputs = new Set(Object.keys(GENERATED));
+  for (const f of inputs) {
+    for (const to of graph.edges.get(f) ?? []) inputs.add(to);
+    for (const [from, dir, listOnly] of graph.dirEdges) if (from === f && !listOnly) for (const to of graph.files) if (to.startsWith(dir + "/")) inputs.add(to);
   }
-  return out;
+  const newer = [...inputs].find(f => !(f in GENERATED) && time(f) > built);
+  return newer ? `${newer} is newer than the UI build` : null;
 }
+
+// ---- Running -------------------------------------------------------------------------------
 
 // With --json, stdout carries only the JSON summary; child output goes to stderr.
 let childStdio = "inherit";
-const runStep = (cmd, args) => spawnSync(cmd, args, { cwd: ROOT, stdio: childStdio }).status === 0;
+// NODE_TEST_CONTEXT is how node marks a test process; a runner started inside one would skip its files.
+const runStep = (cmd, args, { cwd = ROOT, stdio = childStdio } = {}) =>
+  spawnSync(cmd, args, { cwd, stdio, env: { ...process.env, NODE_TEST_CONTEXT: undefined } }).status === 0;
 
-async function withLocalWorker(fn) {
-  const socket = createServer().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const port = String(socket.address().port);
-  socket.close();
-  await once(socket, "close");
-  const server = spawn("wrangler", [
-    "dev", "tests/runtime-worker.js", "--local", "--ip", "127.0.0.1", "--port", port,
-    "--inspector-port", "0", "--local-upstream", "127.0.0.1:" + port,
-    "--persist-to", OUT_DIR + "/worker", "--show-interactive-dev-session=false",
-  ], { cwd: ROOT, stdio: ["ignore", "ignore", 2], detached: true });
-  const stop = () => { try { process.kill(-server.pid, "SIGTERM"); } catch (err) { if (err.code !== "ESRCH") throw err; } };
-  process.once("exit", stop);
+// Run unit test files in one node process. Returns { ok, ms, failed: [file], skipped: [{ file, name, why }] }.
+export function runUnitTests(files, { cwd, stdio } = {}) {
+  const started = Date.now();
+  // One report per run: this file's own test calls this from inside check:fast.
+  const dir = mkdtempSync(path.join(tmpdir(), "check-fast-")), out = path.join(dir, "results.json");
   try {
-    const base = "http://127.0.0.1:" + port;
-    const deadline = Date.now() + 30000;
-    while (true) {
-      if (server.exitCode !== null || Date.now() > deadline) throw Error("Local Worker failed to start");
-      const response = await fetch(base + "/health", { signal: AbortSignal.timeout(1500) }).catch(() => null);
-      if (response?.ok && (await response.json()).name === "tooldrawer") break;
-      await delay(200);
-    }
-    return await fn(base);
-  } finally {
-    process.off("exit", stop);
-    stop();
-  }
+    const ok = runStep(process.execPath, [...TEST_FLAGS, "--import=" + new URL("test-end.mjs", import.meta.url),
+      "--test-global-setup=" + path.join(ROOT, "scripts/test-temp.mjs"),
+      "--test-reporter=" + path.join(ROOT, "scripts/test-reporter.mjs"), "--test-reporter-destination=stdout",
+      "--test-reporter=" + path.join(ROOT, "scripts/test-results.mjs"), "--test-reporter-destination=" + out,
+      ...files.map(f => path.resolve(ROOT, f))], { cwd, stdio });
+    const { files: outcomes = {}, skipped = [] } = existsSync(out) ? JSON.parse(readFileSync(out, "utf8") || "{}") : {};
+    // A file with no outcome never ran, for example because it is gone. node says nothing about it.
+    const silent = files.map(f => inRepo(path.resolve(ROOT, f))).filter(f => !outcomes[f]);
+    const failed = [...Object.keys(outcomes).filter(f => outcomes[f] === "fail"), ...silent];
+    return { ok: ok && !failed.length, ms: Date.now() - started, skipped, failed };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 export async function execute(p, { log = console.log, quiet = false } = {}) {
   childStdio = quiet ? ["ignore", 2, 2] : "inherit";
   const steps = [];
   const record = (name, ok, ms) => { steps.push({ name, ok, ms }); log(`${ok ? "✔" : "✖"} ${name} (${(ms / 1000).toFixed(1)}s)`); };
-  const timed = async (name, fn) => { const t = Date.now(); const ok = await fn(); record(name, ok, Date.now() - t); return ok; };
+  const timed = async (name, fn) => {
+    const t = Date.now(), ok = await fn();
+    await yieldNow(); // A step blocks this process, so a signal sent meanwhile is handled only now.
+    record(name, ok, Date.now() - t);
+  };
 
-  const generatedMissing = !existsSync(path.join(ROOT, "src/worker/html.generated.js"));
-  if (p.build.needed || generatedMissing) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
+  if (p.build.needed) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
 
-  if (p.tests.length) {
-    const t = Date.now();
-    const junit = path.join(ROOT, OUT_DIR, "junit.xml");
-    mkdirSync(path.dirname(junit), { recursive: true });
-    const ok = runStep(process.execPath, ["--test", "--test-reporter=dot", "--test-reporter-destination=stdout",
-      "--test-reporter=junit", "--test-reporter-destination=" + junit, ...p.tests.map(x => x.file)]);
-    const results = existsSync(junit) ? junitResults(readFileSync(junit, "utf8")) : new Map();
-    const ms = Date.now() - t;
-    for (const { file } of p.tests) {
-      // A file with no reported result passes only when the whole run passed.
-      const r = results.get(file) ?? (ok ? "pass" : "fail");
-      steps.push({ name: file, ok: r === "pass", ms: null });
-    }
-    const failedFiles = p.tests.filter(x => (results.get(x.file) ?? (ok ? "pass" : "fail")) === "fail").map(x => x.file);
-    log(`${ok ? "✔" : "✖"} ${p.tests.length} unit test files (${(ms / 1000).toFixed(1)}s)${failedFiles.length ? ": failed " + failedFiles.join(", ") : ""}`);
-    steps.push({ name: "unit-tests", ok, ms, summary: true });
+  const skipped = [];
+  const files = p.tests.map(t => t.file);
+  for (const [group, cwd] of [[files.filter(f => !isPackageTest(f)), ROOT], [files.filter(isPackageTest), path.join(ROOT, PACKAGE)]]) {
+    if (!group.length) continue;
+    const r = runUnitTests(group, { cwd });
+    skipped.push(...r.skipped);
+    for (const name of new Set([...group, ...r.failed])) steps.push({ name, ok: !r.failed.includes(name), ms: null });
+    // The run failed but no file is blamed: say so. Never let that pass as green.
+    if (!r.ok && !r.failed.length) steps.push({ name: "unit-tests (the run failed, but its report names no test)", ok: false, ms: r.ms });
+    log(`${r.ok ? "✔" : "✖"} ${group.length} unit test files (${(r.ms / 1000).toFixed(1)}s)${r.failed.length ? ": failed " + r.failed.join(", ") : ""}`);
+    steps.push({ name: "unit-tests", ok: r.ok, ms: r.ms, summary: true });
   }
 
   const byId = new Map(CHECKS.map(c => [c.id, c]));
@@ -450,7 +501,8 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
   if (remote.length) {
     const t = Date.now();
     try {
-      await withLocalWorker(async base => {
+      await withLocalWorker(OUT_DIR + "/worker", async ({ base, ready }) => {
+        await ready();
         // Same probe as npm run check: the Worker runtime builds both telemetry requests.
         await timed("worker-delivery", async () => {
           const r = await fetch(base + "/__test_delivery").catch(() => null);
@@ -463,7 +515,7 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
       for (const c of remote) if (!steps.some(s => s.name === c.id)) steps.push({ name: c.id, ok: false, ms: Date.now() - t });
     }
   }
-  return steps;
+  return { steps, skipped };
 }
 
 // Score records for one run: steps passed and failed (each unit test file and each check is a
@@ -480,39 +532,51 @@ export function runScores(steps, durationMs, opts = {}) {
   ];
 }
 
-function printPlan(p, changed, info) {
+function printPlan(p, changed, info, { every }) {
   const log = console.log;
   log(`check:fast — ${changed.length} changed file(s)${info.against ? ` against ${info.against} (${info.base.slice(0, 9)})` : ""}`);
-  for (const f of changed) log("  " + f);
+  for (const f of changed) log(`  ${f}${existsSync(path.join(ROOT, f)) ? "" : "  (not on disk: deleted, or a typo)"}`);
   for (const r of p.reasons) log("Note: " + r);
   log(`Scan: ${info.scanned} file(s) scanned, ${info.cached} from cache`);
   log(`Build UI first: ${p.build.needed ? "yes" : "no"} (${p.build.why})`);
   log(`Unit tests (${p.tests.length}):`);
-  const shown = p.mode === "selected" ? p.tests : p.tests.slice(0, 5);
+  const shown = every ? p.tests : p.tests.slice(0, 12);
   for (const t of shown) log(`  ${t.file}  ← ${t.why}`);
-  if (shown.length < p.tests.length) log(`  … and ${p.tests.length - shown.length} more`);
+  if (shown.length < p.tests.length) log(`  … and ${p.tests.length - shown.length} more (--dry-run lists them)`);
   log(`Checks (${p.checks.length}):`);
   for (const c of p.checks) log(`  ${c.id}  ← ${c.why}`);
   if (p.sealed) log(`Sealed (${SEALED_ENV}): skipped ${p.sealed.tests} unit test file(s) and ${p.sealed.commands} check command(s) that read a held-out guard set. The loop:fix runner runs them after you stop.`);
-  if (p.uncovered.length) {
-    log("Not covered by any unit test or check (verify these another way):");
-    for (const f of p.uncovered) log("  " + f);
-  }
+}
+
+// What this run did not prove. Printed last, because the end of the output is what gets read.
+export function gaps(p, skipped = []) {
+  const out = [];
+  if (p.uncovered.length) out.push(p.mode === "direct"
+    ? `No test names ${p.uncovered.join(", ")}. Run again without --direct.`
+    : `No unit test or check covers ${p.uncovered.join(", ")}. Verify another way.`);
+  if (skipped.length) out.push(`${skipped.length} skipped test(s), which is not a pass. The test output above says why.`);
+  if (p.browser.length) out.push("No browser ran. To see this change work: " + (p.browser.length === Object.keys(PANELS).length
+    ? "npm run qa:required" : `QA_PORT=<free port> npm run qa -- --grep "${p.browser.map(id => "@" + id).join("|")}"`));
+  if (p.mode === "direct") out.push("Next: `npm run check:fast` for everything this change reaches.");
+  else if (p.mode === "selected") out.push("This is the fast loop. Run `npm run check` before handoff.");
+  return out;
 }
 
 export function parseArgs(argv) {
-  const opts = { dryRun: false, all: false, json: false, files: null, base: null, scores: true };
+  const opts = { dryRun: false, all: false, direct: false, json: false, files: null, base: null, scores: true };
+  const value = (name, v) => { if (!v || v.startsWith("--")) throw new UsageError(`${name} needs a value.\n\n${USAGE}`); return v; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--all") opts.all = true;
+    else if (a === "--direct") opts.direct = true;
     else if (a === "--json") opts.json = true;
     else if (a === "--no-scores") opts.scores = false;
-    else if (a === "--files") opts.files = argv[++i];
-    else if (a.startsWith("--files=")) opts.files = a.slice(8);
-    else if (a === "--base") opts.base = argv[++i];
-    else if (a.startsWith("--base=")) opts.base = a.slice(7);
-    else throw Error("Unknown option " + a + ". Use --dry-run, --all, --files a,b, --base <ref>, --json, --no-scores");
+    else if (a === "--files") opts.files = value(a, argv[++i]);
+    else if (a.startsWith("--files=")) opts.files = value("--files", a.slice(8));
+    else if (a === "--base") opts.base = value(a, argv[++i]);
+    else if (a.startsWith("--base=")) opts.base = value("--base", a.slice(7));
+    else throw new UsageError(`Unknown option ${a}\n\n${USAGE}`);
   }
   if (opts.files != null) opts.files = opts.files.split(",").map(s => s.trim().replace(/^\.\//, "")).filter(Boolean);
   return opts;
@@ -525,30 +589,33 @@ async function main() {
   const files = repoFiles();
   const { graph, scanned, cached } = loadGraph(files);
   const unitTests = files.filter(isUnitTest).sort();
-  const p = sealPlan(plan({ changed: info.files, graph, unitTests, all: opts.all }), sealedFrom(),
+  const p = sealPlan(plan({ changed: info.files, graph, unitTests, all: opts.all, direct: opts.direct, stale: staleBuild(graph) }), sealedFrom(),
     { graph, files, source: f => readFileSync(path.join(ROOT, f), "utf8") });
-  if (!opts.files && !info.base) p.reasons.push("no origin/dev or dev ref found: only working-tree changes are mapped");
+  if (!opts.files && !info.base) p.reasons.push(`no ${BASE_REFS.join(", ")} ref found: only working-tree changes are mapped`);
+  if (!info.files.length) p.reasons.push(info.against ? `nothing changed against ${info.against}` : "no changed files");
   const summary = { changed: info.files, base: info.base, against: info.against, ...p };
   if (opts.json && opts.dryRun) { console.log(JSON.stringify(summary, null, 2)); return; }
-  if (!opts.json) printPlan(p, info.files, { ...info, scanned, cached });
-  if (opts.dryRun) return;
+  if (!opts.json) printPlan(p, info.files, { ...info, scanned, cached }, { every: opts.dryRun });
+  if (opts.dryRun) { if (!opts.json) for (const line of gaps(p)) console.log(line); return; }
 
-  const steps = await execute(p, { log: opts.json ? m => console.error(m) : console.log, quiet: opts.json });
+  const { steps, skipped } = await execute(p, { log: opts.json ? m => console.error(m) : console.log, quiet: opts.json });
   const duration = Date.now() - started;
   const counted = steps.filter(s => !s.summary);
   const failed = counted.filter(s => !s.ok).map(s => s.name);
   let scoreFile = null;
   if (opts.scores) scoreFile = writeGateScores("check-fast", runScores(steps, duration)).files[0] ?? null;
-  if (opts.json) console.log(JSON.stringify({ ...summary, steps, failed, duration_ms: duration, scores: scoreFile }, null, 2));
+  if (opts.json) console.log(JSON.stringify({ ...summary, steps, failed, skipped, duration_ms: duration, scores: scoreFile }, null, 2));
   else {
-    console.log(`\ncheck:fast ${failed.length ? "FAILED" : "passed"}: ${counted.length - failed.length}/${counted.length} steps in ${(duration / 1000).toFixed(1)}s` +
+    console.log("");
+    for (const line of gaps(p, skipped)) console.log(line);
+    console.log(`check:fast ${failed.length ? "FAILED" : counted.length ? "passed" : "ran nothing"}: ${counted.length - failed.length}/${counted.length} steps in ${(duration / 1000).toFixed(1)}s` +
       (scoreFile ? ` — scores in ${path.relative(ROOT, scoreFile)}` : ""));
     if (failed.length) console.log("Failed: " + failed.join(", "));
-    if (p.mode === "selected") console.log("This is the fast loop. Run `npm run check` before handoff.");
   }
   process.exitCode = failed.length ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch(err => { console.error(err.stack || String(err)); process.exit(2); });
+if (isMain(import.meta)) {
+  guardArgs("check:fast", USAGE);
+  main().catch(err => { console.error(err instanceof UsageError ? err.message : err.stack || String(err)); process.exit(2); });
 }

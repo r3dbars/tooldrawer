@@ -127,7 +127,7 @@ test("Send to chat and a host-routed tool link are each counted once", async () 
 test("an opaque card's refused storage estimate is a recorded condition, not an error", async () => {
   assert.match(app, /if \(globalThis\.origin === "null"\) metric\("lifecycle", "storage_blocked", errorFields\(err\)\);\n\s+else reportError\("storage", err, \{ err_site: "storage_estimate" \}\);/);
   // The collector accepts both expected conditions as basic, non-error events.
-  const { validEvent } = await import("../src/worker/observability.js");
+  const { validEvent } = await import("../src/worker/event-schema.js");
   const { randomUUID: id } = await import("node:crypto");
   const base = { tool: "voice", surface: "panel", edition: "full", basic: true, visit: id(), id: id() };
   assert.ok(validEvent({ ...base, event: "lifecycle", action: "storage_blocked", err_name: "TypeError", err_code: "unknown" }));

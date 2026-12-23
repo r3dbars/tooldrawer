@@ -8,7 +8,7 @@
 // end with no seek is the listening proxy; a seek to the end is reported apart and
 // never passes. A handoff is a confirmed host export, a started browser download, an
 // acknowledged context send or a successful copy. None of these proves attention.
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { mcpClient } from "./handoffs.mjs";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 import { eventTime, parseIsoTimestamp, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
@@ -94,11 +94,6 @@ function add(into, from) {
   }
   return into;
 }
-
-const segmentOf = (p) => ({
-  surface: SURFACES.has(p.surface) ? p.surface : "unknown",
-  client: CLIENTS.has(p.client) ? p.client : "unknown",
-});
 
 /**
  * @param {Array<{event:string, uuid:string, timestamp:string, distinct_id:string, properties:object}>} events

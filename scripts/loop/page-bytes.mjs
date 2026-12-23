@@ -16,7 +16,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { isMain, readArgs } from "../args.mjs";
 import { appendScores, score } from "./contracts.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -113,7 +113,7 @@ export async function workerFetcher({ root = ROOT } = {}) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { pages: { type: "string" }, json: { type: "boolean" }, "no-scores": { type: "boolean" } } });
+  const values = readArgs(null, import.meta, { pages: { type: "string" }, json: { type: "boolean" }, "no-scores": { type: "boolean" } });
   const pages = values.pages ? values.pages.split(",").map(s => s.trim()).filter(Boolean) : DEFAULT_PAGES;
   for (const p of pages) if (!/^[a-z0-9-]+$/.test(p)) throw Error("Invalid page id " + JSON.stringify(p));
   const fetcher = await workerFetcher();
@@ -125,6 +125,6 @@ async function main() {
   if (!values["no-scores"]) console.log("Scores: " + appendScores(pageScores(measured)));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   main().catch(error => { console.error(`page-bytes failed: ${error.message}`); process.exitCode = 1; });
 }

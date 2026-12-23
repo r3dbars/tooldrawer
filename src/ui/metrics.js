@@ -8,13 +8,15 @@ import { returnBand } from "./return-band.js";
 import { errorFields, isScrubbedMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
   BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, ERROR_CODES, FALLBACK_REASONS,
   RUN_MARK_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
-import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
+import { CALL_LINKS, MODEL_REV_LABELS, MODEL_VARIANTS, REF_CATS, RUNTIMES, VIA_LABELS } from "../telemetry/vocab.js";
+import { wasReported } from "../telemetry/reported.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
+import { clientFamily } from "../telemetry/client.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
-import { REF_CATS, VIA_LABELS, CALL_LINKS } from "../telemetry/vocab.js";
 import { entryFields, stripVia } from "../telemetry/entry.js";
 import { validQaRun } from "../telemetry/qa-run.js";
+import { TICKET_LIFETIME_MS, TICKET_RE } from "../telemetry/ticket-shape.js";
 import { runEnded, resultSaved, cancelOutcomes, OUTCOME_NOTICE } from "./run-outcome.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
@@ -59,8 +61,9 @@ export function beforeFirstRun(fn) {
 const spent = new Map(), recent = new Map(), context = {}, log = [], listeners = new Set();
 let clientName = "", debug = false;
 // Audit probes mark their reports so a page closing without the probe header
-// still stays out of adoption counts. Set by ?td_probe=audit on the website or
-// by the collector's reply to a probe request. Kept for this tab only.
+// still stays out of adoption counts. Set by ?td_probe=audit on the website, by
+// browser automation on the production site, or by the collector's reply to a
+// probe request. Kept for this tab only.
 // A probe may also name its QA run (?td_qa_run= with ?td_probe=audit, or the
 // collector's reply), so every later report joins that run. Only with the mark.
 let probe = false, qaRun;
@@ -146,7 +149,6 @@ function newId() {
   return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
 }
 
-const TICKET_LIFETIME_MS = 30 * 60 * 1000;
 let panelTicket, panelTicketAt = 0, hadTicket = false, collectorBlocked = false;
 let diagnosticButton, diagnosticStatus, diagnosticHeading;
 let basic = false, openedAction;
@@ -190,7 +192,7 @@ export const testVoiceEarly = () => !!activePanelTicket() && panelTicket.include
 export const testVoiceParts = () => !!activePanelTicket() && panelTicket.includes(".audit.parts.");
 
 export function acceptPanelTicket(value) {
-  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:(?:parts|early)\.)?(?:qa-[a-z0-9]{10}(?:-[a-z0-9]{2,16})?\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (typeof value !== "string" || !TICKET_RE.test(value)) return;
   if (rejectedTickets.has(value)) return;
   const now = Date.now();
   const issued = Number(value.slice(0, 13));
@@ -503,11 +505,6 @@ function record(event, action, data, sent) {
 
 export const diagnosticLog = () => log.slice();
 
-// Empty the local log. Reporting and budgets are unchanged.
-export function clearDiagnostics() {
-  log.length = 0;
-}
-
 export function onDiagnostic(fn) {
   if (typeof fn === "function") listeners.add(fn);
   return () => listeners.delete(fn);
@@ -587,7 +584,7 @@ function clean(data, keys) {
 function backendLabel(v) {
   if (typeof v !== "string" || !v) return undefined;
   v = v.toLowerCase();
-  return v === "js" ? "javascript" : v === "webgl2" ? "webgl" : BACKENDS.includes(v) ? v : "other";
+  return v === "js" ? "javascript" : BACKENDS.includes(v) ? v : "other";
 }
 
 // Per-tool model context. One card or page can run several tools, so the
@@ -670,13 +667,13 @@ export function reportError(stage, err, data = {}) {
     // when nothing in the error says why.
     const site = data?.err_site;
     if (local.err_code === "unknown" && Object.hasOwn(ERROR_SITE_CODES, site)) local.err_code = ERROR_SITE_CODES[site];
-    // A recovery (fallback: true) and the failure that follows it are two reports: a retry that
-    // fails the same way within 2 s must still send its final error.
-    const key = stage + "|" + local.err_code + "|" + local.err_name + (data?.fallback === true ? "|fallback" : ""), t = now();
+    const fields = clean(data, ERROR_KEYS);
+    // Two tools that fail alike are two reports. So are a recovery (fallback: true) and the failure
+    // that follows it: a retry that fails the same way within 2 s must still send its final error.
+    const key = [stage, local.err_code, local.err_name, fields.tool ?? tool, fields.fallback === true].join("|"), t = now();
     if (t - (recent.get(key) ?? -Infinity) < 2000) return;
     recent.set(key, t);
     if (recent.size > 100) recent.delete(recent.keys().next().value);
-    const fields = clean(data, ERROR_KEYS);
     const run = activeRuns.get(fields.tool ?? tool)?.run;
     if (run && !fields.run) fields.run = run;
     // A fallback that still worked is not what ended the run.
@@ -800,7 +797,7 @@ function noteLoad(stage, out) {
   try {
     if (stage === "ready") readyModels.add(out.model_id);
     if (live.size) noteRun(out.tool ?? tool, { model_id: out.model_id, backend: out.backend,
-      stage: stage === "ready" || stage === "first_infer" ? "infer" : LOAD_MARKS.has(stage) ? "load" : undefined }, out.run, true);
+      stage: stage === "ready" || stage === "first_infer" ? "infer" : LOAD_MARKS.has(stage) ? "load" : undefined }, out.run);
     if (!armed.size || !["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "session_created", "ready"].includes(stage)) return;
     for (const entry of armed.values()) {
       entry.cold = true;
@@ -817,16 +814,14 @@ const toolLabel = id => typeof id === "string" && label.test(id) ? id : tool;
 
 const LOAD_MARKS = new Set(["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "verify_done", "decode_done",
   "session_created", "fallback"]);
-// Update an active run's stage, model or backend. forward: only move the
-// stage later in RUN_MARK_STAGES (automatic notes from loads and results).
-function noteRun(id, fields, run, forward = false) {
+// Update an active run's stage, model or backend. A stage only moves later in RUN_MARK_STAGES.
+function noteRun(id, fields, run) {
   try {
     const r = live.get(id);
     if (!r || (run && r.run !== run)) return;
     let changed = false;
     const stage = fields.stage;
-    if (RUN_MARK_STAGES.includes(stage) && stage !== r.stage &&
-        (!forward || RUN_MARK_STAGES.indexOf(stage) > RUN_MARK_STAGES.indexOf(r.stage))) {
+    if (RUN_MARK_STAGES.indexOf(stage) > RUN_MARK_STAGES.indexOf(r.stage)) {
       r.stage = stage;
       changed = true;
     }
@@ -837,14 +832,8 @@ function noteRun(id, fields, run, forward = false) {
   } catch {}
 }
 
-// A tool names the stage its active run reached: work, load, read, decode,
-// infer or output. Model loads and first values update it on their own.
-export function runStage(id, stage) {
-  noteRun(toolLabel(id), { stage });
-}
-
 // The stage a tool's active run has reached (RUN_MARK_STAGES): `work` until a
-// model load, first value or runStage() names a later one.
+// model load or first value names a later one.
 export const runReached = id => live.get(toolLabel(id))?.stage;
 
 // The page was hidden (run_hidden) or is closing (run_closed) while runs are
@@ -897,25 +886,17 @@ function recoverRuns() {
 }
 
 // The person gave input to `id` (kind: INPUT_KINDS). keep: a retry of the
-// same input keeps a clock that has not produced a value yet. awaits: the one
-// stage that counts as this input's first value, for tools whose earlier
-// results are only setup (Audiobook waits for narration it can play). The
-// first earlier milestone is kept as setup_ms.
-export function inputGiven(id, kind, { keep = false, awaits } = {}) {
+// same input keeps a clock that has not produced a value yet.
+export function inputGiven(id, kind, { keep = false } = {}) {
   try {
     id = toolLabel(id);
     if (keep && armed.has(id)) return;
-    armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0,
-      awaits: TTFV_STAGES.includes(awaits) ? awaits : undefined });
+    armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0 });
   } catch {}
 }
 
-// Is an input still waiting for its first value?
-export const awaitingValue = id => armed.has(toolLabel(id));
-
 // The first useful result is visible or audible. Emits one `ttfv` event for
-// the armed input, then disarms. An input that awaits another stage only
-// notes setup_ms and stays armed. extra: warm, model_id, backend, cache,
+// the armed input, then disarms. extra: warm, model_id, backend, cache,
 // transfer, run. Without an explicit `warm`, a model load seen since the
 // input means cold; no load but a model ready earlier in this page means warm.
 export function firstValue(id, stage, extra = {}) {
@@ -924,12 +905,8 @@ export function firstValue(id, stage, extra = {}) {
     const entry = armed.get(id);
     if (!entry) return;
     const elapsed = () => Math.min(86400000, Math.max(0, Math.round(now() - entry.t)));
-    if (entry.awaits && stage !== entry.awaits) {
-      entry.setup_ms ??= elapsed();
-      return;
-    }
     armed.delete(id);
-    noteRun(id, { stage: "output" }, undefined, true);
+    noteRun(id, { stage: "output" });
     if (!TTFV_STAGES.includes(stage)) stage = "other";
     let fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
     const warm = typeof extra?.warm === "boolean" ? extra.warm : entry.cold ? false : entry.warmBefore ? true : undefined;
@@ -937,7 +914,6 @@ export function firstValue(id, stage, extra = {}) {
     if (warm) delete fields.cache;
     fields.run ??= activeRuns.get(id)?.run ?? runs.get(id);
     if (!fields.run) delete fields.run;
-    if (entry.setup_ms !== undefined) fields.setup_ms = entry.setup_ms;
     Object.assign(fields, { ttfv_ms: elapsed(), ttfv_stage: stage, input_kind: entry.kind });
     fields = withToolContext("ttfv", stage, fields);
     const sent = !!visit && spend("ttfv", 100) && send("ttfv", stage, fields);
@@ -958,15 +934,22 @@ export function startMetrics(page, embedded = false) {
     } catch {}
     stripVia();
   }
+  // Mark the first batch even where storage is blocked. A browser driven by
+  // automation is a test or a robot, so on the production site it is marked too.
+  const params = new URLSearchParams(globalThis.location?.search || "");
+  const audit = params.get("td_probe"), run = params.get("td_qa_run");
+  if (!panel) {
+    probe = audit === "audit" ||
+      (globalThis.location?.origin === "https://tooldrawer.app" && globalThis.navigator?.webdriver === true);
+    qaRun = audit === "audit" && validQaRun(run) ? run : undefined;
+  }
   // On the website, ?td_debug=1 marks this browser's events for filtering and
   // ?td_debug=0 clears it. It never turns reporting on. Panels never touch storage.
   if (!panel) try {
-    const flag = new URLSearchParams(globalThis.location?.search || "").get("td_debug");
+    const flag = params.get("td_debug");
     if (flag === "1") localStorage.setItem("td-debug", "1");
     else if (flag === "0") localStorage.removeItem("td-debug");
     debug = localStorage.getItem("td-debug") === "1";
-    const audit = new URLSearchParams(globalThis.location?.search || "").get("td_probe");
-    const run = new URLSearchParams(globalThis.location?.search || "").get("td_qa_run");
     if (audit === "audit") {
       sessionStorage.setItem("td-probe", "audit");
       if (validQaRun(run)) sessionStorage.setItem("td-qa-run", run);
@@ -974,7 +957,7 @@ export function startMetrics(page, embedded = false) {
       sessionStorage.removeItem("td-probe");
       sessionStorage.removeItem("td-qa-run");
     }
-    probe = sessionStorage.getItem("td-probe") === "audit";
+    probe ||= sessionStorage.getItem("td-probe") === "audit";
     const kept = sessionStorage.getItem("td-qa-run");
     qaRun = probe && validQaRun(kept) ? kept : undefined;
   } catch {}
@@ -1189,9 +1172,7 @@ export function connected(name, caps) {
   if (typeof name !== "string") name = "";
   clientName = name;
   if (device) device.host_app = currentHostApp();
-  client = globalThis.location?.protocol === "sand-mcp-app:" ? "grok" : /^t3([ -]?code)?$/i.test(name) ? "t3" :
-    ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
-    (/chatgpt/i.test(name) ? "openai" : "other");
+  client = globalThis.location?.protocol === "sand-mcp-app:" ? "grok" : clientFamily(name);
   capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
   // Report an existing visit before accepting a resource ticket. A new
   // diagnostics visit reports its own connection when it starts.
@@ -1286,13 +1267,13 @@ export function begin(id, action, data = {}) {
         "unknown");
     // A failed run names its cause with the code its td_error carried, so the
     // two join without a query by run ID: the error that ended it, with the
-    // code it was reported with (code that reported a stand-in marks the error
-    // td.reported), else the run's last reported error.
+    // code it was reported with (code that reported a stand-in marks the
+    // original too), else the run's last reported error.
     let err_code;
     try {
       const [last, code] = runErrors.get(run) ?? [];
       if (!["ready", "step_complete", "cancelled"].includes(result))
-        err_code = !err || (code && (last === err || err[Symbol.for("td.reported")])) ? code : classifyError(err);
+        err_code = !err || (code && (last === err || wasReported(err))) ? code : classifyError(err);
     } catch {}
     runErrors.delete(run);
     metric("run_finished", result, {

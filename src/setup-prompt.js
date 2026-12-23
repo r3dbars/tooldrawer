@@ -16,5 +16,5 @@ export const SETUP_PROMPT = `Set up ToolDrawer, a local MCP server for speech, a
 2. Run this and wait for it to finish. It downloads ${FIRST_DOWNLOAD} once.
 ${LOCAL_PREFETCH}
 3. Use this agent’s own MCP setup to add a local stdio server named ${LOCAL_NAME} with command ${LOCAL_STDIO.command} and arguments ${JSON.stringify(LOCAL_STDIO.args).replaceAll(",", ", ")}. Keep all other settings. If ${LOCAL_NAME} is already there, update it instead of adding a second one.
-4. List the server’s tools. Version 0.9.0 or later has eight, including reframe_video and run_batch. If it says disconnected or timed out, wait a minute and check again.
+4. List the server’s tools. Version 0.10.0 or later has nine, including add_captions, reframe_video and run_batch. If it says disconnected or timed out, wait a minute and check again.
 5. Tell me what you verified and whether I need to restart. If you can’t change the settings, give me the exact steps for this agent.`;

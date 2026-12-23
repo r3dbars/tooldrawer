@@ -50,7 +50,7 @@ export function transcript(words, video, play, update, keep) {
     reveal(row);
   }
   function input(row) {
-    const now = performance.now(), { field } = row;
+    const now = performance.now();
     if (group?.row !== row || now - group.time > 1000) {
       past.push({ row, text: row.text, caret: row.caret ?? row.text.length });
       if (past.length > 100) past.shift();

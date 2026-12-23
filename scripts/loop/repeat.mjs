@@ -12,14 +12,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { scoreKey, SCORES_DIR } from "./contracts.mjs";
 import { withoutSkippedQa } from "./noise.mjs";
 import { collect, store } from "./collect.mjs";
 import { gitRunner, saveFromDist, storeDir } from "./history.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 // Each gate: the commands one repeat runs, the checks its records use, and the score:collect kind
 // that converts its report when the gate does not write records itself.
@@ -104,4 +105,7 @@ export function main(argv = process.argv.slice(2), { git = gitRunner(ROOT), run 
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();
+if (isMain(import.meta)) {
+  guardArgs("score:repeat", USAGE);
+  process.exitCode = main();
+}

@@ -1,13 +1,8 @@
 # Demos and onboarding
 
-Short demos, the OpenAI review walkthrough and directory listing copy. Everything here uses synthetic files from [files/](files/) and fictional names. Submission steps and portal checklists stay in [directory submission](../connector-submission.md).
+How people add ToolDrawer today, and how to switch to directory links once a listing is live. Submission steps, screenshots and the review video are in [directory submission](../connector-submission.md). Listing text is in [distribution](../distribution.md#listing-copy).
 
-| File | What it is for |
-| --- | --- |
-| [storyboards.md](storyboards.md) | Five demos under 45 seconds, with prompts, input and the result we saw |
-| [openai-walkthrough.md](openai-walkthrough.md) | Script for the accessible video the OpenAI review asks for. Covers all eight review cases |
-| [listing-copy.md](listing-copy.md) | Name, tagline, descriptions, categories, privacy summary and screenshot prompts for both directories |
-| [files/](files/) | Synthetic inputs. `tenant-letter.pdf` is rendered from `tenant-letter.txt` |
+[files/voice-memo-script.txt](files/voice-memo-script.txt) is the fictional voice memo that `scripts/capture-claude-review.mjs` and `scripts/listing-media.mjs` read aloud for their screenshots.
 
 ## How people add ToolDrawer today
 
@@ -35,17 +30,6 @@ export const DIRECTORY_LISTINGS = Object.freeze({
 });
 ```
 
-Each host switches on its own. Its Add button, invite link, steps and phone note move to the listing. The ChatGPT button stops copying the MCP URL. The MCP URL and terminal commands stay for people who add the server by hand. `tests/plugin.test.mjs` checks the URL shape. Claude listings use `https://claude.ai/directory/connectors/<slug>`, and the slug is permanent. OpenAI does not document a listing URL format. Copy it from the published listing.
+Each host switches on its own. Its Add button, steps and phone note move to the listing. The ChatGPT button stops copying the MCP URL. The MCP URL and terminal commands stay for people who add the server by hand. `tests/plugin.test.mjs` checks the URL shape. Claude listings use `https://claude.ai/directory/connectors/<slug>`, and the slug is permanent. OpenAI does not document a listing URL format. Copy it from the published listing.
 
-Set a URL only after the listing is public and has been installed from an unrelated account, as [directory submission](../connector-submission.md#sharing-before-directory-approval) requires. Run `npm run check` and the setup tests in [browser QA](../browser-qa.md#homepage-tour-and-setup), then release through the normal process.
-
-## Listing screenshots
-
-Claude's directory takes 3 to 5 PNGs, at least 1000 px wide, cropped to the app, without the prompt. ChatGPT's directory no longer shows screenshots. It uses starter prompts.
-
-```sh
-npm run dev -- --local --ip 127.0.0.1 --port 4715   # another shell
-QA_PORT=4715 node scripts/listing-screenshots.mjs   # add QA_CHROME_PATH=/usr/bin/chromium without Chrome
-```
-
-The script writes `dist/listing/1-transcribe.png` through `5-extract.png` at 2x, 1248 to 1440 px wide, and prints the paired prompt. It first saves a synthetic voice memo with the local Text to Speech. Models download on first use. The panels are the website's tool panels at a 720 px width, not a capture from inside Claude. They show the same controls, plus the website's **All tools** link and keyboard hint. Before submitting, compare them with the inline panel in a Claude chat and retake any that differ.
+Set a URL only after the listing is public and has been installed from an unrelated account, as [directory submission](../connector-submission.md#sharing-before-directory-approval) requires. Run `npm run check` and the setup tests in [browser QA](../browser-qa.md#homepage-and-setup), then release through the normal process.

@@ -1,9 +1,13 @@
 // PostHog MCP Analytics event contract. Only compiled tool names, descriptions,
 // bounded categories and server-generated identifiers cross the boundary.
-import { auditRun, clientFamily, deliverPostHogRaw, editionFromUrl, replyOutcome, rpcSummary } from "./observability.js";
+import {
+  auditRun, deliverPostHogRaw, editionFromUrl, postHogBody, postHogRecord, replyOutcome, rpcSummary,
+} from "./observability.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { getToolById, TOOLS_CATALOG } from "./catalog.js";
-import { classifyError, ERROR_CODES, ERROR_NAMES, errorName } from "../telemetry/vocab.js";
+import { DEFAULT_PROTOCOL, PROTOCOLS } from "./shared.js";
+import { clientFamily } from "../telemetry/client.js";
+import { classifyError, errorName } from "../telemetry/vocab.js";
 
 // Direct calls require exact MCP names. open_tool accepts the catalog's aliases.
 const audioTools = new Set(["voice", "transcribe", "clean-audio"]);
@@ -16,9 +20,8 @@ function audioStart(audio, args, rejected) {
   if (rejected) return "none";
   if (audio === "voice") {
     const text = args?.text;
-    return typeof text === "string" && hasNonWhitespace(text) ? "chat_text" : "sample";
+    return typeof text === "string" && text.trim() ? "chat_text" : "sample";
   }
-  if (audio === "transcribe" && typeof args?.youtube_url === "string") return "youtube_link";
   return "local_input";
 }
 
@@ -52,31 +55,26 @@ function valueBand(v) {
   return undefined;
 }
 
-// What a tools/call result carried. index.js notes a fixed developer shape on
+// What a tools/call result carried. mcp.js notes a fixed developer shape on
 // each reply it builds. Nothing from the reply body is read here.
 const resultShapes = new WeakMap();
 export const TOOL_RESULT_PANEL = Object.freeze({ text: 1, resource: 0, image: 0, structured: true, ui: true });
 export const TOOL_RESULT_DATA = Object.freeze({ text: 1, resource: 0, image: 0, structured: true, ui: false });
 export function noteToolResult(response, shape) {
-  try {
-    if (response && typeof response === "object" && shape) resultShapes.set(response, shape);
-  } catch {
-    /* Never affect the reply. */
-  }
+  resultShapes.set(response, shape);
   return response;
 }
 
-function resultPart(response) {
+function resultProps(response) {
   const r = resultShapes.get(response);
-  if (!r) return "";
-  return (
-    ',"result_block_count":' + (r.text + r.resource + r.image) +
-    ',"result_text_blocks":' + r.text +
-    ',"result_resource_blocks":' + r.resource +
-    ',"result_image_blocks":' + r.image +
-    ',"result_structured":' + (r.structured ? "true" : "false") +
-    ',"result_ui_meta":' + (r.ui ? "true" : "false")
-  );
+  return r && {
+    result_block_count: r.text + r.resource + r.image,
+    result_text_blocks: r.text,
+    result_resource_blocks: r.resource,
+    result_image_blocks: r.image,
+    result_structured: r.structured,
+    result_ui_meta: r.ui,
+  };
 }
 
 // A fixed category for every protocol outcome.
@@ -86,7 +84,6 @@ function outcomeCategory(outcome) {
     case "matches":
     case "no_matches": return "search";
     case "ok": return "ok";
-    case "soon":
     case "not_found": return "unavailable";
     case "error": return "tool_error";
     case "-32602": return "invalid_params";
@@ -96,8 +93,6 @@ function outcomeCategory(outcome) {
   }
 }
 
-const NAME_SET = new Set(ERROR_NAMES);
-const CODE_SET = new Set(ERROR_CODES);
 const RPC_ERROR_CODES = new Map([
   [-32700, "parse_failed"],
   [-32600, "bad_format"],
@@ -108,32 +103,27 @@ const RPC_ERROR_CODES = new Map([
 
 // Bounded error fields: a known constructor name, a fixed code and the
 // JSON-RPC code. Server messages can echo arguments, so none are sent.
-function errorPart(outcome, thrown) {
-  let name;
-  let code;
+function errorProps(outcome, thrown) {
+  let name = "other";
+  let code = "unknown";
   let rpc;
   if (thrown !== undefined) {
     try {
       name = errorName(thrown);
       code = classifyError(thrown);
     } catch {
-      /* Fall through to unknown. */
+      /* A thrown value can throw again when it is read. */
     }
     rpc = -32603;
   } else if (outcome.charCodeAt(0) === 45) {
     const n = Number(outcome);
     rpc = Number.isInteger(n) && n >= -32768 && n <= -32000 ? n : undefined;
     name = "ProtocolError";
-    code = rpc !== undefined ? RPC_ERROR_CODES.get(rpc) || "unknown" : "unknown";
-  } else if (outcome === "error" || outcome === "exception") {
-    name = "other";
-    code = "unknown";
-  } else {
-    return "";
+    code = RPC_ERROR_CODES.get(rpc) ?? "unknown";
+  } else if (outcome !== "error" && outcome !== "exception") {
+    return undefined;
   }
-  if (!NAME_SET.has(name)) name = "other";
-  if (!CODE_SET.has(code)) code = "unknown";
-  return ',"err_name":"' + name + '","err_code":"' + code + '"' + (rpc !== undefined ? ',"jsonrpc_code":' + rpc : "");
+  return { err_name: name, err_code: code, jsonrpc_code: rpc };
 }
 
 // Coarse family of the HTTP client that sent the MCP request.
@@ -161,15 +151,12 @@ const names = new Map([
   ["resources/templates/list", "$mcp_resources_list"],
   ["resources/read", "$mcp_resource_read"],
 ]);
-const protocolSet = new Set(["2025-03-26", "2025-06-18", "2025-11-25"]);
 // What the client asked for, before the server falls back to its default.
 function requestedProtocol(raw) {
   if (raw === undefined) return "none";
-  return protocolSet.has(raw) ? raw : "other";
+  return PROTOCOLS.includes(raw) ? raw : "other";
 }
-const defaultProtocol = "2025-06-18";
 const bytes = new TextEncoder();
-const RESOLVED_UNDEFINED = Promise.resolve();
 
 const reClaudeCode = /claude[- _]?code/i;
 const reClaudeDesktop = /claude[- _]?desktop/i;
@@ -188,54 +175,12 @@ const reInspector = /inspector/i;
 const reSdkDefault = /^mcp$/i;
 const reClientVersion = /^(\d{1,4}\.\d{1,3})(?:\.|$)/;
 
-const B64_ENC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const B64_DEC = new Int8Array(128).fill(-1);
-for (let i = 0; i < 64; i++) B64_DEC[B64_ENC.charCodeAt(i)] = i;
-
-function encodeMac32(buf) {
-  const b = new Uint8Array(buf);
-  let out = "";
-  for (let i = 0; i < 30; i += 3) {
-    const n = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2];
-    out +=
-      B64_ENC[(n >> 18) & 63] +
-      B64_ENC[(n >> 12) & 63] +
-      B64_ENC[(n >> 6) & 63] +
-      B64_ENC[n & 63];
-  }
-  const tail = (b[30] << 8) | b[31];
-  return out + B64_ENC[(tail >> 10) & 63] + B64_ENC[(tail >> 4) & 63] + B64_ENC[(tail << 2) & 63];
-}
-
-function decodeMac43(str, start) {
-  const out = new Uint8Array(32);
-  let o = 0;
-  for (let i = start, end = start + 40; i < end; i += 4) {
-    const c0 = str.charCodeAt(i);
-    const c1 = str.charCodeAt(i + 1);
-    const c2 = str.charCodeAt(i + 2);
-    const c3 = str.charCodeAt(i + 3);
-    if ((c0 | c1 | c2 | c3) > 127) return null;
-    const v0 = B64_DEC[c0];
-    const v1 = B64_DEC[c1];
-    const v2 = B64_DEC[c2];
-    const v3 = B64_DEC[c3];
-    if ((v0 | v1 | v2 | v3) < 0) return null;
-    out[o++] = (v0 << 2) | (v1 >> 4);
-    out[o++] = ((v1 & 15) << 4) | (v2 >> 2);
-    out[o++] = ((v2 & 3) << 6) | v3;
-  }
-  const c0 = str.charCodeAt(start + 40);
-  const c1 = str.charCodeAt(start + 41);
-  const c2 = str.charCodeAt(start + 42);
-  if ((c0 | c1 | c2) > 127) return null;
-  const v0 = B64_DEC[c0];
-  const v1 = B64_DEC[c1];
-  const v2 = B64_DEC[c2];
-  if ((v0 | v1 | v2) < 0) return null;
-  out[30] = (v0 << 2) | (v1 >> 4);
-  out[31] = ((v1 & 15) << 4) | (v2 >> 2);
-  return out;
+// The signature is 32 bytes as base64url without padding: always 43 characters.
+const encodeMac = (mac) =>
+  btoa(String.fromCharCode(...new Uint8Array(mac))).replaceAll("+", "-").replaceAll("/", "_").replace("=", "");
+function decodeMac(text) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(text)) return null;
+  return Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
 }
 
 let cachedKeySecret = "";
@@ -254,79 +199,12 @@ async function getHmacKey(secret) {
   return key;
 }
 
-// Bounded cache of cryptographically verified session handles. Only valid
-// HMAC-authenticated handles enter; TTL, secret and edition are rechecked on hit.
-const sessionCache = new Map();
-const SESSION_CACHE_MAX = 64;
-function cacheVerifiedSession(header, secret, issued, edition, id, client, protocol) {
-  if (sessionCache.size >= SESSION_CACHE_MAX) {
-    sessionCache.delete(sessionCache.keys().next().value);
-  }
-  const idJson = JSON.stringify(id);
-  const clientJson = client !== "other" ? JSON.stringify(client) : null;
-  const protocolPart = protocol !== undefined ? ',"$mcp_protocol_version":' + JSON.stringify(protocol) : "";
-  const entry = { secret, issued, edition, id, idJson, client, clientJson, protocol, protocolPart };
-  sessionCache.set(header, entry);
-  return entry;
-}
-
-let cachedServer;
-let cachedServerName;
-let cachedServerVersion;
-let cachedServerHead;
-function getServerHead(server) {
-  const name = server.name;
-  const version = server.version;
-  if (server === cachedServer && name === cachedServerName && version === cachedServerVersion) {
-    return cachedServerHead;
-  }
-  cachedServer = server;
-  cachedServerName = name;
-  cachedServerVersion = version;
-  cachedServerHead =
-    '{"$mcp_source":"posthog_mcp_analytics","$mcp_server_name":' +
-    JSON.stringify(name) +
-    ',"$mcp_server_version":' +
-    JSON.stringify(version) +
-    ',"$mcp_server_build":';
-  return cachedServerHead;
-}
-
-let cachedReleaseKey = Symbol();
-let cachedServerBuildJson = '"local"';
-let cachedPhReleaseJson = '"local"';
-let cachedAuditSuffix = ',"release":"local","schema":1,"distinct_id":';
-let cachedProdSuffix = ',"release":"local","schema":1,"distinct_id":';
-function getReleaseFragments(rawRelease) {
-  if (rawRelease !== cachedReleaseKey) {
-    cachedReleaseKey = rawRelease;
-    const serverBuild = rawRelease || "local";
-    cachedServerBuildJson = JSON.stringify(serverBuild);
-    cachedPhReleaseJson = cachedServerBuildJson;
-    cachedProdSuffix = ',"release":' + cachedPhReleaseJson + ',"schema":1,"distinct_id":';
-    cachedAuditSuffix =
-      ',"release":"local"' +
-      (rawRelease !== undefined ? ',"audit_release":' + JSON.stringify(rawRelease) : "") +
-      ',"schema":1,"distinct_id":';
-  }
-}
-
-let cachedTokenRaw;
-let cachedBatchHead;
-function getBatchHead(token) {
-  if (token !== cachedTokenRaw) {
-    cachedTokenRaw = token;
-    cachedBatchHead = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
-  }
-  return cachedBatchHead;
-}
-
 // Normalize known clients before export. A raw name may include a machine,
 // organization or account. Header hints remain lower confidence.
 // "other" means no name was sent; "unlisted" means a name that matches nothing
 // here, so the raw text never leaves this function.
 export function harness(name) {
-  if (typeof name !== "string" || !hasNonWhitespace(name)) return "other";
+  if (typeof name !== "string" || !name.trim()) return "other";
   if (name.length > 256) name = name.slice(0, 256);
   if (reClaudeCode.test(name)) return "claude-code";
   if (reClaudeDesktop.test(name)) return "claude-desktop";
@@ -349,42 +227,37 @@ export function harness(name) {
 // Without a reported name or a host hint, the HTTP client family is the only
 // per-call signal. Chat-host agents (claude, openai) already arrive as hints.
 const inferredFamilies = new Set(["node", "python", "curl"]);
+function caller(client, hostHint, httpClient) {
+  if (client !== "other") return { $mcp_client_name: client, client_evidence: "reported" };
+  if (hostHint) return { $mcp_client_name: hostHint, client_evidence: "hint" };
+  if (inferredFamilies.has(httpClient)) return { $mcp_client_name: httpClient, client_evidence: "inferred" };
+  return { $mcp_client_name: "unknown", client_evidence: "unknown" };
+}
+
 const ttl = 30 * 60 * 1000;
 
 // A signed correlation handle carries no authority over a tool or file. A
 // missing, expired or altered handle only prevents cross-request grouping.
+// It reads id.issued.client.protocol.edition.signature.
 async function issueSession(init, secret, edition) {
   const id = crypto.randomUUID();
   const client = harness(init.params?.clientInfo?.name);
   const rawProto = init.params?.protocolVersion;
-  const protocol = protocolSet.has(rawProto) ? rawProto : defaultProtocol;
-  const key = await getHmacKey(secret);
+  const protocol = PROTOCOLS.includes(rawProto) ? rawProto : DEFAULT_PROTOCOL;
+  if (!secret) return { id, evidence: "request", client, protocol };
   const issued = Date.now();
-  const value = id + "." + issued + "." + client + "." + protocol + "." + edition;
-  const signature = await crypto.subtle.sign("HMAC", key, bytes.encode(value));
-  const header = value + "." + encodeMac32(signature);
-  cacheVerifiedSession(header, secret, issued, edition, id, client, protocol);
-  return { id, evidence: "issued", client, protocol, header };
+  const value = [id, issued, client, protocol, edition].join(".");
+  const signature = await crypto.subtle.sign("HMAC", await getHmacKey(secret), bytes.encode(value));
+  return { id, evidence: "issued", client, protocol, header: value + "." + encodeMac(signature) };
 }
 
-async function verifySession(header, secret, edition, d1, d2, d3, d4, d5, issued, signature) {
-  const key = await getHmacKey(secret);
-  if (await crypto.subtle.verify("HMAC", key, signature, bytes.encode(header.slice(0, d5)))) {
-    const id = header.slice(0, d1);
-    const client = header.slice(d2 + 1, d3);
-    const protocol = header.slice(d3 + 1, d4);
-    const entry = cacheVerifiedSession(header, secret, issued, edition, id, client, protocol);
-    return {
-      id,
-      idJson: entry.idJson,
-      client,
-      clientJson: entry.clientJson,
-      protocol,
-      protocolPart: entry.protocolPart,
-      evidence: "continued",
-    };
-  }
-  return { id: crypto.randomUUID(), evidence: "request", client: "other" };
+async function continueSession(header, secret, edition) {
+  const [id, issued, client, protocol, signedEdition, mac, ...extra] = header.split(".");
+  const signature = decodeMac(mac);
+  if (!signature || extra.length || signedEdition !== edition || Date.now() - issued > ttl) return;
+  const signed = bytes.encode(header.slice(0, -44));
+  if (!(await crypto.subtle.verify("HMAC", await getHmacKey(secret), signature, signed))) return;
+  return { id, evidence: "continued", client, protocol };
 }
 
 // $mcp_error_message is one of these fixed labels or a JSON-RPC error code
@@ -392,7 +265,7 @@ async function verifySession(header, secret, edition, d1, d2, d3, d4, d5, issued
 // message or an argument can never reach it.
 export const MCP_ERROR_MESSAGES = Object.freeze([
   "unknown_tool", "object_required", "missing", "unsupported_key", "null_value", "wrong_type",
-  "invalid_value", "unavailable", "error", "exception", "other",
+  "invalid_value", "error", "exception", "other",
 ]);
 const MCP_ERROR_MESSAGE_SET = new Set(MCP_ERROR_MESSAGES);
 export function mcpErrorMessage(value) {
@@ -428,380 +301,141 @@ function invalidReason(schema, args) {
   return "invalid_value";
 }
 
-function hasNonWhitespace(s) {
-  if (s.length === 0) return false;
-  const c0 = s.charCodeAt(0);
-  if (c0 > 32 && c0 < 127) return true;
-  return s.trim().length > 0;
-}
-
 // Intent comes from the find_tool query category only, otherwise from the
 // resolved live tool id. Raw queries never leave this function.
-const label = /^[a-z][a-z0-9_-]{0,39}$/;
+function intentProps(name, query, tool) {
+  if (name === "find_tool" && typeof query === "string" && query.trim())
+    return { intent: classifyIntent(query), intent_source: "query" };
+  if (tool !== "none" && tool !== "home") return { intent: tool, intent_source: "tool" };
+  return { intent: "unknown", intent_source: "none" };
+}
 
-// Bounded reason a call found no usable tool: a search miss, a known tool
-// that is not available here, an unknown tool, or an unknown input key.
+// Bounded reason a call found no usable tool: a search miss, an unknown tool
+// or an unknown input key.
 function missingCapability(outcome, tool, reason) {
   if (!tool) return "unknown_tool";
   if (outcome === "no_matches") return "no_match";
-  if (outcome === "soon") return "unavailable";
   if (outcome === "not_found") return "unknown_tool";
-  if (outcome === "-32602") {
-    if (reason === "unsupported_key") return "unknown_input_key";
-    if (reason === "unavailable" || reason === "unknown_tool") return reason;
+  if (outcome === "-32602" && reason === "unsupported_key") return "unknown_input_key";
+}
+
+// Argument shape: counts, types and size bands. Never values, never unknown key names.
+function argumentProps(args, known) {
+  const type = args === undefined ? "none" : valueType(args);
+  const count = type === "object" ? Object.keys(args).length : 0;
+  const present = type === "object" ? known.filter((key) => Object.hasOwn(args, key)) : [];
+  const props = {
+    args_type: type,
+    arg_count: count,
+    known_arg_count: present.length,
+    unknown_arg_count: count - present.length,
+  };
+  for (const key of present) {
+    props["arg_" + key + "_type"] = valueType(args[key]);
+    props["arg_" + key + "_band"] = valueBand(args[key]);
   }
-  return undefined;
+  return props;
 }
 
-const argLabel = /^[a-z][a-z0-9_]{0,31}$/;
-const toolIndexCache = new WeakMap();
-// Calls that tools/call still accepts but tools/list no longer shows, such as
-// clip_proof (src/tools/call-modes.js). They are named in call events, not listed.
-const aliasesByList = new WeakMap();
-export function withAliases(tools, aliases) {
-  aliasesByList.set(tools, aliases);
-  return tools;
+function audioProps(name, args, failed) {
+  const target = args?.tool_id;
+  const id = name === "open_tool" ? typeof target === "string" && getToolById(target)?.id : audioByMcpName.get(name);
+  return audioTools.has(id) ? { audio_tool: id, audio_start: audioStart(id, args, failed) } : undefined;
 }
-function getToolIndex(tools) {
-  let index = toolIndexCache.get(tools);
-  if (index && index.length === tools.length) return index;
-  const len = tools.length;
-  const byName = new Map();
-  const listedNames = new Array(len);
-  const all = [...tools, ...(aliasesByList.get(tools) ?? [])];
-  for (let i = 0; i < all.length; i++) {
-    const t = all[i];
-    if (i < len) listedNames[i] = t.name;
-    if (!byName.has(t.name)) {
-      const propKeys = t.inputSchema ? Object.keys(t.inputSchema.properties || {}) : null;
-      const propKeyJson = propKeys ? propKeys.map((k) => JSON.stringify(k)) : null;
-      // Schema keys are developer constants. Skip any that cannot be a plain property label.
-      const argPrefix = propKeys ? propKeys.map((k) => (argLabel.test(k) ? ',"arg_' + k : null)) : null;
-      const desc = t.description?.slice(0, 512);
-      byName.set(t.name, {
-        tool: t,
-        nameJson: JSON.stringify(t.name || "unknown"),
-        descJson: desc !== undefined ? JSON.stringify(desc) : null,
-        propKeys,
-        propKeyJson,
-        argPrefix,
-      });
-    }
+
+function callProps(msg, response, tools, callId, end) {
+  const info = rpcSummary(msg, response);
+  const outcome = info.outcome;
+  const name = msg.params?.name;
+  const args = msg.params?.arguments;
+  const tool = tools.find((t) => t.name === name);
+  const known = Object.keys(tool?.inputSchema?.properties ?? {});
+  const failed = outcome === "error" || outcome === "exception" || outcome.startsWith("-");
+  const invalid = outcome === "-32602";
+  const reason = invalid ? info.reason ?? invalidReason(tool?.inputSchema, args) : undefined;
+  return {
+    $mcp_tool_name: tool?.name || "unknown",
+    $mcp_tool_description: tool?.description?.slice(0, 512),
+    $mcp_is_error: failed,
+    $mcp_error_type: failed ? (invalid ? "validation" : "internal") : undefined,
+    $mcp_error_message: failed ? mcpErrorMessage(invalid ? reason : outcome) : undefined,
+    $mcp_input_keys: args ? known.filter((key) => Object.hasOwn(args, key)) : [],
+    ...argumentProps(args, known),
+    ...end,
+    ...resultProps(response),
+    $mcp_tool_category: info.mode,
+    tool: info.tool,
+    route: info.mode,
+    input_kind: info.shape,
+    top_match: info.first,
+    match_count: info.count,
+    call_id: callId,
+    ...intentProps(name, args?.query, info.tool),
+    missing_capability: missingCapability(outcome, tool, reason),
+    ...audioProps(name, args, failed),
+  };
+}
+
+function initializeProps(params, end) {
+  const capabilities = params?.capabilities;
+  const version = params?.clientInfo?.version;
+  return {
+    ui_advertised: !!capabilities?.extensions?.["io.modelcontextprotocol/ui"],
+    elicitation: !!capabilities?.elicitation,
+    cap_roots: !!capabilities?.roots,
+    cap_sampling: !!capabilities?.sampling,
+    cap_experimental: !!capabilities?.experimental,
+    cap_extensions: !!capabilities?.extensions,
+    requested_protocol: requestedProtocol(params?.protocolVersion),
+    client_info: typeof params?.clientInfo?.name === "string",
+    ...end,
+    $mcp_client_version: typeof version === "string" ? reClientVersion.exec(version)?.[1] : undefined,
+  };
+}
+
+// What each method adds to the fields every event has. `end` says how the request ended.
+function methodProps(msg, response, tools, callId, end) {
+  switch (msg.method) {
+    case "tools/call": return callProps(msg, response, tools, callId, end);
+    case "initialize": return initializeProps(msg.params, end);
+    case "tools/list": return { $mcp_listed_tool_names: tools.map((t) => t.name), tool_count: tools.length, ...end };
+    case "resources/read": return { $mcp_resource_name: replyOutcome(response) === "ok" ? "tool_panel" : "unknown", ...end };
+    default: return end;
   }
-  index = { length: len, byName, listedNamesJson: JSON.stringify(listedNames) };
-  toolIndexCache.set(tools, index);
-  return index;
 }
 
-function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient = "other", headerProtocol) {
-  const reported = s.client !== "other";
-  const isAudit = env.PROBE === "audit";
-  getReleaseFragments(env.RELEASE_SHA);
-  // A client that does not echo the session still names its protocol in the
-  // MCP-Protocol-Version header on every later request.
-  const protocol = s.protocol !== undefined ? s.protocol : headerProtocol;
-  const protocolPart =
-    s.protocolPart !== undefined
-      ? s.protocolPart
-      : protocol !== undefined
-        ? ',"$mcp_protocol_version":' + JSON.stringify(protocol)
-        : "";
-  const inferred = !reported && !hostHint && inferredFamilies.has(httpClient);
-  const clientJson = reported
-    ? s.clientJson || JSON.stringify(s.client)
-    : hostHint
-      ? JSON.stringify(hostHint)
-      : inferred
-        ? '"' + httpClient + '"'
-        : '"unknown"';
-  const clientEvidence = reported ? "reported" : hostHint ? "hint" : inferred ? "inferred" : "unknown";
-  const sessionIdJson = s.idJson || '"' + s.id + '"';
-  const sessionHeader = s.header;
-
-  // Pre-serialize the 13 shared leading and 5-6 shared trailing PostHog
-  // properties once per request instead of per recorded event.
-  const sharedPrefix =
-    getServerHead(server) +
-    cachedServerBuildJson +
-    protocolPart +
-    ',"$mcp_client_name":' +
-    clientJson +
-    ',"client_evidence":"' +
-    clientEvidence +
-    '","$session_id":' +
-    sessionIdJson +
-    ',"$mcp_session_id":' +
-    sessionIdJson +
-    ',"session_evidence":"' +
-    s.evidence +
-    '","edition":"' +
-    edition +
-    '","batch":' +
-    (isBatch ? "true" : "false") +
-    ',"surface":"mcp","$mcp_http_client":"' +
-    httpClient +
-    '"' +
-    // An audit request may name its QA run; the router validated the format.
-    (isAudit && auditRun(env) ? ',"qa_run":"' + auditRun(env) + '"' : "");
-
-  const sharedSuffix =
-    (isAudit ? cachedAuditSuffix : cachedProdSuffix) +
-    sessionIdJson +
-    ',"$process_person_profile":false,"$geoip_disable":true}}';
-
+function makeRecorder(env, ctx, session, shared, tools) {
   const events = [];
   function flush() {
     if (!events.length) return;
-    if (env.PROBE === "smoke") { events.length = 0; return; }
     try {
-      const body = getBatchHead(env.POSTHOG_PROJECT_TOKEN) + events.join(",") + "]}";
-      ctx.waitUntil(deliverPostHogRaw(env, body));
+      ctx.waitUntil(deliverPostHogRaw(env, postHogBody(env, events)));
     } catch {
       // Closing request. Telemetry must not change the tool reply.
     } finally {
       events.length = 0;
     }
   }
-  let toolIndex = null;
-
   return {
     // Carry only a normalized family from initialize, never a UA guess or raw client name.
-    family: reported ? clientFamily(s.client) : undefined,
+    family: session.client !== "other" ? clientFamily(session.client) : undefined,
     record(msg, response, elapsed, id, thrown) {
       try {
-        const method = msg?.method;
-        const eventName = names.get(method);
-        if (!eventName || msg.id == null) return;
+        const event = names.get(msg?.method);
+        if (!event || msg.id == null) return;
         if (events.length === 50) flush();
-
-        const idJson = id !== undefined ? JSON.stringify(id) : null;
-        const head =
-          '{"event":"' +
-          eventName +
-          (idJson !== null ? '","uuid":' + idJson : '"') +
-          ',"properties":' +
-          sharedPrefix +
-          (elapsed !== undefined
-            ? ',"$mcp_duration_ms":' +
-              (typeof elapsed === "number" ? (Number.isFinite(elapsed) ? elapsed : "null") : JSON.stringify(elapsed))
-            : "");
-        const httpStatus = response?.status || 500;
-        const statusPart =
-          ',"http_status":' + (typeof httpStatus === "number" ? (Number.isFinite(httpStatus) ? httpStatus : "null") : JSON.stringify(httpStatus));
-
-        if (method === "tools/call") {
-          const info = rpcSummary(msg, response);
-          const outcome = info.outcome;
-          if (!toolIndex) toolIndex = getToolIndex(tools);
-          const params = msg.params;
-          const entry = toolIndex.byName.get(params?.name);
-          const tool = entry?.tool;
-          const args = params?.arguments;
-          const failed = outcome === "error" || outcome === "exception" || outcome.charCodeAt(0) === 45;
-          const invalid = outcome === "-32602";
-          const reason = invalid ? info.reason ?? invalidReason(tool?.inputSchema, args) : undefined;
-          let intent;
-          let intentSource;
-          const query = args?.query;
-          if (params?.name === "find_tool" && typeof query === "string" && hasNonWhitespace(query)) {
-            let category;
-            try {
-              category = classifyIntent(query);
-            } catch {
-              /* Fall through to unknown. */
-            }
-            intent = typeof category === "string" && label.test(category) ? category : "unknown";
-            intentSource = "query";
-          } else if (info.tool !== "none" && info.tool !== "home") {
-            intent = info.tool;
-            intentSource = "tool";
-          } else {
-            intent = "unknown";
-            intentSource = "none";
-          }
-          let inputKeysJson = "[]";
-          if (entry) {
-            const propKeys = entry.propKeys;
-            if (propKeys === null) void tool.inputSchema.properties;
-            if (args && propKeys.length) {
-              const propKeyJson = entry.propKeyJson;
-              let acc = "";
-              for (let i = 0; i < propKeys.length; i++) {
-                if (Object.hasOwn(args, propKeys[i])) acc += (acc ? "," : "") + propKeyJson[i];
-              }
-              if (acc) inputKeysJson = "[" + acc + "]";
-            }
-          }
-          // Argument shape: counts, types and size bands. Never values, never unknown key names.
-          let argsType = "none";
-          let argCount = 0;
-          let knownCount = 0;
-          let argShape = "";
-          if (args !== undefined) {
-            argsType = valueType(args);
-            if (argsType === "object") {
-              for (const k in args) {
-                if (Object.hasOwn(args, k)) argCount++;
-              }
-              if (entry && entry.propKeys) {
-                const propKeys = entry.propKeys;
-                const argPrefix = entry.argPrefix;
-                for (let i = 0; i < propKeys.length; i++) {
-                  if (!Object.hasOwn(args, propKeys[i])) continue;
-                  knownCount++;
-                  const prefix = argPrefix[i];
-                  if (prefix === null) continue;
-                  const v = args[propKeys[i]];
-                  const band = valueBand(v);
-                  argShape += prefix + '_type":"' + valueType(v) + '"' + (band !== undefined ? prefix + '_band":"' + band + '"' : "");
-                }
-              }
-            }
-          }
-          const outcomeJson = JSON.stringify(outcome);
-          const errMsg = failed ? mcpErrorMessage(invalid ? reason : outcome) : undefined;
-          const mc = missingCapability(outcome, tool, reason);
-          let audio;
-          if (params?.name === "open_tool") {
-            const target = args?.tool_id;
-            const id = typeof target === "string" && getToolById(target)?.id;
-            if (audioTools.has(id)) audio = id;
-          } else {
-            audio = audioByMcpName.get(params?.name);
-          }
-          events.push(
-            head +
-              ',"outcome":' +
-              outcomeJson +
-              statusPart +
-              ',"$mcp_tool_name":' +
-              (entry ? entry.nameJson : '"unknown"') +
-              (entry && entry.descJson !== null ? ',"$mcp_tool_description":' + entry.descJson : "") +
-              ',"$mcp_is_error":' +
-              (failed ? "true" : "false") +
-              (failed ? (invalid ? ',"$mcp_error_type":"validation"' : ',"$mcp_error_type":"internal"') : "") +
-              (errMsg !== undefined ? ',"$mcp_error_message":' + JSON.stringify(errMsg) : "") +
-              ',"$mcp_input_keys":' +
-              inputKeysJson +
-              ',"args_type":"' +
-              argsType +
-              '","arg_count":' +
-              argCount +
-              ',"known_arg_count":' +
-              knownCount +
-              ',"unknown_arg_count":' +
-              (argCount - knownCount) +
-              argShape +
-              ',"outcome_category":"' +
-              outcomeCategory(outcome) +
-              '"' +
-              errorPart(outcome, thrown) +
-              resultPart(response) +
-              ',"$mcp_tool_category":"' +
-              info.mode +
-              '","tool":"' +
-              info.tool +
-              '","route":"' +
-              info.mode +
-              '","input_kind":"' +
-              info.shape +
-              '","top_match":"' +
-              info.first +
-              '","match_count":' +
-              info.count +
-              (idJson !== null ? ',"call_id":' + idJson : "") +
-              ',"intent":"' +
-              intent +
-              '","intent_source":"' +
-              intentSource +
-              '"' +
-              (mc !== undefined ? ',"missing_capability":"' + mc + '"' : "") +
-              (audio !== undefined
-                ? ',"audio_tool":"' + audio + '","audio_start":"' + audioStart(audio, args, failed) + '"'
-                : "") +
-              sharedSuffix,
-          );
-        } else if (method === "initialize") {
-          const outcome = replyOutcome(response);
-          const capabilities = msg.params?.capabilities;
-          const version = msg.params?.clientInfo?.version;
-          const m = typeof version === "string" ? reClientVersion.exec(version) : null;
-          if (sessionHeader && outcome === "ok") response.headers.set("Mcp-Session-Id", sessionHeader);
-          events.push(
-            head +
-              ',"outcome":' +
-              JSON.stringify(outcome) +
-              statusPart +
-              ',"ui_advertised":' +
-              (capabilities?.extensions?.["io.modelcontextprotocol/ui"] ? "true" : "false") +
-              ',"elicitation":' +
-              (capabilities?.elicitation ? "true" : "false") +
-              ',"cap_roots":' +
-              (capabilities?.roots ? "true" : "false") +
-              ',"cap_sampling":' +
-              (capabilities?.sampling ? "true" : "false") +
-              ',"cap_experimental":' +
-              (capabilities?.experimental ? "true" : "false") +
-              ',"cap_extensions":' +
-              (capabilities?.extensions ? "true" : "false") +
-              ',"requested_protocol":"' +
-              requestedProtocol(msg.params?.protocolVersion) +
-              '","client_info":' +
-              (typeof msg.params?.clientInfo?.name === "string" ? "true" : "false") +
-              ',"outcome_category":"' +
-              outcomeCategory(outcome) +
-              '"' +
-              errorPart(outcome, thrown) +
-              (m ? ',"$mcp_client_version":"' + m[1] + '"' : "") +
-              sharedSuffix,
-          );
-        } else if (method === "tools/list") {
-          const outcome = replyOutcome(response);
-          if (!toolIndex) toolIndex = getToolIndex(tools);
-          events.push(
-            head +
-              ',"outcome":' +
-              JSON.stringify(outcome) +
-              statusPart +
-              ',"$mcp_listed_tool_names":' +
-              toolIndex.listedNamesJson +
-              ',"tool_count":' +
-              tools.length +
-              ',"outcome_category":"' +
-              outcomeCategory(outcome) +
-              '"' +
-              errorPart(outcome, thrown) +
-              sharedSuffix,
-          );
-        } else if (method === "resources/read") {
-          const outcome = replyOutcome(response);
-          events.push(
-            head +
-              ',"outcome":' +
-              JSON.stringify(outcome) +
-              statusPart +
-              ',"$mcp_resource_name":' +
-              (outcome === "ok" ? '"tool_panel"' : '"unknown"') +
-              ',"outcome_category":"' +
-              outcomeCategory(outcome) +
-              '"' +
-              errorPart(outcome, thrown) +
-              sharedSuffix,
-          );
-        } else {
-          const outcome = replyOutcome(response);
-          events.push(
-            head +
-              ',"outcome":' +
-              JSON.stringify(outcome) +
-              statusPart +
-              ',"outcome_category":"' +
-              outcomeCategory(outcome) +
-              '"' +
-              errorPart(outcome, thrown) +
-              sharedSuffix,
-          );
+        const outcome = replyOutcome(response);
+        if (msg.method === "initialize" && session.header && outcome === "ok") {
+          response.headers.set("Mcp-Session-Id", session.header);
         }
+        const end = { outcome_category: outcomeCategory(outcome), ...errorProps(outcome, thrown) };
+        events.push(postHogRecord(env, event, id, session.id, {
+          ...shared,
+          $mcp_duration_ms: elapsed,
+          outcome,
+          http_status: response?.status || 500,
+          ...methodProps(msg, response, tools, id, end),
+        }));
       } catch {
         /* Never affect the reply. */
       }
@@ -810,106 +444,47 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, ht
   };
 }
 
-async function finishAsync(sessionPromise, env, ctx, edition, isBatch, tools, server, hostHint, httpClient, headerProtocol) {
-  try {
-    const s = await sessionPromise;
-    return makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol);
-  } catch {
-    return;
-  }
-}
-
-export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
+export async function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
   if (
     env?.MCP_POSTHOG !== "on" ||
     !env.POSTHOG_PROJECT_TOKEN ||
     (env.POSTHOG_REGION !== "us" && env.POSTHOG_REGION !== "eu") ||
     !ctx?.waitUntil
   )
-    return RESOLVED_UNDEFINED;
+    return;
   try {
     const edition = editionFromUrl(request.url);
     const isBatch = Array.isArray(body);
-    const init = !isBatch && body?.method === "initialize" && body.id != null ? body : null;
-    const secret = env.MCP_SESSION_KEY;
+    const secret = env.MCP_SESSION_KEY?.length >= 32 ? env.MCP_SESSION_KEY : null;
+    const handle = request.headers.get("mcp-session-id");
+    let session;
+    if (!isBatch && body?.method === "initialize" && body.id != null) session = await issueSession(body, secret, edition);
+    else if (secret && handle && handle.length <= 160) session = await continueSession(handle, secret, edition);
+    session ??= { id: crypto.randomUUID(), evidence: "request", client: "other" };
+
     const httpClient = httpClientFamily(request.headers.get("user-agent"));
-    const rawHeaderProto = init ? undefined : request.headers.get("mcp-protocol-version");
-    const headerProtocol = rawHeaderProto ? (protocolSet.has(rawHeaderProto) ? rawHeaderProto : "other") : undefined;
-
-    if (init) {
-      if (!secret || secret.length < 32) {
-        const rawProto = init.params?.protocolVersion;
-        const s = {
-          id: crypto.randomUUID(),
-          evidence: "request",
-          client: harness(init.params?.clientInfo?.name),
-          protocol: protocolSet.has(rawProto) ? rawProto : defaultProtocol,
-        };
-        return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol));
-      }
-      return finishAsync(issueSession(init, secret, edition), env, ctx, edition, isBatch, tools, server, hostHint, httpClient, headerProtocol);
-    }
-
-    if (secret && secret.length >= 32) {
-      const header = request.headers.get("mcp-session-id");
-      if (header && header.length <= 160) {
-        const cached = sessionCache.get(header);
-        if (cached && cached.secret === secret) {
-          if (cached.edition === edition) {
-            if (!(Date.now() - cached.issued > ttl)) {
-              const s = {
-                id: cached.id,
-                idJson: cached.idJson,
-                client: cached.client,
-                clientJson: cached.clientJson,
-                protocol: cached.protocol,
-                protocolPart: cached.protocolPart,
-                evidence: "continued",
-              };
-              return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol));
-            }
-            sessionCache.delete(header);
-          }
-          const s = { id: crypto.randomUUID(), evidence: "request", client: "other" };
-          return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol));
-        }
-
-        const d1 = header.indexOf(".");
-        const d2 = d1 !== -1 ? header.indexOf(".", d1 + 1) : -1;
-        const d3 = d2 !== -1 ? header.indexOf(".", d2 + 1) : -1;
-        const d4 = d3 !== -1 ? header.indexOf(".", d3 + 1) : -1;
-        const d5 = d4 !== -1 ? header.indexOf(".", d4 + 1) : -1;
-        if (
-          d5 !== -1 &&
-          header.length - d5 === 44 &&
-          d5 - d4 - 1 === edition.length &&
-          header.startsWith(edition, d4 + 1)
-        ) {
-          const issued = Number(header.slice(d1 + 1, d2));
-          if (!(Date.now() - issued > ttl)) {
-            const signature = decodeMac43(header, d5 + 1);
-            if (signature) {
-              return finishAsync(
-                verifySession(header, secret, edition, d1, d2, d3, d4, d5, issued, signature),
-                env,
-                ctx,
-                edition,
-                isBatch,
-                tools,
-                server,
-                hostHint,
-                httpClient,
-                headerProtocol,
-              );
-            }
-          }
-        }
-      }
-    }
-
-    const s = { id: crypto.randomUUID(), evidence: "request", client: "other" };
-    return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol));
+    const headerProtocol = request.headers.get("mcp-protocol-version");
+    const shared = {
+      $mcp_source: "posthog_mcp_analytics",
+      $mcp_server_name: server.name,
+      $mcp_server_version: server.version,
+      $mcp_server_build: env.RELEASE_SHA || "local",
+      // A client that does not echo the session still names its protocol in the
+      // MCP-Protocol-Version header on every later request.
+      $mcp_protocol_version: session.protocol ?? (headerProtocol ? requestedProtocol(headerProtocol) : undefined),
+      ...caller(session.client, hostHint, httpClient),
+      $session_id: session.id,
+      $mcp_session_id: session.id,
+      session_evidence: session.evidence,
+      edition,
+      batch: isBatch,
+      surface: "mcp",
+      $mcp_http_client: httpClient,
+      // An audit request may name its QA run; the router validated the format.
+      qa_run: auditRun(env),
+    };
+    return makeRecorder(env, ctx, session, shared, tools);
   } catch {
-    return RESOLVED_UNDEFINED;
+    /* Reporting must never block a request. */
   }
 }

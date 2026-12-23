@@ -260,8 +260,7 @@ function outputFacts(reply, step) {
  * `skipped` counts the successes that needed no work this time.
  */
 export async function runBatch({
-  inputs, steps, outputDir, format, voice, width, keepPauses, solidBackground, offline = false, signal, onProgress, execute,
-  includeOutputIndex = false,
+  inputs, steps, outputDir, format, offline = false, signal, onProgress, execute, includeOutputIndex = false, ...settings
 } = {}) {
   signal?.throwIfAborted();
   if (typeof outputDir !== "string" || !outputDir.trim()) {
@@ -273,7 +272,7 @@ export async function runBatch({
   // Only existing subtitle jobs may have legacy filenames. Under the lock
   // below, always reread and verify the actual checkpoints before reuse.
   const priorOutputs = format === "srt" || format === "vtt" ? (await readManifest(manifestPath))?.checkpoints : undefined;
-  const plan = await planBatch({ inputs, steps, outputDir: root, format, voice, width, keepPauses, solidBackground }, omitted, priorOutputs);
+  const plan = await planBatch({ inputs, steps, outputDir: root, format, ...settings }, omitted, priorOutputs);
   checkPlan(plan, root, new Set([manifestPath, join(root, LOCK_NAME)]));
   const run = execute ?? (await import("./batch-execute.mjs")).executeStep;
 
@@ -305,7 +304,7 @@ export async function runBatch({
       await lock.check();
       await atomicWriteFile(manifestPath, `${JSON.stringify({
         kind: KIND, version: VERSION, state, startedAt, updatedAt: new Date().toISOString(),
-        steps, format: format ?? null, voice, width, keepPauses, solidBackground, workDir: state === "running" ? workName : null,
+        steps, format: format ?? null, ...settings, workDir: state === "running" ? workName : null,
         summary: count(), items, checkpoints: Object.fromEntries(checkpoints),
       }, null, 2)}\n`);
     };

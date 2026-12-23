@@ -1,26 +1,33 @@
 // `npm run score -- noise <command>` (docs/agent-loop.md, "Noise").
 //
-//   noise build [--min 5] [--dir dist/scores] [--store <dir>] [--out file] [--fresh] [--dry-run]
-//   noise show [pattern] [--json] [--file noise.json]     pattern: * wildcards over the key
-//   noise missing [--json]      required keys with fewer than 5 measured repeats, and how to fill them
-//   noise missing --all [--write] [--json]   every key the last stored run of each gate wrote
-//                               (scripts/loop/gate-keys.mjs); --write keeps that list in gate-keys.json
-//   noise budgets [--json]      each budget next to the noise its patterns match
+//   noise build           measure the stored repeats into noise.json
+//   noise show            the entries; the pattern may use * wildcards over the key
+//   noise missing         required keys with fewer than 5 measured repeats, and how to fill them
+//   noise missing --all   every key the last stored run of each gate wrote (scripts/loop/gate-keys.mjs);
+//                         --write keeps that list in gate-keys.json
+//   noise budgets         each budget next to the noise its patterns match
+//   noise prune           drop removed tools and checks from noise.json and gate-keys.json
 import { execFileSync } from "node:child_process";
 import { SCORES_DIR } from "./contracts.mjs";
 import { storeDir } from "./history.mjs";
 import { BUDGETS, UNMEASURED } from "./budgets.mjs";
-import { buildEntries, loadNoise, mergeTable, MIN_REPEATS, NOISE_FILE, readAll, SPREAD_K, writeNoise } from "./noise.mjs";
+import { buildEntries, drifts, loadNoise, mergeTable, MIN_REPEATS, NOISE_FILE, readAll, SPREAD_K, writeNoise } from "./noise.mjs";
 import { budgetProblems, measuredFor, missingNoise, needsMeasure, releaseRequired, requirements } from "./noise-required.mjs";
-import { classify, fillFor, GATE_KEYS_FILE, inventoryOf, inventoryProblems, lastRuns, NO_RUNS, writeInventory } from "./gate-keys.mjs";
+import { classify, currentKey, fillFor, GATE_KEYS_FILE, inventoryOf, inventoryProblems, lastRuns, loadInventory, NO_RUNS, writeInventory } from "./gate-keys.mjs";
 
-const USAGE = `usage: npm run score -- noise build [--min ${MIN_REPEATS}] [--dir dist/scores] [--store <dir>] [--out file] [--fresh] [--dry-run]
-       npm run score -- noise show [pattern] [--json]
-       npm run score -- noise missing [--all [--write]] [--json]
-       npm run score -- noise budgets [--json]`;
+// What each command takes. Any other option is refused: ignoring one can overwrite the committed files.
+const COMMANDS = {
+  build: `[--min ${MIN_REPEATS}] [--dir dist/scores] [--store <dir>] [--out file] [--fresh] [--dry-run] [--json]`,
+  show: "[pattern] [--file noise.json] [--json]",
+  missing: "[--all [--write]] [--dir dist/scores] [--store <dir>] [--file noise.json] [--keys gate-keys.json] [--json]",
+  budgets: "[--file noise.json] [--json]",
+  prune: "[--file noise.json] [--keys gate-keys.json] [--dry-run]",
+};
+export const NOISE_USAGE = Object.entries(COMMANDS).map(([cmd, takes]) => `npm run score -- noise ${cmd} ${takes}`).join("\n       ");
+const USAGE = "usage: " + NOISE_USAGE;
 
 function parse(argv) {
-  const o = { json: false, fresh: false, dryRun: false, all: false, write: false, min: MIN_REPEATS, dir: SCORES_DIR, store: storeDir(), out: NOISE_FILE, file: NOISE_FILE }, pos = [];
+  const o = { json: false, fresh: false, dryRun: false, all: false, write: false, min: MIN_REPEATS, dir: SCORES_DIR, store: storeDir(), out: NOISE_FILE, file: NOISE_FILE, keys: GATE_KEYS_FILE }, pos = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") o.json = true;
@@ -28,10 +35,12 @@ function parse(argv) {
     else if (a === "--dry-run") o.dryRun = true;
     else if (a === "--all") o.all = true;
     else if (a === "--write") o.write = true;
-    else if (["--min", "--dir", "--store", "--out", "--file"].includes(a)) { if (argv[i + 1] == null) throw Error(a + " needs a value"); o[a.slice(2)] = argv[++i]; }
+    else if (["--min", "--dir", "--store", "--out", "--file", "--keys"].includes(a)) { if (argv[i + 1] == null) throw Error(a + " needs a value"); o[a.slice(2)] = argv[++i]; }
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else pos.push(a);
   }
+  const stray = argv.find(a => a.startsWith("--") && COMMANDS[pos[0]]?.includes(a) === false);
+  if (stray) throw Error(`noise ${pos[0]} does not take ${stray}`);
   o.min = Number(o.min);
   if (!Number.isInteger(o.min) || o.min < 2) throw Error("--min needs a whole number of at least 2");
   return { cmd: pos[0], args: pos.slice(1), o };
@@ -52,7 +61,8 @@ export async function noiseMain(argv, { log = console.log, error = console.error
   try {
     if (cmd === "build") {
       const records = readAll([o.dir, o.store].filter(Boolean));
-      const entries = buildEntries(records, { min: o.min });
+      // The store still holds the runs of removed tools and checks.
+      const entries = Object.fromEntries(Object.entries(buildEntries(records, { min: o.min })).filter(([k]) => currentKey(k)));
       const { table: t, added, replaced, kept } = mergeTable(loadNoise(o.out), entries, { fresh: o.fresh });
       if (!o.dryRun) writeNoise(t, o.out);
       const n = Object.keys(t.entries).length;
@@ -101,6 +111,17 @@ export async function noiseMain(argv, { log = console.log, error = console.error
       log(`\nnoise tol = ${SPREAD_K} * sqrt(2) * the 90th percentile over the keys this budget judges: relative (the larger of repeats and sessions) for a rel budget, absolute sigma for an abs one.`);
       return bad.length ? 1 : 0;
     }
+    if (cmd === "prune") {
+      const t = loadNoise(o.file), inv = loadInventory(o.keys);
+      const size = () => `${Object.keys(t.entries).length} noise entries and ${Object.values(inv.gates).flat().length} gate keys`;
+      const before = size();
+      // A timing that varies stays: the timing limits in budgets.mjs were measured over all of them.
+      t.entries = Object.fromEntries(Object.entries(t.entries).filter(([k, e]) => currentKey(k) || drifts(e)));
+      for (const [gate, keys] of Object.entries(inv.gates)) inv.gates[gate] = keys.filter(currentKey);
+      if (!o.dryRun) { writeNoise(t, o.file); writeInventory(inv, o.keys); }
+      log(`${before} before, ${size()} ${o.dryRun ? "after a real run" : "now"}.`);
+      return 0;
+    }
     error(USAGE);
     return 2;
   } catch (e) {
@@ -119,7 +140,7 @@ function missingAll(o, { log }, release) {
   const rows = classify(inv.gates, t), problems = inventoryProblems(inv, release);
   const miss = rows.filter(r => r.status === "missing"), exempt = rows.filter(r => r.status === "exempt");
   const empty = Object.entries(inv.gates).filter(([, keys]) => !keys.length).map(([g]) => g);
-  if (o.write && !problems.length) writeInventory(inv);
+  if (o.write && !problems.length) writeInventory(inv, o.keys);
   if (o.json) {
     log(JSON.stringify({ problems, keys: rows.length, measured: rows.length - miss.length - exempt.length, exact: rows.filter(r => r.exact).length,
       missing: miss.map(({ gate, id }) => ({ gate, key: id, fill: fillFor(gate, id.split("|")[0]) })),
@@ -147,10 +168,10 @@ function missingAll(o, { log }, release) {
   if (ancestors && foreign.length) log(`\nNo run in this checkout's history; listed from another branch's last run: ${foreign.sort().join(", ")}`);
   if (runs.skipped.size) log(`\nNot listed, only skipped runs found: ${[...runs.skipped].sort().join(", ")}`);
   if (runs.unmeasured.size) log(`\nNot listed, null (skipped) in the last run: ${runs.unmeasured.size} keys, such as ${[...runs.unmeasured].slice(0, 3).join(", ")}`);
-  if (runs.stale.size) log(`\nNot listed, no longer written by this code: ${[...runs.stale].sort().join(", ")}`);
+  if (runs.stale.size) log(`\nNot listed, removed tools and checks: ${[...runs.stale].sort().join(", ")}`);
   const other = Object.entries(runs.other);
   if (other.length) log(`\nStored by gates not in this checkout's GATES (other branches): ${other.map(([f, k]) => `${f} (${Object.keys(k).length} keys)`).join(", ")}`);
-  if (o.write && !problems.length) log(`\nWrote ${rows.length} keys to ${GATE_KEYS_FILE}.`);
+  if (o.write && !problems.length) log(`\nWrote ${rows.length} keys to ${o.keys}.`);
   if (problems.length) log(problems.join("\n"));
   log(miss.length || problems.length ? "" : `\nEvery key the gates wrote has ${MIN_REPEATS}+ measured repeats or an exemption.`);
   return miss.length || problems.length ? 1 : 0;

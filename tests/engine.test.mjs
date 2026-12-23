@@ -1,7 +1,12 @@
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload, modelError } from "../src/tools/engine.js";
+import { createEngine as makeEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, modelError } from "../src/tools/engine.js";
 import { splitSentences } from "../src/tools/voice.js";
+
+// An engine waits a minute after its last run before it drops the model. Clear it, or this file lives that long.
+const engines = [];
+const createEngine = (...args) => { const engine = makeEngine(...args); engines.push(engine); return engine; };
+afterEach(() => { for (const engine of engines.splice(0)) engine.clear(); });
 
 const voice = { text: "Hello.", voice: "af_heart" };
 function harness(t, respond, device = {}) {
@@ -74,6 +79,19 @@ test("a network error retries the same download once and never starts a CPU down
   assert.deepEqual(requests.map(r => r.gpu), [true, true]);
   assert.equal(engine.backend, "WebGPU");
 });
+
+// STAGE_BY_CODE decides the second try. The last cause reaches it as Phonon sends it.
+for (const [cause, failure] of Object.entries({
+  "a lost connection": { error: "Failed to fetch", errorName: "TypeError", errorStage: "model_fetch" },
+  "a reset connection": { error: "The network connection was lost.", errorName: "TypeError", errorStage: "model_fetch" },
+  "a file that ends early": { error: "Incomplete model download", errorCode: "truncated", errorStage: "model_verify" },
+})) {
+  test("a first download stopped by " + cause + " starts a second worker", async t => {
+    const { workers } = harness(t, w => w.reply(workers.length === 1 ? failure : { result: "ok" }));
+    assert.equal(await createEngine("voice").run(voice), "ok");
+    assert.equal(workers.length, 2);
+  });
+}
 
 // iPhone WebKit words a dropped download after the network error, such as
 // "cancelled". It is still a TypeError, so it is a download failure, not a model
@@ -251,13 +269,6 @@ test("split long text without truncating words or splitting surrogate pairs", ()
   assert.equal(splitSentences(token).join(""), token);
   assert.ok(splitSentences(token).every(s => s.isWellFormed()));
   assert.deepEqual(splitSentences("One. Two! Three?"), ["One.", "Two!", "Three?"]);
-});
-
-test("data saver and slow connections wait for Play, even with a GPU", () => {
-  for (const effectiveType of ["slow-2g", "2g", "3g"])
-    assert.equal(deferVoiceDownload({ effectiveType }), true);
-  assert.equal(deferVoiceDownload({ saveData: true }), true);
-  assert.equal(deferVoiceDownload({ effectiveType: "4g", downlink: 1.65 }), false);
 });
 
 test("automatic voice selection learns from real-time rates and backs off after GPU failure", t => {

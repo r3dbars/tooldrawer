@@ -9,7 +9,7 @@ Free local AI tools for people and agents. No account, API key or signup. The mo
 
 ## Installed CLI quick start
 
-With this development build, run the matching command directly. Substitute the chosen files. Add `--offline` for cached models and `--json` for a short receipt.
+With version 0.10.0, run the matching command directly. Substitute the chosen files. Add `--offline` for cached models and `--json` for a short receipt.
 
 - `tooldrawer speak "Hello" -o voice.wav` writes 24 kHz mono PCM.
 - `tooldrawer transcribe input.wav -o input.txt` writes plain text. Repeat per file for sibling outputs.
@@ -36,7 +36,7 @@ Supported jobs
 - **Speech:** a WAV voiceover of an English script in a natural voice.
 - **Transcription:** text, SRT or VTT from an English recording.
 - **Image cutout:** a transparent PNG of a photo's subject. It keeps the photo's own pixels, where an image generator redraws them.
-- **Upscaling:** a small image enlarged up to 3×.
+- **Upscaling:** a small image enlarged up to 3×, or up to 4× on the web page.
 - **Noise cleanup:** a recording with background noise removed, or long pauses tightened.
 - **Speaker diarization:** who speaks and when (up to 8 speakers), saved as JSON, SRT, VTT or TXT, optionally aligned with a transcript.
 - **Background music removal:** speech separated from background music into a clean stereo WAV or stream-copied video, with optional music stem.
@@ -63,9 +63,9 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Transcribe a recording | `npx -y tooldrawer transcribe ./recording.wav -o transcript.txt --json` | `transcribe_audio` | https://tooldrawer.app/transcribe |
 | Remove a photo background | `npx -y tooldrawer cutout ./photo.png -o cutout.png --json` | `cutout` | https://tooldrawer.app/cutout |
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
-| Enlarge a small image 3× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
+| Enlarge a small image 3× (4× in the browser) | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
-| Burn captions into a video | `tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json` (development build) | `add_captions` | https://tooldrawer.app/add-captions |
+| Burn captions into a video | `tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json` (0.10.0 or later) | `add_captions` | https://tooldrawer.app/add-captions |
 | Cut ums and long pauses from a video | `npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json` (needs 0.8.0 or later, see below) | `edit_video` | https://tooldrawer.app/edit-video |
 | Cut chosen words from a video | None. Use the panel or browser | `edit_video` | https://tooldrawer.app/edit-video |
 | Make a wide video vertical, 9:16 | `npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json` (needs 0.9.0 or later, see below) | `reframe_video` | https://tooldrawer.app/reframe-video |
@@ -74,7 +74,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Remove background music from audio or video | `tooldrawer remove-music ./vlog.mp4 -o vlog-voice.mp4 --json` (development build) | `remove_music` | https://tooldrawer.app/remove-music |
 | Subtitles for a video | `npx -y tooldrawer transcribe ./talk-edited.mp4 --format srt -o talk-edited.srt --json` (needs ffmpeg) | `transcribe_audio` (text only) | https://tooldrawer.app/transcribe |
 
-**Before a local video job.** `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. `npx -y tooldrawer schema edit-video` or `npx -y tooldrawer schema reframe-video` fails when the command is missing. Then try `npx -y tooldrawer@latest`, or give the browser link. For full features and videos up to 30 minutes use Google Chrome with H.264 and AAC encoding. This development build can fall back to FFmpeg and ffprobe for MP4 clips up to five minutes. It fits the whole picture without tracking, supports default highlight captions and can remove fillers and pauses.
+**Before a local video job.** `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. `npx -y tooldrawer schema edit-video` or `npx -y tooldrawer schema reframe-video` fails when the command is missing. Then try `npx -y tooldrawer@latest`, or give the browser link. For full features and videos up to 30 minutes use Google Chrome with H.264 and AAC encoding. Version 0.10.0 can fall back to FFmpeg and ffprobe for MP4 clips up to five minutes. It fits the whole picture without tracking, supports default highlight captions and can remove fillers and pauses.
 
 `edit-video` needs English speech and downloads about 580 MB on first use. Add `--keep-fillers` or `--keep-pauses` to skip one cleanup. For a video that also needs subtitles, edit first, then transcribe the `path` the edit returned.
 
@@ -108,7 +108,7 @@ To turn a long recording into short vertical clips (development build; pair with
 - Recordings: `npx -y tooldrawer batch ./recordings --steps clean-audio,transcribe -o transcripts --format srt --json`
 - Local MCP: `run_batch` with `{"inputs":["/full/path/photos"],"steps":["upscale","cutout"],"outputDir":"/full/path/finished"}`
 
-Steps use the CLI names, in order. `format` (`text`, `json`, `srt` or `vtt`) applies when `transcribe` or `identify-speakers` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
+Steps run in order and take CLI or MCP names. `format` (`text`, `json`, `srt` or `vtt`) applies when `transcribe` or `identify-speakers` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
 
 Without batch support, loop over the single-file command, give each input its own output path and record which ones fail.
 

@@ -19,7 +19,8 @@ const words = (text) => " " + text.toLowerCase().replace(/[^a-z0-9]+/g, " ").tri
 const clip = "(?:videos?|vids?|mp4|mov|webm|mkv|footage|films?|movies?|vlogs?|reels?|tiktoks?|shorts|(?<!audio |voice |sound )clips?|(?:screen|zoom) recordings?)";
 const clipWord = new RegExp("\\b" + clip + "\\b");
 const captionWord = /\b(?:caption(?:s|ed|ing)?|subtitl(?:es?|ed|ing)|subs)\b/;
-const stillImage = /\b(?:photos?|pictures?|pics?|images?|selfies?|screenshots?)\b/;
+const stillImage = /\b(?:photos?|pictures?|pics?|images?|selfies?|screenshots?|png|jpe?g)\b/;
+const soundOnly = /\b(?:audio|podcasts?|mp3|m4a|wav|ogg|flac|aac|voice ?(?:memos?|notes?|mails?|messages?|recordings?|clips?))\b/;
 
 // Changing a video's shape.
 const videoWord = /\b(?:videos?|vids?|mp4|mov|webm|mkv|footage|films?|movies?|vlog|clips?|screen recordings?|zoom recordings?)\b/;
@@ -100,7 +101,7 @@ export function wantsCaptionedVideo(request) {
   const phrase = words(request).replace(notWanted, "").replace(captionsElsewhere, "");
   if (textFile.test(phrase)) return false;
   const video = clipWord.test(phrase);
-  if (!video && (/\b(?:audio|podcast|mp3|wav|voice memo)\b/.test(phrase) || stillImage.test(phrase.replace("on the picture", "")))) return false;
+  if (!video && (soundOnly.test(phrase) || stillImage.test(phrase.replace("on the picture", "")))) return false;
   if (captionWord.test(phrase)) {
     return burnedIn.test(phrase) || subtitled.test(phrase) || showing.test(phrase) && onClip.test(phrase) ||
       postedVideo.test(phrase) && /\b(?:captions?|captioning)\b/.test(phrase) && !/\b(?:closed|download|copy|remove|separate|export text)\b/.test(phrase);
@@ -113,6 +114,14 @@ export function wantsCaptionedVideo(request) {
   if (!spokenWords.test(phrase) || !silent && !isSpoken.test(phrase)) return false;
   return overPicture.test(phrase) || showing.test(phrase) && (silent || onClip.test(phrase) || asSpoken.test(phrase) ||
     /\b(?:in|inside) (?:the |my |this )?(?:video|clip|mp4)\b/.test(phrase));
+}
+
+// "Caption generator" can mean words on a video or a file of them. A file, a sound or a still
+// image settles which.
+const notOnVideo = /\b(?:text|files?|download|closed|recordings?|time ?stamp\w*|(?:in)?to speech)\b/;
+export function plainCaptions(request) {
+  const phrase = words(request);
+  return /\bcaption(?:s|ed|ing)?\b/.test(phrase) && ![textFile, soundOnly, stillImage, notOnVideo].some((other) => other.test(phrase));
 }
 
 // "Subtitles for my video" can mean a file or words on the picture. Both are worth listing.

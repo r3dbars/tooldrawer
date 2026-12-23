@@ -9,7 +9,6 @@ import {
 } from "../src/worker/observability.js";
 
 const SITE = "https://tooldrawer.app";
-const DSN = "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1";
 const PH = { POSTHOG_PROJECT_TOKEN: "synthetic", POSTHOG_REGION: "us" };
 const LABEL = /^[a-z0-9][a-z0-9_.:/-]{0,39}$/;
 

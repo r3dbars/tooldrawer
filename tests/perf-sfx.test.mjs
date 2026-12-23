@@ -43,20 +43,17 @@ test("sfx keeps fresh noise per play and caches only the deterministic chime", a
     const sfx = await import("../src/ui/sfx.js?test=" + ++freshImports);
     sfx.setupSound({ defaultOn: true });
     for (let i = 0; i < 20; i++) {
-      sfx.cue("tick");
-      sfx.cue("click");
       sfx.tick(false);
       sfx.keySound(0.85, false);
       sfx.keySound(0.85, true, true);
     }
-    // Each play of a noisy sound synthesizes its own buffer: 1 tick + 2 click
-    // parts + 1 tick() + 2 keySounds = 6 per round, as on every play before caching.
-    assert.equal(buffersCreated, 120);
-    assert.equal(started.length, 120);
-    assert.equal(new Set(started).size, 120);
+    // Each play of a noisy sound synthesizes its own buffer: a tick and 2 keys per round.
+    assert.equal(buffersCreated, 60);
+    assert.equal(started.length, 60);
+    assert.equal(new Set(started).size, 60);
     // Consecutive plays of the same sound must not repeat the same noise.
-    const ticks = started.filter((_, i) => i % 6 === 3).map(b => b.getChannelData(0));
-    const keys = started.filter((_, i) => i % 6 === 4).map(b => b.getChannelData(0));
+    const ticks = started.filter((_, i) => i % 3 === 0).map(b => b.getChannelData(0));
+    const keys = started.filter((_, i) => i % 3 === 1).map(b => b.getChannelData(0));
     for (const plays of [ticks, keys]) {
       assert.equal(plays[0].length, plays[1].length);
       assert.notDeepEqual(Array.from(plays[0]), Array.from(plays[1]));
@@ -70,7 +67,7 @@ test("sfx keeps fresh noise per play and caches only the deterministic chime", a
     // Closing the context must synthesize cleanly for the replacement context
     sfx.getAudioContext().state = "closed";
     const beforeNewCtx = buffersCreated;
-    sfx.cue("tick");
+    sfx.tick();
     assert.equal(buffersCreated - beforeNewCtx, 1);
   } finally {
     globalThis.window = prevWin;

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { LOCAL_TOOLS } from "../catalog.mjs";
 import findMomentsOrigins from "../shared/find-moments-origins.json" with { type: "json" };
 import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
@@ -92,8 +93,15 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   }
   if (Object.hasOwn(ORIGIN_PREPARE_TARGETS, tool)) {
     const [folder, title, pins] = ORIGIN_PREPARE_TARGETS[tool];
-    const { files } = await prepareOriginModels(folder, title, pins, options);
-    return { tool, cacheDir, hashes: files.map(file => file.sha256) };
+    try {
+      const { files } = await prepareOriginModels(folder, title, pins, options);
+      return { tool, cacheDir, hashes: files.map(file => file.sha256) };
+    } catch (err) {
+      if (err?.errCode === "offline" && typeof err.hint === "string" && !err.hint.includes(`tooldrawer cache prepare ${tool}`)) {
+        err.hint = `While online, run \`tooldrawer cache prepare ${tool}\`, then try again offline.`;
+      }
+      throw err;
+    }
   }
   if (tool === "reframe-video") {
     await checkBeforeDownload(tool, checkVideo, options);
@@ -102,9 +110,7 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   }
   const video = tool === "edit-video" || tool === "add-captions";
   if (!video && !Object.hasOwn(PREPARE_TARGETS, tool)) {
-    throw inputError(
-      "Choose speak, transcribe, cutout, upscale, clean-audio, add-captions, edit-video, reframe-video, find-moments, identify-speakers, remove-music or all.",
-    );
+    throw inputError(`Choose one of: ${LOCAL_TOOLS.map((item) => item.cliName).join(", ")}, or all.`);
   }
   const [key, ...names] = video ? [] : PREPARE_TARGETS[tool];
   const files = tool === "add-captions" ? CAPTION_FILES : video ? VIDEO_FILES : names.map(name => [key, name]);
@@ -113,7 +119,7 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   if (video) await checkBeforeDownload(tool, checkVideo, options);
   const hashes = [];
   for (const [model, file] of files) {
-    const asset = await (video ? fetchVideoFile : fetchAsset)(model, file, { ...options, voiceId, preferCompact: tool === "speak" && compact });
+    const asset = await (video ? fetchVideoFile : fetchAsset)(model, file, { ...options, tool, voiceId, preferCompact: tool === "speak" && compact });
     signal?.throwIfAborted();
     if (asset.path !== join(cacheDir, asset.sha256 + ".bin")) await saveModel(cacheDir, asset.sha256, asset.bytes);
     hashes.push(asset.sha256);

@@ -1,6 +1,7 @@
 import { VOICE_COUNT } from "./guides.js";
 import { SEARCH_PATHS } from "./search-paths.js";
-import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
+import { DOWNLOAD_SIZE } from "./tools/drawers.js";
+import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 
 // Task pages answer one search with the working tool on the page. Every claim
@@ -326,7 +327,7 @@ export const SEARCH_PAGES = [
       {
         h: "Try it on a clip with two ums",
         steps: [
-          "Open [Remove Fillers &amp; Pauses with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
+          "Open [Remove Fillers & Pauses with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
           "Choose Clean up video to remove fillers and shorten pauses. The removed parts are crossed out and the new length appears above the transcript.",
           "Press Play. Check that “but I need two more days” still starts cleanly after the cut. Then choose Save video.",
         ],
@@ -433,7 +434,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Do I have to transcribe again to change the color?", a: "No. Pick another color while the preview is open and save a second copy." },
-      { q: "Should I cut the video first?", a: "Yes. Save the shorter copy from [Remove Fillers &amp; Pauses](/edit-video) and caption that copy so the words follow the new timing." },
+      { q: "Should I cut the video first?", a: "Yes. Save the shorter copy from [Remove Fillers & Pauses](/edit-video) and caption that copy so the words follow the new timing." },
     ],
     related: ["/remove-filler-words", "/local-subtitles"],
   },
@@ -449,7 +450,7 @@ export const SEARCH_PAGES = [
         h: "Search the sample clip in seconds",
         steps: [
           "Open [Find Video Moments with the sample](/find-moments#example) and pick the sample clip. Your browser scans the frames once and builds a local visual index.",
-          "Type a visual phrase or drop a reference photo like [this board image](/examples/board.webp) to rank matching timestamps.",
+          "Type a visual phrase or drop a reference photo like [this studio image](/examples/studio.webp) to rank matching timestamps.",
           "Click any match card to jump the player right to that moment, then adjust the window or export the clip.",
         ],
       },
@@ -510,7 +511,7 @@ export const SEARCH_PAGES = [
       {
         h: "Compare original, voice and music on the sample",
         steps: [
-          "Open [Remove Background Music with the sample](/remove-music#example) where narration plays over [this jazz track](/examples/amazing-grace-jazz.mp3).",
+          "Open [Remove Background Music with the sample](/remove-music#example) to hear narration layered over music, or compare with [this voice clip](/examples/podcast.mp3).",
           "Press Play and toggle between Original, Voice only and Music only without losing your place.",
           "Save Voice only for clean dialogue, or keep Music only if you want the backing track.",
         ],
@@ -693,7 +694,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "Why did a short clip work but the interview failed?", a: "Above 10 minutes or 200 MB the browser has to decode the sound in pieces, and some browsers cannot. Update the browser, or split the file at a natural break and clean each part." },
-        { q: "What is missing for long recordings?", a: "Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For a longer one, save the WAV and open it in [Speech to Text](/transcribe). Its 500 MB limit fits about 90 minutes of this WAV." },
+        { q: "What is missing for long recordings?", a: `Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For a longer one, save the WAV and open it in [Speech to Text](/transcribe). Its ${MAX_FILE_MB} MB limit fits about 90 minutes of this WAV.` },
       ],
     },
     "/clean-voice-memo": {
@@ -742,7 +743,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "Does it say who made the promise?", a: "No. Replay the line and add the name yourself. If two voices sound alike, ask before you assign the task." },
-        { q: "Can I record the meeting here?", a: "Yes, up to 60 minutes. Tell everyone first. Longer meetings can be recorded elsewhere and opened as a file of up to 500 MB." },
+        { q: "Can I record the meeting here?", a: `Yes, up to ${MAX_RECORDING_MINUTES} minutes. Tell everyone first. Longer meetings can be recorded elsewhere and opened as a file of up to ${MAX_FILE_MB} MB.` },
       ],
     },
     "/verify-voice-memo": {
@@ -820,7 +821,7 @@ function workflowPages() {
           code: 'grep -il "spring tide" lectures/*.txt' },
       ],
       faq: [
-        { q: "Can I record the lecture here?", a: "Yes, for up to 60 minutes. The recording stops at the limit and is transcribed. Ask the lecturer first." },
+        { q: "Can I record the lecture here?", a: `Yes, for up to ${MAX_RECORDING_MINUTES} minutes. The recording stops at the limit and is transcribed. Ask the lecturer first.` },
         { q: "What about equations?", a: "Copy them from the slide. Spoken math loses its layout, and “x squared over two” can be read more than one way." },
       ],
     },
@@ -841,7 +842,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "What if I restart a sentence?", a: "Both attempts stay in the text. Say the full sentence again from the beginning, so you can delete the first one cleanly." },
-        { q: "How long can I talk?", a: "Up to 60 minutes in one recording. It stays in browser memory until you clear it or close the tab, so copy the text first." },
+        { q: "How long can I talk?", a: `Up to ${MAX_RECORDING_MINUTES} minutes in one recording. It stays in browser memory until you clear it or close the tab, so copy the text first.` },
       ],
     },
     "/proofread-aloud": {

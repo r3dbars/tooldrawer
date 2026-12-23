@@ -3,7 +3,7 @@
 // short: fixed labels, coarse device bands, outcomes and timings. Never text,
 // names, filenames, URLs, queries, button or control names, voice choices,
 // error messages or the chat app's own request IDs. src/ui/metrics.js sends only these
-// events and fields with basic: true, and src/worker/observability.js enforces
+// events and fields with basic: true, and src/worker/event-schema.js enforces
 // the same contract on its own, whatever a client sends.
 
 // Event names allowed with basic: true. `host` only with BASIC_HOST_ACTIONS.
@@ -49,19 +49,18 @@ export const BASIC_DATA = Object.freeze([
   // ERROR_SITES (src/telemetry/vocab.js), never derived from the error.
   "err_site",
   "mode", "handshake_ms", "on",
-  // Time to first value (fixed stage and input labels, and the setup step
-  // before narration) and speech continuity counts.
-  "ttfv_ms", "ttfv_stage", "input_kind", "setup_ms", "gaps", "gap_ms", "gap_max_ms",
+  // Time to first value (fixed stage and input labels) and speech continuity counts.
+  "ttfv_ms", "ttfv_stage", "input_kind", "gaps", "gap_ms", "gap_max_ms",
   // Which pinned model file, weight variant and library version a load used,
   // and a random ID for that one load: facts about the app, not the person.
   "model_rev", "model_variant", "runtime", "load",
   // How long before the next load an unfinished run started, as a band.
   "elapsed_band",
   // Device capability bands (td_capability): Wasm features, WebGPU adapter
-  // facts, whether storage is persistent, recording formats and why a model ran on
-  // the CPU. Coarse yes/no flags and bands only (docs/telemetry.md).
+  // facts, whether storage is persistent, whether it can record sound and why a
+  // model ran on the CPU. Coarse yes/no flags and bands only (docs/telemetry.md).
   "wasm_simd", "wasm_threads", "sab", "persisted",
-  "rec_audio", "rec_mp4", "rec_webm", "canvas_stream",
+  "rec_audio",
   "gpu_adapter", "gpu_probe", "gpu_fallback", "gpu_f16", "gpu_subgroups", "cpu_reason",
 ]);
 
@@ -70,7 +69,7 @@ export const BASIC_DATA = Object.freeze([
 // `$mcp_tool_call`). A random UUID with no content, no account and no person
 // in it. Only on a card's run_started and run_finished, only in UUID form, and
 // held in memory for that card. metrics.js and the collector each check this
-// themselves; see stripUnsafeFields in src/worker/observability.js.
+// themselves; see stripUnsafeFields in src/worker/event-schema.js.
 // `call_link` says, as one fixed label from CALL_LINKS (src/telemetry/vocab.js),
 // whether a card's run carries that ID or why not. Only on a card's run_started.
 export const BASIC_LINK = Object.freeze(["call_id", "call_link"]);

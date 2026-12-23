@@ -2,6 +2,10 @@
 // Kept free of heavy imports so `tooldrawer list` and `tooldrawer schema` start instantly.
 
 import { VOICE_LIST } from "./tools/voices.mjs";
+import { MEDIA_TOOLS } from "./catalog-media.mjs";
+
+// The longest script speak reads. The guides repeat it in words, and tests/tool-facts.test.mjs checks them.
+export const MAX_SPEECH_CHARS = 30_000;
 
 // Every tool takes `full`. A saved file comes back as a short receipt unless it is true.
 const FULL = Object.freeze({
@@ -24,8 +28,8 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Kokoro-82M (quantized ONNX)",
     approxSize: "~35 MB compact (~92 MB quantized) + 0.5 MB/voice",
     summary: "Read English text aloud locally in a preset voice and save it as a WAV file.",
-    input: "English text (argument, --text-file, or stdin), optional voice name/description, speed (0.5–2.0, default 1.0).",
-    output: "24 kHz mono PCM WAV file and metadata (path, voice, speed, durationSec, sha256, bytes).",
+    inputSummary: "English text (argument, --text-file, or stdin), optional voice name/description, speed (0.5–2.0, default 1.0).",
+    outputSummary: "24 kHz mono PCM WAV file and metadata (path, voice, speed, durationSec, sha256, bytes).",
     exampleCli: 'tooldrawer speak "Hello from ToolDrawer" -v "warm female" -o hello.wav --json',
     jsonSchema: Object.freeze({
       input: {
@@ -35,7 +39,7 @@ export const LOCAL_TOOLS = Object.freeze([
           text: {
             type: "string",
             minLength: 1,
-            maxLength: 30000,
+            maxLength: MAX_SPEECH_CHARS,
             description: "English script to synthesize. Required unless revising a previous takeId (MCP) or using --text-file / stdin (CLI).",
           },
           takeId: {
@@ -45,6 +49,8 @@ export const LOCAL_TOOLS = Object.freeze([
           },
           voice: {
             type: "string",
+            minLength: 1,
+            maxLength: 100,
             default: "af_heart",
             description:
               `Voice ID, name, or natural description. Supported voices: ${VOICE_LIST}.`,
@@ -59,7 +65,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination WAV file path.",
+            description: "Destination WAV file path (CLI: --out).",
           },
           overwrite: {
             type: "boolean",
@@ -69,7 +75,7 @@ export const LOCAL_TOOLS = Object.freeze([
           compact: {
             type: "boolean",
             default: true,
-            description: "Use the compact ~35 MB Kokoro quantized asset (set false for full ~92 MB quantized weights).",
+            description: "Use the compact ~35 MB model file. False uses the full ~92 MB one (CLI: --no-compact).",
           },
           offline: {
             type: "boolean",
@@ -110,8 +116,8 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Moonshine-Tiny (quantized ONNX)",
     approxSize: "~21 MB gzip (~32 MB decoded)",
     summary: "Turn an English recording into text or timed subtitles locally.",
-    input: "Local audio file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg).",
-    output: "With outputPath, a saved transcript file and a short receipt without its contents. Without outputPath, or with full: true, the transcript text, timed segments and subtitles.",
+    inputSummary: "Local audio file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg).",
+    outputSummary: "With outputPath, a saved transcript file and a short receipt without its contents. Without outputPath, or with full: true, the transcript text, timed segments and subtitles.",
     exampleCli: "tooldrawer transcribe memo.wav --format srt -o memo.srt --json",
     jsonSchema: Object.freeze({
       input: {
@@ -127,7 +133,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Optional file path to write the transcript.",
+            description: "Optional file path to write the transcript (CLI: --out).",
           },
           overwrite: {
             type: "boolean",
@@ -144,7 +150,7 @@ export const LOCAL_TOOLS = Object.freeze([
             minimum: 5,
             maximum: 30,
             default: 25,
-            description: "Chunk window in seconds for long audio files (clamped to 5–30s).",
+            description: "Chunk window in seconds for long recordings.",
           },
           offline: {
             type: "boolean",
@@ -222,8 +228,8 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "OR-MBG (quantized ONNX)",
     approxSize: "~30 MB gzip (~44 MB decoded)",
     summary: "Remove the background from a photo locally and save the subject as a PNG.",
-    input: "Local image file (PNG, JPEG, WebP, TIFF, AVIF) plus optional background fill, --trim, and --square.",
-    output: "Cutout PNG file and image metadata (path, width, height, background, bytes, sha256).",
+    inputSummary: "Local image file (PNG, JPEG, WebP, TIFF, AVIF) plus optional background fill, --trim, and --square.",
+    outputSummary: "Cutout PNG file and image metadata (path, width, height, background, bytes, sha256).",
     exampleCli: "tooldrawer cutout product.jpg --bg transparent --trim --square 1024 -o cutout.png --json",
     jsonSchema: Object.freeze({
       input: {
@@ -239,7 +245,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination PNG file path.",
+            description: "Destination PNG file path (CLI: --out).",
           },
           overwrite: {
             type: "boolean",
@@ -248,6 +254,7 @@ export const LOCAL_TOOLS = Object.freeze([
           },
           background: {
             type: "string",
+            minLength: 1,
             default: "transparent",
             description: 'Background fill: "transparent", "white", "dark", or a hex color such as "#ffffff".',
           },
@@ -303,8 +310,8 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "RNNoise (WASM, bundled)",
     approxSize: "0 MB download (bundled)",
     summary: "Reduce background noise in a voice recording locally, shorten long pauses if asked, and save a cleaned WAV.",
-    input: "Local audio file (WAV natively; other formats via ffmpeg) plus optional pause shortening controls.",
-    output: "Cleaned 48 kHz mono PCM WAV file and before/after level & pause-cut statistics.",
+    inputSummary: "Local audio file (WAV natively; other formats via ffmpeg) plus optional pause shortening controls.",
+    outputSummary: "Cleaned 48 kHz mono PCM WAV file and before/after level & pause-cut statistics.",
     exampleCli: "tooldrawer clean-audio noisy.wav --shorten-pauses --keep-ms 450 --min-ms 900 -o clean.wav --json",
     jsonSchema: Object.freeze({
       input: {
@@ -320,7 +327,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination WAV file path.",
+            description: "Destination WAV file path (CLI: --out).",
           },
           overwrite: {
             type: "boolean",
@@ -337,14 +344,14 @@ export const LOCAL_TOOLS = Object.freeze([
             minimum: 0,
             maximum: 10000,
             default: 450,
-            description: "Pause length in milliseconds to retain when shortening pauses.",
+            description: "Pause length in milliseconds to retain when shortening pauses (CLI: --keep-ms).",
           },
           minPauseMs: {
             type: "number",
             minimum: 50,
             maximum: 30000,
             default: 900,
-            description: "Minimum quiet interval in milliseconds eligible for shortening.",
+            description: "Minimum quiet interval in milliseconds eligible for shortening (CLI: --min-ms).",
           },
           offline: {
             type: "boolean",
@@ -385,8 +392,8 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Super Resolution 10 (ONNX)",
     approxSize: "240 KB",
     summary: "Enlarge a small image up to 3× locally and save it as a PNG that keeps any transparency.",
-    input: "Still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
-    output: "PNG file, dimensions, detail, bytes and SHA-256.",
+    inputSummary: "Still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+    outputSummary: "PNG file, dimensions, detail, bytes and SHA-256.",
     exampleCli: "tooldrawer upscale photo.jpg -o enlarged.png --json",
     jsonSchema: Object.freeze({
       input: {
@@ -395,10 +402,10 @@ export const LOCAL_TOOLS = Object.freeze([
         required: ["inputPath"],
         properties: {
           inputPath: { type: "string", minLength: 1, description: "Local image path." },
-          outputPath: { type: "string", minLength: 1, description: "Destination PNG. Defaults to <name>-upscaled.png." },
+          outputPath: { type: "string", minLength: 1, description: "Destination PNG (CLI: --out). Defaults to <name>-upscaled.png." },
           overwrite: { type: "boolean", default: false, description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file." },
           width: { type: "integer", minimum: 1, maximum: 3072, description: "Export width, up to 3× the original (default)." },
-          detail: { type: "integer", minimum: 0, maximum: 100, default: 50 },
+          detail: { type: "integer", minimum: 0, maximum: 100, default: 50, description: "Strength of the added detail." },
           offline: { type: "boolean", default: false, description: "Use only cached model files." },
           full: FULL,
         },
@@ -429,8 +436,8 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector, run in installed Chrome",
     approxSize: "~580 MB, one time",
     summary: "Cut filler words and shorten long pauses in an English talking-head video locally, then save an edited MP4.",
-    input: "Local English talking-head video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
-    output: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256.",
+    inputSummary: "Local English talking-head video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
+    outputSummary: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256.",
     exampleCli: "tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
     jsonSchema: Object.freeze({
       input: {
@@ -446,7 +453,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination MP4 file path. Defaults to <name>-edited.mp4 beside the input.",
+            description: "Destination MP4 file path (CLI: --out). Defaults to <name>-edited.mp4 beside the input.",
           },
           overwrite: {
             type: "boolean",
@@ -500,21 +507,21 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) in Chrome",
     approxSize: "~547 MB once, shared with edit-video",
     summary: "Burn word-timed English captions into a new local MP4.",
-    input: "English MP4, MOV or WebM up to 30 minutes. Requires desktop Chrome with H.264/AAC encoding.",
-    output: "Captioned MP4, duration, word count, bytes and SHA-256. Full results include timed words.",
+    inputSummary: "English MP4, MOV or WebM up to 30 minutes. Requires desktop Chrome with H.264/AAC encoding.",
+    outputSummary: "Captioned MP4, duration, word count, bytes and SHA-256. Full results include timed words.",
     exampleCli: "tooldrawer add-captions vertical.mp4 -o captioned.mp4 --json",
     jsonSchema: Object.freeze({
       input: {
         type: "object", additionalProperties: false, required: ["inputPath"],
         properties: {
-          inputPath: { type: "string", minLength: 1 },
-          outputPath: { type: "string", minLength: 1 },
+          inputPath: { type: "string", minLength: 1, description: "Local MP4, MOV or WebM path." },
+          outputPath: { type: "string", minLength: 1, description: "Default path is <name>-captioned.mp4 (CLI: --out)." },
           layoutPath: { type: "string", minLength: 1, description: "Full Reframe Video JSON or array of timed layouts (CLI: --layout-file)." },
           wordsPath: { type: "string", minLength: 1, description: "Timed words JSON from the same timeline (CLI: --words)." },
-          style: { type: "string", enum: ["highlight", "karaoke", "classic", "stack", "editorial", "solo"], default: "highlight" },
-          color: { type: "string", enum: ["gold", "mint", "pink", "sky", "white"], default: "gold" },
-          overwrite: { type: "boolean", default: false },
-          offline: { type: "boolean", default: false },
+          style: { type: "string", enum: ["highlight", "karaoke", "classic", "stack", "editorial", "solo"], default: "highlight", description: "Caption appearance (CLI: --style)." },
+          color: { type: "string", enum: ["gold", "mint", "pink", "sky", "white"], default: "gold", description: "Accent color (CLI: --color)." },
+          overwrite: { type: "boolean", default: false, description: "Allow replacing an existing output file (CLI: --overwrite)." },
+          offline: { type: "boolean", default: false, description: "Use cached models only (CLI: --offline)." },
           full: FULL,
         },
       },
@@ -542,8 +549,8 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX), run in installed Chrome",
     approxSize: "~23 MB, one time",
     summary: "Crop a wide video locally to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking.",
-    input: "Local wide video up to 30 minutes (MP4, MOV or WebM). Needs Chrome with H.264 encoding. Silent videos and compatible AAC tracks need no AAC encoder.",
-    output: "Vertical 9:16 H.264/AAC MP4 file (720x1280 or 1080x1920), its size, length, detected scenes, counts, bytes and SHA-256 (or scenes only with --analyze-only).",
+    inputSummary: "Local wide video up to 30 minutes (MP4, MOV or WebM). Needs Chrome with H.264 encoding. Silent videos and compatible AAC tracks need no AAC encoder.",
+    outputSummary: "Vertical 9:16 H.264/AAC MP4 file (720x1280 or 1080x1920), its size, length, detected scenes, counts, bytes and SHA-256 (or scenes only with --analyze-only).",
     exampleCli: "tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
     jsonSchema: Object.freeze({
       input: {
@@ -559,7 +566,7 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination MP4 file path. Defaults to <name>-vertical.mp4 beside the input. Omit with analyzeOnly=true.",
+            description: "Destination MP4 file path (CLI: --out). Defaults to <name>-vertical.mp4 beside the input. Omit with analyzeOnly=true.",
           },
           mode: {
             type: "string",
@@ -678,7 +685,7 @@ export const LOCAL_TOOLS = Object.freeze([
           warning: { type: "string", description: "What to check before sharing when the speaker check failed or the picture froze." },
           scenes: {
             type: "array",
-            description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason.",
+            description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason. Left out of the short receipt.",
             items: {
               type: "object",
               properties: {
@@ -707,6 +714,7 @@ export const LOCAL_TOOLS = Object.freeze([
           },
           analysisCached: { type: "boolean", description: "True when cached or supplied analysis was reused without re-running ML." },
           analysisPath: { type: "string", description: "Saved raw analysis JSON path when CLI --analysis-out is passed." },
+          warning: { type: "string", description: "Present when the step that hears who is speaking failed, so scenes with several people follow the largest face, or when the --analysis-out file was not saved." },
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
@@ -731,409 +739,7 @@ export const LOCAL_TOOLS = Object.freeze([
       },
     }),
   }),
-  Object.freeze({
-    id: "find-moments",
-    cliName: "find-moments",
-    mcpName: "find_moments",
-    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/find-moments" },
-    title: "Find Video Moments",
-    model: "TinyCLIP-ViT-40M-32 (quantized ONNX)",
-    approxSize: "~61 MB gzip (~89 MB raw)",
-    summary: "Search a local video by plain-English query, reference photo or highlights and return ranked timestamps or exported clips.",
-    input: "Local video file (MP4, MOV, MKV, WebM via ffmpeg) plus query text, multiple queries, reference photo or --highlights.",
-    output: "Ranked moments with start, end, peakSec, score, confidence and reason, plus optional exported MP4 clips, JPEG thumbnails and JSON file.",
-    exampleCli: 'tooldrawer find-moments demo.mp4 -q "person holding up a red shoe" --top 5 --json',
-    jsonSchema: Object.freeze({
-      input: {
-        type: "object",
-        additionalProperties: false,
-        required: ["inputPath"],
-        properties: {
-          inputPath: {
-            type: "string",
-            minLength: 1,
-            description: "Path to a local video file (MP4, MOV, MKV or WebM; requires ffmpeg on PATH).",
-          },
-          query: {
-            type: "string",
-            minLength: 1,
-            maxLength: 500,
-            description: 'Plain-English visual description to search for, e.g. "whiteboard diagram" (up to 500 chars; CLI: -q / --query).',
-          },
-          queries: {
-            type: "array",
-            minItems: 1,
-            maxItems: 25,
-            items: { type: "string", minLength: 1, maxLength: 500 },
-            description: "Multiple plain-English visual queries (up to 500 chars each) to rank against the same indexed video (1 to 25 queries; CLI: repeatable -q / --query).",
-          },
-          imagePath: {
-            type: "string",
-            minLength: 1,
-            description: "Path to a local reference photo to match visually across the video (CLI: --image).",
-          },
-          highlights: {
-            type: "boolean",
-            default: false,
-            description: "Discover standout visual and audio highlight moments automatically (default when no query or imagePath is passed; CLI: --highlights).",
-          },
-          top: {
-            type: "integer",
-            minimum: 1,
-            maximum: 25,
-            default: 5,
-            description: "Maximum number of ranked moments to return (integer 1 to 25, default 5; CLI: --top).",
-          },
-          fps: {
-            type: "number",
-            minimum: 0.1,
-            maximum: 2.0,
-            description: "Frame sampling rate in frames per second (0.1 to 2.0; CLI: --fps). Default adapts to video length (1.0, 0.5 or 0.25).",
-          },
-          padSec: {
-            type: "number",
-            minimum: 0,
-            maximum: 60,
-            default: 2,
-            description: "Padding in seconds added before and after each matched range (0 to 60, default 2; use 10 to 15 for social highlight clips; CLI: --pad).",
-          },
-          minScore: {
-            type: "number",
-            minimum: -1,
-            maximum: 1,
-            default: 0.16,
-            description: "Minimum similarity score floor from -1 to 1 (default 0.16 for text queries, 0.35 for image matches; CLI: --min-score).",
-          },
-          startSec: {
-            type: "number",
-            minimum: 0,
-            description: "Optional search window start time in seconds (default 0; CLI: --start).",
-          },
-          endSec: {
-            type: "number",
-            exclusiveMinimum: 0,
-            description: "Optional search window end time in seconds, greater than startSec (CLI: --end).",
-          },
-          exportClipsDir: {
-            type: "string",
-            minLength: 1,
-            description: "Optional folder path to export each matched moment as an MP4 clip (CLI: --export-clips).",
-          },
-          thumbnailsDir: {
-            type: "string",
-            minLength: 1,
-            description: "Optional folder path to save a JPEG thumbnail at each moment's peak frame (CLI: --thumbnails).",
-          },
-          outputPath: {
-            type: "string",
-            minLength: 1,
-            description: "Optional destination JSON file path to save the moments and YouTube chapters (CLI: -o / --output).",
-          },
-          overwrite: {
-            type: "boolean",
-            default: false,
-            description: "Replace existing output, clip or thumbnail files (CLI: --overwrite). Never replaces the input file.",
-          },
-          offline: {
-            type: "boolean",
-            default: false,
-            description: "Fail instead of downloading missing model files.",
-          },
-          noIndexCache: {
-            type: "boolean",
-            default: false,
-            description: "Skip reading and writing the cached frame-embedding index (default false; CLI: --no-index-cache).",
-          },
-          full: FULL,
-        },
-      },
-      output: {
-        type: "object",
-        properties: {
-          tool: { type: "string", const: "find-moments" },
-          inputPath: { type: "string" },
-          path: { type: ["string", "null"], description: "Absolute path to the saved JSON file, if outputPath was passed." },
-          outputPath: { type: ["string", "null"], description: "The same as path." },
-          mode: { type: "string", enum: ["query", "queries", "image", "highlights"] },
-          query: { type: ["string", "null"] },
-          imagePath: { type: "string" },
-          durationSec: { type: "number" },
-          fps: { type: "number" },
-          sampledFrames: { type: "integer" },
-          matchCount: { type: "integer", minimum: 0 },
-          topScore: { type: ["number", "null"] },
-          moments: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                rank: { type: "integer" },
-                start: { type: "number" },
-                end: { type: "number" },
-                peakSec: { type: "number" },
-                score: { type: "number" },
-                confidence: { type: "string" },
-                reason: { type: "string" },
-                clipPath: { type: "string" },
-                thumbnailPath: { type: "string" },
-                query: { type: "string" },
-              },
-              required: ["rank", "start", "end", "peakSec", "score", "confidence", "reason"],
-            },
-          },
-          exportedClips: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                rank: { type: "integer" },
-                path: { type: "string" },
-                start: { type: "number" },
-                end: { type: "number" },
-                bytes: { type: "integer" },
-              },
-            },
-          },
-          thumbnails: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                rank: { type: "integer" },
-                path: { type: "string" },
-                peakSec: { type: "number" },
-                bytes: { type: "integer" },
-              },
-            },
-          },
-          indexCached: { type: "boolean" },
-          chapters: { type: "string", description: "YouTube chapter timestamps. Returned with full: true." },
-          results: { type: "array", description: "Per-query ranked lists for multi-query searches. Returned with full: true." },
-          bytes: { type: "integer" },
-          sha256: { type: "string" },
-        },
-        required: ["tool", "inputPath", "mode", "durationSec", "fps", "sampledFrames", "matchCount", "moments", "indexCached"],
-        oneOf: [
-          {
-            title: "Short receipt",
-            required: [...SAVED, "outputPath", "matchCount", "moments", "indexCached"],
-            properties: { chapters: false, results: false },
-          },
-          {
-            title: "Full or unsaved result",
-            required: ["moments"],
-          },
-        ],
-      },
-    }),
-  }),
-  Object.freeze({
-    id: "identify-speakers",
-    cliName: "identify-speakers",
-    mcpName: "identify_speakers",
-    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/identify-speakers" },
-    title: "Identify Speakers",
-    model: "Nemotron-3-Diarization (Q4 ONNX)",
-    approxSize: "~75 MB gzip (~83 MB raw)",
-    summary: "Detect who speaks and when (up to 8 speakers) in a local recording and optionally align a transcript.",
-    input: "Local audio or video file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg), optional transcript file (JSON, SRT or VTT), speaker names and max speakers (1–8).",
-    output: "Saved speaker timeline (JSON, SRT, VTT or TXT) with speaker breakdown, turn and overlap counts, bytes and SHA-256.",
-    exampleCli: 'tooldrawer identify-speakers interview.wav --transcript interview.srt --speakers "Host,Guest" -o speakers.json --json',
-    jsonSchema: Object.freeze({
-      input: {
-        type: "object",
-        additionalProperties: false,
-        required: ["inputPath"],
-        properties: {
-          inputPath: {
-            type: "string",
-            minLength: 1,
-            description: "Path to a local audio or video file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg).",
-          },
-          outputPath: {
-            type: "string",
-            minLength: 1,
-            description: "Optional destination path for the speaker timeline (CLI: -o / --output). Defaults to <name>-speakers.<format> beside the input.",
-          },
-          format: {
-            type: "string",
-            enum: ["json", "srt", "vtt", "txt", "text"],
-            description: "Output format: json, srt, vtt or txt (text is accepted as an alias for txt; CLI: --format). Default: inferred from outputPath extension, otherwise json.",
-          },
-          transcriptPath: {
-            type: "string",
-            minLength: 1,
-            description: "Optional path to a ToolDrawer JSON, SRT or VTT transcript to align with the detected speakers (CLI: --transcript).",
-          },
-          speakerNames: {
-            type: "array",
-            maxItems: 8,
-            items: { type: "string", minLength: 1 },
-            description: 'Optional custom names for detected speakers in order of first appearance, e.g. ["Host", "Guest"] (CLI: --speakers "A,B" or repeatable --speaker <name>).',
-          },
-          maxSpeakers: {
-            type: "integer",
-            minimum: 1,
-            maximum: 8,
-            default: 8,
-            description: "Maximum number of speakers to keep (integer 1 to 8, default 8; CLI: --max-speakers).",
-          },
-          minTurnSec: {
-            type: "number",
-            minimum: 0.05,
-            maximum: 30,
-            default: 0.25,
-            description: "Minimum speaking turn duration in seconds (0.05 to 30, default 0.25; CLI: --min-turn).",
-          },
-          overwrite: {
-            type: "boolean",
-            default: false,
-            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
-          },
-          offline: {
-            type: "boolean",
-            default: false,
-            description: "Fail instead of downloading missing model files.",
-          },
-          full: {
-            ...FULL,
-            description: "Also return the full turns array in the reply (CLI: --full). By default a saved speaker timeline returns the compact speaker breakdown and counts without turns.",
-          },
-        },
-      },
-      output: {
-        type: "object",
-        properties: {
-          tool: { type: "string", const: "identify-speakers" },
-          inputPath: { type: "string" },
-          path: { type: "string", description: "Absolute path to the saved speaker timeline file." },
-          outputPath: OUTPUT_PATH,
-          format: { type: "string", enum: ["json", "srt", "vtt", "txt"] },
-          durationSec: { type: "number" },
-          speakerCount: { type: "integer", minimum: 0 },
-          turnCount: { type: "integer", minimum: 0 },
-          overlapCount: { type: "integer", minimum: 0 },
-          speakers: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                id: { type: "string" },
-                label: { type: "string" },
-                color: { type: "string" },
-                speakingSec: { type: "number" },
-                share: { type: "number" },
-                turnCount: { type: "integer" },
-                sampleStartSec: { type: "number" },
-                sampleEndSec: { type: "number" },
-              },
-              required: ["id", "label", "speakingSec", "share", "turnCount"],
-            },
-          },
-          transcriptAligned: { type: "boolean" },
-          bytes: { type: "integer" },
-          sha256: { type: "string" },
-          turns: {
-            type: "array",
-            description: "Detailed timed speaker turns. Left out of the short receipt unless full is true.",
-          },
-        },
-        required: [...SAVED, "outputPath", "format", "durationSec", "speakerCount", "turnCount", "overlapCount", "speakers", "transcriptAligned"],
-        oneOf: [
-          {
-            title: "Short receipt",
-            required: [...SAVED, "outputPath", "speakerCount", "turnCount", "overlapCount", "speakers"],
-            properties: { turns: false },
-          },
-          {
-            title: "Full speaker timeline",
-            required: ["turns"],
-          },
-        ],
-      },
-    }),
-  }),
-  Object.freeze({
-    id: "remove-music",
-    cliName: "remove-music",
-    mcpName: "remove_music",
-    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/remove-music" },
-    title: "Remove Background Music",
-    model: "SCNet (ONNX)",
-    approxSize: "~39 MB gzip (~43 MB raw)",
-    summary: "Separate speech from background music locally and save a clean voice WAV or stream-copied video.",
-    input: "Local audio or video file (WAV natively; MP3, M4A, FLAC, OGG, MP4, MOV, MKV, WebM via ffmpeg) plus optional stem choice.",
-    output: "44.1 kHz stereo WAV or stream-copied video with separated audio, optional music stem WAV, separation metrics, bytes and SHA-256.",
-    exampleCli: "tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4 --json",
-    jsonSchema: Object.freeze({
-      input: {
-        type: "object",
-        additionalProperties: false,
-        required: ["inputPath"],
-        properties: {
-          inputPath: {
-            type: "string",
-            minLength: 1,
-            description: "Path to a local audio or video file (WAV natively; MP3, M4A, FLAC, OGG, MP4, MOV, MKV, WebM via ffmpeg).",
-          },
-          outputPath: {
-            type: "string",
-            minLength: 1,
-            description: "Optional destination path (.wav for audio, or .mp4, .mov, .mkv, .webm for video inputs; CLI: -o / --output). Defaults beside the input.",
-          },
-          stem: {
-            type: "string",
-            enum: ["voice", "music", "both"],
-            default: "voice",
-            description: 'Which separated stem to save: "voice" (default), "music", or "both" (CLI: --stem). Melodic lead instruments without vocals can partially appear in the voice stem.',
-          },
-          musicOutputPath: {
-            type: "string",
-            minLength: 1,
-            description: 'Optional destination .wav path for the separated music stem (used with stem "both" or anytime you also want the music stem; CLI: --music-output).',
-          },
-          keepVideo: {
-            type: "boolean",
-            description: "For video inputs, copy the video stream with the separated audio (default true for video inputs when outputPath is not .wav; CLI: --keep-video / --audio-only).",
-          },
-          overwrite: {
-            type: "boolean",
-            default: false,
-            description: "Replace existing output files (CLI: --overwrite). Never replaces the input file.",
-          },
-          offline: {
-            type: "boolean",
-            default: false,
-            description: "Fail instead of downloading missing model files.",
-          },
-          full: FULL,
-        },
-      },
-      output: {
-        type: "object",
-        properties: {
-          tool: { type: "string", const: "remove-music" },
-          inputPath: { type: "string" },
-          path: { type: "string", description: "Absolute path to the saved audio or video file." },
-          outputPath: OUTPUT_PATH,
-          musicPath: { type: ["string", "null"], description: "Absolute path to the saved music stem WAV, or null." },
-          stem: { type: "string", enum: ["voice", "music", "both"] },
-          videoCopied: { type: "boolean", description: "True when a video stream was losslessly copied with the separated audio." },
-          durationSec: { type: "number" },
-          sampleRate: { type: "integer", default: 44100 },
-          channels: { type: "integer", default: 2 },
-          musicRemovedDb: { type: "number" },
-          voiceRatio: { type: "number" },
-          lowVoiceWarning: { type: "boolean" },
-          bytes: { type: "integer" },
-          sha256: { type: "string" },
-          musicBytes: { type: "integer" },
-          musicSha256: { type: "string" },
-        },
-        required: [...SAVED, "outputPath", "stem", "videoCopied", "durationSec", "sampleRate", "musicRemovedDb", "voiceRatio", "lowVoiceWarning"],
-      },
-    }),
-  }),
+  ...MEDIA_TOOLS,
 ]);
 
 export function findTool(query) {
@@ -1153,7 +759,7 @@ export function findTool(query) {
   );
 }
 
-// Batch runs the same six commands. Keep it discoverable without advertising
+// Batch runs the commands above. Keep it discoverable without advertising
 // another model or requiring another browser panel.
 export const BATCH = {
   id: "batch", cliName: "batch", mcpName: "run_batch", title: "Run a Batch",
@@ -1164,14 +770,14 @@ export const BATCH = {
       type: "object", additionalProperties: false, required: ["inputs", "steps", "outputDir"],
       properties: {
         inputs: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "Files or folders, one level deep." },
-        steps: { type: "array", minItems: 1, items: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) } },
-        outputDir: { type: "string", minLength: 1 },
-        voice: { type: "string", description: "Preset for all speak steps, e.g. Emma." },
+        steps: { type: "array", minItems: 1, items: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) }, description: "Tools to run on each file in order. Each must open what the one before it saves." },
+        outputDir: { type: "string", minLength: 1, description: "Folder for the results and the manifest (CLI: --out). Use the same one to resume." },
+        voice: { type: "string", minLength: 1, description: "Preset for all speak steps, e.g. Emma." },
         width: { type: "integer", minimum: 1, maximum: 3072, description: "Output width for upscale, at most 3× input." },
         keepPauses: { type: "boolean", description: "Only remove fillers in edit-video." },
         solidBackground: { type: "boolean", description: "Use cutout on a flat background touching the border." },
         format: { type: "string", enum: ["text", "json", "srt", "vtt"], description: "Only for a final transcribe or identify-speakers step." },
-        offline: { type: "boolean" },
+        offline: { type: "boolean", description: "Fail instead of downloading missing model files." },
       },
     },
     output: {

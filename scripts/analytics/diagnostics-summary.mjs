@@ -5,15 +5,15 @@
 // labels and counts only: never a message, visit ID, run ID or free text. td_control is not
 // selected; td_run_started rows are counted as the denominator for errors per run.
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { exportScope, connectorRows, loadJoin, loadLabelSql, LOAD_LABELS } from "./export.mjs";
 import { quantile, lowerBound } from "./regressions.mjs";
 import { TOOL_IDS } from "./journeys.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { validateFinding, VERSION } from "../loop/contracts.mjs";
 import { LOCAL_EVENT_LABELS } from "../../src/worker/local-events.js";
 import { DELIVERY_FAILURE_KINDS } from "../../src/worker/observability.js";
-import { SIGNATURES, numeratorOf, denominatorOf, concentratedCohort, causeStage, CAUSE_DIMS } from "./fault-signatures.mjs";
+import { SIGNATURES, numeratorOf, denominatorOf, concentratedCohort, causeStage } from "./fault-signatures.mjs";
 import { countChange } from "./edge-findings.mjs";
 
 // td_run_interrupted, td_capability, tooldrawer_local_run (the local package's run row) and
@@ -469,7 +469,9 @@ export function example() {
   return { current: week(30), baseline: week(2) };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  const usage = "Usage: npm run --silent analytics:diagnostics -- --query [--baseline] | --demo | current.json [baseline.json]";
+  guardArgs("analytics:diagnostics", usage);
   const args = process.argv.slice(2);
   const read = async file => JSON.parse(await readFile(file, "utf8"));
   try {
@@ -485,8 +487,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(JSON.stringify({ source: "export", ...result }, null, 2));
     }
   } catch (e) {
-    console.error((e?.message ? e.message + "\n" : "") +
-      "Usage: npm run --silent analytics:diagnostics -- --query [--baseline] | --demo | current.json [baseline.json]");
+    console.error((e?.message ? e.message + "\n" : "") + usage);
     process.exitCode = 1;
   }
 }

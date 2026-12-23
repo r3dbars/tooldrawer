@@ -1,9 +1,9 @@
-// Real-user fix, end to end. Production showed the first Kokoro weights download on iPhone
-// failing with a TypeError the classifier did not name (Sentry: td_error model_fetch unknown;
-// PostHog: 3 of 16 cold iPhone loads in real traffic), while a second load worked. This proof
-// runs the repro from ctx.root as a subprocess, which replays that failure shape through the
-// real engine, and reads back what the person and the reports get. Then it runs the engine's
-// unit tests, which hold the guards: no retry after the model loaded, offline or for a code bug.
+// Real-user fix, end to end. In production the first Kokoro weights download on an iPhone could
+// fail with a TypeError the classifier did not name (td_error model_fetch unknown), while a
+// second load worked. This proof runs the repro from ctx.root as a subprocess, which replays that
+// failure shape through the real engine, and reads back what the person and the reports get. Then
+// it runs the engine's unit tests, which hold the guards: no retry after the model loaded, offline
+// or for a code bug.
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";

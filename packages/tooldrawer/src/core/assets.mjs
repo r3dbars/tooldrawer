@@ -1,7 +1,6 @@
 import { assetLookup, download } from "./diagnostics.mjs";
 import { constants, statSync } from "node:fs";
 import { lstat, open, readdir, readFile, stat, unlink } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
@@ -14,10 +13,13 @@ import findMomentsOrigins from "../shared/find-moments-origins.json" with { type
 import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
+import { getCacheDir } from "./cache-dir.mjs";
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
 import { withModelLock } from "./model-lock.mjs";
 import { atomicWriteFile, formatBytes, sha256, stderrLog } from "./io.mjs";
+
+export { getCacheDir };
 
 // Some browser models are pinned upstream and have no ToolDrawer mirror.
 const videoModels = { ...videoOrigins, ...clarityOrigin };
@@ -62,14 +64,6 @@ function isExistingDir(dirPath) {
   } catch {
     return false;
   }
-}
-
-export function getCacheDir() {
-  const explicit = process.env.TOOLDRAWER_CACHE_DIR?.trim();
-  if (explicit) return resolve(explicit);
-  const xdg = process.env.XDG_CACHE_HOME?.trim();
-  if (xdg) return resolve(xdg, "tooldrawer");
-  return join(homedir(), ".cache", "tooldrawer");
 }
 
 // Why the cache could not be used, with what to do about it.
@@ -445,7 +439,7 @@ export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, {
 async function fetchAssetImpl(
   modelKey,
   fileName,
-  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true, voiceId } = {},
+  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true, voiceId, tool: requestedTool } = {},
 ) {
   signal?.throwIfAborted();
   const file = modelFor(modelKey)?.files?.[fileName];
@@ -466,8 +460,8 @@ async function fetchAssetImpl(
   if (cached) return cached;
 
   if (offline) {
-    const tool = videoModels[modelKey] ? "edit-video" :
-      Object.keys(PREPARE_TARGETS).find(name => PREPARE_TARGETS[name][0] === modelKey);
+    const tool = requestedTool ?? (videoModels[modelKey] ? "edit-video" :
+      Object.keys(PREPARE_TARGETS).find(name => PREPARE_TARGETS[name][0] === modelKey));
     // The caller resolves voice names and descriptions to a supported ID.
     const voice = tool === "speak" && voiceId ? ` --voice ${voiceId}` : "";
     const full = tool === "speak" && !preferCompact ? " --no-compact" : "";
@@ -592,7 +586,7 @@ async function modelFiles(cacheDir, options) {
     filesIn(join(cacheDir, FIND_MOMENTS_FOLDER), [findMomentsOrigins], options),
     filesIn(join(cacheDir, IDENTIFY_SPEAKERS_FOLDER), [identifySpeakersOrigins], options),
     filesIn(join(cacheDir, REMOVE_MUSIC_FOLDER), [removeMusicOrigins], options),
-  ]);
+  ]).catch((err) => { throw nodeErrorCode(err) === "cache_unavailable" ? cacheError(err, cacheDir) : err; });
   const prefix = (folder, list) => list.map(({ name, bytes }) => ({ name: `${folder}/${name}`, bytes }));
   return [
     ...files,

@@ -5,7 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { TOOL_METRICS, PENDING } from "../scripts/bench/tool-metrics.mjs";
-import { storedRounding, POINTS, KNOWN_GAPS, SHARED, INFO_REASONS, audit, auditTool, benchGroups, binaryFiles, docText, freshCheck, measuredTiers,
+import { storedRounding, POINTS, KNOWN_GAPS, SHARED, INFO_REASONS, audit, auditTool, binaryFiles, docText, freshCheck, measuredTiers,
   seeded, sharedProblems, unmappedThresholds, DOC } from "../scripts/bench/metric-bar.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
 
@@ -34,9 +34,6 @@ test("the gap list names live tools with a reason, and only pending tools sit in
   }
   // PENDING is empty apart from tools another open change is measuring.
   assert.deepEqual(PENDING.filter((id) => !/PR #\d+/.test(KNOWN_GAPS[id]?.why ?? "")), []);
-  // A `same:` entry is allowed only with a task of its own.
-  const pointers = Object.entries(TOOL_METRICS).filter(([, e]) => e.same && !e.tasks?.length).map(([id]) => id);
-  assert.deepEqual(pointers.filter((id) => !KNOWN_GAPS[id]?.points.includes("listed")), []);
   for (const id of Object.keys(INFO_REASONS)) assert.ok(TOOL_METRICS[id]?.info, id + ": INFO_REASONS for an entry without info");
 });
 
@@ -58,8 +55,6 @@ test("voice-mix is the panel's own code in the bench", () => {
   assert.match(read("src/tools/voice-mix.js"), /function keepVoice\([^)]*\) \{\s*const mix = voiceMix\(/);
   assert.match(read("scripts/bench/models.mjs"), /import \{ keepVoice \} from "\/voice-mix\.js"/);
   assert.match(read("scripts/bench/models.mjs"), /keepVoice\(output, input, voice, 480\)/);
-  const run = read("scripts/bench/run.mjs");
-  assert.ok(run.includes('"voice-mix.js"'), "run.mjs serves voice-mix.js");
 });
 
 test("tiers come from measured cases, and the hard one is where the tool scores worse", () => {
@@ -75,17 +70,15 @@ test("tiers come from measured cases, and the hard one is where the tool scores 
 });
 
 test("the audit catches unmapped gates, missing seeds, unshared modules and new gaps", () => {
-  assert.deepEqual(unmappedThresholds({ thresholds: { trace: { "line_f.soft": { op: ">=", value: 0.9 } } } }), []);
-  assert.match(unmappedThresholds({ thresholds: { trace: { "line_g.soft": { op: ">=", value: 0.9 } } } })[0], /does not produce/);
-  assert.match(unmappedThresholds({ thresholds: { trace: { "line_f.soft": { op: "<=", value: 0.9 } } } })[0], /better is higher/);
+  assert.deepEqual(unmappedThresholds({ thresholds: { "cutout-hard": { "boundary_f.hair": { op: ">=", value: 0.9 } } } }), []);
+  assert.match(unmappedThresholds({ thresholds: { "cutout-hard": { "boundary_g.hair": { op: ">=", value: 0.9 } } } })[0], /does not produce/);
+  assert.match(unmappedThresholds({ thresholds: { "cutout-hard": { "boundary_f.hair": { op: "<=", value: 0.9 } } } })[0], /better is higher/);
   assert.equal(seeded("scripts/bench/references.mjs"), true);
-  assert.equal(seeded("scripts/bench/references/translate-es-en.json"), false);
+  assert.equal(seeded("tests/dev-3/cutout.json"), false);
   assert.equal(seeded("scripts/bench/missing.mjs"), false);
   assert.deepEqual(sharedProblems(SHARED.upscale[0]), []);
   const wrong = sharedProblems({ module: "src/tools/photo-detail.js", panel: "src/tools/voice.js", test: "tests/delivery.test.mjs" });
   assert.deepEqual(wrong, ["src/tools/voice.js does not import photo-detail.js", "tests/delivery.test.mjs does not name photo-detail.js"]);
-  assert.deepEqual(benchGroups('const groups = {\n  voice: ["kokoro"],\n  "clean-contacts": ["rules", "x"],\n};'),
-    { voice: ["kokoro"], "clean-contacts": ["rules", "x"] });
   // A tool with no entry misses every point.
   assert.deepEqual(Object.keys(auditTool("no-such-tool").fails), Object.keys(POINTS));
 });

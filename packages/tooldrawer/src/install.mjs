@@ -12,7 +12,7 @@ import { delimiter, dirname, join, normalize, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { LOCAL_TOOLS } from "./catalog.mjs";
-import { inputError } from "./core/errors.mjs";
+import { ToolError, inputError, serializeError } from "./core/errors.mjs";
 import { atomicWriteFile } from "./core/io.mjs";
 import { LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_STDIO } from "./shared/connectors.js";
 import { clientSetup } from "./shared/client-setup.js";
@@ -140,7 +140,7 @@ async function planClient(id) {
     ((await stat(file)).mode & 0o222) === 0 ||
     !await access(file, constants.W_OK).then(() => true, () => false)
   );
-  const add = readOnly ? refuse(`${file} is read-only.`, local.toml) : { ...plan, file, before, status: "planned", command: local.command };
+  const add = readOnly ? refuse(`${file} is read-only.`, local.toml) : { ...plan, file, before, status: "planned", action: "add", command: local.command };
 
   if (id === "codex") {
     const { old, after } = codexEntry(before ?? "") ?? { old: null };
@@ -197,6 +197,9 @@ async function planClient(id) {
   };
 }
 
+// What an older entry runs. Its `env` may hold keys, so nothing prints that.
+const oldCommand = ({ old }) => typeof old?.command === "string" ? [old.command].concat(old.args ?? []).join(" ") : undefined;
+
 function describe(plan) {
   if (plan.status === "failed") return `${plan.name}: ${plan.message}`;
   if (plan.status === "current") return `${plan.name}: ${LOCAL_NAME} server is already configured.`;
@@ -206,8 +209,8 @@ function describe(plan) {
     add: `add to ${plan.file} (a backup is saved beside it)`,
     update: `update in ${plan.file} (a backup is saved beside it)`,
   }[plan.action];
-  const now = typeof plan.old?.command === "string" ? `\n  It now runs: ${[plan.old.command].concat(plan.old.args ?? []).join(" ")}` : "";
-  return `${plan.name}: ${what}\n  "${LOCAL_NAME}": ${JSON.stringify(plan.entry)}${now}`;
+  const now = oldCommand(plan);
+  return `${plan.name}: ${what}\n  "${LOCAL_NAME}": ${JSON.stringify(plan.entry)}${now ? `\n  It now runs: ${now}` : ""}`;
 }
 
 async function applyPlan(plan) {
@@ -284,8 +287,9 @@ async function confirm(question, { stdin, stdout }) {
   }
 }
 
-const shown = ({ id, name, status, command, file, backup, message }) => ({
-  id, name, status, command, file, backup, message, note: status === "added" || status === "current" ? CLIENTS[id].note : undefined,
+const shown = ({ id, name, status, action, command, file, entry, old, backup, message }) => ({
+  id, name, status, action, command, file, entry, old: oldCommand({ old }), backup, message,
+  note: status === "added" || status === "current" ? CLIENTS[id].note : undefined,
 });
 
 /**
@@ -310,10 +314,17 @@ export async function install({ client, skill = true, dryRun = false, yes = fals
   const pending = skills.filter(s => s.status === "planned");
   const changes = new Set([...planned.map(p => p.id), ...pending.flatMap(s => s.ids)]);
   const details = () => ({ clients: plans.map(shown), skills: skills.map(({ before, ...visible }) => visible) });
-  const result = (extra) => ({
-    ok: [...plans, ...skills].every(p => p.status !== "failed"),
-    dryRun, server: LOCAL_NAME, command: LOCAL_MCP_COMMAND, ...details(), ...extra,
-  });
+  const result = (extra, error) => {
+    const failed = [...plans, ...skills].filter((item) => item.status === "failed");
+    if (failed.length) {
+      const lines = failed.map((item) => item.name ? describe(item) : `Skill for ${item.ids.join(", ")}: ${item.message}`);
+      error ??= new ToolError(lines.join("\n"), { hint: "Fix that, then run the same command again." });
+    }
+    return {
+      ok: !error, dryRun, server: LOCAL_NAME, command: LOCAL_MCP_COMMAND, ...details(), ...extra,
+      ...(error && { error: serializeError(error).error }),
+    };
+  };
   say(plans.map(describe).join("\n\n"));
   for (const s of skills) {
     const action = s.message || s.action || (s.status === "preserved" ? "keep existing file" : "already installed");
@@ -324,7 +335,7 @@ export async function install({ client, skill = true, dryRun = false, yes = fals
     return result();
   }
   if (changes.size && !yes) {
-    if (!terminal) throw inputError("Nothing was changed. Pass --yes to make this change, or --dry-run to only see it.", undefined, details());
+    if (!terminal) throw inputError("Nothing was changed.", "Pass --yes to make this change, or --dry-run to only see it.", details());
     if (!await confirm(`\nMake ${changes.size === 1 ? "this change" : "these changes"}? [y/N] `, terminal)) {
       say("Nothing was changed.");
       return result();
@@ -359,8 +370,9 @@ export async function install({ client, skill = true, dryRun = false, yes = fals
   say(`\nStarting ${LOCAL_NAME} to check it. npx downloads ToolDrawer first if it is not on this computer.`);
   const check = await checkServer();
   if (!check.ok) {
-    say(`It did not start: ${check.message ?? "it listed no tools."}\nThe setup is saved. Run \`tooldrawer doctor\` to find the cause.`);
-    return result({ ok: false, check });
+    const reason = check.message ?? "it listed no tools.", hint = "The setup is saved. Run `tooldrawer doctor` to find the cause.";
+    say(`It did not start: ${reason}\n${hint}`);
+    return result({ check }, new ToolError(`${LOCAL_NAME} did not start: ${reason}`, { hint }));
   }
   say(`It works: ${check.tools.length} tools (${check.tools.join(", ")}).`);
   if (check.version !== VERSION) say(`Your apps will run ToolDrawer ${check.version}. This command is ${VERSION}. Run \`tooldrawer doctor\` to see why.`);

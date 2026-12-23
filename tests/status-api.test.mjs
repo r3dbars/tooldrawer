@@ -147,6 +147,9 @@ test("GET /api/status serves no-store JSON without secrets, and rate limits mirr
   assert.equal(limited.headers.get("cache-control"), "no-store");
   assert.deepEqual(await limited.json(), { ok: false, error: { code: "rate_limited" } });
   assert.deepEqual(keys, ["status|local"]);
+  const broken = await get("/api/status?check=mirror", { ...env, EVENT_IP_LIMIT: { limit: async () => { throw new Error("synthetic limiter failure"); } } });
+  assert.equal(broken.status, 503);
+  assert.deepEqual(await broken.json(), { ok: false, error: { code: "unavailable" } });
   assert.equal(fetches.length, 0);
 
   const allowed = { ...env, EVENT_IP_LIMIT: { limit: async () => ({ success: true }) } };

@@ -7,7 +7,7 @@ import { writeOutputFile } from "./io.mjs";
 
 const CHUNK = 2 ** 20;
 
-export const badVideo = (cause) => new ToolError("The edited video did not come out right.", {
+export const badVideo = (cause) => new ToolError("The new video did not come out right.", {
   hint: "Nothing was saved. Run the command again, or try an MP4 copy of the video.", cause,
 });
 

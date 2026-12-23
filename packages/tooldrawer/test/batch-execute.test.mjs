@@ -88,7 +88,7 @@ test("returns counts, not the transcript", async (t) => {
   const extra = { text, srt: text, vtt: text, segments: [{ start: 0, end: 1, text }], durationSec: 9 };
   for (const format of ["text", "srt", "vtt", "json"]) {
     const fake = standIn("transcribe", { extra });
-    const result = await executeStep({ tool: "transcribe", outputPath: join(dir, `${format}.out`), format }, { inputPath: input }, fake.loaders);
+    const result = await executeStep({ tool: "transcribe", outputPath: join(dir, `${format}-out`), format }, { inputPath: input }, fake.loaders);
     assert.equal(fake.calls[0].format, format);
     assert.deepEqual([result.format, result.segments, result.durationSec], [format, 1, 9]);
     assert.doesNotMatch(JSON.stringify(result), /private words/);

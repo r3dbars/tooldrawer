@@ -68,7 +68,7 @@ export function createMomentsWorker({
 
   function assertReady() {
     if (!session || !tokenizer || !ort) {
-      throw Object.assign(new Error("Model is not initialized yet."), { code: "not_ready", stage: "model_session" });
+      throw Object.assign(new Error("Model is not initialized yet."), { code: "invalid_state", stage: "model_session" });
     }
   }
 
@@ -135,7 +135,7 @@ export function createMomentsWorker({
     const expected = batch * 3 * CLIP_SIZE * CLIP_SIZE;
     if (pixels.length !== expected) {
       throw Object.assign(new Error(`Expected ${expected} floats for ${batch} frames, got ${pixels.length}`), {
-        code: "bad_input",
+        code: "invalid_input",
       });
     }
 
@@ -238,7 +238,7 @@ export function createMomentsWorker({
     const expected = 3 * CLIP_SIZE * CLIP_SIZE;
     if (arr.length !== expected) {
       throw Object.assign(new Error(`Expected ${expected} floats for reference image, got ${arr.length}`), {
-        code: "bad_input",
+        code: "invalid_input",
       });
     }
 
@@ -270,7 +270,7 @@ export function createMomentsWorker({
   return async function handle(request) {
     const handler = handlers[request?.type];
     if (!handler) {
-      throw Object.assign(new Error(`Unknown worker request: ${String(request?.type)}`), { code: "bad_request" });
+      throw Object.assign(new Error(`Unknown worker request: ${String(request?.type)}`), { code: "invalid_input" });
     }
     return handler(request);
   };

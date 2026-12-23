@@ -5,14 +5,14 @@ import {
 } from "../scripts/analytics/diagnostics-summary.mjs";
 import { exportQuery, exportScope } from "../scripts/analytics/export.mjs";
 import { report, example as reportExample } from "../scripts/agent-report.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { BASIC_FIELD_SET } from "../src/telemetry/basic.js";
 import { COHORT_KEYS } from "../scripts/loop/contracts.mjs";
 
 // Synthetic aggregate rows. Builds and releases are fictional hex labels.
 const BUILD = "0123456789ab", RELEASE = "abc1234";
 function row(event, action, extra = {}, events = 1, visits = Math.max(1, Math.ceil(events / 4))) {
-  return { ...Object.fromEntries(LABELS.map(k => [k, "none"])), event, action, tool: "transcribe", model_id: "whisper",
+  return { ...Object.fromEntries(LABELS.map(k => [k, "none"])), event, action, tool: "transcribe", model_id: "moonshine",
     browser: "firefox", platform: "linux", device_class: "computer", host_app: "browser", app_build: BUILD,
     release: RELEASE, ...extra, events, visits };
 }

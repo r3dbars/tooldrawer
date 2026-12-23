@@ -1,6 +1,7 @@
-import { websiteApps } from "./website.js";
+import { websiteApps, websiteFacts } from "./website.js";
 import { examples } from "./examples.js";
-import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
+import { DOWNLOAD_SIZE, DRAWERS } from "./tools/drawers.js";
+import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
 import { searchPagesFor } from "./search-paths.js";
@@ -11,7 +12,7 @@ const MODELS = {
   voice: "Kokoro 82M",
   transcribe: "Moonshine Tiny",
   ...Object.fromEntries(DRAWERS.map(d => [d.id, d.model])),
-  upscale: "Real-ESRGAN General x4v3",
+  upscale: websiteFacts.upscale.model,
   "reframe-video": "LR-ASD",
 };
 const LICENSES = {
@@ -38,7 +39,7 @@ export const guides = {
     summary: "Search a video locally by plain-English description, a reference photo or automatic visual and audio highlights. Jump straight to matching moments, save a clip or frame, and copy timestamps. Your video stays on this device.",
     input: "One MP4, MOV or WebM video, plus an optional reference photo",
     output: "Ranked timestamps with preview frames, saved MP4 clips, PNG frames or JSON timestamps",
-    limit: "Videos up to 60 minutes. Visual search matches what is visible on screen rather than spoken words. Check each clip before posting.",
+    limit: "Videos up to 30 minutes. Visual search matches what is visible on screen rather than spoken words. Check each clip before posting.",
     modelNote: ". TinyCLIP ViT-40M-32 (MIT) indexes frames on your device so follow-up searches run in milliseconds. Full notices are at /licenses/find-moments.txt",
     downloadNote: ". Once indexed, new queries on the same video run instantly without re-scanning",
     linkText: "Find moments in a video",
@@ -160,6 +161,8 @@ export const guides = {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
     input: "Small JPG, PNG or WebP",
     output: "PNG up to 4× the original width and height",
+    // Machine-readable copy only. Name the page: /claude/upscale stops at 3× too.
+    agentNote: "In chat and from a terminal the result is up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
     title: "Image Upscaler | Enlarge a Small Image 4×",
@@ -357,13 +360,14 @@ const guideHtmlCache = Object.create(null);
 /** The facts about a tool as [label, value] rows, for the page, its Markdown and its schema. */
 export function guideFacts(id) {
   const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guides[id];
+  const size = websiteFacts[id]?.size ?? DOWNLOAD_SIZE[id];
   return [
     ["Input", input],
     ["Output", output],
     ...extra,
     ["Limits", limit],
     ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
-    ["Download", `About ${id === "upscale" ? "8 MB" : DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
+    ["Download", /\d/.test(size) ? `About ${size} on first use, then kept in the browser${downloadNote}` : size],
   ];
 }
 

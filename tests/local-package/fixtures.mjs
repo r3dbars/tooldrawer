@@ -161,6 +161,15 @@ async function assertInputKept(ctx) {
   assert.equal(sha256Hex(await readFile(await updateMp4(ctx))), ctx.state.originalHash, "The original video was changed");
 }
 
+// FFmpeg can open the fixture without Chrome but still needs the speech model.
+async function checkOfflineVideoMiss(ctx, fixture) {
+  const args = await fixture.offlineMiss(ctx);
+  const { json } = await ctx.cli(args, { expectExit: 3 });
+  assert.equal(json.error.code, "network_error");
+  assert.ok(json.error.hint);
+  assert.ok(!existsSync(args[args.indexOf("-o") + 1]));
+}
+
 // Each run starts Chrome and loads every model again.
 const VIDEO_TIMEOUT_MS = 900_000;
 
@@ -321,7 +330,7 @@ export const FIXTURES = Object.freeze([
     offlineMiss: async (ctx) => ["upscale", await mugPng(ctx), "--offline", "--json"],
     async cli(ctx) {
       const out = path.join(ctx.dir, "enlarged.png");
-      const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"]);
+      const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"], { budget: "upscale.cli" });
       assert.equal(json.tool, "upscale");
       assert.equal(json.detail, 50);
       await assertEnlargedMug(ctx, await readWritten(json, out), 1536);
@@ -370,7 +379,8 @@ export const FIXTURES = Object.freeze([
     mcpName: "edit_video",
     dependsOnModels: true,
     blocker: videoBlocker,
-    async refusal(ctx, { says }) {
+    async refusal(ctx, { says, fallback }) {
+      if (fallback) return checkOfflineVideoMiss(ctx, this);
       const out = path.join(ctx.dir, "refused.mp4");
       const { json } = await ctx.cli(["edit-video", await updateMp4(ctx), "-o", out, "--offline", "--json"], { expectExit: 4 });
       assert.equal(json.error.code, "unsupported");
@@ -436,7 +446,8 @@ export const FIXTURES = Object.freeze([
     dependsOnModels: true,
     blocker: videoBlocker,
     offlineMiss: async ctx => ["add-captions", await updateMp4(ctx), "-o", path.join(ctx.dir, "never-captioned.mp4"), "--offline", "--json"],
-    async refusal(ctx, { says }) {
+    async refusal(ctx, { says, fallback }) {
+      if (fallback) return checkOfflineVideoMiss(ctx, this);
       const { json } = await ctx.cli(["add-captions", await updateMp4(ctx), "--offline", "--json"], { expectExit: 4 });
       assert.equal(json.error.code, "unsupported");
       assert.match(json.error.message + " " + json.error.hint, says);
@@ -447,7 +458,7 @@ export const FIXTURES = Object.freeze([
     },
     async cli(ctx) {
       const input = await updateMp4(ctx), out = path.join(ctx.dir, "captioned.mp4");
-      const { json } = await ctx.cli(["add-captions", input, "-o", out, "--offline", "--json"], { timeoutMs: VIDEO_TIMEOUT_MS });
+      const { json } = await ctx.cli(["add-captions", input, "-o", out, "--offline", "--json"], { timeoutMs: VIDEO_TIMEOUT_MS, budget: "add-captions.cli" });
       const mp4 = parseMp4(await readWritten(json, out));
       assert.ok(json.wordCount > 0 && !json.words && Math.abs(mp4.durationSec - json.durationSec) < 0.2);
       await assertInputKept(ctx);
@@ -470,7 +481,12 @@ export const FIXTURES = Object.freeze([
     // The fixture contains compatible AAC. Test actual exports even when the
     // platform cannot encode replacement audio for the cleanup tool.
     blocker: (chrome, video) => chrome === "no_mp4" && video?.canReframeAac ? null : videoBlocker(chrome, video),
-    async refusal(ctx, { says }) {
+    async refusal(ctx, { says, fallback }) {
+      if (fallback) {
+        const out = path.join(ctx.dir, "fit-offline.mp4");
+        const { json } = await ctx.cli(["reframe-video", await updateMp4(ctx), "-o", out, "--mode", "fit", "--offline", "--full", "--json"], { timeoutMs: VIDEO_TIMEOUT_MS });
+        return checkReframedVideo(json, await readWritten(json, out), { layout: "fit" });
+      }
       const out = path.join(ctx.dir, "refused-vertical.mp4");
       const { json } = await ctx.cli(["reframe-video", await updateMp4(ctx), "-o", out, "--mode", "fit", "--offline", "--json"], { expectExit: 4 });
       assert.equal(json.error.code, "unsupported");
@@ -538,7 +554,7 @@ export const FIXTURES = Object.freeze([
     async cli(ctx) {
       const input = await updateMp4(ctx);
       const out = path.join(ctx.dir, "moments.json");
-      const { json } = await ctx.cli(["find-moments", input, "--highlights", "-o", out, "--offline", "--json"]);
+      const { json } = await ctx.cli(["find-moments", input, "--highlights", "-o", out, "--offline", "--json"], { budget: "find-moments.cli" });
       assert.ok(json.ok && json.matchCount >= 1);
       await readWritten(json, out);
       return { matchCount: json.matchCount };
@@ -564,7 +580,7 @@ export const FIXTURES = Object.freeze([
     async cli(ctx) {
       const input = await probeWav(ctx);
       const out = path.join(ctx.dir, "speakers.json");
-      const { json } = await ctx.cli(["identify-speakers", input, "-o", out, "--offline", "--json"]);
+      const { json } = await ctx.cli(["identify-speakers", input, "-o", out, "--offline", "--json"], { budget: "identify-speakers.cli" });
       assert.ok(json.ok && typeof json.speakerCount === "number");
       await readWritten(json, out);
       return { speakerCount: json.speakerCount };
@@ -590,7 +606,7 @@ export const FIXTURES = Object.freeze([
     async cli(ctx) {
       const input = await probeWav(ctx);
       const out = path.join(ctx.dir, "voice-only.wav");
-      const { json } = await ctx.cli(["remove-music", input, "-o", out, "--offline", "--json"]);
+      const { json } = await ctx.cli(["remove-music", input, "-o", out, "--offline", "--json"], { budget: "remove-music.cli" });
       assert.ok(json.ok);
       await readWritten(json, out);
       return { durationSec: json.durationSec };

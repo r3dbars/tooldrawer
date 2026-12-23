@@ -22,6 +22,12 @@ if (compareVersions(process.versions.node, MIN_NODE) < 0) {
       process.kill(process.pid, signal);
     });
   }
+  // Whoever reads the output can stop early, as in `2>&1 | head`. The job still has to finish and save.
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", (err) => {
+      if (err.code !== "EPIPE") throw err;
+    });
+  }
   const code = await runCli(process.argv.slice(2));
   if (typeof code === "number" && code !== 0) {
     process.exitCode = code;

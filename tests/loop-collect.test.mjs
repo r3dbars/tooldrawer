@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromDiscovery, fromBench, fromMcpPerf, fromFleetHost, fromFleetSummary, fromLocalPackage, fromVoiceReceipt,
-  fromVoiceGate, store, main } from "../scripts/loop/collect.mjs";
+  fromVoiceGate, discoveryPrefix, store, main } from "../scripts/loop/collect.mjs";
 import { validateScore, readScores } from "../scripts/loop/contracts.mjs";
 
 const git = { commit: "abcdef1", dirty: false };
@@ -39,7 +39,7 @@ const benchReport = () => ({
     { task: "cutout", id: "ormbg", coldBytes: 3000, firstMs: 100, medianMs: 50, deltaMiB: 10,
       scores: [{ name: "plain", iou: 0.9, alphaMAE: 0.02 }, { name: "striped", iou: 0.8, alphaMAE: 0.04 }] },
     { task: "cleanup", id: "rnnoise", coldBytes: 10, firstMs: 10, medianMs: 5, deltaMiB: 1, scores: [{ name: "10dB", alignedGainDb: 6.5 }] },
-    { task: "ocr", id: "fast", error: "180s deadline https://example.com/?token=x" },
+    { task: "transcribe", id: "whisper", error: "180s deadline https://example.com/?token=x" },
   ],
 });
 
@@ -56,7 +56,7 @@ test("bench: old reports use the bench's own score names, never text", () => {
   assert.ok(Math.abs(at("bench.cutout", "iou").value - 0.85) < 1e-9);
   assert.equal(at("bench.cutout", "alpha_mae").better, "lower");
   assert.equal(at("bench.cleanup", "aligned_gain_db.10db").unit, "db");
-  assert.equal(at("bench.ocr.fast", "completed").verdict, "fail");
+  assert.equal(at("bench.transcribe.whisper", "completed").verdict, "fail");
   assert.equal(at("bench.transcribe", "completed").verdict, "pass");
   // The same rows a fresh bench run would append.
   assert.deepEqual(rs.map(r => r.check + "|" + r.metric), benchReport().results.flatMap(row =>
@@ -282,8 +282,7 @@ test("CLI: writes from files, and a missing or malformed file fails", () => {
   assert.ok(JSON.parse(logs[0]).records.length > 0);
 });
 
-test("every discovery set has a score prefix", async () => {
-  const { DISCOVERY_SETS } = await import("./discovery-bench.mjs");
-  const { DISCOVERY_PREFIX } = await import("../scripts/loop/collect.mjs");
-  for (const set of Object.keys(DISCOVERY_SETS)) assert.ok(set in DISCOVERY_PREFIX, `${set} needs a prefix in DISCOVERY_PREFIX`);
+test("a discovery set keeps the metric names its stored scores have", () => {
+  assert.deepEqual(["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-10"].map(discoveryPrefix),
+    ["", "holdout_", "holdout_v2_", "adversarial_dev_", "dev2_", "dev10_"]);
 });

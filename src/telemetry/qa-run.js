@@ -2,7 +2,7 @@
 // synthetic traffic produces can be joined back to that run. Ten random base-36
 // characters, optionally followed by one host suffix (fleet jobs). It is never a
 // name, path or anything a person typed, and the collector accepts it only on
-// audit-marked traffic. See docs/telemetry.md, "QA traffic".
+// audit-marked traffic. See docs/telemetry.md#qa-traffic-one-run-id-per-test-run.
 export const QA_RUN_RE = /^[a-z0-9]{10}(?:-[a-z0-9]{2,16})?$/;
 // A host suffix comes from a machine alias, lowercased with everything else removed.
 export const QA_RUN_SUFFIX_RE = /^[a-z0-9]{2,16}$/;

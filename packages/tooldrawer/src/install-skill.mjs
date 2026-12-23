@@ -8,23 +8,21 @@ import { atomicWriteFile, writeOutputFile } from "./core/io.mjs";
 
 const body = `---
 name: tooldrawer
-description: ToolDrawer CLI syntax for speech, transcripts, speakers, audio/music cleanup, cutouts, upscaling, video moments, edits and captions.
+description: Local offline media CLI. Use tooldrawer edit-video to cut filler words and pauses in video. Also vertical video, captions, transcription, voiceovers, speakers, denoising, music removal, video moments, photo background removal to transparent PNG and upscaling.
 ---
-Run directly; check --help only for extra flags. Add --offline for cached models, --json for receipts. Verify output path.
+Add --offline for cached models, --json for receipts. Verify output.
 
     tooldrawer speak "Hello" -o out.wav
     tooldrawer transcribe in.wav -o in.txt
     tooldrawer clean-audio in.wav -o clean.wav
-    tooldrawer identify-speakers in.wav -o spk.json
-    tooldrawer remove-music in.mp4 -o voice.mp4
-    tooldrawer cutout in.jpg -o cut.png
-    tooldrawer upscale in.jpg -o big.png
-    tooldrawer find-moments in.mp4 -q "scene" --json
-    tooldrawer edit-video in.mp4 -o cut.mp4
-    tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4
+    tooldrawer identify-speakers a.wav -o s.json
+    tooldrawer remove-music a.mp4 -o v.mp4
+    tooldrawer cutout a.jpg -o c.png
+    tooldrawer upscale a.jpg -o u.png
+    tooldrawer find-moments a.mp4 -q "scene"
+    tooldrawer edit-video a.mp4 -o e.mp4
+    tooldrawer reframe-video a.mp4 --size 720 -o tall.mp4
     tooldrawer add-captions tall.mp4 -o out.mp4
-
-MCP tooldrawer-local uses underscores and run_batch for folders.
 `;
 const managed = text => text + "<!-- tooldrawer-install " + createHash("sha256").update(text).digest("hex") + " -->\n";
 const content = managed(body);

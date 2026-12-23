@@ -39,17 +39,24 @@ async function expectIdle(page) {
   await expect(page.locator("#tx-err")).toBeHidden();
 }
 
-test("@transcribe @mic switching tools stops the active recording and releases its track", async ({ page }) => {
+test("@transcribe @mic another tool waits until the recording is finished", async ({ page }) => {
   await page.evaluate(() => mic.grant());
   await expect(page.locator("#tx-recBtn")).toHaveAccessibleName("Stop recording");
-  expect(await page.evaluate(() => mic.track.readyState)).toBe("live");
 
+  const notice = page.locator("#hostStatus");
+  await page.locator("#toolSwitch").click();
+  await page.locator('.dr-item[data-tool="voice"]').click();
+  await expect(notice).toHaveText("Finish recording before switching tools.");
+  await expect(notice).toBeVisible();
+  await expect(page.locator("#toolDrawer")).toBeHidden();
+  await expect(page).toHaveURL(/\/transcribe$/);
+  await expect(page.locator("#tx-recBtn")).toHaveAccessibleName("Stop recording");
+  expect(await page.evaluate(() => [mic.track.readyState, mic.stops])).toEqual(["live", 0]);
+
+  await page.locator("#tx-cancel").click();
+  await expect(notice).toBeEmpty();
+  await expect.poll(() => page.evaluate(() => [mic.track.readyState, mic.stops])).toEqual(["ended", 1]);
   await switchTool(page, "voice");
-  await expect.poll(() => page.evaluate(() => mic.track.readyState)).toBe("ended");
-  await expect.poll(() => page.evaluate(() => mic.stops)).toBe(1);
-  await switchTool(page, "transcribe");
-  await expect(page.locator("#tx-status")).toBeEmpty();
-  await expectIdle(page);
 });
 
 for (const dismissal of ["Cancel", "switching tools"]) {
@@ -79,6 +86,6 @@ test("@mic cancelling A before B releases only the late A track", async ({ page 
   await page.evaluate(() => first.grant());
   await expect.poll(() => page.evaluate(() => [first.track.readyState, mic.track.readyState, mic.starts]))
     .toEqual(["ended", "live", 1]);
-  await switchTool(page, "voice");
+  await page.locator("#tx-cancel").click();
   await expect.poll(() => page.evaluate(() => mic.track.readyState)).toBe("ended");
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { prepare, prepareEngine, hold, claim, keep, release } from "../src/tools/warm.js";
+import { prepare, hold, claim, keep, release } from "../src/tools/warm.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { cachedModel } from "../src/tools/cached-model.js";
@@ -52,45 +52,13 @@ test("warm pool keeps one prepared worker per open tool and discards it on relea
   release("d");
 });
 
-// A library-managed engine (OCR): an object with `ready` and terminate().
-function engine(fails = false) {
-  const e = { terminated: false, terminate() { e.terminated = true; } };
-  e.ready = fails ? Promise.reject(new Error("not cached")) : Promise.resolve(e);
-  e.ready.catch(() => {});
-  return e;
-}
-
-test("engine slots keep one engine per open tool, even when nothing was prepared", async () => {
-  // Never opened: nothing is prepared or kept.
-  prepareEngine("ocr:x", () => assert.fail("prepared a closed tool"));
-  assert.equal(keep("ocr:x", engine()), false);
-  // Opened without preparing (data saver): a finished job keeps its engine.
-  hold("ocr:x");
-  const first = engine();
-  assert.equal(keep("ocr:x", first), true);
-  assert.equal(first.onerror, undefined, "the library watches its own worker");
-  prepareEngine("ocr:x", () => assert.fail("prepared over an idle engine"));
-  assert.equal(claim("ocr:x"), first);
-  assert.equal(claim("ocr:x"), undefined);
-  // Preparing parks the engine while it loads, so a job can claim and wait.
-  const prepared = engine();
-  prepareEngine("ocr:x", () => prepared);
-  assert.equal(claim("ocr:x"), prepared);
-  assert.equal(keep("ocr:x", prepared), true);
-  // Closing the tool terminates the idle engine and keeps nothing afterwards.
-  release("ocr:x");
-  assert.equal(prepared.terminated, true);
-  assert.equal(keep("ocr:x", first), false);
-  // A preparation that fails frees the slot for the next job.
-  hold("ocr:y");
-  const failed = engine(true);
-  prepareEngine("ocr:y", () => failed);
-  await tick();
-  assert.equal(claim("ocr:y"), undefined);
-  // Declining to start leaves the slot open.
-  prepareEngine("ocr:y", () => undefined);
-  assert.equal(keep("ocr:y", engine()), true);
-  release("ocr:y");
+test("a tool opened without preparing keeps its finished worker", () => {
+  hold("x");
+  const first = new MockWorker();
+  assert.equal(keep("x", first), true);
+  assert.equal(claim("x"), first);
+  release("x");
+  assert.equal(keep("x", first), false);
 });
 
 test("a job that started before the prepared worker arrived replaces it, keeping its loaded model", async () => {
@@ -351,7 +319,7 @@ test("a damaged saved Background Remover model is replaced within the same job, 
     };
   };
   const repair = async () => { const found = damaged; damaged = false; return found; };
-  const start = () => harness(inference, library, { args: ["onnx-community/ormbg-ONNX", true, undefined, undefined, 2, repair] });
+  const start = () => harness(inference, library, { args: ["onnx-community/ormbg-ONNX", 2, repair] });
   const previous = globalThis.self;
   try {
     for (const messages of [[{ input: "blob:a" }], [{ prepare: true }, { input: "blob:a" }]]) {
@@ -369,7 +337,7 @@ test("a damaged saved Background Remover model is replaced within the same job, 
     damaged = false;
     asked.length = 0;
     const offline = harness(inference, (url) => ({ ...library(url), pipeline: async () => { throw TypeError("Failed to fetch"); } }),
-      { args: ["onnx-community/ormbg-ONNX", true, undefined, undefined, 2, repair] });
+      { args: ["onnx-community/ormbg-ONNX", 2, repair] });
     globalThis.self = offline.self;
     await offline.self.onmessage({ data: { input: "blob:a" } });
     await offline.self.onmessage({ data: { input: "blob:a" } });
@@ -393,7 +361,7 @@ test("both image workers move to the backup code host, module and WASM together"
       asked.push(url);
       if (url.startsWith(cdn)) throw new TypeError("Failed to fetch dynamically imported module: " + url);
       return library;
-    }, { args: fn === compactWorker ? [fakeModel, cachedModel, upscaleTiles] : ["onnx-community/ormbg-ONNX", true] });
+    }, { args: fn === compactWorker ? [fakeModel, cachedModel, upscaleTiles] : ["onnx-community/ormbg-ONNX", 1] });
     const previous = globalThis.self;
     globalThis.self = w.self;
     try { await w.self.onmessage({ data }); } finally { globalThis.self = previous; }
@@ -433,7 +401,7 @@ test("inference worker prepares only from cached weights and keeps the pipeline"
     },
   };
   const results = (posted) => posted.filter((m) => "result" in m).map((m) => m.result);
-  const cold = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+  const cold = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", 1] });
   globalThis.self = cold.self;
   try {
     // Nothing cached: preparing builds nothing and reports nothing.
@@ -449,7 +417,7 @@ test("inference worker prepares only from cached weights and keeps the pipeline"
 
     // Cached: a job sent during preparation waits for it and shares the pipeline.
     built = 0;
-    const warm = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+    const warm = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", 1] });
     globalThis.self = warm.self;
     await Promise.all([
       warm.self.onmessage({ data: { prepare: true } }),
@@ -462,7 +430,7 @@ test("inference worker prepares only from cached weights and keeps the pipeline"
     // A job that arrives while a cold preparation fails still loads normally.
     built = 0;
     cachedWeights = false;
-    const racing = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+    const racing = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", 1] });
     globalThis.self = racing.self;
     await Promise.all([
       racing.self.onmessage({ data: { prepare: true } }),

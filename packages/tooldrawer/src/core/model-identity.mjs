@@ -9,14 +9,14 @@ import removeMusicOrigins from "../shared/remove-music-origins.json" with { type
 import manifest from "../shared/model-files.json" with { type: "json" };
 
 // Which pinned model file, weight variant and library a command ran, as the
-// same fixed labels the website sends on td_model_load (docs/telemetry.md,
+// same fixed labels the website sends on td_model_load (docs/telemetry-reference.md,
 // "Which model and runtime ran"). Facts about the package, never about input.
 //
 //   model_rev      <manifest key slug>-<first 7 hex of the pinned revision>,
 //                  or of the file's SHA-256 when the entry has no revision
-//   model_variant  q8 for quantized weights and Tesseract's integer file,
-//                  compact for a decoded compact Kokoro download, bundled for
-//                  RNNoise's weights compiled into its package, else fp32.
+//   model_variant  q8 for quantized weights, compact for a decoded compact
+//                  Kokoro download, bundled for RNNoise's weights compiled
+//                  into its package, else fp32.
 //                  Edit Video's transcriber is q4
 //   runtime        <library>-<version> of the pinned inference package, or of
 //                  the browser library in a video tool's page

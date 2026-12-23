@@ -32,6 +32,9 @@ test("edit_video opens its panel and says nothing has run", async () => {
     // An agent that follows localCli must know it can't cut the words a person chose.
     assert.equal(rest.localCli, LOCAL_CLI_EXAMPLES["edit-video"]);
     assert.match(note, /local command cuts ums and long pauses only\. To cut chosen words, use the panel or the browser\..*run localCli instead\.$/);
+    const needs = /command needs tooldrawer 0\.8\.0 or later and Google Chrome/;
+    assert.match(note, needs);
+    assert.match((await call("find_tool", { query: "remove ums from a video" }, path)).result.structuredContent.readyNow[0].howToOpen, needs);
     assert.ok(result._meta.ui.resourceUri);
     assert.deepEqual((await call("open_tool", { tool_id: "edit-video" }, path)).result.structuredContent, result.structuredContent);
   }
@@ -46,10 +49,10 @@ test("reframe_video names the version and browser its local command needs, and b
     assert.doesNotMatch(note, /batch --help/);
     const single = (await call("find_tool", { query: "make a wide video vertical" }, path)).result.structuredContent;
     assert.doesNotMatch(single.note, /batch --help/);
-    // Add Captions has nothing to run locally, so its reply offers no command at all.
+    // Local captioning ships in 0.10.0.
     const captions = (await call("add_captions", {}, path)).result.structuredContent;
-    assert.equal(captions.localCli, undefined);
-    assert.doesNotMatch(captions.note, /localCli|npx/);
+    assert.equal(captions.localCli, LOCAL_CLI_EXAMPLES["add-captions"]);
+    assert.match(captions.note, /run localCli instead/);
     const found = (await call("find_tool", { query: "make a folder of wide videos vertical" }, path)).result.structuredContent;
     assert.equal(found.readyNow[0].id, "reframe-video");
     assert.match(found.readyNow[0].howToOpen, /0\.9\.0 or later/);

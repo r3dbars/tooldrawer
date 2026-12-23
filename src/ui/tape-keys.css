@@ -1,13 +1,5 @@
-/* Voice keeps the host's dark palette, with a warm shell in light mode. */
+/* The playback keys, and the layout of Text to Speech and Speech to Text. */
 @media screen {
-  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){
-    background:linear-gradient(125deg,var(--card),color-mix(in srgb,var(--card) 52%,var(--well)));
-    box-shadow:inset 0 0 0 1px var(--line),inset 0 -3px 5px #683b1510,0 3px var(--line-strong),0 10px 18px #32152c0d;
-  }
-  [data-panel=voice] .deck{
-    background:linear-gradient(#201126,#482944);
-    box-shadow:inset 0 0 0 2px #695060,inset 0 4px 7px #120817,0 1px 1px #ffffff80;
-  }
   :is([data-key],[data-panel=voice] :is(button,summary),#sound){
     -webkit-touch-callout:none;
     -webkit-user-select:none;
@@ -80,7 +72,7 @@
 @media screen {
   [data-panel=voice] .script-sheet{
     display:flex;flex-direction:column;flex:1;min-height:0;
-    border-radius:17px;background:var(--field);
+    background:var(--field);
     box-shadow:inset 0 0 0 1px var(--line),var(--inset);
   }
   [data-panel=voice] .script-sheet:has(textarea:focus){
@@ -88,7 +80,6 @@
   }
   .app [data-panel=voice] .script-sheet :is(#v-editor,#v-reader){
     background:none;box-shadow:none;outline:0;margin:0;flex:auto;
-    padding:16px 16px 10px;font-size:clamp(17px,5cqi,21px);line-height:1.42;
   }
   .script-actions{display:flex;align-items:center;flex-wrap:wrap;padding:0 8px 4px}
   .script-actions button{justify-content:center}
@@ -106,13 +97,7 @@
   #v-copyBtn svg{width:19px;height:19px}
   .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info .status{display:none}
   .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
-  [data-panel=voice] .voices summary{border:none;background:none;padding-inline:4px;min-height:44px}
   [data-panel=voice] #v-voiceMeta{background:none;padding:0}
-  [data-panel=voice] .voices{margin-bottom:6px}
-  [data-panel=voice] .stage{padding-bottom:4px}
-  @media(max-height:680px){
-    .app [data-panel=voice] .script-sheet :is(#v-editor,#v-reader){font-size:16px;padding:10px 12px 4px}
-  }
 }
 @media screen{
   .app #sound svg,.app :is(.hd, .site-sound) #sound span,.app :is(.hd, .site-sound) #sound:after,
@@ -122,9 +107,9 @@
   .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){max-width:540px;margin-inline:auto}
   .app [data-panel=voice]:not([hidden]){display:block;padding:0}
   .app [data-panel=voice] .stage{padding:10px var(--pad)}
-  .app [data-panel=voice] .voices summary{padding:8px 13px;border:1px solid var(--line);background:var(--card);box-shadow:0 2px var(--line);min-height:60px;color:var(--purple-ink);font-size:14px}
-  .voices summary #v-voiceMeta{margin:0 auto 0 0;font-size:17px;color:var(--text)}
-  .v-avatar{width:40px;height:40px;flex:none;stroke:white;stroke-width:3;stroke-linecap:round;border-radius:14px;background:#5324df}
+  .app [data-panel=voice] .voices summary{padding:8px 13px;border:1px solid var(--line);background:var(--card);min-height:60px}
+  .voices summary #v-voiceMeta{margin:0 auto 0 0}
+  .v-avatar{width:40px;height:40px;flex:none;stroke-width:3;stroke-linecap:round}
   .v-label{margin-right:auto;color:var(--text)}
   .v-label small{display:block;color:var(--mute);font-weight:500;font-size:13px}
   .app :is(.hd, .site-sound) button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
@@ -133,7 +118,7 @@
   #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:min(54vh,380px);overflow-y:auto;overscroll-behavior:contain;padding:2px}
   @container split-voice (max-width:330px){#v-keys{grid-template-columns:1fr}}
   @media(max-width:330px){#v-keys{grid-template-columns:1fr}}
-  .voice-row{display:flex;align-items:center;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:15px;padding:4px;background:var(--card)}
+  .voice-row{display:flex;align-items:center;min-width:0;overflow:hidden;border:1px solid var(--line);padding:4px;background:var(--card)}
   .voice-row:has([aria-checked=true]){border-color:var(--purple-ink);background:var(--purple-tint)}
   #v-keys .key{flex:1;border:0;box-shadow:none;background:none;min-width:0;padding:5px;text-align:left}
   .voice-row .hear{display:flex;align-items:center;justify-content:center;gap:2px;width:44px;height:44px;flex:none;border-radius:50%;color:var(--purple-ink);background:var(--purple-tint)}
@@ -142,7 +127,7 @@
   .hear i:nth-child(3){height:18px;color:#ff632b}
   @media(prefers-reduced-motion:no-preference){.hear i{animation:listen .39s ease-in-out infinite alternate}@keyframes listen{to{transform:scaleY(.36)}}}
   .app [data-panel=voice] :is(.deck,.voices,.transport){margin:14px var(--pad)}
-  .app [data-panel=voice] .deck{touch-action:pan-y;cursor:pointer;border-radius:17px;background:linear-gradient(162deg,#37177d,#5424df 62%,#481ac0);box-shadow:inset 0 0 0 2px #351289,inset 0 5px 8px #24095699}
+  .app [data-panel=voice] .deck{touch-action:pan-y;cursor:pointer;border-radius:17px}
   .td-keys [data-key=play][aria-label=Play] .cap:after{content:"Play"}
   .td-keys [data-key=play][aria-label=Pause] .cap:after{content:"Pause"}
 }
@@ -170,9 +155,7 @@
 .tx-actions button{cursor:pointer}
 .tx-screen{
   width:100%;padding:20px 12px 13px;border-radius:17px;
-  color:white;font:550 14px var(--sans);
-  background:linear-gradient(162deg,#37177d,#5424df 62%,#481ac0);
-  box-shadow:inset 0 0 0 2px #351289,inset 0 5px 8px #24095699;
+  font:550 14px var(--sans);
 }
 .app:not(.recording) .tx .tx-screen:has(.tx-intake-copy){
   padding:14px 16px 10px;background:var(--field);
@@ -181,8 +164,8 @@
 .app:not(.recording) .tx .meter,.recording .tx-intake-copy{display:none}
 .tx-hero.drag .tx-screen{outline:3px solid var(--gold,#a77a08)}
 .meter{display:flex;align-items:center;gap:3px;height:52px;margin-bottom:10px}
-.meter i{flex:1;border-radius:4px;background:#dfceff}
-.recording .meter i{height:50px!important;transform:scaleY(max(.06,var(--level,0)));background:white}
+.meter i{flex:1;border-radius:4px}
+.recording .meter i{height:50px!important;transform:scaleY(max(.06,var(--level,0)))}
 .tx-sub{font-variant-numeric:tabular-nums}
 .tx-size{font:400 13px var(--sans);color:var(--mute)}
 .app .tx .transport{position:static;width:100%;margin:0}
@@ -204,7 +187,7 @@
 .tx-deck:has(#tx-editor:not([hidden])) .quote-review{display:none}
 .tx-deck .tx-next{gap:4px}
 .tx-deck .tx-next .act{flex:0 1 auto;background:none;padding-inline:6px}
-.td-review{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 7px;background:linear-gradient(155deg,#391987,#5525de);border-radius:14px;color:white;margin-bottom:12px;font:550 12px var(--mono)}
+.td-review{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 7px;border-radius:14px;margin-bottom:12px;font:550 12px var(--mono)}
 .td-listen{width:44px;height:44px;border-radius:50%;background:#fffaf2;color:#5221da;border:none;display:grid;place-items:center;cursor:pointer}
 .td-listen svg{width:22px;fill:currentColor}
 .td-listen .pause{stroke-width:4}
@@ -217,15 +200,14 @@
 .tx-seek input:active::-webkit-slider-thumb{transform:scaleX(1.55)}
 #tx-draft{padding:12px;background:var(--field);border-radius:12px}
 .tx:has(#tx-progDeck:not([hidden])) .tx-screen:has(.tx-intake-copy){display:none}
-.tx .tx-status-deck{background:linear-gradient(155deg,#37177d,#5424df);color:white}
-.tx-status-deck .ghost{color:white;font-size:14px}
-.tx-status-deck .deck-prog{height:5px;background:#ffffff36}
+.tx-status-deck .ghost{font-size:14px}
+.tx-status-deck .deck-prog{height:5px}
 @media(prefers-reduced-motion:no-preference){
   .tx-status-deck .deck-prog:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fff9,transparent);animation:tx-progress 1.6s linear infinite}
   @keyframes tx-progress{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 }
-.tx #tx-editor{display:block;width:100%;resize:vertical;font:400 17px/1.55 var(--sans);color:var(--text);background:var(--field);border:1px solid var(--line-strong);border-radius:12px;padding:10px}
-.tx-status-deck{font:550 14px var(--sans);color:var(--text);padding:10px 14px 14px}
+.tx #tx-editor{display:block;width:100%;resize:vertical;font:400 17px/1.55 var(--sans);color:var(--text);background:var(--field);border:1px solid var(--line-strong);padding:10px}
+.tx-status-deck{font:550 14px var(--sans);padding:10px 14px 14px}
 .tx-status-deck .ghost{min-height:44px}
 .tx-deck-meta{font:500 14px var(--sans)}
 @media(max-width:355px){

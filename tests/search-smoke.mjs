@@ -1,7 +1,13 @@
+// What a search engine reads from a running Worker: robots.txt, the sitemap, and each page's
+// title, description, canonical address, heading and structured data.
+//
+//   node tests/search-smoke.mjs [origin]   default TOOLDRAWER_URL, else http://127.0.0.1:8787
 import assert from "node:assert/strict";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { SEARCH_PATHS } from "../src/search-paths.js";
+import { guardArgs } from "../scripts/args.mjs";
 
+guardArgs(null, import.meta);
 const base = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787");
 const live = TOOLS_CATALOG.filter(tool => tool.status === "live");
 assert.ok(live.length, "Expected live catalog tools");

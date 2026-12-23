@@ -6,7 +6,6 @@ import {
   CAPTION_MAX_CHARS,
   CAPTION_MAX_SEC,
   HIDDEN_DIM,
-  HOP,
   N_MELS,
   NUM_SPEAKERS,
   OVERLAP_MIN_SEC,
@@ -42,7 +41,6 @@ import {
 import {
   IDENTIFY_SPEAKERS_ASSETS,
   IDENTIFY_SPEAKERS_GRAPH_FILE,
-  IDENTIFY_SPEAKERS_WEIGHTS_FILE,
 } from "../src/tools/identify-speakers/assets.js";
 import { createSpeakerWorker } from "../src/tools/identify-speakers/worker.js";
 import {

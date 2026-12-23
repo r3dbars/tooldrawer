@@ -104,18 +104,8 @@ export function waveform(data, bars = 120) {
   return svg;
 }
 
-export function audioStrip(media, samples, name, onTime) {
-  const plot = el("div", "plot");
-  plot.append(waveform(samples, 56));
-  const deck = transport(media, plot, { compact: true, onTime });
-  media.setAttribute("aria-label", name);
-  deck.setAttribute("role", "group");
-  deck.setAttribute("aria-label", name + " controls");
-  return deck;
-}
-
 // Use the same media element as the audio clock for seeking and playback.
-export function transport(media, plot = el("div", "plot"), { speed = false, action, compact = false, onTime, onControl } = {}) {
+export function transport(media, plot = el("div", "plot"), { onTime, onControl } = {}) {
   media.controls = false;
   watchPlayback(media);
   const deck = el("div", "playback"),
@@ -203,28 +193,13 @@ export function transport(media, plot = el("div", "plot"), { speed = false, acti
     }
   };
   const bar = line(play, readout);
-  if (action) bar.append(action);
   if (marker) {
     // Translate by a percentage of the plot width without measuring it on resize.
     marker.style.cssText = "position:absolute;inset:0;pointer-events:none";
     marker.append(el("i", "needle"));
     plot.append(marker, seek);
   } else bar.insertBefore(seek, readout);
-  if (speed) {
-    const speeds = [1, 1.25, 1.5, 1.75, 2, 0.75];
-    const rate = button("1×", () => {
-      media.playbackRate = speeds[(speeds.indexOf(media.playbackRate) + 1) % speeds.length];
-      rate.textContent = media.playbackRate + "×";
-      control("player.speed", { rate_pct: media.playbackRate * 100 });
-    });
-    rate.title = "Playback speed";
-    bar.append(rate);
-  }
   time();
-  if (compact) {
-    bar.classList.add("audio-strip");
-    bar.insertBefore(plot, readout);
-  } else deck.append(plot);
-  deck.append(bar, media);
+  deck.append(plot, bar, media);
   return deck;
 }

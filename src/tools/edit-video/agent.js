@@ -10,15 +10,16 @@ import { cueAt, paint, phrases, readWordTimes } from "./caption-paint.js";
 import { precisePieces } from "./cuts.js";
 import { createEdits } from "./edits.js";
 import { exportVideo, openVideo, protectScenes, speech } from "./media.js";
+import { MAX_VIDEO_MINUTES } from "../limits.js";
 
-const RATE = 16000, LIMIT = 30 * 60;
+const RATE = 16000, LIMIT = MAX_VIDEO_MINUTES * 60;
 // Where each step ends on the way from 0 to 1.
 const HEARD = 0.03, ANALYZED = 0.68, LOOKED = 0.7, SAVED = 0.99;
 
 // Every error that leaves here has a message fit to show, and a `code` from
 // src/telemetry/vocab.js. The browser's own wording stays in `cause`.
 const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
-const tooLong = () => plain("Choose a video up to 30 minutes long.", "too_large");
+const tooLong = () => plain(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, "too_large");
 const orElse = (message, code) => error => { throw error?.plain ? error : plain(message, code, error); };
 
 // The sound as 16 kHz mono, which is what the speech models read.
@@ -88,6 +89,9 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
   const { pcm, length } = await readSound(file, step(0, HEARD))
     .catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed"));
   if (captions) {
+    // Match the font the panel loads before painting captions.
+    const face = new FontFace("InterLocal", await (await fetch("./inter.woff2")).arrayBuffer(), { weight: "100 900" });
+    document.fonts.add(await face.load());
     const { style, color, timings } = captions;
     const words = timings ? readWordTimes(timings, length)
       : finishCaption((await analyze(pcm, step(HEARD, ANALYZED), true)).words, pcm);

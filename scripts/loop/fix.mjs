@@ -3,10 +3,7 @@
 // the repro, the fast check and a score comparison, and open a pull request for the owner only when
 // the comparison says keep. It never merges.
 //
-//   npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
-//     [--score "<command>"]... [--port 9116] [--model claude-opus-5-5] [--max-turns 60]
-//     [--timeout-min 40] [--step-timeout-min 30] [--repeat 1] [--target <check>/<metric>] [--max-budget-usd 25]
-//     [--agent-cmd <executable>] [--min-gain 0.002] [--guard <target-id>] [--no-pr] [--no-slot] [--json]
+//   npm run loop:fix -- <finding-id>      USAGE below lists the options and their defaults
 //
 // --guard names a hill-climb target (scripts/loop/targets.mjs) whose held-out guards gate the fix; a
 // score target's ledger entry names one by itself (target_id). Its guard paths are sealed from the
@@ -30,17 +27,18 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import os from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain, guardArgs, refuse } from "../args.mjs";
 import { LABEL } from "./contracts.mjs";
 import { loopHome, saveFromDist } from "./history.mjs";
 import { interruptRun, listRuns, updateState, writeJson } from "./runs.mjs";
-import { acquireSlotSync } from "./slots.mjs";
+import { acquireSlotSync, waitingFor } from "./slots.mjs";
 import { COMMAND } from "./triage.mjs";
 import { ledgerPath, readLedger, recordFixRun } from "./ledger.mjs";
 import { groupScores, SPREAD_K } from "./score-cli.mjs";
 import { TARGETS, guardCommands, guardPaths, guardVerdicts, guardsOf, isGuardRecord, protectedPaths } from "./targets.mjs";
 import { fixtureSource, reasonOf as memorizedReason } from "./memorize.mjs";
-import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // The checkout whose worktrees and branches a run creates: this one, unless TOOLDRAWER_LOOP_ROOT
@@ -60,10 +58,8 @@ export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node 
 // adapters (scripts/bench/models.mjs) stay editable: making the bench call the app's shared code
 // is a real fix. This is the one list of protected measuring sticks: loop:auto names the ones a
 // target's score reads in its brief, and every run refuses all of them.
-export const MEASURE_PATHS = ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(set => `tests/${set}/`), "scripts/bench/references/",
-  "scripts/bench/guards.mjs", "scripts/bench/tasks/", "scripts/bench/image-metrics.mjs", "scripts/bench/image-tasks.mjs",
-  "scripts/bench/quality-docs.mjs", "scripts/bench/references-docs.mjs", "scripts/bench/references-legacy.mjs",
-  "scripts/bench/scores-docs.mjs", "scripts/bench/text-bench.mjs", "scripts/bench/text-quality.mjs", "scripts/bench/text-references.mjs",
+export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/discovery-sets.mjs", ...Object.keys(DISCOVERY_SETS).map(set => `tests/${set}/`), "scripts/bench/references/",
+  "scripts/bench/guards.mjs", "scripts/bench/tasks/", "scripts/bench/references-legacy.mjs",
   "scripts/bench/references.mjs", "scripts/bench/quality.mjs", "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs",
   "scripts/bench/scorecard.mjs", "scripts/bench/tool-metrics.mjs", "scripts/bench/fixtures.mjs", "scripts/bench/tool-fixtures.mjs",
   "scripts/bench/browser.mjs", "scripts/bench/run.mjs", "scripts/bench/mcp-perf.mjs", "scripts/bench/mcp-perf-server.mjs",
@@ -71,8 +67,10 @@ export const MEASURE_PATHS = ["tests/discovery-bench.mjs", ...Object.keys(DISCOV
 // The agent's environment names its sealed paths; check:fast reads it (scripts/check-fast.mjs).
 export const SEALED_ENV = "LOOP_FIX_SEALED";
 const TEXT_OUTPUT_TEST = "tests/loop-text-output.test.mjs";
-export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
-  "package.json", "package-lock.json", ...MEASURE_PATHS];
+export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", "scripts/args.mjs", "scripts/local-worker.mjs",
+  "scripts/test-end.mjs", "scripts/test-temp.mjs", "scripts/test-reporter.mjs", "scripts/test-results.mjs", "scripts/ui-sources.mjs",
+  "tests/build-output.mjs", "tests/source-rules.test.mjs", ".github/", ".claude/",
+  "package.json", "package-lock.json", "packages/tooldrawer/package.json", ...MEASURE_PATHS];
 
 // ---- The fixer's permission set ----
 
@@ -170,7 +168,7 @@ export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat =
     repro ? "4. Something measurably improved: a score moved the better way, or the repro failed on the base and passes on your change."
       : "4. Something measurably improved: a score moved the better way, beyond its budget and the noise between repeats.",
     ...(guards ? [`5. ${guards === 1 ? "A held-out guard" : `${guards} held-out guards`} built from other cases, scored the same way after you stop, ${guards === 1 ? "is" : "are"} no worse than on the base. A change that only fits the cases you can see fails here: fix the tool for inputs like them in general.`] : []),
-    ...(memorize ? [`${guards ? 6 : 5}. No line you add outside tests holds a value from the tuning cases: a name, an email, a merchant, a date, a total, a query or a sentence they contain. A lookup of the answers you can see is refused before anything is scored. Tests may use them.`] : []),
+    ...(memorize ? [`${guards ? 6 : 5}. No line you add outside tests holds a value from the tuning cases: a query or a sentence they contain. A lookup of the answers you can see is refused before anything is scored. Tests may use them.`] : []),
     "Otherwise nothing is kept. If you cannot find a safe fix, change nothing and say why.",
     "",
     "End with a short summary: the cause, the change, the tests you added and the commands you ran.",
@@ -332,12 +330,12 @@ const readLog = file => { try { return readFileSync(file, "utf8"); } catch { ret
 
 // ---- The target's own move ----
 
-// Budgets say how far a score may drift the wrong way before compare calls it a regression (10%
-// for bytes and times, 100 ms for Blur Faces). As the bar for an improvement they are too high: a
-// fix that cuts the chat panel by 5% is real when repeats show the bytes do not wobble. So for the
-// target score only, a move the better way counts when it clears the noise measured between
-// repeats on both sides (SPREAD_K robust deviations of the difference, as compare uses). It needs
-// at least two repeats a side; with one, only compare's own "improved" counts.
+// Budgets say how far a score may drift the wrong way before compare calls it a regression, such
+// as a full point of word error rate. As the bar for an improvement that is too high: half a point
+// is real when every repeat gives the same score. So for the target score only, a move the better
+// way counts when it clears the noise measured between repeats on both sides (SPREAD_K robust
+// deviations of the difference, as compare uses). It needs at least two repeats a side; with one,
+// only compare's own "improved" counts.
 // A no-op comment moved the chat panel by 1 byte in 245 KB, steady across repeats, so the target
 // must also gain at least this share of its base value. A fixer's build change cut the same panel
 // by 918 bytes (0.37%), deterministic: real, so the floor sits well below that. --min-gain sets it.
@@ -370,7 +368,7 @@ export function targetMoves(baseRecords, headRecords, target, compareRows = [], 
 export function splitTarget(target) {
   const i = String(target || "").indexOf("/");
   const check = String(target).slice(0, i), metric = String(target).slice(i + 1);
-  if (i < 1 || !LABEL.test(check) || !LABEL.test(metric)) throw Error("--target must be <check>/<metric>, such as bench.spreadsheet/cell_f1.dense");
+  if (i < 1 || !LABEL.test(check) || !LABEL.test(metric)) throw Error("--target must be <check>/<metric>, such as bench.transcribe-hard/wer_hard");
   return [check, metric];
 }
 
@@ -448,9 +446,8 @@ export function runFix(opts, deps = defaultDeps()) {
   const guards = guardTarget ? guardsOf(guardTarget) : [];
   const sealed = guards.length ? guardPaths(guardTarget) : [];
   // Include generic bench thresholds and field briefs, not only named hill climbs.
-  const textTarget = [guardTarget?.tool, entryOf.target?.tool, entryOf.cohort?.tool].some(
-    tool => tool === "transcribe" || tool === "translate-subtitles"
-  ) || /^bench\.(transcribe(-hard)?|translate-subtitles)\//.test(target ?? "");
+  const textTarget = [guardTarget?.tool, entryOf.target?.tool, entryOf.cohort?.tool].includes("transcribe") ||
+    /^bench\.transcribe(-hard)?\//.test(target ?? "");
   if (textTarget) sealed.push(TEXT_OUTPUT_TEST);
   const protect = guardTarget ? protectedPaths(guardTarget) : [];
   const gatePaths = [...new Set([...GATE_PATHS, ...protect])];
@@ -522,7 +519,7 @@ export function runFix(opts, deps = defaultDeps()) {
     stage("slot");
     try {
       held = (deps.acquireSlot || acquireSlotSync)({ owner: `loop:fix ${id}`, home,
-        onWait: slots => say("all heavy-job slots are taken; waiting (" + slots.map(s => s.owner ?? "slot-" + s.slot).join(", ") + ")") });
+        onWait: slots => say(waitingFor(slots)) });
     } catch (e) { return broken("slot", e.message); }
     say(`slot-${held.slot}`);
   }
@@ -585,7 +582,7 @@ export function runFix(opts, deps = defaultDeps()) {
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
 
   // Check the actual panel output even if check:fast would select only the adapter tests.
-  if (textTarget || changed.some(file => /^src\/tools\/(transcribe(-chunks)?|subtitle-cues|workflow-audio)\.js$/.test(file))) {
+  if (textTarget || changed.some(file => /^src\/tools\/(transcribe(-chunks)?|subtitle-cues)\.js$/.test(file))) {
     stage("text-output");
     const result = deps.sh("node --test " + TEXT_OUTPUT_TEST, { cwd: headDir, env, timeout, log: logs("text-output") });
     if (result.timedOut || result.error || ![0, 1].includes(result.status))
@@ -812,6 +809,11 @@ export function prBody(s) {
 
 // ---- CLI ----
 
+const USAGE = `Usage: npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
+  [--score "<command>"]... [--port 9116] [--model ${DEFAULT_MODEL}] [--max-turns 60]
+  [--timeout-min 40] [--step-timeout-min 30] [--repeat 1] [--target <check>/<metric>] [--max-budget-usd 25]
+  [--agent-cmd <executable>] [--min-gain ${MIN_TARGET_GAIN}] [--guard <target-id>] [--no-pr] [--no-slot] [--json]`;
+
 export function parseArgs(argv) {
   const o = { extraScores: [], pr: true, json: false };
   const val = (i, a) => { if (argv[i] === undefined) throw Error(a + " needs a value"); return argv[i]; };
@@ -907,12 +909,10 @@ export function supervise(argv, { json = false, home = loopHome(), ledger = ledg
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("loop:fix", USAGE);
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:fix -- <finding-id> [--base origin/dev] [--repro \"npm run ...\"] [--score \"<cmd>\"] [--guard <target-id>] [--port N] [--no-pr] [--no-slot] [--json]");
-    process.exit(EXIT.broken);
-  }
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) { refuse(e.message, USAGE); }
   if (process.env.LOOP_FIX_WORKER !== "1") process.exit(await supervise(process.argv.slice(2), { json: o.json }));
   try {
     const r = runFix({ ...o, log: o.json ? () => {} : m => console.log("loop:fix " + m) });

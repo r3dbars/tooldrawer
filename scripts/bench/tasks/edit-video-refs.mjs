@@ -1,8 +1,9 @@
 // Known answers and scores for the Edit Video task. Pure and DOM free, so the benchmark page and
 // tests/edit-video-quality.test.mjs load the same file. The truth comes from where the fixture
 // placed each sound, never from a model or from the tool's own rules. All times are in seconds.
+import { errors } from "../metrics.mjs";
 import { rng, alignTokens, wordKey } from "../quality.mjs";
-import { MISS_MS, spokenErrors, spokenText } from "./audio-refs.mjs";
+import { numberWords } from "../references-legacy.mjs";
 
 const mean = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
 const sum = (v) => v.reduce((a, b) => a + b, 0);
@@ -13,6 +14,9 @@ export const GONE = 0.8;
 // words either side end up closer than the shortest beat.
 export const SHORT_PAUSE = 0.6;
 export const SHORTEST_BEAT = 0.1;
+// What an edge that was never read counts in the mean edge error, and the most one edge can add.
+// Leaving misses out would make the mean worse when one more word is found.
+const MISS_MS = 1000;
 
 // ---- The recording ---------------------------------------------------------------------------
 // The sounds a script needs, in order: { text, voice, kind, quiet, drop, together }.
@@ -131,6 +135,25 @@ export function editScores(truth, edits) {
 }
 
 // ---- The words -------------------------------------------------------------------------------
+// Written text as the words a narrator says: digits to words, a few abbreviations spelled out,
+// markup dropped. Applied to both sides of a word error rate.
+const ABBREVIATIONS = { dr: "doctor", mr: "mister", approx: "approximately", etc: "et cetera", ok: "okay" };
+function spokenText(text) {
+  return String(text)
+    .toLowerCase()
+    .replace(/(\d),(\d{3})\b/g, "$1$2")
+    .replace(/(\d+)\.(\d+)/g, (_, a, b) => numberWords(Number(a)) + " point " + [...b].map((d) => numberWords(Number(d))).join(" "))
+    .replace(/\d+/g, (d) => " " + numberWords(Number(d)) + " ")
+    .replace(/%/g, " percent")
+    .replace(/[a-z]+/g, (w) => ABBREVIATIONS[w] ?? w)
+    .replace(/[^a-z' ]+/g, " ")
+    .replace(/'/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+// Word error rate of what was heard against what was written, both as spoken words.
+const spokenErrors = (written, heard) => errors(spokenText(written), spokenText(heard));
+
 // Two people talking at once have no single right order, so those recordings get no word score.
 const inOrder = ({ events }) => !events.some((e) => e.together);
 
@@ -142,13 +165,13 @@ export function wordScores(truth, pieces) {
   const ref = truth.events.flatMap((e) => tokens(e.text).map((key, i, all) => ({ key, first: !i && e.start, last: i === all.length - 1 && e.end })));
   const heard = words.flatMap((w) => tokens(w.text).map((key) => ({ key, w })));
   const at = new Map(alignTokens(ref.map((t) => t.key), heard.map((t) => t.key)));
-  const errors = ref.flatMap((t, i) => {
+  const offs = ref.flatMap((t, i) => {
     const w = heard[at.get(i)]?.w, off = (a, b) => (w ? Math.min(MISS_MS, 1000 * Math.abs(a - b)) : MISS_MS);
     return [...(t.first === false ? [] : [off(w?.start, t.first)]), ...(t.last === false ? [] : [off(w?.end, t.last)])];
   });
   return {
     wer: spokenErrors(sameFiller(truth.events.map((e) => e.text).join(" ")), sameFiller(words.map((w) => w.text).join(" "))).rate,
-    edgeMs: mean(errors),
+    edgeMs: mean(offs),
   };
 }
 

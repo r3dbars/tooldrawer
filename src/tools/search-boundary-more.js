@@ -43,7 +43,9 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't fetch transcripts or videos from YouTube.",
     test: (q) =>
       /\b(?:youtube|youtu ?be)\b/.test(q) &&
-      /\b(?:transcript|transcrib\w*|captions?|subtitles?|text|download|fetch|pull|get|extract|url|link|watch)\b/.test(q) &&
+      (/\b(?:transcript|transcrib\w*|text|download|fetch|pull|get|extract|url|link|watch)\b/.test(q) ||
+        // "Add captions" and "captions for my YouTube Short" are about a video the person has.
+        /\b(?:captions?|subtitles?)\b/.test(q) && !/\b(?:add|burn\w*) (?:\w+ ){0,2}(?:captions?|subtitles?)\b|\b(?:captions?|subtitles?) (?:(?!(?:of|off|from|in|this|that|the)\b)\w+ ){1,3}youtube\b/.test(q)) &&
       !/\b(?:voice ?over|narrat\w*|read aloud|speak|tts|music|soundtrack|song|bgm|backing track|instrumental)\b/.test(q),
   },
   {

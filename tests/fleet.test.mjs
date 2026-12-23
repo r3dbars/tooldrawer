@@ -160,7 +160,7 @@ test("each fleet host gets the job's QA run with its own suffix, and receipts mu
   assert.throws(() => validateReceipt(job, { ...blocked, qa_run: "zzzzzzzzzz" }, 1), /different inputs/);
 });
 
-test("fleet archive includes every relative module imported by QA tests and fleet runners", () => {
+test("fleet archive includes what a host starts and every relative module its tests and runners import", () => {
   const root = process.cwd();
   const tracked = new Set(execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean));
   const included = new Set(
@@ -169,10 +169,14 @@ test("fleet archive includes every relative module imported by QA tests and flee
       .filter(Boolean),
   );
   for (const name of ["plan", "run", "worker"]) included.add(`scripts/fleet/${name}.mjs`);
-  const missing = [];
+  // A host starts its own local site: every script `npm run dev` runs, and the Worker's guard.
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  const run = name => [...scripts[name].matchAll(/npm run ([\w:-]+)|(scripts\/\S+\.mjs)/g)].flatMap(m => (m[1] ? run(m[1]) : m[2]));
+  const started = [...run("dev"), readFileSync("wrangler.toml", "utf8").match(/^command = "node (\S+)"$/m)[1]];
+  const missing = started.filter(file => !included.has(file)).map(file => `${file} (run by npm run dev)`);
   const visited = new Set();
-  const queue = [...included].filter(
-    (f) => (f.startsWith("tests/qa/") || f.startsWith("scripts/fleet/")) && /\.(m?js|cjs)$/.test(f),
+  const queue = [...started, ...included].filter(
+    (f) => (f.startsWith("tests/qa/") || f.startsWith("scripts/fleet/") || started.includes(f)) && /\.(m?js|cjs)$/.test(f),
   );
   const re = /(?:import|export)\s+(?:[^"';]*?\s+from\s+)?["'](\.[^"']+)["']|import\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
   while (queue.length) {

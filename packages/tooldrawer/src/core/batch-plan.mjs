@@ -1,23 +1,12 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, parse } from "node:path";
+import { LOCAL_TOOLS } from "../catalog.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
 import { compositionFor } from "./composition.mjs";
 import { inputError } from "./errors.mjs";
 import { assertOutputFolder, localPath, sha256 } from "./io.mjs";
 
-const OUTPUT_TYPES = new Map([
-  ["speak", ".wav"],
-  ["transcribe", ".txt"],
-  ["cutout", ".png"],
-  ["clean-audio", ".wav"],
-  ["upscale", ".png"],
-  ["edit-video", ".mp4"],
-  ["add-captions", ".mp4"],
-  ["reframe-video", ".mp4"],
-  ["find-moments", ".json"],
-  ["identify-speakers", ".json"],
-  ["remove-music", ".wav"],
-]);
+const ANY_TOOL = `Use any of: ${LOCAL_TOOLS.map((tool) => tool.cliName).join(", ")}.`;
 const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
 const SPEAKER_TYPES = new Map([["json", ".json"], ["srt", ".srt"], ["vtt", ".vtt"], ["txt", ".txt"], ["text", ".txt"]]);
 const VIDEO_EXTS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv"]);
@@ -32,22 +21,27 @@ function stepOutputExt(step, inputExt) {
   return step.tool === "remove-music" ? removeMusicExt(inputExt) : step.ext;
 }
 
+// What can be set for a whole batch. A setting applies to every step of its tool, and its
+// label joins the file name, so a result made with another setting is never reused.
+const SETTINGS = {
+  voice: { tool: "speak", label: (voice) => voice },
+  width: { tool: "upscale", label: (width) => width },
+  keepPauses: { tool: "edit-video", label: () => "keep-pauses" },
+  solidBackground: { tool: "cutout", label: () => "solid" },
+};
+
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const statOrNull = (path) => stat(path).catch(() => null);
 const fileId = (info) => `${info.dev}:${info.ino}`;
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const shortHash = (text) => sha256(text).slice(0, 12);
 
-// Each setting applies to one kind of step across the whole job. Resolve voices
-// before naming files so aliases share a checkpoint and raw input never enters a path.
-function planChain(steps, format, { voice, width, keepPauses, solidBackground }) {
+function planChain(steps, format, settings) {
   if (!Array.isArray(steps) || !steps.length) {
-    throw inputError("steps must be a list of tool names.", `Use any of: ${[...OUTPUT_TYPES.keys()].join(", ")}.`);
+    throw inputError("steps must be a list of tool names.", ANY_TOOL);
   }
   for (const tool of steps) {
-    if (!OUTPUT_TYPES.has(tool)) {
-      throw inputError(`Unknown step: ${String(tool)}`, `Use any of: ${[...OUTPUT_TYPES.keys()].join(", ")}.`);
-    }
+    if (!compositionFor(tool)) throw inputError(`Unknown step: ${String(tool)}`, ANY_TOOL);
   }
   if (format !== undefined) {
     const lastTool = steps.at(-1);
@@ -67,32 +61,37 @@ function planChain(steps, format, { voice, width, keepPauses, solidBackground })
     }
   }
 
-  for (const [option, value, required] of [
-    ["voice", voice, "speak"], ["width", width, "upscale"],
-    ["keepPauses", keepPauses, "edit-video"], ["solidBackground", solidBackground, "cutout"],
-  ]) {
-    if (value !== undefined && !steps.includes(required)) throw inputError(`${option} needs a ${required} step.`);
+  const given = Object.entries(settings).filter(([, value]) => value !== undefined);
+  for (const [name] of given) {
+    if (!Object.hasOwn(SETTINGS, name)) throw inputError(`Unknown setting: ${name}`, `Use any of: ${Object.keys(SETTINGS).join(", ")}.`);
+    if (!steps.includes(SETTINGS[name].tool)) throw inputError(`${name} needs a ${SETTINGS[name].tool} step.`);
   }
+  const { voice, width } = settings;
   if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 3072)) throw inputError("width must be an integer from 1 to 3072.");
   if (voice !== undefined && !isText(voice)) throw inputError("Choose a voice by name.");
-  const settings = {
-    speak: voice === undefined ? {} : { voice: resolveVoice(voice) },
-    upscale: width === undefined ? {} : { width },
-    "edit-video": keepPauses ? { keepPauses: true } : {},
-    cutout: solidBackground ? { solidBackground: true } : {},
-  };
+  // Resolve voices before naming files so aliases share a checkpoint and raw input never enters a path.
+  const chosen = given.filter(([, value]) => value !== false)
+    .map(([name, value]) => [name, name === "voice" ? resolveVoice(value) : value]);
   const chain = steps.map((tool, i) => {
+    const own = chosen.filter(([name]) => SETTINGS[name].tool === tool);
+    const label = [tool, ...own.map(([name, value]) => SETTINGS[name].label(value))].join("-");
     const isLast = i === steps.length - 1;
     if (tool === "transcribe") {
       // Earlier transcripts stay plain text so speak can read them.
       const saved = isLast ? (format ?? "text") : "text";
-      return { tool, ...settings[tool], ext: TRANSCRIPT_TYPES.get(saved), format: saved };
+      return { tool, ...Object.fromEntries(own), label, ext: TRANSCRIPT_TYPES.get(saved), format: saved };
     }
     if (tool === "identify-speakers") {
       const saved = isLast && format !== undefined ? (format === "text" ? "txt" : format) : null;
-      return { tool, ...settings[tool], ext: saved ? SPEAKER_TYPES.get(saved) : OUTPUT_TYPES.get(tool), ...(saved && { format: saved }) };
+      return {
+        tool,
+        ...Object.fromEntries(own),
+        label,
+        ext: saved ? SPEAKER_TYPES.get(saved) : compositionFor(tool).produces[0],
+        ...(saved && { format: saved }),
+      };
     }
-    return { tool, ...settings[tool], ext: OUTPUT_TYPES.get(tool) };
+    return { tool, ...Object.fromEntries(own), label, ext: compositionFor(tool).produces[0] };
   });
   let possible = new Set(compositionFor(chain[0].tool).accepts);
   for (let i = 0; i < chain.length; i += 1) {
@@ -188,13 +187,12 @@ function outputName(real, tools, ext) {
 /**
  * Plan one chain of tools over many files. Reads the file system, writes nothing.
  * Outputs that already exist stay in the plan, so a runner can resume.
- * Returns [{ inputPath, steps: [{ tool, outputPath, format? }] }] with absolute paths.
- * Each step after the first reads the outputPath of the step before it.
+ * Returns [{ inputPath, steps: [{ tool, outputPath, format?, …its settings }] }] with
+ * absolute paths. Each step after the first reads the outputPath of the step before it.
  */
-export async function planBatch({ inputs, steps, outputDir, format, voice, width, keepPauses, solidBackground } = {}, omitted = { files: 0, folders: 0 }, previous = {}) {
-  const chain = planChain(steps, format, { voice, width, keepPauses, solidBackground });
-  const labels = chain.map(({ tool, voice, width, keepPauses, solidBackground }) =>
-    [tool, voice, width, keepPauses && "keep-pauses", solidBackground && "solid"].filter(Boolean).join("-"));
+export async function planBatch({ inputs, steps, outputDir, format, ...settings } = {}, omitted = { files: 0, folders: 0 }, previous = {}) {
+  const chain = planChain(steps, format, settings);
+  const labels = chain.map((step) => step.label);
   if (!isText(outputDir)) throw inputError("outputDir must be a folder path.", "Pass the folder to save results in.");
   const folder = localPath(outputDir);
   await assertOutputFolder(folder);
@@ -212,7 +210,7 @@ export async function planBatch({ inputs, steps, outputDir, format, voice, width
     let prevExt = extname(inputPath).toLowerCase();
     return {
       inputPath,
-      steps: chain.map(({ ext: defaultExt, ...step }, i) => {
+      steps: chain.map(({ ext: defaultExt, label, ...step }, i) => {
         const ext = step.tool === "remove-music" ? removeMusicExt(prevExt) : defaultExt;
         prevExt = ext;
         // Players pair subtitles with media by basename. A standalone transcript

@@ -11,7 +11,7 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 import sharp from "sharp";
-import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -30,7 +30,6 @@ const EXPECTED_TOOLS = [
   "transcribe",
   "upscale",
 ];
-
 function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
@@ -124,17 +123,6 @@ async function createMugPng(filePath) {
     <ellipse cx="251" cy="144" rx="103" ry="22" fill="#4b5563"/>
     <ellipse cx="251" cy="146" rx="91" ry="15" fill="#1c1917"/>
     <rect x="180" y="176" width="20" height="172" rx="10" fill="#9ca3af" opacity="0.28"/>
-  </svg>`;
-  await sharp(Buffer.from(svg)).png().toFile(filePath);
-}
-
-async function createPiiPng(filePath) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="260" viewBox="0 0 900 260">
-    <rect width="900" height="260" fill="#ffffff"/>
-    <text x="40" y="58" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Invoice for Alex</text>
-    <text x="40" y="114" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Email: alex@example.com</text>
-    <text x="40" y="170" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Phone: 555-019-2834</text>
-    <text x="40" y="226" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Code: SecretProject</text>
   </svg>`;
   await sharp(Buffer.from(svg)).png().toFile(filePath);
 }
@@ -248,7 +236,7 @@ describe("tooldrawer stdio MCP server", () => {
 
   it("lists all 12 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(t => t.name), [...LOCAL_TOOLS.map(t => t.mcpName), "run_batch"]);
+    assert.deepEqual(tools.map((t) => t.name), [...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName), `server stderr:\n${stderrOutput}`);
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, EXPECTED_TOOLS, `Unexpected MCP tool list (stderr:\n${stderrOutput})`);
     // run_batch is not a catalog tool. mcp-quality.test.mjs checks its schema.

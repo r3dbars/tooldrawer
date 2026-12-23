@@ -30,15 +30,17 @@ if [ "${TRIM_PAUSES:-no}" != yes ] && td help batch >/dev/null 2>&1; then
   td batch "$recordings" --steps clean-audio -o "$out" --json
 else
   mkdir -p "$out"
-  failed=0
+  failed=0 seen=0
   set --
   [ "${TRIM_PAUSES:-no}" != yes ] || set -- --shorten-pauses
   for file in "$recordings"/*; do
     [ -f "$file" ] || continue
+    seen=$((seen + 1))
     saved="$out/${file##*/}.wav"
     [ ! -e "$saved" ] || continue
     td clean-audio "$file" -o "$saved" "$@" </dev/null || { echo "Failed: $file" >&2; failed=$((failed + 1)); }
   done
+  [ "$seen" -gt 0 ] || { echo "No files in $recordings" >&2; exit 1; }
   [ "$failed" -eq 0 ]
 fi
 ```

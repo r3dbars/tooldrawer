@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { BACKENDS, ERROR_CODES, ERROR_SITES, ERROR_SITE_CODES, classifyError, errorFields, mediaErrorCode } from "../src/telemetry/vocab.js";
 import { BASIC_DATA } from "../src/telemetry/basic.js";
 
@@ -65,7 +65,7 @@ test("a media element's MediaError classifies by its number, never as unknown", 
     assert.equal(mediaErrorCode(Number(code)), expected);
   }
   // A fixed code we set still wins over the number.
-  assert.equal(classifyError({ name: "MediaError", code: "seek_failed" }), "seek_failed");
+  assert.equal(classifyError({ name: "MediaError", code: "autoplay_blocked" }), "autoplay_blocked");
 });
 
 test("every catch site has a fixed id and a fallback code from the error vocabulary", () => {
@@ -199,8 +199,6 @@ test("a run's last stage is readable for its failure ending", async t => {
   assert.equal(m.runReached("upscale"), "infer");
   finish("failed", { stage: m.runReached("upscale") });
   assert.equal(m.runReached("upscale"), undefined);
-  const studio = readFileSync(new URL("../src/tools/studio.js", import.meta.url), "utf8");
-  assert.match(studio, /const reached = runReached\(tool\.id\);/, "studio failures report the stage the run reached");
 });
 
 test("a run that computed nothing says none, apart from an unknown backend", async t => {

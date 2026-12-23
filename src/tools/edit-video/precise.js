@@ -5,6 +5,7 @@
 //
 // pcm is mono 16 kHz. All times are in seconds.
 import { detectCuts } from "./precise-cuts.js";
+import { handheld } from "../device.js";
 
 const RATE = 16000;
 const LOADING = "Loading the speech model in your browser";
@@ -42,8 +43,7 @@ const plain = (message, code) => Object.assign(new Error(message), { plain: true
 // Phones and tablets stay at 2 until more is tested on a physical one.
 export function threadCount(isolated = globalThis.crossOriginIsolated, n = navigator) {
   if (!isolated) return 1;
-  const mobile = /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1);
-  return Math.min(mobile ? 2 : 4, n.hardwareConcurrency || 1);
+  return Math.min(handheld(n) ? 2 : 4, n.hardwareConcurrency || 1);
 }
 
 function windowOf(pcm, start, size) {

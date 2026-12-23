@@ -1,6 +1,6 @@
 {
   "name": "tooldrawer",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "mcpName": "io.github.r3dbars/tooldrawer",
   "description": "Local CLI and MCP server for voiceovers, transcripts, audio cleanup, background removal, image upscaling, filler removal and vertical video. Run one file or a batch without an API key.",
   "license": "MIT",
@@ -49,7 +49,7 @@
   "scripts": {
     "start": "node ./bin/tooldrawer.mjs mcp",
     "prepack": "npm ls --omit=dev @modelcontextprotocol/sdk zod playwright-core 1>&2 && node ../../scripts/build-video-cli.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --test-timeout=300000 --import=../../scripts/test-end.mjs --test-global-setup=../../scripts/test-temp.mjs --test-reporter=../../scripts/test-reporter.mjs test/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

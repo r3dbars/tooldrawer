@@ -5,8 +5,8 @@
 //    AUDIT_SINK (a loopback URL the generator listens on) instead, and Sentry deliveries are
 //    dropped. Without a loopback AUDIT_SINK the entry refuses every request, so a misconfigured
 //    run can never reach a real analytics project.
-// 2. An optional planted fault. AUDIT_FAULT names one, such as "mcp-error:redact" or
-//    "mcp-error:redact:0.5" (that share of calls fails). It applies to audit-marked requests only,
+// 2. An optional planted fault. AUDIT_FAULT names one, such as "mcp-error:cutout" or
+//    "mcp-error:cutout:0.5" (that share of calls fails). It applies to audit-marked requests only,
 //    through the DEV_FAULT hook (src/worker/dev-fault.js), so the Worker's own telemetry records
 //    the failure exactly as it would record a real one.
 import worker from "../../src/worker/index.js";

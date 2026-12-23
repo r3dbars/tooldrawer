@@ -1,6 +1,14 @@
 import { existsSync } from "node:fs";
-import { ToolError, unsupportedError } from "./errors.mjs";
+import { IN_CHECKOUT, ToolError, unsupportedError } from "./errors.mjs";
 import { coded } from "./reasons.mjs";
+
+export const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
+// Both video tools open Chrome this way, so nothing in it can reach another computer.
+export const CHROME_ARGS = [
+  "--mute-audio", "--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+  // A second lock behind the request filter, for anything Chrome itself might look up.
+  `--host-resolver-rules=MAP * ~NOTFOUND , ${LOOPBACK.map((host) => `EXCLUDE ${host}`).join(" , ")}`,
+];
 
 function missingChrome(tool, platform) {
   const name = tool === "reframe-video" ? "Reframe Video" : tool === "add-captions" ? "Add Captions" : "Remove Fillers & Pauses";
@@ -32,6 +40,8 @@ export async function loadChrome(tool, platform = process.platform, exists = exi
     return (await import("playwright-core")).chromium;
   } catch (cause) {
     const name = tool === "reframe-video" ? "video reframer" : "video editor";
-    throw new ToolError(`The ${name} is not installed completely.`, { hint: "Reinstall the tooldrawer package.", cause });
+    throw new ToolError(`The ${name} is not installed completely.`, {
+      hint: IN_CHECKOUT ? "Run `npm ci --prefix packages/tooldrawer`." : "Reinstall the tooldrawer package.", cause,
+    });
   }
 }

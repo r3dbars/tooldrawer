@@ -6,18 +6,16 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { TARGETS, validateTarget, guardsOf, guardPaths, protectedPaths, guardCommands, isGuardRecord, guardVerdicts,
   guardRows, measureTargets, commandRefs, BENCH_MEASURE_PATHS, GUARD_FILES, SEALED_SETS } from "../scripts/loop/targets.mjs";
 import * as G from "../scripts/bench/guards.mjs";
-import { MERCHANTS, ITEMS, FIRST, LAST, CITIES, CAPTION_SENTENCES, SPEECH_TEXTS, HARD_SPEECH, DIALOGUES, SCREENSHOTS,
-  SCREENSHOT_LOOKALIKES, tableReference, receiptReferences, contactList, captionGaps, faceLayout } from "../scripts/bench/references.mjs";
+import { SPEECH_TEXTS, HARD_SPEECH } from "../scripts/bench/references.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
-import { SHIPPED, toolOf } from "../scripts/bench/tool-metrics.mjs";
+import { toolOf } from "../scripts/bench/tool-metrics.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
 import { gateFor } from "../scripts/loop/gate-scores.mjs";
-import { DISCOVERY_SETS } from "./discovery-bench.mjs";
-import { DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
+import { discoveryPrefix } from "../scripts/loop/collect.mjs";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const runSource = readFileSync("scripts/bench/run.mjs", "utf8");
-const fixtureSource = readFileSync("scripts/bench/tool-fixtures.mjs", "utf8");
 const quality = TARGETS.filter(t => t.kind === "quality");
 const git = { commit: "abcdef1234567", dirty: false };
 const rec = (o) => score({ git, at: "2026-12-18T12:00:00.000Z", unit: "ratio", better: "higher", ...o });
@@ -56,8 +54,7 @@ test("contract: guard commands exist and run only the guard set", () => {
         assert.match(g.score, /--guard /, t.id);
         assert.ok(G.GUARD_TASKS.includes(task), `${t.id}: no guard set for ${task}`);
         assert.equal(g.check, "guard." + t.check, t.id);
-        if (task === "blur-faces") assert.match(g.metric, /^(face_recall|(?:face_recall|iou)\.(?:one|group|small-tilted))$/);
-        else assert.equal(g.metric.split(".")[1] ?? null, t.metric.split(".")[1] ?? null, `${t.id}: the guard reads the same case`);
+        assert.equal(g.metric.split(".")[1] ?? null, t.metric.split(".")[1] ?? null, `${t.id}: the guard reads the same case`);
         assert.equal(g.tool, toolOf(task), t.id);
         // Its tuning command never scores the guard set, so the base a fixer reads holds no guard value.
         assert.doesNotMatch(t.score, /--guard/, t.id);
@@ -65,9 +62,9 @@ test("contract: guard commands exist and run only the guard set", () => {
         assert.equal(t.check, "discovery");
         const set = /--set ([a-z0-9-]+)/.exec(t.score)?.[1];
         assert.ok(set && !SEALED_SETS.includes(set), `${t.id}: tunes on a training set, not ${set}`);
-        assert.ok(t.metric.startsWith(DISCOVERY_PREFIX[set]), `${t.id}: metric of set ${set}`);
+        assert.ok(t.metric.startsWith(discoveryPrefix(set)), `${t.id}: metric of set ${set}`);
         for (const s of SEALED_SETS) assert.ok(g.score.includes("--set " + s), `${t.id}: guard scores ${s}`);
-        assert.ok(SEALED_SETS.some(s => g.metric === DISCOVERY_PREFIX[s] + "top1_rate"), `${t.id}: ${g.metric}`);
+        assert.ok(SEALED_SETS.some(s => g.metric === discoveryPrefix(s) + "top1_rate"), `${t.id}: ${g.metric}`);
         assert.ok(!SEALED_SETS.some(s => t.score.includes("--set " + s)), `${t.id}: never tunes on a sealed set`);
       }
     }
@@ -79,9 +76,6 @@ test("contract: guard commands exist and run only the guard set", () => {
   assert.ok(guardCommands().length >= 2);
   assert.match(runSource, /--guard/);
   assert.match(runSource, /"dist\/guard-"/, "guard results never land in dist/bench-<port>, which a fixer reads");
-  // The bench page serves every module the fixtures import, the guard sets included.
-  const served = JSON.parse(/\[("browser"[^\]]*)\]\.some\(n => path === n \+ "\.mjs"\)/.exec(runSource)[0].split("].some")[0] + "]");
-  for (const m of fixtureSource.matchAll(/import\("\.\/([a-z-]+)\.mjs"\)|from "\.\/([a-z-]+)\.mjs"/g)) assert.ok(served.includes(m[1] ?? m[2]), m[0]);
 });
 
 test("contract: guard paths exist and every one is protected", () => {
@@ -109,45 +103,8 @@ test("contract: guard paths exist and every one is protected", () => {
   }
 });
 
-test("guard sets: deterministic for a seed", () => {
-  for (const { seed, count, templates } of G.GUARD_TRANSLATE) {
-    const a = G.guardCues(seed, count, templates), b = G.guardCues(seed, count, templates);
-    assert.deepEqual(a, b);
-    assert.equal(a.length, count);
-    assert.notDeepEqual(G.guardCues(seed + 1, count, templates), a, "another seed gives other cues");
-    for (const [es, en] of a) assert.ok(es.trim() && en.trim() && es !== en);
-  }
-  for (const c of G.GUARD_TABLES) assert.deepEqual(tableReference(c.seed, c.rows, c.vocab), tableReference(c.seed, c.rows, c.vocab));
-  for (const c of G.GUARD_RECEIPTS) assert.deepEqual(receiptReferences(c.seed, c.count, c.vocab), receiptReferences(c.seed, c.count, c.vocab));
-  for (const c of G.GUARD_CONTACTS) assert.deepEqual(contactList(c.seed, c.opts), contactList(c.seed, c.opts));
-  for (const c of G.GUARD_FACES) assert.deepEqual(faceLayout(c.seed, c.layout), faceLayout(c.seed, c.layout));
-  assert.deepEqual(captionGaps(G.GUARD_CAPTION.gapSeed, G.GUARD_CAPTION.sentences), captionGaps(G.GUARD_CAPTION.gapSeed, G.GUARD_CAPTION.sentences));
-  // The tuning cases are unchanged by the guard options (the same fixtures hash as before).
-  assert.deepEqual(tableReference(5, 12), tableReference(5, 12, { merchants: MERCHANTS, items: ITEMS }));
-  assert.deepEqual(contactList(43, { people: 18, duplicates: 10, variants: ["email"] }),
-    contactList(43, { people: 18, duplicates: 10, variants: ["email"], first: FIRST, last: LAST, cities: CITIES }));
-});
-
 test("guard sets: disjoint from the tuning sets", () => {
-  // Seeds: no guard case reuses a tuning seed.
-  const tuneSeeds = new Set([...fixtureSource.matchAll(/Case\("[a-z-]+", (\d+)/g)].map(m => +m[1]).concat(DIALOGUES.map(d => d.seed), 11));
-  const guardSeeds = [...G.GUARD_TABLES, ...G.GUARD_RECEIPTS, ...G.GUARD_FACES, ...G.GUARD_CONTACTS, ...G.GUARD_DIALOGUES,
-    ...G.GUARD_SCREENSHOT_CASES, ...G.GUARD_TRANSLATE].map(c => c.seed).concat(G.GUARD_CAPTION.gapSeed);
-  assert.ok(tuneSeeds.size >= 10);
-  assert.deepEqual(overlap(guardSeeds, tuneSeeds), []);
-  // Words: shops, items, people and towns.
-  assert.deepEqual(overlap(G.GUARD_MERCHANTS, MERCHANTS), []);
-  assert.deepEqual(overlap(G.GUARD_ITEMS, ITEMS), []);
-  assert.deepEqual(overlap(G.GUARD_PEOPLE.first, FIRST), []);
-  assert.deepEqual(overlap(G.GUARD_PEOPLE.last, LAST), []);
-  assert.deepEqual(overlap(G.GUARD_PEOPLE.cities, CITIES), []);
-  const tuneTable = tableReference(5, 12).slice(1).flatMap(r => [r[1], r[2]]);
-  for (const c of G.GUARD_TABLES) assert.deepEqual(overlap(tableReference(c.seed, c.rows, c.vocab).slice(1).flatMap(r => [r[1], r[2]]), tuneTable), []);
-  const people = (list) => list.rows.map(r => norm(r[0]));
-  for (const c of G.GUARD_CONTACTS) assert.deepEqual(overlap(people(contactList(c.seed, c.opts)),
-    people(contactList(43, { people: 18, duplicates: 10, variants: ["email", "typo", "spacing", "order"], lookalikes: 3 }))), []);
   // Speech: other sentences and other recordings.
-  assert.deepEqual(overlap(G.GUARD_CAPTION.sentences.map(norm), CAPTION_SENTENCES.map(norm)), []);
   assert.deepEqual(overlap(Object.keys(G.GUARD_SPEECH_TEXTS), Object.keys(SPEECH_TEXTS)), []);
   const clips = (list) => list.flatMap(c => [...c.clips, ...(c.babble ?? [])]);
   assert.deepEqual(overlap(clips(G.GUARD_HARD_SPEECH).map(c => c.split("-").at(-1)), clips(HARD_SPEECH).map(c => c.split("-").at(-1))), []);
@@ -155,57 +112,33 @@ test("guard sets: disjoint from the tuning sets", () => {
     assert.ok(existsSync(`public/examples/speech/v1/${c}.mp3`), c);
     assert.ok(G.guardSpeechText(c), c);
   }
-  const pair = (d) => Object.values(d.voices).sort().join("+");
-  assert.deepEqual(overlap(G.GUARD_DIALOGUES.map(pair), DIALOGUES.map(pair)), []);
-  for (const d of G.GUARD_DIALOGUES) {
-    assert.deepEqual(overlap(d.clips, ["draft", "story"]), [], d.name);
-    for (const v of Object.values(d.voices)) for (const c of d.clips) assert.ok(existsSync(`public/examples/speech/v1/${v}-${c}.mp3`));
-  }
-  // Screens and questions.
-  const shots = (list) => list.flatMap(s => [s.key, s.words, s.related].filter(Boolean).map(norm));
-  assert.deepEqual(overlap(shots([...G.GUARD_SCREENSHOTS, ...G.GUARD_SCREENSHOT_LOOKALIKES]), shots([...SCREENSHOTS, ...SCREENSHOT_LOOKALIKES])), []);
-  assert.equal(G.GUARD_SCREENSHOTS.length, G.GUARD_SCREENSHOT_LOOKALIKES.length);
-  for (const s of G.GUARD_SCREENSHOTS) assert.ok(norm(s.key).includes(norm(s.words)), s.title + ": the remembered words are on the screen");
-  // Subtitles: no cue, Spanish or English, appears in the tuning file.
-  const { tiers } = JSON.parse(readFileSync("scripts/bench/references/translate-es-en.json", "utf8"));
-  const tune = Object.values(tiers).flat().flat().map(norm);
-  for (const { seed, count, templates } of G.GUARD_TRANSLATE) {
-    for (let s = seed; s < seed + 20; s++) assert.deepEqual(overlap(G.guardCues(s, count, templates).flat().map(norm), tune), []);
-  }
-  // Discovery: the sealed sets share no request with a training set.
+  // Discovery: the sealed sets share no request with any other set, the target's own included.
   const read = (set) => readdirSync(`tests/${set}`).filter(f => f.endsWith(".json"))
     .flatMap(f => JSON.parse(readFileSync(`tests/${set}/${f}`, "utf8"))).map(norm);
-  const training = Object.keys(DISCOVERY_SETS).filter(s => !SEALED_SETS.includes(s)).flatMap(read);
-  for (const s of SEALED_SETS) assert.deepEqual(overlap(read(s), training), [], s);
+  const others = Object.keys(DISCOVERY_SETS).filter(s => !SEALED_SETS.includes(s)).flatMap(read);
+  for (const s of SEALED_SETS) assert.deepEqual(overlap(read(s), others), [], s);
 });
 
-test("guard sets: each bench guard has the case its metric names", () => {
-  const key = (name) => String(name).toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-");
-  const cases = { "blur-faces": G.GUARD_FACES, "missing-receipts": G.GUARD_RECEIPTS, spreadsheet: G.GUARD_TABLES,
-    "transcribe-hard": G.GUARD_HARD_SPEECH, "translate-subtitles": G.GUARD_TRANSLATE, "clean-contacts": G.GUARD_CONTACTS,
-    "speaker-turns": G.GUARD_DIALOGUES, "find-screenshot": G.GUARD_SCREENSHOT_CASES };
-  for (const t of quality.filter(t => t.check.startsWith("bench."))) {
-    const task = benchTask(t.score), suffix = t.metric.split(".")[1];
-    if (!suffix || task === "caption") continue; // pooled metrics, and Caption's clean and 10 dB copies of one clip
-    assert.ok(cases[task].some(c => key(c.name) === suffix), `${t.id}: guard set has no ${suffix} case`);
-  }
+test("guard sets: every one belongs to a target and has the cases its tuning set has", () => {
+  assert.deepEqual(G.GUARD_TASKS, quality.map(t => benchTask(t.score)).filter(Boolean));
+  assert.deepEqual(G.GUARD_HARD_SPEECH.map(c => c.name), HARD_SPEECH.map(c => c.name));
 });
 
 test("bench: a guard run writes guard.bench records, quality only, no gates", () => {
-  const row = { task: "missing-receipts", id: SHIPPED["missing-receipts"], guard: true, firstMs: 1, medianMs: null, coldBytes: 0,
-    scores: [{ name: "small", f1: 0.5, precision: 0.5, recall: 0.5, exactRowRate: 0.25 }] };
+  const row = { task: "transcribe-hard", id: "moonshine", guard: true, firstMs: 1, medianMs: null, coldBytes: 0,
+    scores: [{ name: "two-voices-5dB", rate: 0.5, edits: 5, count: 10 }] };
   const rs = benchScores(row, { git, at: "2026-12-18T12:00:00.000Z" });
   for (const r of rs) {
     validateScore(r);
-    assert.equal(r.check, "guard.bench.missing-receipts");
+    assert.equal(r.check, "guard.bench.transcribe-hard");
     if (r.metric !== "completed") assert.equal(r.threshold, undefined, r.metric);
     assert.ok(!["first_ms", "repeat_ms", "cold_bytes"].includes(r.metric));
   }
-  assert.equal(rs.find(r => r.metric === "cell_f1.small").value, 0.5);
+  assert.equal(rs.find(r => r.metric === "wer_hard").value, 0.5);
   assert.ok(gateFor("bench").checks.includes("guard.bench.*"));
-  assert.throws(() => benchScores({ ...row, id: "fast" }), /shipped adapter/);
+  assert.throws(() => benchScores({ ...row, id: "whisper" }), /shipped adapter/);
   // Tuning records are unchanged.
-  assert.equal(benchScores({ ...row, guard: undefined })[0].check, "bench.missing-receipts");
+  assert.equal(benchScores({ ...row, guard: undefined })[0].check, "bench.transcribe-hard");
 });
 
 test("records: guard values are told apart from tuning values", () => {

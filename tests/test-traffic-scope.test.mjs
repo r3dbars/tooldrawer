@@ -60,7 +60,7 @@ function files(dir) {
 
 test("no script writes its own copy of the test-traffic filter", () => {
   const stray = [];
-  for (const path of files(join(root, "scripts"))) {
+  for (const path of files(join(root, "scripts/"))) {
     const file = relative(root, path).split("\\").join("/");
     if (file === SCOPE) continue;
     const text = readFileSync(path, "utf8");

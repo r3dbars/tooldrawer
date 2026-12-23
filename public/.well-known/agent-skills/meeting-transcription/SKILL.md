@@ -34,14 +34,16 @@ if td help batch >/dev/null 2>&1; then
   td batch "$recordings" --steps transcribe -o "$out" --format "$format" --json
 else
   mkdir -p "$out"
-  failed=0 ext=$format
+  failed=0 seen=0 ext=$format
   [ "$format" != text ] || ext=txt
   for file in "$recordings"/*; do
     [ -f "$file" ] || continue
+    seen=$((seen + 1))
     saved="$out/${file##*/}.$ext"
     [ ! -e "$saved" ] || continue
     td transcribe "$file" --format "$format" -o "$saved" </dev/null || { echo "Failed: $file" >&2; failed=$((failed + 1)); }
   done
+  [ "$seen" -gt 0 ] || { echo "No files in $recordings" >&2; exit 1; }
   [ "$failed" -eq 0 ]
 fi
 ```

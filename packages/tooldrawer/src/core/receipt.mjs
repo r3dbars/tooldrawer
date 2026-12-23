@@ -33,7 +33,7 @@ const FIELDS = {
   "reframe-video": {
     width: "number", height: "number", originalWidth: "number", originalHeight: "number",
     durationSec: "number", shots: "number", speakerCuts: "number", layout: "string",
-    wholePictureScenes: "number", sceneCount: "number", analysisCached: "boolean", analysisPath: "string",
+    wholePictureScenes: "number", sceneCount: "number", analysisCached: "boolean", analysisPath: "string", warning: "string",
   },
   "find-moments": {
     mode: "string", query: "string", imagePath: "string", durationSec: "number", fps: "number",
@@ -123,4 +123,12 @@ export function receiptFor(cliName, rawResult) {
   }
   if (cliName === "speak" && rawResult.warning) receipt.warning = shortSpeechWarning(rawResult.warning);
   return receipt;
+}
+
+/** A complete result, less what a JSON reply cannot carry: a picture's or a sound's raw bytes. */
+export function withoutBytes(value) {
+  if (value === null || ["string", "number", "boolean"].includes(typeof value)) return value;
+  if (typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return undefined;
+  const kept = Object.entries(value).map(([key, item]) => [key, withoutBytes(item)]).filter(([, item]) => item !== undefined);
+  return Array.isArray(value) ? kept.map(([, item]) => item) : Object.fromEntries(kept);
 }
