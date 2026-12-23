@@ -3,6 +3,7 @@
 // when the job finishes, fails or is cancelled. That frees all model memory before
 // the preview and the save need it.
 import { assetBase } from "../asset-base.js";
+import { videoWorker } from "../video-worker.js";
 import { CROP_SPEC, FPS } from "./asd.js";
 import { openVideo, readAudioPcm, readFaceCrops, readPass1 } from "./media.js";
 
@@ -22,12 +23,7 @@ function startWorker({ base, workerUrl }) {
   const options = { type: "module", name: "ToolDrawer video analysis" };
   if (workerUrl || base) return new Worker(workerUrl ?? new URL("reframe-worker.js", new URL(base, location.href)).href, options);
   const entry = (assetBase || location.origin) + "/edit-video-runtime/reframe-worker.js" + build;
-  const url = URL.createObjectURL(new Blob(["import " + JSON.stringify(entry) + ";"], { type: "text/javascript" }));
-  try {
-    return new Worker(url, options);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  return videoWorker(entry);
 }
 
 const failed = (message, fields) => Object.assign(new Error(message), fields);

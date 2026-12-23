@@ -2,6 +2,7 @@
 // when the job finishes, fails or is cancelled. That frees over a gigabyte of
 // model memory before the preview and the export need it.
 import { assetBase } from "../asset-base.js";
+import { videoWorker } from "../video-worker.js";
 import { watchLoads } from "./loads.js";
 
 const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
@@ -10,12 +11,7 @@ const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURICompo
 // directly but may import it. The same small starter works on the website.
 function startWorker() {
   const entry = (assetBase || location.origin) + "/edit-video-runtime/worker.js" + build;
-  const url = URL.createObjectURL(new Blob(["import " + JSON.stringify(entry) + ";"], { type: "text/javascript" }));
-  try {
-    return new Worker(url, { type: "module", name: "ToolDrawer video analysis" });
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  return videoWorker(entry);
 }
 
 const failed = (message, fields) => Object.assign(new Error(message), fields);

@@ -1,7 +1,7 @@
 import { open, writeFile } from "node:fs/promises";
 import { wavFile } from "./helpers/audio.mjs";
 import { checkEdited, cleanUp, routeVideoRuntime, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
-import { checkReframed, chooseRight, savedVideo, VERTICAL_NAME, REFRAME_SAVE } from "./helpers/reframe.mjs";
+import { checkReframed, chooseRight, reframeReady, savedVideo, VERTICAL_NAME, REFRAME_SAVE, WIDE_CLIP } from "./helpers/reframe.mjs";
 import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
@@ -47,12 +47,13 @@ async function rpc(request, host, method, params = {}) {
 let cachedModels = null;
 test.beforeEach(({ modelOrigin }) => { cachedModels = modelOrigin; });
 
+// Exercise a host that allows only blob workers, even for declared resource domains.
 function policyFor(csp) {
   const resource = csp.resourceDomains.join(" ");
   const connect = [...csp.connectDomains, ...(cachedModels ? [cachedModels] : [])].join(" ");
   return `default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: ${resource}; ` +
     `style-src 'self' 'unsafe-inline' ${resource}; img-src 'self' data: blob: ${resource}; font-src 'self' data: ${resource}; ` +
-    `media-src 'self' data: blob: ${resource}; connect-src 'self' data: blob: ${connect}; worker-src 'self' blob: ${resource}; ` +
+    `media-src 'self' data: blob: ${resource}; connect-src 'self' data: blob: ${connect}; worker-src blob:; ` +
     `frame-src ${(csp.frameDomains || []).join(" ") || "'none'"}; object-src 'none'; base-uri 'self'`;
 }
 
@@ -313,6 +314,24 @@ test.describe("@directory-acceptance ChatGPT review cases at 390px", () => {
     });
   }
 });
+
+// The five directory prompts do not exercise the video workers. Use a real
+// upload for Reframe because its built-in sample skips the analysis worker.
+for (const name of ["edit_video", "add_captions", "reframe_video"]) {
+  test(`@directory-acceptance @${name} ChatGPT video panel with blob workers only`, async ({ page, request }) => {
+    const t = await launch(page, request, HOSTS.chatgpt, name);
+    if (name === "reframe_video") {
+      await t.panel.locator('input[type="file"]').setInputFiles(WIDE_CLIP);
+      await reframeReady(t.panel);
+      const file = await t.save("Save video", REFRAME_SAVE);
+      expect(file.uri).toMatch(VERTICAL_NAME);
+      checkReframed(await savedVideo(page, file.bytes, [0.5, 2.4, 4]), null, { length: 4.75 });
+    } else {
+      await REVIEW[name](page, t);
+    }
+    await finish(page, t);
+  });
+}
 
 for (const host of Object.values(HOSTS)) {
   test(`@clean-audio long panel ${host.name} compares and saves locally`, async ({ page, request }, testInfo) => {
