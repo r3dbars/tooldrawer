@@ -1,26 +1,20 @@
 #!/usr/bin/env node
-// Scaffold a new ToolDrawer tool in one step, or undo one.
-//   node scripts/new-tool.mjs <id> --kind drawer|workflow --title "<Title>" --does "<input → result sentence>"
-//        [--accepts audio|image|video|pdf|text|docs|<workflow type>] [--wasm] [--text]
-//        [--model "<Name>"] [--category Audio|Images|Text|Privacy] [--keywords "a b c"]
-//        [--example "<prompt>"] [--related <tool id>] [--dry-run]
-//   node scripts/new-tool.mjs <id> --remove [--dry-run] [--force]
+// Scaffold a new ToolDrawer tool in one step, or undo one. --help lists the options.
 // Every spot the author must finish is marked TODO(new-tool <id>).
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { DRAWER_ACCEPTS, WORKFLOW_ALIASES, WORKFLOW_TYPES, derivedFiles, plan } from "./new-tool/plan.mjs";
+import { DRAWER_ACCEPTS, derivedFiles, plan } from "./new-tool/plan.mjs";
 import { HEADER, OPTIONS_PREFIX, marker } from "./new-tool/templates.mjs";
 
+const CATEGORIES = ["Audio", "Images", "Video", "Text"];
 const USAGE = `Usage:
-  node scripts/new-tool.mjs <id> --kind drawer|workflow --title "<Title>" --does "<one sentence: input → result>"
-       [--accepts ${Object.keys(DRAWER_ACCEPTS).join("|")}] [--wasm] [--text] [--model "<Name>"]
-       [--category Audio|Images|Text|Privacy] [--keywords "a b c"] [--example "<prompt>"] [--related <id>] [--dry-run]
-  node scripts/new-tool.mjs <id> --remove [--dry-run] [--force]
-Workflows also take a workflow type for --accepts: ${WORKFLOW_TYPES.join(", ")}.`;
+  node scripts/new-tool.mjs <id> --kind drawer --title "<Title>" --does "<one sentence: input → result>"
+       [--accepts ${Object.keys(DRAWER_ACCEPTS).join("|")}] [--text] [--model "<Name>"]
+       [--category ${CATEGORIES.join("|")}] [--keywords "a b c"] [--example "<prompt>"] [--related <id>] [--dry-run]
+  node scripts/new-tool.mjs <id> --remove [--dry-run] [--force]`;
 
-const CATEGORIES = ["Audio", "Images", "Text", "Privacy"];
 // Paths the Worker serves itself. A tool here would shadow or be shadowed by them.
 const RESERVED = new Set(["home", "docs", "privacy", "terms", "mcp", "api", "art", "examples", "health", "claude",
   "tools", "in-chat", "voice-engine", "llms", "components", "assets", "static", "index", "app", "open", "find"]);
@@ -36,7 +30,7 @@ function options(argv) {
     options: {
       kind: { type: "string" }, title: { type: "string" }, does: { type: "string" }, accepts: { type: "string" },
       model: { type: "string" }, category: { type: "string" }, keywords: { type: "string" }, example: { type: "string" },
-      related: { type: "string" }, wasm: { type: "boolean" }, text: { type: "boolean" }, "dry-run": { type: "boolean" },
+      related: { type: "string" }, text: { type: "boolean" }, "dry-run": { type: "boolean" },
       remove: { type: "boolean" }, force: { type: "boolean" }, root: { type: "string" }, help: { type: "boolean", short: "h" },
     },
   });
@@ -54,7 +48,7 @@ function validateId(id) {
 function assertUnused(root, id) {
   const o = { id, snake: id.replaceAll("-", "_") };
   const used = [
-    ["src/tools/drawers.js", `"${o.id}"`], ["src/tools/workflow-list.js", `"${o.id}"`],
+    ["src/tools/drawers.js", `"${o.id}"`],
     ["src/tools/registry.js", `"${o.id}"`], ["src/tools/registry.js", `"${o.snake}"`],
     ["src/worker/catalog.js", `"${o.id}"`], ["src/worker/catalog.js", `"${o.snake}"`],
     ["src/worker/index.js", `"${o.snake}"`], ["src/guides.js", `"${o.id}":`], ["src/guides.js", `  ${o.id}: {`],
@@ -80,19 +74,11 @@ function buildOptions(id, v) {
   if (!does) fail("--does is required: one sentence from input to result.");
   if (!/[.!?]$/.test(does)) does += ".";
   if (does.length > 120) fail("--does should be one short sentence (120 characters or fewer).");
-  let accepts = v.accepts || "text";
-  if (kind === "drawer" && !DRAWER_ACCEPTS[accepts])
-    fail(`--accepts for a drawer must be one of: ${Object.keys(DRAWER_ACCEPTS).join(", ")}.`);
-  if (kind === "workflow") {
-    accepts = WORKFLOW_ALIASES[accepts] || accepts;
-    if (!WORKFLOW_TYPES.includes(accepts))
-      fail(`--accepts for a workflow must be one of: ${[...Object.keys(WORKFLOW_ALIASES), ...WORKFLOW_TYPES].join(", ")}.`);
-  }
-  if (v.text && kind !== "drawer") fail("--text is for drawers only. Workflow MCP calls take no chat text.");
-  const media = ["audio", "video"].includes(accepts) ? "Audio" : ["image", "photos", "photo"].includes(accepts) ? "Images" : "Text";
-  const category = v.category || media;
+  const accepts = v.accepts || "text";
+  if (!DRAWER_ACCEPTS[accepts]) fail(`--accepts must be one of: ${Object.keys(DRAWER_ACCEPTS).join(", ")}.`);
+  const category = v.category || { audio: "Audio", image: "Images", video: "Video" }[accepts] || "Text";
   if (!CATEGORIES.includes(category)) fail(`--category must be one of: ${CATEGORIES.join(", ")}.`);
-  const related = v.related || ({ Audio: "clean-audio", Images: "cutout" })[category] || "transcribe";
+  const related = v.related || ({ Audio: "clean-audio", Images: "cutout", Video: "edit-video" })[category] || "transcribe";
   if (related === id) fail("--related must name another tool.");
   const keywords = (v.keywords || words(id.replaceAll("-", " ") + " " + title + " " + does).join(" ")).trim();
   if (!keywords) fail("--keywords is empty.");
@@ -100,7 +86,7 @@ function buildOptions(id, v) {
     id, snake: id.replaceAll("-", "_"), kind, title, does, accepts, category, related, keywords,
     model: v.model?.trim() || "Placeholder",
     example: (v.example || does).trim(),
-    wasm: !!v.wasm, text: !!v.text,
+    text: !!v.text,
   };
 }
 
@@ -178,6 +164,9 @@ function todoList(root, o, { edits, files }) {
       if (line.includes(tag)) spots.push(`  ${file}:${i + 1}  ${line.trim().replace(/^(\/\/|<!--)\s*/, "").replace(/\s*-->$/, "")}`);
     });
   }
+  const chip = `{ id: "${o.category.toLowerCase()}", label: "${o.category}" }`;
+  if (!readFileSync(join(root, "src/tools/registry.js"), "utf8").includes(chip))
+    spots.push(`  src/tools/registry.js  add ${chip} to TOOL_CATEGORIES, or the tool shows only under All`);
   spots.push(`  tests/<every discovery set>/${o.id}.json  replace the placeholder phrases with real requests, then run node scripts/build-search-model.mjs`);
   return spots;
 }
@@ -186,7 +175,7 @@ function nextSteps(o) {
   return `
 Next steps
   1. Fill every ${marker(o.id)} above (search: grep -rn "${marker(o.id)}" src tests art public scripts).
-  2. Add the model: npm run add-model, then set model, size and keywords in the declaration
+  2. Add the model: npm run add-model, then set its name, keywords and size where the list above says,
      and add the tool to the warm table in src/tools/studio.js if it keeps a worker warm.
   3. Add the CLI command and local MCP tool (docs/agent-cli.md).
      Check docs/app-design.md#agent-first-product-rules and prove a handoff without a UI.
@@ -200,6 +189,10 @@ Next steps
      TOOL_METRICS entry in scripts/bench/tool-metrics.mjs (tests/tool-quality.test.mjs fails until then).
   8. npm test, then QA_PORT=8979 npm run qa -- --grep "${o.id}"
   9. Work through docs/tool-quality.md on phone and desktop widths, light and dark, keyboard only.
+  10. Look for hand-written lists that still miss the tool. These files name two finished tools and not this one.
+      Some leave a tool out on purpose:
+       git grep -L -e '${o.id.replaceAll("-", "[-_]")}' -- $(git grep -l --all-match -e 'reframe[-_]video' --or -e 'edit[-_]video' \\
+         -- src public packages/tooldrawer/src packages/tooldrawer/README.md README.md llms-install.md)
   Optional: directoryIds in src/edition.js, an intentFor rule in src/tools/intent.js,
   and websiteApps in src/website.js.
   Undo everything: node scripts/new-tool.mjs ${o.id} --remove`;

@@ -81,7 +81,7 @@ test("published download sizes match the pinned model files", () => {
 
 test("both size tables agree where they mean the same files", () => {
   // Text to Speech is a range in one table, and Image Upscaler another model.
-  for (const id of ["transcribe", "clean-audio", "cutout", "add-captions", "edit-video", "reframe-video"])
+  for (const { id } of TOOL_REGISTRY.filter(tool => !["voice", "upscale"].includes(tool.id)))
     assert.equal(DOWNLOAD_SIZE[id], Math.round(downloadMB[id]) + " MB", `${id}: DOWNLOAD_SIZE in src/tools/drawers.js says ${DOWNLOAD_SIZE[id]}, downloadMB in src/tools/model-storage.js says ${downloadMB[id]}`);
 });
 
@@ -102,6 +102,7 @@ test("every surface names the same download size", async () => {
   }
   assert.ok(firstRun("claude").includes(`about ${DOWNLOAD_SIZE.transcribe}`));
   for (const path of Object.keys(guides)) {
+    assert.ok(!guideFacts(path).join().includes("undefined"), `${path}: its guide has no license (LICENSES in src/guides.js) or download size`);
     for (const url of ["/" + path, `/${path}.md`]) assert.ok((await get(url)).includes(`About ${path === "upscale" ? downloadMB.upscale + " MB" : DOWNLOAD_SIZE[path]} on first use`), url);
   }
   // The sizes before the files were compressed.

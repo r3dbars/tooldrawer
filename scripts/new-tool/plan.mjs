@@ -16,11 +16,8 @@ export const DRAWER_ACCEPTS = {
   text: ["text/plain,.md", "Choose a text file", "TXT or Markdown"],
   docs: ["text/plain,.md,application/pdf", "Choose a document", "TXT, Markdown or PDF"],
 };
-// Workflow inputs name a key of `types` in src/tools/workflow-list.js.
-export const WORKFLOW_TYPES = ["docs", "receipts", "audio", "photos", "photo", "scans", "forms", "csv", "list", "subs"];
-export const WORKFLOW_ALIASES = { video: "audio", image: "photos", pdf: "scans", text: "docs" };
 // Which built-in sample a new tool borrows until it has its own.
-const SAMPLE_FROM = { audio: "clean-audio", video: "clean-audio", image: "cutout", photos: "cutout", photo: "cutout" };
+const SAMPLE_FROM = { audio: "clean-audio", video: "edit-video", image: "cutout" };
 
 const q = JSON.stringify;
 
@@ -41,20 +38,27 @@ export function plan(o) {
     files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, true), why: `${set} phrases (placeholders)` });
 
   const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
+  add("src/tools/drawers.js", "after", "export const DOWNLOAD_SIZE = Object.freeze({\n",
+    `  // ${todo}: the size of its pinned files, here and in downloadMB in src/tools/model-storage.js.
+  ${q(o.id)}: "TODO",
+`, "download size");
   add("src/tools/drawers.js", "before", "  {\n    ...drawer({\n      id: \"upscale\",",
-    `  // ${todo}: set the model name and keywords; add size (and visual: true for a visual model) once chosen.
-  drawer({
-    id: ${q(o.id)},
-    name: ${q(o.title)},
-    category: ${q(o.category)},
-    model: ${q(o.model)},
-    tagline: ${q(o.does)},
-    keywords: ${q(o.keywords)},
-    examplePrompt: ${q(o.example)},
-    accept: ${q(accept)},
-    pick: ${q(pick)},
-    formats: ${q(formats)},
-  }),
+    `  // ${todo}: set the model name and keywords.
+  {
+    ...drawer({
+      id: ${q(o.id)},
+      name: ${q(o.title)},
+      category: ${q(o.category)},
+      model: ${q(o.model)},
+      tagline: ${q(o.does)},
+      keywords: ${q(o.keywords)},
+      examplePrompt: ${q(o.example)},
+      accept: ${q(accept)},
+      pick: ${q(pick)},
+      formats: ${q(formats)},
+    }),
+    size: DOWNLOAD_SIZE[${q(o.id)}],
+  },
 `, "declaration");
   add("src/tools/studio.js", "before", "        default:\n          throw Object.assign(new Error(\"Unsupported tool.\"), { code: \"not_supported\" });",
     `        case ${q(o.id)}: return (await import("./${o.id}.js")).run(ctx, files);\n`, "run route");
@@ -63,7 +67,7 @@ export function plan(o) {
     : `  // ${todo}: give the tool its own sample that shows the real result.\n  if (id === ${q(o.id)}) return [new File([${q(sampleText)}], "Example.txt", { type: "text/plain" })];\n`;
   add("src/tools/examples.js", "after", "export async function examples(id, ctx) {\n", sample, "built-in sample");
   add("src/guides.js", "after", "export const guides = {\n",
-    `  // ${todo}: write the guide from the person's sentence: input, result, how to check it, what they keep.
+    `  // ${todo}: write the guide from the person's sentence: input, result, how to check it, what they keep. Add the model's license to LICENSES above.
   ${q(o.id)}: {
     input: ${q(formats)},
     output: "TXT placeholder result",
