@@ -35,6 +35,9 @@ test("@site the switcher puts the asked-for tool first and restores the original
   const first = featuredRows.filter(row => row.matches[0] === row.expected).length;
   await info.attach("discovery.json", { contentType: "application/json", body: JSON.stringify({ first, results }) });
   expect(first).toBeGreaterThanOrEqual(88);
+  await search.fill("Burn an SRT file into my video");
+  await expect(page.locator("#drawerList h3")).toContainText("can't burn an existing SRT");
+  expect(await visible()).toEqual(initial);
   await search.fill("");
   expect(await visible()).toEqual(initial);
 });

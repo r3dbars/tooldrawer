@@ -1,7 +1,8 @@
 import { mixMono } from "./mono.js";
-import { mp4AudioToAdts } from "./mp4-audio.js";
+import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
+import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { el, line, button, nextTask, outputName, save } from "./controls.js";
 import { fallbackFields, wordLoadFailure } from "./inference.js";
 import { joinPiece, pauseMeter } from "./pauses.js";
@@ -477,6 +478,7 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
   let buffer, data;
   try {
     data = await file.arrayBuffer();
+    if (incompleteWav(data)) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
     try {
       buffer = await decoder.decodeAudioData(data);
     } catch (decodeError) {
@@ -484,13 +486,14 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
       // decodes their AAC track as standalone ADTS. Re-read only on failure so
       // normal decoding never doubles the file buffer in memory.
       const retry = await file.arrayBuffer().catch(() => null);
-      const adts = retry ? mp4AudioToAdts(retry) : null;
+      const adts = retry ? audioFallback(retry) : null;
       if (!adts) throw decodeError;
       buffer = await new OfflineAudioContext(1, 1, rate).decodeAudioData(adts);
     }
   } catch (error) {
     // Report the browser's own error before replacing it with the readable one.
     reportError(data ? "input_decode" : "input_read", error);
+    if (error?.message === INCOMPLETE_WAV || error?.message === NO_AUDIO_TRACK) throw reported(error);
     throw reported(new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"));
   }
   data = null;

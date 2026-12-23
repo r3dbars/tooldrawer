@@ -42,7 +42,7 @@ test("@site @mobile all tools is reachable after the demos and from the homepage
   await expect(page).toHaveURL("/");
 });
 
-test("@site directory lists just the seven homepage tools with their artwork", async ({ page }) => {
+test("@site directory lists all website tools with their artwork and website output sizes", async ({ page }) => {
   await page.goto("/tools");
   const cards = page.locator(".tool:visible");
   await expect(cards).toHaveCount(live.length);
@@ -56,7 +56,10 @@ test("@site directory lists just the seven homepage tools with their artwork", a
     const tool = byPath.get(path);
     expect(tool).toBeTruthy();
     expect(name).toBe(websiteApps[tool.id] || tool.name);
-    expect(copy).toBe(tool.tagline);
+    if (tool.id === "upscale") {
+      expect(copy).toBe("Enlarge a small photo to four times its size.");
+      expect(tool.tagline).toBe("Enlarge a small photo to three times its size.");
+    } else expect(copy).toBe(tool.tagline);
     expect(icon).toBe("/art/tools/" + tool.id + ".svg");
     byPath.delete(path);
   }

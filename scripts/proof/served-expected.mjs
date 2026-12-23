@@ -13,7 +13,7 @@
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, extname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { sha256, normalize, linkedPaths } from "./lib/served.mjs";
+import { sha256, normalize, linkedPaths, chunkPaths } from "./lib/served.mjs";
 
 const [checkout, origin, release, bodiesDir] = process.argv.slice(2);
 if (!checkout || !origin || !/^[0-9a-f]{40}$/.test(release || "") || !bodiesDir) {
@@ -86,7 +86,7 @@ const health = JSON.parse((await call({ method: "GET", path: "/health" })).bytes
 for (const p of health.routes) if (p !== "/mcp" && p !== "/mcp/claude") add("GET " + p, { method: "GET", path: p });
 for (const [p, v] of [["/tools.js", "JS"], ["/tools.css", "CSS"], ["/guides.js", "GUIDE"]])
   add("GET " + p + "?v=", { method: "GET", path: p + "?v=" + generated[v + "_VERSION"] });
-for (const p of Object.keys(generated.CHUNKS).sort()) add("GET " + p, { method: "GET", path: p });
+for (const p of chunkPaths(generated)) add("GET " + p, { method: "GET", path: p });
 for (const p of publicTextFiles()) add("GET " + p, { method: "GET", path: p });
 
 const tools = {};
@@ -113,7 +113,7 @@ for (let i = 0; i < queue.length; i++) {
   if (r.path === "/api/status") status = JSON.parse(text);
   if (res.status !== 200) continue;
   // Follow what a page, script or MCP resource links to, up to the request cap (reported below).
-  if (r.method === "GET") for (const p of linkedPaths(res.bytes, r.path)) add("GET " + p, { method: "GET", path: p });
+  if (r.method === "GET") for (const p of linkedPaths(res.bytes, r.path, generated.STATIC_ASSETS)) add("GET " + p, { method: "GET", path: p });
   const html = r.method === "POST" ? JSON.parse(text).result?.contents?.[0]?.text : null;
   if (typeof html === "string") for (const p of linkedPaths(Buffer.from(html), "/")) add("GET " + p, { method: "GET", path: p });
 }

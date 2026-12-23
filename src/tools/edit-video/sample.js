@@ -2,6 +2,7 @@
 // "ums" and one long pause, over a picture of someone at a microphone. Both come
 // from files the site already serves, so there is no separate clip to download.
 import { assetBase } from "../asset-base.js";
+import { resampleMono } from "../mono.js";
 
 const RATE = 24000, FPS = 24, WIDTH = 960, HEIGHT = 540;
 const SPEECH = "/examples/speech/v1/af_heart-draft.mp3", PICTURE = "/examples/podcast.webp";
@@ -138,13 +139,7 @@ export async function sampleVideo(ctx, captions = false) {
   const pcm = captions ? data : sampleTrack(trimPadding(data)).pcm;
   const length = pcm.length / RATE;
   // Browsers only write AAC at 44.1 or 48 kHz.
-  const mixer = new OfflineAudioContext(1, Math.round(length * 48000), 48000);
-  const player = mixer.createBufferSource();
-  player.buffer = mixer.createBuffer(1, pcm.length, RATE);
-  player.buffer.copyToChannel(pcm, 0);
-  player.connect(mixer.destination);
-  player.start();
-  const sound = await mixer.startRendering();
+  const sound = await resampleMono(pcm, RATE, 48000);
   signal.throwIfAborted();
 
   const size = captions ? { width: 540, height: 960 } : { width: WIDTH, height: HEIGHT }, voice = { numberOfChannels: 1, sampleRate: 48000 };

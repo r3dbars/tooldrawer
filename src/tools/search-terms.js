@@ -178,7 +178,7 @@ const terms = {
     [cutFootage, -14],
   ],
   "add-captions": [
-    [String.raw`(?:burn\w*|hard ?cod\w*|embed\w*|overlay|add|animated|permanent|karaoke|word by word) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)|captioned (?:copy|video)|caption (?:my|this|the|a) (?:\w+ ){0,3}video`, 20],
+    [String.raw`(?:burn\w*|hard ?cod\w*|embed\w*|overlay|add|animated|permanent|karaoke|word by word) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)|captioned copy|(?<!(?:my|this|the|our) )captioned video|caption (?:my|this|the|a) (?:\w+ ){0,3}video`, 20],
     [String.raw`srt|vtt|txt|extract|retime`, -30],
   ],
   "edit-video": [
@@ -194,6 +194,7 @@ const terms = {
     [String.raw`(?:horizontal|landscape|wide ?screen|16(?: | ?x ?| by )9) (?:\w+ ){0,5}(?:vertical|portrait|9(?: | ?x ?| by )16)`, 14],
   ],
   cutout: [
+    [String.raw`(?:photos?|pictures?|images?|logos?|portraits?|selfies?|headshots?|pngs?) without (?:(?:a|the|its|their) )?(?:backgrounds?|backdrops?|bg)`, 10],
     [String.raw`(?:remove|erase|delete|drop|lose|cut|take out|strip|get rid of|clear) (?:\w+ ){0,4}(?:background|backdrop|bg|scenery|scene|room|sky)|background (?:remov|eras)\w*|bg (?:remov|eras)\w*|no background|transparent|see through|alpha|knockout|knock out|clipping (?:mask|path)|clip path|cut ?out|isolate (?:the )?(?:main )?subject|main subject|on (?:a |an )?(?:plain|solid|clean|blank|pure|simple) (?:white |black |grey |gray |colou?red )?background|(?:put|place) (?:\w+ ){0,4}(?:on|onto) (?:a )?(?:plain|white|dark|black|new|different|solid)|(?:everything|whatever|what s|stuff|all|anything) behind|subject isolation|foreground matte|(?:from|off|out of) (?:the|its|their|a) (?:background|backdrop)|white (?:box|square|background|border|backdrop|edges?)`, 10],
     [String.raw`sticker|headshot|portrait|profile picture`, 3],
     [String.raw`the (?:bit|part|line|sentence|quote|moment) where|says|said`, -8],

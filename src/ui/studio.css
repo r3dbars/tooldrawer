@@ -697,6 +697,13 @@ body:not(.standalone) .studio {
 .host-save .studio { padding: 16px }
 .host-save textarea.paper { min-height: 76px }
 .host-save .rail { gap: 8px }
+.host-save .rail a.studio-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  text-decoration: none;
+}
 .host-save .rail .note { flex-basis: 100%; text-align: left }
 
 /* Shared by Extract and Transcribe. Keep a quote next to its source. */

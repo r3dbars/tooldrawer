@@ -46,7 +46,7 @@ export function phrases(words) {
   return cues;
 }
 
-export function cueAt(cues, time) {
+export function cueAt(cues, time, style) {
   let a = 0, b = cues.length;
   while (a < b) {
     const mid = (a + b) >>> 1;
@@ -54,7 +54,9 @@ export function cueAt(cues, time) {
     else b = mid;
   }
   const cue = cues[a - 1];
-  return cue && time < cue.word.end + 0.16 ? cue : null;
+  // A line that will still be on screen for the next word should not blink.
+  const sameLine = style && style !== "solo" && cue && cue.lines === cues[a]?.lines;
+  return cue && (sameLine || time < cue.word.end + 0.16) ? cue : null;
 }
 
 // Both the transparent preview and the encoded picture call this painter.

@@ -62,25 +62,46 @@ function audioConfig(bytes, start, end) {
 function soundTrack(view, bytes) {
   const moov = boxes(view, 0, bytes.length).find(b => b.type === "moov");
   if (!moov) return null;
+  let video = false, unknown = false, sound = false;
   for (const trak of boxes(view, moov.start, moov.end).filter(b => b.type === "trak")) {
     const mdia = child(view, trak, "mdia");
     const hdlr = mdia && child(view, mdia, "hdlr");
-    if (!hdlr || hdlr.start + 12 > hdlr.end) continue;
+    if (!hdlr || hdlr.start + 12 > hdlr.end) {
+      unknown = true;
+      continue;
+    }
     const kind = String.fromCharCode(...bytes.subarray(hdlr.start + 8, hdlr.start + 12));
+    if (kind === "vide") video = true;
     if (kind !== "soun") continue;
+    sound = true;
     const minf = child(view, mdia, "minf");
     const stbl = minf && child(view, minf, "stbl");
     if (stbl) return stbl;
   }
-  return null;
+  return video && !sound && !unknown ? NO_AUDIO_TRACK : null;
+}
+
+export const NO_AUDIO_TRACK = "This video has no audio track. Choose a video with sound or an audio file.";
+
+// Only used after the browser could not decode the original container. A
+// missing audio track and a codec this browser cannot play need different help.
+export function audioFallback(input) {
+  const adts = readTrack(input);
+  if (adts === NO_AUDIO_TRACK) throw new DOMException(NO_AUDIO_TRACK, "EncodingError");
+  return adts;
 }
 
 export function mp4AudioToAdts(input) {
+  const adts = readTrack(input);
+  return adts === NO_AUDIO_TRACK ? null : adts;
+}
+
+function readTrack(input) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   try {
     const stbl = soundTrack(view, bytes);
-    if (!stbl) return null;
+    if (!stbl || stbl === NO_AUDIO_TRACK) return stbl;
     const stsd = child(view, stbl, "stsd"), stsz = child(view, stbl, "stsz"), stsc = child(view, stbl, "stsc");
     const stco = child(view, stbl, "stco"), co64 = child(view, stbl, "co64");
     if (!stsd || !stsz || !stsc || !(stco || co64)) return null;

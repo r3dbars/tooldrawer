@@ -24,7 +24,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Kokoro-82M (quantized ONNX)",
     approxSize: "~35 MB compact (~92 MB quantized) + 0.5 MB/voice",
     summary: "Read English text aloud locally in a preset voice and save it as a WAV file.",
-    input: "English text (argument, --text-file, or stdin), optional voice name/description, speed (0.75–1.5).",
+    input: "English text (argument, --text-file, or stdin), optional voice name/description, speed (0.5–2.0, default 1.0).",
     output: "24 kHz mono PCM WAV file and metadata (path, voice, speed, durationSec, sha256, bytes).",
     exampleCli: 'tooldrawer speak "Hello from ToolDrawer" -v "warm female" -o hello.wav --json',
     jsonSchema: Object.freeze({
@@ -95,7 +95,7 @@ export const LOCAL_TOOLS = Object.freeze([
           sha256: { type: "string", description: "SHA-256 hex digest of the WAV file." },
           characters: { type: "integer", description: "Characters in the script." },
           cachedModel: { type: "boolean", description: "True if the model was already on this computer." },
-          warning: { type: "string", description: "Present when words were left out because the voice reads English text only. With full: true it names some of them." },
+          warning: { type: "string", description: "Present when words were skipped or spelled out. With full: true it names some of them." },
         },
         required: [...SAVED, "voice", "speed", "durationSec"],
       },
@@ -500,7 +500,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX), run in installed Chrome",
     approxSize: "~23 MB, one time",
     summary: "Crop a wide video locally to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking.",
-    input: "Local wide video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
+    input: "Local wide video up to 30 minutes (MP4, MOV or WebM). Needs Chrome with H.264 encoding. Silent videos and compatible AAC tracks need no AAC encoder.",
     output: "Vertical 9:16 H.264/AAC MP4 file (720x1280 or 1080x1920), its size, length, detected scenes, counts, bytes and SHA-256 (or scenes only with --analyze-only).",
     exampleCli: "tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
     jsonSchema: Object.freeze({
@@ -543,7 +543,7 @@ export const LOCAL_TOOLS = Object.freeze([
           overrides: {
             type: "array",
             maxItems: 100,
-            description: "Per-scene or time-range framing overrides (up to 100 items).",
+            description: "Per-scene or time-range framing overrides (up to 100 items). Every call starts from the automatic framing, so send all the overrides to keep, new ones last. Later ones win where they overlap.",
             items: {
               type: "object",
               additionalProperties: false,
@@ -551,12 +551,12 @@ export const LOCAL_TOOLS = Object.freeze([
                 scene: {
                   type: "integer",
                   minimum: 1,
-                  description: "1-based scene number from scenes. Omit when using start and end.",
+                  description: "Scene number from scenes, counted before any override, with the same mode, size and autoSplit. Where a reply says null, use start and end instead.",
                 },
                 start: {
                   type: "number",
                   minimum: 0,
-                  description: "Range start time in seconds. Required with end when scene is omitted.",
+                  description: "Range start time in seconds of the original video. Required with end when scene is omitted. An edge within 0.08 s of a scene edge moves onto it.",
                 },
                 end: {
                   type: "number",
@@ -577,12 +577,12 @@ export const LOCAL_TOOLS = Object.freeze([
                   type: "number",
                   minimum: -1,
                   maximum: 1,
-                  description: "Horizontal crop nudge as a fraction of crop width from -1 (left) to 1 (right), default 0.",
+                  description: "Move a follow or split crop horizontally by a fraction of its width from -1 (left) to 1 (right), default 0.",
                 },
                 panel: {
                   type: "number",
                   enum: [0, 1],
-                  description: "Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom.",
+                  description: "Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom. 1 is refused where there is no split screen.",
                 },
               },
             },
@@ -618,13 +618,29 @@ export const LOCAL_TOOLS = Object.freeze([
           layout: { type: "string", enum: ["follow", "split", "fit", "mixed"], description: "What the result uses. It can differ from mode, for example when no face was found." },
           wholePictureScenes: { type: "integer", description: "Scenes shown whole because there was no one to follow. Check these before sharing." },
           sceneCount: { type: "integer", minimum: 0, description: "Number of detected scenes, in the short receipt." },
-          scenes: {
+          speakerChecked: { type: "boolean", const: false, description: "Present when the speaker check did not finish. Scenes with several people follow the largest face from that point." },
+          speakerCheckedTo: { type: "number", minimum: 0, description: "Seconds checked before losing the speaker. Absent if no part was checked." },
+          fallbacks: {
             type: "array",
-            description: "1-based ordered scene list with timing, layout, framed speaker side, present people and planner reason.",
             items: {
               type: "object",
               properties: {
-                scene: { type: "integer", minimum: 1 },
+                from: { type: "string", const: "speaker_check" },
+                to: { type: "string", const: "largest_face" },
+                reason: { type: "string", const: "speaker_check_failed" },
+              },
+              required: ["from", "to", "reason"],
+            },
+          },
+          frozenSeconds: { type: "number", minimum: 0, description: "Seconds of still picture substituted for unreadable frames in the source." },
+          warning: { type: "string", description: "What to check before sharing when the speaker check failed or the picture froze." },
+          scenes: {
+            type: "array",
+            description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason.",
+            items: {
+              type: "object",
+              properties: {
+                scene: { type: ["integer", "null"], minimum: 1, description: "Number an override can send. Null if a scene was cut or joined, or the analysis was skipped or unreliable. Use start and end then." },
                 start: { type: "number" },
                 end: { type: "number" },
                 layout: { type: "string", enum: ["follow", "split", "slides", "fit"] },
@@ -636,7 +652,7 @@ export const LOCAL_TOOLS = Object.freeze([
                     properties: {
                       id: { type: "string" },
                       side: { type: "string", enum: ["left", "right", "middle"] },
-                      speaking: { type: "boolean" },
+                      speaking: { type: ["boolean", "null"], description: "Null when not checked, for example with one face in the picture." },
                     },
                     required: ["id", "side", "speaking"],
                   },
@@ -652,7 +668,24 @@ export const LOCAL_TOOLS = Object.freeze([
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-        required: ["tool", "inputPath", "originalWidth", "originalHeight", "durationSec", "shots", "speakerCuts", "layout", "wholePictureScenes", "scenes"],
+        required: ["tool", "inputPath", "originalWidth", "originalHeight", "durationSec", "shots", "speakerCuts", "layout", "wholePictureScenes"],
+        oneOf: [
+          {
+            title: "Short receipt",
+            required: [...SAVED, "outputPath", "width", "height", "sceneCount"],
+            properties: { scenes: false, analyzedOnly: false },
+          },
+          {
+            title: "Full video result",
+            required: [...SAVED, "width", "height", "scenes"],
+            properties: { analyzedOnly: false },
+          },
+          {
+            title: "Scene analysis",
+            required: ["analyzedOnly", "scenes"],
+            properties: { analyzedOnly: { const: true }, path: false, outputPath: false, bytes: false, sha256: false },
+          },
+        ],
       },
     }),
   }),
@@ -702,7 +735,7 @@ export const BATCH = {
         ok: { type: "boolean" }, total: { type: "integer" }, succeeded: { type: "integer" }, failed: { type: "integer" },
         skipped: { type: "integer", description: "Verified previous results included in succeeded." },
         outputDir: { type: "string" }, manifestPath: { type: "string" },
-        firstFailure: { type: "object", properties: { file: { type: "string" }, step: { type: "string" }, code: { type: "string" } } },
+        firstFailure: { type: "object", properties: { file: { type: "string" }, path: { type: "string" }, step: { type: "string" }, code: { type: "string" } } },
         omitted: { type: "object", properties: { files: { type: "integer" }, folders: { type: "integer" } } },
         warning: { type: "string" },
       },

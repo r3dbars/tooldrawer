@@ -34,7 +34,7 @@ td() { if command -v tooldrawer >/dev/null; then tooldrawer "$@"; else npx -y to
 if td batch --help >/dev/null 2>&1; then
   td batch videos/ --steps transcribe -o captions --format srt --json
 else
-  echo "No batch in this version. Transcribe each file on its own." >&2
+  echo "Batch needs tooldrawer 0.9.0 or later. Transcribe each file on its own." >&2
   exit 4
 fi
 ```

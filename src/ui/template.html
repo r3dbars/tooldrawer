@@ -612,8 +612,11 @@ body.modal-open{overflow:hidden}
   box-shadow:var(--inset);
 }
 .cli-name{flex:none;width:84px;font:500 10px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.cli-command{flex:1;min-width:0}
+.cli-command [role="status"]:not(:empty){display:block;margin-top:6px;font:400 13px/1.4 var(--sans);color:var(--text)}
+.cli-command:has([role="status"]:not(:empty)) code{white-space:normal;overflow-wrap:anywhere}
 .cli-row code{
-  flex:1;min-width:0;font:400 11.5px/1.3 var(--mono);color:var(--soft);white-space:nowrap;
+  display:block;font:400 11.5px/1.3 var(--mono);color:var(--soft);white-space:nowrap;
   overflow-x:auto;scrollbar-width:none;-webkit-user-select:all;user-select:all;
 }
 .cli-row code::-webkit-scrollbar{display:none}

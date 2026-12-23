@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { subtitles } from "../src/tools/formats.js";
 import { captionLines, MAX_CUE_CHARS, MAX_CUE_SECONDS, MAX_LINE, subtitleCues } from "../src/tools/subtitle-cues.js";
 
 const RATE = 16000;
@@ -38,6 +39,64 @@ test("each sentence is its own cue and starts when it is spoken", () => {
     readable(cues, text, pcm.length / RATE);
     assert.equal(cues.length, 4);
     cues.forEach((c, i) => assert.ok(Math.abs(c.start - starts[i]) < 0.05, `${c.start} for ${starts[i]}`));
+  }
+});
+
+// The recognizer often leaves out the full stop, so a silence has to be enough.
+test("words after a long silence wait for it, with or without a full stop", () => {
+  const phrases = ["The first train leaves at nine", "passengers should bring a warm coat", "lunch is served in the middle carriage"];
+  for (const stop of ["", ",", "."]) for (const silence of [1.1, 2, 4, 9]) for (const hiss of [0, 0.004]) {
+    const { pcm, text, starts } = spoken(phrases.map((p, i) => [p + stop, i < 2 ? silence : 0.3]), hiss);
+    const cues = subtitleCues(text, pcm, RATE);
+    readable(cues, text, pcm.length / RATE);
+    assert.deepEqual(cues.map(c => c.text), phrases.map(p => p + stop), `${silence} s after "${stop}"`);
+    cues.forEach((c, i) => {
+      assert.ok(Math.abs(c.start - starts[i]) < 0.05, `${c.start} for ${starts[i]}`);
+      if (i < 2) assert.ok(c.end < starts[i + 1] - silence + 0.5, "a cue leaves soon after its last word");
+    });
+  }
+});
+
+test("an ordinary pause inside a sentence stays in one cue", () => {
+  for (const silence of [0.2, 0.5, 0.9]) {
+    const { pcm, text } = spoken([["Bring a warm coat,", silence], ["a hat", silence], ["and your ticket.", 0.3]]);
+    assert.deepEqual(subtitleCues(text, pcm, RATE).map(c => c.text), [text], `${silence} s`);
+  }
+});
+
+test("a long silence never falls inside a word", () => {
+  // Said slowly before the silence and fast after it, so that by length alone
+  // the long word would run across the silence and hold the cue together.
+  const text = "we need better telecommunications now";
+  for (const silence of [2, 4]) {
+    const { pcm, starts } = spoken([["we need better, slowly", silence], ["telecomms now", 0.3]]);
+    const cues = subtitleCues(text, pcm, RATE);
+    readable(cues, text, pcm.length / RATE);
+    assert.deepEqual(cues.map(c => c.text), ["we need better", "telecommunications now"]);
+    assert.ok(cues[0].end < starts[1] - silence + 0.5 && Math.abs(cues[1].start - starts[1]) < 0.05, JSON.stringify(cues));
+  }
+});
+
+test("silence before, after and around single words keeps every word in order", () => {
+  const { pcm, text, starts } = spoken([["", 2], ["Yes", 2], ["maybe", 1.5], ["the boat is here", 3]]);
+  const cues = subtitleCues(text.trim(), pcm, RATE);
+  readable(cues, text.trim(), pcm.length / RATE);
+  assert.deepEqual(cues.map(c => c.text), ["Yes", "maybe", "the boat is here"]);
+  cues.forEach((c, i) => assert.ok(Math.abs(c.start - starts[i + 1]) < 0.05, `${c.start} for ${starts[i + 1]}`));
+});
+
+test("saved SRT and WebVTT show each phrase with its sound", () => {
+  const { pcm, text, starts } = spoken([["passengers should bring a warm coat", 2], ["lunch is served in the middle carriage", 0.3]]);
+  const cues = subtitleCues(text, pcm, RATE).map(c => ({ ...c, text: captionLines(c.text) }));
+  for (const vtt of [false, true]) {
+    const file = subtitles(cues, vtt);
+    assert.equal(file.startsWith("WEBVTT\n\n"), vtt);
+    const times = [...file.matchAll(/^(\d+):(\d+):(\d+)[.,](\d+) --> (\d+):(\d+):(\d+)[.,](\d+)$/gm)]
+      .map(m => [1, 5].map(i => m[i] * 3600 + m[i + 1] * 60 + +m[i + 2] + m[i + 3] / 1000));
+    assert.equal(times.length, 2);
+    times.forEach(([start], i) => assert.ok(Math.abs(start - starts[i]) < 0.05, `${start} for ${starts[i]}`));
+    assert.ok(times[0][0] < times[0][1] && times[0][1] <= times[1][0] && times[1][0] < times[1][1]);
+    assert.equal(file.replace(/^WEBVTT\n|^\d+\n.* --> .*$/gm, "").split(/\s+/).filter(Boolean).join(" "), text);
   }
 });
 

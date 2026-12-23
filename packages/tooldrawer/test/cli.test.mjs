@@ -152,6 +152,8 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
     assert.equal(data.tools.length, 7, `expected 7 tools, got ${data.tools.length}`);
+    const speech = data.tools.find(tool => tool.id === "speak");
+    assert.match(speech.input, /0\.5–2\.0/);
 
     const names = new Set(
       data.tools.flatMap((t) =>
@@ -255,6 +257,9 @@ describe("tooldrawer CLI contract", () => {
       ["setup", "install"],
       ["video-editor", "edit-video"],
       ["remove filler words", "edit-video"],
+      ["remove-fillers", "edit-video"],
+      ["remove-um", "edit-video"],
+      ["remove-ums", "edit-video"],
       ["edit-vido", "edit-video"],
       ["reframe-vido", "reframe-video"],
       ["auto-reframe", "reframe-video"],
@@ -292,6 +297,20 @@ describe("tooldrawer CLI contract", () => {
     assert.match(assertValidJsonError(cacheTool, "cache tool").error.hint, /tooldrawer cache prepare speak/);
   });
 
+  it("points removal requests to the client's settings without recommending installation", async () => {
+    for (const args of [["uninstall"], ["help", "uninstall"]]) {
+      const res = await runCli([...args, "--json"]);
+      assert.equal(res.code, 2);
+      const { error } = assertValidJsonError(res, "uninstall");
+      assert.match(error.hint, /tooldrawer-local/);
+      assert.doesNotMatch(error.hint, /Did you mean/);
+      assert.equal(error.details?.suggestion, undefined);
+    }
+    const help = await runCli(["install", "--help"]);
+    assert.match(help.stdout, /remove.*tooldrawer-local/i);
+    assert.match(help.stdout, /npm uninstall -g tooldrawer/);
+  });
+
   it("says where a removed command went", async () => {
     for (const [typed, name] of [["redact", "redact"], ["ocr", "ocr"], ["convert_image", "convert-image"], ["image-info", "image-info"], ["youtube_transcript", "youtube"]]) {
       for (const args of [[typed], ["help", typed], ["schema", typed]]) {
@@ -318,6 +337,16 @@ describe("tooldrawer CLI contract", () => {
     // Nothing the entry point loads first may use syntax an old Node cannot parse.
     const statics = [...(await readFile(BIN_PATH, "utf8")).matchAll(/^import .* from "(.+)";$/gm)].map((m) => m[1]);
     assert.deepEqual(statics, ["../src/core/errors.mjs", "../src/version.mjs"]);
+  });
+
+  it("both help pages distinguish media tools from the extra batch call", async () => {
+    const list = await runCli(["list", "--json"]);
+    const { count } = JSON.parse(list.stdout);
+    for (const args of [["--help"], ["mcp", "--help"]]) {
+      const { code, stdout } = await runCli(args);
+      assert.equal(code, 0);
+      assert.match(stdout, new RegExp(count + " (?:local )?tools plus run_batch"));
+    }
   });
 
   it("accepts MCP names in cache prepare", async () => {
@@ -394,6 +423,13 @@ describe("tooldrawer CLI contract", () => {
       assertValidJsonError(res, tc.label);
     }
 
+    const nonnumeric = await runCli(["reframe-video", dummyVideo, "--size", "abc", "--json"]);
+    assert.equal(nonnumeric.code, 2);
+    assert.match(assertValidJsonError(nonnumeric, "size").error.hint, /--size/);
+    await writeFile(dummyOverrides, '\uFEFF[{"scene":0,"layout":"fit"}]');
+    const bom = await runCli(["reframe-video", dummyVideo, "--overrides-file", dummyOverrides, "--json"]);
+    assert.equal(bom.code, 2);
+    assert.match(assertValidJsonError(bom, "BOM").error.message, /scene must/);
     const schemaRes = await runCli(["schema", "reframe-video"]);
     assert.equal(schemaRes.code, 0, schemaRes.stderr);
     const schema = parseCleanJsonStdout(schemaRes.stdout, "schema reframe-video");
@@ -401,6 +437,12 @@ describe("tooldrawer CLI contract", () => {
       assert.ok(prop in schema.input.properties, `schema reframe-video input missing ${prop}`);
     }
     assert.ok("scenes" in schema.output.properties, "schema reframe-video output missing scenes");
-    assert.ok(schema.output.required.includes("scenes"), "schema reframe-video output requires scenes");
+    assert.ok(!schema.output.required.includes("scenes"));
+    const [short, full, analysis] = schema.output.oneOf;
+    assert.ok(short.required.includes("path") && short.required.includes("sceneCount"));
+    assert.equal(short.properties.scenes, false);
+    assert.ok(full.required.includes("path") && full.required.includes("scenes"));
+    assert.ok(analysis.required.includes("analyzedOnly") && analysis.required.includes("scenes"));
+    assert.equal(analysis.properties.path, false);
   });
 });

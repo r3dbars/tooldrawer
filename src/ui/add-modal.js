@@ -86,7 +86,10 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
         (c) => `
         <div class="cli-row">
           <span class="cli-name">${escapeHtml(c.name)}</span>
-          <code>${escapeHtml(c.cmd)}</code>
+          <div class="cli-command">
+            <code tabindex="-1">${escapeHtml(c.cmd)}</code>
+            <span role="status"></span>
+          </div>
           <button type="button" class="act" data-copy="${escapeHtml(c.id)}" aria-label="Copy ${escapeHtml(c.name)} command">
             ${COPY_ICON}<span class="l-idle">Copy</span><span class="l-done">Copied</span>
           </button>
@@ -164,6 +167,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
   function closeAddModal() {
     if (!state.modalOpen) return;
     state.modalOpen = false;
+    clearCopyNotices();
     modalEl.classList.remove("open");
     document.body.classList.remove("modal-open");
     const done = () => {
@@ -179,6 +183,11 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
       }
     }
     lastFocus?.focus?.({ preventScroll: true });
+  }
+
+  function clearCopyNotices() {
+    if (hostStatusEl) hostStatusEl.textContent = "";
+    for (const note of cliList.querySelectorAll('[role="status"]:not(:empty)')) note.textContent = "";
   }
 
   function setupModal() {
@@ -219,14 +228,20 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
         // Slot 0 is the URL, 1 and up are the command-line rows in order.
         const slot = { index: id === "mcp" ? 0 : 1 + AGENT_COMMANDS.findIndex((c) => c.id === id) };
         control(id === "mcp" ? "extras.add_copy_url" : "extras.add_copy_cli", slot);
-        if (await copyText(text)) {
+        const copied = await copyText(text);
+        if (!state.modalOpen) return;
+        clearCopyNotices();
+        if (copied) {
           flashCopied(copyBtn);
           announceCopied(id === "mcp" ? "URL copied." : "Command copied.");
-          if (hostStatusEl) hostStatusEl.textContent = "";
         } else {
           control("extras.add_copy_blocked", slot);
-          if (id === "mcp" && !modalEl.hidden) selectForCopy(mcpUrlText);
-          if (hostStatusEl) hostStatusEl.textContent = "Copy blocked. Select the text above to copy it manually.";
+          const row = copyBtn.closest(".cli-row");
+          const content = row ? row.querySelector("code") : mcpUrlText;
+          const note = row ? row.querySelector('[role="status"]') : hostStatusEl;
+          note.textContent = row ? "Copy blocked. Copy the selected command." : "Copy blocked. Copy the selected URL.";
+          selectForCopy(content);
+          (row || content).scrollIntoView({ block: "center" });
         }
         return;
       }

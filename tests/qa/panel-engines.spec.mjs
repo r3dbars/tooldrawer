@@ -8,6 +8,8 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { test, expect, rpc, wav, localMedia } from "./fixture.mjs";
 import { RNNOISE_URLS } from "./rnnoise-stand-in.mjs";
+import { routeVideoRuntime } from "./helpers/video.mjs";
+import { standInSpeech } from "./helpers/video-stand-in.mjs";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 const RNNOISE = "dist/qa-models/" + RNNOISE_URLS[1].split("/").pop();
@@ -271,4 +273,21 @@ test("@mcp @embedded @voice a panel renders nothing for a script the person type
   await panel.locator("#v-editor").fill("Gulls followed it past the old stone pier. The ropes were coiled.");
   await page.waitForTimeout(1500);
   expect(await frame.evaluate(() => self.rendered)).toEqual(["The ferry left before sunrise."]);
+});
+
+// worker-src blob: refuses a static import from our origin before any request.
+// The stand-in answers only after it gets the job, so a lost message fails too.
+test("@mcp @embedded @edit-video the video worker starts where only blob workers are allowed", async ({ page, request }) => {
+  const { panel } = await openPanel(page, request, "edit_video", { policy: "declared" });
+  await routeVideoRuntime(page, request);
+  await standInSpeech(page);
+  await page.route(/\/edit-video-runtime\/worker\.js/, route => route.abort(), { times: 1 });
+  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  const status = panel.locator(".readout");
+  await expect(status.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/edit-video");
+  await expect(status).toContainText("in your browser");
+  await expect(status).not.toContainText("Check your connection");
+  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
+  await expect(status.getByRole("link")).toHaveCount(0);
 });

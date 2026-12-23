@@ -472,7 +472,7 @@ export async function cutout({
 
   signal?.throwIfAborted();
 
-  const outPath = await writeOutputFile(targetPath, pngBuf, { overwrite, inputPaths: [absInput] });
+  const outPath = await writeOutputFile(targetPath, pngBuf, { overwrite, inputPaths: [absInput], signal });
 
   emitProgress(onProgress, {
     stage: "done",

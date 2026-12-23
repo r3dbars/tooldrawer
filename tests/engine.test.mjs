@@ -146,6 +146,26 @@ for (const early of [false, true]) {
   });
 }
 
+test("choosing a recording during a stalled download keeps the last byte count visible", async t => {
+  const progress = { phase: "download", transfer: { loaded: 512, total: 1024 } };
+  const { requests, workers } = harness(t, (w, { input }) => {
+    if (input.prepare) w.reply({ progress });
+    else w.reply({ result: { text: "hello" } });
+  });
+  const engine = createEngine("transcribe");
+  await new Promise(resolve => engine.preload(true, resolve, { background: true }));
+  engine.preload();
+  const events = [];
+  const job = engine.run(new Float32Array(4), e => events.push(e));
+  const initial = events.slice();
+  workers[0].reply({ progress: { phase: "ready" } });
+  workers[0].reply({ result: {} });
+  assert.deepEqual(await job, { text: "hello" });
+  assert.deepEqual(initial, [progress]);
+  assert.deepEqual(events.map(e => e.phase), ["download", "ready"]);
+  assert.deepEqual(requests.map(r => !!r.input.prepare), [true, false]);
+});
+
 for (const joined of [false, true]) {
   test(`a background load failure is recoverable only before the file joins (joined=${joined})`, async t => {
     const reports = [];

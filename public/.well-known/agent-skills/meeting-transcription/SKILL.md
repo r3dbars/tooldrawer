@@ -24,7 +24,7 @@ With `-o` and no `--json`, this prints only the saved path in every version. Som
 
 ## A folder of recordings
 
-Newer builds have a batch command. The version number does not prove it, so the script checks and otherwise goes file by file. Set the first line, then run it once for the whole folder. Subfolders are not searched. Batch accepts several folders or files.
+The batch command needs 0.9.0 or later. The script checks for it and otherwise goes file by file. Set the first line, then run it once for the whole folder. Subfolders are not searched. Batch accepts several folders or files.
 
 ```sh
 set -eu

@@ -52,6 +52,34 @@ const options = (over = {}) => ({
 });
 
 describe("doctor checks", () => {
+  it("marks a QA status check only on ToolDrawer's own site", async t => {
+    const saved = {...process.env};
+    process.env.TOOLDRAWER_DIAGNOSTICS = "1";
+    t.after(() => {
+      for (const key of ["TOOLDRAWER_QA_RUN", "TOOLDRAWER_DIAGNOSTICS"]) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    });
+    const response = fakeFetch();
+    for (const site of ["https://tooldrawer.app", "https://example.com"]) {
+      for (const id of ["abcd123456", "invalid probe"]) {
+        process.env.TOOLDRAWER_QA_RUN = id;
+        const seen = [];
+        await runDoctor(options({site, fetch: (url, init) => {
+          seen.push([String(url), new Headers(init?.headers)]);
+          return response(url, init);
+        }}));
+        assert.equal(seen.length, 3);
+        for (const [url, headers] of seen) {
+          const own = url === "https://tooldrawer.app/api/status";
+          assert.equal(headers.get("X-ToolDrawer-Probe"), own ? "audit" : null);
+          assert.equal(headers.get("X-ToolDrawer-QA-Run"), own && id === "abcd123456" ? id : null);
+        }
+      }
+    }
+  });
+
   it("reports ready when every check passes", async () => {
     const calls = [];
     const report = await runDoctor(options({ fetch: fakeFetch({ calls }) }));
@@ -151,6 +179,16 @@ describe("doctor checks", () => {
     const unasked = await runDoctor(options({ offline: true, checkVideo: null }));
     assert.deepEqual(unasked.checks.video, { status: "skipped", chrome: "unknown" });
     assert.deepEqual(unasked.problems, []);
+  });
+
+  it("suggests preparing Reframe alone on a browser that can copy AAC but cannot make it", async () => {
+    const checkVideo = async () => ({ chrome: "no_mp4", canReframeAac: true, error: unsupportedError("No AAC encoder.", "Try a Mac.") });
+    const report = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));
+    assert.equal(report.checks.video.canReframeAac, true);
+    assert.match(formatDoctor(report), /reframe-video can copy.*AAC/);
+    const advice = name => report.problems.find(p => p.check === "models" && p.message.startsWith(name)).hint;
+    assert.match(advice("reframe-video"), /cache prepare reframe-video/);
+    assert.doesNotMatch(advice("edit-video"), /cache prepare/);
   });
 
   it("counts Reframe Video's own files, and a miss there never fails the network check", async () => {

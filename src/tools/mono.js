@@ -1,3 +1,17 @@
+// Fill the buffer before assigning it. Firefox takes a copy on assignment
+// and otherwise plays the initial silence, even after copyToChannel.
+export function resampleMono(pcm, from, to) {
+  const frames = Math.max(1, Math.round(pcm.length * to / from));
+  const context = new OfflineAudioContext(1, frames, to);
+  const buffer = context.createBuffer(1, pcm.length, from);
+  buffer.copyToChannel(pcm, 0);
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  source.start();
+  return context.startRendering();
+}
+
 // The caller owns this AudioBuffer. Include center and surround channels.
 export function mixMono(decoded) {
   const channels = decoded.numberOfChannels;

@@ -84,10 +84,14 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await expect(app.locator("#v-reader")).toHaveText(edited);
   await expect(app.locator("#v-voiceMeta")).toContainText("George");
   expect(await page.evaluate(() => window.sent)).toEqual([]);
-  await page.evaluate(() => { window.refuseSend = true; });
+  await page.evaluate(() => {
+    window.refuseSend = true;
+    document.querySelector("iframe").style.cssText += ";width:390px;height:420px";
+  });
   await app.locator("#v-reader").click();
   await send.click();
   await expect(app.locator("#v-err")).toContainText("Couldn’t send to chat");
+  await expect(app.locator("#v-err")).toBeInViewport({ ratio: 1 });
   await expect(app.locator("#v-reader")).toHaveText(edited);
   await page.clock.install();
   await page.evaluate(() => { window.refuseSend = false; window.dropSend = true; window.sent = []; });

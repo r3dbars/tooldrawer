@@ -36,7 +36,7 @@ td() { if command -v tooldrawer >/dev/null; then tooldrawer "$@"; else npx -y to
 if td batch --help >/dev/null 2>&1; then
   td batch episodes/ --steps clean-audio,transcribe -o finished --format text --json
 else
-  echo "No batch in this version. Run the steps for each episode." >&2
+  echo "Batch needs tooldrawer 0.9.0 or later. Run the steps for each episode." >&2
   exit 4
 fi
 ```

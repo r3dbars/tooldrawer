@@ -5,6 +5,7 @@
 // the sample opens without the models. The panel says so.
 import { Output, BufferTarget, Mp4OutputFormat, WebMOutputFormat, CanvasSource, AudioBufferSource, canEncodeVideo, canEncodeAudio } from "mediabunny";
 import { assetBase } from "../asset-base.js";
+import { resampleMono } from "../mono.js";
 
 const RATE = 24000, FPS = 25, WIDTH = 1280, HEIGHT = 720, LENGTH = 10, CUT = 7.92;
 const SPEECH = "/examples/speech/v1/";
@@ -190,12 +191,7 @@ export async function reframeSampleVideo({ signal, status = () => {} } = {}) {
   signal?.throwIfAborted();
   const pcm = sampleTalk({ left: recordings[0], right: recordings[1] });
   // Browsers only write AAC at 44.1 or 48 kHz.
-  const mixer = new OfflineAudioContext(1, LENGTH * 48000, 48000), player = mixer.createBufferSource();
-  player.buffer = mixer.createBuffer(1, pcm.length, RATE);
-  player.buffer.copyToChannel(pcm, 0);
-  player.connect(mixer.destination);
-  player.start();
-  const sound = await mixer.startRendering();
+  const sound = await resampleMono(pcm, RATE, 48000);
   signal?.throwIfAborted();
 
   const size = { width: WIDTH, height: HEIGHT }, voice = { numberOfChannels: 1, sampleRate: 48000 };

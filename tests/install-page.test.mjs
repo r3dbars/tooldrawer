@@ -238,8 +238,8 @@ test("the tool table matches both servers' catalogs", () => {
     .map(([, path, name, result, hosted, local = null]) => ({ name, path, result, hosted, local }));
   assert.deepEqual(rows, INSTALL_TOOLS);
   assert.deepEqual(rows.map((row) => row.path.slice(1)).sort(), Object.keys(websiteApps).sort());
-  // The install page only lists commands available in the published package.
-  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/edit-video", "/add-captions", "/reframe-video"]);
+  // Only Add Captions runs just in chat and on the website.
+  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/add-captions"]);
   assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName).sort());
 });
 

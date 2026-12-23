@@ -4,6 +4,16 @@ import { searchWith, searchTools } from "../src/worker/find-tool-search.js";
 import { modelRanker } from "../src/tools/search-model.js";
 import { buildModel, TRAINING_SETS } from "../scripts/build-search-model.mjs";
 
+test("an image without a background means cutout, while background noise means audio cleanup", () => {
+  for (const query of ["photo without background", "product image without a background", "logo without the background"]) {
+    assert.equal(searchTools(query).liveMatches[0]?.id, "cutout", query);
+  }
+  for (const query of ["a recording without background noise", "a voice memo without a background hum"]) {
+    assert.equal(searchTools(query).liveMatches[0]?.id, "clean-audio", query);
+  }
+  assert.equal(searchTools("a job without background checks").liveMatches.length, 0);
+});
+
 test("a competing catalog result can win without training on its request", () => {
   const rank = modelRanker(buildModel(TRAINING_SETS.filter(s => s !== "dev-4")));
   const q = "Remove the background from my headshot photo";

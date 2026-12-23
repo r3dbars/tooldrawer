@@ -12,4 +12,6 @@ export const QUICK_VOICES = [
   ["Bruno", "Direct", "kitten", "3-m", 5],
 ].map(([name, tone, quick, speaker, shape]) => ({
   ...KOKORO_VOICES[shape], name, tone, quick, speaker, id: "quick_" + name.toLowerCase(),
+  // Rosie and Bruno's first name clips lost their last word. A new file name gets past saved copies.
+  ...(quick === "kitten" && { sample: name.toLowerCase() + "-2" }),
 }));

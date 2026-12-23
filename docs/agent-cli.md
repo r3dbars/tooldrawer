@@ -2,20 +2,20 @@
 
 ToolDrawer runs seven of the eight website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all eight tools in Claude or ChatGPT.
 
-Add Captions is available on the website and in hosted panels only. Some of this page describes the source checkout, not the npm package. Both say version 0.7.1, so the version number can't tell you which one you have.
+Add Captions is available on the website and in hosted panels only. This page describes 0.9.0 or later. An older copy lacks some commands:
 
-| | npm 0.7.1 (checked December 22, 2026) | This source checkout |
+| | npm 0.8.1 (checked December 22, 2026) | 0.9.0 or later |
 | --- | --- | --- |
 | `speak`, `transcribe`, `cutout`, `clean-audio`, `upscale` | Yes | Yes |
-| [`edit-video`](#edit-video-from-a-source-checkout) / `edit_video` | No | Yes |
-| [`reframe-video`](#edit-video-from-a-source-checkout) / `reframe_video` | No | Yes |
+| [`edit-video`](#remove-fillers-and-pauses-locally) / `edit_video` | Yes, since 0.8.0 | Yes |
+| [`reframe-video`](#reframe-video-local) / `reframe_video` | No | Yes |
 | [`batch`](#many-files-in-one-command) / `run_batch` | No | Yes |
 | [Short replies and `--full`](#short-replies-for-saved-files) | No | Yes |
 | [`composition` in `list` and `schema`](#find-the-next-step) | No | Yes |
 
-Check the copy you will run. `tooldrawer schema edit-video`, `tooldrawer schema reframe-video` and `tooldrawer batch --help` fail when it doesn't have them. For MCP, look for `run_batch` in `tools/list`.
+Check the copy you will run. `tooldrawer schema edit-video`, `tooldrawer schema reframe-video` and `tooldrawer batch --help` fail when it doesn't have them. The plain `tooldrawer list` leaves out `batch`, but `tooldrawer list --json` has it. For MCP, look for `run_batch` in `tools/list`.
 
-`upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`. `tooldrawer doctor` compares your copy with npm and says which case you have.
+`upscale` needs 0.6.0 or later, `edit-video` needs 0.8.0 or later, and `reframe-video` and `batch` need 0.9.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`. `tooldrawer doctor` compares your copy with npm and says which case you have.
 
 Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
 
@@ -31,16 +31,16 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Background Remover | `cutout` | `cutout` | `cutout` |
 | Clean Up Audio | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
-| Remove Fillers & Pauses | `edit-video` (source checkout) | `edit_video` (source checkout) | `edit_video` |
-| Reframe Video | `reframe-video` (source checkout) | `reframe_video` (source checkout) | `reframe_video` |
+| Remove Fillers & Pauses | `edit-video` (automatic cuts) | `edit_video` (automatic cuts) | `edit_video` (opens the editor) |
+| Reframe Video | `reframe-video` (0.9.0 or later) | `reframe_video` (0.9.0 or later) | `reframe_video` |
 
 ## Which tools are installed?
 
-The website and this checkout cover the seven rows above (plus Add Captions on the website and `/mcp`). npm 0.7.1 has the first five. The local MCP server in this checkout also lists `run_batch`, which runs any of them over many files.
+The website has all seven tools plus Add Captions. Version 0.9.0 or later has the seven tools, plus `batch` (MCP: `run_batch`) for working through a folder. npm 0.8.1 has the first six and no `batch`.
 
-Compare `npx -y tooldrawer@latest list` with `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response.
+To compare npm with your checkout, run `npx -y tooldrawer@latest list` and `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. In 0.9.0 or later it has eight calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video` and `run_batch`.
 
-Release 0.6.0 also had `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. In 0.7.1 and this checkout those names exit `2` with the command for the release that still has them.
+Release 0.6.0 also had `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. In 0.8.1 or later those names exit `2` with the command for the release that still has them.
 
 For a persistent agent such as OpenClaw, install the package on the machine that can read the files. Use the local stdio server there. The hosted connector opens a panel or returns a browser link.
 
@@ -61,7 +61,7 @@ Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce,
 
 Requires Node.js 20.12 or later. An older Node prints the version it needs and exits `4`.
 
-`tooldrawer install` sets up Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It is in npm 0.7.1 and in this checkout.
+`tooldrawer install` sets up Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It is in npm 0.8.1 and later.
 
 ```sh
 tooldrawer install --dry-run
@@ -69,7 +69,14 @@ tooldrawer install
 tooldrawer install cursor --yes --json
 ```
 
-Without a client name it sets up every one of those apps it finds. It runs the client's own `mcp add` command where one exists and adds one entry to the JSON settings file for the others. It shows each change and asks first. Outside a terminal, and with `--json`, it needs `--yes`. An older entry that runs another command is updated in the client's settings file, because `claude mcp add` refuses an existing entry and the Codex and Gemini commands drop its environment. The change shows what the entry runs now, and `env` and other keys stay. A file it edits gets a backup beside it, and other servers and unknown keys stay. It refuses a file it cannot parse and prints the entry to add by hand. An entry that is already right is left alone, so a repeat run changes nothing. It ends by starting the server the way the clients will and listing its tools. Exit code `1` means a client or the server failed. The setup for each client comes from `CLIENT_SETUP` in `src/client-setup.js`, copied into the package by `scripts/sync-cli-shared.mjs`.
+Without a name, the installer checks all six apps and offers to set up the ones it finds. You can also name one app. It accepts `claude-code`, `codex`, `gemini`, `cursor`, `vscode` and `claude-desktop`, including names such as `VS Code`, `Gemini CLI` and `Codex CLI`. It shows each change and asks first. Outside a terminal, and with `--json`, use `--yes` to apply changes.
+
+- For a new entry it runs the client's own `mcp add` command in Claude Code and Codex. It also uses that command for Gemini CLI when creating the file or adding an entry to a file with comments. It checks that Gemini actually saved the entry.
+- For existing plain JSON in Gemini and for the three desktop apps, it writes the entry directly. It also updates older commands in place. It backs up each existing file it edits directly. Other servers, `env`, and client options such as a narrower VS Code `tools` list stay in place. A current entry needs no changes.
+- If you set `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME` or `COPILOT_HOME`, set it both where you run the command and where the app starts.
+- The installer stops before changing a read-only file or a link with a missing target. For linked Gemini settings with comments, add the entry it prints by hand so the link and comments survive. If a file changes or becomes read-only while you review a plan, the installer asks you to start again.
+
+The installer checks the local server by starting it and listing its tools. Cursor may still ask you to approve the server. Gemini CLI uses it only in a trusted folder. Review either request in the app before accepting. Look for these instructions in `clients[].note` in JSON output. Exit code `1` means a client or the server failed. See `CLIENT_SETUP` in `src/client-setup.js` for the settings copied into the package by `scripts/sync-cli-shared.mjs`.
 
 Run this once before adding the server, and wait for it to finish. It downloads about 160 MB. Many clients stop waiting for a new server after 30 seconds, and `gemini mcp list` after 5.
 
@@ -108,9 +115,13 @@ gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=
 **OpenClaw**
 
 ```sh
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60 --timeout 1800
 openclaw mcp probe
 ```
+
+This gives the server one minute to start and each job up to 30 minutes to finish. If OpenClaw is already configured, use `openclaw mcp configure tooldrawer-local --connect-timeout 60 --timeout 1800` to update both limits. Long recordings can still take longer on a busy machine.
+
+Use absolute paths with any local MCP client. Relative paths start in the folder where the server launched. Switching projects in your editor may leave the server in the previous project.
 
 ### Cursor
 
@@ -131,6 +142,19 @@ Add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
 
 Claude Desktop, VS Code, Windsurf, Goose, LM Studio, Cline and Zed each take a config file entry or a one-click link. All of them are in [install links](listings/install-links.md#links-by-client), generated from `CLIENT_SETUP` in `src/client-setup.js`.
 
+### Disconnecting an app
+
+To disconnect a client, remove only `tooldrawer-local` from its MCP settings and restart that client. Keep other servers and the separate hosted connector if you use it. For a command-line client, run the matching command in the same profile you used for setup.
+
+| Client | Remove its local server |
+| --- | --- |
+| Claude Code | `claude mcp remove tooldrawer-local -s user` |
+| Codex | `codex mcp remove tooldrawer-local` |
+| Gemini CLI | `gemini mcp remove -s user tooldrawer-local` |
+| Copilot CLI | `copilot mcp remove tooldrawer-local` |
+
+If you installed the command globally with npm, `npm uninstall -g tooldrawer` removes that copy. An app configured to start ToolDrawer through `npx` can still start it until you remove the server entry.
+
 ### Running from a local checkout
 
 The package has its own dependencies. Root `npm ci` does not install them.
@@ -140,7 +164,7 @@ npm ci --prefix packages/tooldrawer
 node packages/tooldrawer/bin/tooldrawer.mjs --help
 ```
 
-Remove Fillers & Pauses needs [two more steps](#edit-video-from-a-source-checkout).
+For Remove Fillers & Pauses, [prepare the speech models](#remove-fillers-and-pauses-locally).
 
 Then replace `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp` with:
 
@@ -223,7 +247,7 @@ Use `--offline` to prevent a model download. Clean Up Audio uses a bundled runti
 
 ## Combine tools and process many files
 
-This section describes the source checkout. In the examples, `tooldrawer` stands for `node packages/tooldrawer/bin/tooldrawer.mjs`.
+This section needs 0.9.0 or later. Use `npx -y tooldrawer` in place of `tooldrawer` if you have not installed the package globally. `tooldrawer batch --help` fails in an older copy.
 
 ### Find the next step
 
@@ -238,7 +262,7 @@ This section describes the source checkout. In the examples, `tooldrawer` stands
 }
 ```
 
-Two tools can be joined when the first one `produces` a type the second one `accepts`. `next` is one useful pairing, not the full list. A matching type doesn't check length or image size, so read `purpose` for the limits. The [six-tool audit](app-design.md#the-six-tools-against-these-rules) has them side by side.
+Two tools can be joined when the first one `produces` a type the second one `accepts`. `next` is one useful pairing, not the full list. A matching type doesn't check length or image size, so read `purpose` for the limits. The [six-tool audit](app-design.md#the-six-local-tools-against-these-rules) has them side by side.
 
 ### Short replies for saved files
 
@@ -283,11 +307,12 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 | `--offline` | `offline: true` | Fail instead of downloading missing models. |
 
 - **To resume or retry**, run the same command or call again. It checks each saved file's SHA-256, skips finished work and retries what failed. There is no resume flag. `skipped` counts files that were already done, and `succeeded` includes them.
+- **Wait for a recording to finish saving.** If ToolDrawer detects missing audio in a WAV, RF64, W64, AIFF, MP3, FLAC, Ogg, MP4 or M4A file, it stops before saving the result. Let the copy finish and run the same command again. Some partial recordings look complete, including MP3 and FLAC files cut between frames, files without length information and some streaming formats.
 - **If an input or a result changed** since the last run, the batch keeps the saved file and reports that item as failed. Move the old result or choose another output folder.
 - **If `failed` is above 0**, read the manifest at `manifestPath`. It has a result or error for each file. One bad file doesn't stop the others, and the CLI exits `1`.
-- **To find a result**, use the paths in the manifest. Output names include a short hash so files with the same name don't collide.
+- **To find a result**, use the paths in the manifest. Output names include a short hash so files with the same name don't collide. A local MCP client can call `resources/read` on the manifest link for a snapshot of the saved outputs, with each tool, path, byte count and SHA-256. The server keeps up to four lists of up to 1 MiB each in the current session. It never opens a file for this request. Use a local file reader for the full manifest, larger lists and earlier sessions.
 - **Check the optional `omitted` counts.** Unsupported files and subfolders in a folder scan are outside `total`. Hidden entries are ignored.
-- **Check the result.** `firstFailure` names the first failed file, step and error code. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
+- **Check the result.** `firstFailure` names the first failed file, its full path, the step and the error code. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
 - **Check captions.** New SRT and VTT files share the preceding media filename. Previously saved captions keep their paths on resume. When `speak` immediately precedes subtitle generation, a verified script supplies the words for narration under 25 seconds. Skipped words, angle brackets or longer recordings trigger ordinary recognition. Check timing and wording before delivery.
 
 ## Local tools
@@ -321,9 +346,13 @@ The first MCP call to a tool can take longer than the client waits, because it d
 
 A client that shows progress can wait as long as the job takes, because the message says how far it is (`Preparing audio: 12 of 45`). Some clients give up after 60 seconds. The server keeps each finished sentence or stretch of recording in memory for 10 minutes, so the same call again continues where the last one stopped. This covers `speak` and `transcribe`. Nothing kept this way is written to disk. A repeated `transcribe` reads the recording again from the start, about 5 seconds for each hour of WAV on an M5 Max, so pass a recording of many hours in parts to a client that ignores progress.
 
+`--speed` (MCP `speed`) runs from 0.5 to 2. For clearer speech, stay between 0.75 and 1.5. Above 1, ToolDrawer reads the sentence at normal speed and then shortens the audio at the same pitch. This helps preserve short sounds and works without ffmpeg.
+
 The voice reads English. Words in another script are left out and named in `warning`, the same as the note on the website, and a script with nothing it can read is refused (`invalid_input`). Accents, currency signs and emoji are fine.
 
 In MCP, pass `takeId` from an earlier call to revise a take (for example with a different `speed` or `voice`).
+
+If Stop reaches the worker during synthesis, it skips the save. A file can still appear if its final write has already started. If you wanted that WAV but missed its name, repeat the same request in the same local MCP session. The server checks the saved file against its original hash before reusing it. If the file changed, it leaves the changed copy alone unless you explicitly request an overwrite.
 
 ### 2. Speech to Text — `transcribe` (Moonshine Tiny ONNX)
 
@@ -335,7 +364,7 @@ tooldrawer transcribe kite.wav -o kite.srt --json
 
 The output file's extension picks the format: `.srt`, `.vtt` or `.json`, and plain text for anything else. `--format` overrides it. Each segment is one subtitle cue of at most 84 characters and 7 seconds. The files put a longer cue on two lines. Moonshine returns words without times, so cues are timed from the pauses in the audio ([how closely](parity.md#subtitle-timing)).
 
-In this checkout the reply is a [short receipt](#short-replies-for-saved-files):
+In 0.9.0 or later the reply is a [short receipt](#short-replies-for-saved-files):
 
 ```json
 {
@@ -350,7 +379,7 @@ In this checkout the reply is a [short receipt](#short-replies-for-saved-files):
 }
 ```
 
-With `--full`, or without `-o`, the reply also has `text`, `segments`, `srt` and `vtt`. npm 0.7.1 always returns those.
+With `--full`, or without `-o`, the reply also has `text`, `segments`, `srt` and `vtt`. Version 0.8.1 always returns those and has no `--full`.
 
 ### 3. Background Remover — `cutout` (OR-MBG ONNX)
 
@@ -402,7 +431,7 @@ tooldrawer clean-audio noisy.wav -o tight.wav --shorten-pauses --json
 
 ### 5. Image Upscaler — `upscale` (0.6.0 or later)
 
-Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check the resulting PNG against the original. The default is 3× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to change the enhancement (default 50).
+Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. The CLI, local MCP and chat panels use ESPCN at 3× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to change the enhancement (default 50). The website uses Real-ESRGAN at 4× and opens at Detail 100. Compare small lettering with the original at full size. Lower Detail if letters change.
 
 ```sh
 npx -y tooldrawer upscale photo.jpg -o enlarged.png --json
@@ -410,15 +439,27 @@ npx -y tooldrawer cache prepare upscale
 npx -y tooldrawer upscale photo.jpg --detail 75 --offline
 ```
 
-### 6. Remove Fillers & Pauses — `edit-video` / MCP `edit_video` (source checkout)
+<a id="remove-fillers-and-pauses-locally"></a>
 
-Cuts filler words and shortens long pauses in an English talking-head video, then saves a new MP4. The original file stays as it was. A video can be up to 30 minutes long.
+### 6. Remove Fillers & Pauses — `edit-video` / MCP `edit_video` (0.8.0 or later)
+
+Cuts filler words and shortens long pauses in an English talking-head video, then saves a new MP4. The original file stays as it was. A video can be up to 30 minutes long. It chooses the cuts itself. To choose which words go, use the [browser editor](edit-video.md). Pauses are shortened between words only. Time before the first word and after the last stays in, and `held` does not count it.
+
+Use desktop Google Chrome on macOS or Windows with H.264 and AAC encoding. Chrome on Linux may lack AAC encoding. The editor re-encodes the video and may shrink large frames or convert HDR to standard color. The command runs it in the background and opens no window. Without Chrome it exits `4`.
+
+Prepare the models before an agent's first call, because many clients stop waiting before a download that size ends:
+
+```sh
+npx -y tooldrawer cache prepare edit-video
+```
+
+It checks Chrome before downloading about 580 MB of models. Add `--skip-check` only to prepare files for a different computer.
 
 <a id="edit-video-from-a-source-checkout"></a>
 
 #### Remove Fillers & Pauses from a source checkout
 
-Use desktop Google Chrome on macOS or Windows with H.264 and AAC encoding. Chrome on Linux may lack AAC encoding. The editor re-encodes the video and may shrink large frames or convert HDR to standard color. The command runs it in the background and opens no window. Without Chrome it exits `4`. From the repository root:
+To test changes to this repository, run this from its root:
 
 ```sh
 npm ci
@@ -427,16 +468,16 @@ npm run build:video-cli
 node packages/tooldrawer/bin/tooldrawer.mjs cache prepare edit-video
 ```
 
-`build:video-cli` builds the code that runs inside Chrome. Run it again when `src/tools/edit-video` changes. The last line checks Chrome before downloading about 580 MB of models. Add `--skip-check` only to prepare files for a different computer. Do it before an agent's first call, because many clients stop waiting before a download that size ends.
+`build:video-cli` builds the code that runs inside Chrome. Run it again when `src/tools/edit-video` changes. In the examples below, use `node packages/tooldrawer/bin/tooldrawer.mjs` in place of `npx -y tooldrawer`.
 
 #### Clean a video, then make subtitles
 
 ```sh
-node packages/tooldrawer/bin/tooldrawer.mjs edit-video update.mp4 -o update-edited.mp4 --json
-node packages/tooldrawer/bin/tooldrawer.mjs transcribe update-edited.mp4 -o update-edited.srt --json
+npx -y tooldrawer edit-video update.mp4 -o update-edited.mp4 --json
+npx -y tooldrawer transcribe update-edited.mp4 -o update-edited.srt --json
 ```
 
-Pass the `path` from the first result to `transcribe`. Subtitles made from the original would drift after the first cut. The SRT is a separate file, and nothing is drawn on the picture. `transcribe` needs ffmpeg on `PATH` to read an MP4.
+Pass the `path` from the first result to `transcribe`. Subtitles made from the original would drift after the first cut. The SRT is a separate file, and nothing is drawn on the picture. `transcribe` needs ffmpeg on `PATH` to read an MP4. Version 0.8.1 returns the reply below without `outputPath`, which repeats `path`.
 
 ```json
 {
@@ -466,12 +507,11 @@ Pass the `path` from the first result to `transcribe`. Subtitles made from the o
 | `--keep-pauses` | `shortenPauses: false` | Only cut fillers |
 | `--overwrite` | `overwrite: true` | Replace an existing output. It never replaces the input. |
 | `--offline` | `offline: true` | Fail instead of downloading missing models |
-| `--full` | `full: true` | Return every field including `scenes` instead of the [short receipt](#short-replies-for-saved-files) |
-| `--full` | `full: true` | Return every field instead of the [short receipt](#short-replies-for-saved-files) |
+| `--full` | `full: true` | 0.9.0 or later. Return every field instead of the [short receipt](#short-replies-for-saved-files) |
 
 Both edits run by default. Turning both off is an error.
 
-For a local agent, [start the server from the checkout](#running-from-a-local-checkout) and call the two tools in order:
+For a local agent, [connect the local server](#setup-for-coding-agents-local-stdio-mcp) and call the two tools in order:
 
 ```json
 [
@@ -480,7 +520,7 @@ For a local agent, [start the server from the checkout](#running-from-a-local-ch
 ]
 ```
 
-For a folder of videos, use [one batch](#many-files-in-one-command) instead of repeating these calls.
+For a folder of videos, run [one batch](#many-files-in-one-command) instead of repeating these calls. It needs 0.9.0 or later.
 
 If a single call is cut short, the next one starts the edit over. If it then says the output already exists, the earlier call may have finished, so check that file first.
 
@@ -493,18 +533,26 @@ const edit = await editVideo({ inputPath: "update.mp4", outputPath: "update-edit
 await transcribe({ inputPath: edit.path, outputPath: "update-edited.srt" });
 ```
 
-Play the MP4 and listen across the cuts before you share it. To choose which words go, use the [browser editor](edit-video.md).
+Play the MP4 and listen across the cuts before you share it.
 
-### 7. Reframe Video — `reframe-video` / MCP `reframe_video` (source checkout)
+<a id="reframe-video-local"></a>
+
+### 7. Reframe Video — `reframe-video` / MCP `reframe_video` (0.9.0 or later)
 
 Crops a wide video to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. The length and sound stay the same, and so does the original file. A video can be up to 30 minutes long.
 
-It uses the same Chrome setup as [Edit Video from a source checkout](#edit-video-from-a-source-checkout), and `npm run build:video-cli` builds both. Then prepare its models, about 23 MB:
+Use desktop Google Chrome with H.264 encoding. Even if `tooldrawer doctor` reports a missing AAC encoder, Reframe Video can copy compatible AAC audio or save a silent video. In that case `checks.video.canReframeAac` is true. Other sound formats may need Chrome on a Mac or Windows computer.
+
+Prepare its models first (about 23 MB).
 
 ```sh
-node packages/tooldrawer/bin/tooldrawer.mjs cache prepare reframe-video
-node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 -o interview-vertical.mp4 --json
+npx -y tooldrawer cache prepare reframe-video
+npx -y tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
 ```
+
+To run it from this repository, use the [source checkout setup](#edit-video-from-a-source-checkout). `npm run build:video-cli` builds both video tools.
+
+The command above returns a [short receipt](#short-replies-for-saved-files) with `sceneCount`. Add `--full` for the whole reply, including `scenes`:
 
 ```json
 {
@@ -513,17 +561,15 @@ node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 -o inter
   "inputPath": "/abs/path/interview.mp4",
   "path": "/abs/path/interview-vertical.mp4",
   "outputPath": "/abs/path/interview-vertical.mp4",
-  "analyzedOnly": false,
   "width": 1080,
   "height": 1920,
   "originalWidth": 1920,
   "originalHeight": 1080,
-  "durationSec": 16,
+  "durationSec": 5.2,
   "shots": 1,
-  "speakerCuts": 2,
-  "layout": "mixed",
+  "speakerCuts": 0,
+  "layout": "follow",
   "wholePictureScenes": 0,
-  "sceneCount": 1,
   "scenes": [
     {
       "scene": 1,
@@ -539,13 +585,12 @@ node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 -o inter
     }
   ],
   "analysisCached": false,
-  "analysisPath": null,
   "bytes": 5242880,
   "sha256": "..."
 }
 ```
 
-A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unless `--size` (`720` or `1080`) overrides it. `scenes` lists each 1-based scene with its timing, layout (`follow`, `split`, `slides`, `fit`), framed `speaker` side (`left`, `right`, `middle` or `null`), present `people`, planner reason (`why`), and `edited: true` when modified by an override. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
+A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unless `--size` (`720` or `1080`) overrides it. `scenes` lists each scene with its number, timing, layout (`follow`, `split`, `slides`, `fit`), framed `speaker` side (`left`, `right`, `middle` or `null`), present `people` (`speaking` is `null` when it was not checked, for example with one face in the picture), planner reason (`why`), and `edited: true` when modified by an override. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
 
 A result can be saved and still need a look. These fields appear only then, in the short reply too:
 
@@ -564,7 +609,7 @@ A result can be saved and still need a look. These fields appear only then, in t
 | `--no-auto-split` | `autoSplit: false` | Disable automatic split screen during crosstalk in `auto` mode. |
 | `--analyze-only` | `analyzeOnly: true` | Inspect detected `scenes` and speakers without encoding an MP4. |
 | `--overrides <json>` / `--overrides-file <path>` | `overrides: [...]` | Per-scene (`scene`) or time-range (`start`, `end`) overrides with `layout`, `speaker`, `offsetX` (`-1` to `1`) and `panel` (`0` top, `1` bottom). |
-| `--analysis-out <path>` / `--analysis-in <path>` | *(automatic cache)* | Save raw analysis JSON or reuse a saved analysis file without re-running ML. |
+| `--analysis-out <path>` / `--analysis-in <path>` | *(automatic cache)* | Save raw analysis JSON or reuse a saved analysis file without re-running ML. The file holds the size and SHA-256 of its video. `--analysis-in` exits `2` for any other video, a damaged file or one saved without them. A renamed or moved video still matches. |
 | `--no-analysis-cache` | *(cache always on)* | Bypass reading and writing the automatic local analysis cache. |
 | `--overwrite` | `overwrite: true` | Replace an existing output. It never replaces the input. |
 | `--offline` | `offline: true` | Fail instead of downloading missing models |
@@ -575,17 +620,27 @@ A result can be saved and still need a look. These fields appear only then, in t
 Reframe Video automatically caches its gzipped ML analysis under `~/.cache/tooldrawer/reframe-analysis/` (owner-only permissions, cleared by `tooldrawer cache clear`). Inspect scenes once with `--analyze-only`, then apply `--overrides` to re-export without re-running the 23 MB ML worker:
 
 ```sh
-node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 --analyze-only --json
-node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 --overrides '[{"scene":2,"speaker":"right"},{"start":10,"end":15,"layout":"split"}]' --size 1080 -o interview-vertical.mp4 --json
+npx -y tooldrawer reframe-video interview.mp4 --analyze-only --size 1080 --json
+npx -y tooldrawer reframe-video interview.mp4 --overrides '[{"scene":2,"speaker":"right"},{"start":10,"end":15,"layout":"split"}]' --size 1080 -o interview-vertical.mp4 --json
 ```
+
+When a shot has several people and no detected speech, `why` is `no-speech`. The `speaker` field describes the person in frame. Choose `split` or `fit` to keep both people visible.
+
+For a second edit, use the same video and these rules.
+
+- **Send every override again, new ones last.** Each run starts from the automatic framing and remembers no earlier overrides. Where two overlap, the later one wins. It keeps an earlier `offsetX` unless it sets its own, picks a `speaker` or uses `fit`.
+- **Scene numbers refer to the original analysis.** They count the scenes before any override. Use the same video and framing settings. If an override cut or joined scenes, the whole picture was fitted without analysis, or a check failed, `scene` is `null`. Copy that scene's `start` and `end` instead. A fresh analysis can put cuts in different places.
+- **Keep the same `--mode`, `--size` and `--no-auto-split`.** They can change which scenes exist, and so their numbers. Times always mean the same part of the video.
+- **Rounded times are fine.** An edge within 0.08 seconds of a scene edge moves onto it, so no frame or two of the old framing is left behind. The reply shows the times used.
+- **Only a crop can move.** Use `offsetX` with follow or split. The bottom panel (`panel: 1`) needs a split screen. The command stops with exit code `2` if there is no matching crop.
 
 Repeated `--analyze-only` calls on a cached video plan directly in Node without launching Chrome.
 
 Cut the words first, then change the shape. Pass the `path` from each result to the next step:
 
 ```sh
-node packages/tooldrawer/bin/tooldrawer.mjs edit-video talk.mp4 -o talk-edited.mp4 --json
-node packages/tooldrawer/bin/tooldrawer.mjs reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json
+npx -y tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json
+npx -y tooldrawer reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json
 ```
 
 The choice of speaker can be wrong. Check `scenes` and watch the MP4 before you share it. For a visual preview, use the [browser tool](reframe-video.md). From Node.js, call `reframeVideo({ inputPath, outputPath, mode, size, autoSplit, analyzeOnly, overrides })`.
@@ -598,14 +653,14 @@ Local processes with the same cache directory take turns downloading each missin
 
 
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
-- **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
+- **Repo QA cache fallback** reuses weights in `dist/qa-models` after checking the regular cache. Setting `QA_MODEL_DIR` replaces the automatic fallback locations, even if that directory is empty. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
 - **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. If the mirror fails, the pinned revision on Hugging Face is used. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Remove Fillers & Pauses’ and Reframe Video’s models also come from their publishers, with the website's pins ([Remove Fillers & Pauses](edit-video.md#model-files), [Reframe Video](reframe-video.md#model-files)). Image Upscaler's separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
 - **Offline runs**: pass `--offline` once weights are cached to guarantee zero network requests.
 - **Inspect or clear cache**: `tooldrawer cache status --json` (and `tooldrawer cache clear`).
 
 ## Privacy
 
-The tools process files locally. The calling agent can see results. In this checkout, a saved transcript stays out of the reply unless the agent asks for it. In npm 0.7.1, `transcribe` returns the text, timed segments, SRT and WebVTT even when it saves a file. Budget for that before processing a folder with the npm version. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the three connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
+The tools process files locally. The calling agent can see results. In 0.9.0 or later, a saved transcript stays out of the reply unless the agent asks for it. In 0.8.1, `transcribe` returns the text, timed segments, SRT and WebVTT even when it saves a file. Budget for that before processing a folder with an older version. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the three connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
 
 ## Maintaining the package
 
@@ -674,7 +729,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `s
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
 | `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version with the same files | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
-| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list seven tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
+| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list eight tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
 | Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
 | `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. |
 
@@ -684,6 +739,6 @@ The root check runs the shared-file and package tests. Run the package commands 
 
 - The tarball carries the MCP SDK, zod and everything they need (`bundleDependencies`), so an install never resolves them from npm. A security fix in one of them therefore needs a ToolDrawer release. npm packs them from `node_modules`: run `npm ci --prefix packages/tooldrawer` first. `npm pack` stops if they are missing.
 - Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. Code never repeats the number: the Worker, panel and site read it from `src/version.js` (root `package.json`), and the CLI and local MCP server read it from `packages/tooldrawer/src/version.mjs` (the package's own `package.json`). `tests/version.test.mjs` fails on a hard-coded copy.
-- There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
+- The [npm publishing workflow](distribution.md#publish-the-cli-from-an-agent) uses the public mirror. The website has its own command, `npm run release -- --publish <sha>`, which only handles the site release and private Git refs.
 - The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`. It then packs both copies and compares every file. The same version with different files stops the release, unless the owner passes `--allow-package-drift "<reason>"`, which is printed and saved in the release tag. Shared files such as `model-files.json` are in the package, so changing one means a new package version.
 - Publishing to npm or the MCP Registry is a production release. Do it only when the owner explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.

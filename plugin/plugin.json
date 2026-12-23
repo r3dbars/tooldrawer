@@ -1,15 +1,15 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tooldrawer",
-  "version": "0.7.1",
-  "description": "Turn scripts into voiceovers, clean up audio, cut words and pauses from English videos and remove photo backgrounds inside chat.",
+  "version": "0.9.0",
+  "description": "Make voiceovers, transcribe and clean up speech, edit photos, cut fillers, add captions and turn wide video into vertical clips in chat.",
   "homepage": "https://tooldrawer.app",
   "license": "MIT",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "ToolDrawer",
-        "shortDescription": "Voiceovers and photo edits",
+        "shortDescription": "Audio, photo and video tools",
         "longDescription": "Turn a script into a downloadable voiceover, transcribe a recording, reduce background noise, remove a photo background or enlarge a small photo 3x right inside chat. Edit an English video by its transcript: cut words, fillers and long pauses, play the preview, then save a copy to your device. Remove Fillers & Pauses takes videos up to 30 minutes and works best in Chrome on a computer. Its first use downloads about 580 MB. Add Captions puts the words on screen and saves a captioned video. Reframe Video turns a wide video vertical and follows the person talking. Files you choose inside ToolDrawer are processed on your device and are not uploaded. Models download on first use. ToolDrawer's server receives the tool arguments ChatGPT sends, such as text for narration, plus basic diagnostics with no text, audio or files. Every tool has a built-in sample. No ToolDrawer account or subscription required.",
         "developerName": "ToolDrawer",
         "category": "Productivity",

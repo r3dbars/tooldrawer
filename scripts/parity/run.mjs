@@ -27,6 +27,7 @@ import { PARITY_CASES, VARIANTS } from "./cases.mjs";
 import { buildInputs } from "./inputs.mjs";
 import { runPackage, stdioClient } from "./package.mjs";
 import { compareCase, parityScores } from "./compare.mjs";
+import { photosPass } from "./photos.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
 import { gitState } from "../loop/contracts.mjs";
 import { newQaRun } from "../../src/telemetry/qa-run.js";
@@ -96,16 +97,32 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
   if (!opts["no-scores"]) write("parity", records, { log: s => log(s + "\n") });
 
   if (opts.json) process.stdout.write(JSON.stringify(report, null, 2) + "\n");
-  else for (const c of report.cases) for (const pr of c.pairs) {
-    const what = pr.match == null ? `FAILED (no result from ${pr.missing.join(", ")})` : pr.match ? "match" : "DIFFER " + pr.failing.map(k => `${k}=${+pr.fields[k].toFixed(6)}`).join(" ");
-    log(`${c.id.padEnd(28)} ${pr.pair.padEnd(20)} ${what}\n`);
+  else for (const c of report.cases) {
+    for (const [surface, result] of Object.entries(c.defaults ?? {}))
+      log(`${c.id} ${surface} default ${result.ok ? "pass" : "FAIL"} (${result.reason ?? "worst frame PSNR: " + result.worstPsnr})\n`);
+    if (c.photos) {
+      for (const [name, o] of Object.entries(c.photos.outputs)) {
+        const model = o.model ? ` ${o.model} ${o.sizeMatch && o.pixelMatch ? "matches released pixels" : "DIFFERS from release"}` : "";
+        log(`${c.id} ${name} ${o.width}×${o.height}${model}\n`);
+      }
+      const d = c.photos.webDefault;
+      if (d) log(`${c.id} website default ${d.backend || "unknown"} vs CPU ${d.ok ? "pass" : "FAIL"}\n`);
+    }
+    for (const pr of c.pairs) {
+      const pass = pr.basis === "shipped-models" ? "different sizes, each matches its released model" : "match";
+      const what = pr.match == null ? `FAILED (no result from ${pr.missing.join(", ")})` : pr.match ? pass : "DIFFER " + pr.failing.map(k => `${k}=${+pr.fields[k].toFixed(6)}`).join(" ");
+      log(`${c.id.padEnd(28)} ${pr.pair.padEnd(20)} ${what}\n`);
+    }
   }
   // Inputs and results are synthetic, but they are large and nobody needs them after the comparison.
   if (!opts.keep) for (const sub of ["in", "out", "speech", "heard"]) await rm(join(dir, sub), { recursive: true, force: true });
   log(`parity: report in ${join(dir, "report.json")}\n`);
   const bad = report.cases.flatMap(c => c.pairs).filter(pr => pr.match !== 1).length;
-  log(`parity: ${bad ? bad + " pair(s) differ or failed" : "every pair matches"}\n`);
-  return bad || runFailed ? 1 : 0;
+  const photoFailed = report.cases.some(c => !photosPass(c));
+  const defaultFailed = report.cases.some(c => Object.values(c.defaults ?? {}).some(r => !r.ok));
+  const failed = bad || runFailed || photoFailed || defaultFailed;
+  log(`parity: ${failed ? bad + " pair(s) differ or failed" : "all comparisons passed"}${photoFailed ? ", photo checks failed" : ""}${defaultFailed ? ", default export checks failed" : ""}\n`);
+  return failed ? 1 : 0;
 }
 
 // Words heard in a WAV, with the package's Speech to Text (offline, from the model cache).

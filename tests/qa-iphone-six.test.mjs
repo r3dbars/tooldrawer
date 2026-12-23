@@ -206,13 +206,13 @@ async function sampleMp4(pcm, [codedWidth, codedHeight] = [960, 540]) {
 
 // Answers the flow's page scripts from a list, and compiles each one so a typo cannot wait for a phone.
 function fakePhone(bytes, shown, { stopped } = {}) {
-  const taps = [], clock = "0:0" + shown;
+  const taps = [], clock = "0:0" + Math.floor(shown);
   const answers = [
     [/reloaded:/, () => ({ reloaded: false, ready: !stopped, says: stopped || "" })],
     [/cut_fillers:/, () => ({ fillers: 2, cut_fillers: 2, cut_words: 0, cut_pauses: taps.includes("Shorten pauses") ? 1 : 0 })],
     [/\.join\(" "\)/, () => VIDEO_WORDS],
     [/timecode/, () => clock + " / " + clock],
-    [/ev-note/, () => "Sample-video-edited.mp4 is " + clock + " long."],
+    [/ev-note/, () => "Sample-video-edited.mp4 is 0:0" + shown + " long."],
     [/e\.name, type/, () => ({ name: "Sample-video-edited.mp4", type: "video/mp4", size: bytes.length })],
     [/dataset\.backend/, () => null],
   ];
@@ -237,6 +237,10 @@ const flow = async (s, row = {}) => { await FLOWS["edit-video"]({ s, row, qaRun:
 test("the Edit Video flow passes a cleaned sample and fails the unedited one", { skip: process.platform !== "darwin" && "needs macOS afconvert" }, async () => {
   const truth = videoSample(), edit = cleaned(truth), shown = Math.floor(edit.length / RATE);
   const good = await sampleMp4(edit), phone = fakePhone(good, shown), row = await flow(phone);
+  const tenths = await flow(fakePhone(good, (Math.floor(edit.length * 10 / RATE) / 10).toFixed(1)));
+  assert.equal(tenths.shown_tenths, true);
+  assert.deepEqual(judged(tenths), []);
+  assert.ok(judged({ ...tenths, shown_s: tenths.shown_s - 0.6 }).includes("as long as the panel says"));
   assert.deepEqual(phone.taps, ["Try a sample", "Remove fillers", "Shorten pauses", "Play", "Save video"]);
   assert.deepEqual(judged(row), []);
   assert.equal(row.text.wer_screen, 0);

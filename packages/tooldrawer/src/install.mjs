@@ -6,9 +6,9 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { copyFile, readFile, realpath, stat } from "node:fs/promises";
+import { access, chmod, constants, copyFile, lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, normalize } from "node:path";
+import { delimiter, dirname, join, normalize, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { LOCAL_TOOLS } from "./catalog.mjs";
@@ -22,19 +22,32 @@ const WINDOWS = process.platform === "win32";
 const START_TIMEOUT_MS = 180_000; // npx may download the package first
 const inHome = (...parts) => join(homedir(), ...parts);
 
-// Clients this command can set up. `saved` is where a client with its own add
-// command keeps its servers. An older entry is updated there, since `claude mcp
-// add` refuses one and `codex mcp add` and `gemini mcp add` drop its environment.
-// `folder` exists once the app has run.
+// Clients this command can set up. `saved` is where a client keeps its servers
+// when it has its own add command or a variable that moves its settings. An older
+// entry is updated there, since `claude mcp add` refuses one and `codex mcp add`
+// and `gemini mcp add` drop its environment. `folder` exists once the app has run.
+// COPILOT_HOME replaces ~/.copilot. GEMINI_CLI_HOME replaces the home folder, so
+// .gemini is still inside it. `note` is a step the app itself may ask for before it uses the server.
 const CLIENTS = {
   "claude-code": { saved: () => join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json") },
   codex: { saved: () => join(process.env.CODEX_HOME || inHome(".codex"), "config.toml") },
-  gemini: { saved: () => inHome(".gemini", "settings.json") },
-  cursor: { folder: () => inHome(".cursor") },
-  vscode: { folder: () => inHome(".vscode") },
+  gemini: {
+    saved: () => join(resolve(process.env.GEMINI_CLI_HOME || homedir()), ".gemini", "settings.json"),
+    note: `Gemini CLI keeps ${LOCAL_NAME} off in a folder you have not trusted. If it asks, choose Trust folder only for a project you trust.`,
+  },
+  cursor: {
+    folder: () => inHome(".cursor"),
+    note: `If Cursor asks, review ${LOCAL_NAME} before you approve it. To enable it in a terminal, run cursor-agent mcp enable ${LOCAL_NAME}.`,
+  },
+  vscode: {
+    folder: () => inHome(".vscode"),
+    saved: () => process.env.COPILOT_HOME ? join(resolve(process.env.COPILOT_HOME), "mcp-config.json") : settingsFile("vscode"),
+  },
   "claude-desktop": { folder: () => dirname(settingsFile("claude-desktop")) },
 };
 export const INSTALL_CLIENTS = Object.keys(CLIENTS);
+// The names people and our docs use, where they differ from the id.
+const ALIASES = { "vs-code": "vscode", "codex-cli": "codex", "gemini-cli": "gemini" };
 
 function settingsFile(id) {
   const { files } = clientSetup(id).local;
@@ -63,6 +76,7 @@ async function readOrNull(file) {
 const OURS = { command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args] };
 // Keep what the person added, such as env. An entry that starts no command is another kind of server.
 const updated = (old, ours) => ({ ...(typeof old?.command === "string" ? old : {}), ...ours });
+const isToolList = (value) => Array.isArray(value) && value.every((name) => typeof name === "string");
 const withoutComments = (text) => text.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, "$1");
 
 const TOML_STRING = `"(?:[^"\\\\\n]|\\\\.)*"|'[^'\n]*'`;
@@ -99,28 +113,41 @@ async function planClient(id) {
   if (local.command && !onPath(program(id))) {
     return { ...plan, status: "failed", message: `The ${program(id)} command was not found. Install ${name} first.` };
   }
-  const add = { ...plan, status: "planned", command: local.command };
   const config = local.config ?? { mcpServers: { [LOCAL_NAME]: OURS } };
   const [[key, servers]] = Object.entries(config);
-  const ours = servers[LOCAL_NAME];
+  const ours = { ...servers[LOCAL_NAME] };
   // Follow a link, so a settings file kept in a dotfiles folder stays one.
   const saved = CLIENTS[id].saved?.() ?? settingsFile(id);
-  const file = await realpath(saved).catch(() => saved);
+  let file = saved, dangling = false;
+  try {
+    file = await realpath(saved);
+  } catch (err) {
+    dangling = err?.code === "ENOENT" && await lstat(saved).then(() => true, () => false);
+  }
   const refuse = (why, entry = JSON.stringify(config)) => ({
-    ...plan, file, status: "failed", message: `${why} Nothing was changed. Add this yourself: ${entry}`,
+    ...plan, file, status: "failed", message: `${why} Nothing was changed.${entry ? " Add this yourself: " + entry : ""}`,
   });
+  if (dangling) return refuse(`${file} is a link to a file that does not exist. Restore that file or remove the link, then try again.`, null);
   let before;
   try {
     before = await readOrNull(file);
   } catch {
     return refuse(`${file} could not be read.`);
   }
+  // Replacing a file needs only a writable folder, so a read-only file has to be refused here.
+  const readOnly = before !== null && (
+    ((await stat(file)).mode & 0o222) === 0 ||
+    !await access(file, constants.W_OK).then(() => true, () => false)
+  );
+  const add = readOnly ? refuse(`${file} is read-only.`, local.toml) : { ...plan, file, before, status: "planned", command: local.command };
 
   if (id === "codex") {
     const { old, after } = codexEntry(before ?? "") ?? { old: null };
     if (old === null) return add;
-    if (!after) return refuse(`${file} has a ${LOCAL_NAME} entry this command cannot read.`, `command = "${OURS.command}", args = ${JSON.stringify(OURS.args)}`);
+    const values = `command = "${OURS.command}", args = ${JSON.stringify(OURS.args)}`;
+    if (!after) return refuse(`${file} has a ${LOCAL_NAME} entry this command cannot read.`, values);
     if (isDeepStrictEqual(old, OURS)) return { ...plan, file, status: "current" };
+    if (readOnly) return refuse(`${file} is read-only.`, values);
     return { ...plan, file, status: "planned", before, after, entry: OURS, old, action: "update" };
   }
 
@@ -133,15 +160,31 @@ async function planClient(id) {
     try {
       settings = JSON.parse(withoutComments(text));
     } catch {
-      if (local.command && !text.includes(`"${LOCAL_NAME}"`)) return add;
+      if (id === "claude-code" && !text.includes(`"${LOCAL_NAME}"`)) return add;
+      // The entry may be in there with a shorter tools list, so never suggest replacing that.
+      if (ours.tools && text.includes(`"${LOCAL_NAME}"`)) {
+        return refuse(`${file} is not plain JSON. Fix the JSON and try again. If you already have a "tools" list there, keep yours.`, null);
+      }
       return refuse(`${file} is not plain JSON.`);
     }
   }
   const old = settings?.[key]?.[LOCAL_NAME];
-  if (local.command && old === undefined) return add;
+  if (local.command && old === undefined) {
+    // `gemini mcp add` puts a new file in place of the old one, which breaks a link. Edit plain JSON here instead.
+    // With comments only Gemini can edit it, and applyPlan keeps the file mode.
+    const linked = file !== saved && (await lstat(saved)).isSymbolicLink();
+    if (id !== "gemini" || before === null || (!plain && !linked)) return add;
+  }
+  // Which tools an app may use is the person's choice. Keep their list, even an empty one.
+  if (ours.tools && old?.tools !== undefined) {
+    if (!isToolList(old.tools)) {
+      return refuse(`The tools setting for ${LOCAL_NAME} in ${file} is not a list of names.`, '"tools": ["speak"] to allow only speech, or a list of the tools you want');
+    }
+    ours.tools = old.tools;
+  }
   const entry = updated(old, ours);
   if (isDeepStrictEqual(old, entry)) return { ...plan, file, status: "current" };
-  if (!plain) return refuse(`${file} is not plain JSON.`);
+  if (!plain || readOnly) return refuse(`${file} is ${readOnly ? "read-only" : "not plain JSON"}.`, JSON.stringify({ [key]: { [LOCAL_NAME]: ours } }));
   if (!isObject(settings) || !isObject(settings[key] ?? {})) return refuse(`${file} does not have the expected layout.`);
   settings[key] = { ...settings[key], [LOCAL_NAME]: entry };
   const indent = /^[ \t]+(?=")/m.exec(before ?? "")?.[0] ?? "  ";
@@ -167,17 +210,38 @@ function describe(plan) {
 }
 
 async function applyPlan(plan) {
+  // Check the permissions, link target and previous contents again after the prompt.
+  if (!isDeepStrictEqual(await planClient(plan.id), plan)) {
+    throw new Error(`The settings for ${plan.name} changed in the meantime. Run this command again.`);
+  }
   if (plan.command) {
     const [command, ...args] = plan.command.split(" ");
+    // The command runs in the home folder. A relative GEMINI_CLI_HOME must still mean the folder checked above.
+    const env = { ...process.env };
+    if (env.GEMINI_CLI_HOME) env.GEMINI_CLI_HOME = resolve(env.GEMINI_CLI_HOME);
+    const file = plan.file;
+    const gemini = plan.id === "gemini";
+    const mode = gemini && plan.before !== null && !WINDOWS ? (await stat(file)).mode & 0o777 : null;
     try {
-      // Windows installs these commands as .cmd files, which need a shell. The arguments are fixed text.
-      await promisify(execFile)(command, args, { cwd: homedir(), shell: WINDOWS, timeout: 60_000 });
+      const options = { cwd: homedir(), env, timeout: 60_000 };
+      if (gemini && !WINDOWS) {
+        // Gemini replaces the file. Restrict the child alone, from the first byte.
+        await promisify(execFile)("/bin/sh", ["-c", 'umask 077 && exec "$@"', "sh", command, ...args], options);
+      } else {
+        // Windows installs these commands as .cmd files, which need a shell. The arguments are fixed text.
+        await promisify(execFile)(command, args, { ...options, shell: WINDOWS });
+      }
     } catch (err) {
       throw new Error((err.stderr || err.stdout || err.message).trim().split("\n")[0]);
+    } finally {
+      if (mode !== null) await chmod(file, mode);
+    }
+    // Gemini reports success even when it could not save.
+    if (gemini && (await planClient("gemini")).status !== "current") {
+      throw new Error(`Gemini CLI did not save ${LOCAL_NAME} in ${file}. Check that you can write to that folder.`);
     }
     return {};
   }
-  if (await readOrNull(plan.file) !== plan.before) throw new Error(`${plan.file} changed in the meantime. Run this command again.`);
   if (plan.before === null) {
     await atomicWriteFile(plan.file, plan.after);
     return {};
@@ -219,15 +283,18 @@ async function confirm(question, { stdin, stdout }) {
   }
 }
 
-const shown = ({ id, name, status, command, file, backup, message }) => ({ id, name, status, command, file, backup, message });
+const shown = ({ id, name, status, command, file, backup, message }) => ({
+  id, name, status, command, file, backup, message, note: status === "added" || status === "current" ? CLIENTS[id].note : undefined,
+});
 
 /**
  * Plan, confirm, apply and check. `say` prints one block of text for a person.
  * Returns the --json result; `ok` is false when a client or the server failed.
  */
 export async function install({ client, dryRun = false, yes = false, say = () => {}, terminal = null }) {
-  const query = client?.trim().toLowerCase().replace(/[\s_]+/g, "-");
-  if (query && !CLIENTS[query]) {
+  const typed = client?.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const query = ALIASES[typed] ?? typed;
+  if (query && !INSTALL_CLIENTS.includes(query)) {
     throw inputError(`Cannot set up "${client}".`, `Choose ${INSTALL_CLIENTS.join(", ")}. Other apps: https://tooldrawer.app/install`);
   }
   const ids = query ? [query] : INSTALL_CLIENTS.filter(detected);
@@ -272,6 +339,8 @@ export async function install({ client, dryRun = false, yes = false, say = () =>
   }
   say(`It works: ${check.tools.length} tools (${check.tools.join(", ")}).`);
   if (check.version !== VERSION) say(`Your apps will run ToolDrawer ${check.version}. This command is ${VERSION}. Run \`tooldrawer doctor\` to see why.`);
+  const notes = ready.map((plan) => CLIENTS[plan.id].note).filter(Boolean);
+  if (notes.length) say(`\n${notes.join("\n")}`);
   const next = 'Use ToolDrawer to make a voiceover: "The red kite sailed over the dunes."';
   const size = LOCAL_TOOLS.find((tool) => tool.id === "speak").approxSize.match(/~\d+ MB/)[0].slice(1);
   say(`\n${planned.length ? `Restart ${ready.map((plan) => plan.name).join(", ")}, then ask` : "Try asking"}:\n  ${next}\nThe first voiceover downloads a ${size} voice model once.`);

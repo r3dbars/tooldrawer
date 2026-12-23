@@ -214,9 +214,6 @@ export async function cleanAudio({
   let denoiser, take;
   try {
     await queue.fill(WHOLE_SAMPLES + 1);
-    if (!queue.length) {
-      throw inputError("Input audio contains no readable samples.", "Check that the file contains a non-empty audio track.");
-    }
     const long = queue.length > WHOLE_SAMPLES;
     const size = long ? BLOCK_SAMPLES : WHOLE_SAMPLES;
     denoiser = await createDenoiser(signal);
@@ -261,7 +258,7 @@ export async function cleanAudio({
     };
 
     onProgress({ stage: "encode", message: "Writing cleaned WAV", progress: 0.94 });
-    const wavInfo = await writeMonoWav(outPath, pieces(), edit.length, SAMPLE_RATE, { overwrite, inputPaths: [absInput] });
+    const wavInfo = await writeMonoWav(outPath, pieces(), edit.length, SAMPLE_RATE, { overwrite, inputPaths: [absInput], signal });
     onProgress({ stage: "done", message: "Cleaned audio written", progress: 1 });
 
     return {

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +25,8 @@ import {
   readExternalAnalysis,
   reframeAnalysisCacheDir,
   unpackAnalysis,
+  validateAnalysisObject,
+  videoSource,
   writeCachedAnalysis,
   writeExternalAnalysis,
 } from "../packages/tooldrawer/src/core/reframe-analysis-cache.mjs";
@@ -326,6 +328,7 @@ describe("reframe video command", () => {
     const result = await reframeVideo({ inputPath: clip, mode: "fit", offline: true }, parts);
     assert.equal(result.path, path.join(dir, "interview-vertical.mp4"));
     assert.deepEqual([result.layout, result.shots, result.speakerCuts], ["fit", 1, 0]);
+    assert.ok(result.scenes.every(s => s.scene === null), "a later follow edit will look for real scene boundaries");
     assert.deepEqual(seen.options.options, { mode: "fit" });
     assert.deepEqual(asked, []);
     assert.equal(existsSync(process.env.TOOLDRAWER_CACHE_DIR), false, "nothing was put in the cache");
@@ -341,6 +344,17 @@ describe("reframe video errors and facts", () => {
       { durationSec: NaN }, { durationSec: "12" }, { shots: 0 }, { shots: 1.5 }, { speakerCuts: -1 }, { wholePictureScenes: undefined },
       { layout: "single" }, { layout: undefined },
     ]) assert.throws(() => checkReframeFacts(bad && Object.keys(bad).length ? { ...FACTS, ...bad } : bad), /did not come out right/, JSON.stringify(bad));
+  });
+
+  it("passes on scenes without a number and people nobody checked, but no impossible numbers", () => {
+    const numbered = (numbers, edited = true) => SAMPLE_SCENES.map((s, i) => ({ ...s, scene: numbers[i], ...(i === 0 && edited && { edited }) }));
+    const kept = (scenes) => checkReframeFacts({ ...FACTS, scenes }).scenes;
+    for (const numbers of [[null, null, null], [1, null, 2], [null, 2, 5]]) assert.deepEqual(kept(numbered(numbers)).map((s) => s.scene), numbers);
+    for (const numbers of [[2, null, 1], [1, 1, 2], [0, 1, 2], ["1", 2, 3], [undefined, 2, 3]]) assert.throws(() => kept(numbered(numbers)), /did not come out right/, String(numbers));
+    assert.throws(() => kept(numbered([1, null, 2], false)), /did not come out right/, "numbers only go missing after an override");
+    const [scene] = SAMPLE_SCENES, unchecked = { ...scene, people: [{ ...scene.people[0], speaking: null }] };
+    assert.equal(kept([unchecked])[0].people[0].speaking, null);
+    assert.throws(() => kept([{ ...scene, people: [{ ...scene.people[0], speaking: "no" }] }]), /did not come out right/);
   });
 
   it("gives each page failure a fixed exit code", () => {
@@ -696,6 +710,37 @@ describe("reframe video in the page", () => {
     }));
   });
 
+  it("plans the crop a person previews on the website from the same numbers as the command", async (t) => {
+    // The panel checks which way up a spare <video> shows the file. It loads at once here.
+    globalThis.document = { visibilityState: "visible", addEventListener() {}, createElement: () => ({ append() {}, removeAttribute() {}, load() { this.onloadeddata?.(); } }) };
+    t.after(() => { delete globalThis.document; });
+    scene.opened.length = 16;
+    scene.analysis = makeNoisyAnalysis();
+    const raw = structuredClone(scene.analysis), { analysis, plan } = await run({}, { size: 1080 });
+    // The real panel, up to where it starts planning. That step only hands over what it was given.
+    const { outputFiles: [{ text }] } = await build({
+      stdin: { contents: 'export { runReframe } from "./src/tools/reframe-video.js";', resolveDir: fileURLToPath(new URL("../", import.meta.url)) },
+      bundle: true, write: false, format: "esm", platform: "browser", logLevel: "error", loader: { ".css": "empty" },
+      plugins: [{ name: "stand-ins", setup(b) {
+        b.onResolve({ filter: /^\.\/reframe-video\/(media|analyze|edits)\.js$/ }, ({ path }) => ({ path, namespace: "stand-in" }));
+        b.onLoad({ filter: /.*/, namespace: "stand-in" }, () => ({ contents: `const s = globalThis.reframeStandIn;
+          export const openVideo = async () => ({ ...s.opened, input: { dispose() {} } });
+          export const analyzeVideo = async () => s.analysis;
+          export const createEdits = analysis => { throw Object.assign(new Error("planning"), { analysis }); };
+          export const checkPreviewOrientation = async () => true;` }));
+      } }],
+    });
+    const { runReframe } = await import("data:text/javascript;base64," + Buffer.from(text).toString("base64"));
+    scene.analysis = raw;
+    const ctx = { signal: new AbortController().signal, status() {}, show() {}, cleanup() {} };
+    const { analysis: shown } = await runReframe(ctx, [new Blob(["x"])]).then(() => assert.fail("it never planned"), (error) => { if (!error.analysis) throw error; return error; });
+    assert.deepEqual(shown, analysis);
+    const panel = planVideo(shown, { v: 1, mode: "auto", autoSplit: true, overrides: [] });
+    assert.deepEqual(panel.segments.map(({ start, end, layout }) => [start, end, layout]), plan.segments.map(({ start, end, layout }) => [start, end, layout]));
+    const sent = planForAgent(analysis, { size: 1080 }).plan;
+    for (let t = 0; t < 16; t += 0.4) assert.deepEqual(cameraAt(panel, t).views, cameraAt(sent, t).views, `the crop at ${t} s`);
+  });
+
   it("brings no panel, style or report code with it", async () => {
     const { metafile } = await build({
       entryPoints: [AGENT], bundle: true, write: false, format: "esm", platform: "browser", metafile: true, logLevel: "silent",
@@ -881,6 +926,7 @@ describe("agent-plan: scenes, override validation & compilation", () => {
     assert.equal(slideScenes[0].layout, "slides");
     assert.equal(slideScenes[0].speaker, "right");
     assert.equal(slideScenes[0].why, "slides");
+    assert.throws(() => planForAgent(slides, { overrides: [{ scene: 1, offsetX: 0.2 }] }), /offsetX needs/);
 
     // Fit unseen
     const unseenFit = { width: 1920, height: 1080, length: 16, shots: [{ id: "0", start: 0, end: 16 }], tracks: [] };
@@ -956,6 +1002,104 @@ describe("agent-plan: scenes, override validation & compilation", () => {
     }
   });
 
+  // Look, edit one section, then edit another, the way an agent does it.
+  const cutUp = [{ start: 1, end: 3, layout: "fit" }];
+  const framing = (plan, from, to) => {
+    const views = [];
+    for (let t = from; t < to - 1e-6; t += 0.04) views.push(cameraAt(plan, t + 0.02).views);
+    return views;
+  };
+
+  it("a number in any reply points at the scene it was shown with, or there is none", () => {
+    const analysis = makeInterviewAnalysis();
+    const first = planForAgent(analysis).scenes;
+    assert.deepEqual(first.map((s) => s.scene), first.map((_, i) => i + 1));
+
+    const edited = planForAgent(analysis, { overrides: cutUp }).scenes;
+    assert.ok(edited.length > first.length, "the edit cut a scene");
+    assert.ok(edited.some((s) => s.scene === null));
+    for (const shown of edited.filter((s) => s.scene !== null)) {
+      const again = first[shown.scene - 1];
+      assert.deepEqual([shown.start, shown.end], [again.start, again.end], `scene ${shown.scene}`);
+    }
+    // Two scenes joined by an override are no longer either of them.
+    const joined = planForAgent(analysis, { overrides: [{ start: 0, end: 16, layout: "fit" }] }).scenes;
+    assert.deepEqual(joined.map((s) => s.scene), [null]);
+    assert.throws(() => planForAgent(analysis, { overrides: [...cutUp, { scene: edited.length + 1, layout: "fit" }] }),
+      (e) => e.code === "invalid_input" && /out of range.*before any override.*start and end/.test(e.message));
+    assert.throws(() => validateOverrides([{ scene: null, layout: "fit" }]), /send start and end/);
+  });
+
+  it("a second edit changes the section it names and nothing else", () => {
+    const analysis = makeInterviewAnalysis();
+    const one = planForAgent(analysis, { overrides: cutUp });
+    for (const shown of one.scenes) {
+      const target = shown.scene === null ? { start: shown.start, end: shown.end } : { scene: shown.scene };
+      const layout = shown.layout === "fit" ? "follow" : "fit";
+      const two = planForAgent(analysis, { overrides: [...cutUp, { ...target, layout }] });
+      assert.equal(two.plan.segments.find((s) => s.start <= shown.start + 1e-6 && s.end > shown.start + 1e-6).layout, layout === "fit" ? "fit" : "single");
+      assert.deepEqual(framing(two.plan, 0, shown.start), framing(one.plan, 0, shown.start), `before ${shown.start}`);
+      assert.deepEqual(framing(two.plan, shown.end, 16), framing(one.plan, shown.end, 16), `after ${shown.end}`);
+    }
+  });
+
+  it("a rounded range leaves no flash of the old framing beside a cut", () => {
+    const analysis = makeInterviewAnalysis();
+    const { scenes } = planForAgent(analysis), split = scenes.find((s) => s.layout === "split");
+    const edges = (overrides) => planForAgent(analysis, { overrides }).plan.segments.flatMap((s) => [s.start, s.end]);
+    const exact = edges([{ start: split.start, end: split.end, layout: "fit" }]);
+    for (const off of [-0.08, -0.05, -0.02, 0.02, 0.05, 0.08]) {
+      assert.deepEqual(edges([{ start: split.start + off, end: split.end + off, layout: "fit" }]), exact, `off by ${off}`);
+    }
+    // The edge of an earlier override is a cut too.
+    assert.deepEqual(edges([...cutUp, { start: 3.05, end: 3.8, layout: "split" }]), edges([...cutUp, { start: 3, end: 3.8, layout: "split" }]));
+    // Farther away is a choice, and a very short range is never swallowed.
+    const [range] = resolveOverrides(analysis, { overrides: [{ start: split.start + 0.2, end: split.end, layout: "fit" }] });
+    assert.equal(range.from, split.start + 0.2);
+    const [brief] = resolveOverrides(analysis, { overrides: [{ start: split.start - 0.04, end: split.start + 0.04, layout: "fit" }] });
+    assert.deepEqual([brief.from, brief.to], [split.start - 0.04, split.start + 0.04]);
+  });
+
+  it("refuses to move a second panel that is not there", () => {
+    const analysis = makeInterviewAnalysis();
+    const splitNumber = planForAgent(analysis).scenes.find((s) => s.layout === "split").scene;
+    const nudge = { scene: 1, offsetX: 0.2, panel: 1 };
+    const refused = (overrides, pattern, from = analysis) =>
+      assert.throws(() => planForAgent(from, { overrides }), (e) => e.code === "invalid_input" && pattern.test(e.message), JSON.stringify(overrides));
+    refused([nudge], /Override 1: panel 1 needs a split screen, and 0–\S+s has none/);
+    refused([{ ...nudge, speaker: "right" }], /panel 1 cannot be combined with speaker/);
+    const alone = { ...analysis, tracks: analysis.tracks.slice(0, 1) };
+    refused([{ ...nudge, layout: "split" }], /needs two people/, alone);
+    // Fine on a split screen, in either order, and when a later override replaces it.
+    for (const overrides of [
+      [{ ...nudge, scene: splitNumber }],
+      [{ ...nudge, layout: "split" }],
+      [nudge, { scene: 1, layout: "split" }],
+      [{ ...nudge, scene: splitNumber }, { scene: splitNumber, layout: "fit" }],
+    ]) assert.ok(planForAgent(analysis, { overrides }).scenes.length, JSON.stringify(overrides));
+  });
+
+  it("only nudges ranges with a crop, even when the layout comes from another edit", () => {
+    const analysis = makeInterviewAnalysis();
+    const nudge = { scene: 1, panel: 0, offsetX: 0.25 };
+    const fit = { scene: 1, layout: "fit" };
+    const follow = { scene: 1, layout: "follow" };
+    assert.throws(() => planForAgent(analysis, { mode: "fit", overrides: [nudge] }), /offsetX needs/);
+    assert.throws(() => planForAgent(analysis, { overrides: [fit, nudge] }), /Override 2.*offsetX needs/);
+    const a = planForAgent(analysis, { overrides: [fit, nudge, follow] });
+    const b = planForAgent(analysis, { overrides: [fit, follow, nudge] });
+    assert.deepEqual(framing(a.plan, 0, 4), framing(b.plan, 0, 4));
+    assert.notDeepEqual(framing(a.plan, 0, 4), framing(planForAgent(analysis).plan, 0, 4));
+    assert.equal(planForAgent(analysis, { overrides: [nudge, fit] }).scenes[0].layout, "fit");
+  });
+
+  it("says null, not false, when nobody checked who was speaking", () => {
+    const analysis = makeInterviewAnalysis();
+    const unheard = { ...analysis, tracks: analysis.tracks.map((t) => ({ ...t, frames: t.frames.map((f) => ({ ...f, asdScore: null })) })) };
+    for (const { people } of planForAgent(unheard).scenes) assert.deepEqual(people.map((p) => p.speaking), [null, null]);
+    assert.ok(planForAgent(analysis).scenes.some(({ people }) => people.some((p) => p.speaking === false)), "checked and silent stays false");
+  });
+
   it("mode fit with follow override requires analysis and follows only inside that range", () => {
     const overrides = [{ start: 0, end: 4, layout: "follow" }];
     assert.equal(overridesNeedAnalysis(overrides), true);
@@ -1020,6 +1164,14 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     const k1 = await computeAnalysisKey(bigFile, origins);
     const kSame = await computeAnalysisKey(bigFile, origins);
     assert.equal(k1.key, kSame.key);
+
+    // Two exports can share their intro, credits, size and timestamp.
+    const otherFile = path.join(dir, "different-middle.mp4");
+    const sameEnds = Buffer.from(content);
+    sameEnds[100_000] ^= 1;
+    await writeFile(otherFile, sameEnds);
+    for (const file of [bigFile, otherFile]) await utimes(file, 1e9, 1e9);
+    assert.notEqual((await computeAnalysisKey(bigFile, origins)).key, (await computeAnalysisKey(otherFile, origins)).key);
 
     // Changing first 64 KiB changes key
     const headMod = Buffer.from(content);
@@ -1140,11 +1292,14 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     assert.equal(await readCachedAnalysis(key), null);
     assert.equal(existsSync(path.join(reframeAnalysisCacheDir(), `${key}.json.gz`)), false);
 
-    // A copy of a cache file, and a plain file from an earlier version, both work as --analysis-in.
-    for (const [name, data] of [["copy.json.gz", bytes], ["plain.json", JSON.stringify(rounded)]]) {
+    // A saved plan can be packed or plain. Only a plan tied to this video may be reused.
+    const bound = { ...rounded, source: await videoSource(clip) };
+    for (const [name, data] of [["copy.json.gz", encodeCacheEnvelope(bound, meta)], ["plain.json", JSON.stringify(bound)]]) {
       await writeFile(path.join(dir, name), data);
-      assert.deepEqual((await readExternalAnalysis(path.join(dir, name))).analysis, rounded, name);
+      assert.deepEqual((await readExternalAnalysis(path.join(dir, name), clip)).analysis, rounded, name);
     }
+    await writeFile(path.join(dir, "unbound.json.gz"), bytes);
+    await assert.rejects(readExternalAnalysis(path.join(dir, "unbound.json.gz"), clip), /does not say which video/);
   });
 
   it("never saves or reuses an analysis whose speaker check failed", async () => {
@@ -1187,6 +1342,13 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     const analysisOut = path.join(dir, "partial.json");
     const first = await reframeVideo({ inputPath: clip, analysisOut }, parts(poisoned));
     assert.deepEqual([first.speakerChecked, first.speakerCheckedTo, first.fallbacks], [false, 9.52, failed]);
+    assert.deepEqual(first.scenes, SAMPLE_SCENES.map(s => ({ ...s, scene: null })), "offer time ranges only until the speaker check finishes");
+    const lookup = await reframeVideo({ inputPath: clip, analysisIn: analysisOut, analyzeOnly: true });
+    assert.ok(lookup.scenes.every(s => s.scene === null), "a supplied partial analysis is no more reliable");
+    const edit = overrides => reframeVideo({ inputPath: clip, analysisIn: analysisOut, analyzeOnly: true, overrides });
+    await assert.rejects(edit([{ scene: 1, layout: "fit" }]), /Scene numbers are unavailable/);
+    const { start, end } = lookup.scenes[0];
+    assert.equal((await edit([{ start, end, layout: "fit" }])).scenes[0].layout, "fit");
     assert.equal(existsSync(first.path), true);
     assert.equal(existsSync(file), false, "nothing was kept");
     assert.equal(JSON.parse(await readFile(analysisOut)).speakerChecked, false, "a file somebody asked for says so too");
@@ -1194,7 +1356,40 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     const second = await reframeVideo({ inputPath: clip, overwrite: true }, parts({ ...poisoned, speakerChecked: true, speakerCheckedTo: undefined }));
     assert.deepEqual([second.analysisCached, seen[1].server.analysisBytes, seen[1].options.captureAnalysis], [false, null, true], "the next run checks again");
     assert.deepEqual(["speakerChecked", "speakerCheckedTo", "fallbacks"].filter((name) => name in second), [], "a good run says nothing");
+    assert.deepEqual(second.scenes, SAMPLE_SCENES);
     assert.equal(existsSync(file), true, "and a whole analysis is kept");
+  });
+
+  it("keeps the earlier analysis until a requested MP4 has been saved", async () => {
+    const analysisIn = path.join(dir, "input.json"), analysisOut = path.join(dir, "scenes.json");
+    const outputPath = path.join(dir, "vertical.mp4");
+    await writeExternalAnalysis(analysisIn, makeInterviewAnalysis(), await videoSource(clip));
+    for (const overwrite of [false, true]) {
+      if (overwrite) {
+        await writeFile(analysisOut, "old analysis");
+        await writeFile(outputPath, "old video");
+      }
+      const job = { inputPath: clip, analysisIn, analysisOut, outputPath, overwrite };
+      await assert.rejects(reframeVideo(job, stage({ size: MP4.length + 1 }).parts), /did not come out right/);
+      if (overwrite) {
+        assert.equal(await readFile(analysisOut, "utf8"), "old analysis");
+        assert.equal(await readFile(outputPath, "utf8"), "old video");
+      } else {
+        assert.equal(existsSync(analysisOut), false);
+        assert.equal(existsSync(outputPath), false);
+      }
+    }
+    const done = await reframeVideo({ inputPath: clip, analysisIn, analysisOut, outputPath, overwrite: true }, stage().parts);
+    assert.equal(done.analysisPath, analysisOut);
+    assert.deepEqual(await readFile(outputPath), MP4);
+    assert.deepEqual(await readFile(analysisOut), await readFile(analysisIn));
+  });
+
+  it("keeps only times when an unreliable analysis is used, even with a finished speaker check", () => {
+    const uncertain = { ...FACTS, speakerChecked: true, doubtful: true };
+    assert.deepEqual(checkReframeFacts(uncertain).scenes, SAMPLE_SCENES.map(s => ({ ...s, scene: null })));
+    assert.throws(() => checkReframeFacts(uncertain, { overrides: [{ scene: 1, layout: "fit" }] }), /Scene numbers are unavailable/);
+    assert.equal(uncertain.scenes[0].scene, 1, "validation does not mutate the planner input");
   });
 
   it("never saves or reuses an analysis made while the graphics were failing", async () => {
@@ -1236,20 +1431,20 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     }
   });
 
-  it("looks at the video again when a saved analysis passes every check but cannot be planned from", async () => {
+  it("looks at the video again if the saved analysis contains a missing frame", async () => {
     const { origins } = pins(), meta = await computeAnalysisKey(clip, origins), file = path.join(reframeAnalysisCacheDir(), `${meta.key}.json.gz`);
     const good = makeInterviewAnalysis(), odd = { ...good, tracks: good.tracks.map((track) => ({ ...track, frames: [null] })) };
     for (const analyzeOnly of [true, false]) {
       await writeCachedAnalysis(meta.key, encodeCacheEnvelope(odd, meta));
-      assert.ok(await readCachedAnalysis(meta.key), "nothing looks wrong with it");
+      assert.ok(existsSync(file), "the cache holds a damaged entry");
       const { seen, parts } = stage();
       const made = await reframeVideo({ inputPath: clip, analyzeOnly, overwrite: true }, { ...parts, origins });
       assert.deepEqual([made.analysisCached, seen.server.analysisBytes, seen.options.captureAnalysis, existsSync(file)], [false, null, true, false]);
       // Somebody's own file is their choice, so they hear about it.
-      await writeFile(path.join(dir, "odd.json"), JSON.stringify(odd));
+      await writeFile(path.join(dir, "odd.json"), JSON.stringify({ ...odd, source: await videoSource(clip) }));
       const own = stage();
       await assert.rejects(reframeVideo({ inputPath: clip, analyzeOnly, overwrite: true, analysisIn: path.join(dir, "odd.json") }, own.parts),
-        { exitCode: EXIT_CODES.INPUT, message: "The analysis file is damaged." });
+        { exitCode: EXIT_CODES.INPUT, message: /Not a valid analysis file/ });
       assert.equal(own.seen.launch, undefined, "before Chrome opens");
     }
     // A wrong override is told before Chrome opens too, and costs nobody the saved analysis.
@@ -1268,7 +1463,8 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
       assert.equal(code, 0, said.err);
       return said;
     };
-    await writeFile(file, JSON.stringify({ ...makeInterviewAnalysis(), hasAudio: true, speakerChecked: false, speakerCheckedTo: 69.9 }));
+    const source = await videoSource(clip);
+    await writeFile(file, JSON.stringify({ ...makeInterviewAnalysis(), source, hasAudio: true, speakerChecked: false, speakerCheckedTo: 69.9 }));
     for (const args of [[], ["--quiet"], ["--json"]]) assert.match((await ask(...args)).err, /^Warning: Couldn't check who is speaking after 1:09, .*largest face/m, args.join());
     const { speakerChecked, speakerCheckedTo, fallbacks, warning } = JSON.parse((await ask("--json", "--quiet")).out);
     assert.deepEqual([speakerChecked, speakerCheckedTo], [false, 69.9]);
@@ -1277,7 +1473,7 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
 
     // No sound means nobody to hear, which is no failure.
     for (const change of [{ hasAudio: false, speakerChecked: false }, { hasAudio: true, speakerChecked: true }, {}]) {
-      await writeFile(file, JSON.stringify({ ...makeInterviewAnalysis(), ...change }));
+      await writeFile(file, JSON.stringify({ ...makeInterviewAnalysis(), source, ...change }));
       const { out, err } = await ask("--json");
       assert.doesNotMatch(err, /Warning/);
       assert.deepEqual(["speakerChecked", "warning"].filter((name) => name in JSON.parse(out)), []);
@@ -1297,6 +1493,10 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     };
 
     const analysisOut = path.join(dir, "dumped-analysis.json");
+    for (const override of [{ scene: 999, layout: "fit" }, { start: 99, end: 120, layout: "follow" }, { scene: 1, speaker: "absent" }]) {
+      await assert.rejects(reframeVideo({ inputPath: clip, analyzeOnly: true, overrides: [override] }, parts),
+        { code: "invalid_input", hint: /analyzeOnly|--analyze-only/ });
+    }
     const inspected = await reframeVideo({
       inputPath: clip,
       analyzeOnly: true,
@@ -1312,7 +1512,7 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     assert.equal(inspected.scenes[0].edited, true);
 
     // External --analysis-in also skips Chrome even with useAnalysisCache: false
-    const loaded = await readExternalAnalysis(analysisOut);
+    const loaded = await readExternalAnalysis(analysisOut, clip);
     assert.equal(loaded.analysis.width, 1920);
     const fromExt = await reframeVideo({
       inputPath: clip,
@@ -1389,7 +1589,132 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     assert.equal(seen.lastEval.captureAnalysis, undefined);
 
     // writeExternalAnalysis refuses overwriting input file
-    await assert.rejects(writeExternalAnalysis(clip, analysis, { overwrite: true, inputPaths: [clip] }), /is the input file/);
+    await assert.rejects(writeExternalAnalysis(clip, analysis, await videoSource(clip), { overwrite: true, inputPaths: [clip] }), /is the input file/);
+  });
+
+  it("refuses a saved analysis of another video before Chrome opens, for a look and for a save", async () => {
+    const { seen, parts } = stage();
+    const saved = path.join(dir, "scenes.json");
+    await writeExternalAnalysis(saved, makeInterviewAnalysis(), await videoSource(clip));
+
+    // Same size on disk, and nothing about its shape or length can be known here.
+    const other = path.join(dir, "other.mov");
+    await writeFile(other, "b video");
+    const wrong = { code: "invalid_input", message: /made from a different video/, hint: /--analysis-out/ };
+    for (const options of [{ analyzeOnly: true }, { analyzeOnly: true, mode: "fit" }, { outputPath: path.join(dir, "o.mp4") }]) {
+      await assert.rejects(reframeVideo({ inputPath: other, analysisIn: saved, ...options }, parts), wrong);
+    }
+    assert.equal(seen.launch, undefined, "Chrome never opened");
+    assert.equal(existsSync(path.join(dir, "o.mp4")), false);
+
+    // The same video under another name and date still matches.
+    const moved = path.join(dir, "renamed.mov");
+    await copyFile(clip, moved);
+    await utimes(moved, new Date(0), new Date(0));
+    const looked = await reframeVideo({ inputPath: moved, analysisIn: saved, analyzeOnly: true }, parts);
+    assert.equal(looked.analysisCached, true);
+    assert.equal(seen.launch, undefined);
+    await reframeVideo({ inputPath: moved, analysisIn: saved, outputPath: path.join(dir, "m.mp4") }, parts);
+    assert.deepEqual(JSON.parse(seen.server.analysisBytes), makeInterviewAnalysis(), "the page gets the plain analysis");
+
+    // One changed byte in the middle of a long file is another video.
+    const long = path.join(dir, "long.mov"), bytes = Buffer.alloc(400_000, 1);
+    await writeFile(long, bytes);
+    await writeExternalAnalysis(saved, makeInterviewAnalysis(), await videoSource(long), { overwrite: true });
+    bytes[200_000] = 2;
+    await writeFile(long, bytes);
+    await assert.rejects(readExternalAnalysis(saved, long), { message: /made from a different video/ });
+
+    const stop = AbortSignal.abort();
+    await assert.rejects(videoSource(long, stop), { name: "AbortError" });
+  });
+
+  it("refuses an analysis file that does not say which video it came from", async () => {
+    const old = path.join(dir, "old.json");
+    const { bytes, sha256 } = await videoSource(clip);
+    for (const source of [undefined, null, {}, { bytes }, { bytes, sha256: "x" }, { bytes: String(bytes), sha256 }]) {
+      await writeFile(old, JSON.stringify({ ...makeInterviewAnalysis(), source }));
+      await assert.rejects(reframeVideo({ inputPath: clip, analysisIn: old, analyzeOnly: true }), {
+        code: "invalid_input", message: /does not say which video/,
+      });
+    }
+  });
+
+  it("ties a fresh --analysis-out file to the video as it was before the look", async () => {
+    const gz = gzipSync(Buffer.from(JSON.stringify(makeInterviewAnalysis())));
+    const { analyzedOnly, width, height, ...look } = { ...FACTS, analyzedOnly: true };
+    const run = (analysisOut, during) => reframeVideo({ inputPath: clip, analyzeOnly: true, analysisOut, useAnalysisCache: false }, stage({
+      made: gz, work: async () => { await during?.(); return { facts: { ...look, analyzedOnly }, hasAnalysis: true }; },
+    }).parts);
+
+    const good = path.join(dir, "good.json");
+    assert.equal((await run(good)).analysisPath, good);
+    assert.deepEqual((await readExternalAnalysis(good, clip)).analysis, makeInterviewAnalysis());
+
+    const stale = path.join(dir, "stale.json");
+    await run(stale, () => writeFile(clip, "another video"));
+    await assert.rejects(readExternalAnalysis(stale, clip), { message: /made from a different video/ });
+  });
+
+  it("refuses a damaged analysis file and drops a damaged cache entry instead of planning from it", async () => {
+    const { origins } = pins();
+    const change = (edit) => { const a = makeInterviewAnalysis(); return edit(a) ?? a; };
+    const damaged = {
+      "a list": [],
+      "an empty track": change((a) => { a.tracks = [{}]; }),
+      "a null track": change((a) => { a.tracks = [null]; }),
+      "frames that are not a list": change((a) => { a.tracks[0].frames = {}; }),
+      "a null frame": change((a) => { a.tracks[0].frames[3] = null; }),
+      "a frame without a time": change((a) => { delete a.tracks[0].frames[3].t; }),
+      "frames out of order": change((a) => { a.tracks[0].frames.reverse(); }),
+      "text in a box": change((a) => { a.tracks[0].frames[3].faceBox.x = "480"; }),
+      "half a box": change((a) => { delete a.tracks[0].frames[3].personBox.w; }),
+      "one eye": change((a) => { a.tracks[0].frames[3].eyes = [{ x: 1, y: 1 }]; }),
+      "two tracks with one name": change((a) => { a.tracks[1].id = a.tracks[0].id; }),
+      "a track in no shot": change((a) => { a.tracks[0].shot = "s9"; }),
+      "no shots": change((a) => { a.shots = []; }),
+      "no shots in a single frame": change((a) => { a.duration = 0.04; a.tracks = []; a.shots = []; }),
+      "a null shot": change((a) => { a.shots = [null]; }),
+      "a shot without an end": change((a) => { delete a.shots[0].end; }),
+      "shots that stop early": change((a) => { a.shots[0].end = 9; }),
+      "shots with a gap": change((a) => { a.shots = [{ id: "s0", start: 0, end: 4 }, { id: "s1", start: 6, end: 16 }]; }),
+      "a webcam without a place": change((a) => { a.shots[0].content = { screen: {}, webcam: { trackId: "s0p1" } }; }),
+      "an endless video": change((a) => { a.duration = a.shots[0].end = 1e12; }),
+      "sound that is not a list": change((a) => { a.audio.vad = "loud"; }),
+      "sound without a step": change((a) => { delete a.audio.hop; }),
+    };
+    const source = await videoSource(clip), file = path.join(dir, "damaged.json"), meta = await computeAnalysisKey(clip, origins);
+    const entry = path.join(reframeAnalysisCacheDir(), `${meta.key}.json.gz`);
+    for (const [name, analysis] of Object.entries(damaged)) {
+      await writeFile(file, JSON.stringify(Array.isArray(analysis) ? analysis : { ...analysis, source }));
+      await assert.rejects(reframeVideo({ inputPath: clip, analysisIn: file, analyzeOnly: true }), {
+        code: "invalid_input", message: /^Not a valid analysis file/,
+      }, name);
+
+      // Insert the damaged value directly. The packer assumes well-formed tracks.
+      await writeCachedAnalysis(meta.key, gzipSync(JSON.stringify({ v: 1, ...meta, createdAt: Date.now(), analysis })));
+      const { seen, parts } = stage({ work: () => ({ facts: { ...FACTS, analyzedOnly: true } }) });
+      const again = await reframeVideo({ inputPath: clip, analyzeOnly: true }, { ...parts, origins });
+      assert.equal(again.analysisCached, false, name);
+      assert.ok(seen.launch, `${name}: looks at the video again`);
+      assert.equal(existsSync(entry), false, `${name}: the entry is gone`);
+    }
+  });
+
+  it("accepts everything the analyzer can leave out or mark as unknown", () => {
+    const a = makeInterviewAnalysis();
+    Object.assign(a, { fps: null, hasAudio: true, speakerChecked: false, out: { w: 1080, h: 1920 }, audio: { hop: 0.04, vad: [], rms: [] } });
+    a.shots = [
+      { id: 0, start: 0, end: 8.02, cleanTo: 7.9 },
+      { id: 1, start: 8.02, end: 16, cleanFrom: 8.2, content: { screen: {}, webcam: { trackId: "s1p1", rect: { x: 0, y: 0, w: 300, h: 200 } } } },
+    ];
+    Object.assign(a.tracks[0], { shot: 0, id: "s0p1" });
+    Object.assign(a.tracks[1], { shot: 1, id: "s1p1", kind: "object" });
+    Object.assign(a.tracks[0].frames[0], { faceBox: null, eyes: null, asdScore: null });
+    Object.assign(a.tracks[0].frames[1], { personBox: null, eyes: [{ x: 1, y: 2 }, { x: 3, y: 4 }] });
+    assert.equal(validateAnalysisObject(a), true);
+    assert.equal(validateAnalysisObject({ ...a, tracks: [], audio: undefined }), true);
+    assert.ok(planForAgent(a).scenes.length);
   });
 
   it("never leaks inputPath, scenes, overrides or analysisPath into lab diagnostics", async () => {
@@ -1399,7 +1724,7 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     const canaryInput = path.join(dir, "CANARY_SECRET_INTERVIEW_NAME.mp4");
     await writeFile(canaryInput, "video");
     const canaryAnalysis = path.join(dir, "CANARY_ANALYSIS_FILE.json");
-    await writeExternalAnalysis(canaryAnalysis, makeInterviewAnalysis(), { inputPaths: [canaryInput] });
+    await writeExternalAnalysis(canaryAnalysis, makeInterviewAnalysis(), await videoSource(canaryInput), { inputPaths: [canaryInput] });
 
     const runResult = await new Promise((resolve, reject) => {
       execFile(
@@ -1450,9 +1775,32 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     });
     assert.equal(okResult.code, 0, okResult.stderr);
 
+    // The same analysis with another video is refused, and the report still holds no name or hash.
+    const otherVideo = path.join(dir, "CANARY_OTHER_VIDEO.mp4");
+    await writeFile(otherVideo, "movie");
+    const refused = await new Promise((resolve) => {
+      execFile(
+        process.execPath,
+        [CLI_BIN, "reframe-video", otherVideo, "--analyze-only", "--analysis-in", canaryAnalysis, "--json"],
+        {
+          env: {
+            ...process.env,
+            HOME: fakeHome,
+            USERPROFILE: fakeHome,
+            TOOLDRAWER_CACHE_DIR: path.join(fakeHome, "cache"),
+            TOOLDRAWER_DIAGNOSTICS: "lab",
+          },
+        },
+        (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
+      );
+    });
+    assert.equal(refused.code, 2, refused.stderr);
+    assert.match(JSON.parse(refused.stdout).error.message, /made from a different video/);
+
     const labLog = await readFile(path.join(labDir, "cli-lab.jsonl"), "utf8");
     const rows = labLog.trim().split("\n").map((line) => JSON.parse(line));
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 3);
+    for (const video of [canaryInput, otherVideo]) assert.equal(labLog.includes((await videoSource(video)).sha256), false);
     assert.equal(labLog.includes("CANARY_"), false, "no canary string may appear in diagnostics");
     for (const row of rows) {
       for (const forbidden of ["scenes", "overrides", "analysisPath", "inputPath"]) {

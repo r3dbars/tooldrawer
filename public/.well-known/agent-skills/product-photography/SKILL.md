@@ -14,7 +14,7 @@ Use only the chosen files. Confirm the destination and permission to run downloa
 ```sh
 set -eu
 mkdir result
-td() { npx -y --package=tooldrawer@0.6.0 tooldrawer "$@"; }
+td() { if command -v tooldrawer >/dev/null; then tooldrawer "$@"; else npx -y tooldrawer@latest "$@"; fi; }
 td upscale product.png -o result/enlarged.png --json
 td cutout result/enlarged.png --bg transparent -o result/large.png --json
 ```
@@ -27,7 +27,7 @@ If the subject already has a clear background, just enlarge it. For an outlined 
 
 ## Several products
 
-Use one batch instead of repeating these calls. Look for the local `run_batch` tool, or check that `npx -y tooldrawer batch --help` succeeds. Then run:
+Use one batch instead of repeating these calls. It needs 0.9.0 or later. Look for the local `run_batch` tool, or check that `npx -y tooldrawer batch --help` succeeds. Then run:
 
 `npx -y tooldrawer batch ./products --steps upscale,cutout -o listing --json`
 

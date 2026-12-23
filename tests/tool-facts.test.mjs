@@ -19,6 +19,15 @@ const get = async (path, type = "text") => (await worker.fetch(new Request("http
 const sent = file => file.compact?.bytes ?? file.gzip ?? file.bytes;
 const total = id => Object.values(models[id].files).reduce((sum, file) => sum + sent(file), 0) / 1e6;
 
+test("the website offers 4× and discovery distinguishes the chat and local 3× results", async () => {
+  const { tools } = await get("/tools.json", "json");
+  const upscale = tools.find(t => t.id === "upscale");
+  assert.match(upscale.tagline, /4× on the web.*3× in chat.*command line/);
+  assert.match(TOOLS_CATALOG.find(t => t.id === "upscale").tagline, /three times/);
+  assert.match(await get("/tools"), /Image Upscaler<\/h2><p>Enlarge a small photo to four times/);
+  assert.match(await get("/"), /Compare the illustration at original and four times the resolution/);
+});
+
 test("published download sizes match the pinned model files", () => {
   const kokoro = models["Kokoro-82M-v1.0-ONNX"].files;
   const range = [kokoro["onnx/model.onnx"], kokoro["onnx/model_quantized.onnx"]].map(file => Math.round(sent(file) / 1e6));
@@ -83,6 +92,10 @@ test("voice counts say how many each surface offers", async () => {
 test("downloads are named after the source file", () => {
   assert.equal(outputName("blue mug.jpg", "cutout.png"), "blue-mug-cutout.png");
   assert.equal(outputName("interview.final.m4a", "clean.wav"), "interview.final-clean.wav");
+  const source = "Réunion équipe (final) v2.mp3";
+  for (const form of ["NFC", "NFD"]) {
+    assert.equal(outputName(source.normalize(form), "transcript.txt"), "Reunion-equipe-final-v2-transcript.txt");
+  }
   assert.equal(outputName("logo.png", "upscaled.png", "enlarged-3x.png"), "logo-upscaled.png");
   assert.equal(outputName(undefined, "upscaled.png", "enlarged-3x.png"), "enlarged-3x.png");
   assert.equal(outputName("会議.wav", "clean.wav"), "clean.wav");

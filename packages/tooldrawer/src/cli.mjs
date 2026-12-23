@@ -10,6 +10,7 @@ import { receiptFor } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
+import { LOCAL_NAME } from "./shared/connectors.js";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
@@ -18,7 +19,13 @@ const COMMAND_ALIASES = new Map([
   ["run_batch", "batch"],
 ]);
 
+const REMOVE_SERVER = `To disconnect an app, remove ${LOCAL_NAME} from its MCP settings and restart it.`;
+const REMOVE_GLOBAL = "If you installed the CLI globally with npm, run `npm uninstall -g tooldrawer`.";
+
 function unknownCommandError(name) {
+  if (name.toLowerCase() === "uninstall") {
+    return inputError("ToolDrawer has no uninstall command. Nothing changed.", `${REMOVE_SERVER} ${REMOVE_GLOBAL}`);
+  }
   const retired = retiredCommand(name);
   if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name);
@@ -214,7 +221,7 @@ function mainHelpText() {
     "",
     "Utility & Agent Commands:",
     "  install       Add ToolDrawer to the AI apps on this computer",
-    `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools)`,
+    `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools plus run_batch)`,
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
     "  cache         Prepare verified models for offline use, inspect or clear the cache",
@@ -355,7 +362,7 @@ const COMMAND_HELP = {
     "The whole video is re-encoded, even with nothing to cut. A picture too large for",
     "Chrome's encoder is made smaller, and HDR becomes standard color (SDR).",
     "Doubtful cuts, such as a pause where the picture changes, stay in the video and are",
-    "counted in `held`.",
+    "counted in `held`. Time before the first word and after the last always stays in.",
     "",
     "Options:",
     "  -o, --out <path>     Output MP4 path (default: <name>-edited.mp4)",
@@ -380,9 +387,9 @@ const COMMAND_HELP = {
     "that follows whoever is speaking. The length and sound stay the same, and so does",
     "the original file.",
     "",
-    "Needs desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
-    "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
-    "command stops. Chrome runs in the background and opens no window.",
+    "Needs desktop Google Chrome with H.264 encoding. Chrome on Linux can often copy",
+    "compatible AAC sound or save silent videos. Other audio may need an AAC encoder",
+    "on a Mac or Windows computer. Chrome runs in the background and opens no window.",
     "Check yours with `tooldrawer doctor`.",
     "The first run downloads about 23 MB of model files. The video is never uploaded.",
     "",
@@ -404,7 +411,7 @@ const COMMAND_HELP = {
     "  --overrides <json>        JSON array of per-scene or time-range framing overrides",
     "  --overrides-file <path>   Read overrides JSON array from a UTF-8 file",
     "  --analysis-out <path>     Save raw analysis JSON to a file",
-    "  --analysis-in <path>      Reuse a saved analysis JSON file and skip ML analysis",
+    "  --analysis-in <path>      Reuse an analysis file saved from this same video and skip ML analysis",
     "  --no-analysis-cache       Bypass reading/writing the automatic local analysis cache",
     "  --overwrite               Replace existing output files",
     "  --offline                 Fail instead of downloading missing model files",
@@ -414,8 +421,12 @@ const COMMAND_HELP = {
     "  -h, --help                Show this help",
     "",
     "Inspect scenes first, then override a scene quickly from cache:",
-    "  tooldrawer reframe-video interview.mp4 --analyze-only --json",
+    "  tooldrawer reframe-video interview.mp4 --analyze-only --size 1080 --json",
     '  tooldrawer reframe-video interview.mp4 --overrides \'[{"scene":2,"speaker":"right"}]\' --size 1080 -o interview-vertical.mp4 --json',
+    "Every run starts from the automatic framing, so pass all the overrides to keep, new ones",
+    "last. Scene numbers count the scenes before any override, with the same --mode, --size and",
+    "--no-auto-split. Use start and end when scene is null (#- in text). The scene was cut",
+    "or joined, or the analysis was skipped or unreliable.",
     "",
     "Cut the words first, then change the shape:",
     "  tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json",
@@ -463,11 +474,15 @@ const COMMAND_HELP = {
     "and asks first, saves a backup of a file it edits, and keeps your other servers.",
     "",
     "Clients: claude-code, codex, gemini, cursor, vscode, claude-desktop",
+    "You can also use the names VS Code, Gemini CLI and Codex CLI.",
     "",
     "Options:",
     "  --dry-run     Show the changes and make none",
     "  -y, --yes     Make the changes without asking (needed outside a terminal)",
     "  --json        Emit the result as JSON only to stdout; needs --yes or --dry-run",
+    "",
+    REMOVE_SERVER,
+    REMOVE_GLOBAL,
   ].join("\n"),
 
   mcp: [
@@ -1442,7 +1457,7 @@ async function executeCli(args, io) {
 
         let size;
         if (values.size !== undefined) {
-          const parsedSize = parseFiniteNumber(values.size, "--size", { integer: true });
+          const parsedSize = Number(values.size);
           if (parsedSize !== 720 && parsedSize !== 1080) {
             throw inputError(`--size must be 720 or 1080 (received "${values.size}").`, "Omit --size to match the source resolution.");
           }
@@ -1476,7 +1491,7 @@ async function executeCli(args, io) {
             );
           }
           try {
-            overrides = JSON.parse(rawOverrides);
+            overrides = JSON.parse(rawOverrides.replace(/^\uFEFF/, ""));
           } catch (err) {
             throw inputError(
               `Invalid JSON in --overrides-file "${values["overrides-file"]}": ${err?.message || err}`,
@@ -1521,7 +1536,7 @@ async function executeCli(args, io) {
               ? `people:[${s.people.map((p) => `${p.id}:${p.side}${p.speaking ? "*" : ""}`).join(", ")}]`
               : "";
             const ed = s.edited ? "[edited]" : "";
-            return [`#${s.scene}`, `${s.start.toFixed(2)}-${s.end.toFixed(2)}s`, s.layout, who, ppl, `(${s.why})`, ed]
+            return [`#${s.scene ?? "-"}`, `${s.start.toFixed(2)}-${s.end.toFixed(2)}s`, s.layout, who, ppl, `(${s.why})`, ed]
               .filter(Boolean)
               .join("  ");
           };

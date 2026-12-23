@@ -2,7 +2,7 @@
 // needed to check it. What the file says stays in the file. A longer input never
 // makes a longer receipt.
 
-import { ENGLISH_ONLY } from "../shared/voice-sentences.js";
+import { shortSpeechWarning } from "./speech-warning.mjs";
 
 const SAVED = { inputPath: "string", bytes: "number", sha256: "string" };
 
@@ -45,7 +45,7 @@ function counts({ segments, text }) {
 }
 
 /**
- * The receipt for a file one of the six tools has saved. The caller handles results
+ * The receipt for a file a tool has saved. The caller handles results
  * that were not saved and requests for the full result.
  * @param {string} cliName The tool's command name, e.g. "clean-audio".
  * @param {object} rawResult What the tool returned. It is not changed.
@@ -63,7 +63,6 @@ export function receiptFor(cliName, rawResult) {
   for (const [key, type] of Object.entries({ ...FIELDS[cliName], ...SAVED })) {
     if (typeof facts[key] === type) receipt[key] = facts[key];
   }
-  // The tool's own warning quotes the script. Say that words are missing without repeating them.
-  if (cliName === "speak" && rawResult.warning) receipt.warning = `${ENGLISH_ONLY} Some words were left out.`;
+  if (cliName === "speak" && rawResult.warning) receipt.warning = shortSpeechWarning(rawResult.warning);
   return receipt;
 }

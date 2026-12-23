@@ -75,7 +75,15 @@ test("@mobile @mcp a chat that cannot save files points to the website and sends
   await save.click();
   await expect(dialog).toContainText("This chat cannot save files.");
   await expect(confirm).toHaveCount(0);
-  await expect(dialog.getByRole("link", { name: "Open tool" })).toHaveAttribute("href", "https://tooldrawer.app/voice");
+  const open = dialog.getByRole("link", { name: "Open tool" });
+  await expect(open).toHaveAttribute("href", "https://tooldrawer.app/voice");
+  const offset = await open.evaluate(link => {
+    const label = document.createRange();
+    label.selectNodeContents(link);
+    const box = link.getBoundingClientRect(), text = label.getBoundingClientRect();
+    return Math.abs(text.left + text.width / 2 - box.left - box.width / 2);
+  });
+  expect(offset).toBeLessThan(2);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   expect(await requested(page)).toEqual([]);

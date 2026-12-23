@@ -660,8 +660,10 @@ export const FLOWS = {
     await tapButton(s, "edit-video", "Save video");
     const file = await takeSave(s, 0, VIDEO_SAVE);
     row.ms = ms(t);
-    await s.until(`/ is \\d+:\\d\\d long\\.$/.test(${$(".ev-note", ".textContent")})`, 20000);
-    row.shown_s = clockSeconds((await s.js(`return ${$(".ev-note", ".textContent")}`)).match(/ is (\d+:\d\d) long\.$/)[1]);
+    await s.until(`/ is \\d+:\\d\\d(?:\\.\\d)? long\\.$/.test(${$(".ev-note", ".textContent")})`, 20000);
+    const savedDuration = (await s.js(`return ${$(".ev-note", ".textContent")}`)).match(/ is (\d+:\d\d(?:\.\d)?) long\.$/)[1];
+    row.shown_s = clockSeconds(savedDuration);
+    row.shown_tenths = savedDuration.includes(".");
     row.step = "measure";
     row.backend = await backend(s);
     row.file = keep(outDir, "edit-video", file);

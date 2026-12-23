@@ -128,21 +128,26 @@ describe("reframeVideo", () => {
 
   it("accepts only facts that can be true", () => {
     assert.deepEqual(Object.keys(checkReframeFacts({ ...FACTS, extra: 1 })), Object.keys({ width: 0, height: 0, originalWidth: 0, originalHeight: 0, durationSec: 0, shots: 0, speakerCuts: 0, layout: 0, wholePictureScenes: 0, scenes: 0 }));
-    for (const change of [{ width: 721 }, { height: 0 }, { shots: 0 }, { speakerCuts: -1 }, { wholePictureScenes: 0.5 }, { durationSec: 0 }, { layout: "wide" }, { originalWidth: undefined }, { scenes: [] }])
+    for (const change of [{ width: 721 }, { height: 0 }, { shots: 0 }, { speakerCuts: -1 }, { wholePictureScenes: 0.5 }, { durationSec: 0 }, { layout: "wide" }, { originalWidth: undefined }, { scenes: [] }, { scenes: undefined }])
       assert.throws(() => checkReframeFacts({ ...FACTS, ...change }), /did not come out right/, JSON.stringify(change));
   });
 
   it("says when it could not find out who speaks or read all of the video, in a receipt and over MCP", async () => {
     const input = await video("panel.mp4"), browser = parts({ facts: { ...FACTS, frozenSeconds: 1.2345, speakerChecked: false, speakerCheckedTo: 760.04 } });
     const result = await reframeVideo({ inputPath: input }, browser);
-    const { properties } = findTool("reframe-video").jsonSchema.output, added = ["speakerChecked", "speakerCheckedTo", "fallbacks", "frozenSeconds"];
-    assert.deepEqual(Object.keys(result).filter((key) => !(key in properties) && !added.includes(key)), []);
+    const { properties } = findTool("reframe-video").jsonSchema.output;
+    assert.deepEqual(Object.keys(result).filter((key) => !(key in properties)), []);
     const [server, client] = InMemoryTransport.createLinkedPair(), agent = new Client({ name: "reframe-test", version: "1.0.0" });
     await Promise.all([createMcpServer({ jobs: { run: async () => result, stop() {} } }).connect(server), agent.connect(client)]);
     try {
       for (const full of [false, true]) {
         const { structuredContent: said, content } = await agent.callTool({ name: "reframe_video", arguments: { inputPath: input, full } });
         assert.equal(said.speakerChecked, false);
+        assert.match(said.warning, /use start and end/i);
+        if (full) assert.ok(said.scenes.every(s => s.scene === null));
+        for (const key of ["speakerChecked", "speakerCheckedTo", "fallbacks", "frozenSeconds", "warning"]) {
+          assert.equal(properties[key]?.type, Array.isArray(said[key]) ? "array" : typeof said[key], key);
+        }
         assert.equal(said.speakerCheckedTo, 760.04);
         assert.deepEqual(said.fallbacks, [{ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" }]);
         assert.equal(said.frozenSeconds, 1.23);
@@ -158,6 +163,9 @@ describe("reframeVideo", () => {
   it("passes on wording written for people and hides the rest", () => {
     assert.equal(pageError({ message: "This browser cannot save an MP4 video.", code: "not_supported", plain: true }).code, "unsupported");
     assert.equal(pageError({ message: "TypeError: x is undefined", code: "worker_failed" }).message, "Could not reframe this video.");
+    const override = pageError({ message: "Override 1: panel 1 needs a split screen.", code: "invalid_input", plain: true, override: true });
+    assert.match(override.hint, /analyzeOnly|--analyze-only/);
+    assert.doesNotMatch(override.hint, /wide MP4/);
     assert.equal(pageError({ message: "The download stalled.", code: "stalled", plain: true }).code, "network_error");
     assert.match(launchError(Error("Target closed")).message, /could not start/);
   });

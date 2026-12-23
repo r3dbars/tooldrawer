@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeAudioToMono, MAX_AUDIO_HOURS, openAudio, resample, SampleQueue } from "../src/core/audio.mjs";
 import { cleanAudio, createDenoiser, denoiseSamples48k, openTake } from "../src/tools/clean-audio.mjs";
+import { transcribe } from "../src/tools/transcribe.mjs";
+import { incompleteAudio } from "../src/core/incomplete-audio.mjs";
 import { transcriptFormat } from "../src/core/transcript-format.mjs";
 import { encodeWav, wavHeader } from "../src/shared/encode-wav.js";
 import { joinPiece, pauseMeter, shortenPauses } from "../src/shared/pauses.js";
@@ -14,6 +16,12 @@ const noFfmpeg = spawnSync("ffmpeg", ["-version"]).status !== 0 && "ffmpeg is no
 const ffmpeg = (...args) => {
   const made = spawnSync("ffmpeg", ["-v", "error", "-y", ...args]);
   assert.equal(made.status, 0, String(made.stderr));
+};
+// The length a file states, read as a tool reads it.
+const openAudioSeconds = async (path) => {
+  const audio = await openAudio(path, 16000);
+  for await (const _ of audio.blocks) break;
+  return audio.seconds;
 };
 const rms = (x) => Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / x.length);
 const sine = (hz, rate, seconds) => Float32Array.from({ length: rate * seconds }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / rate));
@@ -87,25 +95,220 @@ test("a compressed stereo or surround recording is mixed to mono at the level a 
 test("a recording over the limit is refused with the limit", async (t) => {
   const path = join(await folder(t), "long.wav");
   // One 8-bit sample per second keeps 12 hours small. The file is sparse.
-  const seconds = MAX_AUDIO_HOURS * 3600, header = Buffer.from(wavHeader(seconds + 1, 1));
-  header.writeUInt16LE(1, 32);
-  header.writeUInt16LE(8, 34);
+  const seconds = MAX_AUDIO_HOURS * 3600;
+  const save = async (length) => {
+    const header = Buffer.from(wavHeader(length, 1));
+    header.writeUInt16LE(1, 32);
+    header.writeUInt16LE(8, 34);
+    await writeFile(path, header);
+    await truncate(path, 44 + length);
+  };
   const count = async () => {
     let samples = 0;
     for await (const block of (await openAudio(path, 1)).blocks) samples += block.length;
     return samples;
   };
-  await writeFile(path, header);
-  await truncate(path, 44 + seconds);
+  await save(seconds);
   assert.equal(await count(), seconds);
-  await truncate(path, 44 + seconds + 1);
+  await save(seconds + 1);
   await assert.rejects(count(), (error) => error.exitCode === 2 && /longer than 12 hours/.test(error.message) && /Split/.test(error.hint));
+});
+
+// A WAV chunk, with the pad byte an odd length needs. `stated` overrides the size field.
+const chunk = (id, body, stated = body.length) => {
+  const head = Buffer.alloc(8);
+  head.write(id, "latin1");
+  head.writeUInt32LE(stated, 4);
+  return Buffer.concat([head, body, Buffer.alloc(body.length & 1)]);
+};
+const wavFile = (...chunks) => {
+  const body = Buffer.concat(chunks), riff = Buffer.from("RIFF\0\0\0\0WAVE", "latin1");
+  riff.writeUInt32LE(4 + body.length, 4);
+  return Buffer.concat([riff, body]);
+};
+const fmtChunk = ({ encoding = 1, channels = 1, rate = 8000, bits = 16 } = {}) => {
+  const body = Buffer.alloc(16), frame = (channels * bits) / 8;
+  body.writeUInt16LE(encoding, 0);
+  body.writeUInt16LE(channels, 2);
+  body.writeUInt32LE(rate, 4);
+  body.writeUInt32LE(rate * frame, 8);
+  body.writeUInt16LE(frame, 12);
+  body.writeUInt16LE(bits, 14);
+  return chunk("fmt ", body);
+};
+const LIST = chunk("LIST", Buffer.from("INFOISFT\x05\0\0\0Lavf\0", "latin1"));
+const cutShort = (error) => error.exitCode === 2 && error.code === "invalid_input" &&
+  /WAV file is incomplete/.test(error.message) && /still copying/.test(error.hint);
+
+test("a WAV that ends inside its sound is refused, wherever it was cut", async (t) => {
+  const dir = await folder(t), path = join(dir, "call.wav");
+  const read = async (bytes) => {
+    await writeFile(path, bytes);
+    return (await decodeAudioToMono(path, 8000)).samples.length;
+  };
+  for (const [name, fmt, before] of [
+    ["16-bit mono", {}, []],
+    ["16-bit stereo", { channels: 2 }, []],
+    ["24-bit stereo", { channels: 2, bits: 24 }, []],
+    ["32-bit float", { encoding: 3, bits: 32 }, []],
+    ["a chunk before the sound", {}, [LIST]],
+  ]) {
+    const frame = ((fmt.channels ?? 1) * (fmt.bits ?? 16)) / 8, sound = Buffer.alloc(800 * frame);
+    const head = wavFile(fmtChunk(fmt), ...before).length + 8;
+    const whole = wavFile(fmtChunk(fmt), ...before, chunk("data", sound), LIST);
+    assert.equal(await read(whole), 800, name);
+    // Nothing yet, one frame, half, half with a split frame, all but one byte.
+    for (const kept of [0, frame, 400 * frame, 400 * frame + 1, sound.length - 1]) {
+      await assert.rejects(read(whole.subarray(0, head + kept)), cutShort, `${name}: ${kept} bytes`);
+    }
+  }
+  // Other encodings are refused here too. ffmpeg would read the part without a word.
+  const law = wavFile(fmtChunk({ encoding: 7, bits: 8 }), chunk("data", Buffer.alloc(801, 0xff)));
+  await assert.rejects(read(law.subarray(0, 400)), cutShort, "mu-law");
+});
+
+test("a recording with no readable samples cannot replace a transcript or save a cleaned file", async (t) => {
+  const dir = await folder(t), inputPath = join(dir, "draft.wav"), outputPath = join(dir, "draft.txt");
+  await writeFile(outputPath, "Previous transcript");
+  for (const data of [Buffer.alloc(0), Buffer.alloc(1600)]) {
+    // Some recorders leave a size of zero until they close the file.
+    await writeFile(inputPath, wavFile(fmtChunk(), chunk("data", data, 0)));
+    const unreadable = err => err.code === "invalid_input" && /no readable samples/.test(err.message);
+    await assert.rejects(transcribe({ inputPath, outputPath, overwrite: true, offline: true }), unreadable);
+    await assert.rejects(cleanAudio({ inputPath }), unreadable);
+    assert.equal(await readFile(outputPath, "utf8"), "Previous transcript");
+    assert.deepEqual((await readdir(dir)).sort(), ["draft.txt", "draft.wav"]);
+  }
+  await writeFile(inputPath, wavFile(fmtChunk(), chunk("data", Buffer.alloc(0), 0xffffffff)));
+  await assert.rejects(decodeAudioToMono(inputPath), { code: "invalid_input", message: /no readable samples/ });
+  // Digital silence has a real duration and must still decode.
+  await writeFile(inputPath, wavFile(fmtChunk(), chunk("data", Buffer.alloc(1600))));
+  assert.equal((await decodeAudioToMono(inputPath, 8000)).samples.length, 800);
+});
+
+test("whole WAV files with odd lengths, extra chunks or a missing pad byte still open", async (t) => {
+  const path = join(await folder(t), "odd.wav");
+  const read = async (bytes) => {
+    await writeFile(path, bytes);
+    return (await decodeAudioToMono(path, 8000)).samples.length;
+  };
+  const eight = { bits: 8 }, odd = Buffer.alloc(801, 128);
+  assert.equal(await read(wavFile(fmtChunk(eight), chunk("data", odd))), 801, "odd length");
+  assert.equal(await read(wavFile(fmtChunk(eight), chunk("data", odd)).subarray(0, -1)), 801, "no pad byte");
+  assert.equal(await read(wavFile(LIST, fmtChunk(eight), LIST, chunk("data", odd), LIST, LIST)), 801, "chunks all round");
+  assert.equal(await read(wavFile(chunk("data", odd), fmtChunk(eight))), 801, "sound before its format");
+  assert.equal(await read(Buffer.concat([wavFile(fmtChunk(), chunk("data", Buffer.alloc(1600))), Buffer.alloc(37)])), 800, "bytes after the end");
+  // A size that isn't a whole number of frames loses no frame.
+  const stereo = fmtChunk({ channels: 2 });
+  assert.equal(await read(wavFile(stereo, chunk("data", Buffer.alloc(3200), 3203))), 800, "part of a frame");
+});
+
+test("a streamed WAV that never learned its length still opens", async (t) => {
+  const path = join(await folder(t), "streamed.wav");
+  // The sizes that programs write when they can't go back to fill in the real one.
+  for (const stated of [0xffffffff, 0xffffffff - 36, 0xfffff000, 0x80000000, 0x7fffffff, 0x7fffff00, 0x7ffff000]) {
+    await writeFile(path, wavFile(fmtChunk(), chunk("data", Buffer.alloc(1600), stated)));
+    assert.equal((await decodeAudioToMono(path, 8000)).samples.length, 800, stated.toString(16));
+  }
+  if (noFfmpeg) return;
+  // And one a real program streamed.
+  const made = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=1", "-f", "wav", "pipe:1"]);
+  assert.equal(made.stdout.readUInt32LE(made.stdout.indexOf("data", 36) + 4), 0xffffffff, "ffmpeg leaves the size open");
+  await writeFile(path, made.stdout);
+  assert.equal((await decodeAudioToMono(path, 8000)).samples.length, 8000);
+});
+
+const incomplete = (error) => error.exitCode === 2 && error.code === "invalid_input" &&
+  /^This (?:MP3|FLAC|Ogg|AIFF|W64|WAV)? ?file is incomplete\. The end of its sound is missing\.$/.test(error.message) &&
+  /still copying/.test(error.hint) && error.details === undefined;
+// Sound that is quiet, then a tone, then quiet again, so silence never reads as an ending.
+const QUIET_ENDS = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=4", "-af", "adelay=2000:all=1,apad=pad_dur=4"];
+
+test("only an Ogg page header can declare missing sound, not those letters inside a packet", async () => {
+  const page = Buffer.alloc(32);
+  page.write("OggS");
+  page[26] = 1;
+  page[27] = 4;
+  page.write("OggS", 28);
+  const bytes = Buffer.concat([page, page]);
+  const check = (n) => incompleteAudio((offset, length) => bytes.subarray(offset, Math.min(n, offset + length)), n);
+  assert.equal(await check(32), null);
+  assert.equal(await check(64), null);
+  for (const end of [36, 50, 59, 61, 63]) assert.equal(await check(end), "Ogg file");
+});
+
+test("a compressed or large-file recording cut short is refused, and a whole one opens", { skip: noFfmpeg }, async (t) => {
+  const dir = await folder(t);
+  for (const [name, ...args] of [
+    ["steady.mp3", "-b:a", "64k"], ["varying.mp3", "-q:a", "4", "-write_id3v1", "1"], ["a.flac"], ["a.opus", "-c:a", "libopus"], ["a.oga", "-c:a", "flac"],
+    ["a.aiff"], ["a.aifc", "-f", "aiff", "-c:a", "pcm_s16le"], ["a.w64"], ["rf64.wav", "-rf64", "always"], ["a.m4a", "-c:a", "aac", "-movflags", "+faststart"],
+  ]) {
+    const path = join(dir, name);
+    ffmpeg(...QUIET_ENDS, ...args, path);
+    const whole = await readFile(path), { durationSec } = await decodeAudioToMono(path, 16000);
+    assert.ok(Math.abs(durationSec - 10) < 0.1, `${name}: ${durationSec}`);
+    for (const part of [0.3, 0.5, 0.9]) {
+      // A cut on an exact frame boundary looks like a trimmed file, so try the next byte too.
+      const results = [];
+      for (const extra of [0, 1]) {
+        await writeFile(path, whole.subarray(0, Math.floor(whole.length * part) + extra));
+        results.push(await decodeAudioToMono(path, 16000).then(() => null, (error) => error));
+      }
+      assert.ok(results.some((error) => error && incomplete(error)), `${name} at ${part}: ${results}`);
+    }
+  }
+});
+
+test("a whole file that states the wrong length still opens", { skip: noFfmpeg }, async (t) => {
+  const dir = await folder(t), at = (name) => join(dir, name), seconds = async (name) => (await decodeAudioToMono(at(name), 16000)).durationSec;
+  // Trimmed without re-encoding: the FLAC still states 10 seconds.
+  ffmpeg(...QUIET_ENDS, at("a.flac"));
+  ffmpeg("-i", at("a.flac"), "-t", "5", "-c", "copy", at("trimmed.flac"));
+  assert.ok(Math.abs((await openAudioSeconds(at("trimmed.flac"))) - 10) < 0.1, "states the old length");
+  assert.ok(Math.abs(await seconds("trimmed.flac") - 5) < 0.3);
+  // An editor that cuts an MP3 between frames and leaves the first frame alone.
+  ffmpeg(...QUIET_ENDS, "-b:a", "64k", "-id3v2_version", "0", at("a.mp3"));
+  const mp3 = await readFile(at("a.mp3")), frame = 192; // 64 kbps at 24 kHz
+  await writeFile(at("cut.mp3"), mp3.subarray(0, frame * 200));
+  assert.ok(Math.abs(await seconds("cut.mp3") - 4.8) < 0.1);
+  await writeFile(at("joined.mp3"), Buffer.concat([mp3, mp3]));
+  assert.ok(Math.abs(await seconds("joined.mp3") - 20) < 0.3);
+  // An AIFF whose writer could not go back to fill in its size.
+  ffmpeg(...QUIET_ENDS, at("a.aiff"));
+  const aiff = await readFile(at("a.aiff"));
+  aiff.writeUInt32BE(0x7f000008, aiff.indexOf("SSND") + 4);
+  await writeFile(at("a.aiff"), aiff);
+  assert.ok(Math.abs(await seconds("a.aiff") - 10) < 0.1);
+});
+
+test("a video longer than its sound opens, and is refused only when sound is missing", { skip: noFfmpeg }, async (t) => {
+  const path = join(await folder(t), "talk.mp4");
+  ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=12", "-f", "lavfi", "-i", "sine=sample_rate=24000:duration=4",
+    "-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart", path);
+  const whole = await readFile(path), seconds = async () => (await decodeAudioToMono(path, 16000)).durationSec;
+  assert.ok(Math.abs(await seconds() - 4) < 0.1);
+  await writeFile(path, whole.subarray(0, Math.floor(whole.length * 0.85)));
+  assert.ok(Math.abs(await seconds() - 4) < 0.1, "only pictures are missing");
+  await writeFile(path, whole.subarray(0, Math.floor(whole.length * 0.2)));
+  await assert.rejects(seconds(), incomplete);
 });
 
 test("a file that is not audio fails as bad input and says why", { skip: noFfmpeg }, async (t) => {
   const path = join(await folder(t), "notes.mp3");
   await writeFile(path, "These are notes, not sound.");
-  await assert.rejects(decodeAudioToMono(path), (error) => error.exitCode === 2 && /^Failed to decode audio file: ./.test(error.message));
+  await assert.rejects(decodeAudioToMono(path), (error) => {
+    assert.equal(error.exitCode, 2);
+    assert.match(error.message, /could not read.*audio/i);
+    assert.doesNotMatch(JSON.stringify(error), /ffmpeg|notes\.mp3|opening input|pipe:|td-audio-test/i);
+    return true;
+  });
+});
+
+test("video without an audio stream is different from a damaged file or quiet audio", { skip: noFfmpeg }, async (t) => {
+  const path = join(await folder(t), "movie.mp4");
+  ffmpeg("-f", "lavfi", "-i", "color=blue:size=32x32:duration=1", "-an", "-c:v", "mpeg4", path);
+  await assert.rejects(decodeAudioToMono(path), error => error.code === "invalid_input" &&
+    /no audio track/i.test(error.message) && !JSON.stringify(error).includes("td-audio-test"));
 });
 
 test("a phone recording's WAV encodings are read through ffmpeg", { skip: noFfmpeg }, async (t) => {

@@ -70,6 +70,20 @@ test("@site blocked clipboard leaves the server URL selected", async ({ page }) 
   expect(await page.evaluate(() => getSelection().toString())).toBe("https://tooldrawer.app/mcp");
 });
 
+test("@site a blocked ChatGPT copy keeps the selected URL in view on a phone", async ({ page, context }) => {
+  await context.route("https://chatgpt.com/**", route => route.fulfill({ contentType: "text/html", body: "Plugins" }));
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+    writeText: async () => { throw new DOMException("", "NotAllowedError"); },
+  } }));
+  await page.goto("/install#chatgpt");
+  const opened = page.waitForEvent("popup");
+  await page.locator("#open-chatgpt").click();
+  await (await opened).close();
+  await expect(page.locator("#mcp-url")).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => getSelection().toString())).toBe("https://tooldrawer.app/mcp");
+});
+
 test("@site ChatGPT copies the URL and opens Plugins in one click", async ({ page, context }) => {
   await context.route("https://chatgpt.com/**", route => route.fulfill({ contentType:"text/html", body:"Plugins" }));
   await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {

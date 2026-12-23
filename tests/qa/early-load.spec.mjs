@@ -60,8 +60,20 @@ async function modelHost(context) {
       const body = await bytesOf(url), step = Math.max(4096, Math.ceil(body.length / 100));
       res.writeHead(200, { "content-length": body.length, "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" });
       for (let at = 0; at < body.length && !res.destroyed; at += step) {
+        if (host.interruptMirror && body.length > 4 * 1024 * 1024 && at >= body.length / 2 &&
+            url.startsWith("https://models.tooldrawer.app/")) {
+          log.interrupted = true;
+          return res.destroy();
+        }
         while (body.length > 100_000 && at / body.length >= host.stop && !res.destroyed) await new Promise((r) => { resume.push(r); setTimeout(r, 200); });
-        if (!res.write(body.subarray(at, at + step))) await Promise.race([once(res, "drain"), once(res, "close")]).catch(() => {});
+        if (res.destroyed) return;
+        if (!res.write(body.subarray(at, at + step))) {
+          // Remove the losing listener at every chunk, including on cancellation.
+          const controller = new AbortController();
+          const wait = event => once(res, event, { signal: controller.signal });
+          try { await Promise.race([wait("drain"), wait("close")]); }
+          finally { controller.abort(); }
+        }
       }
       res.end();
     } catch (error) { log.error = error.message; res.destroy(); }
@@ -154,6 +166,34 @@ const saved = (page, tool) => page.evaluate(async (bucket) => {
 }, tool.bucket);
 
 for (const [name, tool] of Object.entries(TOOLS)) {
+  if (tool.id === "transcribe" || tool.id === "cutout") {
+    lab(`@${tool.id} @lab ${name} can finish after repeated mid-file drops on the mirror`, async ({ page, host }) => {
+      host.interruptMirror = true;
+      const events = await open(page, tool, { settle: 0 });
+      await tool.root(page).locator('input[type="file"]').first().setInputFiles(tool.file);
+      const retry = tool.retry(page);
+      const result = tool.id === "transcribe" ? page.locator("#tx-txtBtn") :
+        tool.root(page).getByRole("button", { name: "Save transparent PNG" });
+      // A preload or the engine's own retry can account for one of the two failures.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(retry.or(result).filter({ visible: true }).first()).toBeVisible({ timeout: 60_000 });
+        if (await result.isVisible()) break;
+        const before = host.sent.length;
+        await retry.click();
+        // The preload can already have started the backup. Retry may join it
+        // and finish the job without asking for a fourth copy of the model.
+        await expect.poll(async () => host.sent.length > before || await result.isVisible(),
+          { timeout: 30_000 }).toBe(true);
+      }
+      await tool.done(page);
+      await expect(result).toBeEnabled();
+      expect(host.sent.filter(s => s.interrupted).length).toBeGreaterThanOrEqual(2);
+      expect(host.sent.some(s => hashes.has(s.url) && s.state === "done")).toBe(true);
+      await expect.poll(() => events.find(e => e.event === "model_load" && e.action === "ready"))
+        .toMatchObject({ mirror_fallback: true, fallback_reason: expect.stringMatching(/^(mirror_network|truncated)$/) });
+    });
+  }
+
   lab(`@${tool.id} @lab ${name}: opening, Choose and the file share one download and one progress line`, async ({ page, context, host }) => {
     const engines = [];
     context.on("request", (r) => { if (/\.wasm$/.test(r.url())) engines.push(r.url()); });

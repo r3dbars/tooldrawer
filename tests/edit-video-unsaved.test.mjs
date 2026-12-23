@@ -244,11 +244,49 @@ test("opening the tool clears what an earlier visit left, once, after its downlo
   assert.deepEqual(cleared, [undefined], "no name: only files no open tab holds");
 });
 
+test("the hint says the start and end stay, only when there is something there", async t => {
+  const { load, container } = await open(t);
+  const line = /Only pauses between words are shortened\./, hint = () => container.querySelector(".ev-hint").textContent;
+  await load("one.mp4");
+  assert.doesNotMatch(hint(), line);
+  fake.openVideo = async () => ({ input: { dispose() {} }, audio: {}, length: 12 });
+  for (const [start, end] of [[4, 11.8], [0.2, 8]]) {
+    fake.analyze = async () => ({ pieces: [{ text: "hello", start, end: 6 }, { text: "there.", start: 6.2, end }], held: 0 });
+    await load("two.mp4");
+    assert.match(hint(), line);
+  }
+});
+
 test("opening the tool with nothing left behind loads no editor", async t => {
   const { drawer, cleared, pass } = await open(t);
   drawer.onActivate();
   await pass(60000);
   assert.deepEqual(cleared, []);
+});
+
+test("every step says the length before and after it, even when both are 0:18", async t => {
+  const { button, load, container } = await open(t);
+  // Two ums of 0.35 s in an 18.95 s video, with a pause to shorten.
+  fake.openVideo = async () => ({ input: { dispose() {} }, audio: {}, length: 18.95 });
+  fake.analyze = async () => ({ held: 0, pieces: [
+    { text: "Um,", filler: true, start: 1, end: 1.35 }, { text: "hello", start: 2, end: 3 }, { text: "", pause: true, start: 3.2, end: 5.2 },
+    { text: "uh", filler: true, start: 8, end: 8.35 }, { text: "there.", start: 9, end: 10 }] });
+  await load("one.mp4");
+  const note = () => container.querySelector(".ev-note").textContent, size = () => container.querySelector(".ev-size").textContent;
+  assert.equal(size(), "0:18.9");
+  button("Remove fillers").click();
+  assert.equal(note(), "Removed 2 fillers. Now 0:18.2 (was 0:18.9).");
+  assert.equal(size(), "0:18.9 → 0:18.2");
+  button("Shorten pauses").click();
+  assert.equal(note(), "Shortened 1 pause. Now 0:16.2 (was 0:18.2).", "compared with the step before");
+  assert.equal(size(), "0:18.9 → 0:16.2", "compared with the original");
+  button("Undo").click();
+  assert.equal(note(), "Undone. Now 0:18.2 (was 0:16.2).");
+  button("Undo").click();
+  assert.equal(note(), "Undone. Now 0:18.9 (was 0:18.2).");
+  assert.equal(size(), "0:18.9");
+  button("Redo").click();
+  assert.equal(note(), "Redone. Now 0:18.2 (was 0:18.9).");
 });
 
 test("the command menu offers Save video only while it can be pressed", t => {
