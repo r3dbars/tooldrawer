@@ -59,11 +59,12 @@ function mimeForTranscriptFormat(format) {
 
 // A saved file is answered with a short receipt, so an agent never has to read a
 // transcript to keep one. Nothing saved, or full: true, returns the whole result.
-async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize } = {}) {
+// `more` holds fields the short receipt leaves out but nobody should miss.
+async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more } = {}) {
   const whole = withoutBytes(rawResult);
   if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
   const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
-  const structured = rawPath && !full ? receiptFor(cliName, whole) : whole;
+  const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
 
   const content = [{ type: "text", text: JSON.stringify(structured) }];
 
@@ -759,10 +760,10 @@ export function createMcpServer({
       description:
         "Crop a local wide video to vertical 9:16 so it follows whoever is speaking, and save a new H.264/AAC MP4 (720x1280 or 1080x1920). " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. " +
-        "Use it for interviews, podcasts and calls up to 30 minutes; pass analyzeOnly=true to inspect scenes first, then pass overrides to re-export quickly from local cache. " +
+        "Use it for interviews, podcasts and calls up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from the local cache. " +
         "Not for photos, trimming or captions. To cut fillers or pauses first use edit_video. " +
         "Needs Google Chrome installed. The first call downloads ~23 MB once; the video is never uploaded. " +
-        "Watch the result to check speaker choices. Use full=true to see each scene. " +
+        "The choice of speaker can be wrong. Watch the result and use full=true to see each scene. " +
         "Writes <name>-vertical.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, size, counts, bytes and sha256. analyzeOnly=true returns the scenes and saves no video; full=true adds them.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional()
@@ -796,7 +797,8 @@ export function createMcpServer({
       }
       return await enqueueInference(async () => {
         const result = await jobs.run("reframe-video", args, { signal, onProgress });
-        return await toolReply("reframe-video", result, "video/mp4", { full });
+        const { resultNotice } = await import("./tools/reframe-video.mjs");
+        return await toolReply("reframe-video", result, "video/mp4", { full, more: resultNotice(result) });
       }, signal);
     }),
   );

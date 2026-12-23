@@ -32,7 +32,7 @@ The task hears 12 words of a [synthetic podcast sample](../public/examples/podca
 
 ### Reframe Video
 
-`QA_PORT=8979 npm run bench:models -- --run reframe-video --repeat 5 --shipped` measures the framing decisions only. It loads no model and downloads nothing.
+`QA_PORT=8979 npm run bench:models -- --run reframe-video --repeat 5 --shipped` measures the framing decisions only. It loads no model and downloads nothing. For the speed of the models see [Reframe Video on the GPU](#reframe-video-on-the-gpu).
 
 The [three made-up talks](../scripts/bench/references/reframe-video.json) draw who speaks when, where each face sits and how sure the speaker scores are from a seed. The [task](../scripts/bench/tasks/reframe-video-refs.mjs) gives those boxes and scores to the panel's own [planner](../src/tools/reframe-video/planner.js). It then checks how much of the time a crop holds the speaker's whole face, how late each cut to a new speaker is and how many cuts go to someone without the floor. `clean` has two people and clear scores. `hard` has three people, short turns, remarks, hidden faces and weak scores. `walk` has one person walking across the picture.
 
@@ -250,6 +250,36 @@ Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heav
 | Compressed runtime download | 2.70 MB | 5.56 MB |
 
 That is about 1.9 s less on the first photo and 2.2 s less on each one after it. The first session in a new browser profile took 1.4 s on the GPU and 0.9 s on the CPU (one run each). Rebuilding the graph in the worker adds about 0.1 s (scaling 44 million weights and checking the result's hash, timed in Node). On this one photo the mask IoU was 0.99997 with a maximum alpha difference of 6. No run on the held-out photos or a physical phone is recorded here. Phones and chat panels stay on the CPU. Chat panels, which usually run one thread, would gain the most where the host allows WebGPU.
+
+## Reframe Video on the GPU
+
+Measured December 23, 2026 through the real local command in headless Chrome 159 on the shared M5 Max. "Before" is the last version with one worker and every model on the CPU. Each number is one run, so trust the ratios more than the seconds. The two clips are private and not in the repo: a 5 min 10 s interview at 640 × 360, and 16 s of two people taking turns at 1080p. No script in the repo repeats this. [How the tool chooses](local-runtime-plan.md#how-reframe-video-picks-gpu-or-cpu-exists)
+
+| | Before | GPU, 2 workers | CPU, 2 workers | CPU, 1 worker |
+| --- | ---: | ---: | ---: | ---: |
+| Interview, analysis | 104 and 115 s | 18, 19 and 20 s | 38 s | 54 s |
+| Interview, save | 28 s | 28 s | | |
+| Interview, new file | 63.1 MB | 29.4 MB | | |
+| Two people, analysis | 6.4 and 6.9 s | 2.2, 2.4 and 2.6 s | | |
+| Two people, save | 1.2 s | 1.7 to 1.8 s | | |
+| Most memory, all of Chrome | 1.0 GB | 1.9 GB | 1.5 GB | 1.1 GB |
+
+- **Analysis is about 5 to 6 times faster on the GPU and 2 to 3 times faster on the CPU.** Phones, tablets and small computers get the last column's one worker, but not this computer's speed.
+- **The GPU takes twice the memory.** Most of it is LR-ASD's reader, which holds about 0.7 GB of GPU memory while it runs.
+- **Saving is now the longest step of a long video.** It writes at an even quality instead of a fixed rate, which halves the file and can take up to a third longer. While the computer was busier, the same interview took 24 s before and 30 s after.
+
+Only two models moved. These are averages over the interview, counted inside the runtime on December 22, 2026 while the computer was busy.
+
+| Model | CPU | GPU | Runs on |
+| --- | ---: | ---: | --- |
+| D-FINE Nano, one picture | 96 ms | 16 ms | GPU |
+| LR-ASD `front`, one piece of a face | 240 ms | 13 ms | GPU |
+| YuNet, one picture | 7.6 ms | | CPU |
+| LeanScene features, one batch | 1.8 ms | | CPU |
+| LR-ASD `back`, one look | 1.2 ms | | CPU |
+| Silero VAD, one 32 ms step | 0.17 ms | | CPU |
+
+GPU and CPU answers differ by less than 0.001 for the two models that moved. Silero VAD does not survive the move: 232 of 500 voice decisions came out wrong, with no error.
 
 ## GPU and runtime checks that changed nothing
 

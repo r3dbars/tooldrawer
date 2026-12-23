@@ -5,8 +5,7 @@
 //
 // Inside, positions are in picture heights, so a circle stays a circle, and boxes
 // are [x1, y1, x2, y2]. Everything returned is in upright source pixels.
-import { FPS } from "./asd.js";
-
+export const FPS = 25;
 const HIGH = 0.5, LOW = 0.3, START = 0.55, CONFIRM = 2, LOST = 2.5, GATE = 1.1, LOOK = 0.8;
 // Longest gap that is filled in: ten pictures at 25 a second, which is what the
 // speaker model was trained with. Bodies are looked for less often.
@@ -14,6 +13,9 @@ const FACE_GAP = 0.4 + 1e-6, BODY_GAP = 1.2 + 1e-6;
 // How long the first and last sighting hold: one search interval of each.
 const FACE_EDGE = 0.25, BODY_EDGE = 0.45;
 const MEDIAN = 13, MAX_FACES = 6, EPS = 5e-4;
+// The most faces of a shot to ask about, and how tall one must be as a share of the
+// picture and of the tallest. A passer-by takes as long to score as a guest.
+const HEARD = 4, SMALLEST = 0.015, BESIDE = 0.2;
 
 const area = b => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 const shared = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
@@ -295,12 +297,31 @@ export const frameRange = ({ start, end }) => {
   return { first, count: Math.max(0, Math.ceil(end * FPS - 0.01) - first) };
 };
 
+// Which faces of a shot the speaker check is for: large, often in view and near the
+// middle. Takes the crop boxes and returns a set of track ids.
+export function prominent(faces, { width, height }) {
+  const middle = list => list.sort((a, b) => a - b)[list.length >> 1];
+  const rows = faces.map(({ trackId, boxes }) => {
+    const heights = [], sizes = [], offsets = [];
+    for (let i = 0; i < boxes.length; i += 4) if (!Number.isNaN(boxes[i])) {
+      heights.push(boxes[i + 3]);
+      sizes.push(boxes[i + 2] * boxes[i + 3]);
+      offsets.push(Math.abs((boxes[i] + boxes[i + 2] / 2) / width - 0.5) * 2);
+    }
+    const often = heights.length * 4 / boxes.length;
+    return { trackId, tall: middle(heights) ?? 0, rank: heights.length ? middle(sizes) * often * (1 - 0.3 * middle(offsets)) : 0 };
+  });
+  const tallest = Math.max(0, ...rows.map(row => row.tall));
+  const kept = rows.filter(row => row.tall >= SMALLEST * height && row.tall >= BESIDE * tallest).sort((a, b) => b.rank - a.rank);
+  return new Set(kept.slice(0, HEARD).map(row => row.trackId));
+}
+
 // samples: [{ t, looked, faces, bodies, objects }] in time order. `looked` says
 // whether bodies and things were searched for in that picture. Each find is
 // { box: {x,y,w,h}, score, look?, eyes?, classId? } in source pixels.
 // Returns { tracks, ranges, boxes }. `ranges` are the shots where two or more faces
 // share the picture, for the speaker check, and boxes[shot][track] their crops.
-export function trackShots(samples, shots, { height }) {
+export function trackShots(samples, shots, { width, height }) {
   const tracks = [], ranges = [], boxes = {};
   const inner = d => ({ ...d, box: [d.box.x, d.box.y, d.box.x + d.box.w, d.box.y + d.box.h].map(v => v / height), ...(d.eyes && { eyes: d.eyes.map(p => [p.x / height, p.y / height]) }) });
   let next = 0;
@@ -336,6 +357,10 @@ export function trackShots(samples, shots, { height }) {
       if (!asked.has(k)) continue;
       range.tracks.push({ trackId: id });
       (boxes[shot.id] ??= {})[id] = { first, boxes: cropBoxes(frames, first, count) };
+    }
+    if (range.tracks.length > 1) {
+      const chosen = prominent(range.tracks.map(({ trackId }) => ({ trackId, boxes: boxes[shot.id][trackId].boxes })), { width, height });
+      range.tracks = range.tracks.filter(({ trackId }) => chosen.has(trackId));
     }
     if (range.tracks.length > 1) ranges.push(range);
     if (!people) followThings(mine, height).forEach((k, i) => {

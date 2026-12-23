@@ -26,6 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { parse } from "acorn";
+import { minify } from "terser";
 
 // Modules the rest of the app may import(). Each becomes a stub in the page.
 export const ENTRIES = ["src/tools/edit-video.js", "src/tools/edit-video/sample.js", "src/tools/edit-video/captions.js", "src/tools/reframe-video.js", "src/tools/reframe-video/sample.js"];
@@ -137,7 +138,10 @@ ${exported.map(([file, ways]) => `export { ${ways.join(", ")} } from ${JSON.stri
     }],
   });
   if (!result.success) throw new AggregateError(result.logs, "Edit Video build failed");
-  const code = await result.outputs[0].text();
+  // Shorten local identifiers consistently across the three editors and their
+  // shared reader. Leave property names, exports and Bun's optimizations alone.
+  // Both the URL and the digest checked in chat must describe the final bytes.
+  const { code } = await minify(await result.outputs[0].text(), { module: true, ecma: 2022, compress: false });
   const sha256 = crypto.createHash("sha256").update(code).digest("hex");
   const file = `/edit-video-local-${sha256.slice(0, 12)}.js`;
   return { path: file, code, plugin: pagePlugin({ root, file, sha256, exported, lent }) };

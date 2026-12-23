@@ -222,3 +222,167 @@ for (const paused of [false, true]) test("@voice @mobile iPhone finishes streami
   await expect(play).toHaveAccessibleName("Pause");
   await page.waitForFunction(t => player.currentTime > t + .3, offset);
 });
+
+// What the person sees of their place: the clock, the slider and the lit words.
+const place = page => page.evaluate(() => {
+  const wave = document.querySelector("#v-wave");
+  return {
+    clock: document.querySelector("#v-cur").textContent,
+    now: Number(wave.getAttribute("aria-valuenow")),
+    spoken: wave.getAttribute("aria-valuetext").split(" of ")[0],
+    active: [...document.querySelectorAll("#v-reader .sent.active")].map(node => Number(node.dataset.i)),
+    lit: [...document.querySelectorAll("#v-reader .w.on")].map(node => node.textContent).join(" "),
+    past: document.querySelectorAll("#v-reader .sent.past").length,
+  };
+});
+const START = { clock: "0:00", now: 0, spoken: "0:00", active: [], lit: "", past: 0 };
+const release = page => page.evaluate(() => inference.postMessage({ release: true }));
+const reached = (page, at) => page.waitForFunction(t =>
+  Number(document.querySelector("#v-wave").getAttribute("aria-valuenow")) >= t, at);
+
+// Play until only the last sentence is still being made.
+async function playToLast(page, before = 0) {
+  await page.locator("#v-playBtn").click();
+  for (const index of [0, 1, 2]) {
+    await page.waitForFunction(n => requests === n, before + index + 1);
+    if (!index) await page.waitForFunction(() => window.voiceCtx?.state === "running");
+    await release(page);
+  }
+  await page.waitForFunction(n => requests === n, before + seconds.length);
+}
+
+// Pause inside the third sentence while the last one is still being made.
+async function pauseBeforeLast(page) {
+  await openHeldArticle(page);
+  await playToLast(page);
+  // Click inside the page, so a busy machine cannot let the pause slip into a later sentence.
+  await page.waitForFunction(() => {
+    if (Number(document.querySelector("#v-wave").getAttribute("aria-valuenow")) < 3) return false;
+    document.querySelector("#v-playBtn").click();
+    return true;
+  });
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
+  await expect(page.locator("#v-wavBtn")).toBeDisabled();
+  const held = await place(page);
+  expect(held).toMatchObject({ clock: "0:03", spoken: "0:03", active: [2], past: 2 });
+  expect(held.lit).toMatch(/^A ferry/);
+  return held;
+}
+
+// Every slider value, including any replaced before the next paint.
+const watchSlider = page => page.evaluate(() => {
+  const wave = document.querySelector("#v-wave");
+  window.sliderValues = [];
+  new MutationObserver(rows => {
+    for (const row of rows) sliderValues.push(Number(row.oldValue));
+  }).observe(wave, { attributeFilter: ["aria-valuenow"], attributeOldValue: true });
+});
+
+test("@voice pausing before generation ends keeps the clock and word, then resumes and saves", async ({ page }) => {
+  await capture(page);
+  const held = await pauseBeforeLast(page);
+  const play = page.locator("#v-playBtn"), save = page.locator("#v-wavBtn");
+  await watchSlider(page);
+  await release(page);
+  await expect(save).toBeEnabled();
+  expect(await place(page)).toEqual(held);
+  await page.waitForTimeout(500);
+  expect(await place(page)).toEqual(held);
+  await expect(play).toHaveAccessibleName("Play");
+  const at = await page.evaluate(() => ({ time: player.currentTime, paused: player.paused, moves: sliderValues }));
+  expect(at).toMatchObject({ paused: true, moves: [] });
+  expect(Math.abs(at.time - held.now)).toBeLessThan(.15);
+
+  // Saving takes the whole script and leaves the place alone.
+  expect(wav(await download(page, save, /\.wav$/))).toBeCloseTo(played(seconds.length), 3);
+  expect(await place(page)).toEqual(held);
+
+  await play.click();
+  await page.waitForFunction(() => mediaLog.some(e => e.event === "playing" && e.source === "blob"));
+  const resumed = await page.evaluate(() => mediaLog.find(e => e.event === "playing" && e.source === "blob").time);
+  expect(resumed).toBeGreaterThan(at.time - .05);
+  expect(resumed).toBeLessThan(at.time + .5);
+  await page.waitForFunction(() => player.ended, null, { timeout: 15_000 });
+  await expect(play).toHaveAccessibleName("Play");
+  expect(await place(page)).toMatchObject({ now: played(seconds.length), active: [4], past: 4 });
+  expect(await page.evaluate(() => Math.min(...sliderValues))).toBeGreaterThanOrEqual(held.now);
+});
+
+test("@voice generation ending mid-playback never moves the slider back", async ({ page }) => {
+  await capture(page);
+  await openHeldArticle(page);
+  await playToLast(page);
+  await reached(page, 1);
+  await watchSlider(page);
+  await release(page);
+  await expect(page.locator("#v-wavBtn")).toBeEnabled();
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  await page.waitForFunction(() => sliderValues.length > 5);
+  const values = await page.evaluate(() => sliderValues);
+  expect(values).toEqual([...values].sort((a, b) => a - b));
+});
+
+test("@voice @keyboard seeking after a pause during generation starts from the held place", async ({ page }) => {
+  await capture(page);
+  const held = await pauseBeforeLast(page);
+  // There is no finished audio to seek yet, so neither gesture may move the place.
+  await page.locator("#v-reader .sent").nth(0).click();
+  await page.keyboard.press("ArrowRight");
+  expect(await place(page)).toEqual(held);
+  await release(page);
+  const wave = page.locator("#v-wave"), play = page.locator("#v-playBtn");
+  await expect(page.locator("#v-wavBtn")).toBeEnabled();
+  await wave.focus();
+  await wave.press("ArrowLeft");
+  const back = await place(page);
+  expect(back).toMatchObject({ clock: "0:02", active: [1], past: 1 });
+  expect(Math.abs(back.now - (held.now - 1))).toBeLessThan(.15);
+  await wave.press("End");
+  expect(await place(page)).toMatchObject({ clock: "0:07", now: 7.5, active: [4], past: 4 });
+  await wave.press("Home");
+  expect(await place(page)).toMatchObject({ clock: "0:00", now: 0, active: [0], past: 0 });
+  await expect(play).toHaveAccessibleName("Play");
+  await page.locator("#v-reader .sent").nth(3).click();
+  await expect(play).toHaveAccessibleName("Pause");
+  await page.waitForFunction(t => !player.paused && player.currentTime > t, played(3) + .05);
+  expect(await place(page)).toMatchObject({ active: [3], past: 3 });
+});
+
+test("@voice cancelling a paused generation clears the place and a restart begins at zero", async ({ page }) => {
+  await capture(page);
+  await pauseBeforeLast(page);
+  await page.locator("#v-cancel").click();
+  await expect.poll(() => place(page)).toEqual(START);
+  await page.waitForTimeout(300);
+  expect(await place(page)).toEqual(START);
+
+  await watchSlider(page);
+  await playToLast(page, await page.evaluate(() => requests));
+  await release(page);
+  await expect(page.locator("#v-wavBtn")).toBeEnabled();
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  await reached(page, .3);
+  const values = await page.evaluate(() => sliderValues);
+  expect(values[0]).toBe(0);
+  expect(values).toEqual([...values].sort((a, b) => a - b));
+  expect(wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/))).toBeCloseTo(played(seconds.length), 3);
+});
+
+test("@voice editing a paused generation starts the new script at zero", async ({ page }) => {
+  await capture(page);
+  await pauseBeforeLast(page);
+  await page.locator("#v-editBtn").click();
+  await page.locator("#v-editor").fill("Copper kettles hummed softly. Morning came at last.");
+  await page.locator("#v-editBtn").click();
+  await expect.poll(() => place(page)).toEqual(START);
+  const before = await page.evaluate(() => requests);
+  // Save makes the audio without playing it, so the old place must not carry over.
+  const file = download(page, page.locator("#v-wavBtn"), /\.wav$/);
+  for (const index of [0, 1]) {
+    await page.waitForFunction(n => requests === n, before + index + 1);
+    await release(page);
+  }
+  expect(wav(await file)).toBeCloseTo(played(2), 3);
+  expect(await place(page)).toMatchObject({ clock: "0:00", now: 0, active: [0], past: 0 });
+  expect(await page.evaluate(() => player.currentTime)).toBe(0);
+});

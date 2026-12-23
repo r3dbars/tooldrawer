@@ -306,9 +306,16 @@ test("the Reframe Video guide matches the command, and reframes the edited video
 
   const { input, output } = LOCAL_TOOLS.find((tool) => tool.id === "reframe-video").jsonSchema;
   const result = JSON.parse(guide.match(/```json\n([\s\S]*?)```/)[1]);
-  assert.equal(new AjvJsonSchemaValidator().getValidator(output)(result).errorMessage, undefined, "the example is a reply the schema allows");
-  for (const key of Object.keys(result)) assert.ok(key === "ok" || key in output.properties, `${key} is in the schema`);
-  for (const key of Object.keys(output.properties)) assert.ok(key in result || guide.includes("`" + key), `${key} is explained`);
+  // The guide shows a full export. A short receipt and an inspection have
+  // different required fields, and none of them includes every optional field.
+  const check = new AjvJsonSchemaValidator().getValidator(output);
+  const verdict = check(result);
+  assert.ok(verdict.valid, verdict.errorMessage);
+  assert.ok(result.scenes?.length && result.path && result.outputPath === result.path);
+  assert.deepEqual(Object.keys(result).filter(key => key !== "ok" && !Object.hasOwn(output.properties, key)), []);
+  assert.equal(check({ ...result, scenes: undefined }).valid, false);
+  assert.equal(check({ ...result, analyzedOnly: true }).valid, false);
+  assert.ok(output.properties.layout.enum.includes(result.layout));
   for (const key of Object.keys(input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);
   for (const mode of input.properties.mode.enum) assert.ok(guide.includes(`\`--mode ${mode}\``) && guide.includes(`\`mode: "${mode}"\``), mode);
 });

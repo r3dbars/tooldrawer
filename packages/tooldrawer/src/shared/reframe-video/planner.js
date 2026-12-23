@@ -22,6 +22,10 @@ export const K = Object.freeze({
   // composition
   EYE: 0.32, EYE_SPLIT: 0.36, HAIR: 0.35, HEADROOM: 0.03, FACE_MIN: 0.14, ZOOM_MAX: 1.35, UPSCALE_MAX: 2.4,
   FACE_SPLIT: 0.28, SPLIT_GAP: 4, LOOK_GAIN: 0.35, LOOK_MAX: 0.06, PASS_AR: 0.01,
+  // shots too short to be a section of their own
+  FLASH: 0.35, FADE: 0.5,
+  // a crowd: more than CROWD people in view for half the shot
+  CROWD: 4, STEADY: 0.6, BACKGROUND: 1 / 3,
 });
 const clamp = (v, a, b) => a > b ? (a + b) / 2 : v < a ? a : v > b ? b : v;
 export const median = a => { const s = Float64Array.from(a).sort(), n = s.length; return n ? (s[(n - 1) >> 1] + s[n >> 1]) / 2 : NaN; };
@@ -352,8 +356,20 @@ function sample(track, shot, n, cw) {
   };
 }
 
-/** People share the picture and the video has sound, but the step that hears who speaks failed. */
-export const notHeard = analysis => !!analysis.hasAudio && analysis.speakerChecked === false;
+// Who can be picked in a crowded shot, or null when it is not one. Passers-by come and
+// go too fast to tap, so a crowd lists only people who stay and are not far behind the
+// rest, plus anyone the planner may frame by itself.
+function crowdOf({ shot, n, c, all, people, turns, pair }) {
+  const busy = new Uint16Array(n), at = t => Math.floor((t - shot.start) / K.DT);
+  for (const p of all) if (p.kind === "person") {
+    let next = 0; // each person counts once per 40 ms, for as long as facesAt shows them
+    for (const { t } of p.frames) for (let k = Math.max(next, at(t - K.T_SEEN)), end = Math.min(n - 1, at(t + K.T_SEEN)); k <= end; next = ++k) busy[k]++;
+  }
+  if (busy.reduce((sum, v) => sum + (v > K.CROWD ? 1 : 0), 0) < n / 2) return null;
+  const faces = people.filter(p => p.hasFace), largest = Math.max(0, ...(faces.length ? faces : people).map(p => p.fw));
+  return new Set([c.webcam?.trackId, ...pair, ...turns.flatMap(t => t.targets), ...people.filter((p, i) => !i || p.seen >= K.STEADY && p.fw >= K.BACKGROUND * largest).map(p => p.id)]);
+}
+
 const PREPARED = new WeakMap();
 /** Everything a person's edits cannot change. Runs once per analysis object. */
 export function prepare(analysis) {
@@ -388,7 +404,7 @@ export function prepare(analysis) {
         if (extent(both) <= K.GROUP_EXTENT || both.length === 2 && d <= K.SAME_FRAME) for (const k of both) group.set(k, both);
       }
       // Without speech the existing framing holds on a person. No speaker was identified.
-      const why = vad.some(v => v >= K.VAD_ON) ? "speaker" : notHeard(analysis) ? "not-heard" : "no-speech";
+      const why = vad.some(v => v >= K.VAD_ON) ? "speaker" : "no-speech";
       S.turns = turns.map(t => ({ from: t.from, to: t.to, layout: "single", targets: group.get(t.track).map(i => people[i].id), why }));
       const canSplit = (a, b) => {
         const z = splitZoom(Math.abs(a.mx - b.mx), Math.max(a.fw, b.fw), pb.w);
@@ -449,6 +465,7 @@ export function prepare(analysis) {
     const size = area.w * area.h, [first, second] = all.filter(t => t.kind !== "person" && t.score >= 0.5 && t.seen >= 0.7
       && t.area >= 0.02 * size && t.area <= 0.6 * size && t.bw <= 1.15 * base.w).sort((a, b) => b.score * b.area - a.score * a.area);
     S.object = first && (!second || first.score * first.area >= 1.6 * second.score * second.area) ? first.id : null;
+    S.crowd = crowdOf(S);
     return S;
   });
   const done = { source: { width, height }, area, out, base, whole, tall, panels, shots };
@@ -535,7 +552,28 @@ export function planVideo(analysis, edits = {}) {
       }
     }
   }
-  return { v: 1, source, out, round: ROUND, segments };
+  return { v: 1, source, out, round: ROUND, segments: joinFlashes(segments, P.shots) };
+}
+// A shot too short to pick or judge joins the section before it. The video still cuts
+// there, so the shot keeps its own framing as an insert: the crop before it was set for
+// another picture. `own` is where the section's own picture ends, and how far edits reach.
+function joinFlashes(segments, shots) {
+  const parts = new Map(), empty = new Set(shots.filter(S => !S.people.length && !S.object && !S.c.screen).map(S => S.shot.id)), list = [];
+  for (const s of segments) parts.set(s.shot, (parts.get(s.shot) ?? 0) + 1);
+  for (const s of segments) {
+    const p = list.at(-1), last = p?.inserts?.at(-1), fade = s === segments.at(-1) && empty.has(s.shot);
+    // The first shot has nothing before it, and one that was framed by itself stays a section.
+    if (!p || parts.get(s.shot) > 1 || s.end - s.start >= (fade ? K.FADE : K.FLASH) - K.EPS || s.edited && !p.edited) { list.push(s); continue; }
+    const { start, end, layout, targets, backdrop, divider, views } = s;
+    // A fade with nobody in it goes on as it was. A whole picture stays whole when the
+    // flash is whole too, or when someone chose that for the section.
+    const whole = p.layout === "whole" || p.layout === "fit" && (layout === "fit" || p.edited && !s.edited);
+    if (fade && !s.edited) { if (last?.end > start - K.EPS) last.end = end; }
+    else if (!whole) (p.inserts ??= []).push({ start, end, layout, targets, backdrop, divider, views });
+    p.own ??= p.end;
+    p.end = end;
+  }
+  return list;
 }
 function overlap(a, b) {
   const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
@@ -568,41 +606,48 @@ function paintSpan(spans, s) {
 }
 
 // ---------- reading a plan ----------
-// The last item that has started by `t`, or the first one. A time a hair before a cut
-// already belongs to what follows it.
-export function indexAt(list, t, start = s => s.start) {
+// The last item that has started by `t`, or the first one.
+function indexAt(list, t, start = s => s.start) {
   let lo = 0, hi = list.length - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (start(list[m]) <= t + K.EPS) lo = m; else hi = m - 1; }
   return lo;
+}
+// What a section shows at `t`: its own picture, or a flash that joined it. The last
+// picture of the video holds after its end.
+function shownAt(segment, t) {
+  const insert = segment.inserts?.findLast(i => i.start <= t + K.EPS);
+  return insert && (insert.end > t + K.EPS || insert.end === segment.end) ? insert : segment;
 }
 /**
  * The picture at `t`. Preview and export both draw exactly this. `src` is in
  * source pixels, never rounded and always inside the picture. A crop fills its
  * `dst`. A contain view fits inside its `dst`, with the backdrop around it.
+ * `segment` is the section to pick and edit. `shown` is what is on screen: the
+ * same section, or a flash inside it that keeps its own framing.
  */
 export function cameraAt(plan, t) {
-  const { source: { width, height }, out, round } = plan, segment = plan.segments[indexAt(plan.segments, t)];
+  const { source: { width, height }, out, round } = plan, segment = plan.segments[indexAt(plan.segments, t)], shown = shownAt(segment, t);
   const inside = r => {
     const w = Math.min(r.w, width), h = Math.min(r.h, height);
     return { x: clamp(r.x, 0, width - w), y: clamp(r.y, 0, height - h), w, h };
   };
   return {
-    segment, layout: segment.layout, backdrop: segment.backdrop, divider: segment.divider, width, height, outW: out.w, outH: out.h,
-    views: segment.views.map(v => ({ kind: v.kind, dst: v.dst, src: inside(v.src ?? { x: pathAt(v.x, t, round) - v.w / 2, y: pathAt(v.y, t, round) - v.h / 2, w: v.w, h: v.h }) })),
+    segment, shown, layout: shown.layout, backdrop: shown.backdrop, divider: shown.divider, width, height, outW: out.w, outH: out.h,
+    views: shown.views.map(v => ({ kind: v.kind, dst: v.dst, src: inside(v.src ?? { x: pathAt(v.x, t, round) - v.w / 2, y: pathAt(v.y, t, round) - v.h / 2, w: v.w, h: v.h }) })),
   };
 }
 /** Whether the framing changes while one source frame stays up from `from` to `to`. */
 export function planMoves(plan, from, to) {
-  const first = indexAt(plan.segments, from), r = plan.round / 2;
-  if (plan.segments[first + 1]?.start < to - K.EPS) return true;
+  const first = indexAt(plan.segments, from), segment = plan.segments[first], r = plan.round / 2, within = t => t > from + K.EPS && t < to - K.EPS;
+  if (plan.segments[first + 1]?.start < to - K.EPS || segment.inserts?.some(i => within(i.start) || within(i.end))) return true;
   // The camera averages its path over `round` seconds, so it rests only where all of that is flat.
   const moving = path => path.some(([t, v], i) => i && t > from - r && path[i - 1][0] < to + r && Math.abs(v - path[i - 1][1]) > 1e-6);
-  return plan.segments[first].views.some(v => v.kind === "crop" && (moving(v.x) || moving(v.y)));
+  return shownAt(segment, from).views.some(v => v.kind === "crop" && (moving(v.x) || moving(v.y)));
 }
-/** Who can be picked at `t`, left to right. `active` means heard speaking, not framed. */
+/** Who can be picked at `t`, left to right. `active` means heard speaking, not framed. A crowd lists only its main people. */
 export function facesAt(analysis, t) {
   const { area, shots } = prepare(analysis), S = shots[indexAt(shots, t, s => s.shot.start)], k = clamp(Math.floor((t - S.shot.start) / K.DT), 0, S.n - 1);
-  const faces = S.all.filter(p => p.kind === "person").flatMap(p => {
+  const faces = S.all.filter(p => p.kind === "person" && (!S.crowd || S.crowd.has(p.id))).flatMap(p => {
     const i = indexAt(p.frames, t, f => f.t), a = p.frames[i], b = p.frames[i + 1] ?? a;
     const u = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 0, near = u > 0.5 ? b : a;
     if (Math.abs(near.t - t) > K.T_SEEN) return [];

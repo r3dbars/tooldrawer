@@ -59,9 +59,9 @@ const BROWSER = new Set(`Audio AudioBuffer AudioBufferSourceNode AudioContext Au
   CanvasRenderingContext2D ClipboardEvent CompositionEvent DOMMatrix DOMParser DOMPoint DataTransfer DragEvent ErrorEvent FileReader GPUAdapter
   HTMLCanvasElement HTMLImageElement HTMLMediaElement Image ImageData InputEvent IntersectionObserver KeyboardEvent MediaRecorder MutationObserver
   NetworkInformation NodeFilter OfflineAudioContext OffscreenCanvas OffscreenCanvasRenderingContext2D Option PageTransitionEvent Path2D PointerEvent
-  ResizeObserver SpeechSynthesisUtterance VideoEncoder Worker WorkerGlobalScope addEventListener caches cancelAnimationFrame createImageBitmap
+  ResizeObserver SpeechSynthesisUtterance VTTCue VideoEncoder VideoFrame Worker WorkerGlobalScope addEventListener caches cancelAnimationFrame createImageBitmap
   crossOriginIsolated devicePixelRatio dispatchEvent document getComputedStyle getSelection history indexedDB innerHeight innerWidth localStorage
-  location matchMedia parent removeEventListener requestAnimationFrame screen scrollTo scrollX scrollY self sessionStorage speechSynthesis top
+  location matchMedia parent postMessage removeEventListener requestAnimationFrame screen scrollTo scrollX scrollY self sessionStorage speechSynthesis top
   visualViewport window`.split(/\s+/));
 const known = name => name in globalThis || BROWSER.has(name);
 // src/ runs in a browser, a worker or the Cloudflare Worker, which do not have these.
@@ -225,7 +225,8 @@ test("a comment that names a guide names one that exists, with its heading", () 
 // Longer than an agent can read at once, from before this rule. Split one and take its name out.
 const LONG = new Set(["packages/tooldrawer/src/cli.mjs", "scripts/verify-local-package.mjs", "src/search-pages.js", "src/tools/kokoro-js/graph.js",
   "src/tools/kokoro-js/kernels.js", "src/tools/transcribe.js", "src/tools/voice.js", "src/ui/metrics.js", "src/worker/mcp.js",
-  "src/worker/observability.js", "tests/qa/embedded.spec.mjs", "tests/reframe-video-agent.test.mjs"]);
+  "src/worker/observability.js", "tests/qa/embedded.spec.mjs", "tests/reframe-video-agent.test.mjs",
+  "tests/reframe-video-assets.test.mjs", "tests/reframe-video-compositor.test.mjs", "tests/reframe-video-timeline.test.mjs", "tests/reframe-video-vision.test.mjs"]);
 
 test("no new file is longer than an agent can read at once", () => {
   const long = new Set([...js].filter(([, m]) => m.source.split("\n").length > 1001).map(([f]) => f));

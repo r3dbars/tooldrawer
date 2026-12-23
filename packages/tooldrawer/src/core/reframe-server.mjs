@@ -13,8 +13,9 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { missingRuntime, ToolError } from "./errors.mjs";
-import { prepareReframeModels, reframeModel, reframeModels } from "./reframe-assets.mjs";
+import { ToolError } from "./errors.mjs";
+import { coded } from "./reasons.mjs";
+import { IN_CHECKOUT, prepareReframeModels, reframeModel, reframeModels } from "./reframe-assets.mjs";
 
 const HOST = "127.0.0.1";
 const CHUNK = 2 ** 20;
@@ -28,7 +29,19 @@ const RUNTIME = {
   "ort-wasm-simd-threaded.mjs": SCRIPT,
   "ort-wasm-simd-threaded.wasm": "application/wasm",
 };
-const RUNTIME_DIRS = [fileURLToPath(new URL("../video-runtime/", import.meta.url))];
+// The runtime that can also use the graphics card. A build without it still works,
+// on the processor. Either entry runs the .jspi files: ort.jspi.min.mjs finds them
+// by itself, and ort.webgpu.min.mjs has to be given their addresses. The asyncify
+// files it would look for otherwise are never served.
+const GPU_ENTRIES = { "ort.jspi.min.mjs": SCRIPT, "ort.webgpu.min.mjs": SCRIPT };
+const GPU_RUNTIME = {
+  "ort-wasm-simd-threaded.jspi.mjs": SCRIPT,
+  "ort-wasm-simd-threaded.jspi.wasm": "application/wasm",
+};
+const TYPES = { ...RUNTIME, ...GPU_ENTRIES, ...GPU_RUNTIME };
+// The package's own copy, then the website's build in a checkout.
+const RUNTIME_DIRS = ["../video-runtime/", ...IN_CHECKOUT ? ["../../../../public/edit-video-runtime/"] : []]
+  .map(place => fileURLToPath(new URL(place, import.meta.url)));
 const INDEX = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>ToolDrawer Reframe Video</title><link rel="icon" href="data:,"></head>
 <body><input type="file" aria-label="Video"></body></html>
@@ -50,7 +63,11 @@ function useLocalModels(local) {
     const abort = () => { if (signal.reason?.code !== "timeout") stop.abort(signal.reason); };
     if (signal?.aborted) abort();
     else signal?.addEventListener("abort", abort, { once: true });
-    return request(local[url], { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: stop.signal });
+    // Nothing arrives here until Node has the whole file, and the page takes three
+    // quiet minutes for a hang. This tells it that the worker is only waiting.
+    const beat = setInterval(() => self.postMessage({ beat: true }), 30_000);
+    return request(local[url], { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: stop.signal })
+      .finally(() => clearInterval(beat));
   };
   // The address changes every run, so a copy saved by the browser is never read
   // again. Node keeps the models.
@@ -85,15 +102,26 @@ function* chunks(bytes) {
   for (let at = 0; at < bytes.length; at += CHUNK) yield bytes.subarray(at, at + CHUNK);
 }
 
+const present = (dir, names) => Promise.all(names.map(name => stat(join(dir, name)).then(info => info.isFile(), () => false)));
+
 // The first folder that holds every file, so one run never mixes two builds.
 async function findRuntime(names, dirs) {
   let missing;
   for (const dir of dirs) {
-    const found = await Promise.all(names.map(name => stat(join(dir, name)).then(info => info.isFile(), () => false)));
+    const found = await present(dir, names);
     if (found.every(Boolean)) return dir;
     missing ??= names[found.indexOf(false)];
   }
-  throw missingRuntime("video reframer", missing);
+  throw coded(new ToolError(`The video reframer is missing a file: ${missing}`, {
+    code: "runtime_missing", hint: "Reinstall the tooldrawer package.",
+  }), "module_load_failed");
+}
+
+// The files for the graphics card, all or nothing: half a runtime helps nobody.
+async function findGpuRuntime(dir) {
+  const files = Object.keys(GPU_RUNTIME), entries = Object.keys(GPU_ENTRIES);
+  const [whole, starts] = await Promise.all([present(dir, files), present(dir, entries)]);
+  return whole.every(Boolean) && starts.some(Boolean) ? [...files, ...entries.filter((_, i) => starts[i])] : [];
 }
 
 /**
@@ -101,6 +129,7 @@ async function findRuntime(names, dirs) {
  * from the page there. `mode: "fit"` needs no analysis, so no model is read,
  * downloaded or served. Otherwise each model is prepared when the worker asks,
  * after the page has checked the video. Offline, all of them must be here now.
+ * `gpu` says whether the runtime for the graphics card is served as well.
  *
  * `onFailure` gets the first model or file that could not be served. `close()`
  * stops the server, its transfers and any download. `runtimeDirs` and `origins`
@@ -116,8 +145,9 @@ export async function startReframeServer({
       ? Buffer.from(analysisBytes.buffer, analysisBytes.byteOffset, analysisBytes.byteLength)
       : null;
   const inJob = AsyncLocalStorage.snapshot(), analyze = Boolean(needsAnalysis) && !analysisBuf;
-  const served = analyze ? Object.keys(RUNTIME) : [AGENT];
-  const dir = await findRuntime(served, runtimeDirs);
+  const needed = analyze ? Object.keys(RUNTIME) : [AGENT];
+  const dir = await findRuntime(needed, runtimeDirs);
+  const forCard = analyze ? await findGpuRuntime(dir) : [], served = [...needed, ...forCard];
   if (analyze && offline) await prepareReframeModels({ offline, signal, onProgress, origins });
   const files = new Map((analyze ? await reframeModels(origins) : []).map(model => [model.name, model]));
   const workerCode = analyze ? await readFile(join(dir, WORKER), "utf8") : "";
@@ -201,7 +231,7 @@ export async function startReframeServer({
       return analysisBuf ? sendBytes(res, "application/json; charset=utf-8", analysisBuf) : refuse(res, 404);
     }
     if (served.includes(name)) {
-      return name === WORKER ? sendBytes(res, SCRIPT, workerBytes) : sendFile(res, RUNTIME[name], join(dir, name));
+      return name === WORKER ? sendBytes(res, SCRIPT, workerBytes) : sendFile(res, TYPES[name], join(dir, name));
     }
     const wanted = name.startsWith("models/") && name.slice("models/".length);
     return files.has(wanted) ? sendModel(res, wanted) : refuse(res, 404);
@@ -237,9 +267,7 @@ export async function startReframeServer({
     server.once("error", reject);
     server.listen(0, HOST, () => { server.off("error", reject); resolve(); });
   }).catch(error => {
-    throw new ToolError("Could not start the local video reframer.", {
-      code: "server_error", hint: "Let Node open a port on 127.0.0.1, then run the command again.", cause: error,
-    });
+    throw new ToolError("Could not start the local video reframer.", { code: "server_error", cause: error });
   });
   server.on("error", failed);
   host = `${HOST}:${server.address().port}`;
@@ -253,5 +281,5 @@ export async function startReframeServer({
     signal.throwIfAborted();
   }
   signal?.addEventListener("abort", onAbort, { once: true });
-  return { url, close };
+  return { url, close, gpu: forCard.length > 0 };
 }

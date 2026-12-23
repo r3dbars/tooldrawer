@@ -1,5 +1,5 @@
 // Saving in Reframe Video, on the numbered videos of numbered-video.mjs. What each
-// layout draws is covered in reframe-video-compositor.test.mjs. Here the canvas only
+// layout draws, broken pictures and long videos are covered in reframe-video-compositor.test.mjs. Here the canvas only
 // remembers which picture it was given.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -57,22 +57,12 @@ test("a silent video saves without sound", async () => {
   assert.deepEqual([out.lengths.length, out.frames.length], [1, 4 * FPS]);
 });
 
-test("cancelling rejects with the reason, and a broken picture fails in plain words", async () => {
+test("cancelling rejects with the reason", async () => {
   const file = await wide(), controller = new AbortController(), reason = new Error("Changed my mind");
   let frames = 0;
   fake.onFrame = () => { if (++frames === 10) controller.abort(reason); };
   await assert.rejects(save(file, { signal: controller.signal }), error => error === reason);
   assert.ok(frames < 20, frames + " frames were encoded");
-  await released();
-  resetFake();
-  fake.breakAt = 60;
-  await assert.rejects(save(file), { plain: true });
-  await released();
-});
-
-test("without storage, a video too long for memory is refused before it is read", async () => {
-  const file = await wide({ frames: 2, frameTime: i => i * 850, sound: null });
-  await assert.rejects(save(file), { plain: true, code: "too_large", message: /no room to save/ });
   await released();
 });
 

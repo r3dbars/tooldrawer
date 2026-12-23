@@ -14,6 +14,17 @@
 body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56), 460px) }
 .studio .rf p { margin: 0 }
 
+/* The time left can take a second or third line. Its room is there from the start, and
+   the download has the same, so Cancel stays put. */
+[data-panel="reframe-video"] .activity .td-meter { --lines: 1; min-height: calc(var(--lines) * 1.35em + 16px); align-content: space-between }
+@media (max-width: 560px) { [data-panel="reframe-video"] .activity .td-meter { --lines: 2 } }
+@media (max-width: 380px) { [data-panel="reframe-video"] .activity .td-meter { --lines: 3 } }
+/* On a short screen that card has nowhere to go but over the sample button. Out of sight
+   and not out of the layout, so nothing moves when the work begins or ends. */
+@media (max-width: 640px) and (max-height: 600px), (max-height: 480px) {
+  [data-panel="reframe-video"]:has(.activity progress:not([hidden])) .example { visibility: hidden }
+}
+
 /* Mobile/compact 2-segment Preview | Framing switch (hidden >= 760px). */
 .rf-view-switch {
   width: 100%;
@@ -95,10 +106,25 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  padding-top: 4px; /* room for playhead cap */
   user-select: none;
   -webkit-user-select: none;
 }
+.rf-strip { min-width: 0 }
+.rf-tape {
+  position: relative;
+  padding-top: 4px; /* room for playhead cap */
+}
+/* Many short sections: the strip scrolls and the bar under it stays the whole video. */
+.rf-long {
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.rf-long::-webkit-scrollbar { display: none }
+/* The needle's layer is as wide as the tape and slides with it. Nothing past the end may scroll. */
+.rf-long .rf-tape { overflow: clip }
+.rf-long .rf-playhead-stage { bottom: 0 }
+.studio .rf-long .rf-seg:focus-visible { outline-offset: -4px }
 
 /* Proportional section strip aligned exactly to the scrub thumb's travel axis. */
 .rf-track {
@@ -334,7 +360,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
 .rf-playhead-stage {
   position: absolute;
   top: 0;
-  bottom: calc(var(--scrub-h) / 2);
+  bottom: calc(var(--scrub-h) / -2); /* down to the middle of the bar */
   left: calc(var(--thumb) / 2);
   right: calc(var(--thumb) / 2);
   z-index: 4;
@@ -396,6 +422,10 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   flex: none;
   margin-left: auto;
 }
+/* A counter is as wide as it will ever need to be, so the keys beside it stay put. */
+.rf-cuts [data-room] { display: inline-grid }
+.rf-cuts [data-room]::after { content: attr(data-room); height: 0; overflow: hidden; visibility: hidden }
+.rf-badge-count { justify-items: end }
 .rf-tl-badge {
   padding-inline: 4px;
   font: 550 12.5px/1 var(--sans);
@@ -454,7 +484,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   box-shadow: 0 1px 2px light-dark(#00000012, #00000044);
 }
 .studio .rf [aria-disabled="true"] { opacity: .55; cursor: default }
-.studio .rf .rf-group:has([aria-pressed]) .studio-btn:not([aria-pressed="true"]) { color: var(--mute) }
+.studio .rf .rf-group:has([aria-pressed]) .studio-btn:not([aria-pressed="true"]) { color: var(--soft) }
 
 /* ---- Section Inspector Card ---- */
 .rf-inspector {
@@ -471,16 +501,16 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   border: 1px solid var(--line);
   background: light-dark(#e9e9ed, #151517);
 }
+/* The words wrap beside the keys and never push them down. Two lines fit in a key's height. */
 .rf-sec-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 4px 8px;
   min-width: 0;
 }
 .rf-sec-meta {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
@@ -639,6 +669,15 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 @container (max-width: 380px) {
   .rf-cuts { gap: 4px 6px }
   .rf-badge-word { display: none }
+}
+/* Too narrow for the words beside the keys, so they go above. "Edited" appears on the
+   keys' own row, where there is room, and moves nothing. */
+@container (max-width: 340px) {
+  .rf-sec-head { display: grid; grid-template-columns: auto minmax(0, 1fr) }
+  .rf-sec-meta { display: contents }
+  .rf-history, .rf-edited-badge { grid-row: 2 }
+  .rf-history { grid-column: 1 / -1; justify-self: end }
+  .rf-edited-badge { grid-column: 1; justify-self: start }
 }
 
 /* Room for both pictures side by side. The chat panel stays on the phone layout until here too. */

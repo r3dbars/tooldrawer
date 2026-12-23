@@ -157,8 +157,8 @@ export class Element extends EventTarget {
   load() {}
   pause() {}
   click() { this.clicks++; const event = new Event("click"); this.onclick?.(event); this.dispatchEvent(event); }
-  showModal() {}
-  close(value) { this.returnValue = value; this.dispatchEvent(new Event("close")); }
+  showModal() { this.open = true; }
+  close(value) { this.open = false; this.returnValue = value; this.dispatchEvent(new Event("close")); }
 }
 
 /** Named text records as "### <name>\n<text>" blocks, as MCP_SNAPSHOT_DUMP writes them. */

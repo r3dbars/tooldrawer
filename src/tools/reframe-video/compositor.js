@@ -79,7 +79,7 @@ export function paintFrame(ctx, source, cam, outW, outH, scratch) {
   ctx.fillRect(0, top - Math.round((line - room) / 2), outW, line);
 }
 
-// Where the wide picture sits in the "Framing" canvas. `toSource` takes
+// Where the wide picture sits in the "Show framing" canvas. `toSource` takes
 // canvas pixels, so scale a tap by canvas.width / the element's width first.
 export function guideTransform(srcW, srcH, canvasW, canvasH) {
   const { x, y, w, h } = inside({ x: 0, y: 0, w: canvasW, h: canvasH }, srcW, srcH), scale = w / srcW;
@@ -90,11 +90,18 @@ export function guideTransform(srcW, srcH, canvasW, canvasH) {
   };
 }
 
+// The wide picture with what the vertical video leaves out dimmed. `faces` is
+// [{ trackId, box, active? }], in source pixels. Returns the guideTransform it used.
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 function fillRoundedRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
-  ctx.fill();
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  if (radius > 0 && typeof ctx.roundRect === "function" && typeof ctx.fill === "function") {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, radius);
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, w, h);
+  }
 }
 function faceLabel(index, count, { active, chosen, hovered }) {
   if (count >= 2) {
@@ -105,11 +112,9 @@ function faceLabel(index, count, { active, chosen, hovered }) {
   return chosen ? "Following" : "Person";
 }
 
-// The wide picture with what the vertical video leaves out dimmed. `faces` is
-// [{ trackId, box, active? }], in source pixels. Returns the guideTransform it used.
 export function paintGuide(
   ctx, source, cam, faces, canvasW, canvasH,
-  { selectedTrackIds = [], activePanel, hoveredTrackId = null, dragging = false, draggingPanel = -1, showFaceLabels = false } = {},
+  { selectedTrackId, selectedTrackIds, activePanel, hoveredTrackId = null, dragging = false, draggingPanel = -1, showFaceLabels = false } = {},
 ) {
   const place = guideTransform(cam.width, cam.height, canvasW, canvasH), k = Math.max(1, canvasW / 640);
   const outline = (box, color, width) => {
@@ -130,7 +135,7 @@ export function paintGuide(
   const crops = cam.views.map(view => place.toCanvas(view.src));
   cam.views.forEach((view, i) => drawRegion(ctx, source, view.src, crops[i], cam.width, cam.height));
 
-  const chosenSet = new Set(selectedTrackIds);
+  const chosenSet = new Set(selectedTrackIds ?? (selectedTrackId ? [selectedTrackId] : []));
   const placedFaces = (faces ?? []).map(face => ({
     face,
     rect: place.toCanvas(face.box),
@@ -163,14 +168,19 @@ export function paintGuide(
 
     if (moving && crop.h > 2 * line) {
       const cx = crop.x + crop.w / 2, top = crop.y + line, bottom = crop.y + crop.h - line;
-      ctx.strokeStyle = "rgba(245,204,88,0.45)";
-      ctx.lineWidth = 1 * k;
-      ctx.setLineDash([4 * k, 4 * k]);
-      ctx.beginPath();
-      ctx.moveTo(cx, top);
-      ctx.lineTo(cx, bottom);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (typeof ctx.moveTo === "function" && typeof ctx.lineTo === "function" && typeof ctx.stroke === "function") {
+        ctx.strokeStyle = "rgba(245,204,88,0.45)";
+        ctx.lineWidth = 1 * k;
+        ctx.setLineDash([4 * k, 4 * k]);
+        ctx.beginPath();
+        ctx.moveTo(cx, top);
+        ctx.lineTo(cx, bottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.fillStyle = "rgba(245,204,88,0.45)";
+        for (let y = top; y < bottom; y += 8 * k) ctx.fillRect(cx - 0.5 * k, y, 1 * k, Math.min(4 * k, bottom - y));
+      }
     }
 
     if (isCrop && active) {

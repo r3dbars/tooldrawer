@@ -3,7 +3,7 @@ import { createVoiceTool } from "../src/tools/voice.js";
 import { setHostSave } from "../src/tools/controls.js";
 import { checkReports } from "./reports.mjs";
 
-export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent, accepts = true } = {}) {
+export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent, accepts = true, canSave = true } = {}) {
   const restore = [];
   const stub = (name, value) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -211,7 +211,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     isStandalone: () => !chat,
     browserLink: () => { const a = new El("a"); a.textContent = "tooldrawer.app"; a.origin = loc.origin; return a; },
     isChatGPT: () => false,
-    canDownload: () => true,
+    canDownload: () => canSave,
     grokVoice,
     voiceLinkOpener: () => () => {},
     onSendToHost: message => { sent?.push(message); return accepts; },

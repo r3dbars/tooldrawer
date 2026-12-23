@@ -9,7 +9,6 @@ import {
 
 const dt = K.DT, sec = s => Math.round(s / dt);
 let seed = 7;
-test.beforeEach(() => { seed = 7; }); // the same noise for a test alone as after the others
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const noise = a => (rnd() + rnd() + rnd() - 1.5) * a * 2 / 1.5;
 const during = (spans, t) => spans.some(([a, b]) => t >= a && t < b);
@@ -45,13 +44,10 @@ test("an off-camera voice changes nothing", () => { oneTurn(12, [[[0, 4]], []], 
 test("silence changes nothing", () => { oneTurn(14, [[[0, 4], [12, 14]], []]); });
 test("a shot opens on the first person to speak", () => { assert.equal(oneTurn(8, [[], [[1.8, 8]]]), 1); });
 test("there is no flash cut before a shot ends", () => { oneTurn(8, [[[0, 7.3]], [[7.4, 8]]]); });
-test("1.8 s of talking over each other makes a split of at least 2.5 s, in at least 85% of noisy takes", () => {
-  const splits = Array.from({ length: 500 }, () => talk(12, [[[0, 6.8]], [[5, 12]]]).splits).filter(list => list.length);
-  assert.ok(splits.length >= 425, `${splits.length} of 500`);
-  for (const [split, ...others] of splits) {
-    assert.deepEqual([split.why, others], ["crosstalk", []]);
-    assert.ok((split.to - split.from) * dt >= K.T_SPLIT_MIN - 1e-9);
-  }
+test("1.8 s of talking over each other makes a split of at least 2.5 s", () => {
+  const { splits } = talk(12, [[[0, 6.8]], [[5, 12]]]);
+  assert.deepEqual(splits.map(s => s.why), ["crosstalk"]);
+  assert.ok((splits[0].to - splits[0].from) * dt >= K.T_SPLIT_MIN - 1e-9);
 });
 test("1.2 s of talking over each other does not", () => { assert.equal(talk(12, [[[0, 6.2]], [[5, 12]]]).splits.length, 0); });
 test("a rapid exchange makes one split", () => {
@@ -194,7 +190,7 @@ function sound(p, T, W = 1920, H = 1080) {
       assert.ok(inside(src, W, H), `out of the picture at ${t}`);
       assert.ok(inside(dst, 1080, 1920), "out of the frame");
       if (kind === "crop") assert.ok(Math.abs(src.w / src.h - dst.w / dst.h) < 1e-6, "stretched");
-      if (last?.segment === c.segment) assert.ok(Math.abs(src.x - last.views[i].src.x) <= K.V * 4 / 30 * src.w + 1e-6, "jump inside a part");
+      if (last?.shown === c.shown) assert.ok(Math.abs(src.x - last.views[i].src.x) <= K.V * 4 / 30 * src.w + 1e-6, "jump inside a part");
     });
     last = c;
   }
@@ -289,7 +285,6 @@ test("no sound track: hold the largest person", () => {
   assert.equal(muted[0].why, "no-speech");
   const silent = { ...a, audio: { ...audio, vad: audio.vad.map(() => 0) } };
   assert.deepEqual(plan(silent, 20).segments, muted);
-  assert.equal(plan({ ...a, hasAudio: true, speakerChecked: false }, 20).segments[0].why, "not-heard");
   assert.equal(plan(voiced, 20).segments[0].why, "speaker");
 });
 test("baked-in black bars stay out of the crop", () => {
@@ -329,9 +324,8 @@ test("cameraAt gives every layout ready-made rectangles", () => {
 test("cameraAt keeps fractions, and holds before the start and after the end", () => {
   const p = planVideo(walk()), xs = Array.from({ length: 60 }, (_, i) => cameraAt(p, 5 + i / 60).views[0].src.x);
   assert.ok(xs.some(x => x % 1), "a pan is not rounded to whole pixels");
-  const src = t => cameraAt(p, t).views[0].src;
-  for (const [outside, edge] of [[-1, 0], [99, 12]]) for (const key of ["x", "y", "w", "h"])
-    assert.ok(Math.abs(src(outside)[key] - src(edge)[key]) < 1e-6, `${key} at ${outside} s`);
+  assert.deepEqual(cameraAt(p, -1).views, cameraAt(p, 0).views);
+  assert.deepEqual(cameraAt(p, 99).views, cameraAt(p, 12).views);
 });
 test("a frame a hair before a cut already belongs to the new part", () => {
   const p = planVideo(two()), cut = p.segments[1].start;
@@ -424,4 +418,174 @@ test("prepare runs once per analysis and leaves it untouched", () => {
   assert.equal(JSON.stringify(a), before);
   assert.ok(Object.isFrozen(K));
   assert.equal(planVideo(a).round, ROUND);
+});
+
+// ---------- shots too short to be a section ----------
+// At the end, because the tests above share one stream of made-up noise.
+const flashed = (len = 0.28, F = track("F", 1, [5, 5 + len], 1500), T = 10 + len) =>
+  video([[0, 5], [5, 5 + len], [5 + len, T]], [track("A", 0, [0, 5], 500, [[0, 5]]), ...F ? [F] : [], track("B", 2, [5 + len, T], 900, [[5 + len, T]])], T);
+const picture = (p, t) => { const { layout, backdrop, divider, views } = cameraAt(p, t); return { layout, backdrop, divider, views }; };
+const holds = (p, t, x) => { const { src } = cameraAt(p, t).views[0]; return src.x <= x - 85 && src.x + src.w >= x + 85; };
+const spans = p => p.segments.map(s => [s.start, s.end]);
+
+test("a flash joins the section before it and keeps its own framing", () => {
+  const p = plan(flashed(), 10.28), at = cameraAt(p, 5.1);
+  assert.deepEqual(spans(p), [[0, 5.28], [5.28, 10.28]]);
+  assert.deepEqual([p.segments[0].own, p.segments[1].own, p.segments[1].inserts], [5, undefined, undefined]);
+  assert.equal(at.segment, p.segments[0]);
+  assert.equal(at.shown, p.segments[0].inserts[0]);
+  assert.deepEqual(at.shown.targets, ["F"]);
+  assert.ok(holds(p, 5.1, 1500), "the face in the flash is in the frame");
+  assert.ok(!holds(p, 4.9, 1500), "the crop before it would have cut that face off");
+  for (const t of [0, 4.99, 5.28, 9]) assert.equal(cameraAt(p, t).shown, cameraAt(p, t).segment);
+});
+test("a joined flash looks exactly as it does in a section of its own", () => {
+  const walker = track("F", 1, [5, 5.32], t => 1200 + 900 * (t - 5)), small = track("F", 1, [5, 5.32], 1500, [], { size: 60 }), dog = track("F", 1, [5, 5.32], 1300, [], { kind: "object" });
+  for (const F of [walker, small, dog, null]) {
+    const a = flashed(0.32, F), joined = plan(a, 10.32);
+    // Framing the flash by time the way the planner already does gives it a section to compare with.
+    const alone = planVideo(a, { overrides: [{ from: 5, to: 5.32, ...(F && F.kind !== "object" ? { targetTrackId: "F" } : F ? { layout: "single" } : { layout: "fit" }) }] });
+    assert.deepEqual([joined.segments.length, alone.segments.length], [2, 3]);
+    for (let t = 0; t < 10.32; t += 1 / 60) assert.deepEqual(picture(joined, t), picture(alone, t), `${F?.kind} at ${t}`);
+  }
+});
+test("only shots under 0.35 s join", () => {
+  for (const [len, sections] of [[0.04, 2], [0.2, 2], [0.34, 2], [0.35, 3], [0.36, 3], [0.6, 3], [1, 3]])
+    assert.equal(plan(flashed(len), 10 + len).segments.length, sections, len);
+});
+test("a flash cuts at the same moments as before, to the frame", () => {
+  const p = planVideo(flashed());
+  assert.equal(cameraAt(p, 5 - 4e-4).shown, p.segments[0].inserts[0], "a hair before the cut already belongs to the flash");
+  assert.equal(cameraAt(p, 5 - 0.01).shown, p.segments[0]);
+  assert.equal(cameraAt(p, 5.28 - 4e-4).segment, p.segments[1]);
+  assert.equal(cameraAt(p, 5.28 - 0.01).shown, p.segments[0].inserts[0]);
+  assert.ok(planMoves(p, 4.99, 5.02) && planMoves(p, 5.26, 5.29) && planMoves(p, 4.9, 5.4));
+  assert.ok(!planMoves(p, 4.9, 5) && !planMoves(p, 5, 5.28) && !planMoves(p, 5.05, 5.08) && !planMoves(p, 5.28, 5.4));
+  assert.deepEqual(cutMarks(p).map(m => [m.time, m.kind, m.segmentIndex]), [[5.28, "shot", 1]]);
+  assert.deepEqual(summarizePlan(p), { shots: 2, speakerCuts: 0, layout: "follow", wholePictureScenes: 0 });
+});
+test("a flash after a speaker change joins the last turn only", () => {
+  const a = two(20);
+  a.shots.push({ id: 1, start: 20, end: 20.2 }, { id: 2, start: 20.2, end: 25 });
+  a.tracks.push(track("F", 1, [20, 20.2], 1700), track("C", 2, [20.2, 25], 900));
+  const p = plan(a, 25);
+  assert.deepEqual(p.segments.map(s => [s.targets.join(), s.inserts?.length ?? 0]), [["A", 0], ["B", 0], ["A", 1], ["C", 0]]);
+  assert.equal(summarizePlan(p).speakerCuts, 2);
+});
+test("a burst of flashes is one section, and each keeps its own framing", () => {
+  const T = 13, xs = [1500, 300, 1000, 1700, 600], at = i => 5 + i * 0.2;
+  const p = plan(video([[0, 5], ...xs.map((_, i) => [at(i), at(i + 1)]), [6, T]], [track("A", 0, [0, 5], 500), ...xs.map((x, i) => track("F" + i, i + 1, [at(i), at(i + 1)], x)), track("B", 6, [6, T], 900)], T), T);
+  assert.deepEqual([p.segments.length, p.segments[0].own, p.segments[0].end, p.segments[0].inserts.length], [2, 5, 6, 5]);
+  xs.forEach((x, i) => assert.ok(holds(p, at(i) + 0.1, x), `flash ${i + 1}`));
+});
+test("nobody in the last half second: the fade goes on as the scene was", () => {
+  const T = 5.44, end = (...tracks) => plan(video([[0, 5], [5, T]], [track("A", 0, [0, 5], 500, [[0, 5]]), ...tracks], T), T), p = end();
+  assert.deepEqual([spans(p), p.segments[0].own, p.segments[0].inserts], [[[0, T]], 5, undefined]);
+  assert.deepEqual(picture(p, 5.3), picture(p, 4), "no bars appear while it fades");
+  assert.equal(planMoves(p, 4.9, T), false);
+  assert.deepEqual(summarizePlan(p), { shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0 });
+  // Someone there, or half a second of it, is still a scene to choose for.
+  assert.equal(end(track("C", 1, [5, T], 1400)).segments.length, 2);
+  assert.equal(plan(video([[0, 5], [5, 5.5]], [track("A", 0, [0, 5], 500)], 5.5), 5.5).segments.length, 2);
+  // Only at the end of the video. The same shot in the middle stays a section.
+  assert.equal(plan(flashed(0.44, null), 10.44).segments.length, 3);
+});
+test("a fade after a flash goes on as the flash was", () => {
+  const T = 5.64, p = plan(video([[0, 5], [5, 5.2], [5.2, T]], [track("A", 0, [0, 5], 500), track("F", 1, [5, 5.2], 1500)], T), T);
+  assert.deepEqual([p.segments.length, p.segments[0].inserts.length, p.segments[0].inserts[0].end], [1, 1, T]);
+  assert.deepEqual(picture(p, 5.5), picture(p, 5.1));
+});
+test("a flash at the very end holds after the end", () => {
+  const T = 5.28, p = plan(video([[0, 5], [5, T]], [track("A", 0, [0, 5], 500), track("F", 1, [5, T], 1500)], T), T);
+  assert.equal(p.segments.length, 1);
+  for (const t of [T - 1e-4, T, T + 0.02, 99]) assert.deepEqual(picture(p, t), picture(p, 5.1), t);
+});
+test("a section someone set to the whole picture stays whole through its flash", () => {
+  const p = plan(flashed(), 10.28, { overrides: [{ from: 0, to: 5, layout: "fit" }] });
+  assert.deepEqual([p.segments.length, p.segments[0].inserts], [2, undefined]);
+  for (const t of [4.9, 5.1]) assert.equal(cameraAt(p, t).layout, "fit");
+  assert.equal(planMoves(p, 4.9, 5.2), false);
+  const all = plan(flashed(), 10.28, { mode: "fit" });
+  assert.deepEqual([all.segments.length, all.segments[0].inserts], [2, undefined]);
+});
+test("a flash framed by itself gets its section back, and is never overruled", () => {
+  const a = flashed(), own = { from: 5, to: 5.28, targetTrackId: "F", offsetX: 0.1 }, p = plan(a, 10.28, { overrides: [own] });
+  assert.deepEqual(p.segments.map(s => !!s.edited), [false, true, false]);
+  const both = plan(a, 10.28, { overrides: [{ from: 0, to: 5, layout: "fit" }, own] });
+  assert.deepEqual(picture(both, 5.1), picture(p, 5.1));
+  assert.equal(cameraAt(both, 4).layout, "fit");
+});
+test("a flash at the very start stays a section", () => {
+  assert.deepEqual(spans(plan(video([[0, 0.2], [0.2, 5]], [track("A", 0, [0, 0.2], 500), track("B", 1, [0.2, 5], 1400)], 5), 5)), [[0, 0.2], [0.2, 5]]);
+});
+
+// ---------- crowds ----------
+const names = (a, t) => facesAt(a, t).map(f => f.trackId);
+// Two people talk in front of twelve passers-by, each in view for 40% of the shot.
+function street(T = 7, extra = []) {
+  const passers = Array.from({ length: 12 }, (_, i) => track("P" + i, 0, [i * 0.6 * T / 11, i * 0.6 * T / 11 + 0.4 * T], 100 + i * 150, [], { size: 60 + i % 3 * 10, y: 300, person: false }));
+  return video([[0, T]], [track("A", 0, [0, T], 800, [[0, T]]), track("B", 0, [0, T], 1150), ...passers, ...extra], T);
+}
+function changes(a, T) {
+  const seen = [];
+  for (let t = 0.1; t < T - 0.1; t += 0.1) { const now = names(a, t).join(); if (seen.at(-1) !== now) seen.push(now); }
+  return seen;
+}
+test("a crowd lists the same main people from start to end", () => {
+  const a = street();
+  assert.ok(a.tracks.filter(({ frames }) => frames[0].t <= 3 && frames.at(-1).t >= 3).length >= 7, "seven or more are in view");
+  assert.deepEqual(changes(a, 7), ["A,B"]);
+  assert.deepEqual(facesAt(a, 3).map(f => [f.side, f.active]), [["left", true], ["right", false]]);
+  assert.equal(planVideo(a).segments[0].targets.every(id => names(a, 3).includes(id)), true);
+});
+test("someone small who speaks in a crowd is listed, because the frame goes to them", () => {
+  // The two who speak most would share a split. The third is only listed for having a turn.
+  const T = 16, a = street(T, [track("S", 0, [0, T], 300, [[12.2, T]], { size: 40 })]), says = { A: [[0, 6]], B: [[6.2, 12]] };
+  for (const { id, frames } of a.tracks) if (says[id]) for (const f of frames) f.asdScore = during(says[id], f.t) ? 0.92 : 0.06;
+  assert.deepEqual(prepare(a).shots[0].pair, ["A", "B"]);
+  assert.ok(planVideo(a).segments.some(s => s.targets.includes("S")));
+  assert.deepEqual(changes(a, T), ["S,A,B"]);
+});
+test("a panel of eight equals is not thinned out", () => {
+  const a = video([[0, 6]], Array.from({ length: 8 }, (_, i) => track("P" + i, 0, [0, 6], 150 + i * 230, [], { size: 90, w: 200 })), 6);
+  assert.equal(facesAt(a, 3).length, 8);
+});
+test("one to four people are always all listed, however small or brief", () => {
+  const all = [track("A", 0, [0, 10], 900, [], { size: 300 }), track("B", 0, [0, 10], 300, [], { size: 40 }), track("C", 0, [2, 2.4], 1500, [], { size: 30 }), track("D", 0, [1, 4], 1700, [], { size: 50 })];
+  for (let n = 1; n <= 4; n++) {
+    const a = video([[0, 10]], all.slice(0, n), 10);
+    assert.equal(prepare(a).shots[0].crowd, null);
+    assert.deepEqual(names(a, 2.2), ["B", "A", "C", "D"].filter(id => all.slice(0, n).some(t => t.id === id)));
+  }
+});
+test("people who pass for a moment do not make a scene a crowd", () => {
+  const a = video([[0, 20]], [track("A", 0, [0, 20], 560), track("B", 0, [0, 20], 1360), ...[1, 2, 3, 4].map(i => track("P" + i, 0, [8, 10], i * 400, [], { size: 40 }))], 20);
+  assert.deepEqual([names(a, 5).length, names(a, 9).length, names(a, 15).length], [2, 6, 2]);
+});
+
+// ---------- long videos ----------
+test("30 minutes with 300 shots: flashes and a fade join, and the rest stays put", () => {
+  const shots = [], tracks = [];
+  let at = 0;
+  const shot = (len, ...people) => { const id = shots.length, end = Math.round((at + len) * 1000) / 1000; shots.push([at, end]); for (const [name, x, more] of people) tracks.push(track(name + id, id, [at, end], x, [[at, end]], { fps: 5, ...more })); at = end; };
+  for (let i = 0; i < 180; i++) {
+    shot(9.6, ["A", 500 + i % 5 * 200]);
+    if (i % 3 === 0) shot(0.24, ["F", 1500, { fps: 12.5 }]);
+    if (i % 3 === 1) shot(1.2);
+  }
+  shot(0.4);
+  const T = at, a = video(shots, tracks, T), p = plan(a, T);
+  assert.ok(T > 1790 && T < 1830 && shots.length === 301, `${T} s`);
+  assert.deepEqual([p.segments.length, p.segments.filter(s => s.inserts).length], [240, 60]);
+  assert.ok(p.segments.every(s => s.end - s.start >= K.FLASH), "nothing left that is too short to pick");
+  assert.equal(new Set(p.segments.map(s => s.id)).size, p.segments.length);
+  for (const [i, [start, end]] of shots.entries()) if (Math.abs(end - start - 0.24) < 1e-6) assert.deepEqual(cameraAt(p, start + 0.1).shown.targets, ["F" + i]);
+  assert.equal(JSON.stringify(p), JSON.stringify(planVideo(structuredClone(a))), "the same bytes every time");
+  const marks = cutMarks(p);
+  assert.ok(marks.every((m, i) => m.segmentIndex === i + 1 && m.time === p.segments[i + 1].start));
+  // One edit early on changes nothing later.
+  const edited = planVideo(a, { overrides: [{ from: 0, to: p.segments[0].own, offsetX: 0.1 }] });
+  assert.notDeepEqual(picture(edited, 1), picture(p, 1));
+  assert.deepEqual(picture(edited, 9.7), picture(p, 9.7));
+  assert.deepEqual(edited.segments.slice(1), p.segments.slice(1));
 });

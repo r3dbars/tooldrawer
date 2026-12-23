@@ -82,6 +82,9 @@ export function mountDrawer(tool, options) {
   let preparation, heldSpeech;
   let pick = el("input"), pickerTimer, warmTimer;
   const { open, warm: key, promised, supported: videoTool, verb, leftovers } = needs[tool.id];
+  // This chat can never run the tool. Say so before anyone looks for a file.
+  const blocked = typeof __SITE_BUILD__ === "undefined" && !canCompile() && !options.isStandalone();
+  const BLOCKED = "This chat blocks on-device processing. Open ";
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
   const clean = tool.id === "clean-audio";
   // Telemetry: fixed control labels and counts only, never text. Never throws.
@@ -202,7 +205,7 @@ export function mountDrawer(tool, options) {
     label.append(el("small", "", tool.formats));
     // The website's shared model line covers the tools it lists. For any other
     // tool, say the size here, before someone commits to the download.
-    const modelSize = (typeof __SITE_BUILD__ === "undefined" || !(tool.id in downloadMB)) && downloadHint(tool);
+    const modelSize = !blocked && (typeof __SITE_BUILD__ === "undefined" || !(tool.id in downloadMB)) && downloadHint(tool);
     if (modelSize) label.append(el("small", "", modelSize));
     hero.append(el("strong", "", tool.pick), label);
     hero.setAttribute("aria-label", tool.pick);
@@ -263,7 +266,7 @@ export function mountDrawer(tool, options) {
     }
     if (options.isStandalone() || canCompile()) return true;
     recordBlock(tool.id, "wasm-blocked");
-    unavailable("This chat blocks on-device processing. Open ");
+    unavailable(BLOCKED);
     return false;
   }
   function stop() {
@@ -568,6 +571,7 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
+      if (blocked && !notice.textContent) unavailable(BLOCKED);
       if (leftovers && !tidied) {
         tidied = true;
         // A download begun just before a reload may still be reading its file.

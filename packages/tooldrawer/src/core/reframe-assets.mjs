@@ -1,11 +1,11 @@
 // The model files Reframe Video needs, kept in the reframe-video folder of the
 // model cache. Each comes from its publisher at a pinned revision, never from
-// the ToolDrawer mirror. The pins are the website's own.
+// the ToolDrawer mirror. The pins are the website's own, read on first use:
+// `--mode fit` needs no model and must work without them.
 import { createHash } from "node:crypto";
-import { readFile, stat, unlink } from "node:fs/promises";
+import { readFile, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import pins from "../shared/reframe-origins.json" with { type: "json" };
 import { REFRAME_FOLDER, fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, saveModel } from "./assets.mjs";
 import { assetLookup, download as measureDownload } from "./diagnostics.mjs";
 import { networkError, ToolError } from "./errors.mjs";
@@ -16,16 +16,42 @@ import { coded, httpCode, nodeErrorCode } from "./reasons.mjs";
 const BLOCK = 4 * 2 ** 20; // One hash in `parts` covers this much.
 const STALLED_MS = 30_000;
 const WAITS_MS = [500, 2000, 5000];
+// Too slow, too early, too many: the refusals that pass by themselves.
+const BUSY = [408, 425, 429];
+// A busy host may name its own wait. Longer than this and the person should decide.
+const LONGEST_WAIT_MS = 30_000;
+// What is left of a download that nobody went on with, for example of an older model.
+const ABANDONED_MS = 7 * 86_400_000;
+
+// A checkout keeps some files outside this package. An installed copy must not
+// look there: the same steps up lead into somebody else's project.
+export const IN_CHECKOUT = !import.meta.url.includes("/node_modules/");
+const PINS = ["../shared/reframe-origins.json", ...IN_CHECKOUT ? ["../../../../src/tools/reframe-video/origins.json"] : []];
 
 export const reframeCacheDir = () => join(getCacheDir(), REFRAME_FOLDER);
+
+let pinned;
+async function readPins() {
+  for (const place of PINS) {
+    try {
+      return JSON.parse(await readFile(new URL(place, import.meta.url), "utf8"));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  throw coded(new ToolError("Reframe Video's model list is missing.", {
+    code: "runtime_missing", hint: "Reinstall the tooldrawer package.",
+  }), "module_load_failed");
+}
 
 /**
  * Every pinned file as { name, url, bytes, sha256, parts }. `name` is
  * "<model>/<file>", and `url` is the exact address the browser worker asks for.
  * `origins` replaces the pins in tests.
  */
-export async function reframeModels(origins = pins) {
-  return Object.entries(origins).flatMap(([key, { base, repo = "onnx-community/" + key, revision, files }]) =>
+export async function reframeModels(origins) {
+  const pins = origins ?? await (pinned ??= readPins().catch(error => { pinned = undefined; throw error; }));
+  return Object.entries(pins).flatMap(([key, { base, repo = "onnx-community/" + key, revision, files }]) =>
     Object.entries(files).map(([file, { bytes, sha256: digest, parts }]) => ({
       name: `${key}/${file}`, url: (base ?? `https://huggingface.co/${repo}/resolve/${revision}/`) + file, bytes, sha256: digest, parts,
     })));
@@ -47,6 +73,14 @@ async function findSaved(model) {
   return null;
 }
 
+// Retry-After holds seconds or a date.
+function askedWait(headers) {
+  const text = headers.get("retry-after")?.trim();
+  if (!text) return 0;
+  const ms = /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - Date.now();
+  return ms > 0 ? Math.min(ms, LONGEST_WAIT_MS) : 0;
+}
+
 // One request. state.checked is how much of state.bytes passed its part hashes.
 async function transfer(model, state, { onProgress, signal }) {
   const controller = new AbortController(), cancel = () => controller.abort(signal.reason);
@@ -66,6 +100,7 @@ async function transfer(model, state, { onProgress, signal }) {
     });
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => {});
+      state.wait = askedWait(response.headers);
       throw fail(`Download failed with HTTP ${response.status} for ${model.name}.`, httpCode(response.status) ?? "fetch_failed", response.status);
     }
     // A host that ignores Range sends the whole file again.
@@ -106,14 +141,25 @@ async function transfer(model, state, { onProgress, signal }) {
   }
 }
 
-// HTTP 4xx and a redirect to a strange host would only repeat.
-const mayPass = error => error?.code === "network_error" && error.errCode && !(error.status < 500);
+// Other HTTP 4xx and a redirect to a strange host would only repeat.
+const mayPass = error => error?.code === "network_error" && error.errCode && (!(error.status < 500) || BUSY.includes(error.status));
+
+// Only files with our own name for a part, and only old ones: another command may
+// be about to go on with a fresh one.
+async function dropAbandoned(dir, now = Date.now()) {
+  for (const name of await readdir(dir).catch(() => [])) {
+    if (!/^\.download-[0-9a-f]{64}\.part$/.test(name)) continue;
+    const path = join(dir, name), info = await stat(path).catch(() => null);
+    if (info && now - info.mtimeMs > ABANDONED_MS) await unlink(path).catch(() => {});
+  }
+}
 
 // There is no second host to fall back on, so wait and ask the same one again.
 // Each try goes on after the last part that passed its check, and so does the
-// next command: that much is kept beside the cache when this one gives up.
+// next command: that much is kept beside the cache when this one gives up. The
+// count starts over when a try got further, so a shaky line still gets there.
 async function download(model, dir, options) {
-  const { signal, waits = WAITS_MS } = options, state = { bytes: Buffer.alloc(model.bytes), checked: 0 };
+  const { signal, waits = WAITS_MS } = options, state = { bytes: Buffer.alloc(model.bytes), checked: 0, wait: 0 };
   const partial = dir && model.bytes > BLOCK ? partialPath(dir, model) : null;
   const kept = partial && await readFile(partial).catch(() => null);
   if (kept?.length < model.bytes) {
@@ -121,13 +167,16 @@ async function download(model, dir, options) {
     state.bytes.set(kept.subarray(0, state.checked));
   }
   try {
-    for (let tries = 0; ; tries++) {
+    for (let failures = 0, furthest = state.checked; ;) {
       try {
+        state.wait = 0;
         await transfer(model, state, options);
         break;
       } catch (error) {
-        if (signal?.aborted || tries >= waits.length || !mayPass(error)) throw error;
-        await delay(waits[tries], undefined, { signal });
+        failures = state.checked > furthest ? 1 : failures + 1;
+        furthest = Math.max(furthest, state.checked);
+        if (signal?.aborted || failures > waits.length || !mayPass(error)) throw error;
+        await delay(Math.max(waits[failures - 1], state.wait), undefined, { signal });
       }
     }
   } catch (error) {
@@ -135,6 +184,7 @@ async function download(model, dir, options) {
     throw error;
   }
   if (partial) await unlink(partial).catch(() => {});
+  if (dir) await dropAbandoned(dir);
   return state.bytes;
 }
 

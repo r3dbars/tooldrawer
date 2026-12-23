@@ -62,6 +62,8 @@ export const ERROR_CODES = [
   // or a rejected promise with no thrown value; the browser's benign
   // ResizeObserver loop notice, kept apart so it can be filtered out.
   "media_failed", "script_no_value", "promise_no_value", "resize_loop",
+  // The browser dropped a 2D canvas, as when its graphics process crashes.
+  "canvas_lost",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.

@@ -1,7 +1,7 @@
 // What a person changed about the automatic framing, and how to take it back.
 // State is plain frozen JSON. Overrides are stretches of time, not segment
 // numbers, so they survive a new plan, a mode change and a reload.
-import { indexAt, planVideo } from "./planner.js";
+import { K, planVideo } from "./planner.js";
 
 const KEYS = ["targetTrackId", "layout", "offsetX", "offsetX2"], CLEAR = { targetTrackId: null, layout: null, offsetX: null, offsetX2: null };
 const MODES = ["auto", "split", "fit"], PARTS = ["single", "split", "fit", "slides", "auto"], TINY = 1e-3;
@@ -57,8 +57,9 @@ export function createEdits(source, saved) {
     to.push(state);
     return show(from.pop());
   }
-  const at = t => plan.segments[indexAt(plan.segments, t)];
-  const over = (seg, patch, base = state) => ({ ...base, overrides: paint(base.overrides, seg.start, seg.end, patch) });
+  const at = t => plan.segments.findLast(s => s.start <= t + K.EPS) ?? plan.segments[0];
+  // A flash that joined the section shows another picture, so a choice made here stops before it.
+  const over = (seg, patch, base = state) => ({ ...base, overrides: paint(base.overrides, seg.start, seg.own ?? seg.end, patch) });
 
   // Where one panel can be moved: `to(dx)` gives the state with its crop dx crop widths further right.
   function handle(t, panel) {

@@ -19,6 +19,7 @@ for (let k = 0; k < CEPS; k++) for (let n = 0; n < BANDS; n++) {
   dct[k * BANDS + n] = Math.sqrt((k ? 2 : 1) / BANDS) * Math.cos(Math.PI * k * (2 * n + 1) / (2 * BANDS)) * (1 + 11 * Math.sin(Math.PI * k / 22));
 }
 
+export const toInt16 = pcm => Int16Array.from(pcm, x => Math.max(-32768, Math.min(32767, Math.round(x * 32768))));
 export const frameCount = samples => samples <= WIN ? 1 : 1 + Math.ceil((samples - WIN) / HOP);
 
 // Returns frames x 13 values, one frame every 10 ms. Asking for more frames than

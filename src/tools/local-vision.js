@@ -186,6 +186,39 @@ async function precheck(source, validateSize, maxPixels) {
   }
 }
 
+// A PNG that is still being copied has a good header, and browsers draw the rows
+// that arrived without an error. A whole one ends in an IEND chunk, so the last
+// 12 bytes settle it. When something else is there, such as data added after the
+// picture, step from chunk to chunk by length and look for IEND.
+const IEND = 0x49454e44;
+export async function cutOffPng(file) {
+  const read = async (from, to) => new DataView(await file.slice(from, to).arrayBuffer());
+  const head = await read(0, 8);
+  if (head.byteLength < 8 || head.getUint32(0) !== 0x89504e47 || head.getUint32(4) !== 0x0d0a1a0a) return false;
+  const tail = await read(-12);
+  if (tail.byteLength === 12 && tail.getUint32(0) === 0 && tail.getUint32(4) === IEND) return false;
+  // Skip large chunks without ever loading the whole picture into memory.
+  let block, base = 0;
+  for (let at = 8; at + 8 <= file.size;) {
+    if (!block || at + 8 > base + block.byteLength) {
+      base = at;
+      block = await read(base, base + 65536);
+    }
+    const size = block.getUint32(at - base);
+    if (!size && block.getUint32(at - base + 4) === IEND) return false;
+    at += 12 + size;
+  }
+  return true;
+}
+async function refuseCutOff(source) {
+  // A file that cannot be read says nothing here. Decoding it gives the reason.
+  if (!(source instanceof Blob) || !(await cutOffPng(source).catch(() => false))) return;
+  const e = new Error("This PNG is incomplete. If it is still copying or downloading, wait for it to finish, then choose it again.");
+  e.name = "EncodingError"; // the drawer's Retry then opens the file picker
+  reportOnce("input_decode", fault("truncated", "EncodingError"), {}, e);
+  throw e;
+}
+
 // `apart` draws on a canvas that is not part of the page and stays out of GPU
 // memory. When a driver or the browser restarts the GPU, it keeps its picture
 // and every canvas element is cleared.
@@ -196,6 +229,7 @@ export async function raster(source, validateSize, { maxSide = 3200, maxPixels, 
     throw e;
   }
   await precheck(source, validateSize, maxPixels);
+  await refuseCutOff(source);
   const canvas = apart ? new OffscreenCanvas(1, 1) : el("canvas");
   const image = await decodePhoto(source);
   try {

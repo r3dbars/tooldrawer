@@ -2,16 +2,24 @@
 // the installed Google Chrome, with no window and an empty temporary profile.
 // The video goes from the disk into that page and back. Nothing else is
 // reachable from the page, so it cannot leave this computer.
-import { readFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { noteFallbacks } from "../core/diagnostics.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
-import { CHROME_ARGS, LOOPBACK, chromeLaunchError, loadChrome } from "../core/chrome.mjs";
-import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
+import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
+import { CLI_ERROR_CODES, coded, nodeErrorCode } from "../core/reasons.mjs";
 import {
   computeAnalysisKey,
+  dropCachedAnalysis,
+  encodeCacheEnvelope,
+  MAX_JSON_BYTES,
   readCachedAnalysis,
   readExternalAnalysis,
+  speakerCheckFailed,
   validateAnalysisObject,
   videoSource,
   writeCachedAnalysis,
@@ -19,7 +27,6 @@ import {
 } from "../core/reframe-analysis-cache.mjs";
 import { saveMp4 } from "../core/video-output.mjs";
 import { overridesNeedAnalysis, planForAgent, validateOverrides } from "../shared/reframe-video/agent-plan.js";
-import { notHeard } from "../shared/reframe-video/planner.js";
 
 const WEB = "https://tooldrawer.app/reframe-video";
 const MODES = ["auto", "split", "fit"];
@@ -33,6 +40,57 @@ const LIMIT_MS = 4 * 60 * 60_000;
 // The download only copies a finished file from one place on this disk to another.
 const COPY_MS = 10 * 60_000;
 const CLOSE_MS = 5000;
+
+const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
+// Nothing here is about graphics on purpose. Chrome offers a real graphics card to
+// WebGPU by itself, and offers its slow software one only to --enable-unsafe-webgpu.
+const CHROME_ARGS = [
+  "--mute-audio", "--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+  // A second lock behind the request filter, for anything Chrome itself might look up.
+  `--host-resolver-rules=MAP * ~NOTFOUND , ${LOOPBACK.map((host) => `EXCLUDE ${host}`).join(" , ")}`,
+];
+
+// ---- Chrome's temporary home ----
+// Named after the process that made it. A killed command cannot tidy up, so the next
+// one removes what it left. Playwright's own folders look alike whoever made them,
+// and other programs use them, so those are never touched.
+const HOME = "tooldrawer-reframe-chrome-", OURS = /^tooldrawer-reframe-chrome-(\d+)-\w+$/;
+// Chrome can outlive a killed command for a moment.
+const STALE_MS = 10 * 60_000;
+
+const running = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; }
+};
+const REMOVE = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
+
+/** Removes homes whose command and Chrome are both gone, and says how many. */
+export async function sweepChromeHomes(root = tmpdir(), { now = Date.now(), staleMs = STALE_MS, host = hostname() } = {}) {
+  let removed = 0;
+  for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+    const owner = entry.isDirectory() && OURS.exec(entry.name)?.[1];
+    if (!owner || running(Number(owner))) continue;
+    const dir = join(root, entry.name), profile = join(dir, "profile");
+    const infos = await Promise.all([dir, profile].map((path) => lstat(path).catch(() => null)));
+    if (!infos[0] || infos[0].uid !== (process.getuid?.() ?? infos[0].uid)) continue;
+    if (now - Math.max(...infos.map((info) => info?.mtimeMs ?? 0)) < staleMs) continue;
+    // On macOS and Linux this link names the computer and then the process id of the
+    // Chrome that uses the profile. A shared folder can hold another computer's Chrome,
+    // whose process id says nothing here, so that one is left alone.
+    const lock = await readlink(join(profile, "SingletonLock")).catch(() => ""), cut = lock.lastIndexOf("-");
+    if (lock && lock.slice(0, cut) !== host) continue;
+    const chrome = Number(lock.slice(cut + 1));
+    if (chrome && running(chrome)) continue;
+    if (await rm(dir, REMOVE).then(() => true, () => false)) removed++;
+  }
+  return removed;
+}
+
+async function makeChromeHome(root) {
+  const dir = await mkdtemp(join(root, `${HOME}${process.pid}-`)); // Only this person can open it.
+  const profile = join(dir, "profile"), files = join(dir, "files");
+  await Promise.all([mkdir(profile), mkdir(files)]);
+  return { dir, profile, files };
+}
 
 // ---- Runs inside the page, so each must stay self-contained ----
 async function reframeInPage({ agent, options, captureAnalysis }) {
@@ -88,9 +146,6 @@ const chromeStopped = (cause) => coded(new ToolError("Chrome stopped before the 
   hint: "Close other apps and try again, or try a shorter video.", cause,
 }), "worker_crashed");
 
-// Such scenes look finished, but the speaker in them is a guess.
-const guessWarning = (scenes) => scenes.some((s) => s.why === "not-heard")
-  ? "The step that hears who is speaking failed, so scenes with several people follow the largest face. Analyze the video again, or pick the speakers with overrides." : "";
 const OVERRIDE_HINT = "Check the scene numbers, times and people with --analyze-only (analyzeOnly in MCP). Use the same mode, size and autoSplit settings.";
 
 /** A failure the page reported, as this package's error. Only wording written for people is passed on. */
@@ -153,6 +208,49 @@ function checkScenes(scenes) {
   return cleaned;
 }
 
+// The shape every other fallback has: what gave way, what took over and a fixed reason.
+const SPEAKER_FALLBACK = Object.freeze({ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" });
+
+// Only there when it went wrong. Without it, a shot that follows the wrong person
+// looks like a choice.
+const speakerDoubt = ({ speakerChecked, speakerCheckedTo }) => speakerChecked === false ? {
+  speakerChecked: false,
+  ...(Number.isFinite(speakerCheckedTo) && speakerCheckedTo > 0 && { speakerCheckedTo: Number(speakerCheckedTo.toFixed(3)) }),
+  fallbacks: [{ ...SPEAKER_FALLBACK }],
+} : {};
+
+/**
+ * What a reply must say when the speaker check did not finish: the fields of the
+ * result that a short receipt leaves out, and a `warning` in plain words. Empty when
+ * all is well. `supplied` means the analysis came from a file, where running the same
+ * command again changes nothing.
+ */
+export function speakerNotice({ speakerChecked, speakerCheckedTo, fallbacks } = {}, { supplied = false } = {}) {
+  if (speakerChecked !== false) return {};
+  const at = Math.floor(speakerCheckedTo ?? 0), clock = `${Math.floor(at / 60)}:${String(at % 60).padStart(2, "0")}`;
+  const what = at > 0
+    ? `Couldn't check who is speaking after ${clock}, so scenes with several people after that follow the largest face.`
+    : "Couldn't check who is speaking, so scenes with several people follow the largest face.";
+  return {
+    speakerChecked,
+    ...(speakerCheckedTo !== undefined && { speakerCheckedTo }),
+    fallbacks,
+    warning: `${what} ${supplied ? "The supplied analysis has this gap. Leave it out to check again." : "Nothing was kept for the next run, so run it again to retry."}`,
+  };
+}
+
+/**
+ * Everything a reply must say about a result that is saved but not as good as it looks:
+ * speakerNotice(), and how long a damaged original made the picture stand still. One
+ * `warning` holds it all.
+ */
+export function resultNotice(result = {}, options) {
+  const { warning, ...fields } = speakerNotice(result, options), { frozenSeconds } = result;
+  const frozen = frozenSeconds > 0 && `Part of the original is damaged, so about ${Math.max(0.1, Number(frozenSeconds.toFixed(1)))} s of the new video shows a still picture. Check it before you share it.`;
+  const said = [warning, frozen].filter(Boolean).join(" ");
+  return { ...fields, ...(frozen && { frozenSeconds }), ...(said && { warning: said }) };
+}
+
 /** What the page says about the new video (or scene plan), in a fixed order. Anything that cannot be true is an error. */
 export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
   const whole = (key, least) => Number.isSafeInteger(facts?.[key]) && facts[key] >= least;
@@ -182,6 +280,7 @@ export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
       speakerCuts,
       layout,
       wholePictureScenes,
+      ...speakerDoubt(facts),
       scenes,
     };
   }
@@ -191,10 +290,13 @@ export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
     originalWidth,
     originalHeight,
     durationSec: Number(durationSec.toFixed(3)),
+    // Only there when some of the original was too damaged to read.
+    ...(Number.isFinite(facts.frozenSeconds) && facts.frozenSeconds > 0 && { frozenSeconds: Number(facts.frozenSeconds.toFixed(2)) }),
     shots,
     speakerCuts,
     layout,
     wholePictureScenes,
+    ...speakerDoubt(facts),
     scenes,
   };
 }
@@ -226,8 +328,9 @@ async function settle(work, timeout) {
 /**
  * `mode` is a request: "auto" follows the speaker, "split" stacks two people and
  * "fit" keeps the whole picture, which needs no model. `layout` in the result is
- * what was used. `parts` replaces the browser, the server, the origins or the
- * time limits in tests.
+ * what was used. `speakerChecked: false` in the result means the check of who is
+ * speaking did not finish; speakerNotice() puts that in words. `parts` replaces the
+ * browser, the server, the origins, the temporary folder or the time limits in tests.
  */
 export async function reframeVideo({
   inputPath,
@@ -279,7 +382,7 @@ export async function reframeVideo({
   const needsAnalysis = mode !== "fit" || overridesNeedAnalysis(cleanOverrides);
   let cachedAnalysis = null;
   let analysisSource = null;
-  let cacheKey;
+  let cacheMeta = null;
   let source = null;
 
   if (analysisIn !== undefined && analysisIn !== null && String(analysisIn).trim() !== "") {
@@ -292,23 +395,33 @@ export async function reframeVideo({
     source = await videoSource(absInput, signal);
   }
   if (!cachedAnalysis && needsAnalysis && useAnalysisCache) {
-    cacheKey = await computeAnalysisKey(absInput, { origins: parts.origins });
-    cachedAnalysis = await readCachedAnalysis(cacheKey);
-    if (cachedAnalysis) analysisSource = "cache";
-  }
-  if (analysisOutPath && !needsAnalysis && !cachedAnalysis) {
-    throw inputError("mode fit makes no analysis to save.", "Use --mode auto or split, or leave out --analysis-out.");
+    cacheMeta = await computeAnalysisKey(absInput, parts.origins);
+    const hit = await readCachedAnalysis(cacheMeta.key, { expectedPinHash: cacheMeta.modelPinHash });
+    if (hit) {
+      cachedAnalysis = hit;
+      analysisSource = "cache";
+    }
   }
 
-  // Cached or supplied analysis can be inspected entirely in Node.
-  if (analyzeOnly && cachedAnalysis) {
-    let planned;
+  // Plan from a saved analysis right away. It shows a wrong override before Chrome has
+  // to open, and a saved analysis that is damaged in a way its checks do not see.
+  let planned = null;
+  if (cachedAnalysis && (analyzeOnly || needsAnalysis)) {
     try {
       planned = planForAgent(cachedAnalysis, { mode, size, autoSplit, overrides: cleanOverrides });
     } catch (err) {
       if (err?.code === "invalid_input") throw inputError(err.message, OVERRIDE_HINT);
-      throw err;
+      if (analysisSource === "external") {
+        throw inputError("The analysis file is damaged.", "Leave it out to look at the video again.", { cause: err });
+      }
+      // Our own copy is no good. Look at the video again.
+      await dropCachedAnalysis(cacheMeta.key);
+      cachedAnalysis = analysisSource = null;
     }
+  }
+
+  // Zero-Chrome fast path: analyzeOnly with a cached or supplied analysis runs in Node (<10 ms).
+  if (analyzeOnly && cachedAnalysis) {
     const durationSec = cachedAnalysis.duration ?? cachedAnalysis.length ?? planned.plan.segments.at(-1)?.end ?? 0;
     const facts = checkReframeFacts({
       analyzedOnly: true,
@@ -316,12 +429,13 @@ export async function reframeVideo({
       originalHeight: cachedAnalysis.height,
       durationSec,
       ...planned.summary,
+      ...(speakerCheckFailed(cachedAnalysis) && { speakerChecked: false, speakerCheckedTo: cachedAnalysis.speakerCheckedTo }),
       scenes: planned.scenes,
     }, { analyzeOnly: true });
+    noteFallbacks(facts.fallbacks);
     const savedAnalysisPath = analysisOutPath
       ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, { overwrite, inputPaths: [absInput], signal })
       : null;
-    const warning = guessWarning(facts.scenes);
     onProgress?.({ stage: "done", message: "Scene plan ready", progress: 1 });
     return {
       tool: "reframe-video",
@@ -329,7 +443,6 @@ export async function reframeVideo({
       ...facts,
       analysisCached: true,
       ...(savedAnalysisPath ? { analysisPath: savedAnalysisPath } : {}),
-      ...(warning && { warning }),
     };
   }
 
@@ -352,23 +465,35 @@ export async function reframeVideo({
   }), "timeout")), parts.limitMs ?? LIMIT_MS);
   const tell = (event) => { if (!stop.signal.aborted) onProgress?.(event); };
 
-  let launching, starting;
+  const root = parts.tempDir ?? tmpdir(), swept = sweepChromeHomes(root).catch(() => 0); // Beside the job, never ahead of it.
+  let launching, starting, home;
+  // The last chance when something else ends this process. Playwright, which starts
+  // listening later, stops Chrome in the same moment, so this may leave a little.
+  const leave = () => { try { if (home) rmSync(home.dir, REMOVE); } catch { /* The next run sweeps. */ } };
   try {
     tell({ stage: "start", message: "Opening Chrome in the background" });
     const chromium = parts.chromium ?? await loadChrome("reframe-video");
     stop.signal.throwIfAborted();
-    // Chrome first: without it there is no reason to download the models. An
-    // empty path means a new temporary profile, deleted on close. Unlike a
-    // private window it lives on disk, so a long video does not fill the memory.
+    // Chrome first: without it there is no reason to download the models. The
+    // profile is new and deleted afterwards. Unlike a private window it lives on
+    // disk, so a long video does not fill the memory.
+    home = await makeChromeHome(root).catch((cause) => {
+      throw coded(new ToolError("Could not make a temporary folder for Chrome.", {
+        hint: "Free some disk space, or set TMPDIR to a folder you can write to.", cause,
+      }), nodeErrorCode(cause));
+    });
+    stop.signal.throwIfAborted();
     // A program that handles these signals itself closes Chrome through `signal`.
     const unheard = (name) => process.listenerCount(name) === 0;
-    launching = chromium.launchPersistentContext("", {
+    launching = chromium.launchPersistentContext(home.profile, {
       channel: "chrome",
       headless: true,
       chromiumSandbox: true,
       acceptDownloads: true,
       serviceWorkers: "block",
       timeout: START_MS,
+      downloadsPath: home.files,
+      artifactsDir: home.files,
       args: CHROME_ARGS,
       handleSIGINT: unheard("SIGINT"),
       handleSIGTERM: unheard("SIGTERM"),
@@ -376,10 +501,11 @@ export async function reframeVideo({
     });
     const context = await orStop(launching).catch((error) => { throw stop.signal.aborted ? error : launchError(error); });
     context.on("close", () => stop.abort(chromeStopped()));
+    process.once("exit", leave);
 
     const startServer = parts.startReframeServer ?? await loadServer();
-    // A missing model ends the job at once. The page would carry on without the
-    // one that hears who speaks, as it does when that model fails to run.
+    // A missing model ends the job at once. The page could carry on without the
+    // one that hears who speaks, and the result would look finished.
     starting = startServer({
       mode,
       needsAnalysis,
@@ -419,36 +545,35 @@ export async function reframeVideo({
       agentOptions.analysisUrl = `${base}analysis.json`;
       agentOptions.analysisStrict = analysisSource === "external";
     }
+    if (server.gpu) agentOptions.gpu = true; // The page then looks for a real card, and works without one.
 
     const evalArg = { agent: `${base}reframe-agent.js`, options: agentOptions };
     if (captureAnalysis) evalArg.captureAnalysis = true;
     const made = await orStop(page.evaluate(reframeInPage, evalArg));
     if (made.failure) throw pageError(made.failure);
     const facts = checkReframeFacts(made.facts, { analyzeOnly });
+    noteFallbacks(facts.fallbacks);
 
-    let savedAnalysisPath = null, unsaved;
-    // The video is finished by now, so a problem with the file beside it must not cost it.
-    // An error without a code is Playwright's and names its own methods.
-    const notSaved = (err) => {
-      if (analyzeOnly) throw err;
-      unsaved = `The analysis file was not saved: ${err.code ? err.message : "Chrome did not hand it over."}`;
-    };
+    let savedAnalysisPath = null;
     if (made.hasAnalysis && captureAnalysis) {
-      try {
-        const [analysisDownload] = await orStop(Promise.all([
-          page.waitForEvent("download", { timeout: START_MS }),
-          page.evaluate(saveAnalysisInPage),
-        ]));
-        const downloadedPath = await orStop(analysisDownload.path());
-        if (downloadedPath) {
+      const [analysisDownload] = await orStop(Promise.all([
+        page.waitForEvent("download", { timeout: START_MS }),
+        page.evaluate(saveAnalysisInPage),
+      ]));
+      const downloadedPath = await orStop(analysisDownload.path());
+      if (downloadedPath) {
+        try {
           const gzBytes = await readFile(downloadedPath);
           const jsonBytes = gzBytes.length >= 2 && gzBytes[0] === 0x1f && gzBytes[1] === 0x8b
-            ? gunzipSync(gzBytes)
+            ? gunzipSync(gzBytes, { maxOutputLength: MAX_JSON_BYTES })
             : gzBytes;
           const freshAnalysis = JSON.parse(jsonBytes.toString("utf8"));
           if (validateAnalysisObject(freshAnalysis)) {
-            // Kept, it would repeat a passing failure for a week.
-            if (useAnalysisCache && !notHeard(freshAnalysis)) await writeCachedAnalysis(cacheKey, freshAnalysis);
+            // An analysis that is not fit to keep encodes to null, and null is not written.
+            if (useAnalysisCache) {
+              cacheMeta ??= await computeAnalysisKey(absInput, parts.origins);
+              await writeCachedAnalysis(cacheMeta.key, encodeCacheEnvelope(freshAnalysis, cacheMeta));
+            }
             if (analysisOutPath) {
               savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, freshAnalysis, source, {
                 overwrite,
@@ -457,20 +582,17 @@ export async function reframeVideo({
               });
             }
           }
+        } catch (err) {
+          if (analysisOutPath) throw err;
         }
-      } catch (err) {
-        stop.signal.throwIfAborted();
-        if (analysisOutPath) notSaved(err);
       }
     } else if (analysisOutPath && cachedAnalysis) {
       savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, {
         overwrite,
         signal: stop.signal,
         inputPaths: [absInput, ...(outPath ? [outPath] : [])],
-      }).catch(notSaved);
+      });
     }
-    if (analysisOutPath && !savedAnalysisPath && !unsaved) notSaved(new ToolError("There was no analysis to save."));
-    const warning = [guessWarning(facts.scenes), unsaved].filter(Boolean).join(" ");
 
     if (analyzeOnly) {
       tell({ stage: "done", message: "Scene plan ready", progress: 1 });
@@ -480,7 +602,6 @@ export async function reframeVideo({
         ...facts,
         analysisCached: Boolean(analysisBytes),
         ...(savedAnalysisPath ? { analysisPath: savedAnalysisPath } : {}),
-        ...(warning && { warning }),
       };
     }
 
@@ -501,7 +622,6 @@ export async function reframeVideo({
       ...facts,
       analysisCached: Boolean(analysisBytes),
       ...(savedAnalysisPath ? { analysisPath: savedAnalysisPath } : {}),
-      ...(warning && { warning }),
       bytes: saved.bytes,
       sha256: saved.sha256,
     };
@@ -521,6 +641,7 @@ export async function reframeVideo({
     await settle(Promise.allSettled([
       launching?.then(context => context.close()),
       starting?.then(server => server.close()),
-    ]), parts.closeMs ?? CLOSE_MS);
+      swept,
+    ]).then(() => home && rm(home.dir, REMOVE)).finally(() => process.off("exit", leave)), parts.closeMs ?? CLOSE_MS);
   }
 }

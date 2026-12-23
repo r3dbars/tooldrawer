@@ -10,6 +10,14 @@ class Video extends EventTarget {
   classList = { toggle: (name, on) => on ? this.classes.add(name) : this.classes.delete(name) };
   get currentTime() { return this.at; }
   set currentTime(t) { this.at = t; this.seeks++; }
+  tracks = [];
+  addTextTrack(kind) {
+    const track = Object.assign(new EventTarget(), { kind, mode: "disabled", cues: new Set() });
+    track.addCue = cue => track.cues.add(cue);
+    track.removeCue = cue => track.cues.delete(cue);
+    this.tracks.push(track);
+    return track;
+  }
   getAttribute(name) { return name === "src" ? this.src || null : null; }
   removeAttribute() { this.src = ""; }
   load() { this.at = 0; }
@@ -23,7 +31,7 @@ class Video extends EventTarget {
     queueMicrotask(() => this.dispatchEvent(new Event("pause")));
   }
 }
-function setup(t, { kept = [[0, 1], [2, 3]], single = false, refresh = true } = {}) {
+function setup(t, { kept = [[0, 1], [2, 3]], single = false, refresh = true, timers = true, cues = false } = {}) {
   const frames = new Map(), videos = [new Video(), new Video()], heard = [], states = [], errors = [];
   let id = 0, last;
   t.mock.timers.reset();
@@ -31,7 +39,8 @@ function setup(t, { kept = [[0, 1], [2, 3]], single = false, refresh = true } = 
   globalThis.requestAnimationFrame = fn => (refresh && frames.set(++id, fn), id);
   globalThis.cancelAnimationFrame = n => frames.delete(n);
   globalThis.document = { hidden: false };
-  t.after(() => { for (const name of ["requestAnimationFrame", "cancelAnimationFrame", "document"]) delete globalThis[name]; });
+  if (cues) globalThis.VTTCue = class { constructor(startTime, endTime) { Object.assign(this, { startTime, endTime }); } };
+  t.after(() => { for (const name of ["requestAnimationFrame", "cancelAnimationFrame", "document", "VTTCue"]) delete globalThis[name]; });
   const player = createPlayer(videos, { single, onTime: time => { last = time; }, onState: on => states.push(on), onError: () => errors.push(1) });
   player.load("blob:video");
   player.cut(kept);
@@ -41,12 +50,19 @@ function setup(t, { kept = [[0, 1], [2, 3]], single = false, refresh = true } = 
     // Runs `seconds` of real time in 10 ms steps, noting what can be heard.
     async run(seconds) {
       for (let i = 0; i < Math.round(seconds * 100); i++) {
-        for (const video of videos) if (!video.paused && !video.stuck) video.at += 0.01 * video.playbackRate;
+        for (const video of videos) {
+          if (video.paused || video.stuck) continue;
+          const was = video.at;
+          video.at += 0.01 * video.playbackRate;
+          // A browser reports cues on time, and the position only four times a second.
+          for (const track of video.tracks) if ([...track.cues].some(({ startTime: at }) => track.mode === "hidden" && was < at && video.at >= at)) track.dispatchEvent(new Event("cuechange"));
+          if (i % 25 === 24) video.dispatchEvent(new Event("timeupdate"));
+        }
         for (const [key, fn] of [...frames]) {
           frames.delete(key);
           fn();
         }
-        t.mock.timers.tick(10);
+        if (timers) t.mock.timers.tick(10);
         const loud = videos.filter(video => !video.paused && !video.muted);
         assert.ok(loud.length <= 1, "two copies are never heard at once");
         if (loud.length) heard.push(loud[0].at);
@@ -78,6 +94,28 @@ for (const single of [false, true]) test(`without screen refreshes ${single ? "o
   await stage.run(3);
   assert.ok(inside(stage.heard, kept), "heard " + stage.heard.filter(at => !inside([at], kept)));
   for (const [from, to] of kept) assert.ok(stage.heard.some(at => at > from && at < to), `played ${from} to ${to}`);
+  assert.equal(stage.player.playing, false);
+});
+
+// A hidden page can have its timers slowed to one a second, while cues still come on time.
+for (const single of [false, true]) for (const rate of [1, 2]) test(`without refreshes or timers, cues make every cut with ${single ? "one copy" : "two copies"} at ${rate}×`, async t => {
+  const kept = [[0, 0.6], [1.1, 1.7], [3.6, 3.717], [4.15, 4.8]], stage = setup(t, { kept, single, refresh: false, timers: false, cues: true });
+  stage.player.speed(rate);
+  await stage.player.play();
+  await stage.run(3);
+  assert.ok(inside(stage.heard, kept), "heard " + stage.heard.filter(at => !inside([at], kept)));
+  for (const [from] of kept) assert.ok(stage.heard.some(at => at >= from - 0.02 && at < from + 0.05 * rate), `heard the start of ${from}`);
+  assert.equal(stage.player.playing, false);
+  stage.player.dispose();
+  assert.ok(stage.videos.every(video => video.tracks.every(track => !track.cues.size)), "no cues are left behind");
+});
+
+test("a cut noticed late still plays the next words from their start", async t => {
+  // No refreshes, timers or cues: only the position, four times a second.
+  const kept = [[0, 1.1], [2, 3], [4, 5]], stage = setup(t, { kept, refresh: false, timers: false });
+  await stage.player.play();
+  await stage.run(4);
+  for (const [from] of kept) assert.ok(stage.heard.some(at => at >= from - 0.02 && at < from + 0.07), `heard the start of ${from}`);
   assert.equal(stage.player.playing, false);
 });
 

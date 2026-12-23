@@ -37,7 +37,7 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Follow the current word | `src/tools/controls.js` | Text that tracks playback. Never fights a swipe. | `const follow = followWords(scroller); follow(wordNode)` |
 | Media player | `src/tools/transport.js` | Playback in a drawer, with scrub and clock. Used by Clean Up Audio and Add Captions. | `transport(media, plot, { onTime, onControl })`. To draw the sound, put `waveform(samples)` in `plot`. |
 | File formats | `src/tools/formats.js`, `src/tools/encode-wav.js` | SRT, VTT and WAV. | `subtitles(rows, vtt)`, `encodeWav(chunks, sampleRate)` |
-| Open in the browser | `src/tools/controls.js` | When a chat host blocks something. Gives one working way forward. | `options.browserLink()` inside a drawer. |
+| Open in the browser | `src/tools/controls.js` | When a chat host blocks something. Gives one working way forward. If a press opens nothing, it adds the address to copy. | `options.browserLink()` inside a drawer. |
 
 ### Keys, progress and review (the speech-app pack)
 

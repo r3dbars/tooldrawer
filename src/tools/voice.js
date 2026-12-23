@@ -316,7 +316,7 @@ export function createVoiceTool({
 
     <p class="note" id="v-rate" hidden style="margin:0 var(--pad);text-align:end"></p>
     ${playbackKeys("v")}
-    ${restricted ? voiceNote : ""}
+    ${restricted ? '<p class="note" id="v-keep" style="font-size:14px;line-height:1.45;color:var(--soft)" hidden></p>' + voiceNote : ""}
 
     <section class="studio" id="v-alternate" hidden>
       <p class="note reason" role="status"></p>
@@ -498,6 +498,15 @@ export function createVoiceTool({
   const altReason = $("#v-alternate .reason");
   const altRetry = alternate.querySelector(".retry");
   const deck = $(".deck"), transport = $(".transport");
+  // Grok Bot plays the voiceover but has no way to save a file. Say where to
+  // get one. The link carries no text, so the person pastes the script there.
+  const keepNote = $("#v-keep");
+  const cannotSave = () => typeof __SITE_BUILD__ === "undefined" && grok() && !canDownload?.();
+  if (typeof __SITE_BUILD__ === "undefined") keepNote?.append("This chat can’t save audio. For a WAV, open ", browserLink(), " in your browser and paste your script.");
+  function syncKeepNote() {
+    // The backup player gives its own directions.
+    if (keepNote) keepNote.hidden = !cannotSave() || !alternate.hidden;
+  }
   let device, chatDraft;
   function grokPhone() {
     return grok() && (/iPhone/.test(navigator.userAgent) || navigator.platform === "iPhone");
@@ -505,6 +514,7 @@ export function createVoiceTool({
   function alternatePlayback(show, error) {
     alternate.hidden = !show;
     deck.hidden = transport.hidden = show;
+    syncKeepNote();
     syncSpeedHint();
     if (show) {
       const reasons = {
@@ -801,7 +811,8 @@ export function createVoiceTool({
       for (let i = 0; i < hearEls.length; i++) hearEls[i].disabled = isSynth;
     }
     playBtn.disabled = (isSynth && !stream) || !curSegs.length;
-    wavBtn.hidden = (typeof __SITE_BUILD__ === "undefined" && grok()) && !canDownload?.();
+    wavBtn.hidden = cannotSave();
+    syncKeepNote();
     wavBtn.disabled = isSynth || !curSegs.length;
   }
 
@@ -1392,7 +1403,8 @@ export function createVoiceTool({
     curSegs = take.segs;
     curTotal = take.total;
     showSkips(take.segs);
-    playT = 0;
+    // The listener may have paused while the last sentence was still being made.
+    playT = stream ? queue.time : 0;
     if (!isChatGPT?.()) {
       audio.src = take.url;
       audio.currentTime = 0;

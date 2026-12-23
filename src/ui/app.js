@@ -11,7 +11,8 @@ import { classifyIntent } from "../tools/intent-category.js";
 import { remember } from "./recent-tools.js";
 import { setOutcomeSink, outcomeContext } from "./run-outcome.js";
 import { getLibrary, loadLibrary } from "./app-extras.js";
-import { diagnostics } from "../tools/capabilities.js";
+import { chatRow } from "./chat-limits.js";
+import { canCompile, diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, startingTools, toolById, loadTool } from "../tools/registry.js";
 import { browserLink } from "../tools/controls.js";
@@ -449,6 +450,13 @@ export function stopActiveTool() {
 }
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
+// What a chat without WebAssembly can still do, for the tool lists. Read when
+// a list draws, because the host names itself after the panel loads.
+function chatLimits() {
+  if (typeof __SITE_BUILD__ !== "undefined" || state.standalone || canCompile()) return;
+  return { grok: !!state.grokVoice?.matches(), saves: !!app?.getHostCapabilities()?.downloadFile };
+}
+
 export function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
@@ -474,6 +482,7 @@ export function syncSwitcher(tabId) {
 
 export const { openDrawer, closeDrawer, setupDrawer, renderDrawerList } = createDrawer(state, {
   chooseTool, canWriteUrl, tick,
+  chatRow: id => typeof __SITE_BUILD__ !== "undefined" ? {} : chatRow(id, chatLimits()),
   onSearch() {
     if (!drawerSearch.value.trim()) return;
     const matches = state.drawerMatched;
@@ -549,7 +558,7 @@ export function showLibrary() {
       chooseTool(id);
       switchBtn.focus({ preventScroll: true });
     }, copyText, () => diagnostics(state.connected, canSendContext()), clearDownloads,
-    id => state.mountedTools.get(id)?.modelReady);
+    id => state.mountedTools.get(id)?.modelReady, chatLimits);
     state.mountedTools.set("home", home);
   }
   clearRecovery();

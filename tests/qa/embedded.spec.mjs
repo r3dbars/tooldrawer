@@ -80,10 +80,10 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
       }
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: host, version: "1" },
-        hostCapabilities: host === "File links" ? { openLinks: {}, downloadFile: {} } :
+        hostCapabilities: window.hostAbilities || (host === "File links" ? { openLinks: {}, downloadFile: {} } :
           ["Grok Bot", "Links only"].includes(host) ? { openLinks: {} } :
-          { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
-      } : {};
+          { updateModelContext: { structuredContent: {} }, downloadFile: {} }), hostContext: {},
+      } : method === "ui/open-link" && window.refuseLinks ? { isError: true } : {};
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     });
     frame.srcdoc = html;
@@ -640,6 +640,122 @@ test("Restricted @mcp @transcribe @connectors WebAssembly blocked by chat offers
   expect(await panel.evaluate(() => window.intake)).toEqual([]);
   expect(requests).toEqual([]);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// No model runs in these. They check what the card promises before a download.
+const NO_WASM = "script-src 'unsafe-inline' https:; worker-src blob:; frame-src 'none'";
+async function callTool(page, request, name, args = {}) {
+  const result = await rpc(request, "tools/call", { name, arguments: args });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+}
+
+test("@mcp @connectors @restricted-copy Grok Bot says what plays here, its real download and where to get a WAV", async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await connect(page, request, false, "Grok Bot", null, NO_WASM, true);
+  const frame = page.frameLocator("iframe"), keep = frame.locator("#v-keep");
+  await callTool(page, request, "read_aloud", { text: "The red kite sailed over the dunes.", voice: "am_michael" });
+  await expect(frame.locator("#v-reader")).toHaveText("The red kite sailed over the dunes.");
+  await expect(keep).toHaveText("This chat can’t save audio. For a WAV, open tooldrawer.app/voice in your browser and paste your script.");
+  await expect(keep).toBeVisible();
+  await expect(frame.locator("#v-wavBtn")).toBeHidden();
+  // Below Play, so it never moves a control.
+  const [play, note] = [await frame.locator("#v-playBtn").boundingBox(), await keep.boundingBox()];
+  expect(note.y).toBeGreaterThanOrEqual(play.y + play.height);
+  expect(await frame.locator("body").evaluate(body => body.scrollWidth - body.clientWidth)).toBeLessThanOrEqual(0);
+  await test.info().attach("voice.png", { body: await page.screenshot(), contentType: "image/png" });
+  await keep.getByRole("link").click();
+  // The script stays in the card.
+  await expect.poll(() => page.evaluate(() => window.opened)).toEqual(["https://tooldrawer.app/voice"]);
+
+  await frame.locator("#toolSwitch").click();
+  await expect(frame.locator("#drawer-voice em")).toHaveText("Kokoro 82M · 62 MB");
+  await expect(frame.locator("#drawer-cutout em")).toHaveText("On the website");
+  await frame.getByRole("button", { name: "Open ToolDrawer home library" }).click();
+  const library = frame.locator('main[data-panel="home"]');
+  await expect(library).toContainText("Text to Speech and Speech to Text work in this chat.");
+  const row = id => library.locator(".lib-row", { has: frame.locator(`[data-pin="${id}"]`) }).locator(".lib-open");
+  await expect(row("voice")).toContainText("Listen here · WAV on the website");
+  await expect(row("voice")).toContainText("First use downloads about 62 MB");
+  await expect(row("transcribe")).toContainText("Text to copy");
+  await expect(row("transcribe")).toContainText("First use downloads about 21 MB");
+  await expect(row("cutout")).toContainText("Runs on the website");
+  await expect(row("cutout")).not.toContainText("MB");
+  await test.info().attach("library.png", { body: await page.screenshot(), contentType: "image/png" });
+
+  // Leaving and returning keeps the explanation.
+  for (const visit of [1, 2]) {
+    await callTool(page, request, visit === 1 ? "cutout" : "clean_audio");
+    const panel = frame.locator(`main[data-panel="${visit === 1 ? "cutout" : "clean-audio"}"]`);
+    await expect(panel.locator(".readout"), "said before any press").toContainText("This chat blocks on-device processing. Open tooldrawer.app/");
+    await expect(panel).not.toContainText("First use downloads");
+  }
+  await frame.locator("#toolSwitch").click();
+  await frame.locator("#drawer-cutout").click();
+  await expect(frame.locator('main[data-panel="cutout"] .readout')).toContainText("This chat blocks on-device processing.");
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+for (const missing of [false, true]) test("@mcp @connectors @restricted-copy Grok Bot shows an address to copy when the chat " +
+  (missing ? "has no way to open links" : "refuses a link"), async ({ page, request }) => {
+  if (missing) await page.addInitScript(() => { window.hostAbilities = {}; });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await connect(page, request, false, "Grok Bot", null, NO_WASM, true);
+  if (!missing) await page.evaluate(() => { window.refuseLinks = true; });
+  const tabs = [];
+  page.context().on("page", tab => tabs.push(tab.url()));
+  const frame = page.frameLocator("iframe");
+  const help = address => "Nothing opened? Copy this address into your browser. " + address;
+
+  await callTool(page, request, "cutout");
+  const notice = frame.locator('main[data-panel="cutout"] .readout .note').first();
+  const link = notice.getByRole("link", { name: "tooldrawer.app/cutout" });
+  const sentence = "This chat blocks on-device processing. Open tooldrawer.app/cutout in your browser. " + help("https://tooldrawer.app/cutout");
+  await link.click();
+  await expect(notice).toHaveText(sentence);
+  // A second press repeats the attempt, not the words.
+  await link.click();
+  await page.waitForTimeout(1200);
+  await expect(notice).toHaveText(sentence);
+  await expect(link).toBeVisible();
+  const address = notice.getByText("https://tooldrawer.app/cutout", { exact: true });
+  await address.click();
+  expect(await address.evaluate(() => String(getSelection()))).toBe("https://tooldrawer.app/cutout");
+  expect(await frame.locator("body").evaluate(body => body.scrollWidth - body.clientWidth)).toBeLessThanOrEqual(0);
+  await test.info().attach("address.png", { body: await page.screenshot(), contentType: "image/png" });
+
+  await callTool(page, request, "read_aloud", { text: "A private draft for the kite club.", voice: "af_heart" });
+  const keep = frame.locator("#v-keep");
+  await keep.getByRole("link").click();
+  await expect(keep).toContainText(help("https://tooldrawer.app/voice"));
+  await expect(keep).not.toContainText("kite");
+  await frame.locator("#toolSwitch").click();
+  const browse = frame.locator("#drawerBrowse");
+  await browse.click();
+  await expect(browse).toHaveText("https://tooldrawer.app/");
+  await expect(browse).toHaveCSS("user-select", "all");
+  expect(tabs).toEqual([]);
+  expect(await page.evaluate(() => window.opened)).toEqual(missing ? [] :
+    ["https://tooldrawer.app/cutout", "https://tooldrawer.app/cutout", "https://tooldrawer.app/voice", "https://tooldrawer.app/"]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@mcp @connectors @restricted-copy a chat that runs the models keeps its download sizes and file promises", async ({ page, request }) => {
+  await connect(page, request, false, "Claude");
+  const frame = page.frameLocator("iframe");
+  await callTool(page, request, "read_aloud", { text: "The red kite sailed over the dunes.", voice: "af_nova" });
+  await expect(frame.locator("#v-wavBtn")).toBeVisible();
+  await expect(frame.locator("#v-keep")).toHaveCount(0);
+  await openVoiceLibrary(frame);
+  const library = frame.locator('main[data-panel="home"]');
+  await expect(library).toContainText("Text to Speech · English voices · WAV");
+  await expect(library).toContainText("First use downloads about 32–35 MB");
+  await expect(library).not.toContainText("not in this chat");
+  await callTool(page, request, "cutout");
+  const panel = frame.locator('main[data-panel="cutout"]');
+  await expect(panel).toContainText("First use downloads about 30 MB");
+  await expect(panel.locator(".readout .note").first()).toHaveText("");
 });
 
 // Grok Bot cards cannot compile WebAssembly. Transcribe runs the same pinned

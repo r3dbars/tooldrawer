@@ -9,10 +9,12 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { findTool } from "../src/catalog.mjs";
 import { runCli } from "../src/cli.mjs";
-import { receiptFor } from "../src/core/receipt.mjs";
 import { prepareReframeModels, reframeCacheStatus, reframeModel, reframeModels } from "../src/core/reframe-assets.mjs";
+import { createMcpServer } from "../src/mcp-server.mjs";
 import { suggestCommand } from "../src/suggest.mjs";
 import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo } from "../src/tools/reframe-video.mjs";
 
@@ -32,21 +34,18 @@ const video = async (name) => {
 };
 
 // A page that answers like the real one: it hands over an MP4 and says what it did.
-// With `analysis` it hands that over first. A function takes the place of that moment.
-function parts({ facts = FACTS, failure, launch, analysis } = {}) {
+function parts({ facts = FACTS, failure, launch } = {}) {
   const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from("ftypisom"), Buffer.alloc(4), Buffer.from([0, 0, 0, 12]), Buffer.from("mdatdata")]);
   const seen = { closed: 0, stopped: 0 };
-  const first = typeof analysis === "function" ? analysis : () => JSON.stringify(analysis);
-  const downloads = analysis ? [first, () => mp4] : [() => mp4];
   const page = {
     on() {}, exposeFunction: async () => {}, goto: async (url) => { seen.url = url; },
     locator: () => ({ setInputFiles: async (file) => { seen.file = file; } }),
     evaluate: async (fn, given) => {
       if (!given) return undefined;
       seen.options = given.options;
-      return failure ? { failure } : { facts, size: mp4.length, hasAnalysis: Boolean(analysis) };
+      return failure ? { failure } : { facts, size: mp4.length };
     },
-    waitForEvent: async () => ({ path: async () => { const file = path.join(dir, "download"); await writeFile(file, downloads.shift()()); return file; } }),
+    waitForEvent: async () => ({ path: async () => { const file = path.join(dir, "download"); await writeFile(file, mp4); return file; } }),
   };
   const context = { on() {}, route: async () => {}, pages: () => [page], close: async () => { seen.closed++; } };
   return {
@@ -96,9 +95,10 @@ describe("reframeVideo", () => {
     assert.equal(result.sha256, createHash("sha256").update(browser.mp4).digest("hex"));
     const { seen } = browser;
     assert.deepEqual([seen.file, seen.options, seen.server.mode], [input, { mode: "auto" }, "auto"]);
-    assert.deepEqual([seen.profile, seen.launched.channel, seen.launched.headless], ["", "chrome", true]);
-    for (const lock of ["--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
-      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE [::1]"]) assert.ok(seen.launched.args.includes(lock), lock);
+    assert.match(seen.profile, new RegExp(`tooldrawer-reframe-chrome-${process.pid}-\\w+[\\\\/]profile$`));
+    assert.ok(!existsSync(path.dirname(seen.profile)), "Chrome's temporary folder is gone");
+    assert.deepEqual([seen.launched.channel, seen.launched.headless], ["chrome", true]);
+    assert.ok(seen.launched.args.some((arg) => arg.startsWith("--host-resolver-rules=MAP * ~NOTFOUND")), "Chrome cannot look up another host");
     assert.deepEqual([seen.closed, seen.stopped], [1, 1], "Chrome and the server are closed");
     assert.equal(await readFile(input, "utf8"), "video", "the original is untouched");
   });
@@ -126,70 +126,36 @@ describe("reframeVideo", () => {
     }
   });
 
-  describe("--analysis-out", () => {
-    const analysis = { width: 1920, height: 1080, duration: 4, shots: [{ id: 0, start: 0, end: 4 }], tracks: [] };
-    const run = async (name, options, browser = parts({ analysis })) =>
-      reframeVideo({ inputPath: await video(`${name}.mp4`), analysisOut: path.join(dir, `${name}.json`), useAnalysisCache: false, ...options }, browser);
-    const lose = () => { throw new Error("download.path: canceled"); };
-    // Another program takes the name while Chrome works on the video.
-    const taken = (name, browser) => ({ ...browser, startReframeServer: async (options) => {
-      await writeFile(path.join(dir, `${name}.json`), "not ours");
-      return browser.startReframeServer(options);
-    } });
-
-    it("saves the analysis, and copies a saved one without a browser", async () => {
-      const { analysisPath, warning } = await run("saved");
-      assert.deepEqual([analysisPath, warning], [path.join(dir, "saved.json"), undefined]);
-      const copy = await run("copy", { inputPath: path.join(dir, "saved.mp4"), mode: "fit", analyzeOnly: true, analysisIn: analysisPath }, {});
-      assert.deepEqual(await readFile(copy.analysisPath), await readFile(analysisPath));
-    });
-
-    it("is refused when nothing will make an analysis", async () => {
-      const browser = parts();
-      await assert.rejects(run("fit", { mode: "fit" }, browser), { code: "invalid_input", message: /mode fit/, hint: /--mode auto/ });
-      assert.equal(browser.seen.server, undefined, "before any work");
-    });
-
-    it("never costs the finished video, and says what is missing", async () => {
-      const { analysisPath: analysisIn } = await run("given");
-      for (const [name, browser, reason, options] of [
-        ["taken", taken("taken", parts({ analysis })), /already exists/],
-        ["lost", parts({ analysis: lose }), /Chrome did not hand it over/],
-        ["reused", taken("reused", parts()), /already exists/, { analysisIn }],
-        ["none", parts(), /no analysis/],
-      ]) {
-        const result = await run(name, options, browser);
-        assert.deepEqual(await readFile(result.path), browser.mp4);
-        assert.match(result.warning, /analysis file was not saved/);
-        assert.match(result.warning, reason);
-        assert.ok(!("analysisPath" in result));
-        assert.equal(receiptFor("reframe-video", result).warning, result.warning);
-        assert.ok("warning" in findTool("reframe-video").jsonSchema.output.properties);
-      }
-      assert.equal(await readFile(path.join(dir, "taken.json"), "utf8"), "not ours");
-    });
-
-    it("fails a scenes-only run, which has nothing else to keep", async () => {
-      const facts = { ...FACTS, analyzedOnly: true };
-      await assert.rejects(run("scenes", { analyzeOnly: true }, taken("scenes", parts({ analysis, facts }))), /already exists/);
-    });
-
-    it("is not missed when only the cache wanted the analysis, but a stopped job still ends", async () => {
-      const cacheOnly = { analysisOut: undefined, useAnalysisCache: true }, browser = parts({ analysis: lose });
-      const result = await run("unasked", cacheOnly, browser);
-      assert.deepEqual(await readFile(result.path), browser.mp4);
-      assert.ok(!("warning" in result));
-
-      const caller = new AbortController(), facts = { ...FACTS, analyzedOnly: true };
-      const stopped = parts({ facts, analysis: () => { caller.abort(new Error("stopped by the caller")); return lose(); } });
-      await assert.rejects(run("stopped", { ...cacheOnly, analyzeOnly: true, signal: caller.signal }, stopped), /stopped by the caller/);
-    });
-  });
-
   it("accepts only facts that can be true", () => {
     assert.deepEqual(Object.keys(checkReframeFacts({ ...FACTS, extra: 1 })), Object.keys({ width: 0, height: 0, originalWidth: 0, originalHeight: 0, durationSec: 0, shots: 0, speakerCuts: 0, layout: 0, wholePictureScenes: 0, scenes: 0 }));
     for (const change of [{ width: 721 }, { height: 0 }, { shots: 0 }, { speakerCuts: -1 }, { wholePictureScenes: 0.5 }, { durationSec: 0 }, { layout: "wide" }, { originalWidth: undefined }, { scenes: [] }, { scenes: undefined }])
       assert.throws(() => checkReframeFacts({ ...FACTS, ...change }), /did not come out right/, JSON.stringify(change));
+  });
+
+  it("says when it could not find out who speaks or read all of the video, in a receipt and over MCP", async () => {
+    const input = await video("panel.mp4"), browser = parts({ facts: { ...FACTS, frozenSeconds: 1.2345, speakerChecked: false, speakerCheckedTo: 760.04 } });
+    const result = await reframeVideo({ inputPath: input }, browser);
+    const { properties } = findTool("reframe-video").jsonSchema.output;
+    assert.deepEqual(Object.keys(result).filter((key) => !(key in properties)), []);
+    const [server, client] = InMemoryTransport.createLinkedPair(), agent = new Client({ name: "reframe-test", version: "1.0.0" });
+    await Promise.all([createMcpServer({ jobs: { run: async () => result, stop() {} } }).connect(server), agent.connect(client)]);
+    try {
+      for (const full of [false, true]) {
+        const { structuredContent: said, content } = await agent.callTool({ name: "reframe_video", arguments: { inputPath: input, full } });
+        assert.equal(said.speakerChecked, false);
+        for (const key of ["speakerChecked", "speakerCheckedTo", "fallbacks", "frozenSeconds", "warning"]) {
+          assert.equal(properties[key]?.type, Array.isArray(said[key]) ? "array" : typeof said[key], key);
+        }
+        assert.equal(said.speakerCheckedTo, 760.04);
+        assert.deepEqual(said.fallbacks, [{ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" }]);
+        assert.equal(said.frozenSeconds, 1.23);
+        assert.match(said.warning, /after 12:40, .*largest face.*run it again.*about 1\.2 s of the new video shows a still picture/);
+        assert.deepEqual(JSON.parse(content[0].text), said);
+        assert.equal("scenes" in said, full);
+      }
+    } finally {
+      await agent.close();
+    }
   });
 
   it("passes on wording written for people and hides the rest", () => {
@@ -251,6 +217,27 @@ describe("Reframe Video's models", () => {
     await assert.rejects(reframeModel(model, { waits: [1] }), { code: "network_error", message: /integrity/ });
     assert.deepEqual(urls, [url, url]);
     assert.deepEqual((await readdir(folder).catch(() => [])).filter((name) => name.endsWith(".bin")), []);
+  });
+
+  it("asks a busy host again after the wait it names, and keeps no old leftovers", async (t) => {
+    const folder = await sandbox(t), [model] = await reframeModels(origins), { mkdir, utimes } = await import("node:fs/promises");
+    await mkdir(folder, { recursive: true });
+    const part = (digit) => path.join(folder, `.download-${digit.repeat(64)}.part`), old = new Date(Date.now() - 8 * 86_400_000);
+    for (const digit of ["1", "2"]) await writeFile(part(digit), "a part");
+    await utimes(part("1"), old, old);
+    await writeFile(path.join(folder, "notes.part"), "not ours");
+    await utimes(path.join(folder, "notes.part"), old, old);
+    const at = [];
+    t.mock.method(globalThis, "fetch", async () => {
+      at.push(performance.now());
+      if (at.length === 1) return new Response("slow down", { status: 429, headers: { "retry-after": "1" } });
+      return at.length < 4 ? new Response(null, { status: [408, 425][at.length - 2] }) : new Response(body);
+    });
+    assert.deepEqual((await reframeModel(model, { waits: [1, 1, 1] })).bytes, body);
+    assert.equal(at.length, 4);
+    assert.ok(at[1] - at[0] >= 950, "the host asked for a second");
+    assert.ok(at[3] - at[1] < 900, "the others named no wait");
+    assert.deepEqual([part("1"), part("2"), path.join(folder, "notes.part")].map(existsSync), [false, true, true]);
   });
 
   it("offline, a missing or damaged file is an error that names the way out", async (t) => {
