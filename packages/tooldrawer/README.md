@@ -1,6 +1,6 @@
 # ToolDrawer for Node.js
 
-Make a WAV from a sentence, turn a recording into subtitles, reduce background noise or edit a photo. Run a command in your terminal or let a local MCP client call it. You need Node.js 20.12 or newer. ToolDrawer needs no account or API key.
+Make a WAV from a sentence, turn a recording into subtitles, reduce background noise, edit a photo or clean up a talking-head video. Run a command in your terminal or let a local MCP client call it. You need Node.js 20.12 or newer. ToolDrawer needs no account or API key.
 
 ## Make a recording and check it
 
@@ -43,14 +43,14 @@ For a full example of each output, error codes, cache settings and Docker, see t
 
 `edit-video` cuts filler words and shortens long pauses in an English video of someone talking, up to 30 minutes long. It saves a new MP4 and leaves the original alone. It needs Google Chrome with H.264 and AAC encoding on macOS or Windows. Chrome runs without opening a window. Large or HDR files may be resized or converted to standard color when re-encoded.
 
-Run `npx -y tooldrawer list` first. If `edit-video` isn't there, your release doesn't include it. You can [run it from a source checkout](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md#edit-video-from-a-source-checkout) or use the [browser editor](https://tooldrawer.app/edit-video). These lines work once `tooldrawer` on your computer lists it:
+Run `npx -y tooldrawer list` first. If `edit-video` is missing, your release doesn't include it. Use `npx -y tooldrawer@latest` in place of `tooldrawer` in the examples below. You can also use the [browser editor](https://tooldrawer.app/edit-video) to review individual cuts.
 
 ```sh
 tooldrawer edit-video update.mp4 -o update-edited.mp4 --json
 tooldrawer transcribe update-edited.mp4 -o update-edited.srt --json
 ```
 
-The second line makes a separate subtitle file timed to the edit. It needs ffmpeg to read the MP4. No captions are added to the picture. In an MCP client, pass the `path` that `edit_video` returns to `transcribe` as `inputPath`.
+Play `update-edited.mp4` to check the cuts. The second line makes a separate subtitle file timed to the edited video. It needs ffmpeg to read the MP4. No captions are added to the picture. In an MCP client, pass the `path` that `edit_video` returns to `transcribe` as `inputPath`.
 
 Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`. Play the result and listen across the cuts before you share it.
 

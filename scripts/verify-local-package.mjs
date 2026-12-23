@@ -304,7 +304,8 @@ async function main() {
       await copyFile(path.resolve(options.tarball), target);
       return target;
     }
-    const { stdout } = await npm(["pack", "--json", "--pack-destination", dirs.pack], { cwd: packageDir });
+    // npm 10 prints the prepack banner to stdout even in JSON mode.
+    const { stdout } = await npm(["pack", "--silent", "--json", "--pack-destination", dirs.pack], { cwd: packageDir });
     const [info] = JSON.parse(stdout);
     return path.join(dirs.pack, info.filename);
   }, { critical: true });

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tooldrawer",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Turn scripts into voiceovers, clean up audio, cut words and pauses from English videos and remove photo backgrounds inside chat.",
   "homepage": "https://tooldrawer.app",
   "license": "MIT",

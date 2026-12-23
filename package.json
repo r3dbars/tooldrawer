@@ -1,6 +1,6 @@
 {
   "name": "tooldrawer",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Free, private local-AI superpowers inside Claude, ChatGPT, and your browser. Zero uploads, zero installs, runs on your own device.",
   "license": "MIT",
   "type": "module",
