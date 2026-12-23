@@ -484,6 +484,17 @@ test("@mcp @edit-video a chat fetches the editor once, after a video is chosen",
   expect(editors()).toEqual([{ pathname: editors()[0].pathname, status: 200, cors: "*" }]);
 });
 
+test("@mcp @edit-video a failed editor download explains Retry and keeps the chosen video", async ({ page, request }) => {
+  const { panel } = await openEditVideo(page, request);
+  await standInSpeech(page.context());
+  const editor = /\/edit-video-local-[a-f0-9]+\.js$/;
+  await page.route(editor, route => route.abort("internetdisconnected"), { times: 1 });
+  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect(panel.locator(".readout")).toContainText("Check your connection, then choose Retry.");
+  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
+});
+
 test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4", async ({ page, request }) => {
   test.skip(process.env.QA_MODEL_CACHE !== "1", "needs the cached Remove Fillers & Pauses models");
   test.setTimeout(900_000);

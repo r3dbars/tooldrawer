@@ -389,12 +389,14 @@ export function mountDrawer(tool, options) {
           return false;
         });
         if (signal.aborted || job !== local) return;
+        const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
+          (videoTool && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message));
         try {
           if (!e?.[REPORTED]) {
             const stage = blocked ? "run"
               : e?.name === "EncodingError" ? "input_decode"
               : !face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name) ? "input_read"
-              : /dynamically imported module|Importing a module script failed/i.test(e?.message) ? "network"
+              : failedImport ? "network"
               : "run";
             reportError(stage, e, { tool: tool.id });
           }
@@ -417,7 +419,7 @@ export function mountDrawer(tool, options) {
           retry.onclick = null;
         } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
-        else if (typeof __SITE_BUILD__ !== "undefined" && /dynamically imported module|Importing a module script failed/i.test(e?.message))
+        else if (failedImport)
           notice.textContent = "Could not load this tool. Check your connection, then choose Retry.";
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
