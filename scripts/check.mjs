@@ -52,7 +52,7 @@ export async function runSteps(steps, { cwd = process.cwd() } = {}) {
       run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set);
   });
   await step("metrics-smoke", () => run("node", "tests/metrics-smoke.mjs"));
-  await step("wrangler-dry-run", () => run(wrangler, "deploy", "--dry-run"));
+  await step("wrangler-dry-run", () => run("npm", "run", "check:worker"));
 
   const host = await freeHost();
   const server = spawn(wrangler, [

@@ -169,6 +169,8 @@ test("fleet archive includes every relative module imported by QA tests and flee
       .filter(Boolean),
   );
   for (const name of ["plan", "run", "worker"]) included.add(`scripts/fleet/${name}.mjs`);
+  const guard = readFileSync("wrangler.toml", "utf8").match(/^command = "node (\S+)"$/m)[1];
+  assert.ok(included.has(guard), "a host's local Worker runs " + guard + " when it starts");
   const missing = [];
   const visited = new Set();
   const queue = [...included].filter(

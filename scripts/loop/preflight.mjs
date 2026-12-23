@@ -26,7 +26,7 @@ export function preflight(root, { needs = ["wrangler", "package", "models"], sou
       fix: source === root ? `npm ci   (in ${root})` : `npm ci   (in ${source}), or pass --install to install this commit's own dependencies` });
     else if (!fs.exists(bin) || !have) problems.push({ need: "wrangler", problem: `the pinned wrangler${want ? " " + want : ""} is not installed`,
       fix: `npm ci   (in ${source})` });
-    // An exact pin must match: check runs `wrangler deploy --dry-run` and `wrangler dev` with it.
+    // An exact pin must match: check runs `npm run check:worker` and `wrangler dev` with it.
     else if (want && /^\d+\.\d+\.\d+$/.test(want) && have !== want) problems.push({ need: "wrangler",
       problem: `node_modules has wrangler ${have}, package.json pins ${want}`,
       fix: source === root ? `npm ci   (in ${root})` : `pass --install so the worktree installs the wrangler its own package.json pins` });

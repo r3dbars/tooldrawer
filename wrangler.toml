@@ -15,6 +15,10 @@ run_worker_first = ["/.well-known/agent-skills/*", "/edit-video-runtime/*", "/ex
 directory = "./public"
 html_handling = "none"
 
+# Refuses a plain `wrangler deploy`, which would replace the live site with this folder.
+[build]
+command = "node scripts/guard-deploy.mjs"
+
 # The release script enables these switches only for production.
 [vars]
 MCP_METRICS = "off"

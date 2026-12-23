@@ -91,7 +91,7 @@ export const CHECKS = [
   { id: "search-model", quick: true, run: [["node", "scripts/build-search-model.mjs", "--check"]],
     roots: ["scripts/build-search-model.mjs"], paths: [...DISCOVERY_SET_NAMES.map(set => `tests/${set}/`), "src/tools/search-terms.js"] },
   { id: "metrics-smoke", run: [["node", "tests/metrics-smoke.mjs"]], roots: ["tests/metrics-smoke.mjs"] },
-  { id: "wrangler-dry-run", run: [[WRANGLER, "deploy", "--dry-run"]],
+  { id: "wrangler-dry-run", run: [["npm", "run", "check:worker"]],
     roots: ["src/worker/index.js"], paths: ["src/worker/", "wrangler.toml"] },
   { id: "mcp-smoke", worker: true, run: [["node", "tests/mcp-smoke.mjs", "$BASE"]],
     roots: ["tests/mcp-smoke.mjs"], paths: WORKER_PATHS },

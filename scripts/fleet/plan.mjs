@@ -35,6 +35,7 @@ export const ARCHIVE_PATHS = Object.freeze([
   "scripts/parity/media.mjs",
   "scripts/build-html.mjs",
   "scripts/compact-chat.mjs",
+  "scripts/guard-deploy.mjs",
   "scripts/iphone-voice",
   "scripts/loop",
   "scripts/posthog-scope.mjs",
