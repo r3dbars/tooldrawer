@@ -2,33 +2,22 @@
 // Each step is scored (scripts/loop/gate-scores.mjs): when the run ends, pass or fail, its records go
 // to dist/scores and everything dist/scores holds for this commit is saved to the durable store.
 import { execFileSync, spawn } from "node:child_process";
-import { createServer } from "node:net";
 import { once } from "node:events";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { isMain, readArgs } from "./args.mjs";
+import { WRANGLER, withLocalWorker } from "./local-worker.mjs";
 import { gitState } from "./loop/contracts.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { saveCommit, stepRunner, writeGateScores } from "./loop/gate-scores.mjs";
 
 // It checks the checkout it sits in, wherever it is started from.
 const cwd = fileURLToPath(new URL("..", import.meta.url));
-// Use the wrangler pinned in package.json, never a global one.
-const wrangler = join(cwd, "node_modules/.bin/wrangler");
 
 export const STEPS = ["build-ui", "unit-tests", "add-model", "sync-cli", "package-tests", "search-model", "discovery", "metrics-smoke",
   "wrangler-dry-run", "worker-start", "worker-delivery", "mcp-smoke", "mcp-client", "directory-acceptance", "search-smoke", "agent-smoke"];
-
-async function freeHost() {
-  const socket = createServer().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const host = "127.0.0.1:" + socket.address().port;
-  socket.close();
-  await once(socket, "close");
-  return host;
-}
 
 async function runSteps(steps) {
   // Never blocks this process: a check that does not see Ctrl-C saves the step it cut short as failed.
@@ -42,7 +31,7 @@ async function runSteps(steps) {
     throw Error("Command failed: " + [cmd, ...args].join(" "));
   };
   const step = steps.step;
-  if (!existsSync(wrangler)) throw new Error("wrangler is missing from node_modules. Run npm ci.");
+  if (!existsSync(WRANGLER)) throw new Error("wrangler is missing from node_modules. Run npm ci.");
   // build:ui uses bun from PATH. CI installs the version in .bun-version.
   const bunWanted = readFileSync(join(cwd, ".bun-version"), "utf8").trim();
   let bunFound = "";
@@ -64,29 +53,8 @@ async function runSteps(steps) {
   await step("metrics-smoke", () => run("node", "tests/metrics-smoke.mjs"));
   await step("wrangler-dry-run", () => run("npm", "run", "check:worker"));
 
-  const host = await freeHost();
-  const server = spawn(wrangler, [
-    "dev", "tests/runtime-worker.js", "--local", "--ip", "127.0.0.1", "--port", host.split(":")[1],
-    "--inspector-port", "0", "--local-upstream", host,
-    "--persist-to", "dist/check-worker", "--show-interactive-dev-session=false",
-  ], { stdio: ["ignore", "ignore", "inherit"], detached: true, cwd });
-  const stop = () => {
-    try { process.kill(-server.pid, "SIGTERM"); } catch (err) {
-      if (err.code !== "ESRCH") throw err;
-    }
-  };
-  process.once("exit", stop);
-  try {
-    const base = "http://" + host;
-    await step("worker-start", async () => {
-      const deadline = Date.now() + 30000;
-      while (true) {
-        if (server.exitCode !== null || Date.now() > deadline) throw new Error("Local Worker failed to start");
-        const response = await fetch(base + "/health", { signal: AbortSignal.timeout(1500) }).catch(() => null);
-        if (response?.ok && (await response.json()).name === "tooldrawer") break;
-        await delay(200);
-      }
-    });
+  await withLocalWorker("dist/check-worker", async ({ base, ready }) => {
+    await step("worker-start", ready);
     await step("worker-delivery", async () => {
       const delivery = await fetch(base + "/__test_delivery");
       if (!delivery.ok || await delivery.text() !== "ok") throw Error("Worker runtime rejected a vendor request");
@@ -97,10 +65,7 @@ async function runSteps(steps) {
     await step("directory-acceptance", () => run("node", "tests/directory-acceptance.mjs", base));
     await step("search-smoke", () => run("node", "tests/search-smoke.mjs", base));
     await step("agent-smoke", () => run("node", "tests/agent-smoke.mjs", base));
-  } finally {
-    process.off("exit", stop);
-    stop();
-  }
+  });
 }
 
 // The whole gate: run, then write the check records and save this commit's scores, pass or fail.
@@ -128,7 +93,8 @@ if (isMain(import.meta)) {
 
 The full gate, several minutes: ${STEPS.join(", ")}.
 Deploys nothing. Scores go to dist/scores and the score store. While editing, use npm run check:fast.`);
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
+  // Not once(): npm passes a signal on a second time, which would end this process before it has ended its step.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
     console.error(`check stopped by ${signal}. No score was saved.`);
     process.exit(1);
   });

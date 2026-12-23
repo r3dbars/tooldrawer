@@ -371,7 +371,7 @@ export async function startWorker({ port, sink, fault, release }) {
     POSTHOG_PROJECT_TOKEN: "phc_audit_local_sink", MCP_SESSION_KEY: "audit-local-" + "0".repeat(40), RELEASE_SHA: release,
     ...(fault && { AUDIT_FAULT: fault }) };
   const args = ["dev", "scripts/loop/audit-worker.js", "--local", "--ip", "127.0.0.1", "--port", String(port),
-    "--inspector-port", "0", "--persist-to", join(OUT_ROOT, "worker-state"), "--show-interactive-dev-session=false",
+    "--inspector-port", "0", "--local-upstream", "127.0.0.1:" + port, "--persist-to", join(OUT_ROOT, "worker-state"), "--show-interactive-dev-session=false",
     ...Object.entries(vars).flatMap(([k, v]) => ["--var", k + ":" + v])];
   const server = spawn("wrangler", args, { stdio: ["ignore", "ignore", "pipe"], detached: true });
   let err = "";
@@ -464,7 +464,7 @@ const USAGE = `Usage: npm run loop:audit-traffic -- [--sessions ${DEFAULTS.sessi
 if (isMain(import.meta)) {
   guardArgs("loop:audit-traffic", USAGE);
   // Stop at once on Ctrl-C or SIGTERM; exit hooks stop the local Worker and free the slot.
-  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { console.error("loop:audit-traffic: stopped by " + sig); process.exit(130); });
+  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { console.error("loop:audit-traffic: stopped by " + sig); process.exit(130); });
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) { refuse(e.message, USAGE); }
   try {

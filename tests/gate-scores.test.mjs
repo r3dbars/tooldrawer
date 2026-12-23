@@ -73,7 +73,7 @@ test("a check whose scores cannot be saved still reports its own result", async 
 test("a check that is stopped saves no score and ends the step it was running", async () => {
   // A checkout whose first step does not end by itself. The check judges the checkout it sits in.
   const cwd = tmp(), sh = (...args) => assert.equal(spawnSync("git", args, { cwd }).status, 0);
-  for (const file of ["scripts/check.mjs", "scripts/args.mjs", "scripts/loop/contracts.mjs", "scripts/loop/gate-scores.mjs", "scripts/loop/history.mjs",
+  for (const file of ["scripts/check.mjs", "scripts/args.mjs", "scripts/local-worker.mjs", "scripts/loop/contracts.mjs", "scripts/loop/gate-scores.mjs", "scripts/loop/history.mjs",
     "tests/discovery-sets.mjs", ".bun-version", "node_modules/.bin/wrangler"]) cpSync(join(ROOT, file), join(cwd, file));
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "build:ui": "node step.mjs" } }));
   writeFileSync(join(cwd, "step.mjs"), 'console.log("step runs"); setTimeout(() => {}, 30000);');

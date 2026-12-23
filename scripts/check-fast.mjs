@@ -7,16 +7,15 @@
 // Coverage comes mostly from a static scan: a test covers a file when it imports it or names
 // its path in a string, directly or through other files. The scan is cached in dist/check-fast.
 // CHECKS below adds the coverage an import scan cannot see. See docs/agent-loop.md.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { once } from "node:events";
 import { tmpdir } from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as yieldNow } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
 import { guardArgs, isMain } from "./args.mjs";
+import { withLocalWorker } from "./local-worker.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
@@ -38,8 +37,6 @@ const posix = path.posix;
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const OUT_DIR = "dist/check-fast";
 const CACHE_VERSION = 1;
-// The wrangler pinned in package.json, never a global one.
-const WRANGLER = path.join(ROOT, "node_modules/.bin/wrangler");
 const SCAN = /\.(mjs|cjs|js|ts)$/;
 const MAX_SCAN_BYTES = 2_000_000;
 
@@ -461,40 +458,15 @@ export function runUnitTests(files, { cwd, stdio } = {}) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-async function withLocalWorker(fn) {
-  const socket = createServer().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const port = String(socket.address().port);
-  socket.close();
-  await once(socket, "close");
-  const server = spawn(WRANGLER, [
-    "dev", "tests/runtime-worker.js", "--local", "--ip", "127.0.0.1", "--port", port,
-    "--inspector-port", "0", "--local-upstream", "127.0.0.1:" + port,
-    "--persist-to", OUT_DIR + "/worker", "--show-interactive-dev-session=false",
-  ], { cwd: ROOT, stdio: ["ignore", "ignore", 2], detached: true });
-  const stop = () => { try { process.kill(-server.pid, "SIGTERM"); } catch (err) { if (err.code !== "ESRCH") throw err; } };
-  process.once("exit", stop);
-  try {
-    const base = "http://127.0.0.1:" + port;
-    const deadline = Date.now() + 30000;
-    while (true) {
-      if (server.exitCode !== null || Date.now() > deadline) throw Error("Local Worker failed to start");
-      const response = await fetch(base + "/health", { signal: AbortSignal.timeout(1500) }).catch(() => null);
-      if (response?.ok && (await response.json()).name === "tooldrawer") break;
-      await delay(200);
-    }
-    return await fn(base);
-  } finally {
-    process.off("exit", stop);
-    stop();
-  }
-}
-
 export async function execute(p, { log = console.log, quiet = false } = {}) {
   childStdio = quiet ? ["ignore", 2, 2] : "inherit";
   const steps = [];
   const record = (name, ok, ms) => { steps.push({ name, ok, ms }); log(`${ok ? "✔" : "✖"} ${name} (${(ms / 1000).toFixed(1)}s)`); };
-  const timed = async (name, fn) => { const t = Date.now(); const ok = await fn(); record(name, ok, Date.now() - t); return ok; };
+  const timed = async (name, fn) => {
+    const t = Date.now(), ok = await fn();
+    await yieldNow(); // A step blocks this process, so a signal sent meanwhile is handled only now.
+    record(name, ok, Date.now() - t);
+  };
 
   if (p.build.needed) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
 
@@ -527,7 +499,8 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
   if (remote.length) {
     const t = Date.now();
     try {
-      await withLocalWorker(async base => {
+      await withLocalWorker(OUT_DIR + "/worker", async ({ base, ready }) => {
+        await ready();
         // Same probe as npm run check: the Worker runtime builds both telemetry requests.
         await timed("worker-delivery", async () => {
           const r = await fetch(base + "/__test_delivery").catch(() => null);
