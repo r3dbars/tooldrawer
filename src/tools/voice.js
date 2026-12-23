@@ -8,6 +8,7 @@ import { QUICK_VOICES } from "./quick-voices.js";
 export { KOKORO_VOICES, PHONON_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
+import { Scrubber, createAuditions, cue } from "../ui/feedback.js";
 import { assignExperiment } from "../ui/assignment.js";
 import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, unlinkCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
 import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
@@ -157,14 +158,8 @@ export function createVoiceTool({
     activeTake = null,
     audioUnlocked = false;
 
-  // `wanted` is the Hear button waiting for its player on a slow connection.
-  let scrubber, auditions, wanted;
-  let cue = () => {};
-  const feedback = import("../ui/feedback.js").then(fx => {
-    scrubber = new fx.Scrubber();
-    cue = fx.cue;
-    auditions = fx.createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
-  }).catch(err => failed("network", err));
+  const scrubber = new Scrubber();
+  const auditions = createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
   let pcm, pcmReady, pcmTake, resumeDrag;
   function ensurePcm(take) {
     if (!take) return null;
@@ -1915,7 +1910,7 @@ export function createVoiceTool({
     activeTakeKey = null;
     pcm = null;
     pcmTake = null;
-    scrubber?.end(false);
+    scrubber.end(false);
     activeTake = null;
     playT = 0;
     buildPreviewTimeline();
@@ -2020,7 +2015,7 @@ export function createVoiceTool({
   const picker = keysEl.closest("details");
   const pickerSummary = picker.querySelector("summary");
   const voiceTone = voiceMeta.nextElementSibling;
-  function stopAudition() { wanted = null; auditions?.stop(); }
+  function stopAudition() { auditions.stop(); }
   let voiceChanged = false, voicePress;
   bind(picker, "toggle", () => {
     press("voices", { on: picker.open });
@@ -2083,12 +2078,7 @@ export function createVoiceTool({
       listen.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5 14 8 5 13.5Z"/><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>';
     }
     hearEls.push(listen);
-    listen.onclick = async () => {
-      wanted = listen;
-      if (!auditions) await feedback;
-      if (wanted !== listen) return;
-      wanted = null;
-      if (!auditions) return showError("Voice previews are unavailable. Reload the page.");
+    listen.onclick = () => {
       const on = listen.getAttribute("aria-pressed") !== "true";
       if (on) reportChoice("audition");
       press("audition", { voice_id: v.id, on });
@@ -2475,14 +2465,14 @@ export function createVoiceTool({
     isDragging = true;
     dragLeft = canvas.getBoundingClientRect().left;
     ensurePcm(activeTake);
-    scrubber?.begin(tOf(xOf(e)), e.timeStamp, resumeDrag);
+    scrubber.begin(tOf(xOf(e)), e.timeStamp, resumeDrag);
   }
   function scrub(e) {
     const x = xOf(e);
     hoverX = x;
     if (isDragging) {
       seek(tOf(x));
-      if (pcm) scrubber?.move(playT, e.timeStamp, sampleAt);
+      if (pcm) scrubber.move(playT, e.timeStamp, sampleAt);
     }
     showTip(x);
     requestFrame();
@@ -2530,7 +2520,7 @@ export function createVoiceTool({
     if (!isDragging) return;
     isDragging = false;
     dragLeft = null;
-    scrubber?.end();
+    scrubber.end();
     if (activeTake) {
       // One event per drag gesture, however many frames it moved.
       press("scrub_drag", { drag: true, drag_ms: Math.round(performance.now() - dragStarted), position_s: seconds(playT),

@@ -2,7 +2,6 @@
 // a file that skips, a button that never comes back. No browser and no model.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import { setHostSave } from "../src/tools/controls.js";
 import { TakeCache } from "../src/tools/voice-takes.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
@@ -323,39 +322,9 @@ test("a send the chat refuses says so and can be tried again", async t => {
   assert.deepEqual(events.filter(event => event.event === "error"), [], "app.js sends it and reports the real cause");
 });
 
-test("Hear pressed while its player is still loading waits, then plays the last voice asked for", async t => {
-  const page = open(t), played = [];
-  Audio.prototype.play = async function () { played.push(this.src); };
-  const [heart, bella] = page.container.querySelectorAll(".hear");
-  heart.click();
-  bella.click();
-  bella.click(); // Nothing seemed to happen, so they press again.
-  await until(() => played.length);
-  assert.equal(page.$("#v-err").hidden, true, "slow is not a failure");
-  assert.deepEqual(played, ["/examples/voices/names/bella-name.mp3"]);
-});
-
-test("a Hear that still waits for its player stays silent after the person leaves", async t => {
+test("Hear plays a voice as soon as the tool is on the page", t => {
   const page = open(t), played = [];
   Audio.prototype.play = async function () { played.push(this.src); };
   page.$(".hear").click();
-  page.tool.onDeactivate();
-  await import("../src/ui/feedback.js");
-  await flush();
-  assert.deepEqual(played, []);
-});
-
-test("Hear says previews are unavailable when their player cannot load, and that is reported", async t => {
-  const hooks = registerHooks({ resolve(specifier, context, next) {
-    if (specifier.endsWith("/feedback.js")) throw new TypeError("Failed to fetch dynamically imported module");
-    return next(specifier, context);
-  } });
-  t.after(() => hooks.deregister());
-  const reports = [];
-  t.after(onDiagnostic(event => event.fields?.err_code === "module_load_failed" && reports.push(event.action)));
-  const page = open(t);
-  page.$(".hear").click();
-  await until(() => !page.$("#v-err").hidden);
-  assert.match(page.$("#v-err").textContent, /previews are unavailable/);
-  assert.deepEqual(reports, ["network"]);
+  assert.deepEqual(played, ["/examples/voices/names/heart-name.mp3"]);
 });
