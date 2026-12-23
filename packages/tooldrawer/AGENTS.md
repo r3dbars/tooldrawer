@@ -1,6 +1,6 @@
 # packages/tooldrawer: the npm package
 
-The `tooldrawer` command and its local MCP server. People install it on its own, so nothing here may import a file outside this folder ([why](../../docs/architecture.md#which-folder-may-import-which)). [Maintaining the package](../../docs/agent-cli.md#maintaining-the-package) says what each file does and how to add a tool. Run the commands below from the root of the repository.
+The `tooldrawer` command and its local MCP server. People install it on its own, so nothing in `bin` or `src` may import a file outside this folder ([why](../../docs/architecture.md#which-folder-may-import-which)). [Maintaining the package](../../docs/agent-cli.md#maintaining-the-package) says what each file does and how to add a tool. Run the commands below from the root of the repository.
 
 ## Files made by a command
 

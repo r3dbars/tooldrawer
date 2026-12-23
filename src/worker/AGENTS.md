@@ -1,6 +1,6 @@
 # src/worker: the server
 
-One Cloudflare Worker serves the pages and the hosted MCP server, and collects usage events. It never runs a model and never receives a person's file. It may import `src/tools`, `src/telemetry` and the files directly in `src`. It may not import `src/ui`, `scripts` or `tests` ([why](../../docs/architecture.md#which-folder-may-import-which)).
+One Cloudflare Worker serves the pages and the hosted MCP server, and collects usage events. It never runs a model and never receives a person's file. It may import `src/tools`, `src/telemetry`, the files directly in `src`, and the agent skills in `packages/tooldrawer/src/skills.mjs`. It may not import `src/ui`, `scripts` or `tests` ([why](../../docs/architecture.md#which-folder-may-import-which)).
 
 ## Where things are
 

@@ -30,7 +30,7 @@ The page, the chat card, the Worker and the npm package are built separately. Th
 
 - Nothing in `src` imports from `scripts` or `tests`.
 - `src/tools` and `src/ui` may import from each other. Neither imports from `src/worker`.
-- `src/worker` may import from `src/tools` but never from `src/ui`.
+- `src/worker` may import from `src/tools` but never from `src/ui`. It also reads the agent skills from the npm package, in `packages/tooldrawer/src/skills.mjs`.
 - `src/telemetry` imports from neither `src/ui` nor `src/worker`.
 - `bin` and `src` in `packages/tooldrawer` import nothing outside that folder. `node scripts/sync-cli-shared.mjs` copies in the code they share with the app.
 
