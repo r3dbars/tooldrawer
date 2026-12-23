@@ -17,7 +17,8 @@ const note = () => new File([new Uint8Array(64)], "note.mp3", { type: "audio/mpe
 // model and decoder. `heard` is what the model hears in every file.
 function openPanel(t, { site = false, decode = () => {} } = {}) {
   const panel = { heard: "Maple Harbor opens at nine." };
-  t.after(() => panel.tool?.dispose()); // Before the harness takes its page away.
+  // As a chat closes it, before the harness takes the page away. dispose() alone leaves a recording's timers running.
+  t.after(() => { panel.tool?.onDeactivate(); panel.tool?.dispose(); });
   createVoiceHarness(t, { chat: !site, workerBehavior: (worker, { input }) =>
     worker.onmessage({ data: { result: input.prepare ? {} : { text: panel.heard } } }) });
   // What this panel asks of a page and the voice panel does not.
@@ -115,8 +116,15 @@ test("a chat says how much the model downloads, and quietly offers a browser whe
   blur(); // The picker opened and took the focus.
   t.mock.timers.tick(10000);
   assert.equal(help.hidden, true);
+  document.hasFocus = () => false; // It opened, and no blur said so.
   $("#tx-pickBtn").click();
   t.mock.timers.tick(10000);
+  assert.equal(help.hidden, true);
+  document.hasFocus = () => true;
+  $("#tx-pickBtn").click();
+  t.mock.timers.tick(1000);
+  assert.equal(help.hidden, true, "a picker may take a moment");
+  t.mock.timers.tick(9000);
   assert.equal(help.hidden, false);
   assert.equal(help.querySelector("a").textContent, "tooldrawer.app");
   assert.equal(help.getAttribute("role"), "status", "an alert would interrupt");
