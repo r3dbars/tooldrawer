@@ -117,7 +117,7 @@ export function plan(o) {
 `, "quality metric slot");
   add("tests/catalog.test.mjs", "before", "};\n\ntest(\"each live tool has one direct MCP call",
     `  ${o.snake}: ${q(o.id)},\n`, "catalog calls");
-  add("tests/mcp-smoke.mjs", "before", "];\nconst ALIASES = [",
+  add("tests/mcp-smoke.mjs", "before", "];\nconst DRAWERS = [",
     `  { name: ${q(o.snake)}, tab: ${q(o.id)}${o.text ? ", fields: [\"text\"]" : ""} },\n`, "FILE_DRAWERS");
   add("tests/mcp-client.mjs", "before", "};\nconst prompts = {",
     `  ${o.snake}: ${q(o.id)},\n`, "MCP client tabs");

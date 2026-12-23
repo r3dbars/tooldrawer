@@ -263,7 +263,7 @@ const CLI_OUT = outStr("Terminal command for the same job.");
 const panelOutput = (extra) => ({ type: "object", properties: extra ? { ...PANEL_FIELDS, ...extra } : PANEL_FIELDS, required: ["tab", "webUrl", "note"] });
 const PANEL_OUTPUT = panelOutput();
 const FIND_OUTPUT_FIELDS = {
-  query: STR, readyNow: { ...LIST, description: "Matching tools, each with its call name, any mcpArgs to pass, webUrl and howToOpen." }, comingSoon: LIST, totalLive: { type: "integer" }, totalCatalog: { type: "integer" }, note: outStr("What to do next."),
+  query: STR, readyNow: { ...LIST, description: "Matching tools, each with its call name, webUrl and howToOpen." }, comingSoon: LIST, totalLive: { type: "integer" }, totalCatalog: { type: "integer" }, note: outStr("What to do next."),
   unsupported: { type: "string", description: "Set when readyNow is empty. no-tool: no clear match. Any other label: a job ToolDrawer can't do." },
   instead: { ...LIST, description: "With no-tool, every tool and what it makes. Otherwise related tools that make a different result, said in makes." },
 };

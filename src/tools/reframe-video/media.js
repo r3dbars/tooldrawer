@@ -7,6 +7,7 @@ import {
 import { mixTo, planesOf, soundRate, speech, timedSamples } from "../edit-video/media.js";
 import { checkWhole } from "../edit-video/cut-short.js";
 import { scratchFolder } from "../edit-video/scratch.js";
+import { REFRAME_FOLDER } from "./support.js";
 import { FACE_CROP, FPS, RATE } from "./asd.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
 import { MAX_VIDEO_MINUTES } from "../limits.js";
@@ -342,7 +343,7 @@ export async function checkPreviewOrientation(video, videoEl) {
 }
 
 // IN_MEMORY is the largest video to hold in memory when this browser has no storage.
-const IN_MEMORY = 300e6, files = scratchFolder("reframed-videos", { chunkSize: 4 << 20 });
+const IN_MEMORY = 300e6, files = scratchFolder(REFRAME_FOLDER, { chunkSize: 4 << 20 });
 export const clearSaved = files.clear;
 
 // Reopens the finished file. Sound may rightly end before the picture, so it is

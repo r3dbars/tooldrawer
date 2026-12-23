@@ -3,3 +3,6 @@
 // openVideo() settles the real answer for each file.
 const NEEDS = ["VideoDecoder", "VideoEncoder", "OffscreenCanvas"];
 export const canReframeVideo = (scope = globalThis) => NEEDS.every(name => typeof scope[name] === "function");
+
+// As VIDEO_FOLDER in ../edit-video/support.js.
+export const REFRAME_FOLDER = "reframed-videos";

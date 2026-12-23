@@ -65,7 +65,6 @@ const FILE_DRAWERS = [
   { name: "add_captions", tab: "add-captions" },
   { name: "reframe_video", tab: "reframe-video" },
 ];
-const ALIASES = [];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
   { name: "transcribe_audio", tab: "transcribe", fields: [] },
@@ -77,8 +76,7 @@ const CONTRACTS = [
   { name: "open_tool", fields: ["tool_id", "text", "voice"], required: ["tool_id"] },
 ];
 const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
-const TABS = [...DRAWERS, ...ALIASES].map(({ tab }) => tab);
-const WEBSITE_ONLY = [];
+const TABS = DRAWERS.map(({ tab }) => tab);
 const UI_MIME = "text/html;profile=mcp-app";
 const LANDING_MAX_BYTES = 200_000;
 
@@ -132,8 +130,7 @@ const health = JSON.parse(healthRes.text);
 assert(health.ok === true, "/health ok !== true");
 assert(health.name === "tooldrawer", `/health name expected tooldrawer, got ${health.name}`);
 deepStrictEqual(health.tools?.slice().sort(), [...EXPECTED_TOOLS].sort(), "/health tools");
-// /health lists live website tools: the MCP tabs plus the website-only tools.
-deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS, ...WEBSITE_ONLY].sort(), "/health live catalog");
+deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS].sort(), "/health live catalog");
 for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp", "/api/status"]) {
   assert(health.routes?.includes(route), `/health missing route ${route}`);
 }
@@ -153,7 +150,7 @@ assert(status.release === health.release, `/api/status release ${status.release}
 assert(status.app_build === health.app_build, "/api/status app_build differs from /health");
 deepStrictEqual(status.mcp_editions.map(e => e.path), ["/mcp", "/mcp/claude"], "/api/status editions");
 assert(status.mcp_editions[0].tools === EXPECTED_TOOLS.length, "/api/status full edition tool count");
-assert(status.tools.live === TABS.length + WEBSITE_ONLY.length, "/api/status live tool count");
+assert(status.tools.live === TABS.length, "/api/status live tool count");
 const pinned = (await import("../src/tools/model-files.json", { with: { type: "json" } })).default;
 deepStrictEqual(status.models.map(m => m.id), Object.keys(pinned), "/api/status models");
 assert(status.manifest_sha === createHash("sha256").update(JSON.stringify(pinned)).digest("hex"),
@@ -534,10 +531,6 @@ async function launch(name, tab, args) {
 for (const { name, tab } of DRAWERS) {
   await launch(name, tab, name === "read_aloud" ? { text: "Hello" } : {});
 }
-for (const { name, tab, call, mode } of ALIASES) {
-  await launch(name, tab, {});
-  await launch(call, tab, { mode });
-}
 async function expectInvalidParams(name, args, reason) {
   const rejected = await rpcResponse("tools/call", { name, arguments: args });
   assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
@@ -655,11 +648,6 @@ for (const { name, tab } of DRAWERS) {
     new RegExp(`\\b${name}\\b`).test(match.howToOpen) && match.howToOpen.includes("open_tool"),
     `Missing launch instructions for ${name}`
   );
-}
-for (const { tab, call, mode } of ALIASES) {
-  const match = findAllPayload.readyNow.find(t => t.id === tab);
-  assert(match.mcpToolName === call && match.mcpArgs?.mode === mode, `find_tool must name ${call} with mode ${mode} for ${tab}`);
-  assert(match.howToOpen.includes(`Call ${call} with {"mode":"${mode}"}`), `Missing mode launch instructions for ${tab}`);
 }
 console.log("tools/call find_tool() OK:", findAllPayload.totalLive, "live of", findAllPayload.totalCatalog);
 

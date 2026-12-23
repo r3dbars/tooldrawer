@@ -4,8 +4,8 @@ import { processingMeter, showTransfer } from "../ui/components/model-progress.j
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
-import { canEditVideo } from "./edit-video/support.js";
-import { canReframeVideo } from "./reframe-video/support.js";
+import { VIDEO_FOLDER, canEditVideo } from "./edit-video/support.js";
+import { REFRAME_FOLDER, canReframeVideo } from "./reframe-video/support.js";
 import { el, button, line, editGuard, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
 import { wasReported } from "../telemetry/reported.js";
@@ -34,7 +34,7 @@ export function privacyLine(tool) {
 
 // The video tools keep a finished video in private storage. A page that closed or
 // crashed can leave one behind. Look before loading the editor, which clears it.
-const editedVideos = ["edited-videos", async () => (await import("./edit-video.js")).clearLeftovers()];
+const editedVideos = [VIDEO_FOLDER, async () => (await import("./edit-video.js")).clearLeftovers()];
 async function clearLeftovers([name, clear]) {
   try {
     const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
@@ -78,7 +78,7 @@ export const needs = {
   "reframe-video": {
     open: async (ctx, files) => (await import("./reframe-video.js")).runReframe(ctx, files),
     supported: canReframeVideo, verb: "reframe",
-    leftovers: ["reframed-videos", async () => (await import("./reframe-video.js")).clearReframeLeftovers()],
+    leftovers: [REFRAME_FOLDER, async () => (await import("./reframe-video.js")).clearReframeLeftovers()],
   },
 };
 

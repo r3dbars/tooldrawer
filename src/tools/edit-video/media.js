@@ -7,6 +7,7 @@ import {
 import { keptLength, tidyRanges } from "./cuts.js";
 import { checkWhole } from "./cut-short.js";
 import { scratchFolder } from "./scratch.js";
+import { VIDEO_FOLDER } from "./support.js";
 
 // FADE hides the click at each join. JITTER is how far a timestamp may stray
 // from the sample count before it means a real gap. Over a cut shorter than
@@ -229,7 +230,7 @@ async function saveFormat(video, { rate, channels }) {
 }
 export const soundRate = channels => channels > 1 ? 192e3 : 128e3;
 
-const files = scratchFolder("edited-videos");
+const files = scratchFolder(VIDEO_FOLDER);
 export const clearSaved = files.clear;
 
 // Reopens the finished file. A save only counts if it holds both tracks at the

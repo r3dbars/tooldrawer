@@ -261,7 +261,7 @@ test("the bundle is one browser module without the page, its reports or Node", a
   });
   assert.match(text, /new URL\("\.\/worker\.js",import\.meta\.url\)/);
   const own = Object.keys(metafile.inputs).filter(name => !name.includes("node_modules/")).sort();
-  assert.deepEqual(own, [...["agent", "cut-short", "cuts", "edits", "media", "scratch"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
+  assert.deepEqual(own, [...["agent", "cut-short", "cuts", "edits", "media", "scratch", "support"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
   const [bundle] = Object.values(metafile.outputs);
   assert.deepEqual(bundle.exports, ["run"]);
   assert.deepEqual(bundle.imports, []);
