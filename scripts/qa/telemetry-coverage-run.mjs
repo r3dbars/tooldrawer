@@ -8,6 +8,7 @@
 //   npm run qa:coverage
 //   npm run qa:coverage -- --tools voice,cutout --cli-tools speak    a subset of each half
 //   npm run qa:coverage -- --web-only | --cli-only
+//   npm run qa:coverage -- --card         the web tools in a chat panel instead of on the website
 //   npm run qa:coverage -- --alone        each web tool in its own empty browser profile, so a
 //                                         tool cannot pass on weights an earlier tool cached
 //
@@ -42,8 +43,10 @@ if (!values["web-only"]) step([join(ROOT, "scripts/qa/telemetry-coverage-cli.mjs
   ...(values["cli-tools"] ? ["--tools", values["cli-tools"]] : [])]);
 const file = join(matrixDir(port), "matrix.json");
 try {
-  const { summary } = JSON.parse(readFileSync(join(ROOT, file), "utf8"));
-  console.log("\nTelemetry coverage (" + env.QA_RUN + "): " + (env.TD_COVERAGE_CARD === "1" ? "card " + JSON.stringify(summary.card) : "web " + JSON.stringify(summary.web)) + ", cli " + JSON.stringify(summary.cli));
+  const { runs, summary } = JSON.parse(readFileSync(join(ROOT, file), "utf8"));
+  // The file also keeps what an earlier run wrote for the other half.
+  const half = name => name + " " + (runs[name]?.qa_run === env.QA_RUN ? JSON.stringify(summary[name]) : "not run");
+  console.log("\nTelemetry coverage (" + env.QA_RUN + "): " + half(env.TD_COVERAGE_CARD === "1" ? "card" : "web") + ", " + half("cli"));
 } catch {
   console.log("\nNo matrix at " + file);
   failed = true;
