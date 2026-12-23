@@ -8,7 +8,6 @@
   color: var(--text);
   --panel-height: 100vh;
   --edge: var(--line-strong);
-  --orange: var(--signal);
 }
 /* A chat frame grows to fit its results. Let width set the preview limits
    there, so a tall photo or transcript doesn't keep growing its own frame. */
@@ -52,9 +51,8 @@ body:not(.standalone) .studio {
   width: 100%;
   min-height: 174px;
   padding: 24px 12px;
-  border-radius: 18px;
   border: 1.5px dashed color-mix(in srgb,var(--purple) 32%,var(--card));
-  background: radial-gradient(circle, color-mix(in srgb,var(--purple) 10%,transparent) .75px, transparent .9px) center/10px 10px, var(--field);
+  background: var(--field);
   cursor: pointer;
   color: var(--text);
   font-family: inherit;
@@ -187,7 +185,6 @@ body:not(.standalone) .studio {
   min-height: 44px;
   padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
   color: var(--text);
   box-shadow: var(--raise);
   background: var(--card);
@@ -358,7 +355,7 @@ body:not(.standalone) .studio {
 }
 @media (max-width: 560px) {
   .studio .pick { min-height: 152px; padding: 20px 10px }
-  .studio .pick strong { font-size:15px; padding-inline:16px }
+  .studio .pick strong { padding-inline:16px }
   .studio .studio-btn {
     padding-inline: 10px;
   }
@@ -468,9 +465,7 @@ body:not(.standalone) .studio {
   background: var(--card);
   border: 1px solid var(--line-strong);
   border-radius: 20px;
-  box-shadow: 0 30px 80px -20px #15102a99;
 }
-.host-save::backdrop { background: #15102a8c }
 .host-save .studio { padding: 16px }
 .host-save textarea.paper { min-height: 76px }
 .host-save .rail { gap: 8px }
@@ -530,11 +525,10 @@ body:not(.standalone) .studio {
 }
 
 /* In-chat library shares the existing drawer palette and artwork. */
-.library {padding:18px clamp(14px,4%,28px);font-size:14px}
-.library h2 {margin:0;font-size:clamp(19px,4cqi,24px);letter-spacing:-.035em}
+.library {font-size:14px}
+.library h2 {margin:0}
 .library p,.library small,.library summary {color:var(--mute);line-height:1.45}
-.library p {margin:5px 0 15px}
-.library input {font:inherit;font-size:16px;width:100%;padding:12px;border:1px solid var(--line-strong);border-radius:14px;color:var(--text);background:var(--well);box-shadow:var(--inset)}
+.library input {font:inherit;font-size:16px;width:100%;border:1px solid var(--line-strong);color:var(--text)}
 .library button,.library summary,.hd button.brand {cursor:pointer}
 .library button {background:none;border:0;padding:0;box-shadow:none;min-height:42px;color:var(--text)}
 .lib-filters {display:flex;gap:18px;border-bottom:1px solid var(--line)}
@@ -543,14 +537,11 @@ body:not(.standalone) .studio {
 .lib-results {max-height:326px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .library h3 {font-size:12px;color:var(--dim);margin:15px 0 3px}
 .lib-row {display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
-.library .lib-open {display:flex;align-items:center;gap:12px;flex:1;min-width:0;text-align:left;padding:10px 0;line-height:1.35}
-.lib-open img {width:46px;height:46px;object-fit:contain}
+.library .lib-open {display:flex;align-items:center;flex:1;min-width:0;text-align:left;line-height:1.35}
 .lib-open strong,.lib-open small {display:block;overflow-wrap:anywhere}
 .lib-open small {margin-top:2px;font-size:12px}
 .library .lib-size {color:var(--mute);font-size:11px}
 .library .lib-star {width:42px;font-size:19px;color:var(--dim)}
-.library .lib-star[aria-pressed=true] {color:var(--signal-ink)}
-.library button:hover strong {color:var(--purple-ink)}
 .library :focus-visible {outline:2px solid var(--purple);outline-offset:-2px}
 .library summary {padding-top:14px;font-size:13px}
 .library pre {white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--mono);user-select:text}

@@ -33,9 +33,6 @@
     --purple-ink: var(--text);
     --purple-tint: var(--card-2);
     --on-purple: var(--card);
-    --obsidian: var(--field);
-    --graphite: var(--card);
-    --slate: var(--card-2);
     /* These also occur in comma-separated lists with focus and selection rings. */
     --raise: 0 0 transparent;
     --inset: inset 0 0 transparent;
@@ -150,7 +147,6 @@
   .standalone .studio .pick {
     border-width: 1px;
     border-radius: 14px;
-    background-image: none;
   }
   .standalone .studio .pick strong {
     font-size: 14px;
@@ -296,10 +292,6 @@
   .standalone .js-notice a:hover {
     color: var(--text);
     text-decoration-color: currentColor;
-  }
-  .standalone #tool-guide nav a:hover {
-    background: var(--card-2);
-    border-color: var(--line-strong);
   }
   .standalone :is(.topbar, .intro, #standaloneBar, #tool-guide, .js-notice) :focus-visible {
     outline-color: var(--text);
