@@ -123,7 +123,7 @@ describe("reframeVideo", () => {
 
   it("accepts only facts that can be true", () => {
     assert.deepEqual(Object.keys(checkReframeFacts({ ...FACTS, extra: 1 })), Object.keys({ width: 0, height: 0, originalWidth: 0, originalHeight: 0, durationSec: 0, shots: 0, speakerCuts: 0, layout: 0, wholePictureScenes: 0, scenes: 0 }));
-    for (const change of [{ width: 721 }, { height: 0 }, { shots: 0 }, { speakerCuts: -1 }, { wholePictureScenes: 0.5 }, { durationSec: 0 }, { layout: "wide" }, { originalWidth: undefined }, { scenes: [] }])
+    for (const change of [{ width: 721 }, { height: 0 }, { shots: 0 }, { speakerCuts: -1 }, { wholePictureScenes: 0.5 }, { durationSec: 0 }, { layout: "wide" }, { originalWidth: undefined }, { scenes: [] }, { scenes: undefined }])
       assert.throws(() => checkReframeFacts({ ...FACTS, ...change }), /did not come out right/, JSON.stringify(change));
   });
 

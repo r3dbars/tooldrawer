@@ -559,17 +559,15 @@ The command above returns a [short receipt](#short-replies-for-saved-files) with
   "inputPath": "/abs/path/interview.mp4",
   "path": "/abs/path/interview-vertical.mp4",
   "outputPath": "/abs/path/interview-vertical.mp4",
-  "analyzedOnly": false,
   "width": 1080,
   "height": 1920,
   "originalWidth": 1920,
   "originalHeight": 1080,
-  "durationSec": 16,
+  "durationSec": 5.2,
   "shots": 1,
-  "speakerCuts": 2,
-  "layout": "mixed",
+  "speakerCuts": 0,
+  "layout": "follow",
   "wholePictureScenes": 0,
-  "sceneCount": 1,
   "scenes": [
     {
       "scene": 1,
@@ -585,7 +583,6 @@ The command above returns a [short receipt](#short-replies-for-saved-files) with
     }
   ],
   "analysisCached": false,
-  "analysisPath": null,
   "bytes": 5242880,
   "sha256": "..."
 }
@@ -619,7 +616,9 @@ npx -y tooldrawer reframe-video interview.mp4 --analyze-only --size 1080 --json
 npx -y tooldrawer reframe-video interview.mp4 --overrides '[{"scene":2,"speaker":"right"},{"start":10,"end":15,"layout":"split"}]' --size 1080 -o interview-vertical.mp4 --json
 ```
 
-To change another section later:
+When a shot has several people and no detected speech, `why` is `no-speech`. The `speaker` field describes the person in frame. Choose `split` or `fit` to keep both people visible.
+
+For a second edit, use the same video and these rules.
 
 - **Send every override again, new ones last.** Each run starts from the automatic framing and remembers no earlier overrides. Where two overlap, the later one wins. It keeps an earlier `offsetX` unless it sets its own, picks a `speaker` or uses `fit`.
 - **Scene numbers never move.** They count the scenes before any override. In a reply with overrides, `scene` is `null` where an override cut a scene or joined two. Copy that scene's `start` and `end` instead.

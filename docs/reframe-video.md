@@ -42,7 +42,7 @@ The browser reads the video, runs the models and writes the new file. The video 
 1. [Mediabunny](https://mediabunny.dev/) and WebCodecs decode small copies of the frames, and the sound.
 2. LeanScene finds the camera cuts. The frame never slides across one.
 3. YuNet finds faces and D-FINE Nano finds people. A tracker joins them into one path per person.
-4. Silero VAD finds speech. LR-ASD compares each face with the sound to judge who is talking.
+4. Silero VAD finds speech. LR-ASD compares each face with the sound to judge who is talking. When two people are in view and no speech is detected, the crop can stay on one person. Pick Split screen or Whole picture to keep both in view.
 5. The [planner](../src/tools/reframe-video/planner.js) chooses a layout and a steady path for each scene.
 6. WebCodecs encodes the new picture. The sound is kept.
 

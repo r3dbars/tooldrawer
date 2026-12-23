@@ -45,7 +45,7 @@ function counts({ segments, text }) {
 }
 
 /**
- * The receipt for a file one of the six tools has saved. The caller handles results
+ * The receipt for a file a tool has saved. The caller handles results
  * that were not saved and requests for the full result.
  * @param {string} cliName The tool's command name, e.g. "clean-audio".
  * @param {object} rawResult What the tool returned. It is not changed.

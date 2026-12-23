@@ -652,7 +652,24 @@ export const LOCAL_TOOLS = Object.freeze([
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-        required: ["tool", "inputPath", "originalWidth", "originalHeight", "durationSec", "shots", "speakerCuts", "layout", "wholePictureScenes", "scenes"],
+        required: ["tool", "inputPath", "originalWidth", "originalHeight", "durationSec", "shots", "speakerCuts", "layout", "wholePictureScenes"],
+        oneOf: [
+          {
+            title: "Short receipt",
+            required: [...SAVED, "outputPath", "width", "height", "sceneCount"],
+            properties: { scenes: false, analyzedOnly: false },
+          },
+          {
+            title: "Full video result",
+            required: [...SAVED, "width", "height", "scenes"],
+            properties: { analyzedOnly: false },
+          },
+          {
+            title: "Scene analysis",
+            required: ["analyzedOnly", "scenes"],
+            properties: { analyzedOnly: { const: true }, path: false, outputPath: false, bytes: false, sha256: false },
+          },
+        ],
       },
     }),
   }),

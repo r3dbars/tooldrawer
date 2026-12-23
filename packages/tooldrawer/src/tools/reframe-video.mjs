@@ -165,7 +165,7 @@ export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
     ["speakerCuts", "wholePictureScenes"].every((key) => whole(key, 0)) &&
     Number.isFinite(facts.durationSec) && facts.durationSec > 0 &&
     LAYOUTS.includes(facts.layout) &&
-    (analyzeOnly ? Array.isArray(scenes) : scenes !== null);
+    Array.isArray(scenes);
   if (!known) {
     throw new ToolError("The vertical video did not come out right.", {
       hint: "Nothing was saved. Run the command again, or try an MP4 copy of the video.",
@@ -195,7 +195,7 @@ export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
     speakerCuts,
     layout,
     wholePictureScenes,
-    ...(scenes ? { scenes } : {}),
+    scenes,
   };
 }
 

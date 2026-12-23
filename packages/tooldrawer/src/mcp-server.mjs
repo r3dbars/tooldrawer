@@ -814,7 +814,7 @@ export function createMcpServer({
         "Use it for interviews, podcasts and calls up to 30 minutes; pass analyzeOnly=true to inspect scenes first, then pass overrides to re-export quickly from local cache. " +
         "Not for photos, trimming or captions. To cut fillers or pauses first use edit_video. " +
         "Needs Google Chrome installed. The first call downloads ~23 MB once; the video is never uploaded. " +
-        "The choice of speaker can be wrong, so check scenes and wholePictureScenes. " +
+        "Watch the result to check speaker choices. Use full=true to see each scene. " +
         "Writes <name>-vertical.mp4 beside the input unless overwrite=false blocks it or analyzeOnly=true, and returns path, size, counts, bytes and sha256 (or full scenes with analyzeOnly=true or full=true).",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional()

@@ -430,6 +430,12 @@ describe("tooldrawer CLI contract", () => {
       assert.ok(prop in schema.input.properties, `schema reframe-video input missing ${prop}`);
     }
     assert.ok("scenes" in schema.output.properties, "schema reframe-video output missing scenes");
-    assert.ok(schema.output.required.includes("scenes"), "schema reframe-video output requires scenes");
+    assert.ok(!schema.output.required.includes("scenes"));
+    const [short, full, analysis] = schema.output.oneOf;
+    assert.ok(short.required.includes("path") && short.required.includes("sceneCount"));
+    assert.equal(short.properties.scenes, false);
+    assert.ok(full.required.includes("path") && full.required.includes("scenes"));
+    assert.ok(analysis.required.includes("analyzedOnly") && analysis.required.includes("scenes"));
+    assert.equal(analysis.properties.path, false);
   });
 });

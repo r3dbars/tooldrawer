@@ -278,9 +278,14 @@ test("30 minutes with two people", () => {
   plan(a, T, { overrides: [{ from: 3, to: 9, offsetX: 0.1 }] });
 });
 test("no sound track: hold the largest person", () => {
-  const a = two();
-  delete a.audio;
-  assert.equal(plan(a, 20).segments.length, 1);
+  const voiced = two();
+  const { audio, ...a } = voiced;
+  const muted = plan(a, 20).segments;
+  assert.equal(muted.length, 1);
+  assert.equal(muted[0].why, "no-speech");
+  const silent = { ...a, audio: { ...audio, vad: audio.vad.map(() => 0) } };
+  assert.deepEqual(plan(silent, 20).segments, muted);
+  assert.equal(plan(voiced, 20).segments[0].why, "speaker");
 });
 test("baked-in black bars stay out of the crop", () => {
   const a = { ...video([[0, 5]], [track("A", 0, [0, 5], 300, [[0, 5]], { y: 450 })], 5), active: { x: 240, y: 138, w: 1440, h: 804 } }, { src } = cameraAt(plan(a, 5), 1).views[0];

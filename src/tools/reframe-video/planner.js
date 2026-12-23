@@ -385,7 +385,9 @@ export function prepare(analysis) {
         const both = [...group.get(i), ...group.get(j)], d = Math.abs(people[i].mx - people[j].mx) / base.w;
         if (extent(both) <= K.GROUP_EXTENT || both.length === 2 && d <= K.SAME_FRAME) for (const k of both) group.set(k, both);
       }
-      S.turns = turns.map(t => ({ from: t.from, to: t.to, layout: "single", targets: group.get(t.track).map(i => people[i].id), why: "speaker" }));
+      // Without speech the existing framing holds on a person. No speaker was identified.
+      const why = vad.some(v => v >= K.VAD_ON) ? "speaker" : "no-speech";
+      S.turns = turns.map(t => ({ from: t.from, to: t.to, layout: "single", targets: group.get(t.track).map(i => people[i].id), why }));
       const canSplit = (a, b) => {
         const z = splitZoom(Math.abs(a.mx - b.mx), Math.max(a.fw, b.fw), pb.w);
         return z <= sharp && z * Math.max(a.fh, b.fh) / pb.h <= 0.55;
