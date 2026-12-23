@@ -44,12 +44,17 @@ export async function verifyDelivery(rows, run, query) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [path, run, ...rest] = process.argv.slice(2);
   if (!validQaRun(run) || rest.length) {
-    console.error("Usage: node scripts/qa/verify-delivery.mjs <E2E_AUDIT_LOG file> <QA run id>");
+    console.error("Usage: node scripts/qa/verify-delivery.mjs <E2E_AUDIT_LOG file> <QA run id>\nExits 1 when an event is missing, wrong or counted as use, 2 when it could not check.");
     process.exit(2);
   }
-  const rows = readFileSync(path, "utf8").trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
-  const api = client(posthogKey({ env: process.env }));
-  const counts = await verifyDelivery(rows, run, sql => hogql(api, sql));
-  console.log(counts);
-  if (counts.expected !== counts.matched) process.exitCode = 1;
+  try {
+    const rows = readFileSync(path, "utf8").trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+    const api = client(posthogKey({ env: process.env }));
+    const counts = await verifyDelivery(rows, run, sql => hogql(api, sql));
+    console.log(counts);
+    if (counts.expected !== counts.matched) process.exitCode = 1;
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
+  }
 }

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { verifyDelivery } from "../scripts/qa/verify-delivery.mjs";
 
 const run = "abcd123456";
@@ -26,4 +28,11 @@ test("empty, failed, duplicate and malformed receipts cannot pass", async () => 
   const r = row();
   for (const rows of [[], [r,r], [{...r,status:"failed"}], [{...r,id:"invalid"}]])
     await assert.rejects(verifyDelivery(rows, run, () => assert.fail()), /Expected/);
+});
+
+test("a receipt it cannot read exits 2 with the reason, so exit 1 only means events went wrong", () => {
+  const script = fileURLToPath(new URL("../scripts/qa/verify-delivery.mjs", import.meta.url));
+  const { status, stderr } = spawnSync(process.execPath, [script, "missing.jsonl", run], { encoding: "utf8" });
+  assert.equal(status, 2);
+  assert.match(stderr.trimEnd().split("\n").at(-1), /^ENOENT: .*missing\.jsonl/);
 });
