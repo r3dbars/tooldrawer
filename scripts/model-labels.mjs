@@ -26,7 +26,6 @@ export const RUNTIME_PACKAGES = {
   "@huggingface/transformers": "transformers",
   "kokoro-js": "kokoro-js",
   "phonon-tts": "phonon",
-  "tesseract.js": "tesseract",
   "@mediapipe/tasks-vision": "mediapipe-vision",
   "@mediapipe/tasks-audio": "mediapipe-audio",
   "@shiguredo/rnnoise-wasm": "rnnoise",
