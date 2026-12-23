@@ -605,7 +605,10 @@ async function runBuild() {
     ]);
 
     const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
-    const tpl = ui("template.html").replace("{{drawer}}", ui("drawer.html")).replace("{{drawer-css}}", ui("drawer.css")).replace("{{tool-switch}}", toolSwitch).replace("{{sound-switch}}", soundSwitch);
+    // Every replacement must find its text. One that finds nothing would ship an unfinished page.
+    const fill = (html, ...pairs) => pairs.reduce((out, [from, to]) => patch(out, "src/ui/template.html", from, to), html);
+    const tpl = fill(ui("template.html"), ["{{drawer}}", ui("drawer.html")], ["{{drawer-css}}", ui("drawer.css")],
+      ["{{tool-switch}}", toolSwitch], ["{{sound-switch}}", soundSwitch]);
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
@@ -614,10 +617,8 @@ async function runBuild() {
     const panelCss = css + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
     const styleTag = /<style>[\s\S]*?<\/style>/;
-    const shell = compactHtml(tpl.replace(styleTag, "<style></style>"))
-
-      .replace('aria-label="ToolDrawer home"></a>', () => 'aria-label="ToolDrawer home">' + siteName + '</a>')
-      .replace('content="#fffaf0"', 'content="#ffffff"')
+    const shell = fill(compactHtml(tpl.replace(styleTag, "<style></style>")),
+      ['aria-label="ToolDrawer home"></a>', () => 'aria-label="ToolDrawer home">' + siteName + '</a>'])
       .replaceAll("<!--BRAND_MARK-->", () => iconSvg);
     // Keep chat resources self-contained without making the host transfer the
     // full stylesheet as JSON. Older webviews can request the same versioned CSS.
@@ -628,9 +629,10 @@ async function runBuild() {
     // property, so src/ui/embedded.js would boot without waiting for it.
     // Keep the unstyled page out of layout entirely, and decode the payload
     // with a plain loop instead of a per-byte callback.
-    const embeddedShell = shell.replace("<body>", '<body class="td-theme">')
-      .replace("<!--TOOL_GUIDE-->", "")
-      .replace(styleTag, () => `<style id="app-style">body{display:none}</style><script>globalThis.toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
+    const embeddedShell = fill(shell,
+      ["<body>", '<body class="td-theme">'],
+      ["<!--TOOL_GUIDE-->", ""],
+      [styleTag, () => `<style id="app-style">body{display:none}</style><script>globalThis.toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`]);
 
     const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
 
@@ -755,7 +757,7 @@ async function runBuild() {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
     }
-    const js = compactChat(outMap.get("tools"), "module").replace("__GUIDE_VERSION__", guideVersion);
+    const js = patch(compactChat(outMap.get("tools"), "module"), "the website bundle", "__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
     const chunkOf = file => {
       const hit = Object.entries(site.metafile.outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
@@ -769,9 +771,9 @@ async function runBuild() {
     // stylesheet before it builds the panel. Wrap the bundle in a
     // parenthesized function so V8 compiles it once, without a separate
     // pre-parse, and keeps its names off the window.
-    const makeHtml = source => embeddedShell
-      .replace("https://tooldrawer.app/tools.css?v=" + panelCssVersion, "https://tooldrawer.app/tools.css?v=" + version)
-      .replace("/*__INLINE_APP_JS__*/", () => `(function(){${pinEngines(source)}})();`);
+    const makeHtml = source => fill(embeddedShell,
+      ["https://tooldrawer.app/tools.css?v=" + panelCssVersion, "https://tooldrawer.app/tools.css?v=" + version],
+      ["/*__INLINE_APP_JS__*/", () => `(function(){${pinEngines(source)}})();`]);
     const html = makeHtml(uiChatCode);
     const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
@@ -809,15 +811,15 @@ async function runBuild() {
     const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.querySelector("main>*,.td-recovery"))return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
     // Match the website while leaving embedded panels in their host’s theme.
     // Keep the sound switch in the bottom row from the first paint.
-    const standalone = shell
-      .replace('<div class="tool-info">', '<div class="tool-info site-sound">')
-      .replace(siteName, () => wordmarkSvg)
-      .replace('<a class="tb-link" href="/support">Help</a>', () => projectLinks)
-      .replace('<html lang="en">', '<html lang="en" data-theme="dark">')
-      .replace('name="theme-color" content="#fffaf0"', 'name="theme-color" content="#0b0b0c"')
-      .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
-      .replace(styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`)
-      .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
+    const standalone = fill(shell,
+      ['<div class="tool-info">', '<div class="tool-info site-sound">'],
+      [siteName, () => wordmarkSvg],
+      ['<a class="tb-link" href="/support">Help</a>', () => projectLinks],
+      ['<html lang="en">', '<html lang="en" data-theme="dark">'],
+      ['name="theme-color" content="#ffffff"', 'name="theme-color" content="#0b0b0c"'],
+      ["</head>", '<link rel="icon" href="/favicon.png"></head>'],
+      [styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`],
+      [/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, ""]);
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
     // Hashed chunks and versioned scripts and styles ship as static files

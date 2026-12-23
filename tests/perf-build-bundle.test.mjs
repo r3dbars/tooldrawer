@@ -185,6 +185,7 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   for (const route of ["/voice", "/transcribe"]) {
     const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
     assert.ok(page.includes('<body class="standalone">'));
+    assert.ok(page.includes('<meta name="theme-color" content="#0b0b0c">'), "the browser's bar is as dark as the page");
     assert.ok(page.includes('id="tool-guide"'));
     // The font starts downloading with the page instead of after tools.css.
     const preload = page.indexOf('<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>');
