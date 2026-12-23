@@ -165,8 +165,8 @@ test("open_tool accepts the other names people use for a tool", async () => {
       }
     }
   }
-  // The published package still lacks the development caption command.
-  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["add-captions"]);
+  // All eight tools have local commands.
+  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), []);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
     for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);

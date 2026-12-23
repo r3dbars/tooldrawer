@@ -19,7 +19,7 @@ const RESULTS = {
 };
 // In the source but not in the npm package these pages install. When a tool is added here or removed,
 // update the table and notes in public/install.html with it.
-export const NOT_ON_NPM = ["add-captions"];
+export const NOT_ON_NPM = [];
 export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
   const tool = TOOLS_CATALOG.find(t => t.id === id);
   return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: NOT_ON_NPM.includes(id) ? null : localRecipes[id]?.call.name ?? null };

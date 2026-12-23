@@ -6,7 +6,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 
 ## Release verification
 
-Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. For this build, each hosted endpoint has ten calls. Eight open panels, and the other two are `find_tool` and `open_tool`. The local CLI lists seven media tools. The local MCP server exposes those seven plus `run_batch`, eight calls in all. Add Captions currently needs a browser or chat panel. Directory approval is a separate check.
+Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. For this build, each hosted endpoint has ten calls. Eight open panels, and the other two are `find_tool` and `open_tool`. The local CLI lists eight media tools. The local MCP server exposes those eight plus `run_batch`, nine calls in all. Directory approval is a separate check.
 
 ### Order for a combined release
 

@@ -9,7 +9,7 @@ Free local AI tools for people and agents. No account, API key or signup. The mo
 
 ## Installed CLI quick start
 
-With this development build, run the matching command directly. Substitute the chosen files. Add `--offline` for cached models and `--json` for a short receipt.
+With version 0.10.0, run the matching command directly. Substitute the chosen files. Add `--offline` for cached models and `--json` for a short receipt.
 
 - `tooldrawer speak "Hello" -o voice.wav` writes 24 kHz mono PCM.
 - `tooldrawer transcribe input.wav -o input.txt` writes plain text. Repeat per file for sibling outputs.
@@ -59,13 +59,13 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Enlarge a small image 3× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
-| Burn captions into a video | `tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json` (development build) | `add_captions` | https://tooldrawer.app/add-captions |
+| Burn captions into a video | `tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json` (0.10.0 or later) | `add_captions` | https://tooldrawer.app/add-captions |
 | Cut ums and long pauses from a video | `npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json` (needs 0.8.0 or later, see below) | `edit_video` | https://tooldrawer.app/edit-video |
 | Cut chosen words from a video | None. Use the panel or browser | `edit_video` | https://tooldrawer.app/edit-video |
 | Make a wide video vertical, 9:16 | `npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json` (needs 0.9.0 or later, see below) | `reframe_video` | https://tooldrawer.app/reframe-video |
 | Subtitles for a video | `npx -y tooldrawer transcribe ./talk-edited.mp4 --format srt -o talk-edited.srt --json` (needs ffmpeg) | `transcribe_audio` (text only) | https://tooldrawer.app/transcribe |
 
-**Before a local video job.** `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. `npx -y tooldrawer schema edit-video` or `npx -y tooldrawer schema reframe-video` fails when the command is missing. Then try `npx -y tooldrawer@latest`, or give the browser link. For full features and videos up to 30 minutes use Google Chrome with H.264 and AAC encoding. This development build can fall back to FFmpeg and ffprobe for MP4 clips up to five minutes. It fits the whole picture without tracking, supports default highlight captions and can remove fillers and pauses.
+**Before a local video job.** `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. `npx -y tooldrawer schema edit-video` or `npx -y tooldrawer schema reframe-video` fails when the command is missing. Then try `npx -y tooldrawer@latest`, or give the browser link. For full features and videos up to 30 minutes use Google Chrome with H.264 and AAC encoding. Version 0.10.0 can fall back to FFmpeg and ffprobe for MP4 clips up to five minutes. It fits the whole picture without tracking, supports default highlight captions and can remove fillers and pauses.
 
 `edit-video` needs English speech and downloads about 580 MB on first use. Add `--keep-fillers` or `--keep-pauses` to skip one cleanup. For a video that also needs subtitles, edit first, then transcribe the `path` the edit returned.
 

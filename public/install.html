@@ -97,7 +97,7 @@
 2. Run this and wait for it to finish. It downloads about 160 MB once.
 npx -y --ignore-scripts tooldrawer@latest --version
 3. Use this agent’s own MCP setup to add a local stdio server named tooldrawer-local with command npx and arguments ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]. Keep all other settings. If tooldrawer-local is already there, update it instead of adding a second one.
-4. List the server’s tools. Version 0.9.0 or later has eight, including reframe_video and run_batch. If it says disconnected or timed out, wait a minute and check again.
+4. List the server’s tools. Version 0.10.0 or later has nine, including add_captions, reframe_video and run_batch. If it says disconnected or timed out, wait a minute and check again.
 5. Tell me what you verified and whether I need to restart. If you can’t change the settings, give me the exact steps for this agent.</pre>
       </details>
     </section>
@@ -227,7 +227,7 @@ openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts 
         <tr><th scope="row"><a href="/cutout">Background Remover</a> <span>Transparent PNG</span></th><td><code>cutout</code></td><td><code>cutout</code></td></tr>
         <tr><th scope="row"><a href="/upscale">Image Upscaler</a> <span>Larger PNG</span></th><td><code>upscale</code></td><td><code>upscale</code></td></tr>
         <tr><th scope="row"><a href="/edit-video">Remove Fillers & Pauses</a> <span>Video without the ums and long pauses</span></th><td><code>edit_video</code></td><td><code>edit_video</code></td></tr>
-        <tr><th scope="row"><a href="/add-captions">Add Captions</a> <span>Video with permanent captions</span></th><td><code>add_captions</code></td><td>No local command</td></tr>
+        <tr><th scope="row"><a href="/add-captions">Add Captions</a> <span>Video with permanent captions</span></th><td><code>add_captions</code></td><td><code>add_captions</code></td></tr>
         <tr><th scope="row"><a href="/reframe-video">Reframe Video</a> <span>Vertical video that follows the speaker</span></th><td><code>reframe_video</code></td><td><code>reframe_video</code></td></tr>
       </tbody>
     </table>
