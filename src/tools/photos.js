@@ -110,7 +110,7 @@ async function enlarge(ctx, file, step) {
   if (file.size > 12e6)
     throw Object.assign(new Error("Choose a small image under 12 MB."), { code: "too_large" });
   step("input_decode");
-  const source = await raster(file, false, (width, height) => {
+  const source = await raster(file, (width, height) => {
     if (Math.max(width, height) > 1024 || width * height > 600000)
       throw Object.assign(
         new Error(`This photo is ${width} × ${height} px. Try a smaller crop up to 1,024 px per side and 600,000 pixels total.`),

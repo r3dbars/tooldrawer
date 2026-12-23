@@ -16,6 +16,7 @@ test("model-manifest re-exports the pinned model-files.json unchanged", () => {
 test("every pinned model file passes the add-model checks", () => {
   assert.deepEqual(checkManifest(models), []);
   for (const [key, model] of Object.entries(models)) {
+    assert.ok(model.revision || model.npm, `${key}: delivery.js fetches by revision or npm version, not from a base URL`);
     for (const [name, file] of Object.entries(model.files)) {
       assert.equal(file.parts.length, Math.ceil(file.bytes / BLOCK), `${key} ${name}`);
     }

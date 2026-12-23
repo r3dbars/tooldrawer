@@ -605,10 +605,8 @@ function driveClient(m, id = "cutout") {
   m.firstValue(id, CANARY.file, data);
   m.outcome("export", id)("browser_started", data);
   m.outcome(CANARY.email, CANARY.rpc)(CANARY.long, data);
-  m.runStage(id, CANARY.sentence);
   m.bindCall(id, CANARY.rpc, false);
   const finish = m.begin(id, "paste", data);
-  m.runStage(id, "infer");
   finish("failed", data, Object.assign(new Error(CANARY.long), { name: "QuotaExceededError" }));
   m.begin(CANARY.file, CANARY.url, data)(CANARY.sentence, data, new Error(CANARY.long));
   m.opened(CANARY.client, "route");

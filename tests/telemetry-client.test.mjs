@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validEvent } from "../src/worker/observability.js";
 import { hostApp, osMajor, isWebview } from "../src/telemetry/host-app.js";
-import { formatEntry, formatSummary } from "../src/ui/diagnostics-view.js";
+import { formatEntry } from "../src/ui/diagnostics-view.js";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
 
 // Area lists fill in separately. Until one has a label, exercise the gate with a
@@ -382,7 +382,6 @@ test("muted script errors from other origins are not reported and leave the cap 
 test("the diagnostics view formats entries as plain text", () => {
   assert.equal(formatEntry({ t: 1500, event: "error", action: "ui", fields: { err_code: "unknown" }, sent: false }),
     "    1.5s local error ui err_code=unknown");
-  assert.equal(formatSummary({ reporting: "off", visit: undefined, debug: false }), "reporting: off\ndebug: false");
 });
 
 test("modelTimer keeps a caller-timed stage, and asset and transfer reach load and error events", async t => {
@@ -441,7 +440,7 @@ test("detailed events carry elapsed_ms, and eight of them still fit one 8 KiB ba
   assert.ok(JSON.stringify(errors).length < 8192, "eight full detailed errors fit in 8 KiB");
 });
 
-test("basic card diagnostics keep asset, transfer and on, and clearDiagnostics empties the local log", async t => {
+test("basic card diagnostics keep asset, transfer and on", async t => {
   const { m, events } = await page(t, { embedded: true, ua: UA.iosWebview, origin: CLAUDE_ORIGIN });
   m.connected("Claude", {});
   m.acceptPanelTicket(TICKET);
@@ -456,10 +455,6 @@ test("basic card diagnostics keep asset, transfer and on, and clearDiagnostics e
   assert.deepEqual([error.asset, error.transfer, error.err_msg], ["voice", "native", undefined]);
   assert.equal(sent.find(e => e.event === "panel").on, true);
   assert.ok(m.diagnosticLog().length > 0);
-  m.clearDiagnostics();
-  assert.deepEqual(m.diagnosticLog(), []);
-  m.panelEvent("theme");
-  assert.equal(m.diagnosticLog().length, 1, "the log keeps recording after a clear");
 });
 
 test("review fixes: escaped quotes are scrubbed, host errors never send a message", async t => {

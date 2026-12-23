@@ -212,8 +212,6 @@ export function buildScenes(analysis, plan, basePlan = plan) {
   });
 }
 
-export const describeScenes = buildScenes;
-
 // Move a range edge onto a cut one or two frames away, so a rounded time leaves no
 // flash of the old framing. A range too short to survive that stays as asked.
 function snapRange(plan, from, to) {
@@ -352,8 +350,6 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
   }
   return internal;
 }
-
-export const compileOverrides = resolveOverrides;
 
 /**
  * Full pure-JS planning entry point shared by `agent.js` (Chrome) and `reframe-video.mjs` (Node fast path).

@@ -9,7 +9,6 @@ import {
   observeDiscovery,
   observeRpc,
   rpcSummary,
-  sendPostHog,
   tagReply,
   validEvent,
 } from "../src/worker/observability.js";
@@ -291,12 +290,6 @@ test("forward untrusted serialization handles escaping, suffix key overrides, au
     ["Telemetry delivery failed", "sentry", "build"],
     ["Telemetry delivery failed", "sentry", "build"],
   ]);
-
-  // sendPostHog smoke/disabled returns resolved promise without calling send
-  let called = 0;
-  await sendPostHog({ PROBE: "smoke", POSTHOG_PROJECT_TOKEN: "t", POSTHOG_REGION: "us" }, [], async () => { called++; return new Response(); });
-  await sendPostHog({ POSTHOG_PROJECT_TOKEN: "t", POSTHOG_REGION: "ap" }, [], async () => { called++; return new Response(); });
-  assert.equal(called, 0);
 });
 
 test("mcpAnalytics session cache enforces secret rotation, edition scoping, TTL expiry, and MAC integrity", async () => {

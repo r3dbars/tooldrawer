@@ -9,10 +9,9 @@ import { formatTime } from "../../ui/components/clock.js";
 import { control } from "../../ui/metrics.js";
 import { K } from "./planner.js";
 
-// Marks closer than NEAR pixels become one (legacy placeMarks). HERE is how far
-// from a cut still counts as standing on it. AGAIN gives a Back press during
+// HERE is how far from a cut still counts as standing on it. AGAIN gives a Back press during
 // playback room to return to the previous cut instead of restarting the current one.
-const NEAR = 3, HERE = 0.02, AGAIN = 0.8, SLOP = 6, NARROW_PX = 28, TINY_PCT = 3;
+const HERE = 0.02, AGAIN = 0.8, SLOP = 6, NARROW_PX = 28, TINY_PCT = 3;
 const NAMES = { shot: "camera cut", speaker: "speaker change" };
 
 const ICONS = {
@@ -30,20 +29,6 @@ const segGlyph = kind =>
   `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[kind] ?? ICONS.fit}</svg>`;
 
 const pct = value => `${Number(value.toFixed(4))}%`;
-
-/** Marks as [{ left, kind, edited }], `left` from 0 to 1. A camera cut wins over a speaker change. */
-export function placeMarks(cuts, length, width) {
-  const placed = [];
-  if (!(length > 0)) return placed;
-  for (const { time, kind, edited } of cuts) {
-    const left = Math.min(1, Math.max(0, time / length)), last = placed.at(-1);
-    if (last && (left - last.left) * width < NEAR) {
-      if (kind === "shot" || last.kind === "start") last.kind = kind;
-      last.edited ||= !!edited;
-    } else placed.push({ left, kind, edited: !!edited });
-  }
-  return placed;
-}
 
 /** The index in `cuts` to jump to: -1 is the start, cuts.length means there is nothing further. */
 export function nextCut(cuts, time, step, playing = false) {

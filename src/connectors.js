@@ -61,12 +61,6 @@ export const SETUP = {
   },
 };
 
-// A personal ChatGPT plugin page is private. Share our public setup steps
-// instead. Claude supports a URL that prefills its connector form directly.
-export const INVITES = {
-  chatgpt: DIRECTORY_LISTINGS.chatgpt || new URL("/#add-chatgpt", HOSTED_MCP_URL).href,
-  claude: SETUP.claude.href,
-};
 export const LIBRARY_PROMPT = "Open ToolDrawer and show me the tool library. Use open_tool with tool_id home.";
 
 // Server names and the commands that add them. Every client's full setup is in

@@ -184,7 +184,6 @@ function installFakeDom(t) {
 }
 
 const {
-  placeMarks,
   nextCut,
   cutLine,
   describeSegment,
@@ -348,18 +347,7 @@ test("hitTestSection handles direct taps, expanded narrow grace zones, and adjac
 
 // ---- 4. Preserved V1 pure helpers ----
 
-test("placeMarks, nextCut, and cutLine preserve V1 semantics", () => {
-  assert.deepEqual(placeMarks([], 10, 300), []);
-  assert.deepEqual(placeMarks([{ time: 5, kind: "speaker", edited: false }], 0, 300), []);
-  const marks = placeMarks([
-    { time: 3, kind: "speaker", edited: true },
-    { time: 3.05, kind: "shot", edited: false },
-    { time: 7, kind: "speaker", edited: false },
-  ], 10, 300);
-  assert.equal(marks.length, 2);
-  assert.equal(marks[0].kind, "shot");
-  assert.equal(marks[0].edited, true);
-
+test("nextCut and cutLine preserve V1 semantics", () => {
   const cuts = sampleCuts();
   assert.equal(nextCut(cuts, 0, 1, false), 0);
   assert.equal(nextCut(cuts, 3.441, 1, false), 1);

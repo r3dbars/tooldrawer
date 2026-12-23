@@ -308,8 +308,6 @@ test("website: a finished run leaves no note and no marks", async t => {
     const p = await page(t, { session });
     p.m.opened("transcribe", "route");
     const done = p.m.begin("transcribe", "sample");
-    p.m.runStage("transcribe", "decode");
-    assert.equal(JSON.parse(session.getItem(RUN_MARKER_KEY))[0].stage, "decode");
     done("ready");
     assert.equal(session.getItem(RUN_MARKER_KEY), null);
     p.hide();
@@ -335,11 +333,6 @@ test("website: model loads only move the stage forward and a tool can name its s
   assert.equal(stage(), "infer");
   p.m.modelTimer("silero_vad").mark("start");
   assert.equal(stage(), "infer", "a second load does not move it back");
-  p.m.runStage("transcribe", "output");
-  assert.equal(stage(), "output");
-  p.m.runStage("transcribe", "private-cedar-7319");
-  assert.equal(stage(), "output");
-  assert.doesNotMatch(session.getItem(RUN_MARKER_KEY), /private-cedar/);
 });
 
 test("website: a back-forward cache restore keeps the run unclosed", async t => {
@@ -418,7 +411,6 @@ test("chat card: runs never touch web storage, and missing storage is silent", a
   t.after(() => old && Object.defineProperty(globalThis, "sessionStorage", old));
   assert.doesNotThrow(() => {
     q.m.begin("transcribe", "sample");
-    q.m.runStage("transcribe", "infer");
     q.hide();
     q.pagehide();
   });

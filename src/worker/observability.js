@@ -569,7 +569,7 @@ const numeric = {
   fetch_ms: 86400000, session_ms: 86400000, first_infer_ms: 86400000, handshake_ms: 86400000, drag_ms: 86400000,
   attempt: 10, os_major: 99, index: 100000, count: 1000000,
   chars: 1000000, chars_added: 1000000, chars_removed: 1000000,
-  ttfv_ms: 86400000, setup_ms: 86400000, gaps: 100000, gap_ms: 86400000, gap_max_ms: 86400000,
+  ttfv_ms: 86400000, gaps: 100000, gap_ms: 86400000, gap_max_ms: 86400000,
 };
 const sentryUserRe = /^[a-f0-9]{16,64}$/;
 const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;
@@ -1072,51 +1072,6 @@ export function deliverPostHogRaw(env, body, send = fetch) {
   if (env.PROBE === "smoke") return RESOLVED;
   const region = env.POSTHOG_REGION;
   if (!env.POSTHOG_PROJECT_TOKEN || (region !== "us" && region !== "eu")) return RESOLVED;
-  return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
-}
-
-export function sendPostHog(env, events, send = fetch) {
-  if (env.PROBE === "smoke") return RESOLVED;
-  const token = env.POSTHOG_PROJECT_TOKEN;
-  const region = env.POSTHOG_REGION;
-  if (!token || (region !== "us" && region !== "eu")) return RESOLVED;
-  let body;
-  try {
-    const isAudit = env.PROBE === "audit";
-    const auditRelease = env.RELEASE_SHA;
-    const release = isAudit ? "local" : auditRelease || "local";
-    const n = events.length;
-    const batch = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const item = events[i];
-      batch[i] = {
-        event: item.event,
-        uuid: item.id,
-        properties: isAudit
-          ? {
-              ...item.data,
-              release,
-              audit_release: auditRelease,
-              schema: 1,
-              distinct_id: item.visit,
-              $process_person_profile: false,
-              $geoip_disable: true,
-            }
-          : {
-              ...item.data,
-              release,
-              schema: 1,
-              distinct_id: item.visit,
-              $process_person_profile: false,
-              $geoip_disable: true,
-            },
-      };
-    }
-    body = JSON.stringify({ api_key: token, batch });
-  } catch {
-    deliveryFailed("posthog", "build");
-    return RESOLVED;
-  }
   return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
 }
 

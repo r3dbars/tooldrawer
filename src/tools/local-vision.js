@@ -5,7 +5,7 @@ import { control, reportError } from "../ui/metrics.js";
 // Telemetry helpers. Each failure is reported once with the original error, and
 // callers that catch an error thrown here can skip it with alreadyReported().
 const reportedErrors = new WeakSet();
-// The drawer and the workflow runner skip errors marked with this symbol.
+// The drawer skips errors marked with this symbol.
 const REPORTED = Symbol.for("td.reported");
 export function alreadyReported(err) {
   return !!err && typeof err === "object" && (reportedErrors.has(err) || !!err[REPORTED]);
@@ -27,7 +27,7 @@ export function reportOnce(stage, err, data, thrown = err) {
     if (alreadyReported(thrown) || alreadyReported(err)) return;
     markReported(thrown);
     markReported(err);
-    const quiet = err?.name === "AbortError" || thrown?.name === "AbortError" || err?.name === "RenderingCancelledException";
+    const quiet = err?.name === "AbortError" || thrown?.name === "AbortError";
     if (!quiet) reportError(stage, err, data);
   } catch {}
 }
@@ -205,47 +205,34 @@ async function precheck(source, validateSize, maxPixels) {
 // `apart` draws on a canvas that is not part of the page and stays out of GPU
 // memory. When a driver or the browser restarts the GPU, it keeps its picture
 // and every canvas element is cleared.
-export async function raster(source, opaque = false, validateSize, { maxSide = 3200, maxPixels, apart } = {}) {
+export async function raster(source, validateSize, { maxSide = 3200, maxPixels, apart } = {}) {
   if (!source) {
     const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
     reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
     throw e;
   }
-  const pdf = typeof source.getViewport === "function";
-  if (!pdf) await precheck(source, validateSize, maxPixels);
+  await precheck(source, validateSize, maxPixels);
   const canvas = apart ? new OffscreenCanvas(1, 1) : el("canvas");
-  const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
+  const image = await decodePhoto(source);
   try {
     const width = image?.naturalWidth ?? image?.width;
     const height = image?.naturalHeight ?? image?.height;
     if (!(width > 0 && height > 0)) {
-      const e = new Error("This page or image has no usable dimensions.");
+      const e = new Error("This image has no usable dimensions.");
       reportOnce("input_decode", fault("bad_format"), {}, e);
       throw e;
     }
     validateSize?.(width, height);
-    const scale = Math.min(pdf ? 2 : 1, maxSide / Math.max(width, height));
+    const scale = Math.min(1, maxSide / Math.max(width, height));
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
     const c = canvas.getContext("2d", apart && { willReadFrequently: true });
     if (!c) {
-      const e = new Error("Could not allocate image memory. Try a smaller image or PDF.");
+      const e = new Error("Could not allocate image memory. Try a smaller image.");
       reportOnce("input_decode", fault("out_of_memory"), {}, e);
       throw e;
     }
-    if (pdf)
-      await source.render({ canvasContext: c, viewport: source.getViewport({ scale }) }).promise.catch((e) => {
-        reportOnce("input_decode", e);
-        throw e;
-      });
-    else {
-      // Match the white page used in Redact, but preserve alpha for Cutout.
-      if (opaque) {
-        c.fillStyle = "#fff";
-        c.fillRect(0, 0, canvas.width, canvas.height);
-      }
-      c.drawImage(image, 0, 0, canvas.width, canvas.height);
-    }
+    c.drawImage(image, 0, 0, canvas.width, canvas.height);
     return canvas;
   } catch (error) {
     release(canvas);
@@ -352,7 +339,7 @@ export async function cutout(ctx, file) {
   // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
   // largest canvas Safari allows.
   let source;
-  let original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
+  let original = await raster(file, (w, h) => (source = { w, h }), { maxSide: 4096 });
   if (ctx.signal.aborted) {
     release(original);
     ctx.signal.throwIfAborted();
@@ -367,7 +354,7 @@ export async function cutout(ctx, file) {
     throw e;
   });
   // Read the file again, for when a GPU restart cleared the canvas with the photo.
-  const reread = () => raster(file, false, undefined, { maxSide: 4096, apart: true });
+  const reread = () => raster(file, undefined, { maxSide: 4096, apart: true });
   if (pixels) {
     before = original;
     ctx.cleanup(() => release(before));
@@ -394,7 +381,7 @@ export async function cutout(ctx, file) {
     }
     // Chat sandboxes can block blob: images even after successful inference.
     // Decode the PNG directly, and reuse these pixels for colored exports.
-    pic = await raster(blob, false, undefined, { maxSide: 4096 });
+    pic = await raster(blob, undefined, { maxSide: 4096 });
     subject = solid(pic);
   }
   ctx.cleanup(() => release(pic));
@@ -419,7 +406,7 @@ export async function cutout(ctx, file) {
     loading = true;
     try {
       if (!before) {
-        before = await raster(input, false, undefined, { maxSide: 4096 });
+        before = await raster(input, undefined, { maxSide: 4096 });
         ctx.cleanup(() => release(before));
         restore(before, reread);
       }
@@ -563,7 +550,7 @@ export async function cutout(ctx, file) {
   });
   // A GPU restart clears every canvas on the page without an error. Draw from
   // the PNG while the picture is gone, and put it back once the browser can.
-  const saved = async () => raster(await encoded(), false, undefined, { maxSide: 4096, apart: true });
+  const saved = async () => raster(await encoded(), undefined, { maxSide: 4096, apart: true });
   const picture = async () => !subject || solid(pic) ? pic : saved();
   function restore(canvas, source) {
     canvas.addEventListener("contextrestored", async () => {

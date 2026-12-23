@@ -503,11 +503,6 @@ function record(event, action, data, sent) {
 
 export const diagnosticLog = () => log.slice();
 
-// Empty the local log. Reporting and budgets are unchanged.
-export function clearDiagnostics() {
-  log.length = 0;
-}
-
 export function onDiagnostic(fn) {
   if (typeof fn === "function") listeners.add(fn);
   return () => listeners.delete(fn);
@@ -837,14 +832,8 @@ function noteRun(id, fields, run, forward = false) {
   } catch {}
 }
 
-// A tool names the stage its active run reached: work, load, read, decode,
-// infer or output. Model loads and first values update it on their own.
-export function runStage(id, stage) {
-  noteRun(toolLabel(id), { stage });
-}
-
 // The stage a tool's active run has reached (RUN_MARK_STAGES): `work` until a
-// model load, first value or runStage() names a later one.
+// model load or first value names a later one.
 export const runReached = id => live.get(toolLabel(id))?.stage;
 
 // The page was hidden (run_hidden) or is closing (run_closed) while runs are
@@ -897,25 +886,17 @@ function recoverRuns() {
 }
 
 // The person gave input to `id` (kind: INPUT_KINDS). keep: a retry of the
-// same input keeps a clock that has not produced a value yet. awaits: the one
-// stage that counts as this input's first value, for tools whose earlier
-// results are only setup (Audiobook waits for narration it can play). The
-// first earlier milestone is kept as setup_ms.
-export function inputGiven(id, kind, { keep = false, awaits } = {}) {
+// same input keeps a clock that has not produced a value yet.
+export function inputGiven(id, kind, { keep = false } = {}) {
   try {
     id = toolLabel(id);
     if (keep && armed.has(id)) return;
-    armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0,
-      awaits: TTFV_STAGES.includes(awaits) ? awaits : undefined });
+    armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0 });
   } catch {}
 }
 
-// Is an input still waiting for its first value?
-export const awaitingValue = id => armed.has(toolLabel(id));
-
 // The first useful result is visible or audible. Emits one `ttfv` event for
-// the armed input, then disarms. An input that awaits another stage only
-// notes setup_ms and stays armed. extra: warm, model_id, backend, cache,
+// the armed input, then disarms. extra: warm, model_id, backend, cache,
 // transfer, run. Without an explicit `warm`, a model load seen since the
 // input means cold; no load but a model ready earlier in this page means warm.
 export function firstValue(id, stage, extra = {}) {
@@ -924,10 +905,6 @@ export function firstValue(id, stage, extra = {}) {
     const entry = armed.get(id);
     if (!entry) return;
     const elapsed = () => Math.min(86400000, Math.max(0, Math.round(now() - entry.t)));
-    if (entry.awaits && stage !== entry.awaits) {
-      entry.setup_ms ??= elapsed();
-      return;
-    }
     armed.delete(id);
     noteRun(id, { stage: "output" }, undefined, true);
     if (!TTFV_STAGES.includes(stage)) stage = "other";
@@ -937,7 +914,6 @@ export function firstValue(id, stage, extra = {}) {
     if (warm) delete fields.cache;
     fields.run ??= activeRuns.get(id)?.run ?? runs.get(id);
     if (!fields.run) delete fields.run;
-    if (entry.setup_ms !== undefined) fields.setup_ms = entry.setup_ms;
     Object.assign(fields, { ttfv_ms: elapsed(), ttfv_stage: stage, input_kind: entry.kind });
     fields = withToolContext("ttfv", stage, fields);
     const sent = !!visit && spend("ttfv", 100) && send("ttfv", stage, fields);

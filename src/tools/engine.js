@@ -168,12 +168,11 @@ export function preferSmallVoice(saved) {
 // One request at a time per tool. A timeout destroys its worker, including
 // hung imports, downloads or synchronous ONNX work. Late replies are ignored.
 //
-// Telemetry options: `modelId` names the model in reports (default by kind).
-// `tool` labels the engine's reports (default "voice" for the voice kind).
+// Telemetry options: `tool` labels the engine's reports (default "voice" for the voice kind).
 // `timing: false` leaves model_load timing to the caller. A frame that runs
 // this engine for an outer page passes `relay(note)`: reports then travel as
 // {type:"td"} notes to the outer engine, which forwards them to metrics.
-export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60000, inferenceMs = 90000, modelId, timing = true, relay, tool } = {}) {
+export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60000, inferenceMs = 90000, timing = true, relay, tool } = {}) {
   const voice = kind === "voice";
   const toolName = typeof tool === "string" ? tool : voice ? "voice" : undefined;
   const withTool = fields => toolName ? { tool: toolName, ...fields } : fields;
@@ -213,8 +212,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     firstPending = null;
   }
 
-  const modelOf = input => MODEL_IDS.includes(modelId) ? modelId
-    : voice ? (input?.phonon ? "phonon" : input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
+  const modelOf = input => voice ? (input?.phonon ? "phonon" : input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
   const backendOf = (gpu, input) => gpu && !input?.quick && !input?.phonon ? "webgpu" : "wasm";
   // Which pinned file, weights and library a load uses (engine-runtime.js:
   // Kokoro FP32 on the GPU and Q8 on the CPU through kokoro-js, Moonshine Q8

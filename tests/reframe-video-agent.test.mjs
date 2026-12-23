@@ -33,7 +33,6 @@ import { startReframeServer } from "../packages/tooldrawer/src/core/reframe-serv
 import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo } from "../packages/tooldrawer/src/tools/reframe-video.mjs";
 import {
   buildScenes,
-  describeScenes,
   overridesNeedAnalysis,
   planForAgent,
   resolveOverrides,
@@ -602,8 +601,6 @@ function makeInterviewAnalysis() {
 
 describe("agent-plan: scenes, override validation & compilation", () => {
   it("builds accurate 1-based scenes for 1, 2, 3, 4 people, slides+webcam and fit", () => {
-    assert.equal(describeScenes, buildScenes);
-
     // 1 person on left / middle / right
     for (const [cx, expectedSide] of [[300, "left"], [960, "middle"], [1620, "right"]]) {
       const a = {

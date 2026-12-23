@@ -130,12 +130,6 @@ export function followWords(scroller) {
   };
 }
 
-export function select(label, options) {
-  const node = el("select", "studio-btn");
-  node.setAttribute("aria-label", label);
-  for (let [value, text] of Object.entries(options)) node.add(new Option(text, value));
-  return node;
-}
 export function editor(text, label) {
   const area = el("textarea", "paper");
   area.value = text;
@@ -213,13 +207,6 @@ export function resetPicker(input) {
   return next;
 }
 
-export function playFile(ctx, blob, video = false) {
-  const media = el(video ? "video" : "audio");
-  media.controls = true;
-  media.playsInline = true;
-  media.src = ctx.url(blob);
-  return media;
-}
 // Results may be ready before a slow host advertises text sharing.
 export function appendShare(ctx, bar, send) {
   if (ctx.isStandalone()) return;

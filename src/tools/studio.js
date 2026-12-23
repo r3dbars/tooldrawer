@@ -218,9 +218,7 @@ export function mountDrawer(tool, options) {
     head.hidden = !face.hidden && retry.hidden;
     progress.hidden = cancel.hidden = !busy;
     face.inert = busy;
-    // A live run keeps its results usable, such as chapters playing while
-    // the rest of a book renders. It locks its own inputs.
-    body.inert = busy && !job.live;
+    body.inert = busy;
     if (clean) {
       hero.disabled = busy;
       face.setAttribute("aria-busy", busy);
@@ -280,24 +278,22 @@ export function mountDrawer(tool, options) {
     notice.textContent = "";
     view();
   }
-  async function run(work, source = "step", inputs, { live = false } = {}) {
+  async function run(work, source = "step", inputs) {
     if (job) return;
     container.querySelector(".td-feedback")?.remove();
     const finish = begin(tool.id, source, inputs),
       quality = outcome("quality", tool.id);
-    const local = (job = Object.assign(new AbortController(), { live })),
+    const local = (job = new AbortController()),
       signal = local.signal,
       start = urls.length;
-    // A run that streamed speech reports its gaps (Audiobook chapters).
-    const heard = () => ctx.continuity?.() || {};
     // For an export made inside a step, finish processing before asking
     // whether to save it. The host may confirm or decline later.
-    const stepComplete = () => finish("step_complete", {warm:ctx.warm, ...heard()});
+    const stepComplete = () => finish("step_complete", { warm: ctx.warm });
     const meter = typeof __SITE_BUILD__ !== "undefined" ? processingMeter(notice, tool.id) : null;
     let done = false, presentResult;
     signal.onabort = () => {
       meter?.reset();
-      finish("cancelled", heard());
+      finish("cancelled");
       for (const url of urls.splice(start)) URL.revokeObjectURL(url);
     };
     const ctx = {
@@ -347,9 +343,8 @@ export function mountDrawer(tool, options) {
           body.replaceChildren(...nodes);
           valueShown(ctx);
         };
-        // Keep the intake in place through the final tick. Live results
-        // (such as playable chapters) still appear as soon as they're ready.
-        if (meter && !live) presentResult = present;
+        // Keep the intake in place through the final tick.
+        if (meter) presentResult = present;
         else present();
       },
     };

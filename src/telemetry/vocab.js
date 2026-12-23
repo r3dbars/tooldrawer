@@ -106,7 +106,7 @@ export const MODEL_IDS = [
 // Panel lifecycle. Used as the action of `td_panel`.
 export const PANEL_ACTIONS = [
   "mount", "handshake_start", "handshake_ok", "handshake_failed", "handshake_timeout",
-  "mode", "backend_chosen", "teardown", "resize", "theme", "ticket", "context_limit",
+  "mode", "teardown", "resize", "theme", "ticket",
 ];
 
 export const PANEL_MODES = ["restricted", "full", "standalone"];
@@ -163,8 +163,8 @@ export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm"
 
 // Why a load switched to a backup host, file or backend (`fallback_reason`).
 // Dependency-free and shared with the local package; re-exported unchanged.
-import { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason } from "./fallback.js";
-export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason };
+import { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason } from "./fallback.js";
+export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason };
 // Exactly which model and runtime ran a load (`td_model_load`). `model_rev`
 // names a file pinned in src/tools/model-files.json or pinned in source, and
 // `runtime` an inference library version pinned in src, all generated into
