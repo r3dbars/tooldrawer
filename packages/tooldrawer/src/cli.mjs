@@ -13,8 +13,11 @@ import { retiredCommand, suggestCommand } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
 
 const TOOL_NAMES = LOCAL_TOOLS.map((tool) => tool.cliName).join(", ");
-// The names the MCP server uses work as commands too.
-const COMMAND_ALIASES = new Map([...LOCAL_TOOLS, BATCH].map((tool) => [tool.mcpName, tool.cliName]));
+// The names the MCP server uses work as commands too, and so do the usual flags.
+const COMMAND_ALIASES = new Map([
+  ...[...LOCAL_TOOLS, BATCH].map((tool) => [tool.mcpName, tool.cliName]),
+  ["-h", "help"], ["--help", "help"], ["-v", "version"], ["--version", "version"],
+]);
 
 const REMOVE_SERVER = `To disconnect an app, remove ${LOCAL_NAME} from its MCP settings and restart it.`;
 const REMOVE_GLOBAL = "If you installed the CLI globally with npm, run `npm uninstall -g tooldrawer`.";
@@ -35,13 +38,13 @@ function unknownCommandError(name) {
   );
 }
 
-function unknownToolError(name) {
+function unknownToolError(name, valid = TOOL_NAMES) {
   const retired = retiredCommand(name);
   if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name, { toolsOnly: true });
   return inputError(
     `Unknown tool "${name}".`,
-    `${suggestion ? `Did you mean \`${suggestion}\`? ` : ""}Valid tools: ${TOOL_NAMES}.`,
+    `${suggestion ? `Did you mean \`${suggestion}\`? ` : ""}Valid tools: ${valid}.`,
     suggestion ? { suggestion } : undefined,
   );
 }
@@ -539,6 +542,18 @@ const COMMAND_HELP = {
     "Exit codes: 0 ready (warnings allowed), 1 cache not writable, 3 model host",
     "unreachable with models missing, 4 Node too old.",
   ].join("\n"),
+
+  help: [
+    "Usage: tooldrawer help [command] [--json]",
+    "",
+    "Show general help, or help for one command.",
+  ].join("\n"),
+
+  version: [
+    "Usage: tooldrawer version [--json]",
+    "",
+    "Print the version.",
+  ].join("\n"),
 };
 
 // What `list` says about a tool. `schema` says the same, then prints its input
@@ -563,6 +578,9 @@ function formatHumanList() {
   }
   return lines.join("\n").trimEnd();
 }
+
+// For a command that only prints. --quiet is global, and there is no progress to hide.
+const PRINT_OPTIONS = { json: { type: "boolean" }, quiet: { type: "boolean", short: "q" }, help: { type: "boolean", short: "h" } };
 
 // Global options work before the command too: tooldrawer --json speak "Hi".
 function commandFirst(argv) {
@@ -609,55 +627,50 @@ async function executeCli(args, io) {
     writeOut(JSON.stringify({ ok: true, ...body, ...deliveryFields() }));
   };
 
-  const first = args[0];
-
-  if (!first || first === "-h" || first === "--help") {
-    writeOut(mainHelpText());
-    return EXIT_CODES.OK;
-  }
-
-  if (first === "-V" || first === "--version" || first === "version") {
-    if (hasFlagBeforeDoubleDash(args.slice(1), "--json")) {
-      writeOut(JSON.stringify({ ok: true, name: "tooldrawer", version: VERSION }));
-    } else {
-      writeOut(VERSION);
-    }
-    return EXIT_CODES.OK;
-  }
-
+  const first = args[0] || "help";
   const rawCommand = first.toLowerCase();
   const command = COMMAND_ALIASES.get(rawCommand) ?? rawCommand;
   const rest = args.slice(1);
-  let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(args, "--json");
+  const wantsJson = hasFlagBeforeDoubleDash(args, "--json");
+  let jsonMode = command === "schema" || wantsJson;
   const schema = (command === "batch" ? BATCH : findTool(command))?.jsonSchema.input.properties;
 
+  const writeHelp = (name) => {
+    const help = name ? COMMAND_HELP[name] : mainHelpText();
+    writeOut(wantsJson ? JSON.stringify({ ok: true, command: name, help }) : help);
+  };
+
   try {
-    if (command === "help") {
-      const target = rest[0] ? (COMMAND_ALIASES.get(rest[0].toLowerCase()) ?? rest[0].toLowerCase()) : null;
-      if (!target) {
-        writeOut(mainHelpText());
+    switch (command) {
+      case "help": {
+        const { values, positionals } = parseArgs({ args: rest, strict: true, allowPositionals: true, options: PRINT_OPTIONS });
+        if (positionals.length > 1) throw inputError("Expected at most one command name.", "Usage: tooldrawer help [command]");
+        const typed = values.help ? command : positionals[0];
+        const name = COMMAND_ALIASES.get(typed?.toLowerCase()) ?? typed?.toLowerCase();
+        if (typed && !Object.hasOwn(COMMAND_HELP, name)) throw unknownCommandError(typed);
+        writeHelp(name);
         return EXIT_CODES.OK;
       }
-      const helpText = COMMAND_HELP[target];
-      if (!helpText) throw unknownCommandError(rest[0]);
-      writeOut(helpText);
-      return EXIT_CODES.OK;
-    }
 
-    switch (command) {
+      case "version": {
+        const { values } = parseArgs({ args: rest, strict: true, allowPositionals: false, options: PRINT_OPTIONS });
+        if (values.help) {
+          writeHelp(command);
+          return EXIT_CODES.OK;
+        }
+        writeOut(values.json ? JSON.stringify({ ok: true, name: "tooldrawer", version: VERSION }) : VERSION);
+        return EXIT_CODES.OK;
+      }
+
       case "list": {
         const { values } = parseArgs({
           args: rest,
           strict: true,
           allowPositionals: false,
-          options: {
-            json: { type: "boolean" },
-            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
-            help: { type: "boolean", short: "h" },
-          },
+          options: PRINT_OPTIONS,
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.list);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -683,14 +696,10 @@ async function executeCli(args, io) {
           args: rest,
           strict: true,
           allowPositionals: true,
-          options: {
-            json: { type: "boolean" },
-            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
-            help: { type: "boolean", short: "h" },
-          },
+          options: PRINT_OPTIONS,
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.schema);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         if (positionals.length > 1) {
@@ -698,7 +707,7 @@ async function executeCli(args, io) {
         }
         if (positionals.length === 1) {
           const tool = ["batch", "run_batch"].includes(positionals[0]) ? BATCH : findTool(positionals[0]);
-          if (!tool) throw unknownToolError(positionals[0]);
+          if (!tool) throw unknownToolError(positionals[0], `${TOOL_NAMES}, batch`);
           writeOut(JSON.stringify({ ok: true, ...toolContract(tool) }));
           return EXIT_CODES.OK;
         }
@@ -733,13 +742,13 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.cache);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
         const action = (positionals[0] ?? "status").toLowerCase();
         if (action === "prepare") {
-          if (positionals.length !== 2) throw inputError(COMMAND_HELP.cache);
+          if (positionals.length !== 2) throw inputError("cache prepare takes one tool.", `Choose one of: ${TOOL_NAMES}.`);
           const target = findTool(positionals[1]);
           if (!target) throw unknownToolError(positionals[1]);
           const { prepareCache } = await import("./core/prepare.mjs");
@@ -754,7 +763,7 @@ async function executeCli(args, io) {
           return EXIT_CODES.OK;
         }
         if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values["skip-check"] || values.offline) {
-          throw inputError(COMMAND_HELP.cache);
+          throw inputError("Only `cache prepare` takes a tool, --voice, --no-compact, --skip-check or --offline.");
         }
         if (action === "status" || action === "list") {
           const info = await listCache();
@@ -825,7 +834,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.doctor);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -851,7 +860,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.install);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -878,7 +887,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.mcp);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         const { startMcpServer } = await import("./mcp-server.mjs");
@@ -906,7 +915,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.batch);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -977,7 +986,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.speak);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -1071,7 +1080,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.transcribe);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -1136,7 +1145,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.upscale);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -1192,7 +1201,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP.cutout);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -1259,7 +1268,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP["clean-audio"]);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -1330,7 +1339,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP["edit-video"]);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -1407,7 +1416,7 @@ async function executeCli(args, io) {
           },
         });
         if (values.help) {
-          writeOut(COMMAND_HELP["reframe-video"]);
+          writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
@@ -1528,25 +1537,17 @@ async function executeCli(args, io) {
     }
   } catch (err) {
     const normalizedErr =
-      typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_")
-        ? inputError(
-            err.message,
-            COMMAND_HELP[command]
-              ? `Run \`tooldrawer ${command} --help\` for valid options.`
-              : "Run `tooldrawer --help` for usage.",
-          )
-        : err;
+      typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_") ? inputError(err.message) : err;
 
     const serialized = serializeError(normalizedErr);
     noteFailure(normalizedErr);
     if (command === "batch" && serialized.error.code === "aborted") {
       serialized.error.hint = "Finished files were kept. Run the same command again to continue.";
     }
-    const exitCode = Number.isInteger(normalizedErr?.exitCode)
-      ? normalizedErr.exitCode
-      : Number.isInteger(serialized?.error?.exitCode)
-        ? serialized.error.exitCode
-        : EXIT_CODES.ERROR;
+    const { exitCode } = serialized.error;
+    if (exitCode === EXIT_CODES.INPUT) {
+      serialized.error.hint ??= `Run \`tooldrawer ${command} --help\` for valid options.`;
+    }
 
     if (jsonMode) {
       writeOut(JSON.stringify({ ...serialized, ...deliveryFields({ failed: true }) }));

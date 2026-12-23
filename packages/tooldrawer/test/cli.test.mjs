@@ -6,7 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { runCli as runHere } from "../src/cli.mjs";
 import { writeMonoWav } from "../src/core/audio.mjs";
+import { CODES } from "../src/core/errors.mjs";
+import { UTILITY_COMMANDS } from "../src/suggest.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const PKG_PATH = fileURLToPath(new URL("../package.json", import.meta.url));
@@ -77,6 +81,8 @@ function assertValidJsonError(result, label) {
 
   assert.equal(payload.ok, false, `${label}: error payload must have ok: false`);
   assert.ok(payload.error, `${label}: error payload must include an error field`);
+  assert.equal(payload.error.exitCode, CODES[payload.error.code], `${label}: ${payload.error.code}`);
+  if (payload.error.exitCode === 2) assert.ok(payload.error.hint, `${label}: an error in the call says what to do next`);
   return payload;
 }
 
@@ -134,6 +140,22 @@ describe("tooldrawer CLI contract", () => {
       res.stdout.trim().includes(pkgVersion),
       `Expected --version stdout "${res.stdout.trim()}" to include "${pkgVersion}"`,
     );
+  });
+
+  it("prints help for every command, and as JSON when asked", async () => {
+    const print = async (...args) => {
+      let text = "";
+      const write = (chunk) => { text += chunk; };
+      assert.equal(await runHere(args, { stdout: { write }, stderr: { write } }), 0, `${args.join(" ")}: ${text}`);
+      return text.trimEnd();
+    };
+    assert.deepEqual(JSON.parse(await print("help", "--json")), { ok: true, help: await print("--help") });
+    for (const command of [...LOCAL_TOOLS.map((tool) => tool.cliName), ...UTILITY_COMMANDS]) {
+      const help = await print("help", command);
+      assert.match(help, new RegExp(`^Usage: tooldrawer ${command}\\b`), command);
+      assert.deepEqual(JSON.parse(await print("help", command, "--json")), { ok: true, command, help });
+      if (command !== "mcp") assert.deepEqual(JSON.parse(await print(command, "--help", "--json")), { ok: true, command, help });
+    }
   });
 
   it("says that it waits when stdin stays open and empty", async () => {
@@ -225,13 +247,20 @@ describe("tooldrawer CLI contract", () => {
   it("exits with code 2 and valid JSON error for invalid inputs on --json", async () => {
     const cases = [
       { label: "unknown command", args: ["definitely-not-a-command", "--json"] },
+      { label: "help for an inherited name", args: ["help", "constructor", "--json"], message: /Unknown command/ },
+      { label: "help with an unknown option", args: ["help", "speak", "--nope", "--json"], message: /--nope/ },
+      { label: "version with an unknown option", args: ["version", "--nope", "--json"], message: /--nope/ },
       { label: "speak missing text", args: ["speak", "--json"] },
+      { label: "invalid speed", args: ["speak", "Hi.", "--speed", "9", "--json"], message: /between 0\.5 and 2/ },
+      { label: "both ways to give text", args: ["speak", "Hi.", "--text-file", "script.txt", "--json"], message: /not both/ },
       { label: "invalid detail", args: ["upscale", "photo.png", "--detail", "101", "--json"] },
       { label: "invalid width", args: ["upscale", "photo.png", "--width", "10.5", "--json"] },
       { label: "invalid chunk duration", args: ["transcribe", "audio.wav", "--chunk-sec", "31", "--json"] },
       { label: "pause length without the cleanup", args: ["clean-audio", "audio.wav", "--keep-ms", "100", "--json"], message: /only with --shorten-pauses/ },
       { label: "shortest pause without the cleanup", args: ["clean-audio", "audio.wav", "--min-ms", "800", "--json"], message: /only with --shorten-pauses/ },
       { label: "invalid cache target", args: ["cache", "prepare", "bad", "--json"] },
+      { label: "no cache target", args: ["cache", "prepare", "--json"], message: /^.{1,80}$/ },
+      { label: "cache option without prepare", args: ["cache", "status", "--offline", "--json"], message: /^Only `cache prepare` .{1,80}$/ },
       { label: "batch missing inputs", args: ["batch", "--steps", "transcribe", "-o", tmpDir, "--json"] },
       { label: "batch missing steps", args: ["batch", tmpDir, "-o", tmpDir, "--json"] },
       { label: "batch missing output folder", args: ["batch", tmpDir, "--steps", "transcribe", "--json"] },
@@ -303,7 +332,9 @@ describe("tooldrawer CLI contract", () => {
     assert.match(help.stderr, /tooldrawer cutout/);
 
     const schema = await runCli(["schema", "background-remover"]);
-    assert.equal(assertValidJsonError(schema, "schema alias").error.details?.suggestion, "cutout");
+    const { error: noSchema } = assertValidJsonError(schema, "schema alias");
+    assert.equal(noSchema.details?.suggestion, "cutout");
+    assert.match(noSchema.hint, /, batch\.$/, "schema takes batch too");
 
     const prepare = await runCli(["cache", "prepare", "audio-enhancer", "--json"]);
     assert.equal(assertValidJsonError(prepare, "prepare alias").error.details?.suggestion, "clean-audio");

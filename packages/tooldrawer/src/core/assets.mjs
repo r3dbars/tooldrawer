@@ -582,7 +582,7 @@ async function modelFiles(cacheDir, options) {
   const [files, reframe] = await Promise.all([
     filesIn(cacheDir, [manifest, originModels, videoModels], options),
     filesIn(join(cacheDir, REFRAME_FOLDER), [reframeOrigins], options),
-  ]);
+  ]).catch((err) => { throw nodeErrorCode(err) === "cache_unavailable" ? cacheError(err, cacheDir) : err; });
   return [...files, ...reframe.map(({ name, bytes }) => ({ name: `${REFRAME_FOLDER}/${name}`, bytes }))];
 }
 
