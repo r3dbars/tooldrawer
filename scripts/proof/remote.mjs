@@ -44,7 +44,8 @@ export function hostLabel(alias) {
 }
 
 export function parseRemote(argv) {
-  const o = { hosts: [], pass: [], only: null, skip: [], mutate: false, mutateOnly: false };
+  const o = { hosts: [], pass: [], only: null, skip: [] };
+  argv = argv.flatMap(a => a.split("=")); // --only=a and --only a are the same
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--host") {
@@ -53,8 +54,6 @@ export function parseRemote(argv) {
       o.hosts.push(...v.split(",").filter(Boolean));
     } else if (PASS_FLAGS.has(a)) {
       o.pass.push(a);
-      o.mutate = true;
-      if (a === "--mutate-only") o.mutateOnly = true;
     } else if (PASS_VALUES.has(a)) {
       const v = argv[++i];
       if (!v || v.startsWith("--")) throw Error(a + " needs a value");

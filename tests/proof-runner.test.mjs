@@ -90,6 +90,7 @@ test("host labels are short and never carry a user name", async () => {
   assert.throws(() => parseRemote(["--host", "m1mac", "--list"]), /unsupported/);
   assert.throws(() => parseRemote(["--host", "lab.a,lab.b"]), /share the label/);
   assert.deepEqual(parseRemote(["--host", "m1mac,omarchy", "--mutate-only", "--only", "a"]).pass, ["--mutate-only"]);
+  assert.deepEqual(parseRemote(["--host=m1mac", "--only=a,b", "--timeout-min=5"]), { hosts: ["m1mac"], only: ["a", "b"], skip: [], pass: ["--timeout-min", "5"] });
 });
 
 test("--host refuses proofs that need the phone or the Keychain, before connecting", async () => {
