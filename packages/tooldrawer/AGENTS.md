@@ -25,4 +25,4 @@ Never edit these here.
 
 - One file: `node --test packages/tooldrawer/test/cli.test.mjs`. That one, `cache.test.mjs` and `mcp-quality.test.mjs` need no model.
 - `npm run check:fast -- --direct` picks the ones your change needs.
-- `npm test --prefix packages/tooldrawer` runs them all. It downloads about 90 MB of models, and about 600 MB more on a computer with ffmpeg and a Chrome that can save MP4.
+- `npm test --prefix packages/tooldrawer` runs them all. The first run downloads the models. On a computer with ffmpeg and a Chrome that can save MP4, that includes the video models, over half a gigabyte.
