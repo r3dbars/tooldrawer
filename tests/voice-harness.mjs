@@ -2,7 +2,7 @@
 import { createVoiceTool } from "../src/tools/voice.js";
 import { setHostSave } from "../src/tools/controls.js";
 
-export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent } = {}) {
+export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent, accepts = true } = {}) {
   const restore = [];
   const stub = (name, value) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -180,7 +180,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
   stub("top", chat ? {} : win);
   stub("location", loc);
   stub("document", {
-    hidden: false, documentElement: new El("html"), body: new El("body"),
+    hidden: false, hasFocus: () => false, documentElement: new El("html"), body: new El("body"),
     createElement: tag => new El(tag), createTextNode: s => new Node(3, s),
     createDocumentFragment: () => new Frag(),
     addEventListener() {}, removeEventListener() {}, querySelector: () => null,
@@ -211,7 +211,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     canDownload: () => true,
     grokVoice,
     voiceLinkOpener: () => () => {},
-    onSendToHost: message => { sent?.push(message); return true; },
+    onSendToHost: message => { sent?.push(message); return accepts; },
   });
   return { container, appEl, tool, statuses, cleanup, getWorkerCalls: () => workerCalls };
 }

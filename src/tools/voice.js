@@ -2440,7 +2440,7 @@ export function createVoiceTool({
       clearTimeout(sendBtn._t);
       sendBtn.classList.remove("done");
       sending = sendBtn.disabled = true;
-      const ok = await Promise.resolve(onSendToHost?.({
+      const ok = await onSendToHost?.({
         tool: "read_aloud",
         summary: `ToolDrawer Text to Speech script, voice ${curVoice.name} (${curVoice.id}), ${fmt(curTotal)}:\n\n${raw}`,
         structured: {
@@ -2450,9 +2450,6 @@ export function createVoiceTool({
           durationSec: Math.round(curTotal * 10) / 10,
           text: raw,
         },
-      })).catch(err => {
-        failed("host", err);
-        throw err;
       });
       sending = false;
       updateTime();
@@ -2461,7 +2458,7 @@ export function createVoiceTool({
         showError("");
         flashDone(sendBtn);
       } else {
-        failed("host", Object.assign(new Error("send to chat was not accepted"), { code: "host_refused" }));
+        // sendSilentContext() in app.js reports the reason itself.
         showError("Couldn’t send to chat. Try again or copy the script.");
         revealSendError(errEl);
       }

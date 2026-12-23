@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setHostSave } from "../src/tools/controls.js";
+import { onDiagnostic } from "../src/ui/metrics.js";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 
 // The stand-in engine holds one sample value for a whole sentence, and each value names the
@@ -24,9 +25,9 @@ async function until(done) {
 }
 
 // `hold` names the sentences that wait for release(). `fail` gives a sentence an error instead.
-function open(t, { chat = false, seconds = 1, hold = () => false, fail = () => null } = {}) {
+function open(t, { chat = false, accepts, seconds = 1, hold = () => false, fail = () => null } = {}) {
   const asked = [], held = [], sent = [], wavs = new Set();
-  const page = createVoiceHarness(t, { chat, sent, workerBehavior(worker, { input, gpu }) {
+  const page = createVoiceHarness(t, { chat, sent, accepts, workerBehavior(worker, { input, gpu }) {
     const reply = data => worker.onmessage({ data });
     if (input.prepare) {
       reply({ progress: { phase: "ready", gpu } });
@@ -225,4 +226,16 @@ test("Send to chat is ready again after the chat answers", async t => {
   await flush();
   assert.equal(page.sent.length, 1);
   assert.equal(page.$("#v-sendBtn").disabled, false);
+});
+
+test("a send the chat refuses says so and can be tried again", async t => {
+  const events = [];
+  t.after(onDiagnostic(event => events.push(event)));
+  const page = open(t, { chat: true, accepts: false });
+  page.tool.applyInput({ text: "The first line." });
+  page.$("#v-sendBtn").click();
+  await flush();
+  assert.match(page.$("#v-err").textContent, /Couldn’t send to chat/);
+  assert.equal(page.$("#v-sendBtn").disabled, false);
+  assert.deepEqual(events.filter(event => event.event === "error"), [], "app.js sends it and reports the real cause");
 });
