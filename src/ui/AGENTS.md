@@ -6,7 +6,7 @@ Before you change what people see, read the [design philosophy](../../docs/app-d
 
 ## Where things are
 
-- `app.js` mounts a tool, switches tools and calls [what the panel returned](../../docs/component-guide.md#what-a-panel-returns). `boot.js` reads the address and starts the page.
+- `app.js` mounts a tool and switches tools. The list above `def.mount` names every member it uses on a panel. `boot.js` reads the address and starts the page.
 - The two entry files are `standalone.js` for the website and `embedded.js` for the chat card. `host-input.js` applies what the chat sends, `host-download.js` saves a file through the chat, and `directory-app.js` carries the messages.
 - The website and the card share `template.html`, `studio.css`, `tape-keys.css`, `drawer.css` and four files in `atelier/`: `apps.css`, `picker.css`, `transport.css` and `library.css`. Check both after a change. The rest of `atelier/` and all of `craft/` are for the website only.
 - `drawer.js` is the tool picker everywhere. `library.js` is the home screen inside chat. `model-note.js` is the website's model line.

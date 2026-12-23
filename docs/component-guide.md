@@ -17,7 +17,7 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Drawer shell | `src/tools/studio.js` | Default for file tools. You get the file picker, Try a sample, drop and paste routing, Cancel, Retry, Start over, the status line and URL cleanup for free. | `mountDrawer(tool, options)`. Your code receives `ctx`. |
 | Job context | `ctx` from `mountDrawer` | Inside your tool function. | `ctx.status(text, fraction?)`, `ctx.show(...nodes)`, `ctx.url(blob)`, `ctx.cleanup(fn)`, `ctx.guard(unsaved)` to ask before Start over or a new file discards edits, `ctx.signal`, `ctx.run(work)` for a later step, `ctx.measure?.(check, items, issues)`, which is missing when reporting is off. |
 | Protect corrections | `src/tools/controls.js` | A custom panel holds edits that a new input could replace. | Create `ask = editGuard(id)` once. Call `ask(message, replace, label)` for a changed result. Keep editing and Escape preserve the work. Keep the original available if processing the new file fails. |
-| Panel members | `src/ui/app.js` (`def.mount`) | A custom panel. The app reads these from the object your panel returns. | [What a panel returns](#what-a-panel-returns) lists all of them. |
+| Mount contract | `src/ui/app.js`, the list above `def.mount` | A custom panel. The shell calls or reads each member if it exists. | Return the members your panel needs, such as `acceptFiles(files, { via })`. The list says when each one is used. |
 | Warm model | `src/tools/warm.js`, `inference.js` and the `warm` table in `studio.js`; on the website also `src/ui/model-note.js` | A model that should be ready before the job. In a chat, opening the panel loads only a saved copy. On the website the model line loads it on open, or on Choose if opening did not, and shows any download. Both skip slow connections and data saver. | The drawer shell does this for you: `prepareModel(type, tool)` in a chat, `preloadModel(report, signal, savedOnly)` for the model line. Underneath: `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
 
 ### Controls and output
@@ -60,32 +60,6 @@ These carry the physical key feel. The two speech tools use most of them. Clean 
 | Sound button | `src/ui/components/header.js` | The one sound effects button for any page: app header, home and craft pages. Style it per page. | `soundButton({ className, title, text, solid })`, then `setupSound()` from `src/ui/sfx.js`. |
 | Media clock | `src/ui/components/clock.js` | Any minutes and seconds readout: players, recording timers, sample countdowns. | `formatTime(seconds)` gives `1:05`, and `0:00` for missing values. To compare two lengths, `formatTenths(seconds)` gives `1:05.3`. |
 | Key feel and sound | `src/ui/tape-keys.js`, `src/ui/sfx.js` | Installed once by the shell for every `[data-key]` button. | `setupSpeedKey(button)`, `tick()` |
-
-### What a panel returns
-
-`mountDrawer`, `createVoiceTool` and `createTranscribeTool` each draw a panel and return an object. The app reads these members from it. `mountDrawer` returns the ones a file tool needs. The app skips a missing member without an error, so go through the list when you write a panel of your own.
-
-| Member | When the app uses it | What it does |
-| --- | --- | --- |
-| `onActivate()` | The tool opens, or the browser brings the page back. | Shows the current state. |
-| `onDeactivate()` | Another tool opens, the person leaves the page or the chat closes the card. | Stops the job, recording and playback. |
-| `dispose()` | The chat closes the card, after `onDeactivate()`. | Lets go of audio, workers and object URLs. |
-| `onStandaloneReady()` | Once the page is set up, on the website only. | Finishes what differs from the chat card. |
-| `onHostConnected()` | Once the chat answers. | Shows Send to chat if `isConnected()` says the chat takes text. |
-| `onHashChange()` | The part of the website's address after `#` changes. | Names the sample a homepage link promised. |
-| `onResize()` | The page changes size. | Lays the panel out again. |
-| `acceptFiles(files, sample, pasted, again, via)` | A file is dropped, pasted or handed over by another tool. | Opens it as if the person chose it. The app passes `(files, false, false, false, via)`, with `"drop"`, `"paste"` or `"other"` as `via`. |
-| `transcribeFile(file, via)` | The same, for Speech to Text only. It also gets a file dropped on Text to Speech. | Opens the recording. |
-| `applyInput(args, { host })` | Text or a voice comes from the address, the chat or another tool. | Uses it. Returns `false` to keep the person's own text. |
-| `changes` | The chat sends the same request again. | Counts the person's edits and runs, so a late copy cannot claim a result they made. |
-| `prepareOnOpen()` | The chat asks for the tool that is already open. | Loads the model. |
-| `preloadModel(report, signal, savedOnly)` | The website's model line wants the model ready. | Loads it and calls `report({ received, total })`. With `savedOnly` it downloads nothing. Gives `true`, `false` if the model did not start, or nothing if there was nothing to do. Leave it `undefined` in chat builds. |
-| `modelReady` | The model line, and the tool list inside chat. | Says whether the model is loaded. |
-| `modelBusy` | Before the app deletes or unloads a model. | Says whether a job needs it. |
-| `releaseModel()` | The person deletes the model, or clears downloads when there is no `clearCache()`. | Unloads the model. |
-| `clearCache(deletion)` | The person clears downloads, or deletes the model when there is no `releaseModel()`. | Stops the job and unloads the model. For Clear downloads, `deletion` settles once the files are gone. |
-| `isRecording` | Before a switch to another tool in chat, and before the model is deleted. | Says whether the microphone is on. |
-| `hasAudioWork()` | Before Clear downloads, for Text to Speech only. | Says whether speech would be lost. The app then asks first. |
 
 ### Things a new tool must also touch
 

@@ -6,7 +6,7 @@ It may import `src/ui`, `src/telemetry` and the files directly in `src`. It may 
 
 ## Where things are
 
-- `studio.js` is the shell of the six tools that take a file: choosing, progress, Cancel, Retry and errors. Its `switch (tool.id)` opens the panel file. `voice.js` and `transcribe.js` draw their whole panel. Both kinds return [the same members](../../docs/component-guide.md#what-a-panel-returns) to the app.
+- `studio.js` is the shell of the six tools that take a file: choosing, progress, Cancel, Retry and errors. Its `switch (tool.id)` opens the panel file. `voice.js` and `transcribe.js` draw their whole panel. Both kinds return the members listed above `def.mount` in `../ui/app.js`.
 - `drawers.js` declares those six, and holds the download sizes and limits of all eight. `drawer({…})` drops any field it does not name, so add others beside it: `{ ...drawer({…}), size, multiple: true }`. The two speech tools are declared in `registry.js`.
 - Model code: speech is in `engine.js`, `engine-runtime.js`, `kokoro-js/`, `kitten.js` and `phonon.js`. Transcripts use `engine.js`, `transcribe-chunks.js` and `moonshine-js/`. The two photo tools run in `inference.js`. Clean Up Audio uses `sound.js`, `denoise-simd.js` and, for long files, `long-clean.js`. The video tools have `edit-video/`, which also draws captions, and `reframe-video/`.
 - Image Upscaler runs two different models: 4x on the website, 3x in chat and the CLI.
