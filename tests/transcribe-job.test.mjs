@@ -7,6 +7,7 @@ import { models } from "../src/tools/model-manifest.js";
 import { createTranscribeTool } from "../src/tools/transcribe.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
 import { Element } from "./helpers.mjs";
+import { checkReports } from "./reports.mjs";
 
 const RATE = 16000, MODEL = "moonshine-tiny-ONNX", PART = 22;
 const SAVED = Object.keys(models[MODEL].files).map(file => ({ url: `https://huggingface.co/onnx-community/${MODEL}/resolve/main/${file}` }));
@@ -63,11 +64,13 @@ function open(t, { hear = (_, pcm) => say(pcm), decode = pcm => pcm, chat }) {
       return { length: pcm.length, numberOfChannels: 1, getChannelData: () => pcm };
     }
   });
+  checkReports(t, "transcribe");
   const container = new Element("main"), $ = selector => container.querySelector(selector);
   tool = createTranscribeTool({ container, isStandalone: () => true, browserLink: () => new Element("a"), ...chat });
   return {
     $, workers,
     choose(file) { $("#tx-file").files = [file]; $("#tx-file").onchange(); },
+    drop: file => tool.acceptFiles([file], { via: "drop" }),
     done: () => until(() => !tool.modelBusy, "the job never ended"),
   };
 }
@@ -86,6 +89,13 @@ test("helpers share a long recording, and the transcript reads in order whoever 
   assert.equal(workers.length, 3);
   assert.deepEqual(heard.sort(), [1, 2, 3, 4, 5], "every part is heard once");
   assert.equal($("#tx-output").textContent, transcript(5));
+});
+
+test("a dropped recording becomes a transcript", async t => {
+  const { $, drop, done } = open(t, {});
+  drop(recording(1));
+  await done();
+  assert.equal($("#tx-output").textContent, "Part 1, 22 seconds.");
 });
 
 test("a helper that fails gives its part back", async t => {

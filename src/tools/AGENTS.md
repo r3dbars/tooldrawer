@@ -31,3 +31,5 @@ It may import `src/ui`, `src/telemetry` and the files directly in `src`. It may 
 ## Tests
 
 `npm run check:fast -- --direct` runs the tests that load your change. `tests/tool-facts.test.mjs` fails when a name, size or limit differs between places, and `tests/size-budget.test.mjs` when a built page grows too much. Unit tests run a panel on a stand-in page, with no layout and no real model, so also run the [matching browser test](../../docs/browser-qa.md#pick-the-smallest-matching-test).
+
+The collector refuses a whole report over one event, action or label it does not know. Add a new one to `../worker/event-schema.js`, or to `src/telemetry/`, in the same change. A test that drives a panel calls `checkReports()` from `tests/reports.mjs`, which fails on such a report.

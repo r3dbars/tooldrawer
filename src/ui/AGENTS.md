@@ -17,6 +17,7 @@ Before you change what people see, read the [design philosophy](../../docs/app-d
 
 - Send events through `metrics.js`. Labels, counts and timings only ([the rules](../../docs/telemetry.md#rules)).
 - A button needs a `data-td-control` label, and the label must be listed in `src/telemetry/controls/`. A label that is not listed is dropped without an error.
+- The collector refuses a whole report over one event, action or label it does not know. Add a new one to `../worker/event-schema.js`, or to `src/telemetry/`, in the same change. A test that drives a panel calls `checkReports()` from `tests/reports.mjs`, which fails on such a report.
 
 ## Tests
 

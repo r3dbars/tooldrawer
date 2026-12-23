@@ -26,12 +26,14 @@ const { finishedFiles } = await import("../src/tools/edit-video.js");
 const { actionsFor } = await import("../src/ui/craft/actions.js");
 const { colorSaveLabel } = await import("../src/tools/local-vision.js");
 const { onDiagnostic } = await import("../src/ui/metrics.js");
+const { checkReports } = await import("./reports.mjs");
 
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(setImmediate); };
 const until = async check => { for (let i = 0; i < 200 && !check(); i++) await settle(); assert.ok(check(), String(check)); };
 const clip = name => new File([new Uint8Array(4)], name, { type: "video/mp4" });
 
 async function open(t, leftovers = [], id = "edit-video") {
+  checkReports(t, id);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const set = (name, value) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);

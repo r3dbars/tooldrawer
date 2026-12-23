@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mountDrawer } from "../src/tools/studio.js";
+import { checkReports } from "./reports.mjs";
 
 class MockClassList {
   constructor() {
@@ -88,6 +89,7 @@ class MockNode extends EventTarget {
 }
 
 function setupStudio(t, toolOverrides = {}) {
+  checkReports(t, toolOverrides.id ?? "upscale");
   const prevDoc = globalThis.document;
   const prevCreateUrl = URL.createObjectURL;
   const prevRevokeUrl = URL.revokeObjectURL;

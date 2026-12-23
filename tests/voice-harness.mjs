@@ -1,6 +1,7 @@
 // The Text to Speech panel on a stand-in page and worker, for unit tests.
 import { createVoiceTool } from "../src/tools/voice.js";
 import { setHostSave } from "../src/tools/controls.js";
+import { checkReports } from "./reports.mjs";
 
 export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent, accepts = true } = {}) {
   const restore = [];
@@ -199,6 +200,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
   URL.revokeObjectURL = () => {};
   t.after(() => { URL.createObjectURL = origCreateUrl; URL.revokeObjectURL = origRevokeUrl; });
 
+  checkReports(t, "voice");
   const container = new El("div");
   const appEl = new El("div");
   const statuses = [];

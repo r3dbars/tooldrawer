@@ -4,11 +4,13 @@ import { mountDrawer, privacyLine } from "../src/tools/studio.js";
 import { DRAWERS } from "../src/tools/drawers.js";
 import { downloadMB } from "../src/tools/model-storage.js";
 import { Element } from "./helpers.mjs";
+import { checkReports } from "./reports.mjs";
 
 const tool = DRAWERS.find((t) => t.id === "edit-video");
 const CODECS = ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder", "OffscreenCanvas"];
 
 function mount(t, { codecs = true, standalone = true, drawn = tool } = {}) {
+  checkReports(t, drawn.id);
   const before = CODECS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   const page = globalThis.document;
   for (const name of CODECS) {
