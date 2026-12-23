@@ -230,7 +230,7 @@ A command that works exits with `0`. With `--json`, a failed one prints `{ "ok":
 | `batch_incomplete` | `1` | Some files of a batch failed. Read the manifest, fix those files and run the same batch again. It skips finished files. |
 | `aborted` | `1` | Something stopped the command. Run it again. |
 | `cache_error` | `1` | The model folder can't be used. Free up disk space, or set `TOOLDRAWER_CACHE_DIR` to a folder you can write to. |
-| `runtime_missing` | `1` | A file of the package itself is missing. Reinstall `tooldrawer`. |
+| `runtime_missing` | `1` | A file of the package itself is missing. Reinstall `tooldrawer`, or run `npm run build:video-cli` in a checkout. |
 | `server_error` | `1` | A video tool could not open a port on `127.0.0.1`. Allow it and run the command again. |
 | `model_error` | `1` | A model file has the wrong size. Run the command again. |
 | `error` | `1` | Anything else. Follow the hint. If there is none, run `tooldrawer doctor`. |

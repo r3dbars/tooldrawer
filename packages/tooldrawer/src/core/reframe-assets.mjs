@@ -1,11 +1,11 @@
 // The model files Reframe Video needs, kept in the reframe-video folder of the
 // model cache. Each comes from its publisher at a pinned revision, never from
-// the ToolDrawer mirror. The pins are the website's own, read on first use:
-// `--mode fit` needs no model and must work without them.
+// the ToolDrawer mirror. The pins are the website's own.
 import { createHash } from "node:crypto";
 import { readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import pins from "../shared/reframe-origins.json" with { type: "json" };
 import { REFRAME_FOLDER, fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, saveModel } from "./assets.mjs";
 import { assetLookup, download as measureDownload } from "./diagnostics.mjs";
 import { networkError, ToolError } from "./errors.mjs";
@@ -17,35 +17,15 @@ const BLOCK = 4 * 2 ** 20; // One hash in `parts` covers this much.
 const STALLED_MS = 30_000;
 const WAITS_MS = [500, 2000, 5000];
 
-// A checkout keeps some files outside this package. An installed copy must not
-// look there: the same steps up lead into somebody else's project.
-export const IN_CHECKOUT = !import.meta.url.includes("/node_modules/");
-const PINS = ["../shared/reframe-origins.json", ...IN_CHECKOUT ? ["../../../../src/tools/reframe-video/origins.json"] : []];
-
 export const reframeCacheDir = () => join(getCacheDir(), REFRAME_FOLDER);
-
-let pinned;
-async function readPins() {
-  for (const place of PINS) {
-    try {
-      return JSON.parse(await readFile(new URL(place, import.meta.url), "utf8"));
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-  }
-  throw coded(new ToolError("Reframe Video's model list is missing.", {
-    code: "runtime_missing", hint: "Reinstall the tooldrawer package.",
-  }), "module_load_failed");
-}
 
 /**
  * Every pinned file as { name, url, bytes, sha256, parts }. `name` is
  * "<model>/<file>", and `url` is the exact address the browser worker asks for.
  * `origins` replaces the pins in tests.
  */
-export async function reframeModels(origins) {
-  const pins = origins ?? await (pinned ??= readPins().catch(error => { pinned = undefined; throw error; }));
-  return Object.entries(pins).flatMap(([key, { base, repo = "onnx-community/" + key, revision, files }]) =>
+export async function reframeModels(origins = pins) {
+  return Object.entries(origins).flatMap(([key, { base, repo = "onnx-community/" + key, revision, files }]) =>
     Object.entries(files).map(([file, { bytes, sha256: digest, parts }]) => ({
       name: `${key}/${file}`, url: (base ?? `https://huggingface.co/${repo}/resolve/${revision}/`) + file, bytes, sha256: digest, parts,
     })));

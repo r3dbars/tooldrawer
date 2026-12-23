@@ -57,6 +57,14 @@ export const batchError = ({ total, failed, manifestPath }) =>
     hint: `Check ${manifestPath} for details. Fix the failed inputs or output conflicts, then run the same batch again.`,
   });
 
+// The video tools run built files inside Chrome. npm ships them, and a checkout builds its own.
+const IN_CHECKOUT = !import.meta.url.includes("/node_modules/");
+export const missingRuntime = (name, file) =>
+  Object.assign(new ToolError(`The ${name} is missing a file: ${file}`, {
+    code: "runtime_missing",
+    hint: IN_CHECKOUT ? "Run `npm run build:video-cli`." : "Reinstall the tooldrawer package.",
+  }), { errCode: "module_load_failed" });
+
 export function serializeError(err) {
   if (err instanceof ToolError) {
     const error = {

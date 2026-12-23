@@ -13,9 +13,8 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { ToolError } from "./errors.mjs";
-import { coded } from "./reasons.mjs";
-import { IN_CHECKOUT, prepareReframeModels, reframeModel, reframeModels } from "./reframe-assets.mjs";
+import { missingRuntime, ToolError } from "./errors.mjs";
+import { prepareReframeModels, reframeModel, reframeModels } from "./reframe-assets.mjs";
 
 const HOST = "127.0.0.1";
 const CHUNK = 2 ** 20;
@@ -29,9 +28,7 @@ const RUNTIME = {
   "ort-wasm-simd-threaded.mjs": SCRIPT,
   "ort-wasm-simd-threaded.wasm": "application/wasm",
 };
-// The package's own copy, then the website's build in a checkout.
-const RUNTIME_DIRS = ["../video-runtime/", ...IN_CHECKOUT ? ["../../../../public/edit-video-runtime/"] : []]
-  .map(place => fileURLToPath(new URL(place, import.meta.url)));
+const RUNTIME_DIRS = [fileURLToPath(new URL("../video-runtime/", import.meta.url))];
 const INDEX = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>ToolDrawer Reframe Video</title><link rel="icon" href="data:,"></head>
 <body><input type="file" aria-label="Video"></body></html>
@@ -96,9 +93,7 @@ async function findRuntime(names, dirs) {
     if (found.every(Boolean)) return dir;
     missing ??= names[found.indexOf(false)];
   }
-  throw coded(new ToolError(`The video reframer is missing a file: ${missing}`, {
-    code: "runtime_missing", hint: "Reinstall the tooldrawer package.",
-  }), "module_load_failed");
+  throw missingRuntime("video reframer", missing);
 }
 
 /**

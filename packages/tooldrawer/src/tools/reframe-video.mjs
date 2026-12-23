@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
-import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
+import { CHROME_ARGS, LOOPBACK, chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
 import {
   computeAnalysisKey,
@@ -33,13 +33,6 @@ const LIMIT_MS = 4 * 60 * 60_000;
 // The download only copies a finished file from one place on this disk to another.
 const COPY_MS = 10 * 60_000;
 const CLOSE_MS = 5000;
-
-const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
-const CHROME_ARGS = [
-  "--mute-audio", "--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
-  // A second lock behind the request filter, for anything Chrome itself might look up.
-  `--host-resolver-rules=MAP * ~NOTFOUND , ${LOOPBACK.map((host) => `EXCLUDE ${host}`).join(" , ")}`,
-];
 
 // ---- Runs inside the page, so each must stay self-contained ----
 async function reframeInPage({ agent, options, captureAnalysis }) {

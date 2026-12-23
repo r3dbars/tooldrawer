@@ -96,7 +96,8 @@ describe("reframeVideo", () => {
     const { seen } = browser;
     assert.deepEqual([seen.file, seen.options, seen.server.mode], [input, { mode: "auto" }, "auto"]);
     assert.deepEqual([seen.profile, seen.launched.channel, seen.launched.headless], ["", "chrome", true]);
-    assert.ok(seen.launched.args.some((arg) => arg.startsWith("--host-resolver-rules=MAP * ~NOTFOUND")), "Chrome cannot look up another host");
+    for (const lock of ["--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE [::1]"]) assert.ok(seen.launched.args.includes(lock), lock);
     assert.deepEqual([seen.closed, seen.stopped], [1, 1], "Chrome and the server are closed");
     assert.equal(await readFile(input, "utf8"), "video", "the original is untouched");
   });

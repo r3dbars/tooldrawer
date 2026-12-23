@@ -193,8 +193,8 @@ describe("reframe video command", () => {
     assert.equal(seen.profile, "");
     const { channel, headless, chromiumSandbox, serviceWorkers, args } = seen.launch;
     assert.deepEqual({ channel, headless, chromiumSandbox, serviceWorkers }, { channel: "chrome", headless: true, chromiumSandbox: true, serviceWorkers: "block" });
-    assert.ok(args.includes("--no-proxy-server"));
-    assert.ok(args.includes("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE [::1]"));
+    for (const lock of ["--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE [::1]"]) assert.ok(args.includes(lock), lock);
     const asked = async (url) => {
       let answer;
       await seen.route({ request: () => ({ url: () => url }), continue: async () => { answer = "sent"; }, abort: async () => { answer = "blocked"; } });
@@ -425,7 +425,8 @@ describe("reframe video server", () => {
   it("fails at once offline without models, and reports a failed download", async (t) => {
     const { origins } = pins(), runtimeDirs = [await fakeRuntime(ALL)], real = globalThis.fetch;
     await assert.rejects(startReframeServer({ origins, runtimeDirs, offline: true }), (error) => error.exitCode === EXIT_CODES.NETWORK && errorCode(error) === "offline");
-    await assert.rejects(startReframeServer({ origins, runtimeDirs: [path.join(dir, "missing")] }), /missing a file: reframe-agent\.js/);
+    await assert.rejects(startReframeServer({ origins, runtimeDirs: [path.join(dir, "missing")] }),
+      { message: /missing a file: reframe-agent\.js/, hint: "Run `npm run build:video-cli`.", errCode: "module_load_failed" });
     t.mock.method(globalThis, "fetch", async (url, init) => String(url).startsWith("http://127.0.0.1:") ? real(url, init) : new Response(null, { status: 404 }));
     const failures = [], server = await startReframeServer({ origins, runtimeDirs, onFailure: (error) => failures.push(error) });
     t.after(() => server.close());

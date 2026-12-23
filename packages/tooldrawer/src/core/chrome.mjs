@@ -2,6 +2,14 @@ import { existsSync } from "node:fs";
 import { ToolError, unsupportedError } from "./errors.mjs";
 import { coded } from "./reasons.mjs";
 
+export const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
+// Both video tools open Chrome this way, so nothing in it can reach another computer.
+export const CHROME_ARGS = [
+  "--mute-audio", "--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+  // A second lock behind the request filter, for anything Chrome itself might look up.
+  `--host-resolver-rules=MAP * ~NOTFOUND , ${LOOPBACK.map((host) => `EXCLUDE ${host}`).join(" , ")}`,
+];
+
 function missingChrome(tool, platform) {
   const name = tool === "reframe-video" ? "Reframe Video" : "Remove Fillers & Pauses";
   const web = `https://tooldrawer.app/${tool}`;
