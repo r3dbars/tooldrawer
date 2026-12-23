@@ -269,7 +269,9 @@ describe("MCP calls", () => {
       assert.deepEqual(Object.keys(rest).sort(), ["failed", "outputDir", "skipped", "succeeded", "total"], "counts and paths only");
       assert.equal(rest.outputDir, outputDir);
       assert.deepEqual(JSON.parse(first.content[0].text), first.structuredContent);
-      assert.ok(first.content[0].text.length < 1000, "100 files still make a short reply");
+      // The temp folder's own path can be long.
+      const folder = JSON.stringify(dir).slice(1, -1);
+      assert.ok(first.content[0].text.replaceAll(folder, "").length < 700, "100 files still make a short reply");
       const link = first.content.find((item) => item.type === "resource_link");
       assert.deepEqual([link.uri, link.mimeType], [pathToFileURL(manifestPath).href, "application/json"]);
 
