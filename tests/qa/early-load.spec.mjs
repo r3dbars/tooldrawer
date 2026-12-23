@@ -66,7 +66,14 @@ async function modelHost(context) {
           return res.destroy();
         }
         while (body.length > 100_000 && at / body.length >= host.stop && !res.destroyed) await new Promise((r) => { resume.push(r); setTimeout(r, 200); });
-        if (!res.write(body.subarray(at, at + step))) await Promise.race([once(res, "drain"), once(res, "close")]).catch(() => {});
+        if (res.destroyed) return;
+        if (!res.write(body.subarray(at, at + step))) {
+          // Remove the losing listener at every chunk, including on cancellation.
+          const controller = new AbortController();
+          const wait = event => once(res, event, { signal: controller.signal });
+          try { await Promise.race([wait("drain"), wait("close")]); }
+          finally { controller.abort(); }
+        }
       }
       res.end();
     } catch (error) { log.error = error.message; res.destroy(); }
