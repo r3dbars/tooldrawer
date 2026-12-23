@@ -423,6 +423,13 @@ describe("tooldrawer CLI contract", () => {
       assertValidJsonError(res, tc.label);
     }
 
+    const nonnumeric = await runCli(["reframe-video", dummyVideo, "--size", "abc", "--json"]);
+    assert.equal(nonnumeric.code, 2);
+    assert.match(assertValidJsonError(nonnumeric, "size").error.hint, /--size/);
+    await writeFile(dummyOverrides, '\uFEFF[{"scene":0,"layout":"fit"}]');
+    const bom = await runCli(["reframe-video", dummyVideo, "--overrides-file", dummyOverrides, "--json"]);
+    assert.equal(bom.code, 2);
+    assert.match(assertValidJsonError(bom, "BOM").error.message, /scene must/);
     const schemaRes = await runCli(["schema", "reframe-video"]);
     assert.equal(schemaRes.code, 0, schemaRes.stderr);
     const schema = parseCleanJsonStdout(schemaRes.stdout, "schema reframe-video");

@@ -11,7 +11,7 @@ const ALLOWED_OVERRIDE_KEYS = new Set(["scene", "start", "end", "layout", "speak
 const OVERRIDE_LAYOUTS = ["follow", "split", "fit"];
 const SCENE_LAYOUT_MAP = { single: "follow", split: "split", slides: "slides", fit: "fit", whole: "fit" };
 
-const invalid = (message) => Object.assign(new Error(message), { code: "invalid_input", plain: true });
+const invalid = (message) => Object.assign(new Error(message), { code: "invalid_input", plain: true, override: true });
 
 /**
  * Validate and normalize declarative overrides before launching Chrome or planning.

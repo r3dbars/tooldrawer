@@ -95,13 +95,14 @@ export function validateAnalysisObject(analysis) {
 }
 
 /**
- * Fast (<2 ms) fingerprint key: analyzer version + model pin hash + file size +
- * mtime + SHA-256 of first 64 KiB and last 64 KiB. Never reads the full video.
+ * The automatic cache reads only the first and last 64 KiB. Include the file
+ * identity and change time in case exports share the same intro, credits,
+ * size and modification time. Only the digest is kept.
  */
 export async function computeAnalysisKey(absInput, origins) {
   const info = await stat(absInput);
   const size = info.size;
-  const mtimeMs = Math.trunc(info.mtimeMs);
+  const identity = [info.dev, info.ino, info.ctimeMs, info.mtimeMs].join(":");
 
   const headLen = Math.min(size, FINGERPRINT_BYTES);
   const tailLen = Math.min(size, FINGERPRINT_BYTES);
@@ -121,7 +122,7 @@ export async function computeAnalysisKey(absInput, origins) {
   const tailHash = sha256(tailBuf);
   const modelPinHash = sha256(Buffer.from(JSON.stringify(await reframeModels(origins)), "utf8"));
   const key = sha256(Buffer.from(
-    `${ANALYZER_VERSION}\0${modelPinHash}\0${size}\0${mtimeMs}\0${headHash}\0${tailHash}`,
+    `${ANALYZER_VERSION}\0${modelPinHash}\0${size}\0${identity}\0${headHash}\0${tailHash}`,
     "utf8",
   ));
   return { key, modelPinHash, analyzerVersion: ANALYZER_VERSION };

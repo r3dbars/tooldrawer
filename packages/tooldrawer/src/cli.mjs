@@ -1454,7 +1454,7 @@ async function executeCli(args, io) {
 
         let size;
         if (values.size !== undefined) {
-          const parsedSize = parseFiniteNumber(values.size, "--size", { integer: true });
+          const parsedSize = Number(values.size);
           if (parsedSize !== 720 && parsedSize !== 1080) {
             throw inputError(`--size must be 720 or 1080 (received "${values.size}").`, "Omit --size to match the source resolution.");
           }
@@ -1488,7 +1488,7 @@ async function executeCli(args, io) {
             );
           }
           try {
-            overrides = JSON.parse(rawOverrides);
+            overrides = JSON.parse(rawOverrides.replace(/^\uFEFF/, ""));
           } catch (err) {
             throw inputError(
               `Invalid JSON in --overrides-file "${values["overrides-file"]}": ${err?.message || err}`,

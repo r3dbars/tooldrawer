@@ -130,6 +130,9 @@ describe("reframeVideo", () => {
   it("passes on wording written for people and hides the rest", () => {
     assert.equal(pageError({ message: "This browser cannot save an MP4 video.", code: "not_supported", plain: true }).code, "unsupported");
     assert.equal(pageError({ message: "TypeError: x is undefined", code: "worker_failed" }).message, "Could not reframe this video.");
+    const override = pageError({ message: "Override 1: panel 1 needs a split screen.", code: "invalid_input", plain: true, override: true });
+    assert.match(override.hint, /analyzeOnly|--analyze-only/);
+    assert.doesNotMatch(override.hint, /wide MP4/);
     assert.equal(pageError({ message: "The download stalled.", code: "stalled", plain: true }).code, "network_error");
     assert.match(launchError(Error("Target closed")).message, /could not start/);
   });

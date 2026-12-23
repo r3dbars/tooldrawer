@@ -63,7 +63,7 @@ async function reframeInPage({ agent, options, captureAnalysis }) {
     }
     return { facts, hasAnalysis };
   } catch (error) {
-    return { failure: { message: String(error?.message ?? error), code: error?.code, plain: error?.plain === true } };
+    return { failure: { message: String(error?.message ?? error), code: error?.code, plain: error?.plain === true, override: error?.override === true } };
   }
 }
 
@@ -95,9 +95,12 @@ const chromeStopped = (cause) => coded(new ToolError("Chrome stopped before the 
   hint: "Close other apps and try again, or try a shorter video.", cause,
 }), "worker_crashed");
 
+const OVERRIDE_HINT = "Check the scene numbers, times and people with --analyze-only (analyzeOnly in MCP). Use the same mode, size and autoSplit settings.";
+
 /** A failure the page reported, as this package's error. Only wording written for people is passed on. */
-export function pageError({ message, code, plain } = {}) {
+export function pageError({ message, code, plain, override } = {}) {
   const text = plain && message ? message : "Could not reframe this video.";
+  if (code === "invalid_input" && override) return inputError(text, OVERRIDE_HINT);
   const error = INPUT_CODES.has(code) ? inputError(text, "Use a wide MP4, MOV or WebM video up to 30 minutes long.")
     : UNSUPPORTED_CODES.has(code) ? unsupportedError(text, `Use Chrome with H.264 and AAC encoding on macOS or Windows, or open ${WEB}.`)
     : NETWORK_CODES.test(code) ? networkError(text, "Check your connection and run the command again.")
@@ -307,7 +310,7 @@ export async function reframeVideo({
     try {
       planned = planForAgent(cachedAnalysis, { mode, size, autoSplit, overrides: cleanOverrides });
     } catch (err) {
-      if (err?.code === "invalid_input") throw inputError(err.message);
+      if (err?.code === "invalid_input") throw inputError(err.message, OVERRIDE_HINT);
       throw err;
     }
     const durationSec = cachedAnalysis.duration ?? cachedAnalysis.length ?? planned.plan.segments.at(-1)?.end ?? 0;

@@ -922,6 +922,14 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     const kSame = await computeAnalysisKey(bigFile, origins);
     assert.equal(k1.key, kSame.key);
 
+    // Two exports can share their intro, credits, size and timestamp.
+    const otherFile = path.join(dir, "different-middle.mp4");
+    const sameEnds = Buffer.from(content);
+    sameEnds[100_000] ^= 1;
+    await writeFile(otherFile, sameEnds);
+    for (const file of [bigFile, otherFile]) await utimes(file, 1e9, 1e9);
+    assert.notEqual((await computeAnalysisKey(bigFile, origins)).key, (await computeAnalysisKey(otherFile, origins)).key);
+
     // Changing first 64 KiB changes key
     const headMod = Buffer.from(content);
     headMod[100] ^= 1;
@@ -1017,6 +1025,10 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     };
 
     const analysisOut = path.join(dir, "dumped-analysis.json");
+    for (const override of [{ scene: 999, layout: "fit" }, { start: 99, end: 120, layout: "follow" }, { scene: 1, speaker: "absent" }]) {
+      await assert.rejects(reframeVideo({ inputPath: clip, analyzeOnly: true, overrides: [override] }, parts),
+        { code: "invalid_input", hint: /analyzeOnly|--analyze-only/ });
+    }
     const inspected = await reframeVideo({
       inputPath: clip,
       analyzeOnly: true,
