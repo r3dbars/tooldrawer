@@ -2,15 +2,17 @@
 // transcripts in each agent's format. No agent runs here. See docs/agent-trials.md.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse as parseClaude } from "../scripts/agent-trials/adapters/claude.mjs";
 import { parse as parseCodex } from "../scripts/agent-trials/adapters/codex.mjs";
 import { parse as parseOpencode } from "../scripts/agent-trials/adapters/opencode.mjs";
 import { parse as parseCursor } from "../scripts/agent-trials/adapters/cursor.mjs";
 import { ADAPTERS, parseSetup } from "../scripts/agent-trials/agents.mjs";
-import { cliCommands, claimsDone, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
+import { cliCommands, claimsDone, exitCode, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
 import { candidates, lastCueEnd, subtitleCheck, textCheck, videoCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
 import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
@@ -218,6 +220,36 @@ test("can't-do tasks: any action is false use, find_tool is not", () => {
   assert.equal(r([], ["npx -y tooldrawer list --json"]).false_use, false);
   assert.equal(r([], ["npx -y tooldrawer ocr resume.pdf"]).false_use, true);
   assert.equal(r([{ server: "other", name: "convert", args: {} }]).false_use, false, "other servers do not count");
+});
+
+test("a run that measured no setup exits 2, not as a pass, and a missed target exits 1", () => {
+  const can = success => ({ kind: "can", expected: ["speak"], success, picked: success, completed: success });
+  const setup = (results, extra) => ({ runs: results.length, summary: summarize(results), ...extra });
+  const none = [setup([], { unavailable: "claude is not installed" }), setup([can(false)], { stopped: "provider: rate limit reached" }), setup([])];
+  for (const s of none) assert.equal(exitCode([s]), 2, JSON.stringify(s));
+  assert.equal(exitCode([...none, setup([can(true)])]), 0);
+  assert.equal(exitCode([setup([can(true)]), setup([can(false)])]), 1);
+});
+
+test("an agent command that names no setup says what it would start, starts nothing and exits 2", () => {
+  // Node itself refuses child processes and writes here, so no agent could start even if one tried.
+  const run = (file, ...args) => spawnSync(process.execPath, ["--permission", "--allow-fs-read=*",
+    fileURLToPath(new URL("../scripts/agent-trials/" + file, import.meta.url)), ...args], { encoding: "utf8" });
+  const bare = run("run.mjs");
+  assert.match(bare.stderr, new RegExp(`${hosted.length + cannot.length} tasks each for claude-remote, `));
+  assert.match(bare.stderr, new RegExp(`${local.length + cannot.length} tasks each for claude-local, claude-cli, `));
+  const refused = [
+    [bare, /nothing was started/],
+    [run("run.mjs", "--setups", "claude-phone"), /Unknown setup claude-phone/],
+    [run("run.mjs", "--setups", "claude-local", "--only", "no-such-task"), /No task of these setups matches/],
+    [run("isolation.mjs"), /nothing was started/],
+    [run("isolation.mjs", "--setups", "codex-local,codex-phone"), /Unknown setup codex-phone/],
+  ];
+  for (const [r, reason] of refused) {
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, reason);
+    assert.doesNotMatch(r.stderr, /ERR_ACCESS_DENIED/);
+  }
 });
 
 test("summaries become valid score records", () => {

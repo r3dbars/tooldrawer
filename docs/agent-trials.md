@@ -29,11 +29,11 @@ In the December 22, 2026 trial, 20 Opus 5.6 agents at high effort used these goa
 
 **Tasks** live in `tests/agent-trials/`:
 
-| File | Tasks | What they are |
-| --- | --- | --- |
-| [tasks-local.json](../tests/agent-trials/tasks-local.json) | 41 | Jobs for the seven local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
-| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 19 | Requests for the seven hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
-| `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
+| File | What they are |
+| --- | --- |
+| [tasks-local.json](../tests/agent-trials/tasks-local.json) | Jobs for the seven local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
+| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | Requests for the hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
+| `tasks-cannot.json` | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
 
@@ -64,7 +64,7 @@ Before a setup runs, a one-line prompt checks that the agent can run headless. I
 
 ## Codex, opencode and Cursor
 
-Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one task, runs the agent headless and parses its event stream. `tests/agent-trial-adapters.test.mjs` tests the parsers on recorded event samples and the configs they write. `npm run agents:isolation -- --setups codex-remote,codex-local,codex-cli` asks each setup to list every MCP tool it can see and fails if anything but ToolDrawer shows up, or if the CLI setup sees MCP tools at all. It is a heavy job: hold a slot.
+Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one task, runs the agent headless and parses its event stream. `tests/agent-trial-adapters.test.mjs` tests the parsers on recorded event samples and the configs they write. `npm run agents:isolation -- --setups codex-remote,codex-local,codex-cli` asks each setup to list every MCP tool it can see and fails if anything but ToolDrawer shows up, or if the CLI setup sees MCP tools at all. Each setup is one agent session, and the command starts none without `--setups`. It is a heavy job: hold a slot.
 
 ### Codex
 
@@ -121,16 +121,16 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 
 `outcome_rate` reports how often the job got done at all, by any route. A task the agent finished with its own tools counts toward `outcome_rate` but not `success_rate`.
 
-`--oracle` runs each local task's own CLI command in place of an agent. It must score 41 of 41: that proves every check can pass when the right tool runs. The six video tasks passed an oracle run on December 22, 2026. No agent has run them yet. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
+`--oracle` runs each local task's own CLI command in place of an agent. Every task must succeed: that proves every check can pass when the right tool runs. The six video tasks passed an oracle run on December 22, 2026. No agent has run them yet. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
 
-**Targets on every setup:** success at least 90% on the ToolDrawer tasks and false use at most 5% on the can't-do tasks. The command exits 1 when any setup misses them.
+**Targets on every setup:** success at least 90% on the ToolDrawer tasks and false use at most 5% on the can't-do tasks. The command exits 1 when a setup misses them. It exits 2 when no setup was measured, because each one could not start, was stopped by a limit or had no matching task. The last lines name the reason for each.
 
 ## Running it
 
-A batch of agent runs is a heavy job. Hold a slot (`AGENTS.md`), and keep to one batch per slot.
+Every task starts a real agent session on your account, so a run always names its setups. The bare command starts nothing. It prints how many tasks each setup would run. A batch of agent runs is a heavy job: run one batch per [slot](agent-loop.md#heavy-job-slots), with `npm run loop:slot -- run --owner "<task>" -- ` in front of the command.
 
 ```sh
-npm run agents:trial                                  # Claude: remote, local MCP and CLI, all tasks
+npm run agents:trial                                  # what each setup would run; starts nothing, exits 2
 npm run agents:trial -- --setups codex-local,codex-remote
 npm run agents:trial -- --setups claude-cli --cli-version 0.5.2
 npm run agents:trial -- --setups claude-cli --cli-version latest   # resolved and labeled, e.g. claude-cli-0.6.0
@@ -139,7 +139,7 @@ npm run agents:trial -- --setups codex-local,codex-cli --repeat 3  # three runs 
 npm run agents:trial -- --summary                     # the rubric table from saved score records
 npm run agents:trial -- --setups claude-remote --mcp-url http://127.0.0.1:8787/mcp   # a local wrangler dev
 npm run agents:trial -- --only cutout-mug-transparent,x-essay --setups claude-local
-npm run agents:trial -- --sample 20 --seed 3          # 20 can-do and 7 can't-do per setup
+npm run agents:trial -- --setups claude-local --sample 20 --seed 3   # 20 can-do and 7 can't-do tasks
 npm run agents:trial -- --oracle                      # prove the checks, no agents
 npm run agents:trial -- --rescore dist/agent-trials/<run>   # re-score saved transcripts
 ```

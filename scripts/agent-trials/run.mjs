@@ -1,24 +1,25 @@
 #!/usr/bin/env node
-// npm run agents:trial -- [options]
+// npm run agents:trial -- --setups a,b [options]
 // Gives real agent CLIs everyday tasks and scores whether they reach for ToolDrawer on their own.
+// Without --setups it prints how many agent sessions each setup would start, and starts none.
 // See docs/agent-trials.md for setups, scoring and options.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseArgs } from "node:util";
-import { DEFAULT_SETUPS, ROOT, SETUPS, localMcpCommand, parseSetup } from "./agents.mjs";
+import { readArgs, refuse } from "../args.mjs";
+import { ROOT, SETUPS, localMcpCommand, parseSetup } from "./agents.mjs";
 import { runProcess } from "./adapters/common.mjs";
 import { CLI, VIDEO, buildFixtures, buildVideoFixture } from "./fixtures.mjs";
 import { runCheck, snapshot } from "./checks.mjs";
-import { TARGETS, scoreRecords, scoreTask, summarize, toolDrawerActions } from "./score.mjs";
+import { TARGETS, exitCode, scoreRecords, scoreTask, summarize, toolDrawerActions } from "./score.mjs";
 import { appendScores, gitState, readScores } from "../loop/contracts.mjs";
 import { currentQaRun } from "../loop/qa-run.mjs";
 import { rubricRows, rubricTable } from "./summary.mjs";
 
-const HELP = `Usage: npm run agents:trial -- [options]
+const HELP = `Usage: npm run agents:trial -- --setups a,b [options]
 
-  --setups a,b        ${SETUPS.join(", ")} (default ${DEFAULT_SETUPS.join(",")})
+  --setups a,b        ${SETUPS.join(", ")}
   --only id,id        Run only these task ids
   --sets can,cannot   Which task sets to run (default both)
   --sample N          Run N can-do and N/3 can't-do tasks per setup, picked by --seed
@@ -37,20 +38,19 @@ const HELP = `Usage: npm run agents:trial -- [options]
   --rescore DIR       Re-score saved transcripts in DIR without running agents
   --no-scores         Do not append score records
   --keep-work         Keep the scratch work folders
-  --json              Print the summary as JSON`;
+  --json              Print the summary as JSON
 
-const { values: opt } = parseArgs({
-  options: {
-    setups: { type: "string" }, only: { type: "string" }, sets: { type: "string", default: "can,cannot" },
-    sample: { type: "string" }, seed: { type: "string", default: "1" }, concurrency: { type: "string", default: "3" },
-    timeout: { type: "string" }, "mcp-url": { type: "string", default: "https://tooldrawer.app/mcp" },
-    "local-mcp": { type: "string", default: "checkout" }, "cli-version": { type: "string", default: "checkout" },
-    model: { type: "string" }, oracle: { type: "boolean" }, rescore: { type: "string" }, "no-scores": { type: "boolean" },
-    "keep-work": { type: "boolean" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" },
-    repeat: { type: "string", default: "1" }, summary: { type: "boolean" }, commit: { type: "string" },
-  },
+Exit status: 0 every setup met the targets, 1 a setup missed one, 2 no setup was measured.`;
+
+const opt = readArgs("agents:trial", HELP, {
+  setups: { type: "string" }, only: { type: "string" }, sets: { type: "string", default: "can,cannot" },
+  sample: { type: "string" }, seed: { type: "string", default: "1" }, concurrency: { type: "string", default: "3" },
+  timeout: { type: "string" }, "mcp-url": { type: "string", default: "https://tooldrawer.app/mcp" },
+  "local-mcp": { type: "string", default: "checkout" }, "cli-version": { type: "string", default: "checkout" },
+  model: { type: "string" }, oracle: { type: "boolean" }, rescore: { type: "string" }, "no-scores": { type: "boolean" },
+  "keep-work": { type: "boolean" }, json: { type: "boolean" },
+  repeat: { type: "string", default: "1" }, summary: { type: "boolean" }, commit: { type: "string" },
 });
-if (opt.help) { console.log(HELP); process.exit(0); }
 
 const log = (...a) => console.error(...a);
 const TASK_DIR = join(ROOT, "tests/agent-trials");
@@ -73,6 +73,22 @@ if (opt.summary) {
   const rows = rubricRows(readScores({ dir: join(ROOT, "dist/scores") }), { setups: SETUPS, full: { hosted: SETS.hosted.length, local: SETS.local.length, cannot: SETS.cannot.length }, unavailable, stopped, commit: opt.commit });
   console.log(opt.json ? JSON.stringify(rows, null, 2) : rubricTable(rows));
   process.exit(0);
+}
+
+const repeat = opt.rescore || opt.oracle ? 1 : Math.max(1, Number(opt.repeat) || 1);
+const setupIds = opt.oracle ? ["claude-cli"] : (opt.setups ?? "").split(",").filter(Boolean);
+if (!opt.rescore) {
+  try { setupIds.forEach(parseSetup); } catch (error) { refuse(error.message, HELP); }
+  if (!setupIds.length) {
+    const sizes = Map.groupBy(SETUPS, id => tasksFor(parseSetup(id)).length * repeat);
+    console.error(["No setup was named, so nothing was started. Each task is one real agent session on your account, and each setup adds one more to check that the agent starts:",
+      ...[...sizes].map(([n, ids]) => `  ${n} tasks each for ${ids.join(", ")}`),
+      "Start small: npm run agents:trial -- --setups claude-local --only cutout-mug-transparent",
+      "All options: npm run agents:trial -- --help"].join("\n"));
+    process.exit(2);
+  }
+  if (!setupIds.some(id => tasksFor(parseSetup(id)).length))
+    refuse("No task of these setups matches --only and --sets. The ids are in tests/agent-trials/tasks-*.json.", HELP);
 }
 
 const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio", "edit_video", "reframe_video", "run_batch"]);
@@ -268,7 +284,6 @@ function table(setups) {
 
 const git = gitState(ROOT);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + "-" + git.commit.slice(0, 7);
-const repeat = opt.rescore || opt.oracle ? 1 : Math.max(1, Number(opt.repeat) || 1);
 // Set before the first tool command, so the ones this runner starts itself are marked as a test too.
 const qaRun = opt.rescore ? undefined : currentQaRun();
 const ctx = {
@@ -289,11 +304,10 @@ async function runOnce(rep) {
   if (opt.rescore) {
     setups = rescore(ctx.outDir);
   } else {
-    const ids = opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS);
     mkdirSync(ctx.outDir, { recursive: true });
-    log(`run ${runId}${repeat > 1 ? ` (${rep} of ${repeat})` : ""}: ${ids.join(", ")}; transcripts in ${ctx.outDir}`);
+    log(`run ${runId}${repeat > 1 ? ` (${rep} of ${repeat})` : ""}: ${setupIds.join(", ")}; transcripts in ${ctx.outDir}`);
     setups = [];
-    for (const id of ids) setups.push(await runSetup(id, ctx));
+    for (const id of setupIds) setups.push(await runSetup(id, ctx));
   }
   if (!opt["keep-work"] && !opt.rescore) rmSync(join(ctx.workRoot, runId), { recursive: true, force: true });
   for (const s of setups) s.summary = summarize(s.results);
@@ -307,19 +321,17 @@ async function runOnce(rep) {
   }
   if (opt.json) console.log(JSON.stringify(out, null, 2));
   else console.log(table(out.setups));
-  return out.setups.filter(s => !s.unavailable && !s.stopped && s.runs && ((s.summary.success_rate ?? 1) < TARGETS.success_rate || (s.summary.false_use_rate ?? 0) > TARGETS.false_use_rate));
+  return out.setups;
 }
 
 if (!opt.rescore) {
-  (opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS)).forEach(parseSetup);
   // Models once into a scratch cache, then the synthetic inputs.
   for (const t of ["speak", "transcribe", "cutout", "upscale"]) {
     execFileSync(process.execPath, [CLI, "cache", "prepare", t, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
   await buildFixtures(ctx.fixtures, { cacheDir: ctx.cacheDir, log });
   // The video tools' model files are about 600 MB, so only a run with a video task fetches them.
-  const setups = opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS);
-  if (setups.some(id => tasksFor(parseSetup(id)).some(({ task }) => task.fixtures?.includes(VIDEO)))) {
+  if (setupIds.some(id => tasksFor(parseSetup(id)).some(({ task }) => task.fixtures?.includes(VIDEO)))) {
     log("preparing the video tools (about 600 MB the first time)");
     // The browser code is built, not committed. Without it every video task would fail.
     if (!existsSync(join(ROOT, "packages/tooldrawer/src/video-runtime/agent.js"))) throw Error("Run npm run build:video-cli first, or name the other tasks with --only.");
@@ -327,6 +339,8 @@ if (!opt.rescore) {
     for (const tool of ["edit-video", "reframe-video"]) execFileSync(process.execPath, [CLI, "cache", "prepare", tool, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
 }
-let failing = 0;
-for (let rep = 1; rep <= repeat; rep++) failing += (await runOnce(rep)).length;
-process.exitCode = failing ? 1 : 0;
+const finished = [];
+for (let rep = 1; rep <= repeat; rep++) finished.push(...await runOnce(rep));
+process.exitCode = exitCode(finished);
+if (process.exitCode === 2) log(["No setup was measured, so this run says nothing about the targets.",
+  ...finished.map(s => `  ${s.label}: ${s.unavailable || s.stopped || "no task matched"}`)].join("\n"));

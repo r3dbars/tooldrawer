@@ -17,7 +17,6 @@ export const SETUPS = [
   "opencode-remote", "opencode-local", "opencode-cli",
   "cursor-remote", "cursor-local", "cursor-cli",
 ];
-export const DEFAULT_SETUPS = ["claude-remote", "claude-local", "claude-cli"];
 
 export function parseSetup(id) {
   const [agent, kind] = String(id).split("-");
