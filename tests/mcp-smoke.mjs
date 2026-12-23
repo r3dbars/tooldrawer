@@ -577,6 +577,7 @@ assert(![...fullCsp.ui.csp.resourceDomains, ...fullCsp["openai/widgetCSP"].resou
 await expectInvalidParams("read_aloud", {}, "missing text");
 await expectInvalidParams("open_tool", {}, "missing tool_id");
 await expectInvalidParams("read_aloud", { text: "Hello", voice: "unknown_voice" }, "an unsupported voice");
+await expectInvalidParams("open_tool", { tool_id: "voice", voice: "unknown_voice" }, "an unsupported voice");
 for (const { name } of toolsResult.tools) {
   const args = { read_aloud: { text: "Hello" }, open_tool: { tool_id: "voice" }, find_tool: { query: "voice" } }[name] || {};
   for (const key of ["file", "url", "attachment"])
@@ -594,8 +595,6 @@ for (const voice of ["Bella", "bf_bella"]) {
   const payload = await launch("read_aloud", "voice", { text: "Hello", voice });
   assert(payload.voice === "af_bella", `read_aloud must resolve legacy voice ${voice} to af_bella`);
 }
-const fallback = await launch("open_tool", "voice", { tool_id: "voice", voice: "unknown_voice" });
-assert(fallback.voice === "af_heart", "open_tool must default an unsupported voice to af_heart");
 const voicePayload = await launch("read_aloud", "voice", { text: "Hello ToolDrawer", voice: "af_bella" });
 const voiceUrl = new URL(voicePayload.webUrl);
 assert(!voiceUrl.searchParams.has("text"), "Voice script would be sent in the web request");

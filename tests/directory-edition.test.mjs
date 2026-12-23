@@ -48,7 +48,9 @@ test("a tool left off the edition list cannot be seen, opened or found in the Cl
   assert.ok(!tools.find(tool => tool.name === "open_tool").inputSchema.properties.tool_id.enum.includes(LEFT_OUT.id), "open_tool still offers it");
   for (const { name, description } of tools) assert.ok(!description.includes(LEFT_OUT.call), `${name} still points to it`);
   assert.equal((await claude.call(LEFT_OUT.call, {})).error?.code, -32602, "it can still be called");
-  assert.equal((await claude.call("open_tool", { tool_id: LEFT_OUT.id })).error?.code, -32602, "it can still be opened");
+  const { status, suggestions } = (await claude.call("open_tool", { tool_id: LEFT_OUT.id })).result.structuredContent;
+  assert.equal(status, "not_found", "it can still be opened");
+  assert.ok(!suggestions.some(tool => tool.id === LEFT_OUT.id), "open_tool still suggests it");
   for (const query of [LEFT_OUT.request, LEFT_OUT.id, ""]) {
     const reply = await claude.call("find_tool", { query });
     assert.ok(!idsFound(reply).includes(LEFT_OUT.id), `find_tool ${JSON.stringify(query)} still offers it`);

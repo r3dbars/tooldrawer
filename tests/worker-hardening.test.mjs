@@ -39,7 +39,7 @@ async function rpc(method, params, path = "/mcp") {
   return res.json();
 }
 
-const UNKNOWN = { code: -32602, message: "Unknown resource." };
+const UNKNOWN = { code: -32602, message: "Unknown resource. Call resources/list for the current URI." };
 test("resources/read serves the current and earlier panel URIs only", async () => {
   const [{ uri }] = (await rpc("resources/list", {})).result.resources;
   const current = (await rpc("resources/read", { uri })).result.contents[0];

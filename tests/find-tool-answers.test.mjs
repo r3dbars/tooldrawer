@@ -216,10 +216,20 @@ test("a retired tool is explained and never swapped for an unrelated panel", asy
     assert.deepEqual(suggestions.map((s) => s.id), [nearest], name);
   }
   assert.match((await open("caption")).message, /words on a video, use Add Captions\. Speech to Text .*SRT/);
-  assert.match((await open("redact", "/mcp/claude")).error.message, /^ToolDrawer no longer has Redact/);
   for (const { id, name, mcpToolName } of [...DRAWERS, ...TOOLS_CATALOG]) {
     for (const known of [id, name, mcpToolName]) assert.equal(retiredTool(known), null, `${known} is live`);
   }
+});
+
+test("an unknown tool ID gets the IDs to open instead, the same on both servers", async () => {
+  const unknown = await open("canary");
+  assert.equal(unknown.status, "not_found");
+  assert.match(unknown.message, /suggested IDs, or call find_tool/);
+  assert.ok(!JSON.stringify(unknown).includes("canary"));
+  assert.deepEqual(unknown.suggestions, TOOLS_CATALOG.map(({ id, mcpToolName }) => ({ id, mcpToolName })));
+  assert.deepEqual((await open("photo")).suggestions.map((s) => s.id), ["cutout", "upscale"], "near matches come alone");
+  for (const id of ["canary", "photo", "redact"])
+    assert.deepEqual(await open(id, "/mcp/claude"), { ...await open(id), drawerUrl: "https://tooldrawer.app/claude/home" }, id);
 });
 
 test("a call by its name on the local server says which call works here", async () => {

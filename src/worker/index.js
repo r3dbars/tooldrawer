@@ -154,7 +154,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "upscale",
-    "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG or WebP up to 0.6 megapixels; detail can alter small lettering."
+    "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG or WebP up to 0.6 megapixels and 1,024 px per side; detail can alter small lettering."
   ),
   drawerTool(
     "edit_video",
@@ -248,7 +248,7 @@ const CALLABLE_TOOLS = [
         voice: {
           type: "string",
           enum: KOKORO_VOICES,
-          description: "Optional voice ID for tool_id voice, such as af_heart. Other tools ignore it.",
+          description: "Optional voice ID, such as af_heart. Only for tool_id voice.",
         },
       },
       required: ["tool_id"],
@@ -331,7 +331,7 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
         properties: {
           tool_id: { type: "string", enum: ["home", ...directoryIds], description: `home for the library, or a tool ID: ${directoryIds.slice(0, -1).join(", ")} or ${directoryIds.at(-1)}.` },
           text: { type: "string", description: OPEN_TOOL_TEXT_DESCRIPTION },
-          voice: { type: "string", enum: KOKORO_VOICES, description: "Optional voice ID for tool_id voice, such as af_heart. Other tools ignore it." },
+          voice: { type: "string", enum: KOKORO_VOICES, description: "Optional voice ID, such as af_heart. Only for tool_id voice." },
         },
       };
     }
@@ -345,7 +345,7 @@ const LIVE_TOOLS = CATALOG_LIST.filter((tool) => tool && tool.status === "live")
 // on /mcp/claude the reply's own webUrl opens the chat version, which stops at 3×.
 const CLI_LIMITS = {
   upscale: "The panel and the local command enlarge up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
-  "edit-video": VIDEO_CLI_SCOPE,
+  "edit-video": `${VIDEO_CLI_SCOPE} The command needs tooldrawer ${CLI_SINCE["edit-video"]} or later and Google Chrome, normally on a Mac or Windows computer.`,
   "reframe-video": REFRAME_CLI_NEEDS,
 };
 const cliLimits = tool => CLI_LIMITS[tool.id] ? " " + CLI_LIMITS[tool.id] : "";
@@ -641,10 +641,10 @@ function buildLiveToolPayload(...args) {
   return payload;
 }
 
-function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice) {
+function buildLivePanelPayload(tool, args, origin, focused) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
-    const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
+    const voice = normalizeVoice(args.voice);
     const webUrl = focused ? origin + "/claude/voice" : buildVoiceWebUrl(origin, text, voice);
     const hasText = text.trim().length > 0;
     const handoff = !hasText || webUrl.includes("#") ? ""
@@ -792,51 +792,33 @@ function unknownCallMessage(name) {
   if (name === localBatch.call.name) return `Unknown tool. ${name} is on the local server only, in tooldrawer ${BATCH_SINCE} or later. To process many files in a terminal, run ${localBatch.cliCommand}`;
   const tool = getToolById(name);
   if (!tool) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
-  const localCli = LOCAL_CLI_EXAMPLES[tool.id];
-  const file = tool.id === "voice" ? "" : " It takes no file path: the user picks the file in its panel." + (localCli ? ` To process a local file in a terminal, run ${localCli}` : "");
-  return `Unknown tool. On this server the call is ${tool.mcpToolName}.${file}`;
+  return `Unknown tool. On this server the call is ${tool.mcpToolName}.${tool.id === "voice" ? "" : " " + fileHelp(tool)}`;
 }
 
-function buildOpenToolPayload(args, origin, focused, resolvedTool) {
-  const toolId = typeof args.tool_id === "string" ? args.tool_id.trim() : "";
-  const tool = resolvedTool !== undefined ? resolvedTool : getToolById(toolId);
+function fileHelp(tool) {
+  const localCli = LOCAL_CLI_EXAMPLES[tool.id];
+  return "It takes no file path: the user picks the file in its panel." + (localCli ? ` To process a local file in a terminal, run ${localCli}` : "");
+}
 
-  if (tool && tool.status === "live") {
-    return { withUi: true, payload: buildLiveToolPayload(tool, args, origin, focused) };
-  }
+// What a call does accept, for a caller that sent something else.
+function argumentHelp(name, props) {
+  const keys = Object.keys(props);
+  return keys.length ? `${name} takes only these arguments: ${keys.join(", ")}.` : `${name} takes no arguments. ${fileHelp(getToolById(name))}`;
+}
+const VOICE_HELP = `voice must be one of ${KOKORO_VOICES.join(", ")}. Omit it for ${DEFAULT_VOICE}.`;
 
-  const liveTools = LIVE_TOOLS.map((t) => summarizeLiveTool(t, origin, false));
-  const drawerUrl = `${origin}/#drawer`;
-
+// open_tool with an ID this server does not serve. Names what to open instead, and never repeats the ID.
+function unknownToolPayload(toolId, origin, focused) {
   const retired = retiredTool(toolId);
-  if (retired) {
-    return {
-      withUi: false,
-      payload: {
-        status: "not_found",
-        tool_id: toolId,
-        message: `${retired.message} ${retired.nearest ? "Open it only if that result is what the user wants." : "No other ToolDrawer tool makes this result, so tell the user it is not available."}`,
-        suggestions: retired.nearest ? [summarizeLiveTool(getToolById(retired.nearest), origin, false)] : [],
-        comingSoon: [],
-        drawerUrl,
-      },
-    };
-  }
-
-  const search = searchCatalog(toolId) || {};
-  const liveMatches = Array.isArray(search.liveMatches) ? search.liveMatches : [];
+  const near = retired ? LIVE_TOOLS.filter(t => t.id === retired.nearest) : searchCatalog(toolId).liveMatches;
+  const suggestions = near.length || retired ? near : LIVE_TOOLS;
   return {
-    withUi: false,
-    payload: {
-      status: "not_found",
-      tool_id: toolId,
-      message: toolId
-        ? `ToolDrawer has no tool with id "${toolId}". Call open_tool again with one of the suggested tool_id values, or call find_tool to search.`
-        : "open_tool needs a tool_id. Pick one of the suggested tool_id values, or call find_tool to search.",
-      suggestions: (liveMatches.length > 0 ? liveMatches.map((t) => summarizeLiveTool(t, origin, false)) : liveTools),
-      comingSoon: [],
-      drawerUrl,
-    },
+    status: "not_found",
+    message: retired ? `${retired.message} ${retired.nearest ? "Open it only if that result is what the user wants." : "No other ToolDrawer tool makes this result, so tell the user it is not available."}`
+      : `${toolId ? "This server has no tool with that ID" : "open_tool needs a tool_id"}. Call open_tool again with one of the suggested IDs, or call find_tool to search.`,
+    suggestions: suggestions.filter(t => !focused || DIRECTORY_ID_SET.has(t.id)).map(t => ({ id: t.id, mcpToolName: t.mcpToolName })),
+    comingSoon: [],
+    drawerUrl: focused ? origin + "/claude/home" : origin + "/#drawer",
   };
 }
 
@@ -1180,7 +1162,7 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
             // Without a script, the empty voice panel is the way forward.
             if (name === "read_aloud" && toolMap.has("open_tool"))
               return jsonRpcError(id, -32602, "read_aloud requires text. Pass the words to speak, or call open_tool with tool_id voice to open an empty Text to Speech panel.");
-            return jsonRpcError(id, -32602, `${name} requires ${key}.`);
+            return jsonRpcError(id, -32602, `${name} requires ${key}: ${schema.properties[key].description}`);
           }
         }
       }
@@ -1193,7 +1175,7 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
           if (key === "hint" && (name === "transcribe_audio" || name === "open_tool")) continue;
           if (key === "youtube_url" && name === "transcribe_audio")
             return jsonRpcError(id, -32602, "transcribe_audio takes no arguments. Choose a recording in the panel.", "unsupported_key");
-          return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
+          return jsonRpcError(id, -32602, argumentHelp(name, props));
         }
         argCount++;
         if (typeof args[key] !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
@@ -1208,15 +1190,8 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
       }
 
       if (name === "read_aloud") {
-        // Only the direct call declares a voice enum. open_tool retains its default fallback.
-        let resolvedVoice = DEFAULT_VOICE;
-        if (args.voice !== undefined) {
-          resolvedVoice = normalizeVoice(args.voice);
-          if (!resolvedVoice) {
-            return jsonRpcError(id, -32602, "Choose a supported Kokoro voice or omit voice for the default.");
-          }
-        }
-        return jsonRpcOkPayload(id, buildLiveToolPayload(VOICE_TOOL, args, origin, focused, resolvedVoice), true, focused, callId);
+        if (!normalizeVoice(args.voice)) return jsonRpcError(id, -32602, VOICE_HELP);
+        return jsonRpcOkPayload(id, buildLiveToolPayload(VOICE_TOOL, args, origin, focused), true, focused, callId);
       }
 
       // transcribe_audio declares no inputs, so any argument was rejected above.
@@ -1238,21 +1213,15 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
           return replyCachedLaunch(id, origin, focused, HOME_TOOL, callId);
         }
         const tool = getToolById(normalizedId);
-        if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, retiredTool(normalizedId)?.message ?? "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
-        const direct = tool?.mcpToolName ? toolMap.get(tool.mcpToolName) : undefined;
-        if (direct && argCount > 1) {
-          const directProps = direct.inputSchema.properties;
-          for (const key in args) {
-            if (Object.hasOwn(args, key) && key !== "tool_id" && !Object.hasOwn(directProps, key)) {
-              return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.", "unsupported_key");
-            }
-          }
-        }
-        if (tool && tool.status === "live" && argCount === 1) {
-          return replyCachedLaunch(id, origin, focused, tool, callId);
-        }
-        const { withUi, payload } = buildOpenToolPayload(args, origin, focused, tool);
-        return jsonRpcOkPayload(id, payload, withUi, focused, callId);
+        // An ID this server does not serve opens no panel.
+        const direct = tool && toolMap.get(tool.mcpToolName);
+        if (!direct) return jsonRpcOkPayload(id, unknownToolPayload(normalizedId, origin, focused), false, focused, callId);
+        if (argCount === 1) return replyCachedLaunch(id, origin, focused, tool, callId);
+        const inputs = direct.inputSchema.properties;
+        if (Object.keys(props).some((key) => key !== "tool_id" && Object.hasOwn(args, key) && !Object.hasOwn(inputs, key)))
+          return jsonRpcError(id, -32602, `open_tool takes only tool_id for ${tool.id}. ${fileHelp(tool)}`, "unsupported_key");
+        if (!normalizeVoice(args.voice)) return jsonRpcError(id, -32602, VOICE_HELP);
+        return jsonRpcOkPayload(id, buildLiveToolPayload(tool, args, origin, focused), true, focused, callId);
       }
 
       return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
@@ -1266,7 +1235,7 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
 
     case "skills/get": {
       const entry = skillByUri.get(params?.uri);
-      if (!entry) return jsonRpcError(id, -32602, "Unknown skill.");
+      if (!entry) return jsonRpcError(id, -32602, "Unknown skill. Call skills/list for the URIs.");
       return jsonRpcOkRaw(id, JSON.stringify({ resultType: "complete", skill: entry.skill }));
     }
 
@@ -1281,7 +1250,7 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
       const entrySkill = skillByUri.get(uri);
       if (entrySkill) return jsonRpcOkRaw(id, JSON.stringify({ contents: [entrySkill.content] }));
       if (focused ? typeof uri !== "string" || !FOCUSED_UI_URI_RE.test(uri) : !isSupportedUiUri(uri)) {
-        return jsonRpcError(id, -32602, "Unknown resource.");
+        return jsonRpcError(id, -32602, "Unknown resource. Call resources/list for the current URI.");
       }
       const host = focused ? "claude" : getHostHint();
       const entry = await getResourceEntry(origin, pathname, host, focused, search);
