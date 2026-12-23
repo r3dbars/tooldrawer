@@ -848,6 +848,7 @@ async function main() {
       const names = tools.map((tool) => tool.name).sort();
       const expected = mcpNames(catalog);
       if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`MCP lists ${names.join(", ")}; expected ${expected.join(", ")}.`);
+      const contracts = (await cli(["schema"])).json.tools;
       const problems = [];
       for (const tool of tools) {
         if (!tool.description) problems.push(`${tool.name}: no description`);
@@ -856,8 +857,7 @@ async function main() {
           if (required !== "inputs,outputDir,steps") problems.push(`${tool.name}: required ${required}`);
           continue;
         }
-        const { jsonSchema, mcpEmptyInput } = catalog.find((item) => item.mcpName === tool.name);
-        const entry = jsonSchema.input;
+        const { input: entry, mcpEmptyInput } = contracts.find((item) => item.mcpName === tool.name);
         const keys = (schema) => Object.keys(schema.properties ?? {}).sort().join(",");
         if (keys(tool.inputSchema) !== keys(entry)) problems.push(`${tool.name}: properties ${keys(tool.inputSchema)} vs catalog ${keys(entry)}`);
         const req = (schema) => [...(schema.required ?? [])].sort().join(",");

@@ -534,11 +534,22 @@ const COMMAND_HELP = {
   ].join("\n"),
 };
 
+// What `list` says about a tool. `schema` says the same, then prints its input
+// and output schemas, so the catalog's sentences about those go by other names.
+const aboutTool = ({ jsonSchema, input, output, ...tool }) => ({
+  ...tool,
+  inputSummary: input,
+  outputSummary: output,
+  help: `tooldrawer ${tool.cliName} --help`,
+  composition: compositionFor(tool.cliName) ?? undefined,
+});
+const toolContract = (tool) => ({ ...aboutTool(tool), ...tool.jsonSchema });
+
 function formatHumanList() {
   const lines = [`ToolDrawer local tools (v${VERSION})`, ""];
-  for (const tool of LOCAL_TOOLS) {
+  for (const tool of [...LOCAL_TOOLS, BATCH]) {
     lines.push(`${tool.cliName}  (MCP: ${tool.mcpName}) — ${tool.title}`);
-    lines.push(`  Model:   ${tool.model} (${tool.approxSize})`);
+    if (tool.model) lines.push(`  Model:   ${tool.model} (${tool.approxSize})`);
     lines.push(`  Summary: ${tool.summary}`);
     lines.push(`  Example: ${tool.exampleCli}`);
     lines.push("");
@@ -650,8 +661,8 @@ async function executeCli(args, io) {
               name: "tooldrawer",
               version: VERSION,
               count: LOCAL_TOOLS.length,
-              batch: BATCH,
-              tools: LOCAL_TOOLS.map((tool) => ({ ...tool, composition: compositionFor(tool.cliName) })),
+              batch: aboutTool(BATCH),
+              tools: LOCAL_TOOLS.map(aboutTool),
             }),
           );
         } else {
@@ -681,59 +692,20 @@ async function executeCli(args, io) {
         if (positionals.length === 1) {
           const tool = ["batch", "run_batch"].includes(positionals[0]) ? BATCH : findTool(positionals[0]);
           if (!tool) throw unknownToolError(positionals[0]);
-          writeOut(
-            JSON.stringify(
-              {
-                ok: true,
-                id: tool.id,
-                cliName: tool.cliName,
-                mcpName: tool.mcpName,
-                title: tool.title,
-                model: tool.model,
-                approxSize: tool.approxSize,
-                summary: tool.summary,
-                exampleCli: tool.exampleCli,
-                ...(tool !== BATCH && { composition: compositionFor(tool.cliName) }),
-                input: tool.jsonSchema.input,
-                output: tool.jsonSchema.output,
-                jsonSchema: tool.jsonSchema,
-              },
-              null,
-              2,
-            ),
-          );
+          writeOut(JSON.stringify({ ok: true, ...toolContract(tool) }));
           return EXIT_CODES.OK;
         }
 
-        const toolsMap = {};
-        for (const tool of LOCAL_TOOLS) {
-          toolsMap[tool.id] = {
-            id: tool.id,
-            cliName: tool.cliName,
-            mcpName: tool.mcpName,
-            title: tool.title,
-            model: tool.model,
-            approxSize: tool.approxSize,
-            summary: tool.summary,
-            exampleCli: tool.exampleCli,
-            composition: compositionFor(tool.cliName),
-            input: tool.jsonSchema.input,
-            output: tool.jsonSchema.output,
-          };
-        }
         writeOut(
-          JSON.stringify(
-            {
-              ok: true,
-              $schema: "https://json-schema.org/draft/2020-12/schema",
-              name: "tooldrawer",
-              version: VERSION,
-              tools: toolsMap,
-              batch: BATCH,
-            },
-            null,
-            2,
-          ),
+          JSON.stringify({
+            ok: true,
+            $schema: "https://json-schema.org/draft/2020-12/schema",
+            name: "tooldrawer",
+            version: VERSION,
+            count: LOCAL_TOOLS.length,
+            batch: toolContract(BATCH),
+            tools: LOCAL_TOOLS.map(toolContract),
+          }),
         );
         return EXIT_CODES.OK;
       }

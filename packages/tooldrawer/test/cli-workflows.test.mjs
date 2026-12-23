@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import { LOCAL_TOOLS, findTool } from "../src/catalog.mjs";
+import { BATCH, LOCAL_TOOLS, findTool } from "../src/catalog.mjs";
+import { compositionFor } from "../src/core/composition.mjs";
 import { encodeWav } from "../src/shared/encode-wav.js";
 
 process.env.TOOLDRAWER_DIAGNOSTICS = "0";
@@ -106,23 +107,30 @@ describe("saved results", () => {
   });
 });
 
-describe("composition", () => {
-  it("is in list and both schema forms for every tool", async () => {
-    const { compositionFor } = await import("../src/core/composition.mjs");
-    const { tools } = (await json(["list", "--json"])).body;
-    const all = (await json(["schema"])).body.tools;
-    assert.equal(tools.length, 7);
-    const batch = (await json(["list", "--json"])).body.batch;
-    assert.equal(batch.mcpName, "run_batch");
-    assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, tools.map(t => t.cliName));
-    assert.deepEqual((await json(["schema", "batch"])).body.jsonSchema, batch.jsonSchema);
-    for (const tool of tools) {
-      const expected = compositionFor(tool.cliName);
-      assert.ok(expected, tool.cliName);
-      assert.deepEqual(tool.composition, expected);
-      assert.deepEqual(all[tool.id].composition, expected);
-      assert.deepEqual((await json(["schema", tool.cliName])).body.composition, expected);
+describe("list and schema", () => {
+  it("describe a tool the same way and print each schema once", async () => {
+    const list = await json(["list", "--json"]);
+    assert.ok(list.stdout.length < 10_000, `list --json is ${list.stdout.length} characters`);
+    const listed = [...list.body.tools, list.body.batch];
+    const all = await json(["schema"]);
+    const catalog = [...LOCAL_TOOLS, BATCH];
+    assert.deepEqual(listed.map((tool) => tool.mcpName), catalog.map((tool) => tool.mcpName));
+
+    for (const [i, tool] of listed.entries()) {
+      assert.deepEqual(tool.composition ?? null, compositionFor(tool.cliName));
+      for (const name of [tool.cliName, tool.mcpName]) {
+        const { stdout, body } = await json(["schema", name]);
+        assert.deepEqual(body, { ok: true, ...tool, ...catalog[i].jsonSchema });
+        assert.equal(stdout, `${JSON.stringify(body)}\n`, "no spaces an agent has to read");
+      }
     }
+    assert.deepEqual([...all.body.tools, all.body.batch], listed.map((tool, i) => ({ ...tool, ...catalog[i].jsonSchema })));
+  });
+
+  it("name every command to people", async () => {
+    const { stdout } = await run(["list"]);
+    for (const { cliName, mcpName } of [...LOCAL_TOOLS, BATCH]) assert.ok(stdout.includes(`${cliName}  (MCP: ${mcpName})`), cliName);
+    assert.doesNotMatch(stdout, /undefined/);
   });
 });
 

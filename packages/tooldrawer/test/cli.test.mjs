@@ -153,7 +153,7 @@ describe("tooldrawer CLI contract", () => {
     assert.ok(Array.isArray(data.tools), "tools must be an array");
     assert.equal(data.tools.length, 7, `expected 7 tools, got ${data.tools.length}`);
     const speech = data.tools.find(tool => tool.id === "speak");
-    assert.match(speech.input, /0\.5–2\.0/);
+    assert.match(speech.inputSummary, /0\.5–2\.0/);
 
     const names = new Set(
       data.tools.flatMap((t) =>
