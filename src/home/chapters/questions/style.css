@@ -1,0 +1,90 @@
+/* The plain list: a heading and the page's ordinary wide drawers. It is here without 3D, and on a screen that is too low for a wall, such as a phone on its side. */
+.questions h2{margin-bottom:clamp(28px,4svh,56px)}
+.questions [data-slots]{display:grid;gap:24px 10px;align-items:start}
+@media(min-width:900px){.questions [data-slots]{grid-template-columns:1fr 1fr}}
+.questions:not(.wall) :is([role=group],.front>i){display:none}
+.questions .body{text-wrap:pretty}
+.questions .body a{white-space:nowrap}
+.flat .questions,html:not(.js) .questions{height:auto}
+.flat .questions>.pin,html:not(.js) .questions>.pin{position:relative;height:auto;overflow:visible;padding-block:120px}
+.flat .questions .slot{scroll-margin-top:100px}
+@media(max-height:519px){
+  .questions.ch{height:auto}
+  .questions>.pin{position:relative;height:auto;overflow:visible;padding-block:120px}
+  .questions .slot{scroll-margin-top:100px}
+}
+/* Until the wall is built, a link to one of its drawers has to end up where it will hang: at the top of the chapter. */
+@media(min-height:520px){html.js:not(.flat) .questions:not(.wall) .slot{position:absolute;inset:0 0 auto}}
+
+/* The wall. index.js hangs every label on its drawer; the drawers themselves are drawn on the stage. --lw and --lh are the size of a label, --n is one pixel of the pattern. */
+.questions.wall .pin{cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+.questions.wall .in{position:static}
+.questions.wall [data-slots]{display:block}
+.questions.wall .slot{position:static;outline:none} /* no height, so a link to a drawer stops where the whole wall is on the screen */
+.questions.wall .slot[hidden]{display:none}
+.questions.wall :is(.front,.tray){position:absolute;left:0;top:0;margin:0;translate:none}
+.questions.wall .front::after{display:none}
+/* A label. paper.js gives it its colours, because its paper goes out while you read another answer. */
+.questions.wall .answer>.front{display:grid;place-content:center;isolation:isolate;width:var(--lw);height:var(--lh);min-height:0;padding:0 max(6px,(var(--lw) - 9.3em)/2);border-radius:calc(var(--n)*2);box-shadow:0 0 0 4px #050506;text-align:center;font-size:clamp(17px,1.180*var(--v),24px);font-weight:560;line-height:1.160;letter-spacing:-.025em;text-wrap:balance;transition:none}
+.questions.wall .answer>.front>i{position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--ink)}
+.questions.wall #q-top>.front{width:max-content;height:auto;padding:.23em .36em .29em;font-size:calc(4.250*var(--v));font-weight:580;line-height:1;letter-spacing:-.055em;white-space:nowrap}
+.questions.wall .blank>.front{min-height:0;padding:0;background:none;border-radius:12px;outline-offset:-8px}
+
+/* What stands up in an open drawer. The box is cut off at its lower edge, which is where the front of the drawer is, so everything in it reaches a little further down. */
+.questions.wall .slot>.tray{display:block;z-index:3;width:max-content;background:none;border-radius:0;clip-path:inset(-60px -60px 0);transition:none}
+.questions.wall .slot>.tray>div{display:block;overflow:visible}
+.questions.wall .slot>.tray .body{padding:0}
+.questions.wall .answer>.tray{width:clamp(330px,30*var(--v),560px);cursor:auto;user-select:text;-webkit-user-select:text}
+.questions.wall #q-top>.tray{width:max-content}
+.questions.wall .answer>.tray .body{position:relative;padding:28px 32px 34px;background:var(--ink);border-radius:6px 6px 0 0;font-size:clamp(17px,1.390*var(--v),25px);line-height:1.420;letter-spacing:-.018em}
+.questions.wall .answer>.tray .body::after{content:"";position:absolute;inset:calc(100% - 1px) 0 auto;height:40px;background:var(--ink)}
+.questions.wall .note{background:var(--ink);margin-bottom:-14px;padding:.6em .9em 1.500em;font-weight:560;font-size:clamp(15px,1.390*var(--v),30px);letter-spacing:-.025em;rotate:-4deg}
+/* The bulb and the scissors are drawn on the stage. This is the room they take. */
+.questions.wall #q-bulb .body{width:calc(8*var(--v));height:calc(12.500*var(--v))}
+.questions.wall #q-scissors .body{display:grid;place-items:end;width:calc(15.600*var(--v));height:calc(13.800*var(--v))}
+.questions.wall #q-scissors .note{max-width:6.500em;padding-inline:.7em;line-height:1.220}
+
+/* Justin. --j is one pixel of him, and that is always a whole number of pixels of the pattern. He has strips of three drawings for his hair, his eyes and his mouth, and one more for the hair that sticks out while the drawer is shut. justin.js moves him. */
+.questions.wall #q-justin>.tray{clip-path:none;pointer-events:none}
+.questions.wall #q-justin:not(.open)>.tray{z-index:1} /* his hair is behind an answer that opens in front of it */
+.questions.wall #q-justin .body{position:relative;width:calc(78*var(--j));height:calc(93*var(--j))}
+.questions.wall #q-justin i{position:absolute;background-size:100% 100%;image-rendering:pixelated}
+.questions.wall .hole{left:calc(2*var(--j));bottom:0;width:calc(74*var(--j));height:calc(67*var(--j));overflow:clip;visibility:visible} /* the opening of the drawer. His hair looks out of it when the drawer is shut. */
+.questions.wall .tuft{inset:auto 0 0;height:calc(26*var(--j));background-image:url(asset:tuft.webp)}
+.questions.wall .ember{filter:brightness(.42)} /* his hair outside the light, as dark as a handle there */
+.questions.wall .him{inset:0;background-image:url(asset:justin.webp)}
+.questions.wall #q-justin :is(.tuft,.hair,.eyes,.mouth){background-size:100% 300%}
+.questions.wall .hair{inset:0 0 auto;height:calc(18*var(--j));background-image:url(asset:hair.webp)}
+.questions.wall .eyes{left:calc(24*var(--j));top:calc(34*var(--j));width:calc(28*var(--j));height:calc(15*var(--j));background-image:url(asset:eyes.webp)}
+.questions.wall .mouth{left:calc(31*var(--j));top:calc(50*var(--j));width:calc(11*var(--j));height:calc(6*var(--j));background-image:url(asset:mouth.webp)}
+.questions.wall .hands{visibility:visible;left:calc(2*var(--j));top:calc(100% - 3*var(--j));width:calc(74*var(--j));height:calc(7*var(--j));background-image:url(asset:hands.webp)} /* over the edge of the front */
+/* What he says: a white sheet with corners cut in steps and a tail, all in his pixels, and a black line around it. It grows out of the tail in three hard steps, and the words come with the last one. */
+.questions.wall .says{--x:calc(2*var(--j));position:absolute;inset:0 0 auto;filter:drop-shadow(var(--x) 0 #050506) drop-shadow(calc(-1*var(--x)) 0 #050506) drop-shadow(0 var(--x) #050506) drop-shadow(0 calc(-1*var(--x)) #050506)}
+.questions.wall .says span{--t:0px;--r:0px;--l:0px;--tail:calc(42*var(--j));
+  display:grid;place-content:center;height:calc(28*var(--j));padding-bottom:calc(9*var(--j));background:var(--ink);color:#0a0a0c;font-size:calc(10*var(--j));font-weight:580;line-height:1;letter-spacing:-.04em;white-space:nowrap;
+  --x1:var(--l);--x2:calc(var(--l) + var(--x));--x3:calc(var(--l) + 3*var(--x));--x4:calc(100% - var(--r) - 3*var(--x));--x5:calc(100% - var(--r) - var(--x));--x6:calc(100% - var(--r));
+  --y1:var(--t);--y2:calc(var(--t) + var(--x));--y3:calc(var(--t) + 3*var(--x));--y4:calc(7*var(--x));--y5:calc(9*var(--x));--y6:calc(10*var(--x));
+  clip-path:polygon(var(--x1) var(--y3),var(--x2) var(--y3),var(--x2) var(--y2),var(--x3) var(--y2),var(--x3) var(--y1),var(--x4) var(--y1),var(--x4) var(--y2),var(--x5) var(--y2),var(--x5) var(--y3),var(--x6) var(--y3),
+    var(--x6) var(--y4),var(--x5) var(--y4),var(--x5) var(--y5),var(--x4) var(--y5),var(--x4) var(--y6),
+    calc(var(--tail) + 4*var(--x)) var(--y6),calc(var(--tail) + 4*var(--x)) calc(11*var(--x)),calc(var(--tail) + 3*var(--x)) calc(11*var(--x)),calc(var(--tail) + 3*var(--x)) calc(12*var(--x)),calc(var(--tail) + 2*var(--x)) calc(12*var(--x)),calc(var(--tail) + 2*var(--x)) calc(13*var(--x)),calc(var(--tail) + var(--x)) calc(13*var(--x)),calc(var(--tail) + var(--x)) 100%,var(--tail) 100%,var(--tail) var(--y6),
+    var(--x3) var(--y6),var(--x3) var(--y5),var(--x2) var(--y5),var(--x2) var(--y4),var(--x1) var(--y4))}
+.questions.wall .says:not([data-size="3"]) span{color:transparent}
+.questions.wall .says[data-size="2"] span{--t:calc(2*var(--x));--l:calc(8*var(--x));--r:calc(6*var(--x))}
+.questions.wall .says[data-size="1"] span{--t:calc(4*var(--x));--l:calc(17*var(--x));--r:calc(10*var(--x))}
+.questions.wall .says[data-size="0"]{visibility:hidden}
+
+@media(max-aspect-ratio:1/1){
+  .questions.wall .answer>.front{padding:0 10px;font-size:clamp(15px,4.100*var(--v),22px)}
+  .questions.wall #q-top>.front{font-size:calc(10.800*var(--v))}
+  .questions.wall :is(.answer,#q-top)>.tray{width:clamp(266px,76*var(--v),440px)}
+  .questions.wall .answer>.tray .body{padding:20px 22px 26px;font-size:clamp(16px,4.300*var(--v),24px);line-height:1.380}
+  .questions.wall #q-top>.tray .body{text-wrap:wrap} /* "ask Justin." may stand on a line of its own */
+  .questions.wall .note{font-size:clamp(16px,4.300*var(--v),24px)}
+  .questions.wall #q-bulb .body{width:calc(26*var(--v));height:calc(33*var(--v))}
+  .questions.wall #q-scissors .body{width:calc(44*var(--v));height:calc(42*var(--v))}
+}
+@media(max-height:700px){.questions.wall .answer>.tray .body{padding-block:20px 22px}}
+@media(max-aspect-ratio:1/1) and (max-height:700px){
+  .questions.wall .answer>.tray .body{padding-block:16px 14px}
+  .questions.wall #q-scissors .note{font-size:15px}
+}

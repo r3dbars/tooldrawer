@@ -1,0 +1,104 @@
+/* The chest: a chat box and three drawers under it, all the same width. Everything in the poster is sized in --v. */
+.ask,.ask-add{
+  --pin:max(100svh,520px); /* how tall the held screen is */
+  --w:calc(70*var(--v));--h:max(172px,15.7*var(--v));--mid:calc(.61*var(--pin)); /* the box: width, height, and where its middle is */
+  --gap:calc(.7*var(--v));--row:max(46px,4.3*var(--v));--curve:calc(1.7*var(--v));
+  --l:calc(2.4*var(--v));--r:calc(1.7*var(--v));--side:max(20px,1.7*var(--v));--pull:max(44px,3.05*var(--v));--top:calc(1.95*var(--v));--air:calc(.75*var(--v));--send:max(50px,3.4*var(--v));
+  --big:calc(2.7*var(--v));--mean:max(16px,2.05*var(--v));--fine:max(14.5px,1.2*var(--v));--label:max(16.5px,1.35*var(--v));--caret:max(2px,.2*var(--v));
+  --line:max(68px,4.75*var(--v));--stand:min(2.3*var(--line),204px); /* in a drawer: a row of the steps, and what stands next to them */
+  --stop:104px; /* where a drawer stops under the header when you go to it */
+}
+@media(max-aspect-ratio:1/1){.ask,.ask-add{
+  --w:min(90vw,120*var(--v));--h:max(178px,52.8*var(--v));--mid:calc(.56*var(--pin));
+  --gap:calc(2.3*var(--v));--row:max(46px,14.4*var(--v));--curve:calc(6.2*var(--v));
+  --l:calc(5.4*var(--v));--r:calc(4*var(--v));--side:max(16px,4.6*var(--v));--pull:max(44px,11.3*var(--v));--top:calc(4.6*var(--v));--air:4px;--send:max(50px,12.6*var(--v));
+  --big:max(18px,6.15*var(--v));--mean:max(16px,4.8*var(--v));--fine:clamp(14px,3.7*var(--v),16px);--label:max(16.5px,4.35*var(--v));--caret:max(2px,.6*var(--v));
+  --stand:calc(27*var(--v));--stop:68px;
+}}
+.ask h2{position:absolute;transform-origin:50% 0;left:0;right:0;top:max(96px,11.5%);text-align:center;font-size:calc(6.1*var(--v))}
+@media(max-aspect-ratio:1/1){.ask h2{top:max(86px,10%);font-size:calc(10.3*var(--v))}}
+@media(max-height:500px){.ask h2{top:90px;font-size:36px}} /* a phone on its side: the picture needs the room */
+
+/* ---------- the chat box: the front of the top drawer. index.js lays it on the 3D front. ---------- */
+.ask .place{position:absolute;left:calc(50% - var(--w)/2);top:calc(var(--mid) - var(--h)/2);width:var(--w);height:var(--h)}
+.ask .box{width:var(--w);height:var(--h);border-radius:var(--curve);background:var(--panel2);cursor:text}
+.ask .box:not([style*=matrix]){visibility:hidden} /* until it has been laid in its place */
+.ask .box:focus-within{box-shadow:inset 0 0 0 1px #3b3d49}.keys .ask .box:has(.field:focus){outline:2px solid var(--hot);outline-offset:4px}
+/* What is being asked: the film's words, and the visitor's own field in exactly the same place. */
+.ask :is(.you,.field){position:absolute;left:var(--l);right:var(--l);top:var(--top);font-size:var(--big);line-height:1.16;letter-spacing:-.042em;font-weight:520}
+.ask .you{text-wrap:balance}.ask .rest{visibility:hidden}.ask .hint .rest{visibility:inherit;color:var(--dim)}
+.ask .caret{position:relative}.ask .caret::after{content:"";position:absolute;left:.06em;top:.12em;width:var(--caret);height:1em;background:var(--hot)}.ask .hint .caret::after{left:-.13em}.ask .turn .caret::after{animation:ask-caret 1.1s steps(1) infinite}@keyframes ask-caret{55%{opacity:0}}
+.ask .field{display:block;width:calc(100% - 2*var(--l));height:calc(2*1.16*var(--big));margin:0;padding:0;border:0;border-radius:0;background:none;color:var(--ink);font-family:inherit;resize:none;outline:none;caret-color:var(--hot);overflow:hidden;opacity:0}
+.ask .field.on{opacity:1}.ask .field::placeholder{color:var(--dim);opacity:1}
+@media(max-aspect-ratio:1/1){.ask .field{height:calc(3*1.16*var(--big))}}
+/* Once it is sent: the request, small and quiet, and the answer under it. */
+.ask .said{position:absolute;left:var(--l);right:var(--l);top:var(--top)}
+.ask .sent{font-size:var(--fine);line-height:1.32;letter-spacing:-.015em;color:var(--dim);margin-bottom:var(--air);text-wrap:balance}
+.ask .they,.ask .article span{font-size:var(--mean);line-height:1.24;letter-spacing:-.034em;font-weight:500;text-wrap:balance}
+.ask .they span{display:block} /* what has opened, and under it what to do next */
+/* What George reads takes the place of the answer while he talks. */
+.ask .told{display:grid}.ask .they{grid-area:2/1}.ask .article{grid-area:2/1;display:grid}.ask .article span{grid-area:1/1;visibility:hidden}.ask .article b{font-weight:inherit;color:var(--dim)}.ask .article b.heard{color:inherit}.ask .article.on span.on{visibility:inherit}
+/* His button is next to the one that sends, and in the same place on every screen. It lies on top of the field. */
+.ask .play{position:absolute;z-index:1;right:calc(var(--side) + var(--pull)/2 + var(--send)/2 + 12px);bottom:calc(var(--r) + var(--send)/2 - 25px);visibility:hidden}.ask .play.on{visibility:inherit}
+.ask .mine{pointer-events:none}.ask .mine .sent{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ask .mine .go{display:none;min-height:44px;pointer-events:auto}.ask .mine .go.on{display:inline-flex}
+/* The lower line: which assistant this is, and the button. */
+.ask .who{position:absolute;left:var(--l);bottom:var(--r);height:var(--send);display:grid;align-items:center;font-size:var(--fine);letter-spacing:-.015em;color:var(--dim)}
+.ask .who span{grid-area:1/1;display:flex;align-items:center;gap:.6em;white-space:nowrap;visibility:hidden}.ask .who .on{visibility:inherit}.ask .who svg{width:1.3em;height:1.3em}
+.ask .send{position:absolute;right:calc(var(--side) + var(--pull)/2 - var(--send)/2);bottom:var(--r);width:var(--send);height:var(--send);color:#0a0a0c;display:grid;place-items:center}.ask .send::before{content:"";position:absolute;inset:0;border-radius:28%;background:var(--hot)}.ask .send>*,.ask .send::before{scale:var(--in,1)}
+@media(hover:hover){.ask .send:hover{translate:0 -2px}}
+.ask .send svg{grid-area:1/1;width:50%;height:50%;position:relative}.ask .send svg+svg,.ask .talking .send svg{visibility:hidden}.ask .talking .send svg+svg{visibility:inherit}
+
+/* ---------- the three drawers under it ---------- */
+/* The links in the held screen and the real drawers after it look the same and sit in the same place. */
+.ask .fronts{position:absolute;left:calc(50% - var(--w)/2);top:calc(var(--mid) + var(--h)/2 + var(--gap));width:var(--w);display:grid;gap:var(--gap)}
+.ask .front,.ask-add .front{min-height:var(--row);padding:0 var(--side) 0 var(--l);border-radius:min(16px,.6*var(--curve));font-size:var(--label);gap:20px}
+.ask .to,.ask-add .to{white-space:nowrap;display:flex;align-items:center;gap:.7em}.ask .to svg,.ask-add .to svg{width:1.3em;height:1.3em;flex:none}.ask .to svg path[fill],.ask-add .to svg path[fill]{fill:currentColor}
+/* On the stage the fronts, their handles and the inside are made of dots, and drawers.js moves them. Only the words are here, black on pale blue. */
+.js:not(.flat) :is(.ask,.ask-add) .front{background:none;color:#0a0a0c;translate:none;transition:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}.ask-add.pulls .front{cursor:grabbing}
+.js:not(.flat) :is(.ask,.ask-add) .front::after{display:none}
+.js:not(.flat) :is(.ask,.ask-add) .face{position:absolute;inset:0;display:flex;align-items:center;padding-left:var(--l);transform-origin:50% 50%;
+  background-image:linear-gradient(#0000,#0000)} /* The colours under the words are on the stage. An empty picture says so to tools that measure contrast. */
+/* The ring for the keyboard goes along with the front. On a white one it is black, and inside. */
+.js:not(.flat) :is(.ask,.ask-add) .front:focus-visible{outline:none}.js:not(.flat) :is(.ask,.ask-add) .front:focus-visible .face{border-radius:inherit;outline:2px solid var(--hot);outline-offset:4px}.js:not(.flat) .ask-add .front[aria-expanded=true]:focus-visible .face{outline-color:#0a0a0c;outline-offset:-7px}
+
+/* The real drawers come after the held screen, pulled up so that they arrive exactly on top of the links. */
+.ask-add{position:relative;z-index:1;width:var(--w);margin:calc(var(--mid) + var(--h)/2 + var(--gap) - var(--pin)) auto 0;padding-bottom:clamp(48px,7svh,80px);scroll-margin-top:calc(var(--mid) + var(--h)/2 + var(--gap))} /* a link to #add arrives at the end of the held part, with the whole chest in view */
+.ask-add .chest{position:relative;display:grid;gap:var(--gap)}.ask-add .slot{scroll-margin-top:var(--stop)}
+html.js:not(.flat) .ask-add:not(.on){pointer-events:none}html.js:not(.flat) .ask-add:not(.on) .chest{visibility:hidden} /* until then the links under them are the ones you press */
+.ask-add>.small{margin:40px auto 0;text-align:center;max-width:46em;text-wrap:balance}
+/* A drawer comes out toward you, so its front moves down and the inside is above it. What lies in it is fixed to the front and comes out with it.
+   drawers.js writes the height of the tray: how much of it is out. */
+.js:not(.flat) .ask-add .slot{display:flex;flex-direction:column-reverse}
+.js:not(.flat) .ask-add .tray{display:block;height:0;margin:0;border-radius:0;background:none;overflow:hidden;visibility:hidden;transition:none}.js:not(.flat) .ask-add .slot.out>.tray{visibility:inherit}
+.js:not(.flat) .ask-add .tray>div{height:100%}
+
+/* ---------- inside them: numbered steps, with the button or the address right where it is needed ---------- */
+.ask-add .slot>.tray .body{position:relative;padding:34px var(--l) 26px}.js:not(.flat) .ask-add .slot>.tray .body{padding:52px var(--l) 38px calc(var(--l) + .5*var(--v))}
+.ask-add .steps{counter-reset:step;font-size:clamp(16.5px,1.25*var(--v),22px);line-height:1.36;letter-spacing:-.018em;font-weight:500}
+.ask-add .steps li{display:grid;align-items:center;gap:10px 32px;min-height:var(--line);padding:9px 0;border-top:1px solid #0a0a0c38}.ask-add .steps li:first-child{border-top:0}
+.ask-add ol.steps li{counter-increment:step;grid-template-columns:1.5em minmax(0,1fr) auto;column-gap:0}.ask-add ol.steps li::before{content:counter(step)}
+.ask-add .steps p{text-wrap:pretty}.ask-add .steps b{font-weight:680}.ask-add .steps .whole{white-space:nowrap}.ask-add ol.steps :is(.btn,.cmd){margin-left:32px}
+.ask-add ul.steps li{padding:16px 0 20px}.ask-add ul.steps p{text-wrap:balance}.ask-add ul.steps li:first-child{padding-top:6px}.ask-add ul.steps .cmd{justify-self:start}.ask-add ul.steps code{white-space:normal;overflow-wrap:anywhere;padding-block:12px}
+.ask-add .tray .small{margin-top:14px;max-width:none;color:inherit;text-wrap:pretty}.ask-add ol.steps .small{grid-column:2/-1;margin:0}.ask-add .tray .small a{white-space:nowrap}
+/* What stands in a drawer has the lower right corner. The rows next to it end before they get there. */
+.ask-add .stand{display:none}.js:not(.flat) .ask-add .stand{display:block;position:absolute;right:var(--l);bottom:30px;width:var(--stand);height:var(--stand)}
+@media(min-width:900px){.js:not(.flat) .ask-add :is(ol.steps li:not(:has(.btn,.cmd)),ul.steps li:last-child,.how>.small){margin-right:calc(var(--stand) + 2.4*var(--v))}}
+@media(max-width:899px){
+  .ask-add ol.steps li{grid-template-columns:1.5em minmax(0,1fr);align-items:baseline;min-height:0;padding:14px 0}.ask-add ol.steps :is(.btn,.cmd){grid-column:1/-1;margin:2px 0 0}.ask-add ul.steps .cmd{justify-self:stretch}
+  .js:not(.flat) .ask-add .slot>.tray .body{padding:42px var(--l) 34px calc(var(--l) + 9px)}.ask-add .steps li:first-child{padding-top:0}.js:not(.flat) .ask-add .stand{bottom:20px}.js:not(.flat) .ask-add .how>.small{padding-right:calc(var(--stand) + 16px);min-height:calc(var(--stand) - 20px)}
+}
+/* On a phone the whole command is there to read, on as many lines as it needs, with the copy button under it. */
+@media(max-width:699px){.ask-add .cmd{flex-wrap:wrap;justify-content:flex-end;gap:0;padding:15px 7px 3px 18px}.ask-add .steps .cmd code{flex:1 0 100%;padding:0 11px 0 0;white-space:normal;overflow-wrap:anywhere;font-size:14.5px}}
+
+/* ---------- the requests and answers as plain text ---------- */
+/* Only for screen readers while the film shows them. Without the film, or without movement, everyone gets the list. George's button needs the stage. */
+.ask-add .script{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.ask-add .script .q{font-weight:560;letter-spacing:-.02em}.ask-add .script .a{color:var(--dim);margin-top:2px}.ask-add .script p{text-wrap:pretty}
+.ask-add .hear{display:none;min-height:44px;margin-top:12px}.ask-add .hear svg+svg,.ask-add .hear.on svg{display:none}.ask-add .hear.on svg+svg{display:block}
+:is(.flat,html:not(.js)) .ask-add [data-tool=voice] .a span+span{display:none}:is(.flat,html:not(.js)) .ask{height:auto}:is(.flat,html:not(.js)) .ask>.pin{position:static;height:auto;min-height:0;padding:140px 0 56px}:is(.flat,html:not(.js)) .ask h2{position:static}
+:is(.flat,html:not(.js)) .ask-add{margin-top:0;scroll-margin-top:var(--stop)}:is(.flat,html:not(.js)) .ask-add .chest{gap:calc(var(--gap) + 14px)} /* there a closed tray is tucked 14px under its front */
+:is(.flat,html:not(.js)) .ask-add .script{position:static;width:auto;height:auto;clip-path:none;display:grid;gap:26px 56px;grid-template-columns:repeat(auto-fit,minmax(min(100%,19em),1fr));margin-bottom:56px;padding-inline:var(--l)}
+@media(prefers-reduced-motion:reduce){
+  .js:not(.flat) .ask-add{display:flex;flex-direction:column}.js:not(.flat) .ask-add .script{order:1;position:static;width:auto;height:auto;clip-path:none;display:grid;gap:26px 56px;grid-template-columns:repeat(auto-fit,minmax(min(100%,19em),1fr));margin-top:64px;padding-inline:var(--l)}
+  .js:not(.flat) .ask-add .hear{display:inline-flex}
+}

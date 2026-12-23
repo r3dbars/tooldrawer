@@ -22,7 +22,7 @@ const focused = (page) =>
 
 for (const path of ["/", "/tools", "/voice"]) {
   test(`@craft keyboard skip link on ${path}`, async ({ page }) => {
-    await page.goto(path);
+    await page.goto(path === "/" ? "/#second" : path);
     await page.locator("body").focus();
     await page.keyboard.press("Tab");
     const first = await focused(page);

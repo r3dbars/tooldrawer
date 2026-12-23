@@ -71,15 +71,14 @@ const HEAD_P0 = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
+<link rel="preload" as="font" href="/fonts/inter-display.woff2" type="font/woff2" crossorigin>
 <title>${ESC_TITLE}</title>
 <meta name="description" content="${ESC_DESCRIPTION}">
 <link rel="canonical" href="`;
 
 const HEAD_P1 = `/">
 ${iconLinks}
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#101011" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#050506">
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="${ESC_OG_TITLE}">
 <meta property="og:description" content="${ESC_DESCRIPTION}">

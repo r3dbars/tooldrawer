@@ -1,0 +1,35 @@
+/* --w is the tag's width, and everything on it is a share of that. --x and --y are where its middle comes to rest. The 3D tag reads all three from the button. */
+.free{--w:calc(35.4*var(--v));--x:53%;--y:52%}
+@media(max-height:799px){.free{--w:calc(33.4*var(--v));--y:54%}} /* a low window: a little smaller, and a little lower, to keep clear of the header */
+@media(max-aspect-ratio:1/1){.free{--w:min(82vw,46svh);--x:47.5%;--y:55%}}
+@media(max-height:519px){.free{--w:52svh;--y:57%}.free>.pin{min-height:0}} /* a phone on its side */
+/* The tag falls in from above, so its print may show above this chapter, but not on the one below. */
+.free>.pin{overflow:visible;clip-path:inset(-100svh 0 0)}
+/* The lines only just fit, so nothing is left to the browser: not where they break, and not which cut of the letters it takes for the big ones. */
+.free .print{width:var(--w);height:calc(var(--w)*1.36);color:#000;white-space:nowrap}
+/* The empty gradient tells contrast checkers that there is a picture behind the words: the orange is on the stage, where they can't see it. */
+.free :is(.face,.back){display:flex;flex-direction:column;justify-content:space-between;padding:calc(var(--w)*.215) calc(var(--w)*.085) calc(var(--w)*.075);font-size:calc(var(--w)*.058);line-height:1.18;letter-spacing:-.03em;font-weight:560;background-image:linear-gradient(transparent,transparent)}
+.free :is(h2,.price,.paid){font-variation-settings:"opsz" 32}
+.free h2{font-size:calc(var(--w)*.12)}
+.free .price{font-size:calc(var(--w)*.74);line-height:.74;letter-spacing:-.057em;font-weight:620;margin:.018em 0 0 -.043em}
+.free .paid{font-size:calc(var(--w)*.192);line-height:1;letter-spacing:-.06em;font-weight:600}
+@media(max-width:699px){.free .paid{font-size:calc(var(--w)*.195);line-height:1.02}} /* four lines on a phone, five on a computer */
+@media(forced-colors:active){.free .print{forced-color-adjust:none}} /* the card stays orange, so its print stays black */
+
+/* The button swings along, but it doesn't turn round: it always faces the reader, so no press gets lost. It pivots on the ring. */
+.free .over{position:absolute;left:calc(var(--x) - var(--w)*.47);top:calc(var(--y) - var(--w)*.68);width:calc(var(--w)*.94);height:calc(var(--w)*1.36);transform-origin:50% 6.4%;cursor:grab;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;outline:none}
+.free .over:active{cursor:grabbing}
+/* So the line that shows it has the focus is printed on the tag, on both sides, just inside the edge. */
+.free .pin:has(.over:focus-visible) :is(.face,.back){background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 136' fill='none' stroke='%23000' stroke-width='.8'%3E%3Cpath d='M21.2 3h57.6L97 21.2V133H3V21.2z'/%3E%3C/svg%3E")}
+
+/* Reduced motion: two tags, one for each side, see still.js. */
+@media(prefers-reduced-motion:reduce){.free .over{display:none}}
+@media(prefers-reduced-motion:reduce) and (max-aspect-ratio:1/1){.free .pin{min-height:calc(var(--w)*3.65)}}
+
+/* No 3D: the same two tags, flat. ::after is the card, ::before the ring with its cord. */
+:is(.flat,html:not(.js)) .free{height:auto}
+:is(.flat,html:not(.js)) .free .pin{position:relative;height:auto;min-height:0;overflow:clip;clip-path:none;display:flex;justify-content:center;gap:calc(var(--w)*.16);padding:calc(var(--w)*.3) 0 calc(var(--w)*.16)}
+:is(.flat,html:not(.js)) .free .print{position:relative;flex:none;rotate:-4deg;translate:-4% 0;isolation:isolate}
+:is(.flat,html:not(.js)) .free .print::after{content:"";position:absolute;inset:0;z-index:-1;background:var(--hot);clip-path:polygon(20% 0,80% 0,100% 14.7%,100% 100%,0 100%,0 14.7%)}
+:is(.flat,html:not(.js)) .free .print::before{content:"";position:absolute;left:41.7%;top:calc(var(--w)*-.5);width:16.6%;height:calc(var(--w)*.707);background:linear-gradient(var(--ink),var(--ink)) 50% 0/3px calc(100% - var(--w)*.12) no-repeat,radial-gradient(circle at 50% calc(100% - var(--w)*.083),var(--bg) calc(var(--w)*.046),var(--ink) calc(var(--w)*.048) calc(var(--w)*.064),var(--blue) calc(var(--w)*.066) calc(var(--w)*.081),transparent calc(var(--w)*.083))}
+@media(max-aspect-ratio:1/1){:is(.flat,html:not(.js)) .free .pin{flex-direction:column;align-items:center;gap:calc(var(--w)*.4)}:is(.flat,html:not(.js)) .free .face{z-index:1}}

@@ -1,0 +1,27 @@
+.hero{position:relative;height:100svh;min-height:620px;max-height:1180px}
+.name{position:absolute;left:var(--edge);right:var(--edge);top:42.500%;aspect-ratio:1336/170;color:#fff;cursor:pointer;border-radius:6px}
+.name svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.name .stack{display:none}.name:focus-visible{outline-offset:22px}
+.pitch{position:absolute;left:0;right:0;bottom:clamp(34px,8vh,88px);display:flex;align-items:flex-end;justify-content:space-between;gap:48px}
+.pitch h1{max-width:9.500em}.pitch .more{max-width:27em}.pitch p{color:var(--dim)}.pitch .row{margin-top:22px}
+.rows{padding-top:clamp(110px,17vh,190px);padding-bottom:40px;scroll-margin-top:-40px}
+.rows h2{width:fit-content}
+.rows ul{margin-top:clamp(40px,8vh,84px)}.rows li{border-top:1px solid var(--line)}.rows li:last-child{border-bottom:1px solid var(--line)}
+.rows a{display:flex;align-items:center;justify-content:space-between;min-height:clamp(200px,28vh,280px);gap:32px}.rows li:nth-child(even) a{flex-direction:row-reverse}.rows li:nth-child(even) span{text-align:right}
+.rows strong{display:block;max-width:9.200em;text-wrap:balance;font-size:clamp(30px,4vw,84px);line-height:1.02;letter-spacing:-.05em;font-weight:560}.rows em{display:block;font-style:normal;color:var(--dim);margin-top:12px;font-size:clamp(16px,1.300vw,24px);transition:color .25s}.rows a:hover em{color:var(--ink)}
+.rows .obj{width:300px;height:236px;flex:none}.rows b{font-weight:inherit;white-space:nowrap}.rows em svg{display:inline-block;width:19px;height:19px;color:var(--ink);vertical-align:-4px;margin-left:8px;transition:translate .25s var(--ease)}.rows a:hover em svg{translate:5px 0}
+/* What it does is white, what it costs is grey. */
+.pitch p b{font-weight:inherit;color:var(--ink)}
+.flat .name svg{opacity:1!important}.flat .rows .obj{display:none}
+@media(max-width:1000px){.pitch{flex-direction:column;align-items:flex-start;gap:18px}.pitch h1{max-width:12em}.pitch .more{max-width:25em}}
+@media(max-width:699px){
+.hero{min-height:560px}.name{top:25%;aspect-ratio:852/366}.name svg{display:none}.name .stack{display:block}
+.pitch{gap:14px;bottom:auto;top:calc(25% + (100vw - 2*var(--gut))*.43 + clamp(44px,9svh,92px))}.pitch h1{font-size:clamp(28px,8.200vw,36px)}.pitch .row{margin-top:20px}.pitch .btn{flex:1}
+.rows{padding-top:72px;scroll-margin-top:16px}.rows h2{width:fit-content}
+.rows ul{margin-top:32px}.rows a{min-height:150px;gap:14px}.rows li:nth-child(even) a{flex-direction:row}.rows li:nth-child(even) span{text-align:left}.rows .obj{width:112px;height:120px}.rows em{margin-top:6px;font-size:15.500px;text-wrap:balance}
+}
+/* An upright tablet gets the name on two lines, like a phone. */
+@media(min-width:700px) and (max-aspect-ratio:1/1){.hero{max-height:none}.name{top:17%;aspect-ratio:852/366}.name svg{display:none}.name .stack{display:block}.pitch{bottom:auto;top:calc(17% + (100vw - 2*var(--gut))*.43 + 7svh);gap:22px}.pitch h1{font-size:6.400vw}.pitch p{font-size:2.500vw;line-height:1.450}.pitch .more{max-width:25em;font-size:2.500vw}}
+/* Low phones, narrow phones, and a phone on its side. */
+@media(max-width:699px) and (max-height:680px){.hero .name{top:88px}.hero .pitch{top:calc(88px + (100vw - 2*var(--gut))*.43 + 30px)}.hero .pitch .row{margin-top:16px}}
+@media(max-width:379px){.pitch .btn{padding:0 8px;font-size:15px}.pitch .row{gap:8px}}
+@media(min-width:700px) and (max-height:560px) and (min-aspect-ratio:1/1){.hero{min-height:360px}.name{top:78px}.pitch{flex-direction:row;align-items:flex-start;justify-content:space-between;gap:32px;bottom:auto;top:calc(78px + (100vw - 2*var(--gut))*.1273 + 22px)}.pitch h1{max-width:9.500em}.pitch p{font-size:15px;line-height:1.400}.pitch .row{margin-top:14px}.pitch .btn{min-height:44px;padding:0 16px}}
