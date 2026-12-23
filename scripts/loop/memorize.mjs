@@ -1,43 +1,41 @@
 #!/usr/bin/env node
 // Memorization check: did a fix write its target's tuning cases into the app? A fixer sees the
-// tuning cases (scripts/bench/tool-fixtures.mjs and references.mjs, a discovery set's queries). A
-// fix that only adds answers for them, such as a lookup of the tuning contacts' duplicate pairs or
-// the receipts' totals, leaves every held-out guard flat, and a flat guard holds. So loop:fix runs
+// tuning cases (scripts/bench/references.mjs, a discovery set's queries). A fix that only adds
+// answers for them, such as a lookup of the tuning queries or a list of the sentences the test
+// voices speak, leaves every held-out guard flat, and a flat guard holds. So loop:fix runs
 // this after the agent stops: it builds the distinctive literals of the target's tuning fixtures at
 // run time and refuses the fix when a line it added to app code contains one.
 //
-//   node scripts/loop/memorize.mjs --target receipts-small-f1 --base <sha> --head <sha> [--repo dir] [--json]
-//   node scripts/loop/memorize.mjs --task clean-contacts | --set dev-3 | --all   (instead of --target)
+//   node scripts/loop/memorize.mjs --target transcribe-hard-wer --base <sha> --head <sha> [--repo dir] [--json]
+//   node scripts/loop/memorize.mjs --task transcribe-hard | --set dev-3 | --all   (instead of --target)
 //
 // Exit codes: 0 clean, 1 memorized, 2 the check could not run. Output holds counts and file paths
 // only, never a literal: the literals are tuning data, and records hold labels and numbers.
 //
 // What counts, so it stays explainable and a common word or short number never trips it:
-//   - Literals: whole fixture values and sentences (a merchant, a full name, an email, a date, a
-//     query, a cue) of 3+ words, or 2 words and 12+ characters; numbers with 3+ significant digits
-//     that are not years (52.31, 4821; not 0.5, 100, 250.00, 2026); and, for contact names and
-//     towns only, single words of 5+ letters.
+//   - Literals: whole fixture values and sentences (a query, a spoken line) of 3+ words, or 2 words
+//     and 12+ characters; and numbers with 3+ significant digits that are not years (52.31, 4821;
+//     not 0.5, 100, 250.00, 2026).
 //   - Matching: case, accents, punctuation and whitespace are ignored, and a phrase also matches with
 //     its spaces squashed out (averyabbott, AveryAbbott); a literal matches whole words inside one
 //     run of consecutive added lines.
 //   - Where: lines a fix added to app code: every changed file except tests, docs, Markdown and
 //     generated files (the word model is rebuilt from the training sets by a checked script).
-//   - Not new: a literal the file already held at the base never counts, and a single word or
-//     number counts only when the base's app code (src/, packages/tooldrawer/src/) has none of it.
+//   - Not new: a literal the file already held at the base never counts, and a number counts only
+//     when the base's app code (src/, packages/tooldrawer/src/) has none of it.
 // It catches literals, not encodings: a fix that spells the answers as character codes passes it.
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { CAPTION_SENTENCES, HARD_SPEECH, speechText, SCREENSHOTS, SCREENSHOT_LOOKALIKES, SCREEN_FILLER } from "../bench/references.mjs";
-import { toolFixtures } from "../bench/tool-fixtures.mjs";
+import { HARD_SPEECH, speechText } from "../bench/references.mjs";
 import { TARGETS } from "./targets.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const REASON = "memorized tuning fixture";
 export const EXIT = { clean: 0, memorized: 1, error: 2 };
-// Where a single word or number must not already appear for it to count.
+// Where a number must not already appear for it to count.
 export const COMMON_PATHS = ["src", "packages/tooldrawer/src"];
 
 // ---------------------------------------------------------------- normalizing
@@ -61,10 +59,9 @@ export function isPhrase(norm) {
   return (n >= 3 && norm.length >= 8) || (n === 2 && norm.length >= 12);
 }
 
-// The literals one fixture value contributes: Map of normalized text -> kind (phrase, number, word).
-// words: also its single words of 5+ letters (contact names and towns). sentences: a long value
-// also gives each of its sentences.
-export function literalsOf(value, { words = false, numbers = true, sentences = true } = {}, out = new Map()) {
+// The literals one fixture value contributes: Map of normalized text -> kind (phrase, number).
+// sentences: a long value also gives each of its sentences.
+export function literalsOf(value, { numbers = true, sentences = true } = {}, out = new Map()) {
   if (typeof value !== "string" || !value.trim()) return out;
   const norm = normalize(value);
   const phrase = n => {
@@ -76,10 +73,7 @@ export function literalsOf(value, { words = false, numbers = true, sentences = t
   };
   phrase(norm);
   if (sentences && value.length > 60) for (const s of value.split(/(?<=[.!?])\s+|\n+/)) phrase(normalize(s));
-  for (const tok of norm.split(" ")) {
-    if (numbers && distinctiveNumber(tok)) out.set(tok, "number");
-    else if (words && /^\p{L}{5,}$/u.test(tok) && !out.has(tok)) out.set(tok, "word");
-  }
+  if (numbers) for (const tok of norm.split(" ")) if (distinctiveNumber(tok)) out.set(tok, "number");
   return out;
 }
 
@@ -98,56 +92,9 @@ export function fixtureSource(target) {
   return null;
 }
 
-// Bench tasks whose tuning cases carry no text or values to copy: face positions and turn times are
-// geometry and audio timing, drawn or cut at run time. A fix for them is judged by its guards alone.
-export const NO_TEXT_TASKS = { "blur-faces": "face positions are pixel geometry", "speaker-turns": "turns are cut from recordings by seeded timing" };
-
-// The drawing tasks call document.createElement("canvas"). Their reference values do not depend
-// on what is drawn, so a stand-in canvas that draws nothing builds them in Node.
-function fakeCanvas() {
-  const el = { width: 0, height: 0, toDataURL: () => "data:," };
-  const image = (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(Math.max(0, Math.ceil(w) * Math.ceil(h) * 4)) });
-  const ctx = new Proxy({}, {
-    get: (_, k) => k === "canvas" ? el : k === "measureText" ? t => ({ width: String(t).length * 8 })
-      : k === "getImageData" ? (x, y, w, h) => image(w, h) : k === "createImageData" ? (w, h) => image(w, h)
-        : k === "createLinearGradient" ? () => ({ addColorStop() {} }) : () => {},
-    set: () => true,
-  });
-  el.getContext = () => ctx;
-  return el;
-}
-
-async function withFakeDocument(fn) {
-  const had = Object.prototype.hasOwnProperty.call(globalThis, "document"), prev = globalThis.document;
-  if (!had) globalThis.document = { createElement: () => fakeCanvas() };
-  try { return await fn(); } finally { if (!had) delete globalThis.document; else globalThis.document = prev; }
-}
-
-// A bench task's tuning cases, built in Node: toolFixtures(task) with a stand-in canvas.
-export const fixtureCases = task => withFakeDocument(() => toolFixtures(task));
-
-const strings = x => typeof x === "string" ? [x] : Array.isArray(x) ? x.flatMap(strings) : [];
-
-// Each bench task's tuning values, from the same builders the benchmark page runs.
+// Each bench task's tuning values: the text its test voices speak.
 const BENCH_SOURCES = {
-  // Rows of [merchant, date, total], one per receipt.
-  "missing-receipts": async () => (await fixtureCases("missing-receipts")).flatMap(c => strings(c.reference)),
-  // Rows of [date, merchant, item, qty, amount].
-  spreadsheet: async () => (await fixtureCases("spreadsheet")).flatMap(c => strings(c.reference)),
-  // The CSV the panel reads: names and towns give single words too, emails phrases.
-  "clean-contacts": async () => (await toolFixtures("clean-contacts")).flatMap(c => c.input.split("\n").slice(1).flatMap(row => {
-    const [name, email, city] = row.split(",");
-    return [{ value: name, words: true }, { value: email }, { value: city, words: true }];
-  })),
-  "find-screenshot": async () => [...SCREENSHOTS.flatMap(s => [s.title, s.key, s.words, s.related]),
-    ...SCREENSHOT_LOOKALIKES.flatMap(s => [s.title, s.key]), ...SCREEN_FILLER],
-  "translate-subtitles": async () => {
-    const { tiers } = JSON.parse(readFileSync(join(ROOT, "scripts/bench/references/translate-es-en.json"), "utf8"));
-    return Object.values(tiers).flat(2);
-  },
-  // Audio tasks: the text their voices speak.
-  caption: async () => CAPTION_SENTENCES,
-  "transcribe-hard": async () => [...new Set(HARD_SPEECH.flatMap(c => c.clips.map(speechText)))],
+  "transcribe-hard": () => HARD_SPEECH.flatMap(c => c.clips.map(speechText)),
 };
 
 // Every query of a discovery set (each tool's file and unsupported.json), whole queries only.
@@ -164,13 +111,9 @@ export async function tuningLiterals(source) {
     for (const q of discoveryQueries(source.set)) literalsOf(q, { numbers: false, sentences: false }, out);
     return out;
   }
-  if (source.task in NO_TEXT_TASKS) return out;
   const build = BENCH_SOURCES[source.task];
   if (!build) throw Error(`No tuning fixture source for bench task ${source.task}: add it to scripts/loop/memorize.mjs`);
-  for (const v of await build()) {
-    if (typeof v === "string") literalsOf(v, {}, out);
-    else literalsOf(v.value, { words: v.words }, out);
-  }
+  for (const v of build()) literalsOf(v, {}, out);
   return out;
 }
 
@@ -215,7 +158,7 @@ export function addedRuns(diff) {
 
 // The hits in a diff: { scanned, added_lines, hits, files, by_file }. Pure; the base comes in as two
 // functions. baseFile(path): the file's text at the base ("" when new). common(tokens): the subset of
-// single-word and number literals the base's app code already has.
+// number literals the base's app code already has.
 export function findHits(diff, literals, { baseFile = () => "", common = () => new Set() } = {}) {
   const runs = addedRuns(diff);
   const scanned = [...runs.keys()].filter(isAppCode);
@@ -252,7 +195,7 @@ const gitOut = (repo, args) => {
   return r;
 };
 
-// The base's app code holds which of these single words or numbers (as whole words, any case)?
+// The base's app code holds which of these numbers (as whole words)?
 export function commonAt(repo, base, tokens, paths = COMMON_PATHS) {
   const found = new Set();
   for (let i = 0; i < tokens.length; i += 200) {

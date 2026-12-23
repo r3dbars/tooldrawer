@@ -36,7 +36,7 @@ test("bench metrics use budget names and ratio units", () => {
   const cl = benchMetrics({ task: "cleanup", id: "rnnoise", scores: [{ name: "10dB", alignedGainDb: 5.7 }] });
   assert.equal(cl[0].metric, "aligned_gain_db_10db");
   assert.equal(cl[0].better, "higher");
-  assert.throws(() => benchMetrics({ task: "ocr", id: "x", scores: [{ edits: 1 }] }), /Missing count/);
+  assert.throws(() => benchMetrics({ task: "voice", id: "x", scores: [{ wer: { edits: 1 } }] }), /Missing count/);
 });
 
 test("candidates are held to the swap gates against the shipped adapter", () => {

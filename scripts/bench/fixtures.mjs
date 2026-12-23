@@ -15,18 +15,6 @@ function canvas(w, h) {
   return el.getContext("2d", { willReadFrequently: true });
 }
 
-function scan(scale) {
-  const lines = ["River Market", "Invoice 1042", "Pens  12  $3.50", "Paper  24  $8.25", "Total  $11.75", "riley@example.com"];
-  const c = canvas(480 * scale, 270 * scale);
-  c.scale(scale, scale);
-  c.fillStyle = "white";
-  c.fillRect(0, 0, 480, 270);
-  c.fillStyle = "#202020";
-  c.font = "26px monospace";
-  lines.forEach((line, i) => c.fillText(line, 24, 38 + 40 * i));
-  return { name: "invoice-" + scale, input: c.canvas, reference: lines.join("\n") };
-}
-
 // Save the antialiased alpha before compositing. The handle opening is background.
 function mug(pattern) {
   const c = canvas(512, 512);
@@ -75,8 +63,8 @@ export async function fixtures(task, { guard = false } = {}) {
   if (tool) return tool;
   // The first fixed cases stay, so their scores continue; seeded tiers follow (tasks/legacy.mjs).
   if (task === "voice") return (await import("./tasks/legacy.mjs")).voiceCases(prompts);
-  if (task === "ocr") return (await import("./tasks/legacy.mjs")).ocrCases([scan(1), scan(0.5)]);
   if (task === "cutout") return [mug(false), mug(true)];
+  if (task !== "transcribe" && task !== "cleanup") throw Error(`No fixture for ${task}: add its cases in scripts/bench/fixtures.mjs`);
   const rate = task === "transcribe" ? 16000 : 48000;
   const context = new OfflineAudioContext(1, 1, rate);
   const data = await (await fetch("/story.mp4")).arrayBuffer();

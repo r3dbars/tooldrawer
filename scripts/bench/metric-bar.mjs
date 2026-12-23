@@ -73,8 +73,7 @@ export function benchGroups(source = read("scripts/bench/run.mjs")) {
 }
 
 // References that hold fixed inputs, whatever seed they mention: fixtures.mjs builds the first
-// tasks' inputs (three sentences, one invoice, two mugs, the story sample); the only seed in it is
-// the noise seed.
+// tasks' inputs (three sentences, two mugs, the story sample); the only seed in it is the noise seed.
 const FIXED = new Set(["scripts/bench/fixtures.mjs"]);
 // A reference is seeded when it names a seed: a generator's cases or a JSON file's entries.
 export function seeded(file) {

@@ -8,7 +8,7 @@
 //   thresholds proposed gates for the shipped model, by task and then metric name (see scores.mjs)
 //   same       another tool whose bench covers this one (same model and output path)
 //   info       a reason the metric is reported without a gate
-//   todo       set by `npm run new-tool`: tests/tool-metrics.test.mjs fails until it is filled
+//   todo       set by `npm run new-tool`: tests/tool-quality.test.mjs fails until it is filled
 //
 // Thresholds were set from the shipped model's December 18, 2026 run with some headroom (see
 // docs/model-benchmarks.md#tool-quality-metrics). Move one only with a new measured run.

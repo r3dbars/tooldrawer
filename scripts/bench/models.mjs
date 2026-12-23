@@ -53,9 +53,8 @@ async function denoiser(legacy) {
   };
 }
 
-// The app's own worker programs (compactScript in src/tools/compact-worker.js, and
-// workflow-models.js), injected by run.mjs as window.appWorkers. One worker per model; jobs run
-// one at a time.
+// The app's own worker programs, injected by run.mjs as window.appWorkers. One worker per model;
+// jobs run one at a time.
 const workers = {};
 export function appWorker(type) {
   const worker = workers[type] ??= new Worker(URL.createObjectURL(new Blob([window.appWorkers[type]], { type: "text/javascript" })));
@@ -111,8 +110,8 @@ export async function load(id, task) {
   if (id === "framing-planner") return (await import("./tasks/reframe-video.mjs")).reframeVideoAdapter();
   // Once per page: a fixture or grader may load a second model after the first.
   delivered ||= (installDelivery(files, self), true);
-  // The audio tasks' fixtures, narrator and grader (tasks/audio.mjs) keep the page loaders they
-  // were measured with. Text to Speech and Transcribe themselves run the app's engine above.
+  // Edit Video's narrator and grader (tasks/edit-video.mjs) keep the page loaders they were
+  // measured with. Text to Speech and Transcribe themselves run the app's engine above.
   if (id === "kokoro") {
     const { KokoroTTS } = await import(cdn + "kokoro-js@1.2.1/dist/kokoro.web.js");
     const tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", wasm);

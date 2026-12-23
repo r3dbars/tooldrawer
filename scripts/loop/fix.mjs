@@ -61,9 +61,7 @@ export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node 
 // is a real fix. This is the one list of protected measuring sticks: loop:auto names the ones a
 // target's score reads in its brief, and every run refuses all of them.
 export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/discovery-sets.mjs", ...Object.keys(DISCOVERY_SETS).map(set => `tests/${set}/`), "scripts/bench/references/",
-  "scripts/bench/guards.mjs", "scripts/bench/tasks/", "scripts/bench/image-metrics.mjs", "scripts/bench/image-tasks.mjs",
-  "scripts/bench/quality-docs.mjs", "scripts/bench/references-docs.mjs", "scripts/bench/references-legacy.mjs",
-  "scripts/bench/scores-docs.mjs", "scripts/bench/text-bench.mjs", "scripts/bench/text-quality.mjs", "scripts/bench/text-references.mjs",
+  "scripts/bench/guards.mjs", "scripts/bench/tasks/", "scripts/bench/references-legacy.mjs",
   "scripts/bench/references.mjs", "scripts/bench/quality.mjs", "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs",
   "scripts/bench/scorecard.mjs", "scripts/bench/tool-metrics.mjs", "scripts/bench/fixtures.mjs", "scripts/bench/tool-fixtures.mjs",
   "scripts/bench/browser.mjs", "scripts/bench/run.mjs", "scripts/bench/mcp-perf.mjs", "scripts/bench/mcp-perf-server.mjs",
@@ -170,7 +168,7 @@ export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat =
     repro ? "4. Something measurably improved: a score moved the better way, or the repro failed on the base and passes on your change."
       : "4. Something measurably improved: a score moved the better way, beyond its budget and the noise between repeats.",
     ...(guards ? [`5. ${guards === 1 ? "A held-out guard" : `${guards} held-out guards`} built from other cases, scored the same way after you stop, ${guards === 1 ? "is" : "are"} no worse than on the base. A change that only fits the cases you can see fails here: fix the tool for inputs like them in general.`] : []),
-    ...(memorize ? [`${guards ? 6 : 5}. No line you add outside tests holds a value from the tuning cases: a name, an email, a merchant, a date, a total, a query or a sentence they contain. A lookup of the answers you can see is refused before anything is scored. Tests may use them.`] : []),
+    ...(memorize ? [`${guards ? 6 : 5}. No line you add outside tests holds a value from the tuning cases: a query, a sentence or a number they contain. A lookup of the answers you can see is refused before anything is scored. Tests may use them.`] : []),
     "Otherwise nothing is kept. If you cannot find a safe fix, change nothing and say why.",
     "",
     "End with a short summary: the cause, the change, the tests you added and the commands you ran.",
@@ -370,7 +368,7 @@ export function targetMoves(baseRecords, headRecords, target, compareRows = [], 
 export function splitTarget(target) {
   const i = String(target || "").indexOf("/");
   const check = String(target).slice(0, i), metric = String(target).slice(i + 1);
-  if (i < 1 || !LABEL.test(check) || !LABEL.test(metric)) throw Error("--target must be <check>/<metric>, such as bench.spreadsheet/cell_f1.dense");
+  if (i < 1 || !LABEL.test(check) || !LABEL.test(metric)) throw Error("--target must be <check>/<metric>, such as bench.transcribe-hard/wer_hard");
   return [check, metric];
 }
 
@@ -448,9 +446,8 @@ export function runFix(opts, deps = defaultDeps()) {
   const guards = guardTarget ? guardsOf(guardTarget) : [];
   const sealed = guards.length ? guardPaths(guardTarget) : [];
   // Include generic bench thresholds and field briefs, not only named hill climbs.
-  const textTarget = [guardTarget?.tool, entryOf.target?.tool, entryOf.cohort?.tool].some(
-    tool => tool === "transcribe" || tool === "translate-subtitles"
-  ) || /^bench\.(transcribe(-hard)?|translate-subtitles)\//.test(target ?? "");
+  const textTarget = [guardTarget?.tool, entryOf.target?.tool, entryOf.cohort?.tool].includes("transcribe") ||
+    /^bench\.transcribe(-hard)?\//.test(target ?? "");
   if (textTarget) sealed.push(TEXT_OUTPUT_TEST);
   const protect = guardTarget ? protectedPaths(guardTarget) : [];
   const gatePaths = [...new Set([...GATE_PATHS, ...protect])];
@@ -585,7 +582,7 @@ export function runFix(opts, deps = defaultDeps()) {
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
 
   // Check the actual panel output even if check:fast would select only the adapter tests.
-  if (textTarget || changed.some(file => /^src\/tools\/(transcribe(-chunks)?|subtitle-cues|workflow-audio)\.js$/.test(file))) {
+  if (textTarget || changed.some(file => /^src\/tools\/(transcribe(-chunks)?|subtitle-cues)\.js$/.test(file))) {
     stage("text-output");
     const result = deps.sh("node --test " + TEXT_OUTPUT_TEST, { cwd: headDir, env, timeout, log: logs("text-output") });
     if (result.timedOut || result.error || ![0, 1].includes(result.status))

@@ -75,11 +75,11 @@ test("tiers come from measured cases, and the hard one is where the tool scores 
 });
 
 test("the audit catches unmapped gates, missing seeds, unshared modules and new gaps", () => {
-  assert.deepEqual(unmappedThresholds({ thresholds: { trace: { "line_f.soft": { op: ">=", value: 0.9 } } } }), []);
-  assert.match(unmappedThresholds({ thresholds: { trace: { "line_g.soft": { op: ">=", value: 0.9 } } } })[0], /does not produce/);
-  assert.match(unmappedThresholds({ thresholds: { trace: { "line_f.soft": { op: "<=", value: 0.9 } } } })[0], /better is higher/);
+  assert.deepEqual(unmappedThresholds({ thresholds: { "cutout-hard": { "boundary_f.hair": { op: ">=", value: 0.9 } } } }), []);
+  assert.match(unmappedThresholds({ thresholds: { "cutout-hard": { "boundary_g.hair": { op: ">=", value: 0.9 } } } })[0], /does not produce/);
+  assert.match(unmappedThresholds({ thresholds: { "cutout-hard": { "boundary_f.hair": { op: "<=", value: 0.9 } } } })[0], /better is higher/);
   assert.equal(seeded("scripts/bench/references.mjs"), true);
-  assert.equal(seeded("scripts/bench/references/translate-es-en.json"), false);
+  assert.equal(seeded("tests/dev-3/cutout.json"), false);
   assert.equal(seeded("scripts/bench/missing.mjs"), false);
   assert.deepEqual(sharedProblems(SHARED.upscale[0]), []);
   const wrong = sharedProblems({ module: "src/tools/photo-detail.js", panel: "src/tools/voice.js", test: "tests/delivery.test.mjs" });

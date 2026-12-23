@@ -8,7 +8,7 @@
 //
 //   npm run score:seed -- --baseline --port 9341        the newest live-* tag reachable from HEAD
 //   npm run score:seed -- <sha|tag> --port 9341         any commit
-//   options: --only check,local-package,bench,parity  --tasks voice,ocr  --keep (leave the worktree)  --dry-run
+//   options: --only check,local-package,bench,parity  --tasks voice,cutout  --keep (leave the worktree)  --dry-run
 //            --install (npm ci the commit's own dependencies instead of linking this checkout's)
 //
 // What each part records:

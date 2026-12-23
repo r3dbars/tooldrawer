@@ -154,7 +154,7 @@ test("no-op control: a comment-only change on a noisy machine comes out REVERT, 
 });
 
 test("a fix that edits the measurement (queries, references, fixtures, scoring) is refused", () => {
-  for (const p of ["tests/queries/", "tests/discovery-bench.mjs", "scripts/bench/references/", "scripts/bench/tasks/", "scripts/bench/text-quality.mjs", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs"])
+  for (const p of ["tests/queries/", "tests/discovery-bench.mjs", "scripts/bench/references/", "scripts/bench/tasks/", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs"])
     assert.ok(MEASURE_PATHS.includes(p) && GATE_PATHS.includes(p), p);
   assert.ok(GATE_PATHS.includes("scripts/bench/browser.mjs"), "it holds the scoring dispatch");
   assert.ok(!GATE_PATHS.includes("scripts/bench/models.mjs"), "model adapters stay editable");

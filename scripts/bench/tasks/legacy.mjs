@@ -5,8 +5,8 @@ import { voicePassage } from "../references-legacy.mjs";
 import { appWorker } from "../models.mjs";
 
 export const ADAPTERS = new Set(["kokoro", "moonshine", "ormbg"]);
-// The tasks these adapters measure. Other callers (the audio tasks' fixtures and grader) keep
-// the page loaders in models.mjs.
+// The tasks these adapters measure. Other callers (Edit Video's narrator and grader) keep the
+// page loaders in models.mjs.
 export const TASKS = new Set(["voice", "transcribe", "transcribe-hard", "cutout", "cutout-hard"]);
 // The voice the panel starts with, and a second featured voice for the hard tier.
 export const DEFAULT_VOICE = KOKORO_VOICES[0].id;
