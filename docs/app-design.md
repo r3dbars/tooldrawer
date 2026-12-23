@@ -28,9 +28,9 @@ Use these seven questions to decide what to build and [how to check it](tool-qua
 
 These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. Remove Fillers & Pauses needs 0.8.0 or later. Reframe Video, batches and short replies need 0.9.0 or later.
 
-### The six local tools against these rules
+### The local tools against these rules
 
-This is an audit of the source checkout on December 22, 2026, from its code and schemas. It isn't a record of test runs. All six run locally for free, save a file another tool can open and work as a CLI `batch` step.
+This is an audit of the source checkout on December 22, 2026, from its code and schemas. It isn't a record of test runs. All of them run locally for free, save a file another tool can open and work as a CLI `batch` step.
 
 | Tool | Job in one sentence | Useful next step | Limits to plan around |
 | --- | --- | --- | --- |
@@ -40,6 +40,7 @@ This is an audit of the source checkout on December 22, 2026, from its code and 
 | Clean Up Audio<br>`clean-audio` | Reduce background noise in a voice recording and save a WAV. | `transcribe` for text that matches the cleaned recording | 12 hours. Saves sound only, even from a video. Anything but WAV needs ffmpeg. |
 | Image Upscaler<br>`upscale` | Enlarge a small image up to 3× and save a PNG. | `cutout` to isolate the subject at the larger size | 12 MB, 1,024 pixels per side and 600,000 pixels in total. |
 | Remove Fillers & Pauses<br>`edit-video` | Cut filler words and long pauses from an English talking-head video and save an MP4. | `transcribe` for subtitles that match the edit | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 580 MB download. Choosing which words to cut needs the browser editor. |
+| Reframe Video<br>`reframe-video` | Crop a wide video to a vertical 9:16 MP4 that follows the person talking. | `transcribe` for subtitles that match the vertical video | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 23 MB download. |
 
 What the audit leaves open:
 

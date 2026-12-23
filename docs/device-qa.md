@@ -41,7 +41,7 @@ Agents with device tools can open an iOS Simulator or Android Emulator and drive
 
 ## The website's tools on a physical iPhone
 
-`npm run proof -- --only iphone-six` runs Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Image Upscaler, Remove Fillers & Pauses and Reframe Video on the phone in Safari against https://tooldrawer.app. Each tool uses its own page and its built-in sample. Each tap is a trusted activation, and each result is saved with the tool's own Save. The page catches the saved file before iOS shows a download sheet. The Mac then checks it:
+`npm run proof -- --only iphone-six` runs every tool on the phone in Safari against https://tooldrawer.app. Each tool uses its own page and its built-in sample. Each tap is a trusted activation, and each result is saved with the tool's own Save. The page catches the saved file before iOS shows a download sheet. The Mac then checks it:
 
 | Tool | Checked in the saved file |
 | --- | --- |
@@ -51,13 +51,14 @@ Agents with device tools can open an iOS Simulator or Android Emulator and drive
 | Clean Up Audio | Clean WAV as long as the input, not silent, speech level kept, noise floor at least 10 dB under the original |
 | Image Upscaler | Exactly 3× the input, and shrunk back it matches the input (PSNR ≥ 30 dB) |
 | Remove Fillers & Pauses | MP4 as long as the panel says and at least 1.5 s shorter than the sample, picture and sound ending together, no quiet stretch of 1.5 s, both “ums” gone and all four spoken lines whole |
+| Add Captions | MP4 of the sample's 4.6 seconds, picture and sound ending together, with the gold highlight drawn into the picture |
 | Reframe Video | MP4 at 720 × 1280 and the sample's full 10 seconds, with audible sound, showing only the right person at three moments: one scene changed by a tap and two framed automatically |
 
 The Remove Fillers & Pauses run also checks the transcript on screen (WER ≤ 0.15), that **Remove fillers** cuts the two “ums” and no other word, that **Shorten pauses** adds a pause, and that the preview plays to its end. The Mac decodes the saved sound with `afconvert`, which comes with macOS, and searches it for each line and “um” of the sample. Safari reopens the file to check that the picture is not blank.
 
-Remove Fillers & Pauses has not been run on a physical iPhone. Its first use downloads about 580 MB, and a phone may run out of memory. If the page reloads or the panel stops with a message, the receipt says so and the check fails. Until `/edit-video` is released, the run fails at `open`.
+Remove Fillers & Pauses has not been run on a physical iPhone. Its first use downloads about 580 MB, and a phone may run out of memory. If the page reloads or the panel stops with a message, the receipt says so and the check fails.
 
-Reframe Video has not been run on a physical iPhone either, and fails at `open` until `/reframe-video` is released. Its sample opens without the models, so this checks the preview, the encoder and the save on the phone. Finding people in a chosen video needs a separate run.
+Reframe Video has not been run on a physical iPhone either. Add Captions and Reframe Video fail at `open` until a release has their pages. Reframe Video's sample opens without the models, so this checks the preview, the encoder and the save on the phone. Finding people in a chosen video needs a separate run.
 
 Set up the phone as for the check above, and leave it unlocked with Safari able to open. Then run:
 
@@ -92,7 +93,7 @@ npm run proof -- --only iphone-files
 npm run proof -- --mutate-only --only iphone-files
 ```
 
-The proof starts its own `safaridriver -p 51964` and stops only that process. It marks reports as an audit probe the same way as the six-tool proof. Each mutation corrupts the result inside the page while keeping its size, corners and levels, so only the comparison with the known answer can catch it. Speech to Text drops every second word, Background Remover moves the cutout 12% to the right, Clean Up Audio mixes −36 dBFS noise back in or muffles the speech through a 300 Hz low-pass, and Image Upscaler draws its result 3 px off or one row short. The receipt, the generated inputs and the saved files sit in `dist/proof/<stamp>/iphone-files/`, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-files.mjs`; `IPHONE_FILES_ONLY=cutout,upscale` runs a subset.
+The proof starts its own `safaridriver -p 51964` and stops only that process. It marks reports as an audit probe the same way as the `iphone-six` proof. Each mutation corrupts the result inside the page while keeping its size, corners and levels, so only the comparison with the known answer can catch it. Speech to Text drops every second word, Background Remover moves the cutout 12% to the right, Clean Up Audio mixes −36 dBFS noise back in or muffles the speech through a 300 Hz low-pass, and Image Upscaler draws its result 3 px off or one row short. The receipt, the generated inputs and the saved files sit in `dist/proof/<stamp>/iphone-files/`, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-files.mjs`; `IPHONE_FILES_ONLY=cutout,upscale` runs a subset.
 
 ## A dropped voice download on a physical iPhone
 
@@ -141,7 +142,7 @@ Speech to Text runs Moonshine in plain JavaScript there (`src/tools/moonshine-js
 - [ ] **Model runtime.** Record the backend, cold or cached start and time to first audible word. Reload and confirm the cached run downloads nothing new. On a phone with WebGPU, choose **CPU · 35 MB** under Change voice → Advanced settings, repeat and compare. Turn on data saver and confirm nothing downloads before Play.
 - [ ] **Clean Up Audio.** Run the sample. Switch between Original and Cleaned mid-sentence. Save the WAV, play it from Files and check that it is as long as the original.
 - [ ] **Background Remover.** Run the sample. Check the edges on White and on Dark. Save the transparent PNG and reopen it over another color.
-- [ ] **Image Upscaler.** Run the sample. Compare Original and Enhanced. Save the PNG and check it is three times as wide.
+- [ ] **Image Upscaler.** Run the sample. Compare Original and Enhanced. Save the PNG and check it is four times as wide, or three times in a chat panel.
 
 ## Hosted MCP in real chats
 
