@@ -1,6 +1,6 @@
 // The vertical picture, drawn on a small software canvas so the tests see pixels
 // and not just calls. Reading runs on real MP4 files with stand-in codecs. Saving
-// needs a browser's own encoder and is not covered here.
+// is in reframe-video-save.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
