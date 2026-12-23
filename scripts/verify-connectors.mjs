@@ -1,4 +1,4 @@
-import { clients, surfaces, interview, outcome, latest, target } from "./connector-acceptance.mjs";
+import { AUDIT_MCP_URL, METHOD, NOT_TRIED, clients, surfaces, interview, outcome, latest, target } from "./connector-acceptance.mjs";
 // Manual acceptance. The MCP smoke test cannot tell whether a chat client opened the panel.
 import { createInterface } from "node:readline/promises";
 import { mkdir, writeFile, readdir, readFile } from "node:fs/promises";
@@ -35,6 +35,7 @@ async function verify() {
       const r = latest(records, sha, name, device);
       console.log(name, device, r ? [outcome(r), r.checkedAt, r.version || "", r.voice, r.transcribe].join(" ") : "pending");
     }
+    console.log("No result covers " + NOT_TRIED.join(", ") + ".");
     console.log("Run npm run verify:connectors -- <claude|chatgpt|grokbot> <web|mac|windows|iphone>");
     return;
   }
@@ -48,11 +49,12 @@ async function verify() {
       catch { throw Error("Cannot read the synthetic WAV. No host result recorded."); }
     });
     await checkRelease();
-    const record = { ...result, sha, method: "manual-v3", endpoint: HOSTED_MCP_URL, checkedAt: new Date().toISOString() };
+    const record = { ...result, sha, method: METHOD, endpoint: AUDIT_MCP_URL, checkedAt: new Date().toISOString() };
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const path = dir + "/" + client + "-" + surface + "-" + crypto.randomUUID() + ".json";
     await writeFile(path, JSON.stringify(record, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     console.log(outcome(record), path);
+    console.log("Not tried: " + NOT_TRIED.join(", ") + ".");
     if (outcome(record) !== "passed") process.exitCode = 1;
   } finally {
     terminal.close();
