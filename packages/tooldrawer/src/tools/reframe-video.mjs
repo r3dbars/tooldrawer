@@ -10,7 +10,6 @@ import { CHROME_ARGS, LOOPBACK, chromeLaunchError, loadChrome } from "../core/ch
 import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
 import {
   computeAnalysisKey,
-  encodeCacheEnvelope,
   readCachedAnalysis,
   readExternalAnalysis,
   validateAnalysisObject,
@@ -280,7 +279,7 @@ export async function reframeVideo({
   const needsAnalysis = mode !== "fit" || overridesNeedAnalysis(cleanOverrides);
   let cachedAnalysis = null;
   let analysisSource = null;
-  let cacheMeta = null;
+  let cacheKey;
   let source = null;
 
   if (analysisIn !== undefined && analysisIn !== null && String(analysisIn).trim() !== "") {
@@ -293,12 +292,9 @@ export async function reframeVideo({
     source = await videoSource(absInput, signal);
   }
   if (!cachedAnalysis && needsAnalysis && useAnalysisCache) {
-    cacheMeta = await computeAnalysisKey(absInput, parts.origins);
-    const hit = await readCachedAnalysis(cacheMeta.key, { expectedPinHash: cacheMeta.modelPinHash });
-    if (hit) {
-      cachedAnalysis = hit;
-      analysisSource = "cache";
-    }
+    cacheKey = await computeAnalysisKey(absInput, { origins: parts.origins });
+    cachedAnalysis = await readCachedAnalysis(cacheKey);
+    if (cachedAnalysis) analysisSource = "cache";
   }
   if (analysisOutPath && !needsAnalysis && !cachedAnalysis) {
     throw inputError("mode fit makes no analysis to save.", "Use --mode auto or split, or leave out --analysis-out.");
@@ -452,10 +448,7 @@ export async function reframeVideo({
           const freshAnalysis = JSON.parse(jsonBytes.toString("utf8"));
           if (validateAnalysisObject(freshAnalysis)) {
             // Kept, it would repeat a passing failure for a week.
-            if (useAnalysisCache && !notHeard(freshAnalysis)) {
-              cacheMeta ??= await computeAnalysisKey(absInput, parts.origins);
-              await writeCachedAnalysis(cacheMeta.key, encodeCacheEnvelope(freshAnalysis, cacheMeta));
-            }
+            if (useAnalysisCache && !notHeard(freshAnalysis)) await writeCachedAnalysis(cacheKey, freshAnalysis);
             if (analysisOutPath) {
               savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, freshAnalysis, source, {
                 overwrite,

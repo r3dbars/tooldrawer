@@ -10,6 +10,7 @@
 // and --analysis-in refuses any other video.
 import { chmod, lstat, mkdir, open, readdir, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { REFRAME_ANALYSIS_FOLDER, getCacheDir } from "./assets.mjs";
 import { inputError } from "./errors.mjs";
@@ -17,15 +18,16 @@ import { atomicWriteFile, ensureReadableFile, hashFile, sha256, writeOutputFile 
 import { reframeModels } from "./reframe-assets.mjs";
 import { step } from "./stage.mjs";
 
-export const ANALYZER_VERSION = "reframe-analysis-v1";
-export const DEFAULT_MAX_ENTRY_BYTES = 16 * 2 ** 20;
-export const DEFAULT_MAX_ENTRIES = 20;
-export const DEFAULT_MAX_TOTAL_BYTES = 64 * 2 ** 20;
-export const DEFAULT_TTL_MS = 7 * 86_400_000;
-
+const MAX_ENTRY_BYTES = 16 * 2 ** 20;
+const MAX_ENTRIES = 20;
+const MAX_TOTAL_BYTES = 64 * 2 ** 20;
+const TTL_MS = 7 * 86_400_000;
 const FINGERPRINT_BYTES = 65_536;
+// The analyzer as `npm run build:video-cli` built it.
+const ANALYZER = ["reframe-agent.js", "reframe-worker.js"].map((name) => fileURLToPath(new URL(`../video-runtime/${name}`, import.meta.url)));
 
 export const reframeAnalysisCacheDir = () => join(getCacheDir(), REFRAME_ANALYSIS_FOLDER);
+const entryPath = (key) => join(reframeAnalysisCacheDir(), `${key}.json.gz`);
 
 function isGzip(buf) {
   return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
@@ -94,109 +96,61 @@ export function validateAnalysisObject(analysis) {
 }
 
 /**
- * The automatic cache reads only the first and last 64 KiB. Include the file
- * identity and change time in case exports share the same intro, credits,
- * size and modification time. Only the digest is kept.
+ * The name of a video's saved analysis. It changes with the video, the pinned models and
+ * the analyzer's own code, so a new version of any of them looks at the video again.
+ *
+ * Only the first and last 64 KiB of the video are read. Exports can share their intro,
+ * credits, size and modification time, so the file's identity and change time count too.
  */
-export async function computeAnalysisKey(absInput, origins) {
-  const info = await stat(absInput);
-  const size = info.size;
-  const identity = [info.dev, info.ino, info.ctimeMs, info.mtimeMs].join(":");
-
-  const headLen = Math.min(size, FINGERPRINT_BYTES);
-  const tailLen = Math.min(size, FINGERPRINT_BYTES);
-  const tailOffset = Math.max(0, size - tailLen);
-  const headBuf = Buffer.alloc(headLen);
-  const tailBuf = Buffer.alloc(tailLen);
-
-  const fh = await open(absInput, "r");
+export async function computeAnalysisKey(absInput, { origins, analyzer = ANALYZER } = {}) {
+  const { size, dev, ino, ctimeMs, mtimeMs } = await stat(absInput);
+  const length = Math.min(size, FINGERPRINT_BYTES);
+  const head = Buffer.alloc(length), tail = Buffer.alloc(length);
+  const video = await open(absInput, "r");
   try {
-    if (headLen > 0) await fh.read(headBuf, 0, headLen, 0);
-    if (tailLen > 0) await fh.read(tailBuf, 0, tailLen, tailOffset);
+    await video.read(head, 0, length, 0);
+    await video.read(tail, 0, length, size - length);
   } finally {
-    await fh.close();
+    await video.close();
   }
-
-  const headHash = sha256(headBuf);
-  const tailHash = sha256(tailBuf);
-  const modelPinHash = sha256(Buffer.from(JSON.stringify(await reframeModels(origins)), "utf8"));
-  const key = sha256(Buffer.from(
-    `${ANALYZER_VERSION}\0${modelPinHash}\0${size}\0${identity}\0${headHash}\0${tailHash}`,
-    "utf8",
-  ));
-  return { key, modelPinHash, analyzerVersion: ANALYZER_VERSION };
+  const code = await Promise.all(analyzer.map((path) => hashFile(path).then((file) => file.sha256, () => "not built")));
+  return sha256(Buffer.from(JSON.stringify([
+    code, await reframeModels(origins), size, dev, ino, ctimeMs, mtimeMs, sha256(head), sha256(tail),
+  ]), "utf8"));
 }
 
-/** Encode a validated analysis object into a gzipped cache envelope Buffer. */
-export function encodeCacheEnvelope(analysis, { modelPinHash, analyzerVersion = ANALYZER_VERSION, createdAt = Date.now() }) {
-  const envelope = { v: 1, analyzerVersion, modelPinHash, createdAt, analysis };
-  return gzipSync(Buffer.from(JSON.stringify(envelope), "utf8"));
-}
-
-/**
- * Read and validate a cached analysis entry. Returns the analysis object on hit,
- * or `null` on miss/expiry/corruption (corrupt or expired files are deleted).
- */
-export async function readCachedAnalysis(key, { expectedPinHash, ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}) {
-  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return null;
-  const filePath = join(reframeAnalysisCacheDir(), `${key}.json.gz`);
-  const drop = () => unlink(filePath).catch(() => {});
-
-  let info;
-  try {
-    info = await lstat(filePath);
-    if (!info.isFile()) return null;
-  } catch {
-    return null;
-  }
-
-  if (now - info.mtimeMs > ttlMs) {
-    await drop();
-    return null;
-  }
-
-  try {
-    const gzBytes = await readFile(filePath);
-    const jsonBytes = isGzip(gzBytes) ? gunzipSync(gzBytes) : gzBytes;
-    const envelope = JSON.parse(jsonBytes.toString("utf8"));
-    const valid = envelope &&
-      typeof envelope === "object" &&
-      envelope.v === 1 &&
-      envelope.analyzerVersion === ANALYZER_VERSION &&
-      (!expectedPinHash || envelope.modelPinHash === expectedPinHash) &&
-      validateAnalysisObject(envelope.analysis);
-    if (!valid) {
-      await drop();
-      return null;
+/** The saved analysis with this key, or null. An expired or damaged file is deleted. */
+export async function readCachedAnalysis(key, { now = Date.now() } = {}) {
+  const filePath = entryPath(key);
+  const info = await lstat(filePath).catch(() => null);
+  if (!info?.isFile()) return null;
+  if (now - info.mtimeMs <= TTL_MS) {
+    try {
+      const analysis = JSON.parse(gunzipSync(await readFile(filePath)).toString("utf8"));
+      if (validateAnalysisObject(analysis)) {
+        const stamp = new Date(now);
+        await utimes(filePath, stamp, stamp).catch(() => {});
+        return analysis;
+      }
+    } catch {
+      // Damaged, so it goes as well.
     }
-    const stamp = new Date(now);
-    await utimes(filePath, stamp, stamp).catch(() => {});
-    return envelope.analysis;
-  } catch {
-    await drop();
-    return null;
   }
+  await unlink(filePath).catch(() => {});
+  return null;
 }
 
 /**
- * Atomically write a gzipped envelope to `<cacheDir>/reframe-analysis/<key>.json.gz`
- * (`0700` dir, `0600` file) and enforce TTL + LRU entry/byte caps. Silently skips
- * entries over `maxEntryBytes` or unwritable/full caches.
+ * Saves an analysis for the next run on the same video (`0700` folder, `0600` file), then
+ * deletes expired files and the longest unused ones over the limits. A cache that is full
+ * or cannot be written never fails the job. Returns whether the file was saved.
  */
-export async function writeCachedAnalysis(key, gzBytes, {
-  maxEntryBytes = DEFAULT_MAX_ENTRY_BYTES,
-  maxEntries = DEFAULT_MAX_ENTRIES,
-  maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES,
-  ttlMs = DEFAULT_TTL_MS,
-  now = Date.now(),
-} = {}) {
-  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return false;
-  const bytes = Buffer.isBuffer(gzBytes) ? gzBytes : Buffer.from(gzBytes);
-  if (bytes.length > maxEntryBytes) return false;
+export async function writeCachedAnalysis(key, analysis, { maxEntries = MAX_ENTRIES, now = Date.now() } = {}) {
+  const bytes = gzipSync(Buffer.from(JSON.stringify(analysis), "utf8"));
+  if (bytes.length > MAX_ENTRY_BYTES) return false;
 
   const dir = reframeAnalysisCacheDir();
-  const fileName = `${key}.json.gz`;
-  const filePath = join(dir, fileName);
+  const filePath = entryPath(key);
 
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -208,35 +162,23 @@ export async function writeCachedAnalysis(key, gzBytes, {
     return false;
   }
 
-  // Prune expired and excess entries (LRU by mtimeMs).
   try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    const items = [];
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith(".json.gz")) continue;
-      const full = join(dir, entry.name);
-      const info = await lstat(full).catch(() => null);
-      if (!info?.isFile()) continue;
-      if (entry.name !== fileName && now - info.mtimeMs > ttlMs) {
-        await unlink(full).catch(() => {});
-        continue;
-      }
-      items.push({ name: entry.name, full, size: info.size, mtimeMs: info.mtimeMs });
+    const others = [];
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (!entry.isFile() || !entry.name.endsWith(".json.gz") || path === filePath) continue;
+      const info = await lstat(path).catch(() => null);
+      if (info) others.push({ path, size: info.size, usedMs: info.mtimeMs });
     }
-    items.sort((a, b) => {
-      if (a.name === fileName) return -1;
-      if (b.name === fileName) return 1;
-      return b.mtimeMs - a.mtimeMs;
-    });
-    let count = 0;
-    let totalBytes = 0;
-    for (const item of items) {
-      if (item.name !== fileName && (count >= maxEntries || totalBytes + item.size > maxTotalBytes)) {
-        await unlink(item.full).catch(() => {});
+    others.sort((a, b) => b.usedMs - a.usedMs);
+    let count = 1, totalBytes = bytes.length;
+    for (const { path, size, usedMs } of others) {
+      if (now - usedMs > TTL_MS || count >= maxEntries || totalBytes + size > MAX_TOTAL_BYTES) {
+        await unlink(path).catch(() => {});
         continue;
       }
       count++;
-      totalBytes += item.size;
+      totalBytes += size;
     }
   } catch {
     // Cleanup errors never fail the user's job.

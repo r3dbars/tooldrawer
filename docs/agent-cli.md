@@ -620,7 +620,7 @@ A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unles
 
 #### Inspect scenes first, then override quickly from cache
 
-Reframe Video automatically caches its gzipped ML analysis under `~/.cache/tooldrawer/reframe-analysis/` (owner-only permissions, cleared by `tooldrawer cache clear`). Inspect scenes once with `--analyze-only`, then apply `--overrides` to re-export without re-running the 23 MB ML worker:
+Reframe Video automatically caches its gzipped ML analysis under `~/.cache/tooldrawer/reframe-analysis/` (owner-only permissions, cleared by `tooldrawer cache clear`). A changed video, model or analyzer is analyzed again. Inspect scenes once with `--analyze-only`, then apply `--overrides` to re-export without re-running the 23 MB ML worker:
 
 ```sh
 npx -y tooldrawer reframe-video interview.mp4 --analyze-only --size 1080 --json

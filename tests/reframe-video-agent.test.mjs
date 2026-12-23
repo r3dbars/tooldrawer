@@ -19,7 +19,6 @@ import { EXIT_CODES, networkError } from "../packages/tooldrawer/src/core/errors
 import { errorCode } from "../packages/tooldrawer/src/core/reasons.mjs";
 import {
   computeAnalysisKey,
-  encodeCacheEnvelope,
   readCachedAnalysis,
   readExternalAnalysis,
   reframeAnalysisCacheDir,
@@ -916,9 +915,10 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     const content = Buffer.alloc(200_000, 1);
     await writeFile(bigFile, content);
 
-    const k1 = await computeAnalysisKey(bigFile, origins);
-    const kSame = await computeAnalysisKey(bigFile, origins);
-    assert.equal(k1.key, kSame.key);
+    const key = (file = bigFile, more) => computeAnalysisKey(file, { origins, ...more });
+
+    const k1 = await key();
+    assert.equal(await key(), k1);
 
     // Two exports can share their intro, credits, size and timestamp.
     const otherFile = path.join(dir, "different-middle.mp4");
@@ -926,76 +926,76 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     sameEnds[100_000] ^= 1;
     await writeFile(otherFile, sameEnds);
     for (const file of [bigFile, otherFile]) await utimes(file, 1e9, 1e9);
-    assert.notEqual((await computeAnalysisKey(bigFile, origins)).key, (await computeAnalysisKey(otherFile, origins)).key);
+    assert.notEqual(await key(), await key(otherFile));
 
     // Changing first 64 KiB changes key
     const headMod = Buffer.from(content);
     headMod[100] ^= 1;
     await writeFile(bigFile, headMod);
-    const kHead = await computeAnalysisKey(bigFile, origins);
-    assert.notEqual(kHead.key, k1.key);
+    assert.notEqual(await key(), k1);
 
     // Changing last 64 KiB changes key
     const tailMod = Buffer.from(content);
     tailMod[tailMod.length - 100] ^= 1;
     await writeFile(bigFile, tailMod);
-    const kTail = await computeAnalysisKey(bigFile, origins);
-    assert.notEqual(kTail.key, k1.key);
+    const kTail = await key();
+    assert.notEqual(kTail, k1);
 
     // Changing mtime changes key
     const prevStat = await stat(bigFile);
     await utimes(bigFile, new Date(prevStat.atimeMs), new Date(prevStat.mtimeMs + 5000));
-    const kMtime = await computeAnalysisKey(bigFile, origins);
-    assert.notEqual(kMtime.key, kTail.key);
+    const kMtime = await key();
+    assert.notEqual(kMtime, kTail);
 
     // Changing file size changes key
     await writeFile(bigFile, Buffer.concat([tailMod, Buffer.from([9])]));
-    const kSize = await computeAnalysisKey(bigFile, origins);
-    assert.notEqual(kSize.key, kMtime.key);
+    const kSize = await key();
+    assert.notEqual(kSize, kMtime);
 
     // Changing model pins changes key
-    const otherOrigins = {
-      ...origins,
-      voices: { ...origins.voices, revision: "c".repeat(40) },
-    };
-    const kPin = await computeAnalysisKey(bigFile, otherOrigins);
-    assert.notEqual(kPin.key, kSize.key);
+    assert.notEqual(await key(bigFile, { origins: { ...origins, voices: { ...origins.voices, revision: "c".repeat(40) } } }), kSize);
+
+    // Changing the analyzer's code changes key. Before the first build there is no code to read.
+    const analyzer = ["agent", "worker"].map((name) => path.join(dir, `analyzer-${name}.js`));
+    const keys = new Set([await key(bigFile, { analyzer })]);
+    for (const file of analyzer) {
+      await writeFile(file, "one");
+      keys.add(await key(bigFile, { analyzer }));
+      await writeFile(file, "two");
+      keys.add(await key(bigFile, { analyzer }));
+    }
+    assert.equal(keys.size, 5);
 
     // Write cache entry and verify permissions (0700 dir, 0600 file)
     const analysis = makeInterviewAnalysis();
-    const gz = encodeCacheEnvelope(analysis, kTail);
-    assert.equal(await writeCachedAnalysis(kTail.key, gz), true);
+    assert.equal(await writeCachedAnalysis(kTail, analysis), true);
     const cacheSubdir = reframeAnalysisCacheDir();
-    const filePath = path.join(cacheSubdir, `${kTail.key}.json.gz`);
+    const filePath = path.join(cacheSubdir, `${kTail}.json.gz`);
     if (process.platform !== "win32") {
       assert.equal((await stat(cacheSubdir)).mode & 0o777, 0o700);
       assert.equal((await stat(filePath)).mode & 0o777, 0o600);
     }
-
-    // Cache hit returns analysis; wrong pin misses and deletes
-    const hit = await readCachedAnalysis(kTail.key, { expectedPinHash: kTail.modelPinHash });
-    assert.equal(hit.width, 1920);
-    assert.equal(await readCachedAnalysis(kTail.key, { expectedPinHash: "0".repeat(64) }), null);
-    assert.equal(existsSync(filePath), false, "mismatched entry is pruned");
+    assert.deepEqual(await readCachedAnalysis(kTail), JSON.parse(JSON.stringify(analysis)));
+    assert.equal(await readCachedAnalysis(kSize), null);
 
     // Corrupt entry is treated as miss and deleted
     await mkdir(cacheSubdir, { recursive: true, mode: 0o700 });
     await writeFile(filePath, "corrupt bytes");
-    assert.equal(await readCachedAnalysis(kTail.key), null);
+    assert.equal(await readCachedAnalysis(kTail), null);
     assert.equal(existsSync(filePath), false);
 
     // LRU eviction enforces maxEntries
     const baseNow = Date.now();
     for (let i = 0; i < 4; i++) {
       const k = hash(`entry-${i}`);
-      await writeCachedAnalysis(k, gz, { maxEntries: 2, now: baseNow + i * 1000 });
+      await writeCachedAnalysis(k, analysis, { maxEntries: 2, now: baseNow + i * 1000 });
     }
     const remaining = (await readdir(cacheSubdir)).filter((n) => n.endsWith(".json.gz"));
     assert.equal(remaining.length, 2, "LRU caps entries to maxEntries");
 
     // TTL expiry deletes expired file on read
     const expiredKey = hash("expired");
-    await writeCachedAnalysis(expiredKey, gz, { now: baseNow - 10_000 });
+    await writeCachedAnalysis(expiredKey, analysis, { now: baseNow - 10_000 });
     const expiredPath = path.join(cacheSubdir, `${expiredKey}.json.gz`);
     await utimes(expiredPath, new Date(baseNow - 8 * 86_400_000), new Date(baseNow - 8 * 86_400_000));
     assert.equal(await readCachedAnalysis(expiredKey, { now: baseNow }), null);
@@ -1013,8 +1013,7 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
   it("runs analyzeOnly directly in Node (<10 ms, zero Chrome) on cache hit or --analysis-in", async () => {
     const { origins } = pins();
     const analysis = makeInterviewAnalysis();
-    const keyMeta = await computeAnalysisKey(clip, origins);
-    await writeCachedAnalysis(keyMeta.key, encodeCacheEnvelope(analysis, keyMeta));
+    await writeCachedAnalysis(await computeAnalysisKey(clip, { origins }), analysis);
 
     let chromeCalled = false;
     const parts = {
@@ -1237,15 +1236,15 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
       "sound that is not a list": change((a) => { a.audio.vad = "loud"; }),
       "sound without a step": change((a) => { delete a.audio.hop; }),
     };
-    const source = await videoSource(clip), file = path.join(dir, "damaged.json"), meta = await computeAnalysisKey(clip, origins);
-    const entry = path.join(reframeAnalysisCacheDir(), `${meta.key}.json.gz`);
+    const source = await videoSource(clip), file = path.join(dir, "damaged.json"), key = await computeAnalysisKey(clip, { origins });
+    const entry = path.join(reframeAnalysisCacheDir(), `${key}.json.gz`);
     for (const [name, analysis] of Object.entries(damaged)) {
       await writeFile(file, JSON.stringify(Array.isArray(analysis) ? analysis : { ...analysis, source }));
       await assert.rejects(reframeVideo({ inputPath: clip, analysisIn: file, analyzeOnly: true }), {
         code: "invalid_input", message: /^Not a valid analysis file/,
       }, name);
 
-      await writeCachedAnalysis(meta.key, encodeCacheEnvelope(analysis, meta));
+      await writeCachedAnalysis(key, analysis);
       const { seen, parts } = stage({ work: () => ({ facts: { ...FACTS, analyzedOnly: true } }) });
       const again = await reframeVideo({ inputPath: clip, analyzeOnly: true }, { ...parts, origins });
       assert.equal(again.analysisCached, false, name);
