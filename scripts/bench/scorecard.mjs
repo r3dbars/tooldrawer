@@ -226,20 +226,23 @@ function candidateRow(base, head, shippedId) {
 }
 
 // Check every adapter against the shipped one for its task. The shipped one is held to the budget
-// limits only. Returns rows shaped like score compare rows, plus task and id.
+// limits only. Every run of a task must cover the same cases: an average over fewer of them can
+// leave out the hard one. Returns rows shaped like score compare rows, plus task and id.
 export function checkBudgets(report, budgets, shipped = SHIPPED) {
   if (!isRecord(report) || !Array.isArray(report.results) || !report.results.length) throw Error("Invalid or empty benchmark results");
   for (const row of report.results) if (!isRecord(row) || row.error) throw Error(`Benchmark row ${row?.id ?? "?"} failed or is invalid`);
   const rows = [];
   for (const [task, results] of Map.groupBy(report.results, r => r.task)) {
     const adapters = new Map([...Map.groupBy(results, r => r.id)].map(([id, list]) => [id, adapterGroups(task, list)]));
-    const base = adapters.get(shipped[task]);
+    const base = adapters.get(shipped[task]), cases = new Set(results.flatMap(r => r.scores.map(s => s.name)));
     for (const [id, head] of adapters) {
       for (const metric of new Set([...(base?.keys() ?? []), ...head.keys()])) {
         const r = compareGroup(base?.get(metric), head.get(metric), budgets, null, "swap");
         if (base === head && !FAILING.has(r.status)) r.reason = "";
         rows.push({ task, id, ...r });
       }
+      const gaps = [...cases].filter(name => results.some(r => r.id === id && !r.scores.some(s => s.name === name)));
+      if (gaps.length) rows.push({ task, id, metric: "cases", status: "missing", reason: `a run has no result for ${gaps.join(", ")}: run the task again` });
       if (base !== head) rows.push({ task, id, ...candidateRow(base, head, shipped[task]) });
     }
   }

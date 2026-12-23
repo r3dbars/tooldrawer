@@ -69,22 +69,26 @@ const WORSE = {
   "edit-video": [{ name: "clean", fillerRecall: 1, pauseRecall: 1, falseCuts: 0, speechCutMs: 10 }, { fillerRecall: 0.1, speechCutMs: 900 }],
   "reframe-video": [{ name: "hard", shown: 0.96, cuts: 5, falseCuts: 0, lateMs: 100 }, { shown: 0.3, falseCuts: 4 }],
 };
+// A result at a share of the shipped model's costs.
+const row = (task, id, cost, ...scores) => ({ task, id, coldBytes: 30e6 * cost, firstMs: 9000 * cost, medianMs: 8000 * cost, deltaMiB: 300 * cost, scores });
 const failures = (...results) => checkBudgets({ results }, BUDGETS).filter(r => FAILING.has(r.status)).map(r => r.id + " " + r.metric);
 
 test("every task refuses a far worse model, and one with no shipped result beside it", () => {
   assert.deepEqual(Object.keys(WORSE).sort(), Object.keys(SHIPPED).sort());
   for (const [task, [good, bad]] of Object.entries(WORSE)) {
-    const row = (id, score, cost) => ({ task, id, coldBytes: 30e6 * cost, firstMs: 9000 * cost, medianMs: 8000 * cost, deltaMiB: 300 * cost, scores: [score] });
-    const shipped = row(SHIPPED[task], good, 1), cheaper = row("small", good, 0.5), worse = row("small", { ...good, ...bad }, 0.5);
+    const second = { ...good, name: "second" };
+    const shipped = row(task, SHIPPED[task], 1, good), cheaper = row(task, "small", 0.5, good), worse = row(task, "small", 0.5, { ...good, ...bad });
     assert.deepEqual(failures(shipped, cheaper), [], task + ": as good at half the cost");
     assert.notDeepEqual(failures(shipped, worse), [], task + ": half the cost does not excuse a far worse result");
     assert.deepEqual(failures(cheaper), ["small shipped_result"], task);
+    assert.deepEqual(failures(row(task, SHIPPED[task], 1, good, second), row(task, "small", 0.5, good, second), cheaper), ["small cases"], task + ": one repeat never ran the second case");
+    assert.deepEqual(failures(shipped, row(task, "small", 0.5, good, second)), [SHIPPED[task] + " cases"], task + ": the shipped model never ran the second case");
   }
 });
 
 test("a case the candidate never ran fails, and repeats count as their median", () => {
   const short = voice("kitten", 2, { medianMs: 300 }), clip = (id, names) => ({ ...short, task: "transcribe", id, scores: names.map(name => ({ name, rate: 0 })) });
-  assert.deepEqual(failures(clip("moonshine", ["clean", "0dB"]), { ...clip("whisper", ["clean"]), medianMs: 100 }), ["whisper wer_0db"]);
+  assert.deepEqual(failures(clip("moonshine", ["clean", "0dB"]), { ...clip("whisper", ["clean"]), medianMs: 100 }), ["whisper wer_0db", "whisper cases"]);
   const five = (id, times) => times.map(medianMs => voice(id, 2, { medianMs }));
   assert.deepEqual(failures(...five("kokoro", [600, 590, 2000]), ...five("kitten", [300, 1900, 310])), [], "one slow repeat a side");
   assert.deepEqual(failures(...five("kokoro", [600, 590, 2000]), ...five("kitten", [600, 610, 100])), ["kitten swap_gain"], "one fast repeat is not a gain");
