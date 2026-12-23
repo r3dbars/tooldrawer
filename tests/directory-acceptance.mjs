@@ -156,8 +156,7 @@ async function claudeEdition() {
     checkPanel(routed, `${label} open_tool(${id})`, uri, id, path, { text: args.text });
     const found = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: prompt } }, UA.claude)).structuredContent;
     const rank = found.readyNow.findIndex(t => t.id === id) + 1;
-    check(rank > 0, `${label}: find_tool("${prompt}") must list ${id}`);
-    if (rank !== 1) warnings.push(`${label}: find_tool ranks ${id} at ${rank || "absent"} for the review prompt; top is ${found.readyNow[0]?.id}`);
+    check(rank === 1, `${label}: find_tool("${prompt}") must list ${id} first. It lists: ${found.readyNow.map(t => t.id).join(", ") || "no tool"}`);
     rows.push([name, rank || "-"]);
   }
   const home = await rpc(path, "tools/call", { name: "open_tool", arguments: { tool_id: "home" } }, UA.claude);
@@ -200,8 +199,7 @@ async function chatgptReview() {
     checkPanel(routed, `${label} open_tool(${id})`, uri, id, path, { openai: true, text: args.text });
     const found = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: c.prompt } }, UA.chatgpt)).structuredContent;
     const rank = found.readyNow.findIndex(t => t.id === id) + 1;
-    check(rank > 0, `${label}: find_tool("${c.prompt}") must list ${id}`);
-    if (rank !== 1) warnings.push(`${label}: find_tool ranks ${id} at ${rank} for "${c.prompt}"`);
+    check(rank === 1, `${label}: find_tool("${c.prompt}") must list ${id} first. It lists: ${found.readyNow.map(t => t.id).join(", ") || "no tool"}`);
     console.log(`  case "${c.description}": ${tool.name} panel=${id} find_tool rank=${rank}`);
   }
   // §3.5: no third-party lookups.
