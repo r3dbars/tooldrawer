@@ -4,7 +4,7 @@
 // the preview and the save need it.
 import { assetBase } from "../asset-base.js";
 import { videoWorker } from "../video-worker.js";
-import { CROP_SPEC, FPS } from "./asd.js";
+import { FPS } from "./asd.js";
 import { openVideo, readAudioPcm, readFaceCrops, readPass1 } from "./media.js";
 
 const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
@@ -146,7 +146,7 @@ export async function analyzeVideo(file, onProgress = () => {}, signal, { base, 
     try {
       label = SPEAKERS;
       step = [SEEN, HEARD];
-      const heard = await readAudioPcm(audio, length, signal, fraction => tell(SPEAKERS, fraction)), pcm = heard?.pcm ?? heard;
+      const pcm = await readAudioPcm(audio, length, signal, fraction => tell(SPEAKERS, fraction));
       if (!pcm) return { ...analysis, hasAudio: false, hasSound: false };
       step = [HEARD, VOICED];
       await link.call("initAsd", { pcm }, [pcm.buffer]);
@@ -156,7 +156,7 @@ export async function analyzeVideo(file, onProgress = () => {}, signal, { base, 
       }));
       const windows = sendQueue(link.call, 1);
       await readFaceCrops(video, ranges, {
-        width, height, cropSpec: CROP_SPEC, signal,
+        width, height, signal,
         onWindow: ({ shotId, startFrame, frames, trackCrops }) => windows.send("asdWindow", { shotId, startFrame, frames, trackCrops },
           trackCrops.flatMap(({ crops, present }) => [crops.buffer, present.buffer])),
         onProgress: fraction => tell(SPEAKERS, fraction),

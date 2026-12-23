@@ -7,7 +7,7 @@ import { trackScrub } from "../transport.js";
 import { glyph } from "../../ui/components/controls.js";
 import { formatTime } from "../../ui/components/clock.js";
 import { control } from "../../ui/metrics.js";
-import { K } from "./planner.js";
+import { indexAt } from "./planner.js";
 
 // HERE is how far from a cut still counts as standing on it. AGAIN gives a Back press during
 // playback room to return to the previous cut instead of restarting the current one.
@@ -113,22 +113,8 @@ export function describeSegment(segment, index, total, facesAtFn) {
   return { kind, label, phrase, ariaLabel, title, edited };
 }
 
-/**
- * Binary search returning the active 0-based segment index at `seconds`.
- * Uses K.EPS = 5e-4 so a timestamp a hair before a cut matches the new section
- * (identical to planner.js `indexAt`). Returns -1 if `segments` is empty.
- */
-export function segmentIndexAt(segments, seconds) {
-  if (!segments?.length) return -1;
-  const t = Number.isFinite(seconds) ? seconds : 0;
-  let lo = 0, hi = segments.length - 1;
-  while (lo < hi) {
-    const m = (lo + hi + 1) >> 1;
-    if (segments[m].start <= t + K.EPS) lo = m;
-    else hi = m - 1;
-  }
-  return lo;
-}
+/** The section showing at `seconds`, or -1 when there are none. */
+export const segmentIndexAt = (segments, seconds) => segments?.length ? indexAt(segments, seconds) : -1;
 
 /**
  * Resolve which section index a tap at `xPx` (in [0, widthPx]) targets,
@@ -406,26 +392,6 @@ export function createTimeline({
   trackScrub(seek, { get duration() { return length; }, get currentTime() { return now; } });
 
   function set(segList, cutList, seconds, facesAtFn) {
-    // Guard legacy V1 3-arg call: set(cuts, length, startEdited?)
-    if (typeof cutList === "number") {
-      const legacyCuts = Array.isArray(segList) ? segList : [];
-      const legacyLength = Number.isFinite(cutList) && cutList > 0 ? cutList : 0;
-      const startEdited = !!seconds;
-      const built = [];
-      if (legacyLength > 0) {
-        let start = 0;
-        legacyCuts.forEach((c, idx) => {
-          built.push({ start, end: c.time, layout: "single", targets: [], edited: idx === 0 ? startEdited : !!legacyCuts[idx - 1]?.edited });
-          start = c.time;
-        });
-        built.push({ start, end: legacyLength, layout: "single", targets: [], edited: legacyCuts.length === 0 ? startEdited : !!legacyCuts.at(-1)?.edited });
-      }
-      segList = built;
-      cutList = legacyCuts;
-      seconds = legacyLength;
-      facesAtFn = undefined;
-    }
-
     const hadFocus = typeof document !== "undefined" && document.activeElement && track.contains?.(document.activeElement);
     segments = Array.isArray(segList) ? segList : [];
     cuts = Array.isArray(cutList) ? cutList : [];

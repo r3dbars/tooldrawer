@@ -270,7 +270,7 @@ test("describeSegment formats ariaLabel, title, edited flag, and retries facesAt
 
 // ---- 2. segmentIndexAt ----
 
-test("segmentIndexAt matches planner.js K.EPS = 5e-4 boundary semantics", () => {
+test("a time a hair before a cut belongs to the section after it", () => {
   const segs = sampleSegments();
   assert.equal(segmentIndexAt([], 1), -1);
   assert.equal(segmentIndexAt(null, 1), -1);
@@ -345,9 +345,9 @@ test("hitTestSection handles direct taps, expanded narrow grace zones, and adjac
   assert.equal(hitTestSection(adjacent, 100, 400, 230), 3);
 });
 
-// ---- 4. Preserved V1 pure helpers ----
+// ---- 4. The Back and Next cut keys ----
 
-test("nextCut and cutLine preserve V1 semantics", () => {
+test("the cut keys find the next cut and say which one it is", () => {
   const cuts = sampleCuts();
   assert.equal(nextCut(cuts, 0, 1, false), 0);
   assert.equal(nextCut(cuts, 3.441, 1, false), 1);
@@ -449,18 +449,6 @@ test("createTimeline builds frozen DOM contract with .rf-tl-badge and handles em
   assert.equal(track.children[4].getAttribute("data-kind"), "slides");
   assert.equal(track.children[4].querySelector(".rf-seg-label").textContent, "Slides");
 
-  tl.dispose();
-});
-
-test("createTimeline legacy 3-arg set(cuts, length, startEdited) guard works cleanly", t => {
-  installFakeDom(t);
-  const tl = createTimeline({ onSeek: () => {} });
-  tl.set(sampleCuts(), 10, true);
-  const segs = tl.node.querySelectorAll(".rf-seg");
-  assert.equal(segs.length, 4);
-  assert.equal(segs[0].getAttribute("data-edited"), "true");
-  assert.equal(segs[2].getAttribute("data-edited"), "true");
-  assert.equal(tl.badge.textContent, "Scene 1 / 4");
   tl.dispose();
 });
 

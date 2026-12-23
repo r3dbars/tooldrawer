@@ -4,14 +4,12 @@
 import { CEPS, mfcc } from "./mfcc.js";
 
 export const FPS = 25, RATE = 16000, HOP = 0.04;
-// The square around a face that the TalkSet weights were trained on: `sideFactor`
-// times the longer side of the box, moved down by `yShiftFactor` of it, with gray
-// outside the picture. Another crop makes the scores useless.
-export const TALKSET_CROP = Object.freeze({ sideFactor: 0.7, yShiftFactor: 0.2, padValue: 110, size: 112 });
-// The same in the names readFaceCrops() takes.
-export const CROP_SPEC = Object.freeze({ scale: TALKSET_CROP.sideFactor, drop: TALKSET_CROP.yShiftFactor, pad: TALKSET_CROP.padValue });
+// The square around a face that the TalkSet weights were trained on: `scale` times
+// the longer side of the box, moved down by `drop` of it, with `pad` gray outside the
+// picture and `size` pixels a side. Another crop makes the scores useless.
+export const FACE_CROP = Object.freeze({ scale: 0.7, drop: 0.2, pad: 110, size: 112 });
 
-const AREA = TALKSET_CROP.size ** 2, CHUNK = 100, PAD = 12, D = 128;
+const AREA = FACE_CROP.size ** 2, CHUNK = 100, PAD = 12, D = 128;
 // How many seconds the scorer looks at together, and where each grid of looks starts,
 // as a share of that. One grid blurs a new speaker's first words when they fall just
 // before one of its edges.

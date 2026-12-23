@@ -3,11 +3,11 @@
 // every picture is made up here; nothing is downloaded.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CEPS, frameCount, mfcc, toInt16 } from "../src/tools/reframe-video/mfcc.js";
+import { CEPS, frameCount, mfcc } from "../src/tools/reframe-video/mfcc.js";
 import { createShotDetector, FEATURES, findTransitions, joinFeatures, readPicture, toShots } from "../src/tools/reframe-video/shots.js";
 import { createPersonObjectDetector, decodeFaces, decodeThings, faceInput, iou, nms, sigmoid, toPlanar } from "../src/tools/reframe-video/detectors.js";
 import { assign, between, cropBoxes, frameRange, people, stitch, trackShots } from "../src/tools/reframe-video/tracker.js";
-import { calibrate, createSpeakerModel, CROP_SPEC, runSileroVad, runsOf, soundFeatures, TALKSET_CROP } from "../src/tools/reframe-video/asd.js";
+import { calibrate, createSpeakerModel, FACE_CROP, runSileroVad, runsOf, soundFeatures } from "../src/tools/reframe-video/asd.js";
 import { createScreenFinder, gridOf, lumaOf, screenContent } from "../src/tools/reframe-video/screen.js";
 import { createAnalysis, createFaceWatch, describe, lookOf } from "../src/tools/reframe-video/worker.js";
 import { watchReframeLoads } from "../src/tools/reframe-video/loads.js";
@@ -51,7 +51,6 @@ test("sound features can run past the end of the sound", () => {
   assert.deepEqual([...longer.subarray(0, 97 * CEPS)], [...whole.subarray(0, 97 * CEPS)]);
   close(longer[199 * CEPS], Math.log(2 ** -52), 1e-4);
   assert.ok(soundFeatures(sound, 3).length >= 4 * 75 * CEPS);
-  assert.deepEqual([...toInt16([0, 1, -1, 2, 0.5])], [0, 32767, -32768, 32767, 16384]);
 });
 
 // ---- Shots ----
@@ -346,8 +345,7 @@ test("a raw score of zero is exactly one half", () => {
 });
 
 test("the crop is the one the weights were trained on", () => {
-  assert.deepEqual({ ...TALKSET_CROP }, { sideFactor: 0.7, yShiftFactor: 0.2, padValue: 110, size: 112 });
-  assert.deepEqual({ ...CROP_SPEC }, { scale: 0.7, drop: 0.2, pad: 110 });
+  assert.deepEqual({ ...FACE_CROP }, { scale: 0.7, drop: 0.2, pad: 110, size: 112 });
 });
 
 // The encoder passes on the first pixel of each picture. The scorer turns it into a score.

@@ -1,5 +1,5 @@
-// The model files Auto-Reframe needs. Each one comes from its pinned public
-// release, is checked against origins.json and is kept in Cache Storage.
+// The model files Reframe Video (reframe-video) needs. Each one comes from its pinned
+// public release, is checked against origins.json and is kept in Cache Storage.
 // Pin files with: npm run add-model -- <repo> ... --manifest src/tools/reframe-video/origins.json
 import { cachedModel } from "../cached-model.js";
 import { LR_ASD_CACHE, download, fault, loadLrAsd, sha256 } from "./lr-asd.js";

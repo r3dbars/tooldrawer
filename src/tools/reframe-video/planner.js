@@ -566,8 +566,9 @@ function paintSpan(spans, s) {
 }
 
 // ---------- reading a plan ----------
-// The last item that has started by `t`, or the first one.
-function indexAt(list, t, start = s => s.start) {
+// The last item that has started by `t`, or the first one. A time a hair before a cut
+// already belongs to what follows it.
+export function indexAt(list, t, start = s => s.start) {
   let lo = 0, hi = list.length - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (start(list[m]) <= t + K.EPS) lo = m; else hi = m - 1; }
   return lo;

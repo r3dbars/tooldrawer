@@ -10,19 +10,27 @@ import {
 import { MAX_REFRAME_MINUTES, canReframeVideo } from "../src/tools/reframe-video/support.js";
 import { createScratch, drawRegion, guideTransform, paintFrame, paintGuide } from "../src/tools/reframe-video/compositor.js";
 import { createReframePlayer, faceAt, frameTime, pickLabel, placeName } from "../src/tools/reframe-video/player.js";
-import { cellStats, checkSaved, joinRanges, openVideo, outputSize, readAudioPcm, readFaceCrops, readPass1, ticker } from "../src/tools/reframe-video/media.js";
+import { checkSaved, joinRanges, openVideo, outputSize, readAudioPcm, readFaceCrops, readPass1, ticker } from "../src/tools/reframe-video/media.js";
 
 // ---- A canvas ----
 const colorOf = style => style[0] === "#" ? [1, 3, 5].map(i => parseInt(style.slice(i, i + 2), 16)).concat(1) : [...style.match(/[\d.]+/g).map(Number), 1].slice(0, 4);
 class Canvas {
   constructor(width, height) {
-    Object.assign(this, { width, height, data: new Uint8ClampedArray(width * height * 4), clips: [], box: null, calls: [], fills: [], labels: [], strokes: [] });
+    Object.assign(this, { width, height, data: new Uint8ClampedArray(width * height * 4), clips: [], box: null, calls: [], fills: [], labels: [], strokes: [], rounded: [], lines: [] });
   }
   getContext() { return this; }
   get canvas() { return this; }
   save() { this.clips.push(this.box); }
   restore() { this.box = this.clips.pop(); }
-  beginPath() {}
+  beginPath() { this.path = null; }
+  roundRect(x, y, w, h, r) { this.path = { x, y, w, h, r }; }
+  fill() {
+    this.rounded.push({ ...this.path, color: this.fillStyle });
+    this.fillRect(this.path.x, this.path.y, this.path.w, this.path.h);
+  }
+  moveTo(x, y) { this.path = { x1: x, y1: y }; }
+  lineTo(x, y) { Object.assign(this.path, { x2: x, y2: y }); }
+  stroke() { this.lines.push({ ...this.path, color: this.strokeStyle, width: this.lineWidth, dashed: this.dash.length > 0 }); }
   rect(x, y, w, h) { this.pending = { x, y, w, h }; }
   clip() { this.box = this.pending; }
   setLineDash(dash) { this.dash = dash; }
@@ -168,7 +176,7 @@ test("the framing guide maps taps to the source and back", () => {
 
 test("the framing guide dims what is left out and outlines what is kept", () => {
   const ctx = new Canvas(960, 540), faces = [{ trackId: "a", box: { x: 1200, y: 200, w: 200, h: 260 } }, { trackId: "b", box: { x: 300, y: 200, w: 200, h: 260 } }];
-  const place = paintGuide(ctx, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackId: "a" });
+  const place = paintGuide(ctx, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackIds: ["a"] });
   assert.equal(place.scale, 0.5);
   near(ctx.at(700, 300).slice(0, 2), from(1401, 601), 1, "inside the crop is untouched");
   near(ctx.at(200, 300).slice(0, 2), from(401, 601).map(v => v * 0.45), 2, "outside is dimmed");
@@ -187,39 +195,15 @@ test("the framing guide dims what is left out and outlines what is kept", () => 
   near(split.at(500, 200).slice(0, 2), from(1001, 401), 1, "where crops overlap stays bright");
 });
 
-class RichCanvas extends Canvas {
-  constructor(width, height) {
-    super(width, height);
-    this.rounded = [];
-    this.lines = [];
-    this.path = null;
-  }
-  beginPath() { this.path = null; }
-  roundRect(x, y, w, h, r) { this.path = { kind: "roundRect", x, y, w, h, r }; }
-  fill() {
-    if (this.path?.kind === "roundRect") {
-      this.rounded.push({ ...this.path, color: this.fillStyle });
-      this.fillRect(this.path.x, this.path.y, this.path.w, this.path.h);
-    }
-  }
-  moveTo(x, y) { this.path = { kind: "line", x1: x, y1: y }; }
-  lineTo(x, y) { if (this.path?.kind === "line") Object.assign(this.path, { x2: x, y2: y }); }
-  stroke() {
-    if (this.path?.kind === "line") {
-      this.lines.push({ ...this.path, color: this.strokeStyle, width: this.lineWidth, dashed: this.dash.length > 0 });
-    }
-  }
-}
-
-test("paintGuide draws tactile crop grips, drag hairline, and stays backward compatible", () => {
+test("the guide draws grips on a crop, and a center line while it is dragged", () => {
   const faces = [{ trackId: "a", box: { x: 1200, y: 200, w: 200, h: 260 } }];
-  // Backward compatibility: omitting options object entirely works.
+  // Every option may be left out.
   const bare = new Canvas(960, 540);
   const place = paintGuide(bare, sample, LAYOUTS.single, faces, 960, 540);
   assert.equal(place.scale, 0.5);
   assert.equal(bare.labels.length, 0);
 
-  // Active crop gets left and right gold grip pills (both on fallback Canvas and RichCanvas).
+  // Active crop gets left and right gold grip pills.
   const goldGrips = bare.fills.filter(f => f.color === "#f5cc58");
   assert.equal(goldGrips.length, 2, "left and right gold grip pills on crop");
   const cropLeft = 1056.25 / 2, cropRight = (1056.25 + 607.5) / 2;
@@ -227,14 +211,14 @@ test("paintGuide draws tactile crop grips, drag hairline, and stays backward com
   near(goldGrips[1].x + goldGrips[1].w / 2, cropRight - (2.5 * 1.5) / 2, 1, "right grip centered on right crop edge");
 
   // Non-crop view (fit / contain) has no grip pills and no drag hairline even when dragging is true.
-  const fit = new RichCanvas(960, 540);
-  paintGuide(fit, sample, LAYOUTS.fit, faces, 960, 540, { selectedTrackId: "a", dragging: true });
+  const fit = new Canvas(960, 540);
+  paintGuide(fit, sample, LAYOUTS.fit, faces, 960, 540, { selectedTrackIds: ["a"], dragging: true });
   assert.equal(fit.rounded.filter(r => r.color === "#f5cc58").length, 0, "contain view has no crop grips");
   assert.equal(fit.lines.length, 0, "contain view has no drag center hairline");
 
   // Dragging a crop thickens the gold border and draws a dashed vertical center hairline.
-  const rich = new RichCanvas(960, 540);
-  paintGuide(rich, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackId: "a", dragging: true });
+  const rich = new Canvas(960, 540);
+  paintGuide(rich, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackIds: ["a"], dragging: true });
   const cropStroke = rich.strokes.at(-1);
   assert.equal(cropStroke.color, "#f5cc58");
   near(cropStroke.width, 3 * (960 / 640), 0.01, "thicker gold border while dragging");
@@ -243,13 +227,7 @@ test("paintGuide draws tactile crop grips, drag hairline, and stays backward com
   assert.equal(rich.lines[0].dashed, true);
   near(rich.lines[0].x1, (cropLeft + cropRight) / 2, 0.01, "hairline centered in crop");
   assert.equal(rich.lines[0].x1, rich.lines[0].x2);
-  assert.equal(rich.rounded.filter(r => r.color === "#f5cc58").length, 2, "uses roundRect when available");
-
-  // Software canvas fallback (no moveTo/roundRect) still draws dashed hairline ticks without throwing.
-  const fallbackDrag = new Canvas(960, 540);
-  paintGuide(fallbackDrag, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackId: "a", dragging: true });
-  const ticks = fallbackDrag.fills.filter(f => f.color === "rgba(245,204,88,0.45)");
-  assert.ok(ticks.length > 10, "fallback hairline ticks drawn on software canvas");
+  assert.equal(rich.rounded.filter(r => r.color === "#f5cc58").length, 2, "rounded grips");
 
   // Edge-flush crop clamps its left grip inside the picture.
   const flush = new Canvas(960, 540);
@@ -266,7 +244,7 @@ test("paintGuide distinguishes active and inactive Split screen panels cleanly",
     { trackId: "b", box: { x: 1200, y: 200, w: 200, h: 260 }, active: false },
   ];
   for (const activePanel of [0, 1]) {
-    const ctx = new RichCanvas(960, 540);
+    const ctx = new Canvas(960, 540);
     paintGuide(ctx, sample, LAYOUTS.split, faces, 960, 540, {
       selectedTrackIds: ["a", "b"],
       activePanel,
@@ -303,7 +281,7 @@ test("paintGuide highlights hovered faces and draws face label pills safely", ()
   // Hovering an unselected face turns its outline solid white + translucent tint.
   const hovered = new Canvas(960, 540);
   paintGuide(hovered, sample, LAYOUTS.single, twoFaces, 960, 540, {
-    selectedTrackId: "a",
+    selectedTrackIds: ["a"],
     hoveredTrackId: "b",
     showFaceLabels: true,
   });
@@ -316,9 +294,9 @@ test("paintGuide highlights hovered faces and draws face label pills safely", ()
   assert.equal(hovered.fills.filter(f => f.color === "#f5cc58").length, 3, "2 crop grips + 1 speaking dot");
 
   // Hovering the active speaker appends " · Speaking" and uses a gold tint.
-  const hoveredSpeaker = new RichCanvas(960, 540);
+  const hoveredSpeaker = new Canvas(960, 540);
   paintGuide(hoveredSpeaker, sample, LAYOUTS.single, twoFaces, 960, 540, {
-    selectedTrackId: "a",
+    selectedTrackIds: ["a"],
     hoveredTrackId: "a",
     showFaceLabels: true,
   });
@@ -332,7 +310,7 @@ test("paintGuide highlights hovered faces and draws face label pills safely", ()
     { trackId: "b", box: { x: 860, y: 200, w: 180, h: 220 } },
     { trackId: "c", box: { x: 1500, y: 200, w: 180, h: 220 } },
   ];
-  paintGuide(three, sample, LAYOUTS.single, threeFaces, 960, 540, { selectedTrackId: "b", showFaceLabels: true });
+  paintGuide(three, sample, LAYOUTS.single, threeFaces, 960, 540, { selectedTrackIds: ["b"], showFaceLabels: true });
   assert.deepEqual(three.labels.map(l => l.text), ["Left", "Middle", "Right"]);
 
   const four = new Canvas(960, 540);
@@ -342,22 +320,22 @@ test("paintGuide highlights hovered faces and draws face label pills safely", ()
     { trackId: "c", box: { x: 1050, y: 200, w: 150, h: 200 } },
     { trackId: "d", box: { x: 1550, y: 200, w: 150, h: 200 } },
   ];
-  paintGuide(four, sample, LAYOUTS.single, fourFaces, 960, 540, { selectedTrackId: "a", showFaceLabels: true });
+  paintGuide(four, sample, LAYOUTS.single, fourFaces, 960, 540, { selectedTrackIds: ["a"], showFaceLabels: true });
   assert.deepEqual(four.labels.map(l => l.text), ["Left", "#2", "#3", "Right"]);
 
   // Single face shows no pill unless hovered; when hovered shows Speaking / Following / Person; flips above near bottom.
   const solo = [{ trackId: "a", box: { x: 800, y: 800, w: 200, h: 260 }, active: false }];
   const soloIdle = new Canvas(960, 540);
-  paintGuide(soloIdle, sample, LAYOUTS.single, solo, 960, 540, { selectedTrackId: "a", showFaceLabels: true });
+  paintGuide(soloIdle, sample, LAYOUTS.single, solo, 960, 540, { selectedTrackIds: ["a"], showFaceLabels: true });
   assert.equal(soloIdle.labels.length, 0, "solo face stays uncluttered until hovered");
 
   const soloHover = new Canvas(960, 540);
-  paintGuide(soloHover, sample, LAYOUTS.single, solo, 960, 540, { selectedTrackId: "a", hoveredTrackId: "a", showFaceLabels: true });
+  paintGuide(soloHover, sample, LAYOUTS.single, solo, 960, 540, { selectedTrackIds: ["a"], hoveredTrackId: "a", showFaceLabels: true });
   assert.deepEqual(soloHover.labels.map(l => l.text), ["Following"]);
   assert.ok(soloHover.labels[0].y < 400, "pill flips above face box near bottom edge");
 
   const soloSpeak = new Canvas(960, 540);
-  paintGuide(soloSpeak, sample, LAYOUTS.single, [{ ...solo[0], active: true }], 960, 540, { selectedTrackId: "a", hoveredTrackId: "a", showFaceLabels: true });
+  paintGuide(soloSpeak, sample, LAYOUTS.single, [{ ...solo[0], active: true }], 960, 540, { selectedTrackIds: ["a"], hoveredTrackId: "a", showFaceLabels: true });
   assert.deepEqual(soloSpeak.labels.map(l => l.text), ["Speaking"]);
 });
 
@@ -431,7 +409,7 @@ test("createReframePlayer paints visible guide by default, tracks face hover, se
     const output = Object.assign(new Canvas(270, 480), { getBoundingClientRect: () => ({ left: 0, top: 0, width: 270, height: 480 }) });
     const wideBox = new FakeNode("div");
     let guideVisible = true;
-    const guide = Object.assign(new RichCanvas(640, 360), {
+    const guide = Object.assign(new Canvas(640, 360), {
       parentElement: wideBox,
       getBoundingClientRect: () => guideVisible ? { left: 0, top: 0, width: 640, height: 360 } : { left: 0, top: 0, width: 0, height: 0 },
     });
@@ -686,9 +664,9 @@ test("sampling follows the clock at any frame rate", () => {
 test("the first pass hands over scene batches and detector frames with their own times", async () => {
   const { input, video, width, height, length } = await openVideo(await movie({ sound: null })), batches = [], looks = [], told = [];
   await readPass1(video, {
-    width, height, length, cells: true, onProgress: f => told.push(f),
+    width, height, length, onProgress: f => told.push(f),
     onSceneBatch: async (rgba, times, count) => batches.push({ rgba, times, count }),
-    onDetectFrame: async (rgba, w, h, at, cells) => looks.push({ size: [rgba.length, w, h], blue: rgba[2], at, cells }),
+    onDetectFrame: async (rgba, w, h, at) => looks.push({ size: [rgba.length, w, h], blue: rgba[2], at }),
   });
   assert.deepEqual(batches.map(b => b.count), [25, 25, 10]);
   assert.equal(batches[0].rgba.length, 2500 * 100 * 4);
@@ -700,7 +678,6 @@ test("the first pass hands over scene batches and detector frames with their own
   assert.equal(looks.length, 10);
   assert.deepEqual(looks[0].size, [640 * 360 * 4, 640, 360]);
   looks.forEach(({ at, blue }) => assert.equal(blue, Math.round(at * FPS)));
-  assert.equal(looks[3].cells.change.length, 144);
   assert.equal(told.at(-1), 1);
   assert.equal(open, 0, "every frame was released");
 
@@ -710,15 +687,6 @@ test("the first pass hands over scene batches and detector frames with their own
   await assert.rejects(readPass1(video, { width, height, length, onDetectFrame: () => { throw broken; } }), error => error === broken);
   assert.equal(open, 0, "also after a stop or a failure");
   input.dispose();
-});
-
-test("flat, textured and moving cells are told apart", () => {
-  const rgba = new Uint8ClampedArray(640 * 360 * 4).fill(200), first = cellStats(rgba);
-  assert.ok(first.luma.every(v => v === 200) && first.spread.every(v => v === 0) && first.edges.every(v => v === 0));
-  for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) rgba.fill(x % 8 < 4 ? 0 : 255, (y * 640 + x) * 4, (y * 640 + x) * 4 + 3);
-  const next = cellStats(rgba, first.luma);
-  assert.ok(next.change[0] > 50 && next.spread[0] > 50 && next.edges[0] > 0.3);
-  assert.deepEqual([next.change[5], next.spread[5], next.edges[5]], [0, 0, 0]);
 });
 
 test("the second pass cuts faces on an even clock, in windows that stay small", async () => {
@@ -753,8 +721,7 @@ test("shots close together are read in one go", () => {
 
 test("the sound comes back on the 16-bit scale, or as null when there is none", async () => {
   const { input, audio, length } = await openVideo(await movie());
-  const { pcm, sampleRate } = await readAudioPcm(audio, length);
-  assert.equal(sampleRate, 16000);
+  const pcm = await readAudioPcm(audio, length);
   assert.ok(pcm instanceof Int16Array && pcm.length === Math.ceil(length * 16000));
   near(pcm[8000], 16384, 20, "half of full scale");
   input.dispose();

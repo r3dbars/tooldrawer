@@ -7,15 +7,12 @@ import {
 } from "mediabunny";
 import { mixTo, planesOf, soundRate, speech, timedSamples } from "../edit-video/media.js";
 import { checkWhole } from "../edit-video/cut-short.js";
+import { FACE_CROP, FPS, RATE } from "./asd.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
 import { MAX_REFRAME_MINUTES } from "./support.js";
 
-const FORMATS = [MP4, QTFF, MATROSKA, WEBM], RATE = 16000, FPS = 25, BATCH = 25;
-const SCENE = 100, LOOK = [640, 360], CROP = 112;
-// The square around a face that the speaker model was trained on: `scale` times
-// the longer side of the face box, moved down by `drop` of it. `pad` is the gray
-// outside the picture.
-const TALKSET = { scale: 0.7, drop: 0.2, pad: 110 };
+const FORMATS = [MP4, QTFF, MATROSKA, WEBM], BATCH = 25;
+const SCENE = 100, LOOK = [640, 360], CROP = FACE_CROP.size;
 // `code` is one of the fixed labels in src/telemetry/vocab.js.
 const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
 const canvas = (w, h) => {
@@ -153,48 +150,19 @@ export async function readAudioPcm(audioTrack, length, signal, onProgress = () =
     if (error.code === "empty_input") return null;
     throw error.plain ? error : plain("The sound in this video could not be read. Try an MP4 copy.", "decode_failed", error);
   }
-  return { pcm, sampleRate: RATE };
-}
-
-// Cheap measures for telling slides and screens from camera pictures. The picture
-// is halved to 320x180 gray and split into 16x9 cells of 20 pixels. `change` is
-// the mean step from the `before` gray, `spread` the deviation inside the cell and
-// `edges` the share of pixels with a steep step to the right or below.
-export function cellStats(rgba, before) {
-  const W = 320, H = 180, luma = new Uint8Array(W * H), change = new Float32Array(144), spread = new Float32Array(144), edges = new Float32Array(144);
-  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
-    let sum = 0;
-    for (const p of [(y * 2 * 640 + x * 2) * 4, ((y * 2 + 1) * 640 + x * 2) * 4]) sum += 77 * (rgba[p] + rgba[p + 4]) + 150 * (rgba[p + 1] + rgba[p + 5]) + 29 * (rgba[p + 2] + rgba[p + 6]);
-    luma[i] = sum >> 10;
-  }
-  for (let cell = 0; cell < 144; cell++) {
-    const left = cell % 16 * 20, top = (cell >> 4) * 20;
-    let sum = 0, squares = 0, moved = 0, steep = 0;
-    for (let y = top; y < top + 20; y++) for (let x = left; x < left + 20; x++) {
-      const i = y * W + x, v = luma[i];
-      sum += v;
-      squares += v * v;
-      if (before) moved += Math.abs(v - before[i]);
-      if (Math.max(x + 1 < W ? Math.abs(luma[i + 1] - v) : 0, y + 1 < H ? Math.abs(luma[i + W] - v) : 0) > 24) steep++;
-    }
-    change[cell] = moved / 400;
-    spread[cell] = Math.sqrt(Math.max(0, squares / 400 - (sum / 400) ** 2));
-    edges[cell] = steep / 400;
-  }
-  return { luma, change, spread, edges };
+  return pcm;
 }
 
 // Pass 1 reads every frame once.
 // - onSceneBatch(rgba, times, count): up to 25 pictures of 100x100, side by side
 //   in one 2500x100 image, so picture i starts at x = 100 * i. About 25 a second.
-// - onDetectFrame(rgba, 640, 360, time, cells): about 5 a second. The picture is
-//   stretched to fit, so scale x by width / 640 and y by height / 360. `cells` is
-//   cellStats() when asked for.
+// - onDetectFrame(rgba, 640, 360, time): about 5 a second. The picture is stretched
+//   to fit, so scale x by width / 640 and y by height / 360.
 // Times are the frames' own, never counted from an index.
-export async function readPass1(video, { width, height, length, signal, onSceneBatch, onDetectFrame, onProgress = () => {}, cells = false }) {
+export async function readPass1(video, { width, height, length, signal, onSceneBatch, onDetectFrame, onProgress = () => {} }) {
   const full = { x: 0, y: 0, w: width, h: height }, atlas = canvas(SCENE * BATCH, SCENE), [lookW, lookH] = LOOK, look = canvas(lookW, lookH);
   const sceneDue = ticker(30), lookDue = ticker(5);
-  let times = [], stats, seen = false;
+  let times = [], seen = false;
   const flush = async () => {
     if (!times.length) return;
     const batch = times;
@@ -210,9 +178,7 @@ export async function readPass1(video, { width, height, length, signal, onSceneB
     }
     if (onDetectFrame && lookDue(at)) {
       drawRegion(look, sample, full, { x: 0, y: 0, w: lookW, h: lookH }, width, height);
-      const { data } = look.getImageData(0, 0, lookW, lookH);
-      if (cells) stats = cellStats(data, stats?.luma);
-      await onDetectFrame(data, lookW, lookH, at, stats);
+      await onDetectFrame(look.getImageData(0, 0, lookW, lookH).data, lookW, lookH, at);
     }
     onProgress(Math.min(1, at / length));
   }
@@ -243,8 +209,8 @@ export function joinRanges(ranges, nearby = 2) {
 // with `frames` pictures one after another in `crops`. present[i] is 0 where the
 // track had no box, and that picture is plain gray. A window is at most 20 s, less
 // with more than four faces, which keeps it under 26 MB.
-export async function readFaceCrops(video, ranges, { width, height, cropSpec = TALKSET, signal, onWindow, onProgress = () => {} }) {
-  const { scale, drop, pad } = { ...TALKSET, ...cropSpec }, AREA = CROP * CROP;
+export async function readFaceCrops(video, ranges, { width, height, signal, onWindow, onProgress = () => {} }) {
+  const { scale, drop, pad } = FACE_CROP, AREA = CROP * CROP;
   const jobs = ranges.filter(range => range.tracks.length).map(range => ({
     ...range, next: Math.max(0, Math.ceil(range.start * FPS - 0.01)), stop: Math.ceil(range.end * FPS - 0.01),
   })).filter(job => job.stop > job.next);
@@ -377,8 +343,7 @@ export async function checkPreviewOrientation(video, videoEl) {
 
 // ---- Where the new file is written ----
 // A file in the browser's private storage, so a long export never sits in memory.
-// Each has its own name and a lock held while the file is still wanted. A worker's
-// locks end with the worker, so keep the worker alive until the download is done.
+// Each has its own name and a lock held while the file is still wanted.
 const FOLDER = "reframed-videos", DAY = 864e5, IN_MEMORY = 300e6, holds = new Map();
 const folder = async create => (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER, { create });
 const lockName = name => FOLDER + "/" + name;
@@ -410,47 +375,23 @@ export async function clearSaved(name) {
   } catch { /* No storage here, or nothing in it. */ }
 }
 
-// One way to write at a position, for a worker and for a page.
-async function writerFor(handle) {
-  if (!handle.createSyncAccessHandle) {
-    const writer = await handle.createWritable();
-    return { write: ({ data, position }) => writer.write({ type: "write", data, position }), close: () => writer.close(), abort: () => writer.abort().catch(() => {}) };
-  }
-  const access = await handle.createSyncAccessHandle();
-  let open = true;
-  const close = () => {
-    if (open) access.close();
-    open = false;
-  };
-  return {
-    // It may store less than it was given, and stores nothing when the disk is full.
-    write({ data, position }) {
-      for (let done = 0; done < data.length;) {
-        const stored = access.write(data.subarray(done), { at: position + done });
-        if (!stored) throw new DOMException("Storage is full", "QuotaExceededError");
-        done += stored;
-      }
-    },
-    close() {
-      access.flush();
-      close();
-    },
-    abort: close,
-  };
-}
 async function scratchFile(expected) {
   let name;
   try {
     const place = await folder(true);
     name = crypto.randomUUID();
     await hold(name);
-    const handle = await place.getFileHandle(name, { create: true }), writer = await writerFor(handle);
+    const handle = await place.getFileHandle(name, { create: true }), writer = await handle.createWritable();
     return {
       name,
-      target: new StreamTarget(new WritableStream({ write: chunk => writer.write(chunk), close: () => writer.close(), abort: () => writer.abort() }), { chunked: true, chunkSize: 4 << 20 }),
+      target: new StreamTarget(new WritableStream({
+        write: chunk => writer.write({ type: "write", data: chunk.data, position: chunk.position }),
+        close: () => writer.close(),
+        abort: () => writer.abort().catch(() => {}),
+      }), { chunked: true, chunkSize: 4 << 20 }),
       result: async type => new Blob([await handle.getFile()], { type }),
       async discard() {
-        await writer.abort();
+        await writer.abort().catch(() => {});
         await clearSaved(name);
       },
     };
