@@ -502,10 +502,6 @@ async function runBuild() {
     const directoryPrune = {
       name: "directory-edition-prune",
       setup(build) {
-        // The directory frame uses a small App with the SDK App's protocol
-        // behavior instead of the SDK protocol layer and its schema library.
-        // tests/directory-app.test.mjs compares the two.
-        build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
         if (!dirSet.has("voice")) swapImport(build, "src/tools/registry-mounts.js", "./voice.js", [], ["createVoiceTool"]);
         build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
@@ -514,17 +510,6 @@ async function runBuild() {
           src = patch(src, p, 'return (await import("./local-vision.js")).cutout(ctx, file);', "", !dirSet.has("cutout"));
           return { contents: src, loader: "js" };
         });
-      },
-    };
-
-    // The full chat resource uses the same small App as the directory resource
-    // (src/ui/directory-app.js, compared with the SDK App in
-    // tests/directory-app.test.mjs), so the SDK protocol layer and its schema
-    // library ship in neither self-contained chat document.
-    const liteChatApp = {
-      name: "lite-chat-app",
-      setup(build) {
-        build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
       },
     };
 
@@ -538,7 +523,7 @@ async function runBuild() {
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
         define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [inlineVersion, focused ? dirManifest : compactManifest, focused ? directoryPrune : liteChatApp, editVideo.plugin],
+        plugins: [inlineVersion, focused ? dirManifest : compactManifest, ...(focused ? [directoryPrune] : []), editVideo.plugin],
       });
     };
 
