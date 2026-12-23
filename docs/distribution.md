@@ -56,12 +56,20 @@ git pull --ff-only origin main
 test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
 git rm -rq .
 git -C "$dev" archive "$sha" | tar -x -C .
-gitleaks dir --redact .
+```
+
+Scan the exported files with `gitleaks dir --redact .` and check for private names with a list kept outside Git. Investigate every match before staging. Test fixtures, model identifiers and response hashes can trigger a warning. Verify each one against the source. Resolve any real exposure in development and recheck the candidate before copying it again.
+
+After review, stage the snapshot in the same shell and compare the complete file tree, including executable bits. The two repositories use different commit IDs.
+
+```bash
 git add -A
+test "$(git write-tree)" = "$(git -C "$dev" rev-parse "$sha^{tree}")"
+git diff --cached --check
 git diff --cached --stat
 ```
 
-Check for private names using a list kept outside Git. Inspect the staged changes, including any files unique to the mirror and the npm workflow. Resolve problems in development and recheck the candidate before copying it again. Commit the reviewed snapshot with a GitHub no-reply address, then fast-forward only the public `main`. Never transfer private history or tags.
+Inspect the staged changes, including any files unique to the mirror and the npm workflow. Commit the reviewed snapshot with a GitHub no-reply address, then fast-forward only the public `main`. Never transfer private history or tags.
 
 ### Publishing workflows and the two repositories
 
