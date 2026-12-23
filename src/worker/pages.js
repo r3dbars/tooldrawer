@@ -129,10 +129,7 @@ function toolHead(meta, site) {
 // index.js keeps the encoded page for each site and path.
 // The embedded MCP document never passes through this renderer.
 export function injectAppRouteMeta(html, pathname, origin) {
-  const tool = LIVE_BY_PATH.get(pathname);
-  // Preserve exact error behavior for unknown pathnames.
-  if (!tool) pageData(tool.id, origin);
-  const meta = getToolRouteMeta(tool);
+  const meta = getToolRouteMeta(LIVE_BY_PATH.get(pathname));
   const site = String(origin);
   return html
     .replace(HEAD_RE, () => toolHead(meta, site))
@@ -311,8 +308,7 @@ const SHELL_AFTER_BODY = `
 </body>
 </html>`;
 
-const PAGE_ORIGIN_HALF = 8;
-
+// index.js keeps the encoded page for each site and path.
 function makeOriginPageRenderer({ title, description, pathname, bodyParts }) {
   const escTitle = escapeHtml(title);
   const escDescription = escapeHtml(description);
@@ -355,45 +351,10 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
   body[0] = midPrefix + body[0];
   body[body.length - 1] += SHELL_AFTER_BODY;
 
-  let curr = new Map();
-  let prev = new Map();
-  let lastOrigin;
-  let lastHtml = "";
-
-  function store(origin, html) {
-    if (curr.size >= PAGE_ORIGIN_HALF) {
-      prev = curr;
-      curr = new Map();
-    }
-    curr.set(origin, html);
-  }
-
   return function renderPage(origin) {
-    if (typeof origin === "string") {
-      if (origin === lastOrigin) return lastHtml;
-      let hit = curr.get(origin);
-      if (hit !== undefined) {
-        lastOrigin = origin;
-        lastHtml = hit;
-        return hit;
-      }
-      hit = prev.get(origin);
-      if (hit !== undefined) {
-        store(origin, hit);
-        lastOrigin = origin;
-        lastHtml = hit;
-        return hit;
-      }
-    }
     const escOrigin = escapeHtml(origin);
     const escCanonOrigin = origin == null ? String(origin) : escOrigin;
-    const html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + body.join(escOrigin);
-    if (typeof origin === "string") {
-      store(origin, html);
-      lastOrigin = origin;
-      lastHtml = html;
-    }
-    return html;
+    return s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + body.join(escOrigin);
   };
 }
 
