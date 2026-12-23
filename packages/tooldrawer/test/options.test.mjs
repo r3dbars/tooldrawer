@@ -41,7 +41,12 @@ const SAMPLES = {
   text: "Hello again.", voice: "af_bella", inputPath: file, outputPath, background: "white",
   overrides: [{ scene: 1, layout: "fit" }], inputs: [file], steps: ["transcribe"], outputDir: dir,
 };
-const sample = (key, field) => field.enum?.at(-1) ?? field.minimum ?? (field.type === "boolean" ? !field.default : SAMPLES[key]);
+const sample = (key, field) => {
+  const value = field.enum?.at(-1) ?? field.minimum ?? (field.type === "boolean" ? !field.default : SAMPLES[key]);
+  // Without a value, an option that never reaches its tool would look the same as one that does.
+  assert.notEqual(value, undefined, `add an example of ${key} to SAMPLES in this file`);
+  return value;
+};
 
 // In a shell these come without a flag. The others are --the-name, or the flag the description names.
 const POSITIONAL = ["text", "inputPath", "inputs"];
