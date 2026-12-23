@@ -1,9 +1,12 @@
 // Audit traffic (scripts/loop/audit-traffic.mjs), the audit cohort export (audit-cohort.mjs) and
-// loop:triage --cohort audit. No network: requests go to an injected fetch, and the Worker's
-// fault hook is exercised as a function.
+// loop:triage --cohort audit. No network: requests go to an injected fetch or a loopback server, and
+// the Worker's fault hook is exercised as a function.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -115,6 +118,23 @@ test("every session calls every live tool on the real Worker, and a planted faul
   assert.deepEqual(Object.keys(clean).sort(), ["find_tool", ...TOOLS_CATALOG.map(t => t.mcpToolName)].sort());
   assert.deepEqual(new Set(Object.values(clean).map(c => c.ok + "/" + c.failed)), new Set(["4/0"]));
   assert.deepEqual(await run(["--fault", "mcp-error:cutout:0.5"]), { ...clean, cutout: { ok: 2, failed: 2 } });
+});
+
+test("a run that skips a call exits 1 and says why", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "audit-skip-"));
+  t.after(() => rmSync(cwd, { recursive: true }));
+  // This server lists none of the tools, as if each had a new name.
+  const server = createServer((req, res) => req.resume().on("end", () =>
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [] } }))));
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const child = spawn(process.execPath, [join(root, "scripts/loop/audit-traffic.mjs"), "--sessions", "1", "--target", "http://127.0.0.1:" + server.address().port],
+    { cwd, stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  child.stderr.on("data", d => { said += d; });
+  const [code] = await once(child, "close");
+  server.close();
+  assert.equal(code, 1, said);
+  assert.match(said, new RegExp(`Calls not made because the server does not list the tool: ${TOOLS_CATALOG.length}\\.`));
 });
 
 // ---- The audit mark ----
