@@ -71,6 +71,7 @@ afterEach(async () => {
 });
 
 // A browser that records what happens to it. `startServer` may be the real one.
+// `made` is what each download holds: one file, or a list with the next one first.
 function stage({ work, made = MP4, size = made.length, launch, startServer, limitMs } = {}) {
   const seen = { closed: 0, serverClosed: 0 }, heard = {}, bound = {};
   const page = {
@@ -85,7 +86,7 @@ function stage({ work, made = MP4, size = made.length, launch, startServer, limi
     },
     waitForEvent: async () => ({ path: async () => {
       const file = path.join(dir, "download.tmp");
-      await writeFile(file, made);
+      await writeFile(file, Array.isArray(made) ? made.shift() : made);
       return file;
     } }),
   };
@@ -1156,6 +1157,30 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
 
     const stop = AbortSignal.abort();
     await assert.rejects(videoSource(long, stop), { name: "AbortError" });
+  });
+
+  it("says that it could not hear who speaks, and listens again on the next run", async () => {
+    const { origins } = pins(), said = /hears who is speaking failed, so scenes with several people follow the largest face/;
+    const analysis = { ...makeInterviewAnalysis(), hasAudio: true, speakerChecked: false, audio: { hop: 0.04, vad: [], rms: [] } };
+    const { scenes } = planForAgent(analysis);
+    assert.deepEqual(scenes.map((s) => s.why), ["not-heard"]);
+    const go = (args, downloads) => {
+      const facts = { ...FACTS, ...(args.analyzeOnly && { analyzedOnly: true }), scenes };
+      const { seen, parts } = stage({ made: downloads, size: MP4.length, work: () => ({ facts, size: MP4.length, hasAnalysis: true }) });
+      return reframeVideo({ inputPath: clip, ...args }, { ...parts, origins }).then((reply) => ({ reply, seen }));
+    };
+    const gz = gzipSync(Buffer.from(JSON.stringify(analysis))), outputPath = path.join(dir, "vertical.mp4");
+    for (const overwrite of [false, true]) {
+      const { reply, seen } = await go({ outputPath, overwrite }, [gz, MP4]);
+      assert.match(reply.warning, said);
+      assert.deepEqual([reply.analysisCached, Boolean(seen.launch)], [false, true], "nothing was kept");
+    }
+    // A file the person asked for is still written, and says the same when it is used.
+    const analysisOut = path.join(dir, "scenes.json");
+    assert.match((await go({ analyzeOnly: true, analysisOut }, [gz])).reply.warning, said);
+    const plan = (overrides) => reframeVideo({ inputPath: clip, analyzeOnly: true, analysisIn: analysisOut, overrides }, { origins });
+    assert.match((await plan([])).warning, said);
+    assert.equal((await plan([{ scene: 1, speaker: "right" }])).warning, undefined, "a speaker the person picked is no guess");
   });
 
   it("refuses an analysis file that does not say which video it came from", async () => {

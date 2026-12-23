@@ -627,7 +627,7 @@ npx -y tooldrawer reframe-video interview.mp4 --analyze-only --size 1080 --json
 npx -y tooldrawer reframe-video interview.mp4 --overrides '[{"scene":2,"speaker":"right"},{"start":10,"end":15,"layout":"split"}]' --size 1080 -o interview-vertical.mp4 --json
 ```
 
-When a shot has several people and no detected speech, `why` is `no-speech`. The `speaker` field describes the person in frame. Choose `split` or `fit` to keep both people visible.
+When a shot has several people and no detected speech, `why` is `no-speech`. It is `not-heard`, and the reply has a `warning`, when the step that hears who is speaking failed. That analysis is not kept, so the next run listens again. The `speaker` field describes the person in frame. Choose `split` or `fit` to keep both people visible.
 
 For a second edit, use the same video and these rules.
 

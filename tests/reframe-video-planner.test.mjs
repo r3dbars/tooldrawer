@@ -289,6 +289,7 @@ test("no sound track: hold the largest person", () => {
   assert.equal(muted[0].why, "no-speech");
   const silent = { ...a, audio: { ...audio, vad: audio.vad.map(() => 0) } };
   assert.deepEqual(plan(silent, 20).segments, muted);
+  assert.equal(plan({ ...a, hasAudio: true, speakerChecked: false }, 20).segments[0].why, "not-heard");
   assert.equal(plan(voiced, 20).segments[0].why, "speaker");
 });
 test("baked-in black bars stay out of the crop", () => {

@@ -352,6 +352,8 @@ function sample(track, shot, n, cw) {
   };
 }
 
+/** People share the picture and the video has sound, but the step that hears who speaks failed. */
+export const notHeard = analysis => !!analysis.hasAudio && analysis.speakerChecked === false;
 const PREPARED = new WeakMap();
 /** Everything a person's edits cannot change. Runs once per analysis object. */
 export function prepare(analysis) {
@@ -386,7 +388,7 @@ export function prepare(analysis) {
         if (extent(both) <= K.GROUP_EXTENT || both.length === 2 && d <= K.SAME_FRAME) for (const k of both) group.set(k, both);
       }
       // Without speech the existing framing holds on a person. No speaker was identified.
-      const why = vad.some(v => v >= K.VAD_ON) ? "speaker" : "no-speech";
+      const why = vad.some(v => v >= K.VAD_ON) ? "speaker" : notHeard(analysis) ? "not-heard" : "no-speech";
       S.turns = turns.map(t => ({ from: t.from, to: t.to, layout: "single", targets: group.get(t.track).map(i => people[i].id), why }));
       const canSplit = (a, b) => {
         const z = splitZoom(Math.abs(a.mx - b.mx), Math.max(a.fw, b.fw), pb.w);

@@ -20,6 +20,7 @@ import {
 } from "../core/reframe-analysis-cache.mjs";
 import { saveMp4 } from "../core/video-output.mjs";
 import { overridesNeedAnalysis, planForAgent, validateOverrides } from "../shared/reframe-video/agent-plan.js";
+import { notHeard } from "../shared/reframe-video/planner.js";
 
 const WEB = "https://tooldrawer.app/reframe-video";
 const MODES = ["auto", "split", "fit"];
@@ -88,6 +89,9 @@ const chromeStopped = (cause) => coded(new ToolError("Chrome stopped before the 
   hint: "Close other apps and try again, or try a shorter video.", cause,
 }), "worker_crashed");
 
+// Such scenes look finished, but the speaker in them is a guess.
+const guessWarning = (scenes) => scenes.some((s) => s.why === "not-heard")
+  ? "The step that hears who is speaking failed, so scenes with several people follow the largest face. Analyze the video again, or pick the speakers with overrides." : "";
 const OVERRIDE_HINT = "Check the scene numbers, times and people with --analyze-only (analyzeOnly in MCP). Use the same mode, size and autoSplit settings.";
 
 /** A failure the page reported, as this package's error. Only wording written for people is passed on. */
@@ -321,6 +325,7 @@ export async function reframeVideo({
     const savedAnalysisPath = analysisOutPath
       ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, { overwrite, inputPaths: [absInput], signal })
       : null;
+    const warning = guessWarning(facts.scenes);
     onProgress?.({ stage: "done", message: "Scene plan ready", progress: 1 });
     return {
       tool: "reframe-video",
@@ -328,6 +333,7 @@ export async function reframeVideo({
       ...facts,
       analysisCached: true,
       ...(savedAnalysisPath ? { analysisPath: savedAnalysisPath } : {}),
+      ...(warning && { warning }),
     };
   }
 
@@ -376,8 +382,8 @@ export async function reframeVideo({
     context.on("close", () => stop.abort(chromeStopped()));
 
     const startServer = parts.startReframeServer ?? await loadServer();
-    // A missing model ends the job at once. The page could carry on without the
-    // one that hears who speaks, and the result would look finished.
+    // A missing model ends the job at once. The page would carry on without the
+    // one that hears who speaks, as it does when that model fails to run.
     starting = startServer({
       mode,
       needsAnalysis,
@@ -424,12 +430,12 @@ export async function reframeVideo({
     if (made.failure) throw pageError(made.failure);
     const facts = checkReframeFacts(made.facts, { analyzeOnly });
 
-    let savedAnalysisPath = null, warning;
+    let savedAnalysisPath = null, unsaved;
     // The video is finished by now, so a problem with the file beside it must not cost it.
     // An error without a code is Playwright's and names its own methods.
     const notSaved = (err) => {
       if (analyzeOnly) throw err;
-      warning = `The analysis file was not saved: ${err.code ? err.message : "Chrome did not hand it over."}`;
+      unsaved = `The analysis file was not saved: ${err.code ? err.message : "Chrome did not hand it over."}`;
     };
     if (made.hasAnalysis && captureAnalysis) {
       try {
@@ -445,7 +451,8 @@ export async function reframeVideo({
             : gzBytes;
           const freshAnalysis = JSON.parse(jsonBytes.toString("utf8"));
           if (validateAnalysisObject(freshAnalysis)) {
-            if (useAnalysisCache) {
+            // Kept, it would repeat a passing failure for a week.
+            if (useAnalysisCache && !notHeard(freshAnalysis)) {
               cacheMeta ??= await computeAnalysisKey(absInput, parts.origins);
               await writeCachedAnalysis(cacheMeta.key, encodeCacheEnvelope(freshAnalysis, cacheMeta));
             }
@@ -469,7 +476,8 @@ export async function reframeVideo({
         inputPaths: [absInput, ...(outPath ? [outPath] : [])],
       }).catch(notSaved);
     }
-    if (analysisOutPath && !savedAnalysisPath && !warning) notSaved(new ToolError("There was no analysis to save."));
+    if (analysisOutPath && !savedAnalysisPath && !unsaved) notSaved(new ToolError("There was no analysis to save."));
+    const warning = [guessWarning(facts.scenes), unsaved].filter(Boolean).join(" ");
 
     if (analyzeOnly) {
       tell({ stage: "done", message: "Scene plan ready", progress: 1 });
@@ -479,6 +487,7 @@ export async function reframeVideo({
         ...facts,
         analysisCached: Boolean(analysisBytes),
         ...(savedAnalysisPath ? { analysisPath: savedAnalysisPath } : {}),
+        ...(warning && { warning }),
       };
     }
 
