@@ -118,13 +118,13 @@ test("cutoutStats separates a clear backdrop from a solid subject", () => {
   assert.equal(blank.subject_rgb, null);
 });
 
-test("upscaleStats checks the 3x size and the shrunk match with the input", () => {
+test("upscaleStats checks the website's 4x size and the shrunk match with the input", () => {
   const input = decodePng(png(8, 6, (x, y) => [x * 30, y * 40, (x * y * 9) & 255, 255]));
-  const good = decodePng(png(24, 18, (x, y) => [Math.floor(x / 3) * 30, Math.floor(y / 3) * 40, (Math.floor(x / 3) * Math.floor(y / 3) * 9) & 255, 255]));
+  const good = decodePng(png(32, 24, (x, y) => [(x >> 2) * 30, (y >> 2) * 40, ((x >> 2) * (y >> 2) * 9) & 255, 255]));
   const s = upscaleStats(good, input);
   assert.equal(s.psnr_db, 99);
   assert(s.input_stddev > 20);
-  const blank = upscaleStats(decodePng(png(24, 18, () => [0, 0, 0, 0])), input);
+  const blank = upscaleStats(decodePng(png(32, 24, () => [0, 0, 0, 0])), input);
   assert(blank.psnr_db < 15);
   assert.equal(upscaleStats(input, input).psnr_db, null);
 });

@@ -49,7 +49,7 @@ Agents with device tools can open an iOS Simulator or Android Emulator and drive
 | Speech to Text | Sample transcript WER ≤ 0.15, in the TXT and on screen |
 | Background Remover | PNG at the photo's size, transparent corners, plausible clear and solid fractions, no backdrop color in the subject |
 | Clean Up Audio | Clean WAV as long as the input, not silent, speech level kept, noise floor at least 10 dB under the original |
-| Image Upscaler | Exactly 3× the input, and shrunk back it matches the input (PSNR ≥ 30 dB) |
+| Image Upscaler | Exactly 4× the input, and shrunk back it matches the input (PSNR ≥ 30 dB) |
 | Remove Fillers & Pauses | MP4 as long as the panel says and at least 1.5 s shorter than the sample, picture and sound ending together, no quiet stretch of 1.5 s, both “ums” gone and all four spoken lines whole |
 | Add Captions | MP4 of the sample's 4.6 seconds, picture and sound ending together, with the gold highlight drawn into the picture |
 | Reframe Video | MP4 at 720 × 1280 and the sample's full 10 seconds, with audible sound, showing only the right person at three moments: one scene changed by a tap and two framed automatically |
@@ -84,7 +84,7 @@ People usually bring their own file, not the sample. `npm run proof -- --only ip
 | Speech to Text | A fictional 17-word sentence spoken by the local Text to Speech CLI (`packages/tooldrawer`), as a 24 kHz WAV | WER against that sentence ≤ 0.15, in the TXT and on screen |
 | Background Remover | A 641 × 481 PNG of a shaded mug with a handle on a striped, graded backdrop | Same size, alpha IoU with the known subject mask ≥ 0.9, ≤ 3% of the backdrop kept, ≤ 5% of the subject lost |
 | Clean Up Audio | Another spoken sentence at 48 kHz with 1.5 s and 1 s of room around it, plus seeded white noise at −32 dBFS | 16-bit 48 kHz WAV, same length, noise floor in the noise-only room ≥ 15 dB lower, correlation with the clean speech ≥ 0.9 and above the noisy input's, speech level kept within 6 dB |
-| Image Upscaler | A detailed 211 × 157 PNG: grades, rings, a fine checker, thin strokes and dots | Exactly 633 × 471 named `*3x.png`, and box-shrunk back it matches the input (PSNR ≥ 30 dB) |
+| Image Upscaler | A detailed 211 × 157 PNG: grades, rings, a fine checker, thin strokes and dots | Exactly 844 × 628 named `*-upscaled.png`, and box-shrunk back it matches the input (PSNR ≥ 30 dB) |
 
 ```sh
 npm ci --prefix packages/tooldrawer        # once: the local speech that makes the audio inputs
