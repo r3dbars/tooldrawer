@@ -104,8 +104,8 @@ test("stdio receipts track the current package tests and reject duplicate result
   assert.equal(duplicate.find(r => r.tool === "upscale").qa_status, "blocked");
 });
 
-test("nightly controls retain unobserved live actions and exclude retired video actions", () => {
-  const {controls} = fullMatrix({}, {});
-  assert(controls.some(row => row.control === "vision.cutout_compare" && !row.observed));
-  assert(!controls.some(row => row.control === "video.clip_play"));
+test("the nightly report lists every control, seen or not", () => {
+  const { controls } = fullMatrix({}, {});
+  assert.deepEqual(controls.map(row => row.control), CONTROLS);
+  assert(controls.every(row => !row.observed));
 });

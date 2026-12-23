@@ -33,7 +33,7 @@ export function browserMatrix(report, collectControls=true) {
       const name = spec.title;
       const tokens = name.toLowerCase().split(/[^a-z0-9-]+/);
       const tool = /shell-/.test(spec.file) ? "shell" : tokens.find(label=>tools.has(label)) || "shell";
-      const web = /\b(web|website|site)\b/i.test(name) || /shell-web|audio-controls|telemetry-basic/.test(spec.file) || /whiteboard: an unreadable/.test(name);
+      const web = /\b(web|website|site)\b/i.test(name) || /shell-web|audio-controls|telemetry-basic/.test(spec.file);
       const panel = /\b(card|panel|mcp|simulated)\b/i.test(name) || /shell-panel|directory-acceptance/.test(spec.file);
       const host = hosts.find(([pattern])=>name.includes(pattern))?.[1];
       const result = t.results?.at(-1);
@@ -65,11 +65,6 @@ export function browserMatrix(report, collectControls=true) {
 // For the full sweep, a removed test or absent capture must not quietly turn green.
 export function fullMatrix(report, plan) {
   const matrix=browserMatrix(report);
-  // Historical control IDs remain valid for older clients. The nightly plan
-  // measures the five live tools and shared controls, including any new hits.
-  matrix.controls=matrix.controls.filter(({control,observed})=>observed ||
-    /^(voice|transcribe|clean_audio|player|studio|photos|delivery|app|panel|host|diagnostics)\./.test(control) ||
-    /^(vision\.cutout_|atelier\.actions_|extras\.(sound|add_))/.test(control));
   const ids=new Set(matrix.rows.map(row=>row.qa_id));
   const expected=browserMatrix(plan,false).rows;
   for (const row of expected) {

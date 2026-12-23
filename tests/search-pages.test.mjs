@@ -269,7 +269,7 @@ test("audio and image guides describe the checks and exports available in the br
   }
 });
 
-test("the six free tools have a worked example in the initial HTML with a direct sample link", async () => {
+test("each tool's main search page has a worked example in the initial HTML with a direct sample link", async () => {
   for (const [path, tool, check] of [
     ["/remove-background-noise", "clean-audio", "Save clean WAV"],
     ["/remove-background", "cutout", "Save transparent PNG"],

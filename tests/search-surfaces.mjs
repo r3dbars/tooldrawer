@@ -25,7 +25,7 @@ const idOf = Object.fromEntries(LOCAL_TOOLS.map((t) => [t.cliName, t.cliName ===
 
 // Each returns the tool ids put forward for a request, best first, and whether
 // the answer says no tool fits. The website and the chat panel share one ranker
-// that always lists all five tools: it moves the likely ones up and adds a note
+// that always lists every tool: it moves the likely ones up and adds a note
 // when none does the job or none is a clear match.
 const listed = (ids) => ({ ids, refused: !ids.length });
 export const SURFACES = {

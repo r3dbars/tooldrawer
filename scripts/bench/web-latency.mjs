@@ -1,6 +1,7 @@
-// What a person waits for in the five website tools, measured in the real app with desktop Chrome
-// and its real GPU: page load, the first result with nothing saved, the first result on a later
-// visit, a repeat in the same tab, and how long the page's own thread is blocked meanwhile.
+// What a person waits for in the website's tools for speech, sound and photos, measured in the
+// real app with desktop Chrome and its real GPU: page load, the first result with nothing saved,
+// the first result on a later visit, a repeat in the same tab, and how long the page's own
+// thread is blocked meanwhile.
 //
 //   npm run dev -- --port 8961            (another terminal)
 //   node scripts/bench/web-latency.mjs --base http://127.0.0.1:8961 --label before

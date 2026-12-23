@@ -21,7 +21,7 @@ const USAGE = `Usage:
 
   --inputs <folder>   synthetic files, used in name order and then again from the start: photo*.jpg
                       (cutout), up*.png (upscale), noisy*.mp3 (clean-audio), talk*.mp3 (transcribe)
-  --plan <steps>      run in order: tour (open all five tools, use none), <tool>:<jobs>, over (Start
+  --plan <steps>      run in order: tour (open each tool, use none), <tool>:<jobs>, over (Start
                       over), leave (open another tool), idle:<seconds>, switch:<count> and vm (what
                       each process holds its memory for)
   --memory <GB>       set navigator.deviceMemory
