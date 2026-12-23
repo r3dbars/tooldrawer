@@ -728,4 +728,34 @@ for (const id of Object.keys(TOOLS)) {
     expect(events.some((e) => e.event === "model_load" && e.action === "failed"), "failed load").toBe(true);
     leaks(surf.log.reports.map((r) => r.raw));
   });
+
+  test(`@e2e @${id} @error a PNG that is still copying is refused, and Retry takes the finished file`, async ({ page, request }) => {
+    test.skip(PROD, "local only");
+    test.setTimeout(300_000);
+    const [whole] = await tool.files(page);
+    const half = { ...whole, buffer: whole.buffer.subarray(0, whole.buffer.length >> 1) };
+    // Offer half the file, read the message, and come back with the file picker open.
+    const refused = async (surf) => {
+      const root = await surf.open();
+      await root.locator('input[type="file"]').setInputFiles(half);
+      await expect(root.locator(".readout")).toContainText("This PNG is incomplete");
+      await expect(root.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+      const chooser = page.waitForEvent("filechooser");
+      await btn(root, "Retry").click();
+      return { root, chooser: await chooser };
+    };
+    const web = await website(page, id);
+    const { root, chooser } = await refused(web);
+    await chooser.setFiles(whole);
+    await ready(root);
+    const { width, height } = pngSize(whole.buffer), scale = id === "upscale" ? 4 : 1;
+    const saved = await web.save(root.getByRole("button", { name: /^Save (transparent )?PNG$/ }), /\.png$/);
+    expect(pngSize(saved)).toEqual({ width: width * scale, height: height * scale });
+    await web.log.settle((ev) => ev.some((e) => e.event === "error"), "error report");
+    const errors = web.log.events().filter((e) => e.event === "error");
+    expect(errors.map((e) => [e.tool, e.action, e.err_code])).toEqual([[id, "input_decode", "truncated"]]);
+    leaks(web.log.reports.map((r) => r.raw));
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await refused(await card(page, request, id, tool.mcp));
+  });
 }
