@@ -3,6 +3,7 @@ import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed } from "./cutout-gpu.js"
 import { gpuUpscaleFailed, upscaleGpuScript, upscaleRunner } from "./upscale-gpu.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
+import { hostChoice } from "./host-choice.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, classifyError, gpuReason, modelLabels } from "../telemetry/vocab.js";
@@ -24,6 +25,8 @@ const GPU = {
   cutout: { runner: cutoutRunner, failed: gpuCutoutFailed },
   upscale: { runner: upscaleRunner, failed: gpuUpscaleFailed },
 };
+// The Background Remover's CPU and GPU workers download the same file.
+const cutoutHost = hostChoice();
 const kinds = new WeakMap();
 const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2", ORT_GPU = "onnxruntime-web@1.31.0-dev.20260914";
 export const LABELS_OF = {
@@ -245,10 +248,11 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", repaired: true });
     throw e;
   });
-  self.onmessage = async ({ data: { input, first, length, cached, prepare, preload } }) => {
+  self.onmessage = async ({ data: { input, first, length, cached, prepare, preload, backup } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
     let stage = ready ? "model_infer" : "model_fetch";
     try {
+      if (backup) self.tdDelivery.backup = backup;
       // A helper worker only reads weights that another worker already saved.
       if (cached) self.onlyCachedModels = helper = true;
       if (prepare) {
@@ -320,7 +324,7 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       }
     } catch (e) {
       self.postMessage({ errorName: e.name, errorStage: stage, errorCode: typeof e.code === "string" ? e.code : undefined,
-        errorStatus: e.status, error: e.message || "The local model stopped." });
+        errorStatus: e.status, dropped: ready ? undefined : self.tdDelivery?.dropped, error: e.message || "The local model stopped." });
     }
   };
 }
@@ -589,6 +593,7 @@ export async function infer(ctx, type, input) {
   if (!main) cold?.start();
   main ??= spawn(type, models, ctx.tool?.id);
   const workers = [main];
+  const host = slotOf(type) === "cutout" ? cutoutHost : null, backup = host?.backup;
   // Why the speech worker's download switched hosts, if it did.
   let timer, abort, kept, hostSwitch;
   return new Promise((resolve, reject) => {
@@ -615,6 +620,7 @@ export async function infer(ctx, type, input) {
     };
     const failed = async data => {
       const error = workerError(data);
+      host?.failed(data.dropped);
       // The saved copy was incomplete. Nothing failed for anyone.
       if (ctx.savedOnly && error.stage === "model_fetch") cold?.cancel();
       else cold?.fail(error);
@@ -640,6 +646,7 @@ export async function infer(ctx, type, input) {
         if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
         if (data.error) failed(data);
         else if (data.loaded) {
+          host?.loaded();
           if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
           if (ctx.preloadOnly) {
             const first = ({ data }) => {
@@ -662,10 +669,10 @@ export async function infer(ctx, type, input) {
           resolve(data.result);
         }
       };
-      if (ctx.preloadOnly) return main.postMessage({ type, preload: true, ...(ctx.savedOnly && { cached: true }) });
+      if (ctx.preloadOnly) return main.postMessage({ type, preload: true, ...(ctx.savedOnly && { cached: true }), ...(backup && { backup }) });
       sentAt.set(main, performance.now());
       // A cutout's bitmap moves to its GPU worker without a copy.
-      return main.postMessage({ type, input }, type.startsWith("cutout-gpu") ? [input] : []);
+      return main.postMessage({ type, input, ...(backup && { backup }) }, type.startsWith("cutout-gpu") ? [input] : []);
     }
     // Overlapping windows (speechWindows). Windows are independent, so helper workers can
     // take later ones. Joining them in order gives the same words as one worker.

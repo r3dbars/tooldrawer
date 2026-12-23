@@ -211,9 +211,10 @@ export function cutoutGpu(file, loadCached, toFloat) {
     return out.transferToImageBitmap();
   }
 
-  self.onmessage = async ({ data: { input, preload, cached } }) => {
+  self.onmessage = async ({ data: { input, preload, cached, backup } }) => {
     // Read only weights already saved here. A miss ends this worker.
     if (cached) self.onlyCachedModels = true;
+    if (backup) self.tdDelivery.backup = backup;
     try {
       const fresh = !ready;
       let run = loading && (await loading.catch(() => null));
@@ -235,7 +236,8 @@ export function cutoutGpu(file, loadCached, toFloat) {
       loading = null;
       ready = false;
       self.postMessage({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
-        errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
+        errorCode: typeof e?.code === "string" ? e.code : undefined,
+        dropped: stage === "model_fetch" ? self.tdDelivery.dropped : undefined, error: e?.message || "The local model stopped." });
     } finally {
       input?.close?.();
     }

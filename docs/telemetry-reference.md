@@ -611,7 +611,7 @@ Where each one is sent:
 
 | Fallback | Event | Fields |
 | --- | --- | --- |
-| Download host switch in verified delivery ([delivery.js](../src/tools/delivery.js)): Voice, Speech to Text, the Whisper speech worker, Cutout, Erase, Handwriting, and Clean Audio's RNNoise module (mirror to jsDelivr) | `td_model_load` `ready` | `mirror_fallback: true`, `fallback_reason` (the first switch in the load). Voice and Speech to Text detailed run events also carry both. |
+| Download host switch in verified delivery ([delivery.js](../src/tools/delivery.js)): Voice, Speech to Text, the Whisper speech worker, Cutout, Erase, Handwriting, and Clean Audio's RNNoise module (mirror to jsDelivr) | `td_model_load` `ready` | `mirror_fallback: true`, `fallback_reason` (the first switch in the load, or why earlier loads died halfway when that made this one ask the pinned source first). Voice and Speech to Text detailed run events also carry both. |
 | GPU to CPU retry in the shared engine | `td_model_load` `fallback` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The paired `td_error` keeps `err_code`. |
 | Cutout from the GPU to the CPU ([inference.js](../src/tools/inference.js)) | `td_model_load` `fallback`, on the CPU's own `load` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The GPU's `failed` and its `td_error` have `fallback: true` and keep `err_code`. A `td_capability` `backend` record follows with `cpu_reason: gpu_failed`. |
 | Retry of a cold download the network dropped, in the shared engine | `td_model_load` `fallback` | same `backend`, `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_network` or `truncated`). The paired `td_error` has `fallback: true` and keeps `err_code`. |
