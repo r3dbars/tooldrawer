@@ -13,9 +13,7 @@ const legacyColumns = ["uuid","timestamp","distinct_id","event","release","surfa
 const columns = [...legacyColumns,"app_build"];
 const panelEvents = ["td_host","td_run_started","td_run_finished","td_playback","td_export","td_action_taken",
   "td_feedback","td_artifact","td_issue"];
-const panelEventSet = new Set(panelEvents);
 const mcpClients = ["openai","chatgpt"];
-const mcpClientSet = new Set(mcpClients);
 const controlActions = ["paused","resumed","replayed","seek","speed","ended"];
 const controlActionSet = new Set(controlActions);
 const outcomeSet = new Set(["ready","failed","timeout","blocked","empty","cancelled"]);

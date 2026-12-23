@@ -95,11 +95,6 @@ function add(into, from) {
   return into;
 }
 
-const segmentOf = (p) => ({
-  surface: SURFACES.has(p.surface) ? p.surface : "unknown",
-  client: CLIENTS.has(p.client) ? p.client : "unknown",
-});
-
 /**
  * @param {Array<{event:string, uuid:string, timestamp:string, distinct_id:string, properties:object}>} events
  * @param {{graceMs?: number, now?: number|string}} [opts] Starts without an ending stay

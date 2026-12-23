@@ -13,7 +13,7 @@ import { eventSchema } from "../../src/worker/observability.js";
 import { validateFinding, VERSION } from "../loop/contracts.mjs";
 import { LOCAL_EVENT_LABELS } from "../../src/worker/local-events.js";
 import { DELIVERY_FAILURE_KINDS } from "../../src/worker/observability.js";
-import { SIGNATURES, numeratorOf, denominatorOf, concentratedCohort, causeStage, CAUSE_DIMS } from "./fault-signatures.mjs";
+import { SIGNATURES, numeratorOf, denominatorOf, concentratedCohort, causeStage } from "./fault-signatures.mjs";
 import { countChange } from "./edge-findings.mjs";
 
 // td_run_interrupted, td_capability, tooldrawer_local_run (the local package's run row) and

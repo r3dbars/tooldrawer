@@ -25,36 +25,6 @@ const round = (x) => Math.round(x * 10000) / 10000 || 0;
 const categoryOf = (v) => (typeof v === "string" && ALLOWED_CATEGORIES.has(v) ? v : "unknown");
 const sourceOf = (v) => (typeof v === "string" && ALLOWED_SOURCES.has(v) ? v : "none");
 
-function classify(raw) {
-  if (!raw || typeof raw !== "object" || typeof raw.event !== "string") return;
-  const p = raw.properties;
-  if (!p || typeof p !== "object" || Array.isArray(p)) return;
-  const uuid = typeof raw.uuid === "string" && raw.uuid ? raw.uuid : undefined;
-
-  if (raw.event === "$mcp_tool_call") {
-    if (typeof p.missing_capability !== "string" || !ALLOWED_CAPABILITIES.has(p.missing_capability)) return;
-    return {
-      channel: "mcp",
-      uuid,
-      category: categoryOf(p.intent),
-      capability: p.missing_capability,
-      intentSource: sourceOf(p.intent_source),
-    };
-  }
-
-  if (
-    (raw.event === "td_action_taken" || raw.event === "action_taken") &&
-    p.action === "search_empty" &&
-    (p.surface === undefined || (typeof p.surface === "string" && WEB_SURFACES.has(p.surface)))
-  ) {
-    return {
-      channel: "web",
-      uuid,
-      category: categoryOf(p.intent),
-    };
-  }
-}
-
 /**
  * Aggregate and compare missed capabilities across MCP calls and opt-in web
  * searches using only allowlisted intentCategories.

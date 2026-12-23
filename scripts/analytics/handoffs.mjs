@@ -20,7 +20,6 @@ export const mcpClient = name => mcpClients.has(name) ? name : "unknown";
 export const MAX_EVENTS = 200_000;
 const ENDINGS = ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"];
 const EXPORTS = eventSchema.actions.export;
-const CONTEXT = ["context_sent", "context_failed"];
 const ENDING_SET = new Set(ENDINGS);
 const EXPORT_BIT = new Map(EXPORTS.map((k, i) => [k, 1 << i]));
 const HOST_CONFIRMED_BIT = EXPORT_BIT.get("host_confirmed");
@@ -35,7 +34,6 @@ const CALL_LINK_SET = new Set(CALL_LINKS);
 export const linkReason = v => v === undefined || v === null ? "not_sent" : CALL_LINK_SET.has(v) ? v : "invalid";
 
 const validUuid = (v) => (typeof v === "string" && v.length === 36 && uuid.test(v) ? v : undefined);
-const validTool = (v) => (typeof v === "string" && v.length >= 1 && v.length <= 64 && toolId.test(v) ? v : undefined);
 
 function bump(obj, key, n = 1) {
   if (n) obj[key] = (obj[key] || 0) + n;
