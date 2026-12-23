@@ -29,6 +29,13 @@ test("one passing test cannot satisfy several unrelated required titles", () => 
   }
 });
 
+test("a skipped test fails the sweep by name, even when every required one passed", () => {
+  const names = requiredTitles("sweep");
+  const data = report([...names.map(title => ({ title, tests: [once()] })), { title: "needs a saved model", tests: [{ status: "skipped", results: [] }] }],
+    { expected: names.length, skipped: 1 });
+  assert.throws(() => verifySuite(data, "sweep"), /^Error: Incomplete Voice suite\. Failed, flaky or skipped: needs a saved model\.$/);
+});
+
 test("a test that only passed on retry cannot satisfy a required title", () => {
   const retried = { status: "flaky", results: [{ status: "failed", retry: 0 }, { status: "passed", retry: 1 }] };
   const data = report([{ title: "repeated navigation and click", tests: [retried] }], { flaky: 1 });
