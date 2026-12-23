@@ -65,9 +65,11 @@ function fakeDeps({ panel = "97000", edit, timing = { base: [5], head: [5] }, ti
       if (command.startsWith("npm run check:fast")) return { status: 0 };
       const commit = git(cwd, "rev-parse", "HEAD");
       const rec = fields => score({ git: { commit, dirty: false }, ...fields });
+      // These scores are about the throwaway repo, so appendScores need not ask git about this checkout.
+      const out = { dir: join(cwd, "dist/scores"), guard: records => ({ records, moved: false }) };
       if (DEFAULT_SCORES.includes(command)) {
         appendScores([rec({ check: "discovery", tool: "voice", metric: command.includes("--holdout") ? "holdout_top1_rate" : "top1_rate",
-          value: 0.8, unit: "ratio", better: "higher" })], { dir: join(cwd, "dist/scores") });
+          value: 0.8, unit: "ratio", better: "higher" })], out);
         return { status: 0 };
       }
       if (command === BYTES) {
@@ -76,7 +78,7 @@ function fakeDeps({ panel = "97000", edit, timing = { base: [5], head: [5] }, ti
         appendScores([
           rec({ check: "mcp-perf", tool: null, metric: "server.mcp.resources_read.gzip_bytes", value: Number(readFileSync(join(cwd, "panel.txt"), "utf8")), unit: "bytes", better: "lower" }),
           rec({ check: "mcp-perf", tool: null, metric: "server.mcp.resources_read.cold_ms", value: ms, unit: "ms", better: "lower" }),
-        ], { dir: join(cwd, "dist/scores") });
+        ], out);
         return { status: bytesExit[side] ?? 0 };
       }
       return { status: 127 };

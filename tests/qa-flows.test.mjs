@@ -68,8 +68,12 @@ test("an env named in a skip reason becomes a requirement", () => {
   assert.equal(f.skipped_unless, undefined);
 });
 
+// Playwright takes seconds to list every spec, so the tests that read the list share one.
+let listed;
+const fullListing = () => (listed ??= buildListing());
+
 test("every QA spec file appears in the JSON listing and each command selects one test", async () => {
-  const listing = await buildListing();
+  const listing = await fullListing();
   assert.equal(listing.count, listing.flows.length);
   const config = readFileSync(new URL("qa/playwright.config.mjs", import.meta.url), "utf8");
   for (const [file, own] of Object.entries(OWN_CONFIG)) {
@@ -103,7 +107,7 @@ test("every QA spec file appears in the JSON listing and each command selects on
 
 // The guides kept naming tags and specs of tools that were removed, so a copied command ran nothing.
 test("every browser flow the guides name still selects a test", async () => {
-  const { flows } = await buildListing();
+  const { flows } = await fullListing();
   const names = flows.map(f => [f.file, ...f.title_path, ...f.tags.map(t => "@" + t)].join(" "));
   const docs = new URL("../docs/", import.meta.url), wrong = [];
   const specs = new Set(specFiles());
