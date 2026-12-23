@@ -105,7 +105,7 @@ describe("tool composition", () => {
 
   it("covers every media type the catalog promises", () => {
     for (const name of ["transcribe", "edit-video"]) {
-      const promised = summaryOf(name).input.match(/\b(WAV|MP3|M4A|OGG|WebM|FLAC|MP4|MOV)\b/g);
+      const promised = summaryOf(name).inputSummary.match(/\b(WAV|MP3|M4A|OGG|WebM|FLAC|MP4|MOV)\b/g);
       assert.ok(promised.length);
       for (const type of promised) assert.ok(compositionFor(name).accepts.includes(`.${type.toLowerCase()}`), `${name} ${type}`);
     }

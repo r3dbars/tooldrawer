@@ -564,12 +564,9 @@ const COMMAND_HELP = {
   ].join("\n"),
 };
 
-// What `list` says about a tool. `schema` says the same, then prints its input
-// and output schemas, so the catalog's sentences about those go by other names.
-const aboutTool = ({ jsonSchema, input, output, ...tool }) => ({
+// What `list` says about a tool. `schema` says the same, then prints its input and output schemas.
+const aboutTool = ({ jsonSchema, ...tool }) => ({
   ...tool,
-  inputSummary: input,
-  outputSummary: output,
   help: `tooldrawer ${tool.cliName} --help`,
   composition: compositionFor(tool.cliName) ?? undefined,
 });
