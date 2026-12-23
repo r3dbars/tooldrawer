@@ -369,8 +369,7 @@ export function collectStatus({ home, now = new Date(), gh = defaultGh, git = de
     ?? (entries.size ? { kind: "triage", at: [...entries.values()].map(e => e.last_seen).filter(Boolean).sort().at(-1) ?? null, inferred: true } : null);
   const lastAuto = runs.autos[0] ?? null;
   const issues = [
-    ...locks.slots.filter(s => s.stale).map(s => `${s.name} is stale: its owner has been gone ${s.age_min} min`),
-    ...locks.others.filter(s => s.stale).map(s => `${s.name} is stale: its owner has been gone ${s.age_min} min`),
+    ...[...locks.slots, ...locks.others].filter(s => s.stale).map(s => `${s.name} is stale: taken ${s.age_min} min ago, and its owner is gone`),
     ...worktrees.orphans.map(w => `Orphan worktree ${w.name}: ${w.why}`),
     ...worktrees.prunable.map(w => `Worktree ${w.name} is registered but its folder is gone (git worktree prune)`),
     ...runs.stalled.map(r => r.gone ? `Run ${r.run} stopped without a verdict: its process is gone (npm run loop:auto -- --reap cleans it)`

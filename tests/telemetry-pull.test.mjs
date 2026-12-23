@@ -150,11 +150,21 @@ test("the newest row must be within --max-age", async () => {
 });
 
 test("HTTP errors fail loudly and server errors are retried", async () => {
-  await assert.rejects(pull("agent-current", {}, deps(fakePosthog(exportRows(5), { status: 403 }).fetch, tmp())),
-    e => e instanceof PullError && e.code === 1 && /403/.test(e.message) && !e.message.includes(KEY));
+  await assert.rejects(pull("agent-current", {}, deps(fakePosthog(exportRows(5), { status: 400 }).fetch, tmp())),
+    e => e instanceof PullError && e.code === 1 && /400/.test(e.message) && !e.message.includes(KEY));
   const flaky = fakePosthog(exportRows(5), { failFirst: 2 });
   assert.equal((await pull("agent-current", {}, deps(flaky.fetch, tmp()))).rows, 5);
   await assert.rejects(pull("agent-current", {}, deps(fakePosthog(exportRows(5), { failFirst: 3 }).fetch, tmp())), /502/);
+});
+
+test("a key PostHog refuses exits 2 and changes no file", async () => {
+  for (const status of [401, 403]) {
+    const dir = tmp();
+    writeFileSync(join(dir, "agent-current.json"), "from an earlier pull");
+    await assert.rejects(pull("agent-current", {}, deps(fakePosthog(exportRows(5), { status }).fetch, dir)),
+      e => e instanceof PullError && e.code === 2 && e.message.includes(status) && !e.message.includes(KEY));
+    assert.deepEqual(readdirSync(dir), ["agent-current.json"]);
+  }
 });
 
 test("no key exits 2 and changes no file", async () => {

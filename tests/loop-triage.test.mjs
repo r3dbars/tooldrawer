@@ -501,6 +501,21 @@ test("a missing token skips that source with its reason, and the others still br
   assert.match(none.next[0], /No source had a credential/);
 });
 
+test("a failed PostHog pull is named and exits 2, while Sentry and Cloudflare still brief", () => {
+  const ctx = setup();
+  const r = run(ctx, edgeSteps({ posthog: 1, findings: { sentry: [sentryFinding()], cloudflare: [edgeFinding()] } }));
+  assert.equal(r.code, EXIT.broken);
+  assert.deepEqual(r.failed, ["agent-current"]);
+  assert.deepEqual(r.briefs.map(b => b.id).sort(), ["mcp.tools_call.error_rate-0123456789ab", "sentry-issue-101"]);
+  assert.ok(r.next.some(n => /The agent-current source failed this run/.test(n)));
+
+  // With nothing read there is nothing to judge, so the ledger stays as it was.
+  const none = setup(), nothing = run(none, edgeSteps({ posthog: 1, sentry: 1, cloudflare: 2 }));
+  assert.equal(nothing.code, EXIT.broken);
+  assert.match(nothing.next[0], /No source could be read\. Failed: agent-current, sentry-issues\./);
+  assert.equal(readLedger(none.ledger).size, 0);
+});
+
 test("a failed edge source is named and exits 2, while other sources still brief", () => {
   const ctx = setup();
   const r = run(ctx, edgeSteps({ sentry: 1, findings: { cloudflare: [edgeFinding()] } }));

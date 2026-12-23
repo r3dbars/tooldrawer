@@ -9,10 +9,12 @@
 //
 // Pull → find → repro → brief → remember. Each step is one of the agreed commands, run as a
 // subprocess. Every source with a credential is pulled: PostHog, Sentry and Cloudflare. A source
-// whose credential is missing (telemetry:pull exit 2) is skipped with its reason logged. A step that is not in this checkout yet is reported as "unavailable", never skipped
-// silently. The runner writes local files only: it never opens issues, pushes, starts agents or
-// schedules anything. It prints the next commands and exits 0 when there is nothing new, 1 when it
-// wrote a brief for a new (or reopened) regression, and 2 when a step broke.
+// whose credential is missing or refused (telemetry:pull exit 2) is skipped with its reason logged.
+// One that fails is named, and the others still brief. A step that is not in this checkout yet is
+// reported as "unavailable", never skipped silently. The runner writes local files only: it never
+// opens issues, pushes, starts agents or schedules anything. It prints the next commands and exits
+// 0 when there is nothing new, 1 when it wrote a brief for a new (or reopened) regression, and 2
+// when a step broke or a source failed.
 //
 // Briefs and the ledger hold labels and numbers only, never event rows. See docs/agent-loop.md.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -435,7 +437,7 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   const broken = why => result({ code: EXIT.broken, briefs: [], next: [why], findings: 0 });
   const file = ds => join(telemetryDir, ds + ".json");
 
-  // 1. Pull PostHog. A missing key skips PostHog; the edge sources still run.
+  // 1. Pull PostHog. Without a key, or when a pull fails, there is no report. The edge sources still run.
   mkdirSync(telemetryDir, { recursive: true });
   mkdirSync(out, { recursive: true });
   let posthog = true;
@@ -454,7 +456,7 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     // An empty baseline window is data (a new project or a quiet week), not a broken step.
     const r = steps.pull(ds, file(ds), ds.endsWith("-baseline") ? ["--allow-empty"] : []);
     if (r.status === NO_CREDENTIAL) { step("pull:" + ds, "skipped", "credential not set: " + tail(r.stderr)); posthog = false; skipped.push("posthog"); break; }
-    if (r.status !== 0 || !existsSync(file(ds))) { step("pull:" + ds, "failed", tail(r.stderr)); return broken("Pull failed for " + ds + "."); }
+    if (r.status !== 0 || !existsSync(file(ds))) { step("pull:" + ds, "failed", tail(r.stderr)); posthog = false; failedSources.push(ds); break; }
     step("pull:" + ds, "ok", [r.detail, rowsOf(file(ds)) === 0 && "empty window: findings can only be new, never regressed"].filter(Boolean).join("; ") || undefined);
   }
   const pulledDiagnostics = [];
@@ -466,7 +468,7 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     if (!steps.available.pull() || !steps.available.pullDataset(ds)) { step("pull:" + ds, "unavailable", "dataset not offered"); continue; }
     const r = steps.pull(ds, file(ds), ["--allow-empty"]);
     step("pull:" + ds, r.status === 0 ? "ok" : "failed", r.status === 0 ? undefined : tail(r.stderr));
-    if (r.status !== 0) return broken("Pull failed for " + ds + ".");
+    if (r.status !== 0) { posthog = false; failedSources.push(ds); break; }
     pulledDiagnostics.push(file(ds));
   }
 
@@ -524,8 +526,9 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     findings.push(...got.filter(f => !known.has(f.id)));
     step("find:" + source, "ok", got.length + " findings");
   }
-  if (!posthog && !EDGE_SOURCES.some(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")) && !failedSources.length)
-    return broken("No source had a credential: set POSTHOG_PERSONAL_API_KEY, SENTRY_AUTH_TOKEN or CLOUDFLARE_API_TOKEN, or their Keychain items.");
+  if (!posthog && !EDGE_SOURCES.some(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")))
+    return broken(failedSources.length ? `No source could be read. Failed: ${failedSources.join(", ")}. See the step log.`
+      : "No source had a credential: set POSTHOG_PERSONAL_API_KEY, SENTRY_AUTH_TOKEN or CLOUDFLARE_API_TOKEN, or their Keychain items.");
   // One file for the repro step and for people: every source's findings.
   // Causes: the report's (diagnostics screen and its edge readers) plus those this run's edge
   // findings name. Each brief names the fault, cohort and stage behind its finding.

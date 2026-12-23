@@ -212,7 +212,7 @@ Every input is self-reported and none is authenticated. The team's own use witho
 
 ### Score records
 
-`--scores` writes one [score record](agent-loop.md#score-records) per client and measure for the current window: `check: "agents-wild"`, `source: "field"`, metrics `<client>.sessions`, `.repeat_sessions`, `.calls`, `.panel_offers`, `.linked_runs`, `.ok_runs`, `.saved`, `.join_rate` and `.ok_rate` (client `all` included), `coverage.client_known`, `coverage.client_unlisted`, `coverage.client_inferred`, `coverage.session_followed`, `coverage.call_id`, `coverage.join`, `coverage.card_runs_with_call_id`, `coverage.host_app_on_runs`, and `local.<agent>.<surface>.runs` and `.returning`. `at` is the pull time. Rates with no denominator are `null` with verdict `skip`. Save them past `dist/` with `npm run score:history -- save`.
+`--scores` writes one [score record](agent-loop.md#score-records) per client and measure for the current window: `check: "agents-wild"`, `source: "field"`, metrics `<client>.sessions`, `.repeat_sessions`, `.calls`, `.panel_offers`, `.linked_runs`, `.ok_runs`, `.saved`, `.join_rate` and `.ok_rate` (client `all` included), `coverage.client_known`, `coverage.client_unlisted`, `coverage.client_inferred`, `coverage.session_followed`, `coverage.call_id`, `coverage.join`, `coverage.unlinked.<reason>`, `coverage.card_runs_with_call_id`, `coverage.host_app_on_runs`, and `local.<agent>.<surface>.runs` and `.returning`. `at` is the pull time. Rates with no denominator are `null` with verdict `skip`. Save them past `dist/` with `npm run score:history -- save`.
 
 ### Scheduling
 
@@ -261,7 +261,7 @@ ORDER BY hour DESC, requests DESC
 
 A Worker failure on any route is recorded. An exception is rethrown unchanged. A 5xx that a route returns is recorded with `err_name = none` and `err_code` from the status (`http_502`, `http_503` and so on), and the reply is unchanged. Three sinks:
 
-* **Cloudflare Analytics Engine**: every occurrence on a non-MCP route, one row with `index1 = 'server'` (below).
+* **Cloudflare Analytics Engine**: every occurrence on a non-MCP route, and an MCP failure outside a recorded call, one row with `index1 = 'server'` (below).
 * **PostHog** [`td_server_error`](#td_server_error): non-MCP routes, rate limited.
 * **Sentry**: every route, including `/mcp`, rate limited the same way. MCP calls already have their own Analytics Engine row and PostHog `$mcp_*` event, so an MCP failure adds only the Sentry issue.
 
@@ -368,7 +368,7 @@ The client API is in [src/ui/metrics.js](../src/ui/metrics.js). Every call is be
 | `td_ttfv` | Yes | Never | `inputGiven()` and `firstValue()` | 100 |
 | `td_run_hidden`, `td_run_closed`, `td_run_interrupted` | Yes | `td_run_interrupted` only, grouped by surface, tool, page load type and last stage | Automatic from `begin()` | Once per run each, 40 in all |
 | `td_capability` | Yes | Never | [capabilities.js](../src/telemetry/capabilities.js) | One `snapshot` and one `adapter` per page; one `backend` per tool, model and backend |
-| `td_server_error` | Worker only | Never | Worker | 20 per minute per isolate |
+| `td_server_error` | Worker only | Always, for every route | Worker | 20 per minute per isolate |
 | `td_collector_rejects` | Worker only | Never | Worker | One summary per minute per isolate |
 | `td_delivery_failures` | Worker only | When PostHog failed | Worker | One summary per minute per isolate |
 
@@ -534,7 +534,7 @@ Why these are basic. Every value is a yes/no flag or one of at most seven bands,
 
 ### `td_server_error`
 
-Sent by the Worker when `APP_METRICS` or `MCP_POSTHOG` is on with a token, for non-MCP routes. Properties: `route` (the categories above), `err_name` (`none` for a returned 5xx), `err_code`, `status`, `repeats` (occurrences folded in since the last send), `release` and `audit_release`. `distinct_id` is `tooldrawer-worker`. Person profiles and GeoIP are off. Each isolate sends one event per route, name, code and status per minute, and at most 20 per minute. No URL, query, body, header or message.
+Sent by the Worker when `APP_METRICS` or `MCP_POSTHOG` is on with a token, for non-MCP routes and for an MCP failure outside a recorded call. Properties: `route` (the categories above), `err_name` (`none` for a returned 5xx), `err_code`, `status`, `repeats` (occurrences folded in since the last send), `release` and `audit_release`. `distinct_id` is `tooldrawer-worker`. Person profiles and GeoIP are off. Each isolate sends one event per route, name, code and status per minute, and at most 20 per minute. No URL, query, body, header or message.
 
 ### `td_collector_rejects`
 
@@ -646,14 +646,14 @@ The collector accepts `err_msg` only on `error`, only when `basic` is not true, 
 
 ### What people see
 
-When a local model fails to load, the shared engine picks the message from the fixed code, then appends ` (Code: <code>)`. A person can read the code to support, and it matches `err_code` in reports.
+When a local model fails to load, the shared engine picks the message from the fixed code, then appends ` (Code: <code>)`. A person can read the code to support, and it matches `err_code` in reports. These are a chat panel's words. The website cannot send the person to their browser, so there "Retry or open the tool in your browser" is "Try again".
 
 | Codes | Message |
 | --- | --- |
 | `fetch_failed`, `offline`, `timeout`, `stalled`, `connection_reset`, `dns_failed`, `tls_failed`, `http_408`, `http_429`, `http_5xx` and the listed 5xx codes | "Could not download the local model. Check your connection and try again." |
 | `truncated` | "The model download was interrupted. Check your connection and try again." |
 | Other `http_4*` | "The model server refused the download. Try again later." |
-| `cors_blocked`, `csp_blocked`, `blocked_by_client`, `redirect_blocked`, `sandbox_blocked`, `security_error` | "This view blocked the model download. Open the tool in your browser." |
+| `cors_blocked`, `csp_blocked`, `blocked_by_client`, `redirect_blocked`, `sandbox_blocked`, `security_error` | "This view blocked the model download. Open the tool in your browser." On the website: "The model download was blocked. Allow it in your content blocker or network settings, then try again." |
 | `module_load_failed` | "Could not load the model code. Retry or open the tool in your browser." |
 | `hash_mismatch`, `size_mismatch` | "The model download was damaged. Try again." |
 | Storage quota | "There isn’t enough browser storage for the model. Free up space and try again." No code. |
@@ -697,7 +697,7 @@ An early load is an ordinary timeline with these differences:
 * Cancel in the model line, or opening another tool, ends the load with `cancelled` and no error. The next job sends a new `load`.
 * A saved copy that turns out to be damaged or incomplete ends the load of a drawer with `cancelled`. Nothing downloads until Choose or a file.
 * A failed early load of a drawer has `fallback: true`, also on its `td_error`, because the job tries again. If that fails too, the job's own `failed` has no `fallback`.
-* A failed early load of Speech to Text or Text to Speech has no `fallback`, though the next job tries again. A model `td_error` with no `run` was early.
+* A failed early load of Speech to Text has `fallback: true`, because the next job tries again. One of Text to Speech has no `fallback`, though the next job tries again there too. A model `td_error` with no `run` was early.
 * Speech rendered before Play sends no run, first value or playback until Play. It does mark the load's `first_infer`. The run's `compute_ms` counts it, and its `first_ms` is near 0.
 
 How long people waited, and what the early start saved, comes from existing fields. Join `td_ttfv` to `td_model_load` on `view_id` and `load`. All times are `elapsed_ms`, one clock per page:
@@ -924,7 +924,7 @@ For a daily review, count distinct observed starts by release, tool, surface, so
 
 * Text to Speech reports requested and final model when available, warm state, GPU fallback, execution path, first segment time, compute time, sentence count, reuse and output seconds. A Kokoro `run_finished` with `ready` carries `compact`, also on a warm run whose model loaded before Play, and `td_voice_load` `ready` carries it for a load inside the run. Split recordings and cached audio from fresh synthesis. A mixed take's full duration includes reused segments.
 * For Read Aloud, use [the Voice verification runbook](voice-verification.md) and the weekly report's `chatgpt_voice` counts. Group by release, visit and run. A stream can start before a take is ready. A ready run without playback may be save-only. `web_audio` and `stream` observe clock advance in the new code. On release 372c42f streaming measured scheduling and reported on completion. `media` means the browser accepted Play. None proves audibility. Keep timed starts separate from blocks, recoveries and the ChatGPT `paused`, `resumed`, `replayed`, `seek`, `speed` and `ended` actions. A control action may include `rate_pct` (125 means 1.25×). Old panels can report controls as extra starts even when the Worker has been upgraded.
-* The media players in Clean Audio and Add Captions send basic `td_playback` with `player: media` from the element's own events ([playback.js](../src/tools/playback.js)). `started` is the first `playing` of a source, then `resumed`, or `replayed` after `ended`. `started`, `resumed` and `replayed` carry `ms` from the play request. `paused` skips the pause at the end and a player being cleared. `seek` is one report per burst (a drag, arrow keys, native controls or a tapped time), 800 ms after the last move, with `direction` and `jump_s`. Moving the playhead before the first play sends nothing. `stalled` and `recovered` (with `stall_ms`) come from `waiting` and the next `playing`. `speed` follows a rate change. Every report has rounded `position_s` and `rate_pct`, and the tool's latest `run`. At most 150 per tool per view. These players never report `blocked`. A rejected play is a `td_error` at stage `playback`.
+* The media players in Clean Audio and Add Captions send basic `td_playback` with `player: media` (`stream` while a long recording plays before its file is ready) from the element's own events ([playback.js](../src/tools/playback.js)). `started` is the first `playing` of a source, then `resumed`, or `replayed` after `ended`. `started`, `resumed` and `replayed` carry `ms` from the play request. `paused` skips the pause at the end and a player being cleared. `seek` is one report per burst (a drag, arrow keys, native controls or a tapped time), 800 ms after the last move, with `direction` and `jump_s`. Moving the playhead before the first play sends nothing. `stalled` and `recovered` (with `stall_ms`) come from `waiting` and the next `playing`. `speed` follows a rate change. Every report has rounded `position_s` and `rate_pct`, and the tool's latest `run`. At most 150 per tool per view. These players never report `blocked`. A rejected play is a `td_error` at stage `playback`.
 * Transcribe reports decoding and model stages, source seconds, processed seconds, completed and empty chunks and compute time. Its runs and input errors always carry `backend: wasm`. Basic reports keep `audio_s`, `compute_ms` and the stage timings, but not `processed_s`, `processed_ms`, `chunks`, `empty` or `words`. The draft preview of a long clip's opening seconds is left out of chunks, processed time and compute time. Sum processed_ms once per run and divide by 60,000 for observed minutes. The dashboard sums the basic `audio_s` instead. Processed audio can be silent.
 * GPU availability indicates the WebGPU API exists. Backend is the selected runtime. Neither establishes exact GPU hardware, VRAM, utilization or operator placement. Browser major version, OS family and major version, host app, rounded RAM and core counts, viewport band, touch, isolation, data saver and Worker support help narrow regressions. Missing or zero capability data can mean unavailable.
 
