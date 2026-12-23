@@ -71,12 +71,14 @@ tooldrawer install cursor --yes --json
 
 Without a name, the installer checks all six apps and offers to set up the ones it finds. You can also name one app. It accepts `claude-code`, `codex`, `gemini`, `cursor`, `vscode` and `claude-desktop`, including names such as `VS Code`, `Gemini CLI` and `Codex CLI`. It shows each change and asks first. Outside a terminal, and with `--json`, use `--yes` to apply changes.
 
+With `--dry-run --json`, each app in `clients` has an `action`: `create` a settings file, `add` an entry or `update` an older one. `command` is what the installer would run, or `entry` is what it would save. `old` is what the older entry runs now. Tell the person before you replace it. The reply never shows the `env` of an entry, because it can hold keys.
+
 - For a new entry it runs the client's own `mcp add` command in Claude Code and Codex. It also uses that command for Gemini CLI when creating the file or adding an entry to a file with comments. It checks that Gemini actually saved the entry.
 - For existing plain JSON in Gemini and for the three desktop apps, it writes the entry directly. It also updates older commands in place. It backs up each existing file it edits directly. Other servers, `env`, and client options such as a narrower VS Code `tools` list stay in place. A current entry needs no changes.
 - If you set `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME` or `COPILOT_HOME`, set it both where you run the command and where the app starts.
 - The installer stops before changing a read-only file or a link with a missing target. For linked Gemini settings with comments, add the entry it prints by hand so the link and comments survive. If a file changes or becomes read-only while you review a plan, the installer asks you to start again.
 
-The installer checks the local server by starting it and listing its tools. Cursor may still ask you to approve the server. Gemini CLI uses it only in a trusted folder. Review either request in the app before accepting. Look for these instructions in `clients[].note` in JSON output. Exit code `1` means a client or the server failed. See `CLIENT_SETUP` in `src/client-setup.js` for the settings copied into the package by `scripts/sync-cli-shared.mjs`.
+The installer checks the local server by starting it and listing its tools. Cursor may still ask you to approve the server. Gemini CLI uses it only in a trusted folder. Review either request in the app before accepting. Look for these instructions in `clients[].note` in JSON output. Exit code `1` means a client or the server failed, and `error` says which. See `CLIENT_SETUP` in `src/client-setup.js` for the settings copied into the package by `scripts/sync-cli-shared.mjs`.
 
 Run this once before adding the server, and wait for it to finish. It downloads about 160 MB. Many clients stop waiting for a new server after 30 seconds, and `gemini mcp list` after 5.
 
