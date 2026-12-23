@@ -620,7 +620,7 @@ export const LOCAL_TOOLS = Object.freeze([
           sceneCount: { type: "integer", minimum: 0, description: "Number of detected scenes, in the short receipt." },
           scenes: {
             type: "array",
-            description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason.",
+            description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason. Left out of the short receipt.",
             items: {
               type: "object",
               properties: {

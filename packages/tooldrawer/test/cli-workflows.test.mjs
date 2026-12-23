@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { findTool } from "../src/catalog.mjs";
 import { encodeWav } from "../src/shared/encode-wav.js";
 
 process.env.TOOLDRAWER_DIAGNOSTICS = "0";
@@ -21,8 +23,9 @@ const RESULTS = {
   cutout: { tool: "cutout", inputPath: "/in/photo.png", width: 100, height: 100, originalWidth: 100, originalHeight: 100, background: "transparent", transparentRatio: 0.4, trimmed: false, square: null, bytes: 4000, sha256: "d".repeat(64), cachedModel: true },
   "clean-audio": { tool: "clean-audio", inputPath: "/in/memo.wav", sampleRate: 48000, originalDurationSec: 3, durationSec: 3, shortenedPauses: false, pauseCuts: 0, removedSec: 0, inputRmsDb: -20, outputRmsDb: -22, bytes: 288044, sha256: "e".repeat(64) },
   "edit-video": { tool: "edit-video", inputPath: "/in/update.mp4", durationSec: 50, originalDurationSec: 60, fillerCuts: 4, pauseCuts: 3, removedSec: 10, held: 1, bytes: 900000, sha256: "f".repeat(64) },
+  "reframe-video": { tool: "reframe-video", inputPath: "/in/talk.mp4", width: 1080, height: 1920, originalWidth: 1920, originalHeight: 1080, durationSec: 9000, shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0, scenes: Array.from({ length: 500 }, (_, i) => ({ scene: i + 1, start: i, end: i + 1, layout: "follow", speaker: "left", people: [{ id: "s0p1", side: "left", speaking: true }], why: "speaker" })), analysisCached: false, bytes: 900000, sha256: "9".repeat(64) },
 };
-const EXPORTS = { speak: "speak", transcribe: "transcribe", upscale: "upscale", cutout: "cutout", "clean-audio": "cleanAudio", "edit-video": "editVideo" };
+const EXPORTS = { speak: "speak", transcribe: "transcribe", upscale: "upscale", cutout: "cutout", "clean-audio": "cleanAudio", "edit-video": "editVideo", "reframe-video": "reframeVideo" };
 
 globalThis.standIn = (name, { outputPath }) =>
   name === "transcribe" ? { ...RESULTS[name], outputPath: outputPath ?? null } : { ...RESULTS[name], path: outputPath };
@@ -62,7 +65,12 @@ describe("saved results", () => {
     cutout: ["cutout", "photo.png", "-o", "/out/b.png"],
     "clean-audio": ["clean-audio", "memo.wav", "-o", "/out/b.wav"],
     "edit-video": ["edit-video", "update.mp4", "-o", "/out/a.mp4"],
+    "reframe-video": ["reframe-video", "talk.mp4", "-o", "/out/b.mp4"],
   };
+  // The check an MCP client runs on a reply, against the schema `tooldrawer schema` prints.
+  const assertMatchesSchema = (name, body) =>
+    assert.equal(new AjvJsonSchemaValidator().getValidator(findTool(name).jsonSchema.output)(body).errorMessage, undefined, name);
+
   for (const [name, args] of Object.entries(saved)) {
     it(`${name} --json is a short receipt with the path, and --full has every field`, async () => {
       const short = await json([...args, "--json"]);
@@ -70,6 +78,7 @@ describe("saved results", () => {
       assert.equal(short.body.ok, true);
       assert.equal(short.body.path, args.at(-1));
       assert.ok(short.stdout.length < 1000, `${name} receipt is ${short.stdout.length} characters`);
+      assertMatchesSchema(name, short.body);
 
       const full = await json([...args, "--json", "--full"]);
       assert.equal(full.code, 0, full.stdout);
@@ -78,6 +87,7 @@ describe("saved results", () => {
       for (const [key, value] of Object.entries(RESULTS[name])) {
         if (key !== "outputPath") assert.deepEqual(full.body[key], value, `${name} --full ${key}`);
       }
+      assertMatchesSchema(name, full.body);
     });
   }
 
@@ -86,6 +96,7 @@ describe("saved results", () => {
     assert.equal(body.text, LONG);
     assert.equal(body.srt, LONG);
     assert.equal(body.path, null);
+    assertMatchesSchema("transcribe", body);
   });
 
   it("still prints the transcript to people", async () => {
