@@ -2,6 +2,7 @@
 // It calls the same functions as the commands, with their default settings, and
 // answers with a few facts about the saved file, never with its contents.
 import { readFile, stat } from "node:fs/promises";
+import { compositionFor } from "./composition.mjs";
 import { trackDelivery } from "./diagnostics.mjs";
 import { ToolError, inputError } from "./errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, localPath, resolveOutputPath, sha256 } from "./io.mjs";
@@ -9,7 +10,7 @@ import { step as stage } from "./stage.mjs";
 import { transcriptFormat } from "./transcript-format.mjs";
 
 // No tool, model or browser code loads until a step needs it.
-const LOAD = {
+export const LOAD = {
   speak: async () => (await import("../tools/speak.mjs")).speak,
   transcribe: async () => (await import("../tools/transcribe.mjs")).transcribe,
   cutout: async () => (await import("../tools/cutout.mjs")).cutout,
@@ -18,8 +19,6 @@ const LOAD = {
   "edit-video": async () => (await import("../tools/edit-video.mjs")).editVideo,
   "reframe-video": async () => (await import("../tools/reframe-video.mjs")).reframeVideo,
 };
-// The one file type each tool saves. transcribe saves the format asked for.
-const SAVES = { speak: "wav", cutout: "png", "clean-audio": "wav", upscale: "png", "edit-video": "mp4", "reframe-video": "mp4" };
 const FACTS = [
   "bytes", "sha256", "durationSec", "originalDurationSec", "removedSec", "fillerCuts", "pauseCuts",
   "width", "height", "characters", "warning", "voice", "transparentRatio",
@@ -35,7 +34,8 @@ function checkOutput(tool, outputPath, format) {
   if (format !== undefined) throw inputError(`${tool} has no format option.`, "Only transcribe steps take a format.");
   const path = localPath(outputPath.trim());
   // The tools add a missing file type. The next step looks for the exact name.
-  const saved = resolveOutputPath(null, outputPath, SAVES[tool]);
+  const [type] = compositionFor(tool).produces;
+  const saved = resolveOutputPath(null, outputPath, type.slice(1));
   if (saved !== path) throw inputError(`The output path needs its file type: ${path}`, `Use ${saved} as the output path.`, { path });
   return { path };
 }

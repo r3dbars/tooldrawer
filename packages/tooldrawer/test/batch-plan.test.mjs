@@ -3,7 +3,9 @@ import { link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/p
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { planBatch } from "../src/core/batch-plan.mjs";
+import { compositionFor } from "../src/core/composition.mjs";
 
 describe("batch plan", () => {
   let dir, media, outputDir;
@@ -34,13 +36,10 @@ describe("batch plan", () => {
   });
 
   it("gives every tool its own file type", async () => {
-    const files = { wav: await add("a.wav"), mp4: await add("a.mp4"), png: await add("a.png"), txt: await add("a.txt") };
-    for (const [tool, input, ext] of [
-      ["speak", "txt", ".wav"], ["transcribe", "wav", ".txt"], ["clean-audio", "wav", ".wav"],
-      ["cutout", "png", ".png"], ["upscale", "png", ".png"], ["edit-video", "mp4", ".mp4"],
-    ]) {
-      const [item] = await plan({ inputs: [files[input]], steps: [tool] });
-      assert.equal(path.extname(last(item)), ext, tool);
+    for (const { cliName } of LOCAL_TOOLS) {
+      const { accepts, produces } = compositionFor(cliName);
+      const [item] = await plan({ inputs: [await add(`a${accepts[0]}`)], steps: [cliName] });
+      assert.equal(path.extname(last(item)), produces[0], cliName);
       assert.equal(path.dirname(last(item)), outputDir);
     }
   });

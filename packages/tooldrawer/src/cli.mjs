@@ -12,12 +12,9 @@ import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
 
-const COMMAND_ALIASES = new Map([
-  ["clean_audio", "clean-audio"],
-  ["edit_video", "edit-video"],
-  ["reframe_video", "reframe-video"],
-  ["run_batch", "batch"],
-]);
+const TOOL_NAMES = LOCAL_TOOLS.map((tool) => tool.cliName).join(", ");
+// The names the MCP server uses work as commands too.
+const COMMAND_ALIASES = new Map([...LOCAL_TOOLS, BATCH].map((tool) => [tool.mcpName, tool.cliName]));
 
 const REMOVE_SERVER = `To disconnect an app, remove ${LOCAL_NAME} from its MCP settings and restart it.`;
 const REMOVE_GLOBAL = "If you installed the CLI globally with npm, run `npm uninstall -g tooldrawer`.";
@@ -42,10 +39,9 @@ function unknownToolError(name) {
   const retired = retiredCommand(name);
   if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name, { toolsOnly: true });
-  const valid = LOCAL_TOOLS.map((t) => t.cliName).join(", ");
   return inputError(
     `Unknown tool "${name}".`,
-    `${suggestion ? `Did you mean \`${suggestion}\`? ` : ""}Valid tools: ${valid}.`,
+    `${suggestion ? `Did you mean \`${suggestion}\`? ` : ""}Valid tools: ${TOOL_NAMES}.`,
     suggestion ? { suggestion } : undefined,
   );
 }
@@ -506,10 +502,10 @@ const COMMAND_HELP = {
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
     "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, edit-video or",
-    "reframe-video. edit-video downloads about 580 MB and reframe-video about 23 MB, so",
-    "each first checks that Chrome here can save an MP4 and stops if not. --skip-check",
-    "saves the files anyway, for example to copy the cache to another computer.",
+    `Prepare one of: ${TOOL_NAMES}.`,
+    "edit-video downloads about 580 MB and reframe-video about 23 MB, so each first",
+    "checks that Chrome here can save an MP4 and stops if not. --skip-check saves the",
+    "files anyway, for example to copy the cache to another computer.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",

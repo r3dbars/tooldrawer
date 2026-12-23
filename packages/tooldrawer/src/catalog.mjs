@@ -692,7 +692,7 @@ export function findTool(query) {
   );
 }
 
-// Batch runs the same six commands. Keep it discoverable without advertising
+// Batch runs the commands above. Keep it discoverable without advertising
 // another model or requiring another browser panel.
 export const BATCH = {
   id: "batch", cliName: "batch", mcpName: "run_batch", title: "Run a Batch",

@@ -1,19 +1,12 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, parse } from "node:path";
+import { LOCAL_TOOLS } from "../catalog.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
 import { compositionFor } from "./composition.mjs";
 import { inputError } from "./errors.mjs";
 import { assertOutputFolder, localPath, sha256 } from "./io.mjs";
 
-const OUTPUT_TYPES = new Map([
-  ["speak", ".wav"],
-  ["transcribe", ".txt"],
-  ["cutout", ".png"],
-  ["clean-audio", ".wav"],
-  ["upscale", ".png"],
-  ["edit-video", ".mp4"],
-  ["reframe-video", ".mp4"],
-]);
+const ANY_TOOL = `Use any of: ${LOCAL_TOOLS.map((tool) => tool.cliName).join(", ")}.`;
 const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
@@ -26,12 +19,10 @@ const shortHash = (text) => sha256(text).slice(0, 12);
 // before naming files so aliases share a checkpoint and raw input never enters a path.
 function planChain(steps, format, { voice, width, keepPauses, solidBackground }) {
   if (!Array.isArray(steps) || !steps.length) {
-    throw inputError("steps must be a list of tool names.", `Use any of: ${[...OUTPUT_TYPES.keys()].join(", ")}.`);
+    throw inputError("steps must be a list of tool names.", ANY_TOOL);
   }
   for (const tool of steps) {
-    if (!OUTPUT_TYPES.has(tool)) {
-      throw inputError(`Unknown step: ${String(tool)}`, `Use any of: ${[...OUTPUT_TYPES.keys()].join(", ")}.`);
-    }
+    if (!compositionFor(tool)) throw inputError(`Unknown step: ${String(tool)}`, ANY_TOOL);
   }
   if (format !== undefined) {
     if (!TRANSCRIPT_TYPES.has(format)) {
@@ -59,7 +50,7 @@ function planChain(steps, format, { voice, width, keepPauses, solidBackground })
   const chain = steps.map((tool, i) => {
     // Earlier transcripts stay plain text so speak can read them.
     const saved = tool !== "transcribe" ? null : i === steps.length - 1 ? (format ?? "text") : "text";
-    return { tool, ...settings[tool], ext: saved ? TRANSCRIPT_TYPES.get(saved) : OUTPUT_TYPES.get(tool), ...(saved && { format: saved }) };
+    return { tool, ...settings[tool], ext: saved ? TRANSCRIPT_TYPES.get(saved) : compositionFor(tool).produces[0], ...(saved && { format: saved }) };
   });
   for (let i = 1; i < chain.length; i += 1) {
     const { accepts } = compositionFor(chain[i].tool);

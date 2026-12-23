@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { LOCAL_TOOLS } from "../catalog.mjs";
 import { PREPARE_TARGETS, fetchAsset, findCachedAsset, getCacheDir, saveModel } from "./assets.mjs";
 import { ToolError, inputError } from "./errors.mjs";
 import { prepareReframeModels, reframeCacheStatus } from "./reframe-assets.mjs";
@@ -41,7 +42,7 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   }
   const video = tool === "edit-video";
   if (!video && !Object.hasOwn(PREPARE_TARGETS, tool)) {
-    throw inputError("Choose speak, transcribe, cutout, upscale, clean-audio, edit-video or reframe-video.");
+    throw inputError(`Choose one of: ${LOCAL_TOOLS.map((item) => item.cliName).join(", ")}.`);
   }
   const [key, ...names] = video ? [] : PREPARE_TARGETS[tool];
   const files = video ? VIDEO_FILES : names.map(name => [key, name]);

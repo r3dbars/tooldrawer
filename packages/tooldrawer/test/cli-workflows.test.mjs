@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import { findTool } from "../src/catalog.mjs";
+import { LOCAL_TOOLS, findTool } from "../src/catalog.mjs";
 import { encodeWav } from "../src/shared/encode-wav.js";
 
 process.env.TOOLDRAWER_DIAGNOSTICS = "0";
@@ -25,17 +25,17 @@ const RESULTS = {
   "edit-video": { tool: "edit-video", inputPath: "/in/update.mp4", durationSec: 50, originalDurationSec: 60, fillerCuts: 4, pauseCuts: 3, removedSec: 10, held: 1, bytes: 900000, sha256: "f".repeat(64) },
   "reframe-video": { tool: "reframe-video", inputPath: "/in/talk.mp4", width: 1080, height: 1920, originalWidth: 1920, originalHeight: 1080, durationSec: 9000, shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0, scenes: Array.from({ length: 500 }, (_, i) => ({ scene: i + 1, start: i, end: i + 1, layout: "follow", speaker: "left", people: [{ id: "s0p1", side: "left", speaking: true }], why: "speaker" })), analysisCached: false, bytes: 900000, sha256: "9".repeat(64) },
 };
-const EXPORTS = { speak: "speak", transcribe: "transcribe", upscale: "upscale", cutout: "cutout", "clean-audio": "cleanAudio", "edit-video": "editVideo", "reframe-video": "reframeVideo" };
 
 globalThis.standIn = (name, { outputPath }) =>
   name === "transcribe" ? { ...RESULTS[name], outputPath: outputPath ?? null } : { ...RESULTS[name], path: outputPath };
 registerHooks({
   load(url, context, next) {
     const name = /\/src\/tools\/([a-z-]+)\.mjs$/.exec(url)?.[1];
-    if (!Object.hasOwn(EXPORTS, name ?? "")) return next(url, context);
+    if (!Object.hasOwn(RESULTS, name ?? "")) return next(url, context);
+    const exported = name.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
     return {
       format: "module", shortCircuit: true,
-      source: `export const ${EXPORTS[name]} = async (options) => globalThis.standIn(${JSON.stringify(name)}, options);`,
+      source: `export const ${exported} = async (options) => globalThis.standIn(${JSON.stringify(name)}, options);`,
     };
   },
 });
@@ -71,7 +71,9 @@ describe("saved results", () => {
   const assertMatchesSchema = (name, body) =>
     assert.equal(new AjvJsonSchemaValidator().getValidator(findTool(name).jsonSchema.output)(body).errorMessage, undefined, name);
 
-  for (const [name, args] of Object.entries(saved)) {
+  for (const { cliName: name } of LOCAL_TOOLS) {
+    const args = saved[name];
+    assert.ok(args && RESULTS[name], `add ${name} to RESULTS and saved in this file`);
     it(`${name} --json is a short receipt with the path, and --full has every field`, async () => {
       const short = await json([...args, "--json"]);
       assert.equal(short.code, 0, short.stdout);
