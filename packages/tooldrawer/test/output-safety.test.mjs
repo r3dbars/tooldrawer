@@ -3,7 +3,7 @@
 // Uses clean-audio on a tiny WAV, which runs bundled RNNoise with no network.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -119,6 +119,30 @@ describe("output path safety", () => {
     await chmod(locked, 0o700);
     const nested = path.join(locked, "a", "b", "x.txt");
     assert.equal(await writeOutputFile(nested, "ok"), nested);
+  });
+
+  for (const overwrite of [false, true]) {
+    it(`honors cancellation after the last chunk before ${overwrite ? "replacing" : "creating"} an output`, async () => {
+      const folder = await mkdtemp(path.join(dir, "cancel-"));
+      const out = path.join(folder, "recording.wav");
+      if (overwrite) await writeFile(out, "original");
+      const controller = new AbortController();
+      async function* pieces() {
+        yield Buffer.from("last chunk");
+        controller.abort();
+      }
+      await assert.rejects(writeOutputFile(out, pieces(), { overwrite, signal: controller.signal }), { name: "AbortError" });
+      assert.deepEqual(await readdir(folder), overwrite ? ["recording.wav"] : []);
+      if (overwrite) assert.equal(await readFile(out, "utf8"), "original");
+      await writeOutputFile(out, "retry", { overwrite });
+      assert.equal(await readFile(out, "utf8"), "retry");
+    });
+  }
+
+  it("cancels a pending output before creating its directory", async () => {
+    const pathToOutput = path.join(dir, "cancel-pending", "recording.wav");
+    await assert.rejects(writeOutputFile(pathToOutput, "audio", { signal: AbortSignal.abort() }), { name: "AbortError" });
+    await assert.rejects(readdir(path.dirname(pathToOutput)), { code: "ENOENT" });
   });
 
   it("writeOutputFile refuses existing files unless overwrite, and never the input", async () => {

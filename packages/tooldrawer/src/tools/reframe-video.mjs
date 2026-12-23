@@ -436,6 +436,7 @@ export async function reframeVideo({
             if (analysisOutPath) {
               savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, freshAnalysis, {
                 overwrite,
+                signal: stop.signal,
                 inputPaths: [absInput, ...(outPath ? [outPath] : [])],
               });
             }
@@ -447,6 +448,7 @@ export async function reframeVideo({
     } else if (analysisOutPath && cachedAnalysis) {
       savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, cachedAnalysis, {
         overwrite,
+        signal: stop.signal,
         inputPaths: [absInput, ...(outPath ? [outPath] : [])],
       });
     }

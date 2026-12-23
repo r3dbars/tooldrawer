@@ -219,7 +219,7 @@ export async function readExternalAnalysis(filePath) {
 }
 
 /** Write an analysis JSON file for CLI `--analysis-out` with standard overwrite/input guards. */
-export async function writeExternalAnalysis(filePath, analysis, { overwrite = false, inputPaths = [] } = {}) {
+export async function writeExternalAnalysis(filePath, analysis, { overwrite = false, inputPaths = [], signal } = {}) {
   const data = Buffer.from(JSON.stringify(analysis), "utf8");
-  return writeOutputFile(filePath, data, { overwrite, inputPaths, mode: 0o600 });
+  return writeOutputFile(filePath, data, { overwrite, inputPaths, mode: 0o600, signal });
 }

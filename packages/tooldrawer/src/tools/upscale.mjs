@@ -90,6 +90,6 @@ export async function upscale({
   if (width !== w) image.resize(width, height, { fit: "fill" });
   const png = await image.png().toBuffer();
   signal?.throwIfAborted();
-  await writeOutputFile(path, png, { overwrite, inputPaths: [input] });
+  await writeOutputFile(path, png, { overwrite, inputPaths: [input], signal });
   return { tool: "upscale", inputPath: input, path, width, height, detail, bytes: png.length, sha256: sha256(png) };
 }

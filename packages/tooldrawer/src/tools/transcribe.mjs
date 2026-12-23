@@ -573,7 +573,7 @@ export async function transcribe({
     signal?.throwIfAborted();
     onProgress({ stage: "write", message: "Writing transcript output", progress: 0.96 });
     const outBuf = Buffer.from(renderTranscript(savedFormat, result), "utf8");
-    resolvedOut = await writeOutputFile(outputPath, outBuf, { overwrite, inputPaths: [absInput] });
+    resolvedOut = await writeOutputFile(outputPath, outBuf, { overwrite, inputPaths: [absInput], signal });
     bytes = outBuf.byteLength;
     digest = sha256(outBuf);
   }

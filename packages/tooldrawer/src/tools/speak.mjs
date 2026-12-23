@@ -317,7 +317,7 @@ export async function speak(opts = {}) {
   // Without a chosen path the name comes from the sound, so saying the same words
   // again finds the file already there.
   const saved = !chosen && await readFile(outPath).then(sha256, () => null) === result.sha256;
-  if (!saved) await writeOutputFile(outPath, result.buffer, { overwrite });
+  if (!saved) await writeOutputFile(outPath, result.buffer, { overwrite, signal: synthesisOpts.signal });
 
   return {
     tool: "speak",

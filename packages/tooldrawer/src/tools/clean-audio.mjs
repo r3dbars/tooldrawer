@@ -261,7 +261,7 @@ export async function cleanAudio({
     };
 
     onProgress({ stage: "encode", message: "Writing cleaned WAV", progress: 0.94 });
-    const wavInfo = await writeMonoWav(outPath, pieces(), edit.length, SAMPLE_RATE, { overwrite, inputPaths: [absInput] });
+    const wavInfo = await writeMonoWav(outPath, pieces(), edit.length, SAMPLE_RATE, { overwrite, inputPaths: [absInput], signal });
     onProgress({ stage: "done", message: "Cleaned audio written", progress: 1 });
 
     return {
