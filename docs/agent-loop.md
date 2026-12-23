@@ -783,7 +783,7 @@ Real use is thin (about a dozen runs a week), so the field side of the loop also
 
 ```sh
 npm run loop:audit-traffic -- --seed 7                                   # clean build: the baseline run
-npm run loop:audit-traffic -- --seed 8 --fault mcp-error:redact:0.5      # planted fault: the current run
+npm run loop:audit-traffic -- --seed 8 --fault mcp-error:cutout:0.5      # planted fault: the current run
 npm run loop:triage -- --cohort audit --qa-run <current> --baseline-run <baseline> --min-severity medium
 node scripts/loop/audit-cohort.mjs scope --qa-run <baseline> --qa-run <current>   # exclusion proof
 ```
@@ -794,11 +794,11 @@ For a planted-fault proof, set `TOOLDRAWER_LOOP_HOME` to a scratch folder for th
 
 | Session | Requests | What it does |
 | --- | --- | --- |
-| `mcp` | 8 | `initialize` (a fixed client label), `notifications/initialized`, `tools/list`, `find_tool` with a synthetic query, then `read_aloud`, `transcribe_audio`, `redact` and `cutout` in a seeded order. Only `read_aloud` takes an argument: a fictional sentence |
+| `mcp` | 4, and one for each live tool | `initialize` (a fixed client label), `notifications/initialized`, `tools/list`, `find_tool` with a synthetic query, then every live tool once in a seeded order. Only `read_aloud` takes an argument: a fictional sentence |
 | `site` | 3 | A homepage, tools or privacy page and two tool pages, as HTML |
 | `browser` | 1 navigation | A tool page in headless Chrome, desktop or phone viewport. The page's own basic reports reach the collector. Requests to any other origin (model mirror, fonts) are aborted, so no model is downloaded and no tool runs |
 
-The default mix is 34 `mcp`, 4 `site` and 2 `browser` sessions (`--mix mcp=..,site=..,browser=..`), about 286 requests. `--seed` fixes the plan. `--dry-run` prints it without sending anything.
+The default mix is 34 `mcp`, 4 `site` and 2 `browser` sessions (`--mix mcp=..,site=..,browser=..`). `--seed` fixes the plan. `--dry-run` prints the number of requests and the time they take without sending anything. A run exits 1 when a session failed or the server does not list one of the tools.
 
 ### Budget
 
@@ -825,7 +825,7 @@ Browser subrequests are counted in the bytes and the receipt (`subrequests`) but
 
 ### A planted fault
 
-`--fault mcp-error:<mcp tool>[:share]` plants a fault in the local audit build only: that share of the tool's audit-marked `tools/call` requests returns a JSON-RPC internal error (-32603), and the Worker's own telemetry records it like a real failure. The fault reaches the Worker through `DEV_FAULT` (`src/worker/dev-fault.js`), a module-private symbol: no Wrangler var, secret or request can name it, and the only code that sets it is the audit entry, which is never `main` in `wrangler.toml`. `tests/audit-traffic.test.mjs` checks both. `--fault` with any other target is refused.
+`--fault mcp-error:<mcp tool>[:share]` plants a fault in the local audit build only: that share of the tool's audit-marked `tools/call` requests returns a JSON-RPC internal error (-32603), and the Worker's own telemetry records it like a real failure. The fault reaches the Worker through `DEV_FAULT` (`src/worker/dev-fault.js`), a module-private symbol: no Wrangler var, secret or request can name it, and the only code that sets it is the audit entry, which is never `main` in `wrangler.toml`. `tests/audit-traffic.test.mjs` checks both. `--fault` is refused with any other target, and for a tool that no session calls.
 
 ### Triage on the audit cohort
 

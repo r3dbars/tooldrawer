@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 import { qaRunHeaders, qaRunUrl } from "./qa-run.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
+import { hostedMcpOmits } from "../../src/edition.js";
 import { loopHome } from "./history.mjs";
 import { acquireSlot } from "./slots.mjs";
 
@@ -35,15 +36,12 @@ export const PORTS = Object.freeze({ worker: 9183, sink: 9173 });
 export const OUT_ROOT = "dist/audit-traffic";
 export const UA = "tooldrawer-audit-traffic/1";
 
-// MCP tools a session calls after find_tool, with synthetic arguments only.
-export const MCP_POOL = Object.freeze([
-  ["read_aloud", { text: "Welcome to the Example Bakery newsletter. Fresh rye bread is back on Friday." }],
-  ["transcribe_audio", {}],
-  ["redact", {}],
-  ["cutout", {}],
-]);
-const QUERIES = ["read this paragraph aloud", "turn a voice memo into text", "hide names in a scanned form",
-  "remove the background from a product photo", "make a subtitle file for a short clip", "clean up a noisy recording"];
+// A session calls find_tool, then every live tool once. A file tool with no arguments opens an empty panel.
+const TOOL_CALLS = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName);
+const CALLS = ["find_tool", ...TOOL_CALLS];
+const ARGS = { read_aloud: { text: "Welcome to the Example Bakery newsletter. Fresh rye bread is back on Friday." } };
+const QUERIES = ["read this paragraph aloud", "turn a voice memo into text", "clean up a noisy recording", "remove the background from a product photo",
+  "make a small photo bigger", "cut the filler words out of a video", "put captions on a short clip", "crop a wide video to vertical"];
 // Client names a host sends in initialize. Fixed labels the Worker maps to families.
 const CLIENTS = ["claude-ai", "claude-code", "openai-mcp", "codex-mcp-client", "vscode"];
 const SITE_EXTRA = ["/", "/tools", "/privacy"];
@@ -128,7 +126,8 @@ export function parseArgs(argv, env = process.env) {
   if (o.qaRun != null && !validQaRun(o.qaRun)) throw new Refused("Invalid QA run id");
   o.targetInfo = resolveTarget(o.target, { ownerOk: o.ownerOk });
   if (o.fault && !o.targetInfo.managed) throw new Refused("--fault plants a fault in the local audit build only (--target local)");
-  if (o.fault && !/^mcp-error:[a-z][a-z0-9_]{1,40}(?::(?:0(?:\.\d+)?|1(?:\.0+)?))?$/.test(o.fault)) throw new Refused("--fault must be mcp-error:<mcp tool>[:share]");
+  if (o.fault && !CALLS.includes(/^mcp-error:([a-z0-9_]+)(?::(?:0(?:\.\d+)?|1(?:\.0+)?))?$/.exec(o.fault)?.[1]))
+    throw new Refused("--fault must be mcp-error:<mcp tool>[:share]. The tools a session calls: " + CALLS.join(", "));
   return o;
 }
 
@@ -229,7 +228,7 @@ export function planSessions({ mix, seed }) {
   const toolPaths = TOOLS_CATALOG.filter(t => t.status === "live" && typeof t.path === "string").map(t => t.path);
   const sessions = [];
   for (let i = 0; i < mix.mcp; i++)
-    sessions.push({ kind: "mcp", client: pick(r, CLIENTS), query: pick(r, QUERIES), calls: shuffle(r, MCP_POOL.map(([name]) => name)),
+    sessions.push({ kind: "mcp", client: pick(r, CLIENTS), query: pick(r, QUERIES), calls: shuffle(r, TOOL_CALLS),
       edition: r() < 0.25 ? "/mcp/claude" : "/mcp" });
   for (let i = 0; i < mix.site; i++)
     sessions.push({ kind: "site", paths: [pick(r, SITE_EXTRA), pick(r, toolPaths), pick(r, toolPaths)] });
@@ -241,9 +240,7 @@ export function planSessions({ mix, seed }) {
 
 // Requests each kind sends, for --dry-run and the owner packet. Browser subrequests are counted
 // separately because the page decides them.
-export const REQUESTS_PER = { mcp: 3 + 1 + MCP_POOL.length, site: 3, browser: 1 };
-
-const ARGS = new Map(MCP_POOL);
+export const REQUESTS_PER = { mcp: 3 + CALLS.length, site: 3, browser: 1 };
 
 async function mcpSession(ctx, s) {
   const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
@@ -266,7 +263,7 @@ async function mcpSession(ctx, s) {
   outcome("find_tool")(await rpc("tools/call", { name: "find_tool", arguments: { query: s.query } }));
   for (const name of s.calls) {
     if (!listed.has(name)) { ctx.tally.skipped_calls++; continue; }
-    outcome(name)(await rpc("tools/call", { name, arguments: ARGS.get(name) }));
+    outcome(name)(await rpc("tools/call", { name, arguments: ARGS[name] ?? {} }));
   }
 }
 
@@ -481,7 +478,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (r.captured_events != null) console.log(`Captured ${r.captured_events} events in ${r.events_file}.`);
       console.log(`Receipt: ${join(OUT_ROOT, r.qa_run, "receipt.json")}`);
     }
-    process.exit(r.tally?.session_errors ? 1 : 0);
+    if (r.tally?.skipped_calls) console.error(`Calls not made because the server does not list the tool: ${r.tally.skipped_calls}.`);
+    process.exit(r.tally?.session_errors || r.tally?.skipped_calls ? 1 : 0);
   } catch (e) {
     console.error("loop:audit-traffic: " + e.message);
     process.exit(e instanceof Refused ? 2 : 1);

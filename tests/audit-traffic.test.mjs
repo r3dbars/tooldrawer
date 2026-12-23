@@ -15,6 +15,7 @@ import { toExport, scope } from "../scripts/loop/audit-cohort.mjs";
 import { runTriage, labelAudit, auditLedgerPath, ledgerPath, renderBrief, readLedger, EXIT } from "../scripts/loop/triage.mjs";
 import { validateFinding } from "../scripts/loop/contracts.mjs";
 import { isTestTraffic } from "../scripts/posthog-scope.mjs";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { report } from "../scripts/agent-report.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -92,9 +93,28 @@ test("one seed gives one plan, and the estimate counts every request", () => {
   assert.deepEqual(a, b);
   assert.equal(a.length, 40);
   assert.notDeepEqual(a, planSessions({ mix: DEFAULT_MIX, seed: 8 }));
-  for (const s of a.filter(s => s.kind === "mcp")) assert.deepEqual([...s.calls].sort(), ["cutout", "read_aloud", "redact", "transcribe_audio"]);
-  const e = estimate(DEFAULT_MIX);
-  assert.equal(e.requests, 34 * 8 + 4 * 3 + 2);
+  const requests = { mcp: s => 4 + s.calls.length, site: s => s.paths.length, browser: () => 1 };
+  assert.equal(estimate(DEFAULT_MIX).requests, a.reduce((n, s) => n + requests[s.kind](s), 0));
+});
+
+test("every session calls every live tool on the real Worker, and a planted fault fails its share of one", async () => {
+  const { default: worker } = await import("../src/worker/index.js");
+  const { DEV_FAULT } = await import("../src/worker/dev-fault.js");
+  const { parseFault } = await import("../scripts/loop/audit-worker.js");
+  const mix = { mcp: 4, site: 0, browser: 0 };
+  const run = async (args) => {
+    const { fault } = parseArgs(args), env = { [DEV_FAULT]: parseFault(fault) };
+    const ctx = { base: "http://127.0.0.1:9183", run: RUN, budget: new Budget({ sessions: 4, rps: 2, mb: 5, minutes: 5 }, clock()), tally: newTally(),
+      fetch: (url, init) => worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} }) };
+    await runSessions(ctx, planSessions({ mix, seed: 8 }));
+    assert.equal(ctx.tally.skipped_calls + ctx.tally.session_errors, 0);
+    assert.equal(ctx.budget.used.requests, estimate(mix).requests);
+    return ctx.tally.calls;
+  };
+  const clean = await run([]);
+  assert.deepEqual(Object.keys(clean).sort(), ["find_tool", ...TOOLS_CATALOG.map(t => t.mcpToolName)].sort());
+  assert.deepEqual(new Set(Object.values(clean).map(c => c.ok + "/" + c.failed)), new Set(["4/0"]));
+  assert.deepEqual(await run(["--fault", "mcp-error:cutout:0.5"]), { ...clean, cutout: { ok: 2, failed: 2 } });
 });
 
 // ---- The audit mark ----
@@ -134,9 +154,12 @@ test("production is refused without the owner flag, and other hosts always", () 
   assert.deepEqual(resolveTarget("local"), { kind: "local", managed: true });
   assert.equal(resolveTarget("http://127.0.0.1:9183").managed, false);
   assert.throws(() => parseArgs(["--target", PRODUCTION]), /owner-ok/);
-  assert.throws(() => parseArgs(["--target", PRODUCTION, "--i-have-owner-ok", "--fault", "mcp-error:redact"]), /local audit build only/);
-  assert.throws(() => parseArgs(["--fault", "rm -rf"]), Refused);
-  assert.equal(parseArgs(["--fault", "mcp-error:redact:0.5"]).fault, "mcp-error:redact:0.5");
+  assert.throws(() => parseArgs(["--target", PRODUCTION, "--i-have-owner-ok", "--fault", "mcp-error:cutout"]), /local audit build only/);
+  assert.equal(parseArgs(["--fault", "mcp-error:cutout:0.5"]).fault, "mcp-error:cutout:0.5");
+  assert.equal(parseArgs(["--fault", "mcp-error:find_tool"]).fault, "mcp-error:find_tool");
+  // A fault on a tool no session calls would never fire, so the run would prove nothing.
+  for (const fault of ["rm -rf", "mcp-error:cutout:2", "mcp-error:open_tool", "mcp-error:no_such_tool"])
+    assert.throws(() => parseArgs(["--fault", fault]), /tools a session calls: find_tool, read_aloud/, fault);
 });
 
 // ---- Slots ----
@@ -186,18 +209,18 @@ test("the fault hook is a private symbol that only the local audit entry sets", 
 test("the planted fault fails the named tool's share of calls and nothing else", async () => {
   const { parseFault } = await import("../scripts/loop/audit-worker.js");
   assert.equal(parseFault(""), null);
-  assert.throws(() => parseFault("slow:redact"), /Unknown AUDIT_FAULT/);
-  const half = parseFault("mcp-error:redact:0.5");
+  assert.throws(() => parseFault("slow:cutout"), /Unknown AUDIT_FAULT/);
+  const half = parseFault("mcp-error:cutout:0.5");
   const call = (name, id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
-  const results = Array.from({ length: 10 }, (_, i) => half(call("redact", i)));
+  const results = Array.from({ length: 10 }, (_, i) => half(call("cutout", i)));
   assert.equal(results.filter(Boolean).length, 5);
   const r = results.find(Boolean);
   const body = await r.json();
   assert.deepEqual(body.error, { code: -32603, message: "Internal error" });
-  assert.equal(half(call("cutout", 1)), undefined);
+  assert.equal(half(call("upscale", 1)), undefined);
   assert.equal(half({ jsonrpc: "2.0", id: 1, method: "tools/list" }), undefined);
-  const all = parseFault("mcp-error:redact");
-  assert.ok(Array.from({ length: 4 }, (_, i) => all(call("redact", i))).every(Boolean));
+  const all = parseFault("mcp-error:cutout");
+  assert.ok(Array.from({ length: 4 }, (_, i) => all(call("cutout", i))).every(Boolean));
 });
 
 // ---- Export conversion ----
@@ -207,8 +230,8 @@ const row = (event, p, extra = {}) => ({ received_at: "2026-12-18T10:00:00.000Z"
 
 test("only audit rows of the named runs are converted, with the audit build's commit as release", () => {
   const captured = [
-    row("$mcp_tool_call", props({ $mcp_tool_name: "redact", $mcp_is_error: false }), { uuid: "11111111-1111-4111-8111-111111111111" }),
-    row("$mcp_tool_call", props({ $mcp_tool_name: "redact", qa_run: BASE_RUN })),
+    row("$mcp_tool_call", props({ $mcp_tool_name: "cutout", $mcp_is_error: false }), { uuid: "11111111-1111-4111-8111-111111111111" }),
+    row("$mcp_tool_call", props({ $mcp_tool_name: "cutout", qa_run: BASE_RUN })),
     row("$mcp_tool_call", props({ release: SHA, audit_release: undefined })),
     row("$mcp_tool_call", props({ audit_release: "not-a-sha" })),
     null,
@@ -267,8 +290,8 @@ test("converted audit runs go through the report and find the one faulted tool",
 
 const WINDOW = { from: "2026-12-18T10:00:00Z", to: "2026-12-18T10:05:00Z" };
 const finding = (over = {}) => ({ v: 1, id: "failed_rate-0123456789ab", source: "regressions", metric: "failed_rate",
-  cohort: { tool: "redact", surface: "mcp" }, current: 0.5, baseline: 0, lower: 0.3, upper: 0.66, n: 36,
-  severity: "high", direction: "regressed", window: WINDOW, repro: { url_path: "/redact" }, ...over });
+  cohort: { tool: "upscale", surface: "mcp" }, current: 0.5, baseline: 0, lower: 0.3, upper: 0.66, n: 36,
+  severity: "high", direction: "regressed", window: WINDOW, repro: { url_path: "/upscale" }, ...over });
 
 test("audit findings are labelled, get their own ids and never touch the field ledger", () => {
   const dir = mkdtempSync(join(tmpdir(), "audit-triage-"));
