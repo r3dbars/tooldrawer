@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
-  extractRefs, resolveRef, makeIndex, buildGraph, affected, plan, runUnitTests, execute, gaps, changedFiles, runScores,
+  extractRefs, resolveRef, makeIndex, buildGraph, affected, plan, staleBuild, runUnitTests, execute, gaps, changedFiles, runScores,
   parseArgs, isUnitTest, loadGraph, repoFiles, CHECKS, FULL_TRIGGERS, PANELS, ROOT, TEST_FLAGS,
 } from "../scripts/check-fast.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
@@ -90,6 +90,19 @@ test("a change that feeds the UI build rebuilds first and reaches tests of the g
   assert.ok(testFiles(p).includes("tests/worker.test.mjs"));
   const q = run(["src/data/list.json"]);
   assert.equal(q.build.needed, false);
+});
+
+test("a UI build that is missing, or older than a file it reads, is made again first", () => {
+  const page = "src/worker/html.generated.js";
+  const stale = times => staleBuild(graph, f => f in times ? times[f] : 1);
+  assert.equal(stale({ [page]: 2 }), null);
+  assert.equal(stale({ [page]: 2, "src/b.js": 3 }), "src/b.js is newer than the UI build");
+  assert.equal(stale({ [page]: 2, "tests/a.test.mjs": 3, "dist/guides.js": 3 }), null, "neither a test nor another output is an input");
+  assert.match(stale({ [page]: undefined }), /no UI build/);
+  const why = { stale: "src/b.js is newer than the UI build" };
+  assert.deepEqual(run(["tests/own.test.mjs"], why).build, { needed: true, why: why.stale });
+  assert.equal(run(["tests/own.test.mjs"], { ...why, direct: true }).build.needed, false, "--direct builds only for a test that reads it");
+  assert.equal(run(["tests/worker.test.mjs"], { ...why, direct: true }).build.needed, true);
 });
 
 test("folder references cover every file inside, except the referrer's own folder", () => {

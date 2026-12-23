@@ -255,8 +255,9 @@ function directRefs(graph, file) {
 }
 
 // Decide what to run. Returns { mode, reasons, tests: [{file, why, hops}], checks: [{id, why}], build,
-// uncovered, browser }. `browser` lists the tools whose panel the change reaches.
-export function plan({ changed, graph, unitTests, all = false, direct = false, checks = CHECKS }) {
+// uncovered, browser }. `browser` lists the tools whose panel the change reaches. `stale` says why the
+// UI build on disk is old whatever changed (staleBuild).
+export function plan({ changed, graph, unitTests, all = false, direct = false, stale = null, checks = CHECKS }) {
   const reasons = [];
   const tests = new Map();
   const chosen = new Map();
@@ -295,12 +296,13 @@ export function plan({ changed, graph, unitTests, all = false, direct = false, c
 
   const generated = Object.keys(GENERATED).filter(g => hit.has(g));
   const nearest = generated.sort((a, b) => hit.get(a).hops - hit.get(b).hops)[0];
+  const old = nearest ? `${hit.get(nearest).changed} feeds ${nearest}` : stale;
   // --direct builds only for a test that would read the old build.
-  const readsBuild = direct && nearest && affected(graph, generated);
+  const readsBuild = direct && old && affected(graph, Object.keys(GENERATED));
   const build = everything ? { needed: true, why: mode === "all" ? "--all" : "full fallback" }
-    : !nearest ? { needed: false, why: "no change reaches the UI build" }
+    : !old ? { needed: false, why: "no change reaches the UI build" }
     : readsBuild && ![...tests.keys()].some(t => readsBuild.has(t)) ? { needed: false, why: "no selected test reads the UI build" }
-    : { needed: true, why: `${hit.get(nearest).changed} feeds ${nearest}` };
+    : { needed: true, why: old };
 
   // A style or template change reaches the page without passing through a panel module.
   const panels = Object.keys(PANELS).filter(id => hit.has(PANELS[id]));
@@ -416,6 +418,20 @@ export function loadGraph(files, { cacheFile = path.join(ROOT, OUT_DIR, "graph.j
   return { graph, scanned, cached: Object.keys(next).length - scanned };
 }
 
+// Git ignores the UI build, so a pull or a branch switch leaves the old one behind. Says which file is
+// newer than it, or null. A build that is only made again costs seconds, so file times are enough here.
+export function staleBuild(graph, time = f => statSync(path.join(ROOT, f), { throwIfNoEntry: false })?.mtimeMs) {
+  const built = time("src/worker/html.generated.js");
+  if (!built) return "there is no UI build yet";
+  const inputs = new Set(Object.keys(GENERATED));
+  for (const f of inputs) {
+    for (const to of graph.edges.get(f) ?? []) inputs.add(to);
+    for (const [from, dir, listOnly] of graph.dirEdges) if (from === f && !listOnly) for (const to of graph.files) if (to.startsWith(dir + "/")) inputs.add(to);
+  }
+  const newer = [...inputs].find(f => !(f in GENERATED) && time(f) > built);
+  return newer ? `${newer} is newer than the UI build` : null;
+}
+
 // ---- Running -------------------------------------------------------------------------------
 
 // With --json, stdout carries only the JSON summary; child output goes to stderr.
@@ -478,8 +494,7 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
   const record = (name, ok, ms) => { steps.push({ name, ok, ms }); log(`${ok ? "✔" : "✖"} ${name} (${(ms / 1000).toFixed(1)}s)`); };
   const timed = async (name, fn) => { const t = Date.now(); const ok = await fn(); record(name, ok, Date.now() - t); return ok; };
 
-  const generatedMissing = !existsSync(path.join(ROOT, "src/worker/html.generated.js"));
-  if (p.build.needed || generatedMissing) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
+  if (p.build.needed) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
 
   const skipped = [];
   const files = p.tests.map(t => t.file);
@@ -599,7 +614,7 @@ async function main() {
   const files = repoFiles();
   const { graph, scanned, cached } = loadGraph(files);
   const unitTests = files.filter(isUnitTest).sort();
-  const p = sealPlan(plan({ changed: info.files, graph, unitTests, all: opts.all, direct: opts.direct }), sealedFrom(),
+  const p = sealPlan(plan({ changed: info.files, graph, unitTests, all: opts.all, direct: opts.direct, stale: staleBuild(graph) }), sealedFrom(),
     { graph, files, source: f => readFileSync(path.join(ROOT, f), "utf8") });
   if (!opts.files && !info.base) p.reasons.push(`no ${BASE_REFS.join(", ")} ref found: only working-tree changes are mapped`);
   if (!info.files.length) p.reasons.push(info.against ? `nothing changed against ${info.against}` : "no changed files");
