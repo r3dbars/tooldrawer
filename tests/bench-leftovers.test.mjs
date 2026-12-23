@@ -32,7 +32,7 @@ test("loop targets and their guards are about live tools", () => {
 
 test("commands in the two guides name live tasks and targets", () => {
   const live = [...Object.keys(GROUPS), "all", ...TARGETS.map(target => target.id)];
-  const command = /(?:bench:models -- --run(?: --shipped| --guard)?|loop:targets -- --only|loop:fix -- target\.|memorize\.mjs --target) ?([a-z][\w-]*)/g;
+  const command = /(?:bench:models -- --run(?: --shipped| --guard)?|loop:(?:targets|auto) -- [^`\n]*--only|loop:fix -- target\.|memorize\.mjs --target) ?([a-z][\w-]*)/g;
   const named = ["docs/agent-loop.md", "docs/model-benchmarks.md"].map(guide => [guide, [...readFileSync(guide, "utf8").matchAll(command)].map(m => m[1])]);
   for (const [guide, ids] of named) {
     assert.ok(ids.length > 1, "no commands found in " + guide);

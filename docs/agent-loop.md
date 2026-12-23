@@ -629,7 +629,7 @@ Both run in `~/.local/share/tooldrawer-loop/runner`, a detached worktree at `ori
 | | Daily triage | Weekly auto-fix |
 | --- | --- | --- |
 | When | Every day 06:15 America/Chicago (`15 6 * * *`), before the working day | Sundays 02:30 (`30 2 * * 0`), when the slots are quiet |
-| Runs | `npm run loop:triage`, `npm run loop:ledger -- sync` (when present), `npm run loop:status -- --html …/status.html` | `npm run loop:auto -- --max 3`, then `npm run loop:auto -- --run --max 3 --max-budget-usd 5 --max-minutes 240`, then `loop:status -- --html` |
+| Runs | `npm run loop:triage`, `npm run loop:ledger -- sync`, `npm run loop:status -- --html …/status.html` | `npm run loop:auto -- --max 3`, then `npm run loop:auto -- --run --max 3 --max-budget-usd 5 --max-minutes 240`, then `loop:status -- --html` |
 | Reads | PostHog key (Keychain `posthog-personal-api-key`, query read scope), `gh` read-only, `git fetch` | `claude` login, `gh` login, git push access for `loop/fix-*` |
 | Writes | `dist/telemetry`, `dist/loop` in the runner; `ledger.jsonl`, `runs.jsonl`, `status.html` | `fix-runs/`, `worktrees/` (REVERT and BROKEN only), `scores/`, the ledger; `loop/fix-*` branches and pull requests against `dev` labelled `needs-owner-approval` |
 | Slots | none | one per fixer, one at a time; waits when all three are taken |

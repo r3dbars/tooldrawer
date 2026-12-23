@@ -70,7 +70,7 @@ Run `npm run models -- --cache` once to verify the public weights and keep them 
 
 Remove Fillers & Pauses’ 580 MB comes from Hugging Face and PyPI, not our mirror. `npm run models -- --cache` keeps those files too. To fetch only them, run `node scripts/qa/video-models.mjs`. Add `--from <folder>` to copy files you already have. Each one is checked against its pin, and files already cached are not fetched again. Then `QA_MODEL_CACHE=1 npm run qa -- --grep @edit-video` runs the real models from disk. The simulated directory host enforces a content policy, so [its spec](../tests/qa/directory-acceptance.spec.mjs) also allows the local model server while the flag is set. Run it once without the flag to check the declared domains against the real download redirects.
 
-Leave the flag unset to test actual model delivery. The standalone audio benchmark always uses real requests and an isolated browser profile. Its playback measurement begins at the click and ends when the generated recording’s playback clock advances. It excludes the silent unlock clip.
+Leave the flag unset to test actual model delivery.
 
 Run `QA_MODEL_CACHE=1 npm run qa -- embedded.spec.mjs --grep "cached Kokoro converts"` to test the FP32 to Q8 conversion. The test seeds the pinned FP32 model in a disposable Chrome profile, plays and exports speech from three simulated cards, then checks the Q8 digest and compares the WAV files. It exercises a successful patch, direct Q8 reuse and fallback after a corrupt patch. The mock hosts share one storage partition. Separate applications may have isolated storage.
 

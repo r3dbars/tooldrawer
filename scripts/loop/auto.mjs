@@ -287,7 +287,7 @@ export function renderTargetBrief(c) {
     "## Verification bar",
     "",
     "1. The runner records scores on the base commit and on your fix commit, then runs `npm run score -- compare <base> <head>`.",
-    `2. Must improve: \`${c.metric}\` moves ${dir} past the run-to-run spread of its repeats and by at least ${+(MIN_TARGET_GAIN * 100).toFixed(2)}% of its base value (loop:fix --target). The 10% budgets bound regressions on other keys, not this gain: a small, real move counts.`,
+    `2. Must improve: \`${c.metric}\` moves ${dir} past the run-to-run spread of its repeats and by at least ${+(MIN_TARGET_GAIN * 100).toFixed(2)}% of its base value (loop:fix --target). Budgets bound regressions on other keys, not this gain: a small, real move counts.`,
     "3. Must not regress: every other score key (check, tool, metric, host) holds or improves. A skipped score is not a pass.",
     "4. The repro command above passes on your change, and so does `npm run check:fast`.",
     "5. Improve the tool itself. Changing queries, fixtures, references, thresholds or budgets to move the number is not a fix.",
