@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,6 @@ import { FAILING } from "../scripts/loop/score-cli.mjs";
 
 const SCORECARD = fileURLToPath(new URL("../scripts/bench/scorecard.mjs", import.meta.url));
 const MCP_PERF = fileURLToPath(new URL("../scripts/bench/mcp-perf.mjs", import.meta.url));
-const RUN = fileURLToPath(new URL("../scripts/bench/run.mjs", import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), "bench-budgets-"));
 const run = (file, args) => spawnSync(process.execPath, [file, ...args], { encoding: "utf8" });
 
@@ -20,12 +19,6 @@ const cutout = (id, iou, mae, costs = {}) => ({ task: "cutout", id, coldBytes: 3
   scores: [{ name: "plain", iou, alphaMAE: mae }, { name: "striped", iou, alphaMAE: mae }] });
 const voice = (id, edits, costs = {}) => ({ task: "voice", id, coldBytes: 40e6, firstMs: 1500, medianMs: 600, deltaMiB: 100, ...costs,
   scores: [{ name: "s0", wer: { edits, count: 100 } }, { name: "s1", wer: { edits: 0, count: 100 } }] });
-
-test("shipped adapters match the first id of each benchmark group", () => {
-  const src = readFileSync(RUN, "utf8");
-  const groups = /const groups = \{([\s\S]*?)\};/.exec(src)[1];
-  for (const [task, id] of Object.entries(SHIPPED)) assert.match(groups, RegExp(`"?${task}"?: \\["${id}"`), task);
-});
 
 test("bench metrics use budget names and ratio units", () => {
   const voice = { task: "voice", id: "kokoro", firstMs: 1, medianMs: 1, coldBytes: 1, deltaMiB: null,

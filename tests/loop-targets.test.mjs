@@ -8,7 +8,7 @@ import { TARGETS, KINDS, validateTargets, validateTarget, commandRefs, targetSco
 import { pageAssets, staticImports, measurePage, pageScores, gzipBytes, assetsBinding, workerFetcher } from "../scripts/loop/page-bytes.mjs";
 import { fromMcpPerf, DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
-import { SHIPPED } from "../scripts/bench/tool-metrics.mjs";
+import { GROUPS } from "../scripts/bench/tool-metrics.mjs";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const runSource = readFileSync("scripts/bench/run.mjs", "utf8");
@@ -37,7 +37,7 @@ test("catalog: every command, file and scope path exists", () => {
     const task = /bench:models -- --run --shipped ([a-z-]+)/.exec(t.score)?.[1];
     if (t.score.includes("bench:models")) {
       assert.ok(task, `${t.id}: bench command must use --run --shipped <task>`);
-      assert.match(runSource, RegExp(`"?${task}"?: \\["${SHIPPED[task]}"`), `${t.id}: unknown bench task ${task}`);
+      assert.ok(GROUPS[task], `${t.id}: unknown bench task ${task}`);
       assert.equal(t.check, "bench." + task, `${t.id}: check must be the shipped bench check`);
       assert.ok(t.heavy, `${t.id}: bench runs are heavy`);
     }

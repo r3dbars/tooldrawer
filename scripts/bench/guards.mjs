@@ -29,5 +29,5 @@ export const GUARD_HARD_SPEECH = [
     noise: "white", db: 0, noiseSeed: 1079 },
 ];
 
-// The bench tasks (scripts/bench/run.mjs) that have a guard set.
+// The bench tasks that have a guard set.
 export const GUARD_TASKS = ["transcribe-hard"];

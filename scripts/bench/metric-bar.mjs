@@ -27,7 +27,7 @@ export const POINTS = {
   listed: "In TOOL_METRICS with a task of its own: not in PENDING, not only `same:` another tool",
   seeded: "Its reference exists and is seeded: a generator whose cases carry a seed, or JSON with seeds",
   tiers: "At least two tiers measured (case names, or a -hard task), and the tool scores worse on one",
-  gated: "Every task has a SHIPPED adapter in run.mjs and the entry has a numeric threshold, or a justified info",
+  gated: "Every task has a shipped adapter in GROUPS (tool-metrics.mjs) and the entry has a numeric threshold, or a justified info",
   // An import check only: it does not prove the panel and the bench call the module the same way.
   shared: "The bench imports the module the panel imports, and a test names it (SHARED below; imports only)",
   noise: `Every gated key has at least ${MIN_REPEATS} measured repeats in scripts/loop/noise.json`,
@@ -63,14 +63,6 @@ export const KNOWN_GAPS = {
 };
 
 const COST = new Set(["completed", "first_ms", "repeat_ms", "cold_bytes", "rss_delta_mib"]);
-
-// run.mjs keeps its groups in a script with side effects, so read them from the source.
-export function benchGroups(source = read("scripts/bench/run.mjs")) {
-  const out = {};
-  for (const m of source.matchAll(/^ {2}"?([a-z0-9-]+)"?: \[([^\]\n]*)\],/gm))
-    out[m[1]] = [...m[2].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-  return out;
-}
 
 // References that hold fixed inputs, whatever seed they mention: fixtures.mjs builds the first
 // tasks' inputs (three sentences, two mugs, the story sample); the only seed in it is the noise seed.
@@ -171,7 +163,7 @@ export function binaryFiles() {
 }
 
 // The audit of one tool: each point's verdict, with the details the report shows.
-export function auditTool(id, { table = loadNoise(), reqs = requirements(), groups = benchGroups(), bench, run } = {}) {
+export function auditTool(id, { table = loadNoise(), reqs = requirements(), bench, run } = {}) {
   const entry = TOOL_METRICS[id];
   const fails = {}, note = (point, why) => (fails[point] ??= []).push(why);
   const row = { id, tasks: [], tiers: { tiers: [], hard: [], easy: [] }, thresholds: 0, shipped: [], shared: [], noise: null, fails };
@@ -192,8 +184,7 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), grou
   for (const task of entry.tasks) {
     const adapter = SHIPPED[task];
     row.shipped.push(adapter ?? "—");
-    if (!adapter) note("gated", task + ": no SHIPPED adapter");
-    else if (!groups[task]?.includes(adapter)) note("gated", `${task}: ${adapter} not in run.mjs groups`);
+    if (!adapter) note("gated", task + ": not in GROUPS");
   }
   const gates = Object.entries(entry.thresholds ?? {}).flatMap(([task, g]) => Object.entries(g).map(([m, t]) => ({ task, m, t })));
   row.thresholds = gates.length;
@@ -220,9 +211,9 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), grou
 }
 
 export function audit() {
-  const table = loadNoise(), reqs = requirements(), groups = benchGroups();
+  const table = loadNoise(), reqs = requirements();
   const bench = benchFiles().map((f) => [f, read(f)]), run = read("scripts/bench/run.mjs");
-  return TOOL_REGISTRY.map((t) => auditTool(t.id, { table, reqs, groups, bench, run }));
+  return TOOL_REGISTRY.map((t) => auditTool(t.id, { table, reqs, bench, run }));
 }
 
 const cell = (s) => String(s).replace(/\|/g, "\\|");

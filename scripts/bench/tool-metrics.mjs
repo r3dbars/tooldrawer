@@ -3,7 +3,7 @@
 // scores.mjs turns each result into score records (docs/agent-loop.md).
 //
 // Each entry:
-//   tasks      bench tasks in scripts/bench/run.mjs that measure this tool
+//   tasks      bench tasks (GROUPS below) that measure this tool
 //   reference  the generator or small JSON the fixture is built from
 //   thresholds proposed gates for the shipped model, by task and then metric name (see scores.mjs)
 //   same       another tool whose bench covers this one (same model and output path)
@@ -97,12 +97,20 @@ export const TOOL_METRICS = {
 export const PENDING = [
 ];
 
-// The adapter in scripts/bench/run.mjs that matches what each task's tool ships.
-export const SHIPPED = {
-  voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise",
-  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano", "add-captions": "cohere-words",
-  "reframe-video": "framing-planner",
+// Every bench task and the adapters it compares. The first is the one the task's tool ships.
+export const GROUPS = {
+  voice: ["kokoro", "kitten", "kitten08"],
+  transcribe: ["moonshine", "whisper"],
+  cutout: ["ormbg", "modnet"],
+  cleanup: ["rnnoise", "jitsi"],
+  "transcribe-hard": ["moonshine", "whisper"],
+  "cutout-hard": ["ormbg", "modnet"],
+  upscale: ["espcn"],
+  "add-captions": ["cohere-words"],
+  "edit-video": ["cohere-nano"],
+  "reframe-video": ["framing-planner"],
 };
+export const SHIPPED = Object.fromEntries(Object.entries(GROUPS).map(([task, [shipped]]) => [task, shipped]));
 
 // The tool a task's scores belong to.
 export function toolOf(task) {

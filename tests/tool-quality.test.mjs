@@ -7,10 +7,11 @@ import { rng, alignTokens, binaryMask, regionScores, psnr } from "../scripts/ben
 import { SPEECH_TEXTS, HARD_SPEECH, speechText, strokeLayout } from "../scripts/bench/references.mjs";
 import { fixtures } from "../scripts/bench/fixtures.mjs";
 import { lumaDiff, applyDetail } from "../src/tools/photo-detail.js";
-import { TOOL_METRICS, PENDING, SHIPPED, toolOf } from "../scripts/bench/tool-metrics.mjs";
+import { GROUPS, TOOL_METRICS, PENDING, toolOf } from "../scripts/bench/tool-metrics.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
 import { formatScorecard } from "../scripts/bench/scorecard.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
+import { scriptsAt } from "../scripts/loop/seed-scores.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 
 const git = { commit: "abcdef0", dirty: false };
@@ -60,7 +61,6 @@ test("a task with no cases fails with the file to add them to", async () => {
 
 test("every tool has a quality metric or is listed as pending, and no slot is left unfilled", () => {
   const ids = TOOL_REGISTRY.map((t) => t.id);
-  const run = readFileSync("scripts/bench/run.mjs", "utf8");
   for (const id of ids) assert.ok(Object.hasOwn(TOOL_METRICS, id) !== PENDING.includes(id), id + ": in exactly one of TOOL_METRICS and PENDING");
   for (const id of PENDING) assert.ok(ids.includes(id), "pending tool no longer exists: " + id);
   for (const [id, entry] of Object.entries(TOOL_METRICS)) {
@@ -73,13 +73,16 @@ test("every tool has a quality metric or is listed as pending, and no slot is le
     assert.ok(entry.tasks?.length, id + ": no bench task");
     assert.ok(existsSync(entry.reference), id + ": missing reference " + entry.reference);
     for (const task of entry.tasks) {
-      assert.match(run, new RegExp('^  "?' + task + '"?: \\[', "m"), id + ": task not in run.mjs groups: " + task);
-      assert.ok(SHIPPED[task], task + ": no shipped adapter");
+      assert.ok(GROUPS[task]?.length, `${id}: add ${task} to GROUPS in scripts/bench/tool-metrics.mjs`);
       assert.equal(toolOf(task), id);
     }
     for (const task of Object.keys(entry.thresholds || {})) assert.ok(entry.tasks.includes(task), id + ": thresholds for unknown task " + task);
     if (!entry.info) assert.ok(Object.values(entry.thresholds || {}).some((t) => Object.keys(t).length), id + ": no threshold; set one or give info");
   }
+});
+
+test("a score seed finds the bench tasks of a checkout laid out like this one", () => {
+  assert.deepEqual([...scriptsAt(".").tasks], Object.keys(GROUPS));
 });
 
 test("bench rows become valid score records with gates on the shipped model only", () => {

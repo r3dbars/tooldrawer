@@ -5,7 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { TOOL_METRICS, PENDING } from "../scripts/bench/tool-metrics.mjs";
-import { storedRounding, POINTS, KNOWN_GAPS, SHARED, INFO_REASONS, audit, auditTool, benchGroups, binaryFiles, docText, freshCheck, measuredTiers,
+import { storedRounding, POINTS, KNOWN_GAPS, SHARED, INFO_REASONS, audit, auditTool, binaryFiles, docText, freshCheck, measuredTiers,
   seeded, sharedProblems, unmappedThresholds, DOC } from "../scripts/bench/metric-bar.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
 
@@ -84,8 +84,6 @@ test("the audit catches unmapped gates, missing seeds, unshared modules and new 
   assert.deepEqual(sharedProblems(SHARED.upscale[0]), []);
   const wrong = sharedProblems({ module: "src/tools/photo-detail.js", panel: "src/tools/voice.js", test: "tests/delivery.test.mjs" });
   assert.deepEqual(wrong, ["src/tools/voice.js does not import photo-detail.js", "tests/delivery.test.mjs does not name photo-detail.js"]);
-  assert.deepEqual(benchGroups('const groups = {\n  voice: ["kokoro"],\n  "clean-contacts": ["rules", "x"],\n};'),
-    { voice: ["kokoro"], "clean-contacts": ["rules", "x"] });
   // A tool with no entry misses every point.
   assert.deepEqual(Object.keys(auditTool("no-such-tool").fails), Object.keys(POINTS));
 });

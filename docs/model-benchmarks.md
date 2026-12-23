@@ -14,7 +14,7 @@ QA_PORT=8978 npm run bench:models -- --run all
 QA_PORT=8978 node scripts/bench/scorecard.mjs
 ```
 
-The default run includes six jobs. For one of them, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup`, `upscale` or `reframe-video`. See the [active groups](../scripts/bench/run.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
+The default run includes six jobs. For one of them, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup`, `upscale` or `reframe-video`. See the [active groups](../scripts/bench/tool-metrics.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
 
 Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
 
@@ -304,8 +304,8 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 `npm run new-tool` adds a `todo` entry to `TOOL_METRICS` and a stub at `scripts/bench/references/<id>.json`. [tests/tool-quality.test.mjs](../tests/tool-quality.test.mjs) fails until the entry has:
 
 1. A reference built from a seed. Commit only generators, text or small JSON. Draw images and synthesize audio at run time. No evaluation audio, images or weights in Git. Use fictional names and example domains.
-2. A task in `groups` in [run.mjs](../scripts/bench/run.mjs), an adapter in [models.mjs](../scripts/bench/models.mjs), cases in [tool-fixtures.mjs](../scripts/bench/tool-fixtures.mjs), a scorer in `toolScore` in [browser.mjs](../scripts/bench/browser.mjs) and the metric names in [scores.mjs](../scripts/bench/scores.mjs). A tool can keep its cases, adapter and scorer in files of its own, as Reframe Video does in [tasks/reframe-video.mjs](../scripts/bench/tasks/reframe-video.mjs), with one registration line in each shared file.
-3. `tasks`, `reference`, its shipped adapter in `SHIPPED`, and a threshold measured on the shipped model. If there is no sensible gate yet, set `info` to the reason instead.
+2. A task in `GROUPS` in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs) with the shipped adapter first, each adapter in [models.mjs](../scripts/bench/models.mjs), cases in [tool-fixtures.mjs](../scripts/bench/tool-fixtures.mjs), a scorer in `toolScore` in [browser.mjs](../scripts/bench/browser.mjs) and the metric names in [scores.mjs](../scripts/bench/scores.mjs). A tool can keep its cases, adapter and scorer in files of its own, as Reframe Video does in [tasks/reframe-video.mjs](../scripts/bench/tasks/reframe-video.mjs), with one registration line in each shared file.
+3. `tasks`, `reference` and a threshold measured on the shipped model. If there is no sensible gate yet, set `info` to the reason instead.
 4. A harder tier the shipped model does not ace.
 
 Tools without a metric are listed in `PENDING`. That list should only shrink.

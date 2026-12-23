@@ -15,22 +15,10 @@ import modelFiles from "../../src/tools/model-files.json" with { type: "json" };
 import { checkTransferBudget, trackTransfers } from "./transfers.mjs";
 import { benchScores } from "./scores.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
-import { SHIPPED } from "./tool-metrics.mjs";
+import { GROUPS, SHIPPED } from "./tool-metrics.mjs";
 import { GUARD_TASKS } from "./guards.mjs";
 import { fixtureCache, clearFixtureCache } from "./fixture-cache.mjs";
 
-const groups = {
-  voice: ["kokoro", "kitten", "kitten08"],
-  transcribe: ["moonshine", "whisper"],
-  cutout: ["ormbg", "modnet"],
-  cleanup: ["rnnoise", "jitsi"],
-  "transcribe-hard": ["moonshine", "whisper"],
-  "cutout-hard": ["ormbg", "modnet"],
-  upscale: ["espcn"],
-  "add-captions": ["cohere-words"],
-  "edit-video": ["cohere-nano"],
-  "reframe-video": ["framing-planner"],
-};
 // Tasks that download far more than the rest. `all` leaves them out: name one to run it.
 const BY_NAME = { "add-captions": "downloads about 547 MB of speech models for each repeat", "edit-video": "downloads about 600 MB of speech models for each repeat" };
 const BUDGET_BYTES = { "add-captions": 600e6, "edit-video": 640e6 };
@@ -75,8 +63,8 @@ const shippedOnly = argv.includes("--shipped") && argv.splice(argv.indexOf("--sh
 const candidatesOnly = argv.includes("--candidates") && argv.splice(argv.indexOf("--candidates"), 1).length > 0;
 const repeats = repeatArg === null ? 1 : Number(repeatArg);
 const [flag, ...tasks] = argv;
-if ((guard && (candidatesOnly || tasks.some(t => t !== "all" && !GUARD_TASKS.includes(t)))) || flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all") || !(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) {
-  console.log("npm run bench:models -- --run all | " + Object.keys(groups).join(" | ") + " [--repeat N] [--shipped | --candidates | --guard]");
+if ((guard && (candidatesOnly || tasks.some(t => t !== "all" && !GUARD_TASKS.includes(t)))) || flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(GROUPS, t) && t !== "all") || !(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) {
+  console.log("npm run bench:models -- --run all | " + Object.keys(GROUPS).join(" | ") + " [--repeat N] [--shipped | --candidates | --guard]");
   console.log("Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.");
   for (const [task, why] of Object.entries(BY_NAME)) console.log(`${task} ${why}, so --run all skips it. Use --run ${task}.`);
   console.log("--shipped skips candidate adapters and runs only what each tool ships.");
@@ -209,7 +197,7 @@ let total = 0, file = null;
 for (let rep = 1; rep <= repeats; rep++) {
   if (repeats > 1) console.log(`Repeat ${rep} of ${repeats}`);
   const scored = [];
-  for (const [task, ids] of Object.entries(groups)) {
+  for (const [task, ids] of Object.entries(GROUPS)) {
     for (const id of ids) {
       if (!(selected(task) && wanted(task, id)) && !(id === "moonshine" && voice.length)) continue;
       const row = { task, id, ...(guard && { guard: true }), ...(repeats > 1 && { repeat: rep }) };
