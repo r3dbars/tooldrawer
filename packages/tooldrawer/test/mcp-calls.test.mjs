@@ -121,6 +121,37 @@ describe("MCP calls", () => {
       await assert.rejects(client.readResource({ uri }), /local file/i);
     });
 
+    it("keeps the earlier list after a refused rerun that never started", async () => {
+      const { args } = await job({ "a.wav": noiseWav(0.3) });
+      const { uri } = (await call("run_batch", args)).content.find(part => part.type === "resource_link");
+      const saved = await client.readResource({ uri });
+      assert.match(await errorText("run_batch", { ...args, steps: ["cutout"] }), /No supported files/);
+      assert.deepEqual(await client.readResource({ uri }), saved);
+    });
+
+    it("drops the earlier output list when a rerun in the same folder is stopped", async () => {
+      const { inputs, outputDir, args } = await job({ "a.wav": noiseWav(0.3), "b.wav": noiseWav(0.3, 2) });
+      // No model and offline: each file keeps its first step and stays unfinished.
+      const chain = { ...args, steps: ["clean-audio", "transcribe"], offline: true };
+      const { uri } = (await call("run_batch", chain)).content.find(part => part.type === "resource_link");
+      assert.equal(JSON.parse((await client.readResource({ uri })).contents[0].text).outputs.length, 2);
+      await writeFile(path.join(inputs, "a.wav"), noiseWav(0.6, 3));
+      await writeFile(path.join(inputs, "b.wav"), noiseWav(240, 4));
+      const manifest = async () => JSON.parse(await readFile(path.join(outputDir, "tooldrawer-batch.json"), "utf8"));
+      const until = async (check) => {
+        for (let i = 0; i < 600; i++) { if (check(await manifest())) return; await new Promise(r => setTimeout(r, 20)); }
+        assert.fail("timed out");
+      };
+      const stop = new AbortController();
+      const rerun = assert.rejects(call("run_batch", chain, { signal: stop.signal }));
+      // The rerun has replaced the first file's saved step and is busy with the second.
+      await until(({ state, items }) => state === "running" && items[0].status === "failed");
+      stop.abort();
+      await rerun;
+      await until(({ state }) => state === "cancelled");
+      await assert.rejects(client.readResource({ uri }), /local file/i);
+    });
+
     it("refuses a plan it cannot run before writing anything", async () => {
       const { inputs, outputDir, args } = await job({ "a.wav": noiseWav(0.2) });
       for (const [change, message] of [

@@ -309,7 +309,7 @@ export async function reframeVideo({
       scenes: planned.scenes,
     }, { analyzeOnly: true });
     const savedAnalysisPath = analysisOutPath
-      ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, { overwrite, inputPaths: [absInput] })
+      ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, { overwrite, inputPaths: [absInput], signal })
       : null;
     onProgress?.({ stage: "done", message: "Scene plan ready", progress: 1 });
     return {

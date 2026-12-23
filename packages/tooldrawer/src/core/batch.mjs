@@ -211,20 +211,23 @@ const inputChanged = (path) => inputError(
 
 // Puts a finished file under its final name without replacing anything, except
 // an out-of-date file from an unfinished item that this batch made itself.
-async function publish(staged, target, replacing) {
+async function publish(staged, target, replacing, signal) {
   await mkdir(dirname(target), { recursive: true });
   if (replacing) {
     const now = await statOrNull(target);
     if (now) {
       if (!now.isFile() || (await hashFile(target)).sha256 !== replacing) throw inTheWay(target);
+      signal?.throwIfAborted();
       return rename(staged, target);
     }
   }
+  signal?.throwIfAborted();
   try {
     await link(staged, target);
   } catch (err) {
     // Drives without hard links: check, then rename.
     if (err?.code === "EEXIST" || await statOrNull(target)) throw inTheWay(target);
+    signal?.throwIfAborted();
     await rename(staged, target);
   }
 }
@@ -347,7 +350,7 @@ export async function runBatch({
         });
         await saveOrStop("running");
         try {
-          await publish(staged, step.outputPath, replacing);
+          await publish(staged, step.outputPath, replacing, signal);
           delete checkpoints.get(key).replaces;
         } catch (err) {
           if (earlier) checkpoints.set(key, earlier);

@@ -139,6 +139,20 @@ describe("output path safety", () => {
     });
   }
 
+  it("keeps the older analysis file when a scenes-only run is cancelled", async () => {
+    const { reframeVideo } = await import("../src/tools/reframe-video.mjs");
+    const folder = await mkdtemp(path.join(dir, "analysis-"));
+    const [inputPath, analysisIn, analysisOut] = ["talk.mp4", "in.json", "scenes.json"].map(name => path.join(folder, name));
+    await writeFile(inputPath, "never decoded");
+    await writeFile(analysisIn, JSON.stringify({ width: 1920, height: 1080, duration: 4, shots: [{ start: 0, end: 4 }], tracks: [] }));
+    await writeFile(analysisOut, "original");
+    const controller = new AbortController();
+    const run = reframeVideo({ inputPath, analysisIn, analysisOut, analyzeOnly: true, overwrite: true, signal: controller.signal });
+    controller.abort();
+    await assert.rejects(run, { name: "AbortError" });
+    assert.equal(await readFile(analysisOut, "utf8"), "original");
+  });
+
   it("cancels a pending output before creating its directory", async () => {
     const pathToOutput = path.join(dir, "cancel-pending", "recording.wav");
     await assert.rejects(writeOutputFile(pathToOutput, "audio", { signal: AbortSignal.abort() }), { name: "AbortError" });

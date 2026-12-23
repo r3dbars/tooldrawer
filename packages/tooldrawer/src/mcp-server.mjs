@@ -10,7 +10,8 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ToolError, inputError } from "./core/errors.mjs";
-import { resolveOutputPath } from "./core/io.mjs";
+import { MANIFEST_NAME } from "./core/batch.mjs";
+import { localPath, resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor } from "./core/composition.mjs";
 import { receiptFor } from "./core/receipt.mjs";
@@ -134,8 +135,7 @@ function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outpu
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
     const uri = pathToFileURL(resolve(manifestPath)).href;
-    // Only this session can read its last four result lists. A later run in
-    // the same directory always replaces the previous snapshot.
+    // Only this session can read its last four result lists.
     indexes.delete(uri);
     if (outputIndex) {
       if (indexes.size >= 4) indexes.delete(indexes.keys().next().value);
@@ -885,7 +885,20 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("batch", (args, { signal, onProgress }) =>
-      enqueueInference(async () => batchReply(await jobs.run("batch", { ...args, includeOutputIndex: true }, { signal, onProgress }), batchIndexes), signal)),
+      enqueueInference(async () => {
+        const uri = pathToFileURL(join(localPath(args.outputDir), MANIFEST_NAME)).href;
+        const result = await jobs.run("batch", { ...args, includeOutputIndex: true }, {
+          signal,
+          onProgress(event) {
+            // Each step announces itself before it can replace an unfinished
+            // result. A stopped job may never send a new index. A refused
+            // plan starts no steps and leaves the previous list valid.
+            if (event.batch) batchIndexes.delete(uri);
+            onProgress(event);
+          },
+        });
+        return batchReply(result, batchIndexes);
+      }, signal)),
   );
 
   return server;
