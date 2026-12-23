@@ -24,7 +24,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Kokoro-82M (quantized ONNX)",
     approxSize: "~35 MB compact (~92 MB quantized) + 0.5 MB/voice",
     summary: "Read English text aloud locally in a preset voice and save it as a WAV file.",
-    input: "English text (argument, --text-file, or stdin), optional voice name/description, speed (0.75–1.5).",
+    input: "English text (argument, --text-file, or stdin), optional voice name/description, speed (0.5–2.0, default 1.0).",
     output: "24 kHz mono PCM WAV file and metadata (path, voice, speed, durationSec, sha256, bytes).",
     exampleCli: 'tooldrawer speak "Hello from ToolDrawer" -v "warm female" -o hello.wav --json',
     jsonSchema: Object.freeze({

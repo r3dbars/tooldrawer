@@ -90,7 +90,7 @@ test("translating and retiming subtitles stay unsupported", async () => {
 test("Remove Fillers & Pauses answers cuts to what was said, on find_tool and in the site search", async () => {
   const first = async (query) => [(await find(query)).readyNow[0]?.id, rankTools(query, startingTools).tools[0].id];
   for (const query of ["Remove Fillers & Pauses", "remove fillers and pauses", "Edit Video", "remove the ums from my video", "shorten the pauses in my screen recording", "edit my video by deleting words from the transcript",
-    "I say um a lot in this video. Can you cut those?", "video editor"]) {
+    "I say um a lot in this video. Can you cut those?", "video editor", "remove fillers", "remove um", "remove-ums"]) {
     assert.deepEqual(await first(query), ["edit-video", "edit-video"], query);
   }
   // The same words about sound alone, or for another result, keep their tool.
@@ -102,7 +102,8 @@ test("Remove Fillers & Pauses answers cuts to what was said, on find_tool and in
 
 test("words and ums in sound alone are not sent to the video-only tool", async () => {
   for (const query of ["remove filler words from a voice memo", "cut the ums out of my audio recording", "delete the uhs in interview.mp3",
-    "take a sentence out of my voice note", "filler word remover for audio", "cut the ums from this audio clip"]) {
+    "take a sentence out of my voice note", "filler word remover for audio", "cut the ums from this audio clip",
+    "remove ums from my podcast", "remove fillers from talk.mp3"]) {
     const { readyNow, unsupported, instead } = await find(query);
     assert.deepEqual([readyNow, unsupported, instead.map((t) => t.id)], [[], "audio-words", ["clean-audio"]], query);
     const site = rankTools(query, startingTools);
@@ -152,7 +153,7 @@ test("open_tool accepts the other names people use for a tool", async () => {
     "clean-audio": ["clean-up-audio", "clean_up_audio", "denoise", "audio-enhancer"],
     upscale: ["image-upscaler", "photo-upscaler", "image_upscaler"],
     "add-captions": ["add-captions", "video captions", "caption-video"],
-    "edit-video": ["video-editor", "video_editor", "edit-by-transcript"],
+    "edit-video": ["video-editor", "video_editor", "edit-by-transcript", "remove-fillers", "remove-um", "remove-ums"],
     "reframe-video": ["auto-reframe", "video_reframer", "vertical-video"],
   };
   for (const [id, list] of Object.entries(names)) for (const name of list) assert.equal((await open(name)).tab, id, name);

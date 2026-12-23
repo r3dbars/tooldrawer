@@ -152,6 +152,8 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
     assert.equal(data.tools.length, 7, `expected 7 tools, got ${data.tools.length}`);
+    const speech = data.tools.find(tool => tool.id === "speak");
+    assert.match(speech.input, /0\.5–2\.0/);
 
     const names = new Set(
       data.tools.flatMap((t) =>
@@ -255,6 +257,9 @@ describe("tooldrawer CLI contract", () => {
       ["setup", "install"],
       ["video-editor", "edit-video"],
       ["remove filler words", "edit-video"],
+      ["remove-fillers", "edit-video"],
+      ["remove-um", "edit-video"],
+      ["remove-ums", "edit-video"],
       ["edit-vido", "edit-video"],
       ["reframe-vido", "reframe-video"],
       ["auto-reframe", "reframe-video"],

@@ -319,9 +319,12 @@ export function searchCatalog(query, scope, jobTerms) {
   const available = scope ? live.filter(t => scope[t.id]) : live;
   const base = { query: typed, totalLive: available.length, totalCatalog: scope ? available.length : TOOLS_CATALOG.length };
 
-  // An exact MCP name identifies one drawer, even when its words match other tools.
+  // An exact name from the picker, MCP or CLI identifies one drawer even
+  // when its words alone match other tools.
   const exact = normalize(typed);
+  const alternate = toolIdForName(typed);
   const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
+    entry.id === alternate ||
     entry.name.toLowerCase().replace(" & ", " and ") === exact ||
     entry.aliases.some((alias) => alias.toLowerCase() === exact));
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [], clear: true };
