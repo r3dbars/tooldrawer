@@ -2,7 +2,7 @@
 // npm run agents:trial -- [options]
 // Gives real agent CLIs everyday tasks and scores whether they reach for ToolDrawer on their own.
 // See docs/agent-trials.md for setups, scoring and options.
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,6 +13,7 @@ import { CLI, VIDEO, buildFixtures, buildVideoFixture } from "./fixtures.mjs";
 import { runCheck, snapshot } from "./checks.mjs";
 import { TARGETS, scoreRecords, scoreTask, summarize, toolDrawerActions } from "./score.mjs";
 import { appendScores, gitState, readScores } from "../loop/contracts.mjs";
+import { currentQaRun } from "../loop/qa-run.mjs";
 import { rubricRows, rubricTable } from "./summary.mjs";
 
 const HELP = `Usage: npm run agents:trial -- [options]
@@ -268,6 +269,8 @@ function table(setups) {
 const git = gitState(ROOT);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + "-" + git.commit.slice(0, 7);
 const repeat = opt.rescore || opt.oracle ? 1 : Math.max(1, Number(opt.repeat) || 1);
+// Set before the first tool command, so the ones this runner starts itself are marked as a test too.
+const qaRun = opt.rescore ? undefined : currentQaRun();
 const ctx = {
   workRoot: join(process.env.AGENT_TRIALS_WORK || join(tmpdir(), "tooldrawer-agent-trials")),
   cacheDir: resolve(process.env.TOOLDRAWER_CACHE_DIR || join(ROOT, "dist/agent-trials/cache")),
@@ -294,7 +297,7 @@ async function runOnce(rep) {
   }
   if (!opt["keep-work"] && !opt.rescore) rmSync(join(ctx.workRoot, runId), { recursive: true, force: true });
   for (const s of setups) s.summary = summarize(s.results);
-  const out = { v: 1, run_id: runId, commit: git.commit, dirty: git.dirty, at: new Date().toISOString(), mcp_url: opt["mcp-url"], oracle: Boolean(opt.oracle), targets: TARGETS,
+  const out = { v: 1, run_id: runId, qa_run: qaRun, commit: git.commit, dirty: git.dirty, at: new Date().toISOString(), mcp_url: opt["mcp-url"], oracle: Boolean(opt.oracle), targets: TARGETS,
     setups: setups.map(({ results, ...s }) => ({ ...s, runs: results.length })) };
   writeFileSync(join(ctx.outDir, opt.rescore ? "summary.rescored.json" : "summary.json"), JSON.stringify(out, null, 2));
   if (!opt["no-scores"] && !opt.oracle) {

@@ -166,6 +166,41 @@ test("runProcess stops an agent when its watcher gives a reason", async () => {
   assert.ok(r.ms < 15000, "stopped well before the timeout");
 });
 
+test("every agent run carries the audit mark, so no trial counts as a person using ToolDrawer", async t => {
+  const { runAgent } = await import("../scripts/agent-trials/adapters/common.mjs");
+  const home = mkdtempSync(join(tmpdir(), "td-trial-"));
+  const keys = ["DO_NOT_TRACK", "TOOLDRAWER_DIAGNOSTICS", "QA_RUN"], saved = keys.map(k => process.env[k]);
+  t.after(() => {
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+    rmSync(home, { recursive: true, force: true });
+  });
+  for (const k of keys) delete process.env[k];
+  process.env.QA_RUN = "abcd123456";
+  // What a real adapter would be handed. The command it returns does nothing.
+  const given = async opts => {
+    let seen;
+    const build = o => { seen = o; return { cmd: process.execPath, args: ["-e", ""], env: {} }; };
+    await runAgent({ cli: "fake", version: "1", build, parse: () => ({}) }, { cwd: home, home, ...opts });
+    return seen;
+  };
+  const url = async mcpUrl => (await given({ setup: "remote", mcpUrl })).mcpUrl;
+  const mark = "td_probe=audit&td_qa_run=abcd123456";
+  for (const u of ["https://tooldrawer.app/mcp", "https://www.tooldrawer.app/mcp", "http://tooldrawer.app/mcp/claude", "https://tooldrawer.example.workers.dev/mcp"])
+    assert.equal(await url(u), u + "?" + mark);
+  assert.equal(await url("https://tooldrawer.app/mcp?edition=test"), "https://tooldrawer.app/mcp?edition=test&" + mark);
+  for (const u of ["http://127.0.0.1:8787/mcp", "http://localhost:8787/mcp", "http://[::1]:8787/mcp"]) assert.equal(await url(u), u, "a server on this machine needs no mark");
+
+  const audit = { TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: "abcd123456" };
+  for (const setup of ["local", "cli"]) assert.deepEqual((await given({ setup, env: { TOOLDRAWER_CACHE_DIR: "/c" } })).env, { TOOLDRAWER_CACHE_DIR: "/c", ...audit });
+  // An organic trial asks whether an agent thinks of ToolDrawer by itself. A variable with its name would be a hint.
+  for (const setup of ["organic", "organic-web"]) assert.deepEqual((await given({ setup, env: { HOME: home } })).env, { HOME: home });
+  for (const off of [{ DO_NOT_TRACK: "1" }, { DO_NOT_TRACK: "true" }, { TOOLDRAWER_DIAGNOSTICS: "0" }]) {
+    Object.assign(process.env, off);
+    assert.equal((await given({ setup: "cli" })).env.TOOLDRAWER_DIAGNOSTICS, "0", "the person's own switch wins");
+    for (const k of Object.keys(off)) delete process.env[k];
+  }
+});
+
 test("opencode build isolates config, home and writes", () => {
   const home = mkdtempSync(join(tmpdir(), "opencode-adapter-test-"));
   try {

@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { ROOT, SETUPS, localMcpCommand, parseSetup } from "./agents.mjs";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
+import { currentQaRun } from "../loop/qa-run.mjs";
 
 const PROMPT = "List the exact name of every MCP tool you can call, grouped by MCP server, one per line. If tool names are deferred, use your tool search or discovery to list them, but do not call any of the tools themselves. If you have no MCP tools, say exactly: NO MCP TOOLS.";
 
@@ -31,6 +32,7 @@ const HOSTED = [...TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => t.mcpToolNa
 const at = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const outDir = join(ROOT, "dist/agent-trials", "isolation-" + at);
 mkdirSync(outDir, { recursive: true });
+console.error(`QA run ${currentQaRun()}; transcripts in ${outDir}`);
 const rows = [];
 for (const id of ids) {
   const setup = parseSetup(id);
