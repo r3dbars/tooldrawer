@@ -362,7 +362,6 @@ body:not(.standalone) .studio {
   .studio .rail {
     gap: 7px;
   }
-  /* Pair export actions, leaving a full row for an odd action. */
   .studio .rail:has(> [aria-pressed]) > .studio-btn {
     padding-inline: 6px;
   }
