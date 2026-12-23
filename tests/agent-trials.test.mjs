@@ -327,7 +327,10 @@ test("the rubric summary reads full runs at the newest commit and judges the wor
   assert.ok(rows.findIndex(r => r.setup === "claude-cli-0.5.2") === rows.findIndex(r => r.setup === "claude-cli") + 1, "variants sit under their setup");
   assert.equal(rows.find(r => r.setup === "cursor-cli").note, "not run: owner skipped (sign-in)");
   assert.match(rows.find(r => r.setup === "opencode-remote").note, /Free usage limit/);
-  assert.equal(rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 }, commit: "aaa".padEnd(40, "0") }).find(r => r.setup === "claude-local").runs, 1);
+  for (const commit of ["aaa".padEnd(40, "0"), "aaa0000"]) {
+    const { runs, commit: found } = rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 }, commit }).find(r => r.setup === "claude-local");
+    assert.deepEqual([runs, found], [1, "aaa".padEnd(40, "0")], "the full id or the short one from the table");
+  }
   const replay = rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 },
     stopped: new Set(["claude-local/r2", "claude-cli-0.5.2/r5"]), unavailable: { "claude-cli-0.5.2": "provider: rate limit reached" } });
   assert.equal(replay.find(r => r.setup === "claude-local").runs, 1);
