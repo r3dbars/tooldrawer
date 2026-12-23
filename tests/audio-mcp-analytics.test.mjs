@@ -50,10 +50,6 @@ test("direct audio calls carry the browser tool ID and what the panel opens with
   assert.deepEqual(audio(await record("read_aloud", { text: "Hi", voice: "am_adam" })), ["voice", "chat_text"]);
   assert.deepEqual(audio(await record("transcribe_audio", {})), ["transcribe", "local_input"]);
   assert.deepEqual(audio(await record("transcribe_audio", { hint: "minutes" })), ["transcribe", "local_input"]);
-  assert.deepEqual(
-    audio(await record("transcribe_audio", { youtube_url: "https://www.youtube.com/watch?v=aaaaaaaaaaa" })),
-    ["transcribe", "youtube_link"],
-  );
   assert.deepEqual(audio(await record("clean_audio", {})), ["clean-audio", "local_input"]);
   assert.deepEqual(audio(await record("clean_audio", undefined)), ["clean-audio", "local_input"]);
 });
@@ -130,6 +126,6 @@ test("audio events carry no script, hint, link, voice or raw tool key", async ()
   assert.ok(!json.includes("Text To Speech"));
   for (const p of events) {
     assert.ok(["voice", "transcribe", "clean-audio"].includes(p.audio_tool));
-    assert.ok(["chat_text", "sample", "youtube_link", "local_input", "none"].includes(p.audio_start));
+    assert.ok(["chat_text", "sample", "local_input", "none"].includes(p.audio_start));
   }
 });

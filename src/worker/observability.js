@@ -226,12 +226,7 @@ export function rpcSummary(msg, response) {
 
   let shape = "none";
   if (!rejected && mode !== "search" && mode !== "browse") {
-    shape =
-      typeof args?.youtube_url === "string"
-        ? "video"
-        : typeof args?.text === "string"
-          ? "prefill"
-          : "launch";
+    shape = typeof args?.text === "string" ? "prefill" : "launch";
   }
 
   return {
@@ -832,7 +827,7 @@ export function flushUpstreamTiming(env) {
 }
 
 // ---- Upstream waits ----
-// Workers advance Date.now() only across I/O (docs/telemetry.md#worker-clock), so the clock read
+// Workers advance Date.now() only across I/O (docs/telemetry-reference.md#worker-clock), so the clock read
 // on each side of an awaited upstream call is the real time spent waiting on it. Two shapes, both
 // in Analytics Engine with index1 "server" and blob1 "upstream":
 // - "request" rows (blob10): one per request on a low-volume route that waits on an upstream

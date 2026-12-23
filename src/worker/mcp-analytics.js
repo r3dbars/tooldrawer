@@ -20,7 +20,6 @@ function audioStart(audio, args, rejected) {
     const text = args?.text;
     return typeof text === "string" && text.trim() ? "chat_text" : "sample";
   }
-  if (audio === "transcribe" && typeof args?.youtube_url === "string") return "youtube_link";
   return "local_input";
 }
 
