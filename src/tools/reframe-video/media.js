@@ -2,11 +2,11 @@
 // WebCodecs. Nothing here needs the whole file in memory.
 import {
   Input, BlobSource, MP4, QTFF, MATROSKA, WEBM, AudioSampleSink, VideoSampleSink, EncodedPacketSink, AudioSample, AudioSampleSource,
-  VideoSample, VideoSampleSource, EncodedAudioPacketSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget,
-  canEncodeAudio, canEncodeVideo,
+  VideoSample, VideoSampleSource, EncodedAudioPacketSource, Output, Mp4OutputFormat, WebMOutputFormat, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { mixTo, planesOf, soundRate, speech, timedSamples } from "../edit-video/media.js";
 import { checkWhole } from "../edit-video/cut-short.js";
+import { scratchFolder } from "../edit-video/scratch.js";
 import { FACE_CROP, FPS, RATE } from "./asd.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
 import { MAX_REFRAME_MINUTES } from "./support.js";
@@ -341,67 +341,9 @@ export async function checkPreviewOrientation(video, videoEl) {
   }
 }
 
-// ---- Where the new file is written ----
-// A file in the browser's private storage, so a long export never sits in memory.
-// Each has its own name and a lock held while the file is still wanted.
-const FOLDER = "reframed-videos", DAY = 864e5, IN_MEMORY = 300e6, holds = new Map();
-const folder = async create => (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER, { create });
-const lockName = name => FOLDER + "/" + name;
-const hold = name => new Promise(ready => {
-  if (!navigator.locks) return ready();
-  navigator.locks.request(lockName(name), () => {
-    ready();
-    return new Promise(free => holds.set(name, free));
-  }).catch(ready);
-});
-
-// With the `scratch` name of a finished export, deletes that file. Without one,
-// deletes what closed or crashed pages left behind.
-export async function clearSaved(name) {
-  try {
-    const place = await folder(false);
-    if (name) {
-      holds.get(name)?.();
-      holds.delete(name);
-      return await place.removeEntry(name);
-    }
-    for await (const [old, handle] of place.entries()) {
-      // The lock is taken before the file is made, so ask after seeing the file.
-      const wanted = navigator.locks
-        ? (await navigator.locks.query()).held.some(lock => lock.name === lockName(old))
-        : Date.now() - (await handle.getFile()).lastModified < DAY;
-      if (!wanted) await place.removeEntry(old).catch(() => {});
-    }
-  } catch { /* No storage here, or nothing in it. */ }
-}
-
-async function scratchFile(expected) {
-  let name;
-  try {
-    const place = await folder(true);
-    name = crypto.randomUUID();
-    await hold(name);
-    const handle = await place.getFileHandle(name, { create: true }), writer = await handle.createWritable();
-    return {
-      name,
-      target: new StreamTarget(new WritableStream({
-        write: chunk => writer.write({ type: "write", data: chunk.data, position: chunk.position }),
-        close: () => writer.close(),
-        abort: () => writer.abort().catch(() => {}),
-      }), { chunked: true, chunkSize: 4 << 20 }),
-      result: async type => new Blob([await handle.getFile()], { type }),
-      async discard() {
-        await writer.abort().catch(() => {});
-        await clearSaved(name);
-      },
-    };
-  } catch {
-    if (name) await clearSaved(name);
-    if (expected > IN_MEMORY) throw plain("This browser has no room to save a video this long. Try a shorter one, or a normal window instead of a private one.", "too_large");
-    const target = new BufferTarget();
-    return { name: null, target, result: async type => new Blob([target.buffer], { type }), async discard() {} };
-  }
-}
+// IN_MEMORY is the largest video to hold in memory when this browser has no storage.
+const IN_MEMORY = 300e6, files = scratchFolder("reframed-videos", { chunkSize: 4 << 20 });
+export const clearSaved = files.clear;
 
 // Reopens the finished file. Sound may rightly end before the picture, so it is
 // held to its own end.
@@ -448,7 +390,9 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
   try {
     signal?.throwIfAborted();
     await clearSaved();
-    store = await scratchFile((format.bitrate + 2e5) * length / 8);
+    store = await files.create();
+    if (!store.name && (format.bitrate + 2e5) * length / 8 > IN_MEMORY)
+      throw plain("This browser has no room to save a video this long. Try a shorter one, or a normal window instead of a private one.", "too_large");
     stop.signal.throwIfAborted();
     const audioEnd = sound ? await sound.computeDuration() : 0;
     // Declaring the rate is what gets H.264 a level fit for 60 frames a second. It

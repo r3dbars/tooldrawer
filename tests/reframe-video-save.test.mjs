@@ -69,6 +69,12 @@ test("cancelling rejects with the reason, and a broken picture fails in plain wo
   await released();
 });
 
+test("without storage, a video too long for memory is refused before it is read", async () => {
+  const file = await wide({ frames: 2, frameTime: i => i * 850, sound: null });
+  await assert.rejects(save(file), { plain: true, code: "too_large", message: /no room to save/ });
+  await released();
+});
+
 test("the file waits in private storage, and nothing is left behind by a crash, a cancel or a full disk", async t => {
   const files = privateStorage(t), file = await wide({ seconds: 2 });
   files.set("from-a-crashed-tab", new Uint8Array(9));
