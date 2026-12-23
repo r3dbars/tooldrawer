@@ -758,7 +758,7 @@
  "PUT /mcp": "402609db8fb8a9d83fb650d1",
  "nokey initialize /mcp/claude": "61a7df63ea2eb88a590b00a4",
  "nokey call /mcp/claude": "3a98749bb74bc4ae31ad1692",
- "GET /mcp/claude": "47fd71f604d9a3b87e7f484b",
+ "GET /mcp/claude": "3aab8db78e90549cc2de2c63",
  "DELETE /mcp/claude": "617030ac9d66303509453806",
  "OPTIONS /mcp/claude": "617030ac9d66303509453806",
  "PUT /mcp/claude": "402609db8fb8a9d83fb650d1"

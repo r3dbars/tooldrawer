@@ -864,14 +864,14 @@ function resourceHost(request) {
   return openai ? "openai" : "claude";
 }
 
-async function buildUiMeta(origin, pathname, host, search = "") {
+async function buildUiMeta(origin, pathname, host, focused, search = "") {
   // Claude hashes the exact registered connector URL (including query params
   // such as ?td_probe=audit&td_qa_run=...) to compute and validate ui.domain.
   const mcpUrl = origin + pathname + (host === "claude" ? search : "");
   const meta = {
     prefersBorder: true,
     csp: {
-      ...(pathname === "/mcp" && { frameDomains: ["https://tooldrawer.app"] }),
+      ...(!focused && { frameDomains: ["https://tooldrawer.app"] }),
       connectDomains: [...new Set([...CSP_CONFIG.connectDomains, "https://tooldrawer.app", origin])],
       resourceDomains: [...new Set([...CSP_CONFIG.resourceDomains, "https://tooldrawer.app", origin])],
     },
@@ -922,7 +922,7 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
 
-  const resourceMeta = buildResourceMeta(await buildUiMeta(origin, pathname, host, effectiveSearch), host === "openai");
+  const resourceMeta = buildResourceMeta(await buildUiMeta(origin, pathname, host, focused, effectiveSearch), host === "openai");
   const metaJson = JSON.stringify(resourceMeta);
   const metaBytes = UTF8_ENCODER.encode(metaJson);
   const uri = focused ? directoryUri : UI_RESOURCE_URI;
@@ -1137,7 +1137,7 @@ function replyCachedLaunch(id, origin, focused, tool, callId) {
   return noteToolResult(jsonRpcOkRaw(id, entry.prefixWithCall + launchMeta(callId) + "}}", PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
 }
 
-async function handleRpc(msg, origin, pathname, getHostHint, callId, search = "") {
+async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, search = "") {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return invalidRequest();
   const { id, method, params } = msg;
   // Only a missing id marks a notification. A null id is a malformed request.
@@ -1147,8 +1147,6 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
   if ((typeof id !== "string" && typeof id !== "number") || msg.jsonrpc !== "2.0" || typeof method !== "string") {
     return invalidRequest();
   }
-
-  const focused = pathname === "/mcp/claude";
 
   switch (method) {
     case "initialize": {
@@ -1774,9 +1772,18 @@ const worker = {
   // failures already recorded by the RPC metrics or mcp-analytics are not
   // counted twice. Reporting never changes the response.
   async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    // The path as asked for. Claude hashes the exact connector address (see buildUiMeta).
+    const asked = url.pathname;
+    // People paste a connector address with a slash at the end. Serve it in place, because a
+    // redirected POST would be lost.
+    if (asked === "/mcp/" || asked === "/mcp/claude/") {
+      url.pathname = asked.slice(0, -1);
+      request = new Request(url, request);
+    }
     let response;
     try {
-      response = await route(request, env, ctx);
+      response = await route(request, env, ctx, asked);
     } catch (err) {
       try {
         const kind = serverRoute(new URL(request.url).pathname);
@@ -1801,7 +1808,7 @@ const worker = {
   },
 };
 
-async function route(request, env, ctx) {
+async function route(request, env, ctx, asked) {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const method = request.method;
@@ -1889,7 +1896,7 @@ async function route(request, env, ctx) {
               catch { /* Reporting must never prevent a launch. */ }
             }
             // A local audit build may plant a fault here (src/worker/dev-fault.js); never set in production.
-            response = env?.[DEV_FAULT]?.(message) ?? await handleRpc(message, origin, pathname, getHostHint, ref, url.search);
+            response = env?.[DEV_FAULT]?.(message) ?? await handleRpc(message, origin, asked, focused, getHostHint, ref, url.search);
             return response;
           } catch (err) {
             thrown = err;
@@ -1934,7 +1941,7 @@ async function route(request, env, ctx) {
         }
       }
       if (method === "GET") {
-        return new Response("Method Not Allowed (use POST /mcp)", METHOD_NOT_ALLOWED_MCP_INIT);
+        return new Response(`Method Not Allowed (use POST ${pathname})`, METHOD_NOT_ALLOWED_MCP_INIT);
       }
       if (method === "DELETE") {
         return new Response(null, CORS_204_INIT);
@@ -2140,7 +2147,7 @@ async function route(request, env, ctx) {
         return new Response(isHead ? null : renderNotFoundPage(pathname), HTML_404_INIT);
     }
 
-    return new Response("Not Found", CORS_404_INIT);
+    return new Response("Not Found. See https://tooldrawer.app/llms.txt for pages and calls. MCP server: https://tooldrawer.app/mcp", CORS_404_INIT);
 }
 
 export default worker;

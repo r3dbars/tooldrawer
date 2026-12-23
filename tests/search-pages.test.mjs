@@ -226,7 +226,7 @@ test("a browser gets a small 404 page and other clients keep the short reply", a
   for (const accept of [undefined, "*/*", "application/json"]) {
     const plain = await get("/redact", accept ? { headers: { accept } } : undefined);
     assert.equal(plain.status, 404);
-    assert.equal(await plain.text(), "Not Found");
+    assert.match(await plain.text(), /^Not Found\. See https:\/\/tooldrawer\.app\/llms\.txt [^\n]*$/);
   }
   const head = await get("/redact", { method: "HEAD", headers: { accept: "text/html" } });
   assert.equal(head.status, 404);
