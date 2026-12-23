@@ -115,8 +115,11 @@ const PROOFS = {
   },
   "check-fast"() {
     const dir = tmp();
-    const r = node(["scripts/check-fast.mjs", "--files", "no-such-file.txt"], { TOOLDRAWER_SCORES_DIR: dir });
+    // One test that reads no page: a build here would replace the page while other tests read it. Without
+    // the "./", check:fast would also pick this file, because it names that test, and so start itself for ever.
+    const r = node(["scripts/check-fast.mjs", "--direct", "--files", "./tests/pauses.test.mjs"], { TOOLDRAWER_SCORES_DIR: dir });
     assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^Build UI first: no /m);
     const rs = readDir(dir);
     assert.equal(has(rs, "check-fast", "failed").value, 0);
     assert.ok(has(rs, "check-fast", "passed").value >= 1);
