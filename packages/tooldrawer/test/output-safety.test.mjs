@@ -51,6 +51,17 @@ describe("output path safety", () => {
     if (dir) await rm(dir, { recursive: true, force: true });
   });
 
+  it("finishes and saves when whoever reads its output has gone", async () => {
+    const outputPath = path.join(dir, "unread.wav");
+    for (const [args, expected] of [[["clean-audio", clip, "-o", outputPath], 0], [["speak", "--nope"], 2]]) {
+      const child = spawn(process.execPath, [BIN_PATH, ...args], { env: ENV, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+      child.stdout.destroy();
+      child.stderr.destroy();
+      assert.equal(await new Promise((resolve) => child.on("exit", resolve)), expected, args.join(" "));
+    }
+    assert.ok((await readFile(outputPath)).length > 44);
+  });
+
   it("reads ~/ and file:// paths", () => {
     assert.equal(localPath("~/a b.wav"), path.join(os.homedir(), "a b.wav"));
     assert.equal(localPath(pathToFileURL(clip).href), clip);
@@ -328,7 +339,7 @@ describe("model download redirects", () => {
 
 describe("stdio MCP process lifecycle", () => {
   function startServer() {
-    const child = spawn(process.execPath, [BIN_PATH, "mcp"], { env: ENV, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [BIN_PATH, "mcp"], { env: ENV, stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, killSignal: "SIGKILL" });
     const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
     return { child, exited };
   }
@@ -339,13 +350,22 @@ describe("stdio MCP process lifecycle", () => {
     assert.deepEqual(await exited, { code: 0, signal: null });
   });
 
+  const ping = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`;
+
   it("exits cleanly on SIGTERM", async (t) => {
     if (process.platform === "win32") return t.skip("POSIX signals only");
     const { child, exited } = startServer();
     // Wait until the server answers so its handlers are installed.
-    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
+    child.stdin.write(ping);
     await new Promise((resolve) => child.stdout.once("data", resolve));
     child.kill("SIGTERM");
+    assert.deepEqual(await exited, { code: 0, signal: null });
+  });
+
+  it("exits cleanly when the host no longer reads its replies", async () => {
+    const { child, exited } = startServer();
+    child.stdout.destroy();
+    child.stdin.write(ping);
     assert.deepEqual(await exited, { code: 0, signal: null });
   });
 });

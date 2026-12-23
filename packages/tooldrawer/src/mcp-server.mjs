@@ -896,7 +896,7 @@ function describeFailure(err) {
 }
 
 // Keep a stray rejection from killing the session, log crashes to stderr (stdout
-// carries the protocol), and exit cleanly when the host closes stdin or stops us.
+// carries the protocol), and exit cleanly when the host closes a pipe or stops us.
 export function installProcessHandlers(server, { proc = process, stdin = process.stdin } = {}) {
   let stopping = false;
   const log = (text) => {
@@ -926,6 +926,7 @@ export function installProcessHandlers(server, { proc = process, stdin = process
   proc.on("SIGINT", onStop);
   stdin.on("end", onStop);
   stdin.on("close", onStop);
+  proc.stdout.on("error", onStop);
   return shutdown;
 }
 

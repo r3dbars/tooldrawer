@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -134,6 +134,20 @@ describe("tooldrawer CLI contract", () => {
       res.stdout.trim().includes(pkgVersion),
       `Expected --version stdout "${res.stdout.trim()}" to include "${pkgVersion}"`,
     );
+  });
+
+  it("says that it waits when stdin stays open and empty", async () => {
+    const child = spawn(process.execPath, [BIN_PATH, "speak", "--quiet", "--json"], { env: { ...process.env, TOOLDRAWER_DIAGNOSTICS: "0" }, timeout: 30_000 });
+    const output = { stdout: "", stderr: "" };
+    child.stdout.on("data", (chunk) => { output.stdout += chunk; });
+    child.stderr.on("data", (chunk) => {
+      output.stderr += chunk;
+      child.stdin.end();
+    });
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    assert.match(output.stderr, /^Waiting for text on stdin\. .*--text-file\.\n$/);
+    assert.equal(code, 2);
+    assert.match(assertValidJsonError(output, "empty stdin").error.message, /empty/);
   });
 
   it("bundles the packages the MCP server imports, so an install never resolves them", async () => {

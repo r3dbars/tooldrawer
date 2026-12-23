@@ -122,10 +122,17 @@ function normalizeFormat(raw, flagName = "--format") {
   return mapped;
 }
 
-async function readStreamText(stream) {
+// An agent's shell can hold stdin open without sending anything. Say so, and keep waiting.
+async function readStreamText(stream, onWait) {
   const chunks = [];
-  for await (const chunk of stream) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+  const timer = setTimeout(onWait, 2000);
+  try {
+    for await (const chunk of stream) {
+      clearTimeout(timer);
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+    }
+  } finally {
+    clearTimeout(timer);
   }
   return Buffer.concat(chunks).toString("utf8");
 }
@@ -996,7 +1003,7 @@ async function executeCli(args, io) {
             writeErr(`Note: speaking the words "${text.trim()}". To read that file aloud, use --text-file ${text.trim()}`, quiet);
           }
         } else if (!stdin.isTTY) {
-          text = await readStreamText(stdin);
+          text = await readStreamText(stdin, () => writeErr("Waiting for text on stdin. Pass the text as an argument or use --text-file."));
         } else {
           throw inputError(
             "Missing text to speak.",
