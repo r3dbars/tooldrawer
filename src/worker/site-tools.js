@@ -8,13 +8,16 @@ export const websiteCatalog = Object.keys(websiteApps).map(id => {
   return tool;
 });
 
-export const siteTools = websiteCatalog.map(
-  ({id, path, category, tagline, tags, model, mcpToolName}) => ({
-    id, name: websiteApps[id], path, category,
-    tagline: id === "upscale" ? websiteIntros.upscale : tagline,
-    tags: [...tags, model, mcpToolName],
-  }),
-);
+// The catalog describes each tool as it runs in chat and in the terminal. The website's
+// upscaler is a larger model, so the website has its own facts for it.
+export const websiteFacts = {
+  upscale: { model: "Real-ESRGAN General x4v3", size: "8 MB", tagline: websiteIntros.upscale },
+};
+
+export const siteTools = websiteCatalog.map(tool => {
+  const { id, path, category, tagline, model } = { ...tool, ...websiteFacts[tool.id] };
+  return { id, name: websiteApps[id], path, category, tagline, model };
+});
 
 // Both lists use the same decorative illustration next to the tool name.
 export function toolIllustration(id) {

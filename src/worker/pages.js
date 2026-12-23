@@ -5,7 +5,7 @@ import { HOSTED_MCP_URL, AGENT_COMMANDS, LOCAL_PREFETCH, INSTALL_PATH, SETUP, li
 import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
-import { websiteCatalog } from "./site-tools.js";
+import { siteTools, websiteCatalog } from "./site-tools.js";
 import { websiteApps, websiteArt, websiteIntros } from "../website.js";
 import { retiredTool } from "../tools/tool-names.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
@@ -414,8 +414,8 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
 <main class="content" id="main" tabindex="-1">
   <h1>Page not found</h1>
   <p class="lead">${escapeHtml(retired ? retired.message : "Nothing lives at this address.")} These free tools run in your browser.</p>
-  <ul>${websiteCatalog.map(tool =>
-    `<li><a href="${escapeHtml(tool.path)}">${escapeHtml(websiteApps[tool.id])}</a>. ${escapeHtml(tool.tagline)}</li>`).join("")}</ul>${SHELL_AFTER_BODY}`
+  <ul>${siteTools.map(tool =>
+    `<li><a href="${escapeHtml(tool.path)}">${escapeHtml(tool.name)}</a>. ${escapeHtml(tool.tagline)}</li>`).join("")}</ul>${SHELL_AFTER_BODY}`
     .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}</style></head>`);
 }
 
@@ -489,7 +489,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     </details>
     <details class="topic"><summary id="tools">MCP tools and example prompts</summary>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
-    <p>Ask for a tool by name, or use these two shortcuts.</p>
+    <p>Ask for a tool by name, or use these two shortcuts. The other cards describe each tool as it runs in chat. On the website, Image Upscaler enlarges up to 4×.</p>
     <div class="grid">
       <div class="card">
         <span class="tag">find_tool</span>
@@ -642,8 +642,8 @@ export const renderProPage = makeOriginPageRenderer({
   ],
 });
 
-const TERMS_MODELS = [...new Set(LIVE_TOOLS.map((tool) => tool.model).filter(Boolean))];
-const TERMS_MODEL_LIST = (TERMS_MODELS.length ? TERMS_MODELS : ["Kokoro-82M", "Moonshine-Tiny"])
+// A tool can run one model in chat and another on the website, so the terms name both.
+const TERMS_MODEL_LIST = [...new Set([...LIVE_TOOLS, ...siteTools].map((tool) => tool.model))]
   .map((model) => `<code>${escapeHtml(model)}</code>`)
   .join(", ");
 

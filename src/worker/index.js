@@ -22,7 +22,7 @@ import {
   renderPrivacyPage,
   renderTermsPage,
 } from "./pages.js";
-import { websiteCatalog } from "./site-tools.js";
+import { websiteCatalog, websiteFacts } from "./site-tools.js";
 import { renderToolsPage } from "./tools-page.js";
 import { BRAND, TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
@@ -341,8 +341,14 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
 // O(1) module-load dispatch tables and static catalog projections.
 const CATALOG_LIST = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
 const LIVE_TOOLS = CATALOG_LIST.filter((tool) => tool && tool.status === "live");
-// What an agent must know before it runs localCli in place of the panel.
-const CLI_LIMITS = { "edit-video": VIDEO_CLI_SCOPE, "reframe-video": REFRAME_CLI_NEEDS };
+// What an agent must know before it picks the panel or localCli. Name the upscale page:
+// on /mcp/claude the reply's own webUrl opens the chat version, which stops at 3×.
+const CLI_LIMITS = {
+  upscale: "The panel and the local command enlarge up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
+  "edit-video": VIDEO_CLI_SCOPE,
+  "reframe-video": REFRAME_CLI_NEEDS,
+};
+const cliLimits = tool => CLI_LIMITS[tool.id] ? " " + CLI_LIMITS[tool.id] : "";
 const LIVE_TOOL_BY_PATH = new Map();
 const LIVE_TOOL_BY_MD_PATH = new Map();
 const TOOL_HOW_TO_OPEN = new Map();
@@ -362,13 +368,13 @@ for (const tool of LIVE_TOOLS) {
         : tool.id === "add-captions"
         ? "Choose a video in the panel or try the sample. English speech up to 30 minutes. First use downloads about 547 MB. Choose a style, check the words and select Save video. Captions are permanent in the copy. If chat blocks video, share webUrl for desktop Chrome."
         : tool.id === "edit-video"
-        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser. " + VIDEO_CLI_SCOPE
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser."
         : tool.id === "reframe-video"
-        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome. " + REFRAME_CLI_NEEDS
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,
-      `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`
+      `ToolDrawer ${tool.name || tool.id} is ready. ${next}${cliLimits(tool)} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`
     );
   }
 }
@@ -512,7 +518,7 @@ function toolWebUrl(tool, origin) {
 function howToOpenText(tool) {
   const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
   if (!tool?.mcpToolName) return `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`;
-  return `Call ${tool.mcpToolName} directly, or ${viaOpen}.${CLI_LIMITS[tool.id] ? " " + CLI_LIMITS[tool.id] : ""}`;
+  return `Call ${tool.mcpToolName} directly, or ${viaOpen}.${cliLimits(tool)}`;
 }
 
 function howToOpen(tool) {
@@ -1549,12 +1555,12 @@ function toolDirectory(origin) {
       batch: localBatch,
     },
     docs: origin + "/docs",
-    usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. cliMinVersion is the first tooldrawer version with that command. For many files or several steps, use localCli.batch on this computer. The hosted server has no batch call. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
+    usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. model, size and tagline describe the tool in chat and in the terminal; web gives them for the website where they differ. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. cliMinVersion is the first tooldrawer version with that command. For many files or several steps, use localCli.batch on this computer. The hosted server has no batch call. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
     tools: LIVE_TOOLS.map(tool => {
       const cliCommand = LOCAL_CLI_EXAMPLES[tool.id];
       return {
         ...summarizeLiveTool(tool, origin),
-        ...(tool.id === "upscale" ? { tagline: "Enlarge a small image up to 4× on the web or 3× in chat and on the command line." } : {}),
+        ...(websiteFacts[tool.id] ? { web: websiteFacts[tool.id] } : {}),
         ...(cliCommand ? { cliCommand } : {}),
         ...(CLI_SINCE[tool.id] ? { cliMinVersion: CLI_SINCE[tool.id] } : {}),
         ...(localRecipes[tool.id] ? { localRecipe: localRecipes[tool.id] } : {}),

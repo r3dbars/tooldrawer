@@ -5,6 +5,7 @@ import worker from "../src/worker/index.js";
 import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "../src/tools/drawers.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { websiteFacts } from "../src/worker/site-tools.js";
 import { guides, guideFacts, VOICE_COUNT } from "../src/guides.js";
 import { SEARCH_PAGES } from "../src/search-pages.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
@@ -16,18 +17,37 @@ import { outputName } from "../src/tools/controls.js";
 
 const models = JSON.parse(readFileSync(new URL("../src/tools/model-files.json", import.meta.url)));
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
-const get = async (path, type = "text") => (await worker.fetch(new Request("https://tooldrawer.app" + path), {}))[type]();
+const get = async (path, type = "text", headers = {}) => (await worker.fetch(new Request("https://tooldrawer.app" + path, { headers }), {}))[type]();
 // The bytes that cross the network: the compact file, gzip where the mirror has it, or the file itself.
 const sent = file => file.compact?.bytes ?? file.gzip ?? file.bytes;
 const total = id => Object.values(models[id].files).reduce((sum, file) => sum + sent(file), 0) / 1e6;
 
-test("the website offers 4× and discovery distinguishes the chat and local 3× results", async () => {
-  const { tools } = await get("/tools.json", "json");
-  const upscale = tools.find(t => t.id === "upscale");
-  assert.match(upscale.tagline, /4× on the web.*3× in chat.*command line/);
-  assert.match(TOOLS_CATALOG.find(t => t.id === "upscale").tagline, /three times/);
-  assert.match(await get("/tools"), /Image Upscaler<\/h2><p>Enlarge a small photo to four times/);
+test("the website says 4× and its own model, and chat and the terminal keep 3× and theirs", async () => {
+  const { model, size, tagline } = TOOLS_CATALOG.find(tool => tool.id === "upscale");
+  const web = websiteFacts.upscale;
+  assert.match(tagline, /three times/);
+  assert.match(web.tagline, /four times/);
+
+  // The website's page and its app each hold these facts too.
+  const page = Object.fromEntries(guideFacts("upscale"));
+  assert.ok(page.Model.startsWith(web.model + ",") && page.Download.startsWith(`About ${web.size} `) && page.Output.includes("4×"));
+  globalThis.__SITE_BUILD__ = true;
+  const site = (await import("../src/tools/drawers.js?site")).DRAWERS.find(tool => tool.id === "upscale");
+  delete globalThis.__SITE_BUILD__;
+  assert.deepEqual([site.model, site.tagline], [web.model, web.tagline]);
+
+  for (const path of ["/tools", "/no-such-page"]) {
+    const html = await get(path, "text", { accept: "text/html" });
+    assert.ok(html.includes(web.tagline) && !html.includes(tagline), path);
+  }
   assert.match(await get("/"), /Compare the illustration at original and four times the resolution/);
+  const terms = await get("/terms");
+  for (const name of [model, web.model]) assert.ok(terms.includes(`<code>${name}</code>`), name);
+  // The card in the docs describes the call, which runs the model for chat.
+  const docs = await get("/docs");
+  assert.ok(docs.includes(tagline) && docs.includes(model) && docs.includes("On the website, Image Upscaler enlarges up to 4×."));
+  const entry = (await get("/tools.json", "json")).tools.find(tool => tool.id === "upscale");
+  assert.deepEqual([entry.model, entry.size, entry.tagline, entry.web], [model, size, tagline, web]);
 });
 
 test("published download sizes match the pinned model files", () => {
