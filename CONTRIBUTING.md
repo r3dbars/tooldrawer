@@ -43,7 +43,7 @@ Before a bigger change, [start an issue](https://github.com/r3dbars/tooldrawer/i
 
 ## Check the change
 
-Run the full check from the root. It builds the app and runs tests, including a local Worker. You won’t need deployment keys. If you have ffmpeg and a Chrome that can save MP4, it also tries the real video tools, and the first run downloads their models, over half a gigabyte. The check keeps its scores outside the repo, in `~/.local/share/tooldrawer-loop`.
+Run the full check from the root. It builds the app and runs tests, including a local Worker. You won’t need deployment keys. The first run needs the network, because it downloads the speech and photo models, under 100 MB. If you have ffmpeg and a Chrome that can save MP4, it also tries the real video tools and downloads their models, over half a gigabyte. The check keeps its scores outside the repo, in `~/.local/share/tooldrawer-loop`.
 
 ```sh
 npm run check
