@@ -37,7 +37,7 @@ test("source code never hard-codes the release version", () => {
     if (entry.isDirectory()) return walk(file);
     return /\.m?js$/.test(entry.name) && !entry.name.includes(".generated.") ? [file] : [];
   });
-  const found = [...walk("src"), ...walk("packages/tooldrawer/src")]
+  const found = [...walk("src/"), ...walk("packages/tooldrawer/src")]
     .filter((file) => readFileSync(join(root, file), "utf8").split("\n")
       .some((line) => line.includes(literal) && !line.trimEnd().endsWith("// minimum release")));
   assert.deepEqual(found, [], "import the version from src/version.js or packages/tooldrawer/src/version.mjs instead");

@@ -8,7 +8,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { serverCard } from "../src/worker/server-card.js";
 
 const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
-const PUBLIC_DIR = path.join(ROOT, "public");
+const PUBLIC_DIR = path.resolve(ROOT, "public/");
 const ORIGIN = "https://tooldrawer.app";
 const PNG_MAGIC = "89504e470d0a1a0a";
 const VALID_ICON_MIMES = new Set(["image/png", "image/jpeg", "image/jpg", "image/svg+xml", "image/webp"]);

@@ -98,7 +98,7 @@ test("every modelLabels call in src names a pinned manifest entry and a pinned l
       else if (p.endsWith(".js")) files.push(p);
     }
   };
-  walk(path.join(ROOT, "src"));
+  walk(path.join(ROOT, "src/"));
   let calls = 0;
   for (const file of files) {
     const src = readFileSync(file, "utf8");

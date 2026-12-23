@@ -179,7 +179,7 @@ export function resolveRef(ref, from, index, { isImport = false } = {}) {
   const fromDir = posix.dirname(from);
   const relative = ref.startsWith("./") || ref.startsWith("../");
   if (isImport && !relative) return null; // a package, not a repo file
-  const candidates = relative ? [posix.join(fromDir, ref)] : (ref.includes("/") || /\.[A-Za-z0-9]+$/.test(ref) || ref === "LICENSE")
+  const candidates = relative ? [posix.join(fromDir, ref)] : (ref.includes("/") || /\.[A-Za-z0-9]+$/.test(ref) || index.files.has(ref))
     ? [posix.normalize(ref), posix.join(fromDir, ref)] : [];
   for (const raw of candidates) {
     const c = raw.replace(/\/+$/, "");

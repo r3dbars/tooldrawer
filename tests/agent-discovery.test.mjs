@@ -31,8 +31,8 @@ const LIVE = TOOLS_CATALOG.filter((tool) => tool.status === "live");
 const COUNTS = { "/mcp": 10, "/mcp/claude": 10, local: 7 };
 
 test("the signed-in review tables include every hosted media tool", () => {
-  for (const [file, heading] of [["directory-acceptance.md", "| Panel | Call |"], ["connector-submission.md", "| App and expected call | Prompt |"], ["connector-submission.md", "| # | Call | Prompt |"]]) {
-    const body = readFileSync(path.join(ROOT, "docs", file), "utf8");
+  for (const [file, heading] of [["docs/directory-acceptance.md", "| Panel | Call |"], ["docs/connector-submission.md", "| App and expected call | Prompt |"], ["docs/connector-submission.md", "| # | Call | Prompt |"]]) {
+    const body = readFileSync(path.join(ROOT, file), "utf8");
     const table = body.split(/\n\s*\n/).find(block => block.includes(heading));
     assert.ok(table, file);
     for (const tool of LIVE) assert.ok(table.includes(tool.mcpToolName), file + " needs a test for " + tool.mcpToolName);
@@ -295,7 +295,7 @@ test("server card and AI catalog match server.json", { skip: !generated && "run 
 });
 
 test("installers can read every skill description as one plain YAML value", () => {
-  const base = path.join(PUBLIC_DIR, ".well-known/agent-skills");
+  const base = path.join(ROOT, "public/.well-known/agent-skills");
   for (const { name, description } of JSON.parse(readFileSync(path.join(base, "index.json"), "utf8")).skills) {
     const text = readFileSync(path.join(base, name, "SKILL.md"), "utf8");
     const line = /^---\nname: [^\n]+\ndescription: ([^\n]+)\n---\n/.exec(text)?.[1];

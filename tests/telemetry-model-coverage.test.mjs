@@ -22,7 +22,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = rel => readFileSync(path.join(ROOT, rel), "utf8");
 const KEYS = ["model_rev", "model_variant", "runtime"];
 
-function sourceFiles(dir = path.join(ROOT, "src")) {
+function sourceFiles(dir = path.join(ROOT, "src/")) {
   const out = [];
   for (const d of readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, d.name);

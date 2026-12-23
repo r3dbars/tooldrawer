@@ -62,6 +62,7 @@ test("strings resolve to repo files and folders, never to URLs, packages or the 
   assert.deepEqual(resolveRef("../src/a.js", "tests/x.test.mjs", index), { file: "src/a.js" });
   assert.deepEqual(resolveRef("src/a.js", "tests/x.test.mjs", index), { file: "src/a.js" });
   assert.deepEqual(resolveRef("../src/data/", "tests/x.test.mjs", index), { dir: "src/data" });
+  assert.deepEqual(resolveRef("Dockerfile", "tests/x.test.mjs", makeIndex(["Dockerfile"])), { file: "Dockerfile" });
   assert.equal(resolveRef("./", "tests/x.test.mjs", index), null);
   assert.equal(resolveRef("../", "tests/x.test.mjs", index), null);
   assert.equal(resolveRef("https://example.com/src/a.js", "tests/x.test.mjs", index), null);
@@ -207,6 +208,16 @@ test("the real repo maps a source file to its own test and shared files to the C
   for (const id of ["discovery", "wrangler-dry-run", "mcp-smoke", "mcp-client", "directory-acceptance", "search-smoke", "agent-smoke"])
     assert.ok(discovery.includes(id), id);
   assert.ok(plan({ changed: ["src/tools/model-files.json"], graph: first.graph, unitTests: tests }).checks.some(c => c.id === "add-model"));
+  // To the scan "src" is a word and "src/" is a folder, so a test that reads a whole folder needs the slash.
+  const unpicked = tests.flatMap(f => {
+    const source = readFileSync(join(ROOT, f), "utf8");
+    if (!source.includes("readdir")) return [];
+    // A test may call its throwaway folder root too. The repo's own comes from import.meta.url.
+    const root = /const (root|ROOT) = .*import\.meta\.url/.exec(source)?.[1];
+    const named = [...source.matchAll(/\((?:(\w+), )?"([\w.-]+)"\)/g)].filter(m => !m[1] || m[1] === root).map(m => m[2]);
+    return named.filter(d => repo.some(r => r.startsWith(d + "/")) && !affected(first.graph, [d + "/new.js"]).has(f)).map(d => `${f}: "${d}"`);
+  });
+  assert.deepEqual(unpicked, [], 'check:fast does not pick these tests for a new file in the folder they read. Write it with a slash: "src/".');
 });
 
 // Real test files through the real runner. A report typed by hand once missed that node leaves ">" as

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 const file = path => new URL("../" + path, import.meta.url);
-const seconds = src => new Input({ formats: ALL_FORMATS, source: new BufferSource(readFileSync(file("public" + src))) }).computeDuration();
+const seconds = src => new Input({ formats: ALL_FORMATS, source: new BufferSource(readFileSync(file("public/" + src.slice(1)))) }).computeDuration();
 
 test("the home page clock knows each recording's length", async () => {
   const site = readFileSync(file("src/worker/site.js"), "utf8"), start = readFileSync(file("src/ui/atelier/start.client.js"), "utf8");
