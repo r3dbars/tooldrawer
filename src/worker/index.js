@@ -29,6 +29,7 @@ import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js"
 import { retiredTool } from "../tools/tool-names.js";
 import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { installMarkdown } from "./install-md.js";
+import { limited } from "./rate-limit.js";
 import { serverCard } from "./server-card.js";
 import { acceptsBrotli, prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
@@ -1695,11 +1696,11 @@ const statusMirror = createMirrorCheck({ fetch: (...args) => fetch(...args), pat
 async function statusResponse(request, url, env, isHead) {
   let mirror;
   if (url.searchParams.get("check") === "mirror") {
-    const limiter = env?.EVENT_IP_LIMIT || env?.EVENT_LIMIT;
     const ip = request.headers.get("CF-Connecting-IP") || "local";
-    if (limiter && !(await limiter.limit({ key: "status|" + ip })).success) {
-      return new Response(isHead ? null : JSON.stringify({ ok: false, error: { code: "rate_limited" } }),
-        { status: 429, headers: STATUS_HEADERS });
+    const refused = await limited(env?.EVENT_IP_LIMIT || env?.EVENT_LIMIT, "status|" + ip);
+    if (refused) {
+      return new Response(isHead ? null : JSON.stringify({ ok: false, error: { code: refused === 429 ? "rate_limited" : "unavailable" } }),
+        { status: refused, headers: STATUS_HEADERS });
     }
     mirror = await statusMirror();
   }
@@ -2024,8 +2025,8 @@ async function route(request, env, ctx, asked) {
         case "/install": {
           if (prefersMarkdown(request.headers.get("accept")))
             return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", false));
-          const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url))));
-          if (!page.ok) return new Response(null, CORS_404_INIT);
+          const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url)))).catch(() => null);
+          if (!page?.ok) return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
           const bytes = UTF8_ENCODER.encode((await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
           return cachedPage(request, isHead, bytes, await bytesEtag(bytes), INSTALL_HTML_INIT);
         }

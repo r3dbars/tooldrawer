@@ -263,6 +263,18 @@ test("Cursor and VS Code get one button, and every local setup warns about the f
   assert.ok(SETUP_PROMPT.includes(FIRST_DOWNLOAD));
 });
 
+test("when its file cannot be read, /install says where the same steps are and the fault is reported once", async () => {
+  for (const fetch of [async () => new Response(null, { status: 500 }), async () => { throw new Error("synthetic storage failure"); }]) {
+    const points = [];
+    const env = { ASSETS: { fetch }, MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (point) => points.push(point) } };
+    const res = await worker.fetch(new Request("https://tooldrawer.app/install"), env, { waitUntil() {} });
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.match(await res.text(), / https:\/\/tooldrawer\.app\/install\.md$/);
+    assert.equal(points.filter((point) => point.blobs[0] === "server_error").length, 1);
+  }
+});
+
 test("/install.md gives agents the same setup, and /install serves it when Markdown is asked for", async () => {
   const text = installMarkdown("https://tooldrawer.app");
   for (const part of [INSTALL_LEDE, SETUP_PROMPT, LOCAL_MCP_COMMAND, HOSTED_MCP_URL, ...SETUP.chatgpt.steps, ...SETUP.claude.steps]) assert.ok(text.includes(part), part.slice(0, 60));
