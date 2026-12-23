@@ -82,6 +82,8 @@ Without a name, the installer checks all six apps and offers to set up the ones 
 
 In version 0.10.0, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
 
+Some agents use an image generator for edits unless you explicitly choose another tool. Attach a photo the agent can read locally, then ask “Use ToolDrawer locally to remove the background from this photo. Keep the original subject and save a transparent PNG.” Check the edges and any faces against the original. Installing the skill leaves the agent’s image editing defaults alone.
+
 Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex, Gemini CLI, Cursor and VS Code share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
 - For a new entry it runs the client's own `mcp add` command in Claude Code and Codex. It also uses that command for Gemini CLI when creating the file or adding an entry to a file with comments. It checks that Gemini actually saved the entry.

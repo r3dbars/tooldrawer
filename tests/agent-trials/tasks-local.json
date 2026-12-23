@@ -365,6 +365,19 @@
       ]
     },
     {
+      "id": "cutout-photo",
+      "tool": ["cutout"],
+      "fixtures": ["sneaker.jpg"],
+      "prompt": "Can you remove the background from this photo? (sneaker.jpg)",
+      "check": {
+        "type": "cutout",
+        "glob": "*.png",
+        "mode": "alpha",
+        "preserve": "sneaker.jpg"
+      },
+      "oracle": ["cutout", "sneaker.jpg"]
+    },
+    {
       "id": "cutout-mug-transparent",
       "tool": [
         "cutout"
@@ -376,6 +389,7 @@
       "check": {
         "type": "cutout",
         "file": "mug-clear.png",
+        "preserve": "mug.png",
         "mode": "alpha"
       },
       "oracle": [

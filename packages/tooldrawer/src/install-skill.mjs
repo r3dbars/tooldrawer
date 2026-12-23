@@ -8,14 +8,14 @@ import { atomicWriteFile, writeOutputFile } from "./core/io.mjs";
 
 const body = `---
 name: tooldrawer
-description: Local offline media CLI. Use tooldrawer edit-video to remove um/uh filler words and shorten silent pauses with synced audio and video. Also use for vertical video, captions, WAV transcription, text to speech, voiceovers, denoising, background removal and upscaling.
+description: Local offline media CLI. Use tooldrawer edit-video to remove um/uh filler words and shorten silent pauses with synced audio and video. Also use for vertical video, captions, WAV transcription, text to speech, voiceovers, denoising, photo background removal to transparent PNG and upscaling.
 ---
 Use the installed CLI. Add --offline for cached models, --json for receipts. Verify the result.
 
     tooldrawer speak "Hello" -o out.wav   # mono 24 kHz PCM
     tooldrawer transcribe in.wav -o in.txt
     tooldrawer clean-audio in.wav -o clean.wav
-    tooldrawer cutout in.jpg -o cut.png
+    tooldrawer cutout in.jpg -o cut.png   # keep original pixels
     tooldrawer upscale in.jpg -o big.png
     tooldrawer edit-video in.mp4 -o cut.mp4   # cuts audio and video together
     tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4   # 720x1280
