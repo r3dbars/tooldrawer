@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { editPlan } from "../src/core/local-video.mjs";
+import { editPlan, localVideo } from "../src/core/local-video.mjs";
 import { resultNotice } from "../src/tools/reframe-video.mjs";
 
 const speech = { held: 1, pieces: [
@@ -26,4 +26,14 @@ test("a whole-picture fallback never claims to have followed a face", () => {
   assert.equal(notice.speakerChecked, false);
   assert.match(notice.warning, /whole picture/);
   assert.doesNotMatch(notice.warning, /largest face/);
+});
+
+test("a machine without FFmpeg gets an actionable unsupported error", async t => {
+  const before = process.env.PATH;
+  t.after(() => { process.env.PATH = before; });
+  process.env.PATH = "";
+  await assert.rejects(localVideo({
+    inputPath: "example.mp4", signal: new AbortController().signal, tell() {},
+  }), error => error.exitCode === 4 && error.code === "unsupported" &&
+    /FFmpeg/.test(error.message) && /google\.com\/chrome/.test(error.hint));
 });

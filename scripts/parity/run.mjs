@@ -166,9 +166,14 @@ async function runSurfaces(p, { dir, port, tools, run_id, log }) {
     try {
       for (const c of packageCases) for (const s of c.surfaces.filter(x => PACKAGE.includes(x))) {
         try {
-          const { problems } = await runPackage(c, s, { inputs: join(dir, "in"), dir: join(dir, "out", c.id), env, mcp });
-          for (const problem of problems) log(`parity: ${c.id} ${s} saved a wrong result: ${problem}\n`);
-          failed ||= problems.length > 0;
+          for (const normal of c.softwareReference ? [true, false] : [true]) {
+            const { problems } = await runPackage(c, s, {
+              inputs: join(dir, "in"), dir: join(dir, "out", c.id, normal && c.softwareReference ? "default" : ""),
+              env: { ...env, PARITY_SOFTWARE: normal ? "0" : "1" }, mcp,
+            });
+            for (const problem of problems) log(`parity: ${c.id} ${s} saved a wrong result: ${problem}\n`);
+            failed ||= problems.length > 0;
+          }
         } catch (e) { log(`parity: ${c.id} ${s} failed: ${e.message}\n`); }
       }
     } finally { await mcp?.close(); }
