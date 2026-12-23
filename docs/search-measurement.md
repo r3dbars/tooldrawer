@@ -80,39 +80,7 @@ A separate `claude -p` process wrote each new set from the public MCP descriptio
 
 ### The rule for honest numbers
 
-A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/` and one entry in [tests/discovery-sets.mjs](../tests/discovery-sets.mjs), which every gate reads) and commit it before changing the ranker. Add a retired set to `TRAINING_SETS` in `scripts/build-search-model.mjs` only after it has been scored.
-
-### Results with the earlier, larger catalog
-
-These sets were scored when ToolDrawer had about 44 tools. They keep their history here. The scores for the current tools are [above](#score-every-search-surface).
-
-Each row is the first score of a set taken after the last change to the search, from `node tests/discovery-bench.mjs --set <set> --quiet`. Baselines are from the commit that added the set, before any change it informed.
-
-| Set | Scored at | Top-1 before | Top-1 after | Top-3 after | Unsupported after |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `holdout-v2` | `780f541b` | 71.6% | 94.8% (417/440) | 96.8% | n/a |
-| `adversarial` | `780f541b` | 64.5% | 97.8% (499/510) | 98.4% | 67/70 |
-| `holdout-v3` | `358da25c` | 95.0% | 96.6% (403/417) | 98.6% | n/a |
-| `adversarial-v2` | `358da25c` | 96.3% | 97.2% (449/462) | 97.6% | 54/60 |
-
-The goal of 95% top-1 on agent-style requests is met on both sealed rounds. The goal of 98% top-1 on held-out plain requests is not: the best sealed score is 96.6%. Training sets now score 98% to 100% because the word model has seen them, so they only catch regressions.
-
-Two fresh training sets were also scored once before tuning on them: `dev-2` at 89.8% and `dev-3` at 88.9% with the hand-written vocabulary alone. The word model raised `dev-3` to 95.4% in a leave-one-set-out check. Tuning the vocabulary on one set raised the next fresh set's score very little, so the word model, not more rules, carried the gain.
-
-Five more fresh sets were scored once between rounds two and three, each at the commit before the changes it informed (top-1 on tool requests; unsupported separately):
-
-| Set | Scored at | Tools top-1 | Tools top-3 | Unsupported | Tools top-1 at `dev` |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `dev-4` (plain) | `c8a45aa8` | 95.2% (419/440) | 96.6% | 31/37 | 94.8% |
-| `dev-5` (plain) | `5ec9f807` | 97.3% (428/440) | 97.7% | 34/39 | 95.2% |
-| `dev-6` (agent) | `5ec9f807` | 96.8% (426/440) | 98.0% | 53/60 | 94.1% |
-| `dev-7` (plain) | `7aee6470` | 97.0% (427/440) | 98.4% | 26/28 | 92.7% |
-| `dev-8` (plain) | `5ba89a43` | 97.7% (430/440) | 98.6% | 32/34 | 93.2% |
-
-The last column is the same set on `dev` before this work (`3811ec19` for `dev-4` to `dev-6`, `3f427c1d` for the rest). A leave-one-set-out check (the word model built without the set it scores) gave 98.9% before `dev-4`, while `dev-4` itself scored 95.2% fresh. The older sets share writers and phrasing, so leave-one-set-out flatters; only a fresh set from new writers is an honest number.
-
-Known misses on that second sealed round included requests that mention a side job the drawer lacks ("summarize the expected vs actual result", "for a collage"), which a narrow unsupported rule answered instead of the tool; one-object requests that went to Background Remover instead of Grab Anything; and unsupported requests close to a real tool ("trim the first 10 seconds off intro.mp4", "make an infographic chart").
-
+A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/` and one entry in [tests/discovery-sets.mjs](../tests/discovery-sets.mjs), which every gate reads) and commit it before changing the ranker. Add a retired set to `TRAINING_SETS` in `scripts/build-search-model.mjs` only after it has been scored. Building the word model without a set and then scoring that set flatters it, because the older sets share writers and phrasing. Only a fresh set from new writers is an honest number.
 
 ### How find_tool ranks
 
