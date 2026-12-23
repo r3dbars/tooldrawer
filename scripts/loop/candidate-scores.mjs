@@ -22,7 +22,7 @@ import { saveCommit, scoresDir } from "./gate-scores.mjs";
 import { gitRunner, loadScores } from "./history.mjs";
 import { CANDIDATE_COMMAND, missingRequired } from "./release-scores.mjs";
 import { preflight, preflightError } from "./preflight.mjs";
-import { takeSlot } from "../proof/lib/slot.mjs";
+import { acquireSlot, waitingFor } from "./slots.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -69,7 +69,7 @@ const fmtMs = ms => ms >= 60000 ? `${Math.floor(ms / 60000)} min ${Math.round((m
  */
 export async function candidate({ cwd = ROOT, port, dryRun = false, inSlot = false, owner, waitMs = 45 * 60000,
   git = gitRunner(cwd), run = defaultRun, load = commit => loadScores(commit, { dist: scoresDir() }), save = commit => saveCommit(commit),
-  slot = takeSlot, deps = root => preflight(root), clock = Date.now, log = console.log, metrics } = {}) {
+  slot = acquireSlot, deps = root => preflight(root), clock = Date.now, log = console.log, metrics } = {}) {
   const started = clock();
   const head = git("rev-parse", "HEAD");
   const dirty = () => git("status", "--porcelain", "--untracked-files=no") !== "";
@@ -103,7 +103,9 @@ export async function candidate({ cwd = ROOT, port, dryRun = false, inSlot = fal
     throw Object.assign(preflightError(problems, CANDIDATE_COMMAND), { result });
   }
 
-  const release = inSlot ? () => {} : await slot(owner ?? `score:candidate ${head.slice(0, 7)}`, { waitMs, pollMs: 25000, log });
+  // A long run looks for a free slot less often than most, so short jobs go first.
+  const { release } = inSlot ? { release() {} } : await slot({ owner: owner ?? `score:candidate ${head.slice(0, 7)}`, timeoutMs: waitMs, pollMs: 25000,
+    onWait: slots => log(waitingFor(slots)) });
   const onSignal = () => { release(); process.exit(1); };
   for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, onSignal);
   const where = () => {

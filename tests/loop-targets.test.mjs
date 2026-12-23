@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TARGETS, KINDS, validateTargets, validateTarget, commandRefs, targetScores, headroom, rankTargets,
-  formatRanking, measureTargets, withHeavySlot, targetProgress, main } from "../scripts/loop/targets.mjs";
+  formatRanking, measureTargets, targetProgress, main } from "../scripts/loop/targets.mjs";
 import { pageAssets, staticImports, measurePage, pageScores, gzipBytes, assetsBinding, workerFetcher } from "../scripts/loop/page-bytes.mjs";
 import { fromMcpPerf, DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
@@ -172,22 +172,6 @@ test("measureTargets runs each command once per repeat, cheap first, heavy in on
   assert.equal(slots.length, 0);
   assert.equal(runs.length, 6);
   assert.deepEqual(errors, { h2: 2 });
-});
-
-test("withHeavySlot takes a free slot, records its owner and gives it back", async () => {
-  const home = mkdtempSync(join(tmpdir(), "loop-targets-"));
-  mkdirSync(join(home, "locks", "slot-1"), { recursive: true });
-  mkdirSync(join(home, "locks", "slot-2"));
-  let seen;
-  const n = await withHeavySlot("test owner", (slot) => {
-    seen = readFileSync(join(home, "locks", "slot-" + slot, "owner"), "utf8");
-    return slot;
-  }, { home, shared: false, log: () => {} });
-  assert.equal(n, 3);
-  assert.match(seen, /^test owner pid \d+ host \S+ started \d{4}-/);
-  assert.deepEqual(readdirSync(join(home, "locks")).sort(), ["slot-1", "slot-2"]);
-  mkdirSync(join(home, "locks", "slot-3"));
-  await assert.rejects(withHeavySlot("x", () => 1, { home, shared: false, pollMs: 5, timeoutMs: 20, log: () => {} }), /No heavy-job slot/);
 });
 
 test("page-bytes: first-load assets, static imports only, each asset once", async () => {

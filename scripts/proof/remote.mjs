@@ -79,7 +79,7 @@ const sq = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
 // The host-side script. Every substitution is a validated label, a hex digest, a generated id,
 // a proof id or a number; paths are single-quoted.
-export function hostScript({ id, sha, label, args, base = null, modules = null, slotDir = null }) {
+export function hostScript({ id, sha, label, args, base = null, modules = null, slotHome = null }) {
   const baseExpr = base ? sq(base) : '"$HOME/.cache/tooldrawer-qa"';
   return `set -eu
 umask 077
@@ -113,7 +113,7 @@ if [ ! -f "$mods/.complete" ]; then
 fi
 ln -s "$mods/node_modules" node_modules`}
 export TOOLDRAWER_PROOF_HOST=${label} TOOLDRAWER_LOOP_HOME="$run/home" TMPDIR="$run/tmp"
-export TOOLDRAWER_SLOT_DIR=${slotDir ? sq(slotDir) : '"$base/locks"'}
+export TOOLDRAWER_SLOT_HOME=${slotHome ? sq(slotHome) : '"$base"'}
 set +e
 node scripts/proof/run.mjs ${args.join(" ")} >&2
 code=$?
@@ -230,7 +230,7 @@ export async function remoteMain(argv, { log = console.error, outBase = join(ROO
     const label = hostLabel(alias);
     const local = alias === "local";
     const script = hostScript({ id, sha: packed.sha, label, args,
-      ...(local && { base: join(work, "local"), modules: realpathSync(join(ROOT, "node_modules")), slotDir: process.env.TOOLDRAWER_SLOT_DIR || join(loopHome(), "locks") }) });
+      ...(local && { base: join(work, "local"), modules: realpathSync(join(ROOT, "node_modules")), slotHome: process.env.TOOLDRAWER_SLOT_HOME || loopHome() }) });
     log("[" + label + "] " + (local ? "running in a fresh folder on this Mac" : "connecting over SSH"));
     const r = await dispatch({ alias, label, script, archive: packed.archive, dir: work, log });
     writeFileSync(join(work, label + ".log"), r.stderr);

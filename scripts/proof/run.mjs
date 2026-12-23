@@ -23,8 +23,9 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { join, dirname, resolve, extname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import os from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
 import { validateProof, verdict, check } from "./contract.mjs";
+import { loopHome } from "../loop/history.mjs";
+import { acquireSlot, waitingFor } from "../loop/slots.mjs";
 
 const CHILD = join(dirname(fileURLToPath(import.meta.url)), "child.mjs");
 
@@ -32,10 +33,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(here, "../..");
 const PROOF_DIR = join(here, "proofs");
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-
-export function loopHome(env = process.env) {
-  return env.TOOLDRAWER_LOOP_HOME || join(os.homedir(), ".local", "share", "tooldrawer-loop");
-}
 
 export async function loadProofs(dir = PROOF_DIR) {
   if (!existsSync(dir)) return [];
@@ -48,27 +45,6 @@ export async function loadProofs(dir = PROOF_DIR) {
     out.push(p);
   }
   return out;
-}
-
-// ---- Heavy-job slots shared by every thread on this Mac (see the goal rules). ----
-
-export async function takeSlot(label, { dir = process.env.TOOLDRAWER_SLOT_DIR || join(loopHome(), "locks"), waitMs = 45 * 60000, log = console.error } = {}) {
-  mkdirSync(dir, { recursive: true });
-  const end = Date.now() + waitMs;
-  let told = false;
-  for (;;) {
-    for (const n of [1, 2, 3]) {
-      const slot = join(dir, "slot-" + n);
-      try {
-        mkdirSync(slot);
-        writeFileSync(join(slot, "owner"), label + " pid " + process.pid + " " + new Date().toISOString() + "\n");
-        return () => { try { rmSync(slot, { recursive: true, force: true }); } catch {} };
-      } catch {}
-    }
-    if (Date.now() > end) throw Error("No heavy-job slot free after " + Math.round(waitMs / 60000) + " minutes");
-    if (!told) { log("  waiting for a heavy-job slot in " + dir); told = true; }
-    await delay(15000);
-  }
 }
 
 // ---- Mutations run in a scratch worktree at HEAD plus the working tree's changes. ----
@@ -169,7 +145,9 @@ async function runOne(p, { root, outDir, mutation, timeoutMs, log }) {
   let result = {}, release = () => {};
   try {
     if ((p.needs || []).includes("slot")) {
-      release = await takeSlot("proof:" + p.id + (mutation ? ":" + mutation.id : ""), { log });
+      // On another host a run has its own loop home but shares that host's slots (remote.mjs).
+      ({ release } = await acquireSlot({ owner: "proof:" + p.id + (mutation ? ":" + mutation.id : ""), home: process.env.TOOLDRAWER_SLOT_HOME,
+        timeoutMs: 45 * 60000, onWait: slots => log(waitingFor(slots)) }));
       live.add(release);
     }
     result = await runChild(p, { root, outDir, mutation, timeoutMs, log });
@@ -310,7 +288,8 @@ async function runAll(o, proofs, chosen, { log, outBase, root }) {
   for (;; t += 1000) {
     stamp = stampNow(new Date(t));
     if (existsSync(join(outBase, stamp))) continue;
-    try { writeFileSync(join(keep, stamp + ".json"), '{"v":0,"reserved":true}\n', { flag: "wx" }); break; } catch {}
+    try { writeFileSync(join(keep, stamp + ".json"), '{"v":0,"reserved":true}\n', { flag: "wx" }); break; }
+    catch (e) { if (e.code !== "EEXIST") { log("Could not write the report: " + e.message); return 2; } }
   }
   const outRoot = join(outBase, stamp);
   mkdirSync(outRoot, { recursive: true });

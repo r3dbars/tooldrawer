@@ -21,8 +21,8 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { acquireSlot, waitingFor } from "../../loop/slots.mjs";
 import { check } from "../contract.mjs";
-import { takeSlot } from "../lib/slot.mjs";
 import { sha256, normalize } from "../lib/served.mjs";
 
 const PRODUCTION = "https://tooldrawer.app";
@@ -206,9 +206,9 @@ export const proof = {
         const served = serve.edits?.length ? checkoutAt(ctx.root, live.sha, "broken", serve.edits) : clean;
         if (served !== clean) cleanup.push(() => drop(ctx.root, served));
         const release = serve.release === "previous" ? prev.sha : live.sha;
-        const free = await takeSlot("proof:production:" + (ctx.mutation?.id || "local"),
-          { env: ctx.env, log: ctx.log, waitMs: (Number(ctx.env.PROOF_SLOT_WAIT_MIN) || 45) * 60000 });
-        cleanup.push(free);
+        const slot = await acquireSlot({ owner: "proof:production:" + (ctx.mutation?.id || "local"), home: ctx.env.TOOLDRAWER_SLOT_HOME,
+          timeoutMs: (Number(ctx.env.PROOF_SLOT_WAIT_MIN) || 45) * 60000, onWait: slots => ctx.log(waitingFor(slots)) });
+        cleanup.push(slot.release);
         const port = await freePort(ctx.env.PROOF_PORT);
         const server = await serveLocally(served, release, port, ctx.log);
         cleanup.push(server.stop);

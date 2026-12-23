@@ -1,7 +1,7 @@
 // Ways a proof run could report a pass, or a caught mutation, that the feature did not earn.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -157,7 +157,7 @@ test("a proof that blocks the event loop is killed on timeout, along with what i
     process.exitCode = await main(["--timeout-min", "0.03"], { log: () => {}, proofDir: ${JSON.stringify(s.proofDir)}, outBase: ${JSON.stringify(s.outBase)}, root: ${JSON.stringify(s.repo)} });`;
   const started = Date.now();
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", cli], { encoding: "utf8", timeout: 30000,
-    env: { ...process.env, TOOLDRAWER_SLOT_DIR: slots, TOOLDRAWER_LOOP_HOME: s.home } });
+    env: { ...process.env, TOOLDRAWER_SLOT_HOME: s.base, TOOLDRAWER_LOOP_HOME: s.home } });
   assert.equal(r.signal, null, "the runner itself hung");
   assert.equal(r.status, 1);
   assert.ok(Date.now() - started < 20000);
@@ -190,6 +190,20 @@ test("a partial run says which proofs it left out", async () => {
   // A forgotten id list is an error, not "run everything".
   assert.equal(await main(["--only"], { log: quiet, proofDir: s.proofDir, outBase: s.outBase, root: s.repo }), 2);
   assert.equal(await main(["--only", "--mutate"], { log: quiet, proofDir: s.proofDir, outBase: s.outBase, root: s.repo }), 2);
+});
+
+test("a report folder that cannot be written stops the run and says so", t => {
+  const s = setup({ one: `export const proof = { id: "one", title: "one", async run() { return { checks: [] }; } };` });
+  const store = join(s.home, "proofs");
+  mkdirSync(store, { recursive: true });
+  chmodSync(store, 0o500);
+  t.after(() => chmodSync(store, 0o700));
+  const cli = `import { main } from ${JSON.stringify(RUN)};
+    process.exitCode = await main([], { proofDir: ${JSON.stringify(s.proofDir)}, outBase: ${JSON.stringify(s.outBase)}, root: ${JSON.stringify(s.repo)} });`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", cli], { encoding: "utf8", timeout: 10000, killSignal: "SIGKILL" });
+  assert.equal(r.signal, null, "the runner looped");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /^Could not write the report: EACCES: permission denied, open '.*proofs/);
 });
 
 test("two runs started in the same second keep both reports", async () => {

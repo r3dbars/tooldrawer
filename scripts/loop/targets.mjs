@@ -31,14 +31,14 @@
 //
 // Records hold fixed labels and numbers only, as everywhere in the loop.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { BETTER, LABEL, gitState } from "./contracts.mjs";
 import { budgetFor, budgetTolerance, BUDGETS, moveSize } from "./budgets.mjs";
-import { loadScores, loopHome } from "./history.mjs";
+import { loadScores } from "./history.mjs";
+import { withSlot } from "./slots.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -362,36 +362,6 @@ export function formatRanking(rows) {
   return [head, ...body].map(row => row.map((c, i) => c.padEnd(widths[i])).join("  ").trimEnd()).join("\n");
 }
 
-// ---------------------------------------------------------------- heavy-job slots
-
-const SLOTS = [1, 2, 3];
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-// Run fn inside a heavy-job slot. Uses scripts/loop/slots.mjs when the checkout has it, else the
-// same mkdir protocol: a slot is the directory locks/slot-<n>; whoever creates it owns it.
-export async function withHeavySlot(owner, fn, { home = loopHome(), pollMs = 2000, timeoutMs = 3 * 3600e3, log = console.error,
-  shared = true } = {}) {
-  if (shared && existsSync(join(ROOT, "scripts/loop/slots.mjs"))) {
-    const slots = await import(pathToFileURL(join(ROOT, "scripts/loop/slots.mjs")).href);
-    if (typeof slots.withSlot === "function") return slots.withSlot(owner, fn, { pollMs, timeoutMs });
-  }
-  const locks = join(home, "locks");
-  mkdirSync(locks, { recursive: true });
-  const start = Date.now();
-  let told = false;
-  for (;;) {
-    for (const n of SLOTS) {
-      const dir = join(locks, "slot-" + n);
-      try { mkdirSync(dir); } catch { continue; }
-      writeFileSync(join(dir, "owner"), `${owner} pid ${process.pid} host ${hostname()} started ${new Date().toISOString()}\n`);
-      try { return await fn(n); } finally { rmSync(dir, { recursive: true, force: true }); }
-    }
-    if (Date.now() - start > timeoutMs) throw Error("No heavy-job slot came free in time");
-    if (!told) { log(`All heavy-job slots are taken; waiting (${owner}).`); told = true; }
-    await sleep(pollMs);
-  }
-}
-
 // ---------------------------------------------------------------- measuring
 
 function run(command, { env, cwd = ROOT }) {
@@ -405,7 +375,7 @@ function run(command, { env, cwd = ROOT }) {
 // is waited on once. Returns { runs: [{command, status, seconds, heavy}], errors }.
 // guards: also run each target's guard commands, after its own (never where a fixer reads them).
 export async function measureTargets(targets = TARGETS, { repeat = 1, guards = false, owner = "loop-targets", env = process.env,
-  runner = run, slot = withHeavySlot, log = console.error } = {}) {
+  runner = run, slot = withSlot, log = console.error } = {}) {
   const commands = new Map();
   const add = (command, heavy, id) => {
     const c = commands.get(command) ?? { command, heavy: false, ids: [] };
@@ -427,7 +397,7 @@ export async function measureTargets(targets = TARGETS, { repeat = 1, guards = f
   };
   const cheap = all.filter(c => !c.heavy), heavy = all.filter(c => c.heavy);
   for (let i = 0; i < repeat; i++) batch(cheap, i);
-  if (heavy.length) await slot(`${owner} ${heavy.length} heavy score commands`, () => { for (let i = 0; i < repeat; i++) batch(heavy, i); });
+  if (heavy.length) await slot(`${owner} ${heavy.length} heavy score commands`, () => { for (let i = 0; i < repeat; i++) batch(heavy, i); }, { timeoutMs: 3 * 3600e3 });
   return { runs, errors };
 }
 

@@ -3,8 +3,9 @@
 // scripts, and both stop in seconds when a checkout cannot run the checks.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { score } from "../scripts/loop/contracts.mjs";
 import { candidate, candidatePlan, main as candidateMain } from "../scripts/loop/candidate-scores.mjs";
@@ -40,7 +41,7 @@ function checkout({ records = [], status = "", heads = [HEAD] } = {}) {
   state.load = commit => state.records.filter(r => r.commit === commit);
   state.opts = (more = {}) => ({ git: state.git, load: state.load, metrics: METRICS, log: m => state.logs.push(m), deps: () => [],
     save: c => { state.saved.push(c); return { added: 3, kept: 0 }; },
-    slot: async (label, o) => { state.slots.push({ label, pollMs: o.pollMs }); return () => { state.released++; }; },
+    slot: async ({ owner, pollMs }) => { state.slots.push({ owner, pollMs }); return { release() { state.released++; } }; },
     run: (cmd, args, o) => { state.runs.push({ cmd, args, env: o.env }); return 0; }, ...more });
   return state;
 }
@@ -57,7 +58,7 @@ test("candidate: a candidate missing bench tasks gets exactly those run, in one 
   assert.deepEqual(c.runs, [{ cmd: "node", args: ["scripts/bench/run.mjs", "--run", "ocr", "cutout", "cutout-hard"], env: { QA_PORT: "9401" } }],
     "only the missing tasks, in one bench run, on the given QA_PORT");
   assert.deepEqual(c.saved, [HEAD]);
-  assert.deepEqual(c.slots, [{ label: "score:candidate " + HEAD.slice(0, 7), pollMs: 25000 }]);
+  assert.deepEqual(c.slots, [{ owner: "score:candidate " + HEAD.slice(0, 7), pollMs: 25000 }]);
   assert.equal(c.released, 1);
   assert.equal(r.ok, true);
   assert.deepEqual(r.missingAfter, []);
@@ -121,6 +122,25 @@ test("candidate: a HEAD that moves stops the run and saves nothing; records from
   // The head guard marks such records dirty; dirty records never satisfy the gate.
   assert.deepEqual(missingRequired(HEAD, { load: () => have.check(HEAD).map(x => ({ ...x, dirty: true })), metrics: {} }).map(x => x.id),
     ["check", "discovery", "discovery-holdout", "local-package", "qa-required", "parity"]);
+});
+
+test("candidate: three slots left by a crashed job do not hold it up", async t => {
+  const home = tmp(), before = process.env.TOOLDRAWER_LOOP_HOME;
+  process.env.TOOLDRAWER_LOOP_HOME = home;
+  t.after(() => { if (before == null) delete process.env.TOOLDRAWER_LOOP_HOME; else process.env.TOOLDRAWER_LOOP_HOME = before; });
+  const pid = Number(spawnSync(process.execPath, ["-p", "process.pid"], { encoding: "utf8" }).stdout);
+  mkdirSync(join(home, "locks/.gone"), { recursive: true });
+  for (const n of [1, 2, 3]) {
+    const dir = join(home, "locks/slot-" + n);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "owner"), JSON.stringify({ owner: "crashed", pid, host: hostname() }));
+    // First seen gone 31 minutes ago.
+    writeFileSync(join(home, "locks/.gone/slot-" + n), `${pid} ${statSync(dir).mtimeMs}\n${Date.now() - 31 * 60000}\n`);
+  }
+  const c = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")] });
+  await candidate(c.opts({ port: 9401, waitMs: 300, slot: undefined }));
+  assert.equal(c.runs.length, 1);
+  assert.match(c.logs.join("\n"), /slots are taken; waiting\.\nslot-1: crashed pid \d+ \(gone\), held/);
 });
 
 test("candidate: a checkout that cannot run the checks fails in seconds with the fix, before taking a slot", async () => {

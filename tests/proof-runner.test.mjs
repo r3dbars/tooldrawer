@@ -132,6 +132,7 @@ test("the host script unpacks, commits, runs a patch mutation in a scratch workt
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const src = join(base, "src");
   cpSync(join(import.meta.dirname, "../scripts/proof"), join(src, "scripts/proof"), { recursive: true, filter: p => !p.includes("/proofs/") || p.endsWith("/proofs") });
+  for (const file of ["slots", "history", "contracts"]) cpSync(join(import.meta.dirname, `../scripts/loop/${file}.mjs`), join(src, `scripts/loop/${file}.mjs`));
   writeFileSync(join(src, "feature.txt"), "works\n");
   writeFileSync(join(src, "scripts/proof/proofs/feature.mjs"), `import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -144,7 +145,7 @@ export const proof = { id: "feature", title: "Feature file says works", needs: [
   execFileSync("tar", ["-czf", archive, "-C", src, "."]);
   const sha = createHash("sha256").update(rf(archive)).digest("hex");
   mkdirSync(join(base, "mods"));
-  const script = hostScript({ id: "t1", sha, label: "m1mac", args: ["--only", "feature", "--mutate"], base: join(base, "host"), modules: join(base, "mods"), slotDir: join(base, "locks") });
+  const script = hostScript({ id: "t1", sha, label: "m1mac", args: ["--only", "feature", "--mutate"], base: join(base, "host"), modules: join(base, "mods"), slotHome: base });
   const r = spawnSync("sh", ["-c", script], { input: rf(archive), encoding: "utf8", env: { ...process.env, TOOLDRAWER_LOOP_HOME: join(base, "unused") } });
   assert.equal(r.status, 0, r.stderr);
   const report = JSON.parse(r.stdout);

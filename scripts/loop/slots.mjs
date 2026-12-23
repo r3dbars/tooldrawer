@@ -85,32 +85,39 @@ export function tryAcquire({ owner, home = loopHome(), pid = process.pid, now = 
   return null;
 }
 
+const span = ms => ms < 2 * MIN ? Math.round(ms / 1000) + " s" : Math.round(ms / MIN) + " min";
+const describe = s => !s.taken ? `slot-${s.slot}: free`
+  : `slot-${s.slot}: ${s.owner ?? "(no owner file)"}${s.pid ? ` pid ${s.pid}${pidAlive(s.pid) ? "" : " (gone)"}` : ""}, held ${span(Date.now() - s.since)}`;
+export const waitingFor = slots => ["All heavy-job slots are taken; waiting.", ...slots.map(describe)].join("\n");
+const sayWaiting = slots => console.error(waitingFor(slots));
+
 const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const waitError = (owner, ms) => Object.assign(Error(`No heavy-job slot came free within ${Math.round(ms / 1000)} s for ${owner}`), { code: "SLOT_TIMEOUT" });
+const waitError = (owner, ms) => Object.assign(Error(`No heavy-job slot came free within ${span(ms)} for ${owner}. See who holds them: npm run loop:slot -- status`), { code: "SLOT_TIMEOUT" });
 
 // Take a slot, waiting (and reaping stale ones each round) until one is free. Resolves { slot, dir, release() }.
-export async function acquireSlot({ owner, wait = true, pollMs = DEFAULT_POLL_MS, timeoutMs = Infinity, home = loopHome(), maxGoneMin = 30, onWait } = {}) {
+// onWait gets the three slots once, when the wait starts.
+export async function acquireSlot({ owner, wait = true, pollMs = DEFAULT_POLL_MS, timeoutMs = Infinity, home = loopHome(), maxGoneMin = 30, onWait = sayWaiting } = {}) {
   const start = Date.now();
   for (let round = 0; ; round++) {
     const got = tryAcquire({ owner, home });
     if (got) return got;
     if (!wait) return null;
     if (Date.now() - start >= timeoutMs) throw waitError(owner, timeoutMs);
-    if (round === 0) onWait?.(listSlots({ home }));
+    if (round === 0) onWait(listSlots({ home }));
     reapStale({ home, maxGoneMin });
     await new Promise(r => setTimeout(r, Math.min(pollMs, Math.max(1, timeoutMs - (Date.now() - start)))));
   }
 }
 
 // The same, blocking the thread: for synchronous runners such as loop:fix.
-export function acquireSlotSync({ owner, wait = true, pollMs = DEFAULT_POLL_MS, timeoutMs = Infinity, home = loopHome(), maxGoneMin = 30, onWait } = {}) {
+export function acquireSlotSync({ owner, wait = true, pollMs = DEFAULT_POLL_MS, timeoutMs = Infinity, home = loopHome(), maxGoneMin = 30, onWait = sayWaiting } = {}) {
   const start = Date.now();
   for (let round = 0; ; round++) {
     const got = tryAcquire({ owner, home });
     if (got) return got;
     if (!wait) return null;
     if (Date.now() - start >= timeoutMs) throw waitError(owner, timeoutMs);
-    if (round === 0) onWait?.(listSlots({ home }));
+    if (round === 0) onWait(listSlots({ home }));
     reapStale({ home, maxGoneMin });
     sleepSync(Math.min(pollMs, Math.max(1, timeoutMs - (Date.now() - start))));
   }
@@ -167,9 +174,6 @@ export function releaseSlotsOf(pid, { home = loopHome(), host = os.hostname() } 
 
 // ---- CLI ----
 
-const describe = s => !s.taken ? `slot-${s.slot}: free`
-  : `slot-${s.slot}: ${s.owner ?? "(no owner file)"}${s.pid ? ` pid ${s.pid}${pidAlive(s.pid) ? "" : " (gone)"}` : ""}${s.started ? " since " + s.started : ""}`;
-
 export async function main(argv = process.argv.slice(2), { home = loopHome(), out = console.log, err = console.error } = {}) {
   const [cmd, ...rest] = argv;
   const dash = rest.indexOf("--");
@@ -190,7 +194,8 @@ export async function main(argv = process.argv.slice(2), { home = loopHome(), ou
   if (cmd === "run" && flag("--owner") && command.length) {
     const timeoutMin = Number(flag("--timeout-min") ?? 0);
     const s = await acquireSlot({ owner: flag("--owner"), home, timeoutMs: timeoutMin > 0 ? timeoutMin * MIN : Infinity,
-      onWait: slots => err("All heavy-job slots are taken; waiting.\n" + slots.map(describe).join("\n")) });
+      onWait: slots => err(waitingFor(slots)) }).catch(e => { if (e.code !== "SLOT_TIMEOUT") throw e; err(e.message); });
+    if (!s) return 2;
     err(`Holding slot-${s.slot} for ${flag("--owner")}.`);
     const child = spawn(command[0], command.slice(1), { stdio: "inherit" });
     const forward = sig => () => child.kill(sig);
