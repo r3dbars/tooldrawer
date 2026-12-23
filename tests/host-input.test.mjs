@@ -4,6 +4,7 @@ import { connectHost } from "../src/ui/host-input.js";
 import { startMetrics, offerPanelMetrics, begin, opened, bindCall } from "../src/ui/metrics.js";
 import { createTranscribeTool } from "../src/tools/transcribe.js";
 import { createVoiceHarness } from "./voice-harness.mjs";
+import { read } from "./helpers.mjs";
 
 const CALL_A = "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e";
 const CALL_B = "1a2b3c4d-5e6f-4a7b-9c8d-7e6f5a4b3c2d";
@@ -82,7 +83,8 @@ test("a delayed launch cannot stop a recording", t => {
   app.onhostcontextchanged({ toolInfo: { tool: { name: "read_aloud" } } });
   app.ontoolresult({ structuredContent: { tab: "voice", text: "Old script" } });
   assert.equal(state.activeTab, "transcribe");
-  assert.match(notices.at(-1), /recording/);
+  assert.equal(notices.at(-1), read("src/ui/app.js").match(/finishFirst = "(.+)"/)?.[1],
+    "Use the words of finishFirst in app.js, which clears the notice by its text when the recording is over.");
   assert.deepEqual(inputs, []);
 });
 
