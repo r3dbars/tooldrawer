@@ -68,8 +68,8 @@ test("submission cases match live tool names and the ToolDrawer support route", 
     assert.ok(example.description.trim() && example.prompt.trim());
   }
   for (const example of positive) {
-    assert.ok(TOOL_REGISTRY.some(t => t.mcpToolName === example.tools_triggered));
-    assert.ok(example.expected_behavior.trim());
+    const tool = TOOL_REGISTRY.find(t => t.mcpToolName === example.tools_triggered);
+    assert.ok(example.expected_behavior.includes(`${tool.title} opens inline`), `a reviewer looks for "${tool.title}"`);
   }
 });
 
