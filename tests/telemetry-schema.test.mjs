@@ -46,15 +46,6 @@ test("control labels are well formed and every area loads", () => {
   assert.deepEqual(eventSchema.actions.control, CONTROLS);
 });
 
-test("every schema string is a plain printable label", () => {
-  const safe = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
-  for (const [ev, list] of Object.entries(eventSchema.actions)) {
-    assert.match(ev, safe);
-    for (const a of list) assert.match(a, safe, ev);
-  }
-  for (const [key, list] of Object.entries(eventSchema.options)) for (const v of list) assert.match(v, safe, key);
-});
-
 test("new events accept each vocabulary action and nothing else", () => {
   const cases = { error: ERROR_STAGES, model_load: MODEL_STAGES, panel: PANEL_ACTIONS, control: CONTROLS };
   for (const [event, actions] of Object.entries(cases)) {

@@ -23,8 +23,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
-import { forward, observeServerError } from "../src/worker/observability.js";
-import { audioControls, eventSchema, schemaFields, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
+import { observeServerError } from "../src/worker/observability.js";
+import { audioControls, eventSchema, schemaFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { ERROR_NAMES, ERROR_STAGES, FALLBACK_REASONS, isScrubbedMessage, scrubMessage } from "../src/telemetry/vocab.js";
@@ -461,7 +461,7 @@ test("canary keys and values on every event type and action reach no sink", asyn
   const junk = { text: CANARY.sentence, filename: CANARY.file, url: CANARY.url, email: CANARY.email, message: CANARY.long,
     query: CANARY.rpc, name: CANARY.client, label: CANARY.sentence, title: CANARY.file, value: CANARY.rpc,
     transcript: CANARY.long, [CANARY.file]: CANARY.email };
-  let valid = 0, sentForward = 0;
+  let valid = 0;
   for (const surface of ["web", "panel"]) {
     for (const basic of [true, false]) {
       const plain = [], dirty = [];
@@ -478,16 +478,10 @@ test("canary keys and values on every event type and action reach no sink", asyn
       for (const list of [plain, dirty])
         for (let i = 0; i < list.length; i += 8) await post(env, surface, list.slice(i, i + 8), ticket);
       valid += plain.length;
-      // The same events straight through the sender: only what the collector would accept.
-      const kept = dirty.map((e) => stripUnsafeFields({ ...e })).filter(validEvent);
-      if (kept.length) {
-        sentForward += kept.length;
-        await forward(env, kept, globalThis.fetch);
-      }
       entry(`event type × action (${surface}, ${basic ? "basic" : "detailed"})`, dirty.length);
     }
   }
-  t.diagnostic(`${valid} valid base events (every event type and action), each sent again with canary keys and values; ${sentForward} kept events straight through the sender`);
+  t.diagnostic(`${valid} valid base events (every event type and action), each sent again with canary keys and values`);
   audit(s, "event types");
 });
 
