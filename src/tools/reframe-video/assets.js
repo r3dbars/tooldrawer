@@ -46,15 +46,57 @@ async function borrowed(url, file) {
   } catch { /* Storage that cannot be read must not stop the download. */ }
 }
 
+// download() in lr-asd.js goes on after a lost connection for 17.5 s. This adds two
+// cases where a little more patience saves the job. A host that is busy says so at
+// once, so it gets the same waits. A computer whose network is gone gets a minute to
+// come back, once for each stretch of the file that arrives.
+const BUSY = [408, 425, 429], WAITS = [500, 2000, 5000, 10000], OFFLINE_MS = 60_000;
+
+const pause = (ms, signal) => new Promise((resolve, reject) => {
+  const stop = () => { clearTimeout(timer); reject(signal.reason); };
+  const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
+  signal?.addEventListener("abort", stop, { once: true });
+});
+
+const offline = () => globalThis.navigator?.onLine === false;
+async function backOnline(signal) {
+  for (let waited = 0; offline() && waited < OFFLINE_MS; waited += 1000) await pause(1000, signal);
+  return !offline();
+}
+
+async function fetchFile(url, file, signal, report) {
+  let most = 0, before = 0, busy = 0;
+  for (;;) {
+    try {
+      return await download(url, file, signal, fraction => { most = Math.max(most, fraction); report(fraction); });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (BUSY.includes(error.status) && busy < WAITS.length) await pause(WAITS[busy++], signal);
+      else if (most > before && offline() && await backOnline(signal)) before = most;
+      else throw error;
+    }
+  }
+}
+
+// The speaker model's two graphs. The weights come the same way as every other file.
+async function speakerGraphs(signal, progress, note) {
+  let shown = -1;
+  const report = fraction => { if (fraction > shown) progress?.(shown = fraction); };
+  const weights = await fetchReframeAsset("lr-asd.model", signal, fraction => report(fraction * 0.9), note);
+  return loadLrAsd(signal, report, undefined, weights);
+}
+
 // Resolves to one file's checked bytes, which the caller may keep, change or
 // transfer. "lr-asd-front.onnx" and "lr-asd-back.onnx" are rebuilt on the
 // device, and "lr-asd" resolves to both as { front, back } for one rebuild.
 // progress receives a fraction from 0 to 1 that never goes back, and 1 only
-// once the file is ready. note is cachedModel's optional telemetry callback.
+// once the file is ready. note is cachedModel's optional telemetry callback. It also
+// hears when storage is full or closed, as in some private windows. The file is then
+// used from memory and downloaded again next time.
 export async function fetchReframeAsset(path, signal, progress, note) {
-  if (path === "lr-asd") return loadLrAsd(signal, progress, note);
-  if (path === "lr-asd-front.onnx") return (await loadLrAsd(signal, progress, note)).front;
-  if (path === "lr-asd-back.onnx") return (await loadLrAsd(signal, progress, note)).back;
+  if (path === "lr-asd") return speakerGraphs(signal, progress, note);
+  if (path === "lr-asd-front.onnx") return (await speakerGraphs(signal, progress, note)).front;
+  if (path === "lr-asd-back.onnx") return (await speakerGraphs(signal, progress, note)).back;
   signal?.throwIfAborted();
   if (!Object.hasOwn(SOURCES, path)) throw fault("Unknown model download", "bad_format");
   // Never fetch bytes that cannot be checked.
@@ -68,7 +110,7 @@ export async function fetchReframeAsset(path, signal, progress, note) {
   // Checks a saved copy, and deletes and replaces a damaged one.
   const bytes = await cachedModel(url, integrity, file.bytes, signal,
     async () => (path === SHARED && await borrowed(url, file)) ||
-      download(url, file, signal, fraction => report(fraction * 0.99)), REFRAME_CACHE, note);
+      fetchFile(url, file, signal, fraction => report(fraction * 0.99)), REFRAME_CACHE, note);
   signal?.throwIfAborted();
   report(1);
   return bytes;

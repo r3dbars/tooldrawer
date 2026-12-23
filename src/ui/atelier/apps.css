@@ -341,7 +341,7 @@
   padding-block: 8px;
   text-wrap: balance;
 }
-.model-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px }
+.model-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap }
 .model-note a:hover { color: var(--text) }
 .model-note span { display: inline-block; white-space: nowrap }
 .model-note .ready::before {
@@ -571,7 +571,8 @@ body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
   color: var(--ink);
 }
 .standalone .deck-top:has(.work-progress) + #v-waveBox { visibility: hidden; margin-top: 0 }
-.standalone :is(.studio .activity,#tx-progDeck,.deck .deck-top):has(.work-progress) button {
+.standalone :is(.studio .activity,#tx-progDeck,.deck .deck-top):has(.work-progress) button,
+.standalone [data-panel="reframe-video"] .activity:has(.model-progress) button {
   flex: none;
   margin: 0;
   min-height: 44px;
@@ -582,7 +583,8 @@ body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
   background: transparent;
   text-decoration: none;
 }
-.standalone :is(.studio .activity,#tx-progDeck,.deck .deck-top):has(.work-progress) button:hover { background: var(--hover) }
+.standalone :is(.studio .activity,#tx-progDeck,.deck .deck-top):has(.work-progress) button:hover,
+.standalone [data-panel="reframe-video"] .activity:has(.model-progress) button:hover { background: var(--hover) }
 @media (max-width: 420px) {
   .standalone .work-progress.is-open {
     grid-template-columns: 1fr;

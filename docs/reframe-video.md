@@ -46,7 +46,11 @@ The browser reads the video, runs the models and writes the new file. The video 
 5. The [planner](../src/tools/reframe-video/planner.js) chooses a layout and a steady path for each scene.
 6. WebCodecs encodes the new picture. The sound is kept.
 
-All the models use WebAssembly on the CPU. The whole-picture mode of the local command needs no models.
+In Chrome on a Mac or Windows computer with a supported graphics card, D-FINE Nano and the part of LR-ASD that reads faces and sound run on the GPU through WebGPU. The other models run on the CPU through WebAssembly. Everything runs on the CPU on phones and tablets, in Safari and Firefox, on Linux and in chat panels. If the GPU gives a wrong answer or stops, the CPU takes over for the rest of the video. [How it chooses](local-runtime-plan.md#how-reframe-video-picks-gpu-or-cpu-exists)
+
+The CPU looks for people less often than the GPU does, so the two can place a frame slightly differently. In a five-minute interview both chose the same people, cuts and layouts, and the frame was never more than about a tenth of its width apart.
+
+The whole-picture mode of the local command needs no models.
 
 ## Model files
 
@@ -62,7 +66,7 @@ The browser downloads these from Hugging Face, checks each one against its pinne
 
 LR-ASD is published as PyTorch weights. The browser checks the original file, then rebuilds it as two ONNX files on the device with the same weight values.
 
-ToolDrawer serves ONNX Runtime Web and Mediabunny itself, shared with Remove Fillers & Pauses. [All notices for this tool](../public/licenses/reframe-video.txt)
+ToolDrawer serves ONNX Runtime Web and Mediabunny itself. Remove Fillers & Pauses shares both, except the ONNX Runtime build that can use the GPU, which only this tool loads. [All notices for this tool](../public/licenses/reframe-video.txt)
 
 ## Before you call it working
 

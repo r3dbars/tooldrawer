@@ -91,11 +91,12 @@ function mimeForTranscriptFormat(format) {
 
 // A saved file is answered with a short receipt, so an agent never has to read a
 // transcript to keep one. Nothing saved, or full: true, returns the whole result.
-async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize } = {}) {
+// `more` holds fields the short receipt leaves out but nobody should miss.
+async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more } = {}) {
   const whole = sanitizeResult(rawResult);
   if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
   const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
-  const structured = rawPath && !full ? receiptFor(cliName, whole) : whole;
+  const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
 
   const content = [{ type: "text", text: JSON.stringify(structured) }];
 
@@ -848,7 +849,8 @@ export function createMcpServer({
       }
       return await enqueueInference(async () => {
         const result = await jobs.run("reframe-video", args, { signal, onProgress });
-        return await toolReply("reframe-video", result, "video/mp4", { full });
+        const { resultNotice } = await import("./tools/reframe-video.mjs");
+        return await toolReply("reframe-video", result, "video/mp4", { full, more: resultNotice(result) });
       }, signal);
     }),
   );

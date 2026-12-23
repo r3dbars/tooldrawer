@@ -590,6 +590,12 @@ The command above returns a [short receipt](#short-replies-for-saved-files) with
 
 A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unless `--size` (`720` or `1080`) overrides it. `scenes` lists each scene with its number, timing, layout (`follow`, `split`, `slides`, `fit`), framed `speaker` side (`left`, `right`, `middle` or `null`), present `people` (`speaking` is `null` when it was not checked, for example with one face in the picture), planner reason (`why`), and `edited: true` when modified by an override. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
 
+A result can be saved and still need a look. These fields appear only then, in the short reply too:
+
+- `warning` says in plain words what to check. The CLI also prints it.
+- `speakerChecked: false` means the check of who is speaking could not finish. Scenes with several people follow the largest face instead, from `speakerCheckedTo` seconds on, or throughout if that field is missing. `fallbacks` gives the fixed reason `speaker_check_failed`. This analysis is not kept, so running the same command again tries again.
+- `frozenSeconds` is about how long the picture stands still because that part of the original could not be read. Running it again does not help.
+
 | CLI | Local MCP | What it does |
 | --- | --- | --- |
 | `<file>` | `inputPath` | The wide video. A vertical one exits `2`. |

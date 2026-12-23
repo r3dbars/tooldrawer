@@ -17,26 +17,86 @@ export function nms(found, limit) {
   return kept;
 }
 
-// RGBA pixels -> planar floats at `w` x `h`, in the top left of a `padW` x `padH`
-// picture. Smooth in both directions, since the two are often different sizes.
-export function toPlanar(rgba, width, height, { w = width, h = height, padW = w, padH = h, bgr = false, scale = 1 } = {}) {
-  const n = padW * padH, out = new Float32Array(3 * n), planes = bgr ? [2, 1, 0] : [0, 1, 2];
-  const axis = (size, from) => Array.from({ length: size }, (_, i) => {
-    const at = Math.min(from - 1, Math.max(0, (i + 0.5) * from / size - 0.5)), a = Math.floor(at);
-    return [a, Math.min(from - 1, a + 1), at - a];
-  });
-  const xs = axis(w, width);
-  axis(h, height).forEach(([y0, y1, fy], y) => {
-    const top = y0 * width, low = y1 * width;
+// Makes RGBA pixels -> planar floats at `w` x `h`, in the top left of a `padW` x
+// `padH` picture. Smooth in both directions, since the two are often different sizes.
+// The tables are made once for a pair of sizes, and every call writes the same array.
+// So finish with one picture before the next: the runtime copies what it is given.
+export function createPlanar(width, height, { w = width, h = height, padW = w, padH = h, bgr = false, scale = 1 } = {}) {
+  const G = padW * padH, B = 2 * G, out = new Float32Array(3 * G), first = bgr ? 2 : 0, last = bgr ? 0 : 2;
+  const axis = (size, from) => {
+    const lo = new Int32Array(size), hi = new Int32Array(size), part = new Float64Array(size);
+    let plain = size === from;
+    for (let i = 0; i < size; i++) {
+      const at = Math.min(from - 1, Math.max(0, (i + 0.5) * from / size - 0.5));
+      lo[i] = Math.floor(at);
+      hi[i] = Math.min(from - 1, lo[i] + 1);
+      part[i] = at - lo[i];
+      if (part[i]) plain = false;
+    }
+    return { lo, hi, part, plain };
+  };
+  const X = axis(w, width), Y = axis(h, height);
+  // A look is usually as wide as YuNet's input already, so only the order changes.
+  if (X.plain && Y.plain) return rgba => {
+    for (let y = 0; y < h; y++) for (let x = 0, p = y * width * 4, o = y * padW; x < w; x++, p += 4, o++) {
+      out[o] = rgba[p + first] * scale;
+      out[G + o] = rgba[p + 1] * scale;
+      out[B + o] = rgba[p + last] * scale;
+    }
+    return out;
+  };
+  // Source rows, already stretched sideways. Each serves several rows of the result,
+  // so the last two are kept.
+  let upper = { y: -1, v: new Float64Array(3 * w) }, lower = { y: -1, v: new Float64Array(3 * w) };
+  const read = (rgba, y, row) => {
+    if (row.y === y) return row.v;
+    row.y = y;
+    const { v } = row, { lo, hi, part } = X, base = y * width * 4;
     for (let x = 0; x < w; x++) {
-      const [x0, x1, fx] = xs[x], a = (top + x0) * 4, b = (top + x1) * 4, c = (low + x0) * 4, d = (low + x1) * 4, o = y * padW + x;
-      for (let p = 0; p < 3; p++) {
-        const s = planes[p], upper = rgba[a + s] + (rgba[b + s] - rgba[a + s]) * fx, lower = rgba[c + s] + (rgba[d + s] - rgba[c + s]) * fx;
-        out[p * n + o] = (upper + (lower - upper) * fy) * scale;
+      const a = base + lo[x] * 4, b = base + hi[x] * 4, k = part[x], c0 = rgba[a + first], c1 = rgba[a + 1], c2 = rgba[a + last];
+      v[x] = c0 + (rgba[b + first] - c0) * k;
+      v[x + w] = c1 + (rgba[b + 1] - c1) * k;
+      v[x + 2 * w] = c2 + (rgba[b + last] - c2) * k;
+    }
+    return v;
+  };
+  return rgba => {
+    upper.y = lower.y = -1; // A new picture.
+    for (let y = 0; y < h; y++) {
+      if (lower.y === Y.lo[y]) [upper, lower] = [lower, upper];
+      const a = read(rgba, Y.lo[y], upper), b = read(rgba, Y.hi[y], lower), k = Y.part[y], o = y * padW;
+      for (let x = 0; x < w; x++) {
+        const c0 = a[x], c1 = a[x + w], c2 = a[x + 2 * w];
+        out[o + x] = (c0 + (b[x] - c0) * k) * scale;
+        out[G + o + x] = (c1 + (b[x + w] - c1) * k) * scale;
+        out[B + o + x] = (c2 + (b[x + 2 * w] - c2) * k) * scale;
       }
     }
-  });
-  return out;
+    return out;
+  };
+}
+export const toPlanar = (rgba, width, height, options) => createPlanar(width, height, options)(rgba);
+// Keeps the maker for the sizes in use, which stay the same through a video.
+function keepPlanar() {
+  let sizes, make;
+  return (rgba, width, height, options) => {
+    const now = [width, height, options.w, options.h].join();
+    if (now !== sizes) { sizes = now; make = createPlanar(width, height, options); }
+    return make(rgba);
+  };
+}
+
+// Runs a model, reads its answer and lets go of both sides at once. On a graphics
+// card they would hold its memory until the browser gets round to cleaning up, so
+// read() must copy what it keeps.
+export async function runOnce(session, feeds, read) {
+  let out;
+  try {
+    out = await session.run(feeds);
+    return read(out);
+  } finally {
+    for (const tensor of [...Object.values(feeds), ...Object.values(out ?? {})]) tensor.dispose?.();
+  }
 }
 
 // `out` holds cls_S [1,A,1], obj_S [1,A,1], bbox_S [1,A,4] and kps_S [1,A,10] for
@@ -86,23 +146,23 @@ export function faceInput(sourceW, sourceH) {
 // detect(rgba, width, height, source): the picture may be stretched, `source` is
 // the upright size it stands for.
 export async function createFaceDetector(ort, bytes, sessionOpts) {
-  const session = await ort.InferenceSession.create(bytes, sessionOpts);
+  const session = await ort.InferenceSession.create(bytes, sessionOpts), planar = keepPlanar();
   return {
     async detect(rgba, width, height, source = { width, height }) {
       const size = faceInput(source.width, source.height), { w, h, padW, padH } = size;
-      const input = new ort.Tensor("float32", toPlanar(rgba, width, height, { ...size, bgr: true }), [1, 3, padH, padW]);
-      return decodeFaces(await session.run({ input }), padW, padH, { scaleX: source.width / w, scaleY: source.height / h });
+      const input = new ort.Tensor("float32", planar(rgba, width, height, { ...size, bgr: true }), [1, 3, padH, padW]);
+      return runOnce(session, { input }, out => decodeFaces(out, padW, padH, { scaleX: source.width / w, scaleY: source.height / h }));
     },
     release: () => session.release(),
   };
 }
 
 export async function createPersonObjectDetector(ort, bytes, sessionOpts) {
-  const session = await ort.InferenceSession.create(bytes, sessionOpts), side = DFINE_SIDE;
+  const session = await ort.InferenceSession.create(bytes, sessionOpts), side = DFINE_SIDE, planar = keepPlanar();
   return {
     async detect(rgba, width, height, source = { width, height }) {
-      const input = new ort.Tensor("float32", toPlanar(rgba, width, height, { w: side, h: side, scale: 1 / 255 }), [1, 3, side, side]);
-      return decodeThings(await session.run({ pixel_values: input }), source.width, source.height);
+      const input = new ort.Tensor("float32", planar(rgba, width, height, { w: side, h: side, scale: 1 / 255 }), [1, 3, side, side]);
+      return runOnce(session, { pixel_values: input }, out => decodeThings(out, source.width, source.height));
     },
     release: () => session.release(),
   };

@@ -52,6 +52,7 @@ const LOAD_SITES = {
   "src/tools/upscale-gpu.js": { loaders: 1, labels: "inference.js LABELS_OF[\"upscale-gpu\"]" },
   "src/tools/denoise-simd.js": { loaders: 2, labels: "sound.js DENOISE_LABELS: RNNoise weights bundled in the package" },
   "src/tools/edit-video/precise.js": { loaders: 2, labels: "loads.js LABELS_OF: the transcriber q4 transformers, each detector onnxruntime" },
+  "src/tools/reframe-video/accelerate.js": { loaders: 2, labels: "loads.js LABELS_OF: dfine and lr-asd GPU/CPU wrapper" },
   "src/tools/reframe-video/asd.js": { loaders: 3, labels: "loads.js LABELS_OF: lr-asd (two halves of one model) and silero" },
   "src/tools/reframe-video/detectors.js": { loaders: 2, labels: "loads.js LABELS_OF: yunet and dfine" },
   "src/tools/reframe-video/shots.js": { loaders: 2, labels: "loads.js LABELS_OF: leanscene (two files of one model)" },

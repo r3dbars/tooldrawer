@@ -190,7 +190,8 @@ export function buildScenes(analysis, plan, basePlan = plan) {
   let index = 0;
   return plan.segments.map((seg) => {
     const S = shots.get(seg.shot);
-    const people = scenePeople(P, S, seg.start, seg.end);
+    // The same stretch resolveOverrides reads, so every side listed here can be named there.
+    const people = scenePeople(P, S, seg.start, seg.own ?? seg.end);
     let speaker = null;
     if ((seg.layout === "single" || seg.layout === "slides") && seg.targets.length === 1) {
       const person = people.find((p) => p.id === seg.targets[0]);
@@ -265,7 +266,7 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
         );
       }
       from = seg.start;
-      to = seg.end;
+      to = seg.own ?? seg.end; // a flash that joined the scene keeps its own framing
     } else {
       if (o.start >= duration - K.EPS) {
         throw invalid(`Override start ${o.start}s is past the video duration (${duration.toFixed(2)}s).`);
