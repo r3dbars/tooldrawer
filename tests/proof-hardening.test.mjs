@@ -193,17 +193,18 @@ test("a partial run says which proofs it left out", async () => {
 });
 
 test("a report folder that cannot be written stops the run and says so", { skip: process.getuid?.() === 0 && "needs a folder this user cannot write to" }, t => {
-  const s = setup({ one: `export const proof = { id: "one", title: "one", async run() { return { checks: [] }; } };` });
-  const store = join(s.home, "proofs");
-  mkdirSync(store, { recursive: true });
-  chmodSync(store, 0o500);
-  t.after(() => chmodSync(store, 0o700));
-  const cli = `import { main } from ${JSON.stringify(RUN)};
-    process.exitCode = await main([], { proofDir: ${JSON.stringify(s.proofDir)}, outBase: ${JSON.stringify(s.outBase)}, root: ${JSON.stringify(s.repo)} });`;
-  const r = spawnSync(process.execPath, ["--input-type=module", "-e", cli], { encoding: "utf8", timeout: 10000, killSignal: "SIGKILL" });
-  assert.equal(r.signal, null, "the runner looped");
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /^Could not write the report: EACCES: permission denied, open '.*proofs/);
+  const lock = dir => { mkdirSync(dir, { recursive: true }); chmodSync(dir, 0o500); t.after(() => chmodSync(dir, 0o700)); };
+  for (const [name, prepare] of [["the kept reports", s => lock(join(s.home, "proofs"))], ["the loop home", s => lock(s.home)],
+    ["a loop home that is a file", s => writeFileSync(s.home, "")], ["dist/proof", s => lock(s.outBase)]]) {
+    const s = setup({ one: `export const proof = { id: "one", title: "one", async run() { return { checks: [] }; } };` });
+    prepare(s);
+    const cli = `import { main } from ${JSON.stringify(RUN)};
+      process.exitCode = await main([], { proofDir: ${JSON.stringify(s.proofDir)}, outBase: ${JSON.stringify(s.outBase)}, root: ${JSON.stringify(s.repo)} });`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", cli], { encoding: "utf8", timeout: 10000, killSignal: "SIGKILL" });
+    assert.equal(r.signal, null, name + ": the runner looped");
+    assert.match(r.stderr, /^Could not write the report: E[A-Z]+: .*\n$/, name);
+    assert.equal(r.status, 2, name);
+  }
 });
 
 test("two runs started in the same second keep both reports", async () => {

@@ -15,7 +15,8 @@
 // control run in a scratch worktree, others with the clean run.
 //
 // Exit 0 when every proof passed (and, with --mutate, every mutation made its proof fail);
-// 1 when a proof failed or a mutation went unnoticed; 2 for bad arguments or a broken proof file.
+// 1 when a proof failed or a mutation went unnoticed; 2 for bad arguments, a broken proof file or a
+// report folder it cannot write to.
 // Reports go to dist/proof/<stamp>/report.{json,md} and a copy of the JSON to
 // $TOOLDRAWER_LOOP_HOME/proofs/<stamp>.json (default ~/.local/share/tooldrawer-loop), outside Git.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
@@ -283,16 +284,18 @@ async function runAll(o, proofs, chosen, { log, outBase, root }) {
   // Reserve a stamp no other run holds, here or in the shared history (runs from other threads
   // may start in the same second). The placeholder is not a report until this run replaces it.
   const keep = join(loopHome(), "proofs");
-  mkdirSync(keep, { recursive: true });
-  let stamp, t = Date.now();
-  for (;; t += 1000) {
-    stamp = stampNow(new Date(t));
-    if (existsSync(join(outBase, stamp))) continue;
-    try { writeFileSync(join(keep, stamp + ".json"), '{"v":0,"reserved":true}\n', { flag: "wx" }); break; }
-    catch (e) { if (e.code !== "EEXIST") { log("Could not write the report: " + e.message); return 2; } }
-  }
-  const outRoot = join(outBase, stamp);
-  mkdirSync(outRoot, { recursive: true });
+  let stamp, outRoot;
+  try {
+    mkdirSync(keep, { recursive: true });
+    for (let t = Date.now(); !outRoot; t += 1000) {
+      stamp = stampNow(new Date(t));
+      if (existsSync(join(outBase, stamp))) continue;
+      try { writeFileSync(join(keep, stamp + ".json"), '{"v":0,"reserved":true}\n', { flag: "wx" }); }
+      catch (e) { if (e.code === "EEXIST") continue; throw e; }
+      outRoot = join(outBase, stamp);
+    }
+    mkdirSync(outRoot, { recursive: true });
+  } catch (e) { log("Could not write the report: " + e.message); return 2; }
   const report = { v: 1, stamp, started_at: new Date().toISOString(), commit: git(root, "rev-parse", "HEAD"),
     dirty: !!git(root, "status", "--porcelain"), host: hostOf(),
     machine: { os: os.platform(), arch: os.arch(), node: process.version, cpus: os.cpus().length },
