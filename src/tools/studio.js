@@ -48,7 +48,8 @@ async function clearLeftovers([name, clear]) {
 }
 
 // What each tool in drawers.js needs from this drawer.
-// open: load the tool's code and start on the files.
+// open: load the tool's code and start on the files. scripts/build-html.mjs
+//   looks for the first three by their exact text.
 // noDownload: true for a tool that fetches no model. Every other tool asks
 //   before a download of 1 GB or more, or of unknown size.
 // warm: the worker its jobs use. While the tool is open, it loads the runtime
