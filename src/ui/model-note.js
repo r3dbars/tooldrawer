@@ -5,8 +5,10 @@ import { showTransfer } from "./components/model-progress.js";
 import { automatic, deferModel, downloadMB, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket } from "../tools/model-storage.js";
 import { slowConnection } from "../tools/device.js";
 
-// Typical model transfers. The upscaler includes the local browser runtime.
-const models = {
+// What the line under a tool names, and what its Delete button removes: everything
+// saved from `repo` and `voices`. `files` are what the model needs to start.
+// tests/model-note.test.mjs compares both with the pinned files.
+export const models = {
   kokoro: {
     name: "Kokoro 82M", repo: "onnx-community/Kokoro-82M-v1.0-ONNX", size: "32–35 MB",
     files: ["onnx/model.onnx", "onnx/model_quantized.onnx"], either: true,
@@ -20,8 +22,8 @@ const models = {
     files: ["kitten_tts_nano_v0_2.onnx", "voices.npz"], compact: true,
   },
   phonon: {
-    name: "Phonon 31M", repo: "gradium/phonon-31m-en",
-    files: ["model.q8.gguf", "tokenizer.json"], compact: true,
+    name: "Phonon 31M", repo: "gradium/phonon-31m-en", voices: "gradium/phonon-voices",
+    files: ["model.q8.gguf", "tokenizer.json", "config.json"], compact: true,
   },
   transcribe: {
     name: "Moonshine Tiny", repo: "onnx-community/moonshine-tiny-ONNX",
@@ -88,20 +90,20 @@ async function stored(model, remove = false) {
   if (model === models["reframe-video"]) return storedVideo(reframeBucket, remove);
   const buckets = [model.compact ? compactBucket : modelBucket];
   if (model === models.kokoro) buckets.push(voiceBucket);
-  let prefix = "https://huggingface.co/" + model.repo + "/resolve/";
+  let prefixes = [model.repo, model.voices].filter(Boolean).map(repo => "https://huggingface.co/" + repo + "/resolve/");
   let exact;
   if (model === models.upscale) {
     exact = webUpscaler.url;
   } else if (model === models["clean-audio"]) {
     const { models: manifest } = await import("../tools/model-manifest.js");
-    prefix = location.origin + noisePath;
+    prefixes = [location.origin + noisePath];
     exact = noiseKey(Object.values(manifest.rnnoise.files)[0].sha256);
   }
   const urls = [];
   for (const name of buckets) {
     if (!await caches.has(name)) continue;
     const cache = await caches.open(name);
-    const keys = (await cache.keys()).filter(r => r.url.startsWith(prefix));
+    const keys = (await cache.keys()).filter(r => prefixes.some(prefix => r.url.startsWith(prefix)));
     if (remove) await Promise.all(keys.map(r => cache.delete(r)));
     urls.push(...keys.map(r => r.url));
   }

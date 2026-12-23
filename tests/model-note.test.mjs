@@ -1,12 +1,16 @@
-// The model line under Edit Video: saved, partly saved, removed.
+// The model line under a tool: its size, what is saved, and what Delete removes.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compactBucket, downloadMB, reframeBucket, videoBucket } from "../src/tools/model-storage.js";
+import { kittenRuntime } from "../src/tools/kitten.js";
+import { models as pins } from "../src/tools/model-manifest.js";
+import { phononRuntime } from "../src/tools/phonon.js";
+import { PHONON_VOICES } from "../src/tools/phonon-voices.js";
 import { CLARITY_BYTES, CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import { VIDEO_ASSETS, VIDEO_CACHE } from "../src/tools/edit-video/assets.js";
 import { DOWNLOAD_SIZE, DRAWERS } from "../src/tools/drawers.js";
-import { showModelNote } from "../src/ui/model-note.js";
+import { models, showModelNote } from "../src/ui/model-note.js";
 
 globalThis.__SITE_BUILD__ = true;
 const files = new Map([...VIDEO_ASSETS.map(file => [file.url, file.bytes]), [CLARITY_URL, CLARITY_BYTES]]);
@@ -30,19 +34,19 @@ class Element extends EventTarget {
   focus() {}
 }
 
-function page(t, saved, tool = {}, id = "edit-video") {
-  const bucket = id === "reframe-video" ? reframeBucket : videoBucket;
+function page(t, saved, tool = {}, id = "edit-video", engine) {
+  const bucket = engine ? compactBucket : id === "reframe-video" ? reframeBucket : videoBucket;
   const buckets = new Map([[compactBucket, new Set(["https://example.com/other-tool.onnx"])]]);
-  if (saved) buckets.set(bucket, new Set(saved));
+  if (saved) buckets.set(bucket, new Set([...buckets.get(bucket) ?? [], ...saved]));
   const globals = {
-    document: Object.assign(new EventTarget(), { createElement: tag => new Element(tag), hidden: true }),
+    document: Object.assign(new EventTarget(), { createElement: tag => new Element(tag), hidden: true, getElementById: () => ({ dataset: { engine } }) }),
     window: Object.assign(new EventTarget(), { confirm: () => true }),
     location: new URL("https://tooldrawer.app/" + id),
     navigator: { onLine: true },
     MutationObserver: class { observe() {} disconnect() {} },
     caches: {
       has: async name => buckets.has(name),
-      open: async name => ({ keys: async () => [...buckets.get(name)].map(url => ({ url })) }),
+      open: async name => ({ keys: async () => [...buckets.get(name)].map(url => ({ url })), delete: async r => buckets.get(name).delete(r.url) }),
       delete: async name => buckets.delete(name),
     },
   };
@@ -105,6 +109,35 @@ test("Delete removes older revisions too, and only this tool's files", async t =
   assert.deepEqual([...buckets.keys()], [compactBucket]);
   assert.equal(remove.hidden, true);
   assert.match(note.textContent, /580 MB on first use/);
+});
+
+// Every pinned file of the tools whose files are listed by hand in src/ui/model-note.js.
+const phonon = phononRuntime(false).phononAssets(), kitten = kittenRuntime(false).kittenAssets;
+const fromHub = repo => Object.keys(pins[repo].files).map(file => `https://huggingface.co/onnx-community/${repo}/resolve/${pins[repo].revision}/${file}`);
+const pinned = {
+  kokoro: fromHub("Kokoro-82M-v1.0-ONNX"), transcribe: fromHub("moonshine-tiny-ONNX"), cutout: fromHub("ormbg-ONNX"),
+  kitten08: kitten(true).map(([url]) => url), kitten: kitten(false).map(([url]) => url),
+  phonon: [phonon.weights.url, phonon.tokenizer.url, phonon.config.url, ...PHONON_VOICES.map(voice => phonon.voicesRoot + voice.file)],
+};
+
+test("the hand-written model list names the pinned repositories and files", () => {
+  assert.deepEqual(Object.keys(pinned).sort(), Object.keys(models).filter(key => models[key].files).sort());
+  for (const [key, urls] of Object.entries(pinned)) {
+    const { repo, voices, files: needed } = models[key];
+    const strays = urls.filter(url => ![repo, voices].some(name => name && url.startsWith(`https://huggingface.co/${name}/resolve/`)));
+    assert.deepEqual(strays, [], key + ": Delete would leave these on the device");
+    for (const file of needed) assert.ok(urls.some(url => url.endsWith("/" + file)), `${key}: ${file} is not pinned`);
+  }
+});
+
+test("Delete removes a downloadable voice model with the voices saved for it", async t => {
+  const saved = pinned.phonon.slice(0, 4);
+  const { buckets, note, remove } = page(t, saved, { clearCache() {} }, "voice", "phonon");
+  await until(() => /Ready on this device/.test(note.textContent));
+  assert.match(note.textContent, /^Phonon 31M/);
+  await remove.onclick();
+  assert.deepEqual([...buckets.get(compactBucket)], ["https://example.com/other-tool.onnx"]);
+  assert.equal(remove.hidden, true);
 });
 
 test("the file list is never part of a page's first load", () => {
