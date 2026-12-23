@@ -22,7 +22,11 @@ const heard = pcm => Array.from({ length: Math.ceil(pcm.length / RATE) }, (_, i)
 
 // A busy machine can take a while to load a module or read a file.
 async function until(done) {
-  for (const end = Date.now() + 10_000; !done() && Date.now() < end;) await flush();
+  const end = Date.now() + 10_000;
+  while (!done()) {
+    assert.ok(Date.now() < end, `still waiting after 10 seconds: ${done}`);
+    await flush();
+  }
   await flush();
 }
 
@@ -65,23 +69,27 @@ function open(t, { chat = false, accepts, seconds = 1, hold = () => false, fail 
       let wav;
       setHostSave(async blob => { wav = blob; return true; });
       $("#v-wavBtn").click();
-      await until(() => wav);
+      await until(() => wav || !$("#v-err").hidden);
+      assert.ok(wav, `no file: ${$("#v-err").textContent}`);
       return heard(new Int16Array(await wav.slice(44).arrayBuffer()));
     },
   };
 }
 
-test("Cancel stops the job without an error, and Play works again", async t => {
+test("Cancel stops the job without an error, and Play works at once", async t => {
   let holding = true;
   const page = open(t, { hold: () => holding });
   page.tool.applyInput({ text: "The first line. The second line." });
   await page.play();
   page.$("#v-cancel").click();
-  await page.release(); // The engine answers after all.
+  await flush();
   assert.equal(page.$("#v-err").hidden, true, "a cancel is not a failure");
   assert.equal(page.tool.modelBusy, false);
   holding = false;
+  const cancelled = page.held.shift();
   await page.play();
+  assert.equal(page.$("#v-err").textContent, "", "Play does not wait for the cancelled job");
+  cancelled(); // The engine answers after all.
   assert.deepEqual(await page.saved(), ["af_heart: The first line.", "af_heart: The second line."]);
 });
 
@@ -119,6 +127,17 @@ test("speech made early in one voice is never used in another", async t => {
   await until(() => page.asked.length);
   page.pick("George");
   assert.deepEqual(await page.saved(), ["bm_george: The first line.", "bm_george: The second line."]);
+});
+
+test("speech made early for other words is never used", async t => {
+  const page = open(t, { chat: true, hold: name => name.endsWith(": The first line.") });
+  page.tool.prepareOnOpen();
+  page.tool.applyInput({ text: "The first line. The second line." }, { host: true });
+  await until(() => page.held.length);
+  page.tool.applyInput({ text: "A new first line. The second line." });
+  const saved = page.saved();
+  await page.release();
+  assert.deepEqual(await saved, ["af_heart: A new first line.", "af_heart: The second line."]);
 });
 
 test("Play ends the early render at the sentence it is on", async t => {
