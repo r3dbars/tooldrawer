@@ -9,6 +9,7 @@ import { pageAssets, staticImports, measurePage, pageScores, gzipBytes, assetsBi
 import { fromMcpPerf, DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
 import { GROUPS } from "../scripts/bench/tool-metrics.mjs";
+import { unmappedThresholds } from "../scripts/bench/metric-bar.mjs";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const runSource = readFileSync("scripts/bench/run.mjs", "utf8");
@@ -62,9 +63,10 @@ test("catalog: metric names match what the scorers write", () => {
     app: { "app|voice": { "1x": { fcpMs: 1, readyMs: 2, longTaskMs: 0 } } } };
   const mcp = fromMcpPerf(report).map(r => `${r.tool ?? "-"}|${r.metric}`);
   for (const t of TARGETS.filter(t => t.check === "mcp-perf")) assert.ok(mcp.includes(`${t.tool ?? "-"}|${t.metric}`), t.id);
-  // Bench: the shipped task's thresholds and quality names (scripts/bench/scores.mjs).
+  // Bench: a metric scripts/bench/scores.mjs writes for the task, better in the same direction.
   for (const t of TARGETS.filter(t => t.check.startsWith("bench."))) {
-    assert.match(t.metric, /^(face_recall|cell_f1\.[a-z]+|word_mean_ms\.[a-z0-9]+|wer_hard|chrf\.[a-z]+|empty_cues|repeat_ms|pair_f1\.[a-z]+|speaker_accuracy\.[a-z0-9-]+|top1_related\.[a-z-]+)$/, t.id);
+    const gate = { op: t.better === "lower" ? "<=" : ">=", value: t.goal };
+    assert.deepEqual(unmappedThresholds({ thresholds: { [t.check.slice("bench.".length)]: { [t.metric]: gate } } }), [], t.id);
   }
 });
 

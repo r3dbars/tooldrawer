@@ -162,7 +162,7 @@ test("budgets: first match wins, patterns, tolerance and validation", () => {
   assert.equal(budgetFor({ check: "bench.voice", metric: "first_ms", unit: "ms" }, BUDGETS, "swap").rel, 0.1);
   assert.equal(budgetFor({ check: "anything", metric: "x", unit: "count" }).gate, "default");
   assert.equal(budgetFor({ check: "x", metric: "y", unit: "z" }, [{ check: "q" }]), null);
-  assert.equal(budgetFor({ check: "bench.ocr", tool: "redact", metric: "cer" }, [{ tool: /^red/, abs: 2 }]).abs, 2);
+  assert.equal(budgetFor({ check: "bench.upscale", tool: "upscale", metric: "psnr_db" }, [{ tool: /^up/, abs: 2 }]).abs, 2);
   assert.equal(budgetFor({ check: "a.b", tool: null, metric: "m" }, [{ check: "a*b", tool: "-", abs: 3 }]).abs, 3);
   assert.equal(budgetTolerance({ abs: 0.01, rel: 0.1 }, 0.05), 0.01);
   assert.equal(budgetTolerance({ abs: 0.01, rel: 0.1 }, -5), 0.5);
@@ -262,8 +262,8 @@ test("resolveRef reports ambiguous prefixes", () => {
   assert.throws(() => resolveRef("abc1234", { dir, cwd: dir }), /Ambiguous/);
 });
 
-test("Clean Contacts timing uses measured bench noise at submillisecond and longer durations", () => {
-  const ms = (commit, metric, value, i) => score({ check: "bench.clean-contacts", tool: "clean-contacts", metric, unit: "ms", better: "lower",
+test("a task that runs in under a millisecond is held to the same measured noise as a longer one", () => {
+  const ms = (commit, metric, value, i) => score({ check: "bench.reframe-video", tool: "reframe-video", metric, unit: "ms", better: "lower",
     host: "ci-mac", value, git: { commit, dirty: false }, at: `2026-12-18T00:00:0${i}Z` });
   const pair = (metric, base, head) => compareScores([ms(BASE, metric, base, 0), ms(BASE, metric, base, 1)], [ms(HEAD, metric, head, 0), ms(HEAD, metric, head, 1)]).rows[0];
   // Seen in a real fixer run: 0.8 to 0.9 ms and 0.2 to 0.3 ms between two runs, both sides spread 0.
@@ -272,5 +272,5 @@ test("Clean Contacts timing uses measured bench noise at submillisecond and long
   assert.equal(pair("repeat_ms", 0.2, 0.5).status, "regressed");
   assert.equal(pair("repeat_ms", 20, 23).status, "unchanged");
   assert.equal(pair("repeat_ms", 20, 46).status, "regressed");
-  assert.equal(budgetFor({ check: "guard.bench.clean-contacts", metric: "repeat_ms", unit: "ms" }).abs, undefined);
+  assert.equal(budgetFor({ check: "guard.bench.reframe-video", metric: "repeat_ms", unit: "ms" }).abs, undefined);
 });

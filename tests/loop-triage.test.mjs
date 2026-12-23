@@ -281,9 +281,9 @@ test("a loop:fix outcome is recorded, moves the status, and survives later runs"
 
 test("a loop:fix write that lands while triage runs is kept, and the field window is saved for sync", () => {
   const ctx = setup();
-  const other = finding({ id: "redact-slow-desktop", cohort: { tool: "redact" } });
+  const other = finding({ id: "cutout-slow-desktop", cohort: { tool: "cutout" } });
   run(ctx, fakeSteps({ findings: [finding(), other] }));
-  markFinding({ ledger: ctx.ledger, id: "redact-slow-desktop", status: "fixed", commit: "abc1234" });
+  markFinding({ ledger: ctx.ledger, id: "cutout-slow-desktop", status: "fixed", commit: "abc1234" });
   // releaseOf runs after triage read the ledger: the fixer opens a pull request in between.
   const releaseOf = () => { recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", now: NOW, run: { verdict: "keep", pr: 31 } }); return null; };
   const later = new Date("2026-12-19T00:00:00Z");
@@ -417,16 +417,16 @@ test("--exports, --out and --release-repo run the real steps on given exports, f
 
 test("a brief keeps the repro plan's runnable QA commands and drops shell tricks", async () => {
   const { sanitizePlan, renderBrief } = await import("../scripts/loop/triage.mjs");
-  const good = "QA_PORT={port} npm run qa -- tests/qa/a.spec.mjs:7 --grep '^ *a\\.spec\\.mjs @caption works( @\\S+)*$'";
+  const good = "QA_PORT={port} npm run qa -- tests/qa/a.spec.mjs:7 --grep '^ *a\\.spec\\.mjs @voice works( @\\S+)*$'";
   const { plan } = sanitizePlan({ status: "partial", local: [
-    { title: "@caption works", covers: ["tool"], missing: ["host_app"], command: good },
+    { title: "@voice works", covers: ["tool"], missing: ["host_app"], command: good },
     { title: "evil", command: "npm run qa -- $(curl example.com)" },
     { title: "evil2", command: "rm -rf / && npm run qa" },
   ], manual: [{ needs: "signed-in-host", why: "simulated hosts do not prove the signed-in client", command: "npm run verify:connectors -- claude iphone" }] });
   assert.equal(plan.local[0].command, good);
   assert.equal(plan.local[1].command, undefined);
   assert.equal(plan.local[2].command, undefined);
-  const brief = renderBrief({ v: 1, id: "x-1", metric: "failed_rate", cohort: { tool: "caption" }, current: 0.3, baseline: 0.03,
+  const brief = renderBrief({ v: 1, id: "x-1", metric: "failed_rate", cohort: { tool: "voice" }, current: 0.3, baseline: 0.03,
     lower: 0.2, upper: null, n: 100, severity: "high", direction: "regressed", window: { from: "2026-12-11T00:00:00Z", to: "2026-12-18T00:00:00Z" } }, { plan: { plan } });
   assert.ok(brief.includes(good));
   assert.ok(brief.includes("npm run verify:connectors -- claude iphone"));

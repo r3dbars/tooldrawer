@@ -290,12 +290,12 @@ test("parity noise requires every total even without per-run metadata", async ()
 test("a fully skipped QA run contributes neither duration nor skip count to measured repeats", () => {
   const records = [];
   for (let i = 0; i < 5; i++) {
-    const group = { check: "qa.e2e-data", tool: null, i };
+    const group = { check: "qa.e2e-audio", tool: null, i };
     records.push(rec(A, i ? 1 : null, { ...group, metric: "passed", unit: "count", better: "higher" }),
       rec(A, i ? 0 : 1, { ...group, metric: "skipped", unit: "count", better: "none" }),
       rec(A, 100, { ...group, metric: "duration_ms" }));
-    records.push(rec(A, 1, { ...group, tool: "spreadsheet", metric: "passed", unit: "count", better: "higher" }));
+    records.push(rec(A, 1, { ...group, tool: "transcribe", metric: "passed", unit: "count", better: "higher" }));
   }
   const entries = Object.values(buildEntries(records));
-  assert.deepEqual(entries.map(e => [e.tool, e.n]), [["spreadsheet", 5]]);
+  assert.deepEqual(entries.map(e => [e.tool, e.n]), [["transcribe", 5]]);
 });

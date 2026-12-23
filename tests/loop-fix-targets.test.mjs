@@ -183,8 +183,8 @@ test("target and repeat options parse and validate", () => {
   assert.equal(o.target, TARGET);
   assert.equal(o.stepTimeoutMin, 45);
   assert.throws(() => parseArgs(["x", "--repeat", "0"]), /repeat must be a positive number/);
-  assert.deepEqual(splitTarget("bench.spreadsheet/cell_f1.dense"), ["bench.spreadsheet", "cell_f1.dense"]);
-  assert.throws(() => splitTarget("cell_f1.dense"), /--target must be/);
+  assert.deepEqual(splitTarget("bench.cutout-hard/boundary_f.hair"), ["bench.cutout-hard", "boundary_f.hair"]);
+  assert.throws(() => splitTarget("boundary_f.hair"), /--target must be/);
   assert.throws(() => run(setup(), fakeDeps(), { repeat: 12 }), /--repeat must be a whole number from 1 to 9/);
   assert.throws(() => run(setup(), fakeDeps(), { target: "nope" }), /--target must be/);
   // Rows need the target on both sides.
