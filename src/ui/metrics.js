@@ -8,11 +8,11 @@ import { returnBand } from "./return-band.js";
 import { errorFields, isScrubbedMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
   BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, ERROR_CODES, FALLBACK_REASONS,
   RUN_MARK_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
-import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
+import { CALL_LINKS, MODEL_REV_LABELS, MODEL_VARIANTS, REF_CATS, RUNTIMES, VIA_LABELS } from "../telemetry/vocab.js";
+import { wasReported } from "../telemetry/reported.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
-import { REF_CATS, VIA_LABELS, CALL_LINKS } from "../telemetry/vocab.js";
 import { entryFields, stripVia } from "../telemetry/entry.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { runEnded, resultSaved, cancelOutcomes, OUTCOME_NOTICE } from "./run-outcome.js";
@@ -1268,13 +1268,13 @@ export function begin(id, action, data = {}) {
         "unknown");
     // A failed run names its cause with the code its td_error carried, so the
     // two join without a query by run ID: the error that ended it, with the
-    // code it was reported with (code that reported a stand-in marks the error
-    // td.reported), else the run's last reported error.
+    // code it was reported with (code that reported a stand-in marks the
+    // original too), else the run's last reported error.
     let err_code;
     try {
       const [last, code] = runErrors.get(run) ?? [];
       if (!["ready", "step_complete", "cancelled"].includes(result))
-        err_code = !err || (code && (last === err || err[Symbol.for("td.reported")])) ? code : classifyError(err);
+        err_code = !err || (code && (last === err || wasReported(err))) ? code : classifyError(err);
     } catch {}
     runErrors.delete(run);
     metric("run_finished", result, {

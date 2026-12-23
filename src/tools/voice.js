@@ -13,6 +13,7 @@ import { assignExperiment } from "../ui/assignment.js";
 import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, unlinkCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
 import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
 import { cpuPolicyReason } from "../telemetry/capabilities.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
 import { voiceFrame } from "./voice-frame.js";
 import { previewBars, previewTimeline, takeBars, timedSegment } from "./voice-timeline.js";
 import { voiceMark } from "./voice-mark.js";
@@ -20,13 +21,14 @@ import { TakeCache } from "./voice-takes.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
+import { slowConnection } from "./device.js";
 import { recordedSpeech } from "./voice-samples.js";
 import { deviceSpeech } from "./device-speech.js";
 import { followWords, save, copyResult } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
 
-import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, deferVoiceDownload, recordVoiceSpeed } from "./engine.js";
+import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed } from "./engine.js";
 
 const SILENT_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -66,9 +68,6 @@ const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_m
 // Telemetry stage for a failed load or run. The engine has already set one on
 // its own errors (STAGE_BY_CODE in engine.js). This names the rest.
 const FRAME_ERRORS = ["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"];
-// An error someone already reported (the convention studio.js uses). One
-// failure is one error event, even when it reaches several catch blocks.
-const REPORTED = Symbol.for("td.reported");
 export function voiceFailStage(err, phase) {
   try {
     if (ERROR_STAGES.includes(err?.stage)) return err.stage;
@@ -225,9 +224,9 @@ export function createVoiceTool({
   // The cancel a newer request sends to the job it replaces.
   const supersededBy = err => err?.name === "AbortError" || ["aborted", "cancelled"].includes(classifyError(err));
   function failed(stage, err, extra) {
-    if (err?.[REPORTED]) return;
+    if (wasReported(err)) return;
     reportError(stage, err, { tool: "voice", model_id: modelId(), backend: knownBackend, ...extra });
-    try { if (err && typeof err === "object") err[REPORTED] = true; } catch {}
+    markReported(err);
   }
 
   // ---------- Streamed playback ----------
@@ -381,7 +380,7 @@ export function createVoiceTool({
     if (override) saved = override === "auto" ? null : override;
     const [available, reuseSmall] = await Promise.all([
       !restricted && engine.canAccelerate(),
-      !restricted && !saved && !deferVoiceDownload() && onlySmallVoiceCached(),
+      !restricted && !saved && !slowConnection() && onlySmallVoiceCached(),
     ]);
     if (token !== preferenceRevision) return;
     modelSelect.value = !available || reuseSmall || preferSmallVoice(saved) ? "small" : "fast";
@@ -395,7 +394,7 @@ export function createVoiceTool({
   function showVoiceStatus() {
     container.dataset.backend = engine.ready ? (restricted && grok() ? "JavaScript" : engine.backend) : "";
     if (engine.ready) noteBackend(container.dataset.backend);
-    onStatus?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
+    onStatus?.(engine.ready ? "Ready on this device" : slowConnection() ? "Play to download" : "On this device");
   }
   bind(modelSelect, "change", () => {
     const mode = modelSelect.value;
@@ -829,7 +828,7 @@ export function createVoiceTool({
     if (meter && isSynth) return;
     deckLeft.textContent = isSynth ? "Preparing audio…" : "";
     if (!restricted && !isSynth && !activeTake && !engine.ready &&
-        deferVoiceDownload() && trimmed && !isScript) {
+        slowConnection() && trimmed && !isScript) {
       deckHeader.hidden = false;
       deckLeft.textContent = "First play downloads the voice";
     }
@@ -851,17 +850,17 @@ export function createVoiceTool({
         if (attempt !== playRevision || take !== activeTake) return;
         if (!queue.ctx) {
           const err = Object.assign(new Error("AudioContext could not be created"), { code: "audio_context_failed" });
-          if (queue.unlockReported) err[REPORTED] = true;
+          if (queue.unlockReported) markReported(err);
           throw err;
         }
         if (queue.ctx.state !== "running") {
           const err = Object.assign(new Error("AudioContext resume blocked"), { name: "NotAllowedError", code: "autoplay_blocked" });
-          if (queue.unlockReported) err[REPORTED] = true;
+          if (queue.unlockReported) markReported(err);
           throw err;
         }
         if (!pcm?.length || take.sampleRate !== 24000) {
           const err = Object.assign(new Error("audio buffer unavailable"), { code: "decode_failed" });
-          if (!pcmTake) err[REPORTED] = true;
+          if (!pcmTake) markReported(err);
           throw err;
         }
 
@@ -1184,7 +1183,7 @@ export function createVoiceTool({
   function preloadExample() {
     const text = curText.trim();
     const script = scriptId(text);
-    if (!script || isPhonon(curVoice) || container.hidden || document.hidden || deferVoiceDownload() ||
+    if (!script || isPhonon(curVoice) || container.hidden || document.hidden || slowConnection() ||
         activeTake || isSynth || (!isStandalone() && !isConnected?.())) return;
     const voice = curVoice.id;
     if (preload?.voice === voice && preload.script === script) return;
@@ -1342,7 +1341,7 @@ export function createVoiceTool({
   function prepareOnOpen() {
     routeSettled = true;
     preloadExample();
-    if (typeof __SITE_BUILD__ !== "undefined" || restricted || container.hidden || deferVoiceDownload()) return;
+    if (typeof __SITE_BUILD__ !== "undefined" || restricted || container.hidden || slowConnection()) return;
     if (document.hidden) {
       bind(document, "visibilitychange", prepareOnOpen, { once: true });
       return;
@@ -2375,7 +2374,7 @@ export function createVoiceTool({
 
   function enterEdit() {
     device?.stop();
-    if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !deferVoiceDownload()) grokVoice.hintVoice();
+    if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !slowConnection()) grokVoice.hintVoice();
     cancelSynthesis(!!preparation?.background);
     pausePlayback();
     const h = reader.offsetHeight;
@@ -2658,7 +2657,7 @@ export function createVoiceTool({
       if (isStandalone() || isConnected?.()) prepareOnOpen();
       // A chat names its tool after the handshake. Until then, start only a
       // model this browser has already stored. Another tool cancels it.
-      else if (chat && !restricted && !deferVoiceDownload()) selection.then(() => !isAlt(curVoice) && choice === selection && engine.warm())
+      else if (chat && !restricted && !slowConnection()) selection.then(() => !isAlt(curVoice) && choice === selection && engine.warm())
         .then(() => { if (engine.ready && !isSynth && !preparation) showVoiceStatus(); });
       requestAnimationFrame(() => {
         resize();
@@ -2772,7 +2771,7 @@ export function createVoiceTool({
         if (isEditing) exitEdit();
         invalidateTake(true);
         if (typeof __SITE_BUILD__ === "undefined" && host && chatDraft && !scriptId() &&
-            grokPhone() && !document.hidden && !container.hidden && !deferVoiceDownload()) grokVoice.hintVoice();
+            grokPhone() && !document.hidden && !container.hidden && !slowConnection()) grokVoice.hintVoice();
         lookAhead();
       }
     },

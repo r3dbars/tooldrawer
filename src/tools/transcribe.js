@@ -1,4 +1,5 @@
 import { allowDownload, sampleBucket } from "./model-storage.js";
+import { handheld } from "./device.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon, revealSendError } from "../ui/components/controls.js";
 import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
@@ -176,8 +177,7 @@ export function createTranscribeTool({
   // which needs no microphone permission in the card. iOS only offers video
   // capture to web pages; the transcript uses the sound track.
   let captureInput = $("#tx-capture");
-  const phone = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const phone = handheld();
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel") captureInput.accept = "video/*";
   const canCapture = () => phone && !isStandalone();
   let micBlocked = false;

@@ -4,6 +4,7 @@
 // names or browser messages.
 import { modelTimer, reportError } from "../../ui/metrics.js";
 import { ERROR_CODES, modelLabels } from "../../telemetry/vocab.js";
+import { markReported } from "../../telemetry/reported.js";
 
 // The versions in /edit-video-runtime/. Transformers.js is built from one commit
 // (scripts/edit-video-runtime.mjs) and this is the version that commit names.
@@ -31,7 +32,6 @@ const CODE_OF = {
   model_fetch: "fetch_failed", model_session: "session_failed", model_infer: "inference_failed", worker: "worker_failed",
 };
 const STEPS = ["fetch_start", "cache_hit", "cache_miss", "fetch_done", "session_created", "ready", "first_infer"];
-const REPORTED = Symbol.for("td.reported");
 const known = (list, value) => typeof value === "string" && Object.hasOwn(list, value);
 
 // One job's reports. A worker lives for one job, so every load is a cold one.
@@ -105,7 +105,7 @@ export function watchLoads(tool = "edit-video", { main = "speech", models = MODE
       if (ended) return;
       report(error);
       // The drawer shows this error and must not report it again.
-      try { Object.defineProperty(error, REPORTED, { value: true }); } catch {}
+      markReported(error);
       close();
     },
     close,

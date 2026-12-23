@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { installDelivery } from "../src/tools/delivery.js";
 import { makeWorker } from "../src/tools/engine-runtime.js";
 import { infer } from "../src/tools/inference.js";
-import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload } from "../src/tools/engine.js";
+import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed } from "../src/tools/engine.js";
 import { canCompile, diagnostics, recordBlock } from "../src/tools/capabilities.js";
 import { VERSION } from "../src/version.js";
 
@@ -195,10 +195,6 @@ test("engine memoizes WebGPU adapter probes per navigator.gpu and preserves cach
   });
   assert.equal(await createEngine("voice").canAccelerate(), false);
   assert.equal(probes2, 1);
-
-  assert.equal(deferVoiceDownload({ effectiveType: "4g", saveData: false }), false);
-  assert.equal(deferVoiceDownload({ effectiveType: "3g", saveData: false }), true);
-  assert.equal(deferVoiceDownload({ effectiveType: "4g", saveData: true }), true);
 
   let raw = null;
   Object.defineProperty(globalThis, "localStorage", {

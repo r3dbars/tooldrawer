@@ -1,9 +1,10 @@
 import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
 import { hostChoice } from "./host-choice.js";
+import { limitedDevice } from "./device.js";
 import { modelBucket } from "./model-storage.js";
-import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason, mirrorReason } from "../telemetry/vocab.js";
-import { modelLabels } from "../telemetry/vocab.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason, mirrorReason, modelLabels } from "../telemetry/vocab.js";
+import { markReported } from "../telemetry/reported.js";
 import { cpuPolicyReason, gpuVendor, noteBackend, relayedAdapter, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
 
 const gpuCache = new WeakMap();
@@ -12,7 +13,6 @@ const KOKORO = "Kokoro-82M-v1.0-ONNX";
 const MAIN = "/resolve/main/";
 const SMALL = "onnx/model_quantized.onnx";
 const FULL = "onnx/model.onnx";
-const MOBILE = /Android|iPhone|iPad|iPod/;
 const QUOTA = "QuotaExceededError";
 const connMsg = s => s + " Check your connection and try again.";
 const localMsg = s => "The local " + s;
@@ -27,9 +27,6 @@ const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "co
   "tls_failed", "http_408", "http_429", "http_500", "http_502", "http_503", "http_504", "http_5xx"]);
 const BLOCKED = new Set(["cors_blocked", "csp_blocked", "blocked_by_client", "redirect_blocked", "sandbox_blocked", "security_error"]);
 const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"]);
-// Callers skip an error the engine already reported (voice.js, transcribe.js, studio.js).
-const REPORTED = Symbol.for("td.reported");
-const markReported = e => safe(() => { if (e && typeof e === "object") e[REPORTED] = true; });
 // Where a failure happened, from its fixed code. The first match wins. It also
 // decides the second try: retriesDownload() needs a dropped download at model_fetch.
 const STAGE_BY_CODE = [
@@ -84,8 +81,7 @@ function noteWebGPU(code, message, raw, sink, who = {}) {
 // Extra workers for the rest of a long clip. Desktop-class
 // devices only, matching the cached warm-up rules, with a core left free.
 export const helperCount = (left, n = navigator) =>
-  MOBILE.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8 ? 0
-    : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
+  limitedDevice(n) ? 0 : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
 
 // Q8 Moonshine measured faster on WASM. Phones and tablets keep the voice on
 // the CPU. Only code in scripts/ passes allowIPhoneGPU: the GPU crashed the
@@ -115,11 +111,6 @@ function voiceBackend(allowIPhoneGPU, sink, who) {
       return { gpu: false, reason: "no_adapter" };
     }
   })()).get(gpu);
-}
-
-// A preference never bypasses the adapter check in the voice panel.
-export function deferVoiceDownload(c = navigator.connection) {
-  return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
 }
 
 // Only store relative processing time, never text, audio or device identifiers.
@@ -606,10 +597,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     // because the caller already chose to split a job across workers. Resolves true, false when the model did not start, or undefined
     // when there was nothing to do.
     async warm(helper = false) {
-      const n = navigator, busy = () => ready || pending || warming || (!helper && document.hidden);
-      if (busy() || (!helper && (
-          n.connection?.saveData || (n.deviceMemory || 8) < 8 ||
-          MOBILE.test(n.userAgent) || n.maxTouchPoints > 1))) return;
+      const busy = () => ready || pending || warming || (!helper && document.hidden);
+      if (busy() || (!helper && (navigator.connection?.saveData || limitedDevice()))) return;
       const revision = generation;
       try {
         const [gpu, cache, { models }] = await Promise.all([

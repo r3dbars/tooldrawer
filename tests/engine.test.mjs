@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { createEngine as makeEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload, modelError } from "../src/tools/engine.js";
+import { createEngine as makeEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, modelError } from "../src/tools/engine.js";
 import { splitSentences } from "../src/tools/voice.js";
 
 // An engine waits a minute after its last run before it drops the model. Clear it, or this file lives that long.
@@ -249,13 +249,6 @@ test("split long text without truncating words or splitting surrogate pairs", ()
   assert.equal(splitSentences(token).join(""), token);
   assert.ok(splitSentences(token).every(s => s.isWellFormed()));
   assert.deepEqual(splitSentences("One. Two! Three?"), ["One.", "Two!", "Three?"]);
-});
-
-test("data saver and slow connections wait for Play, even with a GPU", () => {
-  for (const effectiveType of ["slow-2g", "2g", "3g"])
-    assert.equal(deferVoiceDownload({ effectiveType }), true);
-  assert.equal(deferVoiceDownload({ saveData: true }), true);
-  assert.equal(deferVoiceDownload({ effectiveType: "4g", downlink: 1.65 }), false);
 });
 
 test("automatic voice selection learns from real-time rates and backs off after GPU failure", t => {

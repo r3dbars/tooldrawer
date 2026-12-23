@@ -1,3 +1,5 @@
+import { slowConnection } from "./device.js";
+
 // Decimal MB sent over the network for the whole first download, including the
 // Upscaler's runtime. The transfer meter counts unpacked bytes, and says so.
 // Unknown sizes always require permission. tests/tool-facts.test.mjs compares
@@ -24,15 +26,13 @@ export function deferModel(key) {
   try { localStorage.setItem(preference(key), "1"); } catch {}
 }
 
-// Nothing loads by itself on these, not even a saved copy: its runtime may
-// have left the browser's cache.
-export const slow = connection => !!connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType);
-
 // Too large or multi-file to fetch before someone has chosen a file, on any connection.
 const onFirstUse = new Set(["edit-video", "reframe-video"]);
 
+// On a slow connection nothing loads by itself, not even a saved copy: its
+// runtime may have left the browser's cache.
 export function automatic(key, connection, online = true) {
-  if (onFirstUse.has(key) || manual.has(key) || !online || requiresPermission(downloadMB[key]) || slow(connection)) return false;
+  if (onFirstUse.has(key) || manual.has(key) || !online || requiresPermission(downloadMB[key]) || slowConnection(connection)) return false;
   try { return localStorage.getItem(preference(key)) !== "1"; }
   catch { return true; }
 }

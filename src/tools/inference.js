@@ -4,9 +4,11 @@ import { gpuUpscaleFailed, upscaleGpuScript, upscaleRunner } from "./upscale-gpu
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
 import { hostChoice } from "./host-choice.js";
+import { handheld } from "./device.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, classifyError, gpuReason, modelLabels } from "../telemetry/vocab.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
 
 // A worker's delivery switched download hosts: the fixed reason, for the
 // load's ready mark. Anything unexpected becomes "other".
@@ -38,7 +40,6 @@ export const LABELS_OF = {
     : modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
   "upscale-gpu": modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT_GPU),
 };
-const REPORTED = Symbol.for("td.reported");
 const report = (stage, error, data) => { try { reportError(stage, error, data); } catch {} };
 // A worker's error with the fixed fields it sent (name, stage, status, code).
 // Workers spell them errorStage/errorStatus/errorCode or stage/status/code.
@@ -221,7 +222,6 @@ function workerScript(type, models) {
   ], { type: "text/javascript" }));
   return scripts.get(type);
 }
-const handheld = n => /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1);
 // Threads for an isolated page: up to 4, leaving half the cores free. Phones and
 // tablets stay at 2 until more is tested on a physical one.
 export const cutoutThreads = (n = navigator) =>
@@ -385,7 +385,7 @@ function loadClock(ctx, type) {
       safe(() => {
         const named = /^model_(fetch|cache|verify|decode|session|infer)$|^worker$/.test(error?.stage) && error.stage;
         clock.fail(error, stage || named || "model_fetch", { tool, ...((ctx.preloadOnly || gpuRecovers(type, error)) && { fallback: true }) });
-        if (error && typeof error === "object" && !error[REPORTED]) Object.defineProperty(error, REPORTED, { value: true });
+        markReported(error);
       });
       return true;
     },
@@ -469,9 +469,7 @@ export async function infer(ctx, type, input) {
     const unreadable = () => {
       const info = { name: "DataCloneError", code: "worker_failed" };
       if (!cold.fail(info, "worker")) report("worker", info, tags);
-      const error = Object.assign(new Error("Could not read the local result. Try again."), { code: "worker_failed", stage: "worker" });
-      Object.defineProperty(error, REPORTED, { value: true });
-      reject(error);
+      reject(markReported(Object.assign(new Error("Could not read the local result. Try again."), { code: "worker_failed", stage: "worker" })));
     };
     arm();
     main.onerror = blocked;
@@ -559,7 +557,7 @@ async function onGpu(ctx, cpu, input) {
     } catch (error) {
       if (ctx.signal.aborted || !gpuRecovers(type, error)) throw error;
       const stage = ERROR_STAGES.includes(error?.stage) ? error.stage : "model_infer";
-      if (!error?.[REPORTED]) report(stage, error, { tool, model_id: modelOf(type), backend: "webgpu", fallback: true });
+      if (!wasReported(error)) report(stage, error, { tool, model_id: modelOf(type), backend: "webgpu", fallback: true });
       ctx.warm = false;
       // A waiting session can lose its device, for example while a laptop
       // sleeps. Start a new one before giving up on this GPU.

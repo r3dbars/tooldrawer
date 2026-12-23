@@ -9,6 +9,7 @@ import {
   probeCapabilities, noteCapabilities, noteBackend, resetCapabilities, gpuVendor,
 } from "../src/telemetry/capabilities.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
+import { slowConnection } from "../src/tools/device.js";
 import { stripUnsafeFields, validEvent, eventSchema } from "../src/worker/event-schema.js";
 import { BASIC_FIELD_SET } from "../src/telemetry/basic.js";
 import { CPU_REASONS, GPU_LIMIT_BANDS, STORAGE_BANDS } from "../src/telemetry/vocab.js";
@@ -116,8 +117,7 @@ test("adapter facts keep the vendor bucket, two features and two bands, never ra
   assert.equal(gpuVendor({ vendor: "nvidia" }), "nvidia");
 });
 
-test("the CPU policy names its reason, first match first", async t => {
-  const { deferVoiceDownload } = await engineModule(t);
+test("the CPU policy names its reason, first match first", () => {
   const cases = [
     [{ ...DESKTOP }, undefined],
     [{ ...DESKTOP, connection: { saveData: true }, deviceMemory: 2 }, "save_data"],
@@ -136,8 +136,8 @@ test("the CPU policy names its reason, first match first", async t => {
   for (const [nav, reason] of cases) {
     assert.equal(cpuPolicyReason(nav), reason, JSON.stringify(nav));
     assert.ok(reason === undefined || CPU_REASONS.includes(reason));
-    // The network reasons are exactly the voice panel's download deferral.
-    assert.equal(["save_data", "slow_net"].includes(reason), deferVoiceDownload(nav.connection), JSON.stringify(nav));
+    // The network reasons are exactly the connections on which nothing loads by itself.
+    assert.equal(["save_data", "slow_net"].includes(reason), slowConnection(nav.connection), JSON.stringify(nav));
   }
   const iphone = { ...DESKTOP, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)", platform: "iPhone" };
   assert.equal(cpuPolicyReason(iphone, { allowIPhoneGPU: true }), undefined, "only code in scripts/ asks for an iPhone GPU");

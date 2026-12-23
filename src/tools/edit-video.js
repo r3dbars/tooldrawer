@@ -8,6 +8,7 @@ import { actionKey, glyph } from "../ui/components/controls.js";
 import { formatTenths, formatTime } from "../ui/components/clock.js";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { control, reportError } from "../ui/metrics.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
 import { precisePieces, keptLength } from "./edit-video/cuts.js";
 import { createPlayer } from "./edit-video/player.js";
 import { createEdits } from "./edit-video/edits.js";
@@ -17,14 +18,13 @@ import { MAX_VIDEO_MINUTES } from "./limits.js";
 const RATE = 16000, LIMIT = MAX_VIDEO_MINUTES * 60;
 const fail = (message, code) => Object.assign(new Error(message), { code, plain: true });
 export const tooLong = () => fail(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, "too_large");
-const REPORTED = Symbol.for("td.reported");
 // Reports a failure to read or save the video at its own stage and passes it on.
 // The mark stops the drawer, which shows the message, from reporting it again.
 export const failedAt = (stage, site, signal) => error => {
-  if (!signal.aborted && error && typeof error === "object" && !error[REPORTED]) {
+  if (!signal.aborted && error && typeof error === "object" && !wasReported(error)) {
     const unread = /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(error.name);
     reportError(unread ? "input_read" : stage, error, { tool: "edit-video", ...site });
-    try { Object.defineProperty(error, REPORTED, { value: true }); } catch {}
+    markReported(error);
   }
   throw error;
 };

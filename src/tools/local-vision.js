@@ -1,31 +1,15 @@
 import { el, line, button, encodePng, outputName, save, scrollSafe } from "./controls.js";
 import { cutoutOnGpu, infer } from "./inference.js";
 import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
+import { limitedDevice } from "./device.js";
 import { control, reportError } from "../ui/metrics.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
 
-// Telemetry helpers. Each failure is reported once with the original error, and
-// callers that catch an error thrown here can skip it with alreadyReported().
-const reportedErrors = new WeakSet();
-// The drawer skips errors marked with this symbol.
-const REPORTED = Symbol.for("td.reported");
-export function alreadyReported(err) {
-  return !!err && typeof err === "object" && (reportedErrors.has(err) || !!err[REPORTED]);
-}
-// Mark an error as reported here and for the drawer, so it is never sent twice.
-export function markReported(err) {
-  try {
-    if (err && typeof err === "object") {
-      reportedErrors.add(err);
-      if (!err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true });
-    }
-  } catch {}
-  return err;
-}
 // Report `err` at `stage` unless it was already reported. `thrown` is the
 // product error that carries on to the caller when `err` only describes it.
 export function reportOnce(stage, err, data, thrown = err) {
   try {
-    if (alreadyReported(thrown) || alreadyReported(err)) return;
+    if (wasReported(thrown) || wasReported(err)) return;
     markReported(thrown);
     markReported(err);
     const quiet = err?.name === "AbortError" || thrown?.name === "AbortError";
@@ -166,10 +150,6 @@ function isHeicOrAvif(source, bytes) {
   return /^image\/(heic|heif|avif)/i.test(source?.type || "") || /\.(heic|heif|avif)$/i.test(source?.name || "");
 }
 
-function mobileDevice(n = globalThis.navigator) {
-  return !!n && (/Android|iPhone|iPad|iPod/.test(n.userAgent || "") || n.maxTouchPoints > 1 || n.deviceMemory < 8);
-}
-
 // Image Upscaler's limit in words, for both of its messages.
 export const UPSCALE_LIMIT = `up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total`;
 
@@ -194,9 +174,9 @@ async function precheck(source, validateSize, maxPixels) {
   // header did not expose dimensions, reject large HEIC/AVIF or huge
   // unknown-header files before decoding them into mobile RAM.
   if (maxPixels > 0 && maxPixels <= 1e6 && source?.size > 0) {
-    const mobile = mobileDevice();
+    const limited = limitedDevice();
     const heicAvif = isHeicOrAvif(source, bytes);
-    const limit = heicAvif ? (mobile ? 1e6 : 2e6) : mobile ? 2e6 : Infinity;
+    const limit = heicAvif ? (limited ? 1e6 : 2e6) : limited ? 2e6 : Infinity;
     if (source.size > limit) {
       throw Object.assign(
         new Error(`This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG or WebP (${UPSCALE_LIMIT}).`),

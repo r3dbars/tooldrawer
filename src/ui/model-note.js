@@ -2,7 +2,8 @@ import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
-import { automatic, deferModel, downloadMB, slow, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket } from "../tools/model-storage.js";
+import { automatic, deferModel, downloadMB, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket } from "../tools/model-storage.js";
+import { slowConnection } from "../tools/device.js";
 
 // Typical model transfers. The upscaler includes the local browser runtime.
 const models = {
@@ -193,7 +194,7 @@ export function showModelNote(id, bar, instance) {
   async function start(chosen) {
     const tool = instance(), download = automatic(selected, navigator.connection, navigator.onLine);
     if (running || (attempted && !chosen) || document.hidden || deleting || !note.isConnected || !tool?.preloadModel ||
-        tool.modelBusy || tool.modelReady || !(download || (saved && !slow(navigator.connection)))) return;
+        tool.modelBusy || tool.modelReady || !(download || (saved && !slowConnection()))) return;
     attempted = true;
     const controller = running = new AbortController();
     if (!saved) remove.hidden = true;

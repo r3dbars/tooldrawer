@@ -1,20 +1,15 @@
 import { allowDownload, downloadMB } from "./model-storage.js";
+import { slowConnection } from "./device.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
 import { canEditVideo } from "./edit-video/support.js";
 import { canReframeVideo } from "./reframe-video/support.js";
-
-function deferWarm(c = navigator.connection) {
-  return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
-}
-
 import { el, button, line, editGuard, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
-// A tool that already reported its error at a more specific stage marks it
-// so the drawer does not report the same failure twice.
-const REPORTED = Symbol.for("td.reported");
+import { wasReported } from "../telemetry/reported.js";
+
 // Plain words for the entry screen. Model names belong in How it works.
 export function downloadHint(tool) {
   const size = String(tool.size || "");
@@ -414,7 +409,8 @@ export function mountDrawer(tool, options) {
         const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
           (videoTool && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message));
         try {
-          if (!e?.[REPORTED]) {
+          // The tool may have reported it already, at a more specific stage.
+          if (!wasReported(e)) {
             const stage = blocked ? "run"
               : e?.name === "EncodingError" ? "input_decode"
               : !face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name) ? "input_read"
@@ -590,7 +586,7 @@ export function mountDrawer(tool, options) {
       // Let the panel paint first. Skip on data saver and slow connections.
       const opened = activation;
       if (key) warmTimer = setTimeout(() => {
-        if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
+        if (opened !== activation || document.hidden || slowConnection() || !canCompile()) return;
         // A job is already loading the model. Keep its worker, not a second one.
         if (job) return hold(key);
         const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
