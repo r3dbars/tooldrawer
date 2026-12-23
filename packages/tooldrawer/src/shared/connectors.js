@@ -92,7 +92,7 @@ export const CLIENT_COMMANDS = Object.freeze({
   },
   codex: { remote: "codex mcp add " + REMOTE_NAME + " --url " + HOSTED_MCP_URL, local: "codex mcp add " + LOCAL_NAME + " -- " + LOCAL_MCP_COMMAND },
   gemini: { remote: "gemini mcp add -s user --transport http " + REMOTE_NAME + " " + HOSTED_MCP_URL, local: "gemini mcp add -s user " + LOCAL_NAME + " " + LOCAL_MCP_COMMAND },
-  openclaw: { local: "openclaw mcp add " + LOCAL_NAME + " --command npx" + LOCAL_STDIO.args.map(arg => " --arg " + arg).join("") + " --connect-timeout 60" },
+  openclaw: { local: "openclaw mcp add " + LOCAL_NAME + " --command npx" + LOCAL_STDIO.args.map(arg => " --arg " + arg).join("") + " --connect-timeout 60 --timeout 1800" },
 });
 const cliRow = (id, name, side) => ({ id, name, cmd: CLIENT_COMMANDS[id][side] });
 export const CLI_COMMANDS = [

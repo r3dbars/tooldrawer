@@ -192,7 +192,7 @@ gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=
       <h3 id="h-openclaw">OpenClaw</h3>
       <p>Paste this into your terminal. The first line downloads about 160 MB once.</p>
       <div class="code"><pre id="cmd-openclaw"><code>npx -y --ignore-scripts tooldrawer@latest --version
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60</code></pre></div>
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60 --timeout 1800</code></pre></div>
       <details><summary>Check the connection</summary><p class="check">Run <code>openclaw mcp probe</code>. Look for <code>tooldrawer-local</code>.</p></details>
     </section>
     <section class="panel" id="stdio" data-client="Another MCP client" aria-labelledby="h-stdio">

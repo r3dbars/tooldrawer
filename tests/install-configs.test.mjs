@@ -68,6 +68,12 @@ test("the catalog covers every client, cites official docs and says how each ent
   assert.equal(clientSetup("chatgpt").local, null, "ChatGPT has no local servers");
 });
 
+test("OpenClaw gives long recordings more time than server startup", () => {
+  const command = clientSetup("openclaw").local.command;
+  assert.match(command, / --connect-timeout 60\b/);
+  assert.match(command, / --timeout 1800\b/);
+});
+
 test("every config, command and file snippet reaches the right server", () => {
   for (const client of CLIENT_SETUP) {
     for (const [side, entry] of sides(client)) {

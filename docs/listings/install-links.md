@@ -385,7 +385,7 @@ Check: `gemini mcp list`
 **Local** · run here
 
 ```sh
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60 --timeout 1800
 ```
 
 Check: `openclaw mcp probe`

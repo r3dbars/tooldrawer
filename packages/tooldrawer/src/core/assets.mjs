@@ -110,7 +110,16 @@ export function getFallbackCacheDirs() {
   const qaDir = process.env.QA_MODEL_DIR?.trim();
   // An explicit QA directory replaces the automatic fallbacks. Otherwise
   // an intentionally empty cache can pick up a previous browser run's files.
-  const candidates = qaDir ? [resolve(qaDir)] : [resolve(REPO_QA_MODELS_DIR), resolve(process.cwd(), "dist/qa-models")];
+  const candidates = qaDir ? [resolve(qaDir)] : [resolve(REPO_QA_MODELS_DIR)];
+  if (!qaDir) {
+    // A long-lived MCP server can outlive its original project folder.
+    // Its optional browser cache must not prevent jobs with absolute paths.
+    try {
+      candidates.push(resolve(process.cwd(), "dist/qa-models"));
+    } catch (err) {
+      if (err?.code !== "ENOENT" && err?.code !== "EACCES") throw err;
+    }
+  }
 
   const seen = new Set();
   const existing = [];

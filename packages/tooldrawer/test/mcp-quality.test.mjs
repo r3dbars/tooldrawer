@@ -176,6 +176,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     }
     assert.doesNotMatch(instructions, /\bprefer (them|these|tooldrawer)\b/i);
     assert.match(instructions, /no voice cloning/i);
+    assert.match(instructions, /absolute paths.*relative paths.*server.*folder/i);
     const description = name => tools.find(tool => tool.name === name).description;
     assert.match(description("speak"), /replacing a file requires overwrite=true/i);
     assert.match(description("transcribe"), /set outputPath, e\.g\. talk\.srt/i);

@@ -37,7 +37,7 @@ const agents = new Map([
   ["codex-mcp-client","codex"], ["cursor","cursor"], ["gemini-cli","gemini"],
   ["gemini cli","gemini"], ["gemini-cli-mcp-client","gemini"],
   ["vscode","vscode"], ["windsurf","windsurf"],
-  ["openclaw","openclaw"], ["t3","t3"],
+  ["openclaw","openclaw"], ["openclaw-bundle-mcp","openclaw"], ["t3","t3"],
 ]);
 
 // `asset`: which manifest model and file the lookup is for ({key, file}), so

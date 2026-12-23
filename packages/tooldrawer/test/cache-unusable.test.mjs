@@ -6,6 +6,21 @@ import { join } from "node:path";
 import { errorCode } from "../src/core/reasons.mjs";
 import { getFallbackCacheDirs } from "../src/core/assets.mjs";
 
+test("a persistent server can still find models after its start folder is removed", (t) => {
+  const previous = process.env.QA_MODEL_DIR;
+  delete process.env.QA_MODEL_DIR;
+  t.after(() => {
+    if (previous !== undefined) process.env.QA_MODEL_DIR = previous;
+  });
+  const failure = Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
+  const mock = t.mock.method(process, "cwd", () => { throw failure; });
+  assert.ok(Array.isArray(getFallbackCacheDirs()));
+  assert.ok(mock.mock.callCount() > 0);
+  // An explicitly named absolute fallback never depends on a task directory.
+  process.env.QA_MODEL_DIR = tmpdir();
+  assert.deepEqual(getFallbackCacheDirs(), [join(tmpdir(), ".")]);
+});
+
 test("an explicit QA cache isolates cold starts from a warm checkout", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "td-qa-fallback-"));
   const cwd = process.cwd(), previous = process.env.QA_MODEL_DIR;

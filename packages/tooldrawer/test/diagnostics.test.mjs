@@ -47,6 +47,9 @@ test("reports are optional, isolated, content-free and best effort", async t => 
   await measure("speak","0.4.1","gemini-cli-mcp-client",false,run);
   assert.equal(events.at(-1).agent, "gemini");
   assert.doesNotMatch(JSON.stringify(events), /gemini-cli-mcp-client/);
+  await measure("speak","0.4.1","openclaw-bundle-mcp",false,run);
+  assert.equal(events.at(-1).agent, "openclaw");
+  assert.doesNotMatch(JSON.stringify(events), /openclaw-bundle-mcp/);
   for (const e of events) {
     assert.ok(BANDS.includes(e.return_band), e.return_band);
     // Every string is a fixed label or the package version. No free text.
