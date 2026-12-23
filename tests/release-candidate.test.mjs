@@ -3,8 +3,9 @@
 // scripts, and both stop in seconds when a checkout cannot run the checks.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { score } from "../scripts/loop/contracts.mjs";
@@ -141,6 +142,25 @@ test("candidate: three slots left by a crashed job do not hold it up", async t =
   await candidate(c.opts({ port: 9401, waitMs: 300, slot: undefined }));
   assert.equal(c.runs.length, 1);
   assert.match(c.logs.join("\n"), /slots are taken; waiting\.\nslot-1: crashed pid \d+ \(gone\), held/);
+});
+
+test("candidate: SIGTERM stops the running step and what it started, starts no other, and frees the slot", async () => {
+  const cwd = tmp(), home = tmp(), put = (f, body) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), body); };
+  // Like the real check: a handler that cannot run while a synchronous child blocks the process.
+  put("scripts/check.mjs", `import { spawnSync } from "node:child_process"; process.once("SIGTERM", () => process.exit(1));
+    spawnSync(process.execPath, ["-e", "console.log('check runs'); setTimeout(() => {}, 30000)"], { stdio: "inherit" });`);
+  put("tests/discovery-bench.mjs", 'console.log("discovery runs");');
+  const run = spawn(process.execPath, ["--input-type=module", "-e", `import { main } from ${JSON.stringify(new URL("../scripts/loop/candidate-scores.mjs", import.meta.url).href)};
+    process.exitCode = await main([], { cwd: ${JSON.stringify(cwd)}, git: (...a) => a[0] === "status" ? "" : "${HEAD}", load: () => ${JSON.stringify([...have.parity(HEAD), ...have["qa-required"](HEAD), ...have["local-package"](HEAD)])},
+      metrics: {}, deps: () => [], save() { console.log("saved"); } });`], { env: { ...process.env, TOOLDRAWER_LOOP_HOME: home } });
+  let out = "", sent = 0;
+  run.stdout.on("data", d => { out += d; if (!sent && /check runs/.test(out)) { sent = Date.now(); run.kill("SIGTERM"); } });
+  const [code] = await once(run, "close");
+  assert.equal(code, 130, out);
+  assert.ok(Date.now() - sent < 15000, "the step went on");
+  assert.doesNotMatch(out, /discovery runs|saved/);
+  assert.match(out, /Stopped by SIGTERM during check\./);
+  assert.deepEqual(readdirSync(join(home, "locks")), []);
 });
 
 test("candidate: a checkout that cannot run the checks fails in seconds with the fix, before taking a slot", async () => {

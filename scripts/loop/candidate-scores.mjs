@@ -12,7 +12,7 @@
 //
 // `npm run release` prints this command when the candidate is missing scores. It never runs the
 // bench itself: the bench is heavy and must wait for a slot, which a release must not.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { realpathSync } from "node:fs";
@@ -59,13 +59,21 @@ export async function freePort() {
   return port;
 }
 
-const defaultRun = (cmd, args, { cwd, env }) => spawnSync(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: "inherit" }).status ?? 1;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+// Resolves the exit status. The command leads its own process group, so a signal also reaches what it started.
+const defaultRun = (cmd, args, { cwd, env }) => new Promise(done => {
+  const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: "inherit", detached: true });
+  const forward = sig => { try { process.kill(-child.pid, sig); } catch { /* it just ended */ } };
+  const end = status => { for (const sig of SIGNALS) process.off(sig, forward); done(status); };
+  for (const sig of SIGNALS) process.on(sig, forward);
+  child.on("error", () => end(1)).on("exit", code => end(code ?? 1));
+});
 const fmtMs = ms => ms >= 60000 ? `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s` : `${Math.round(ms / 1000)} s`;
 
 /**
  * Fill in the candidate's missing scores. Every dependency is injectable. Returns
  * { ok, head, missingBefore, missingAfter, steps, saved, ms, refused }.
- * refused: "dirty", "head-moved" or "preflight"; ok is true only when nothing required is missing.
+ * refused: "dirty", "head-moved", "stopped" or "preflight"; ok is true only when nothing required is missing.
  */
 export async function candidate({ cwd = ROOT, port, dryRun = false, inSlot = false, owner, waitMs = 45 * 60000,
   git = gitRunner(cwd), run = defaultRun, load = commit => loadScores(commit, { dist: scoresDir() }), save = commit => saveCommit(commit),
@@ -106,8 +114,9 @@ export async function candidate({ cwd = ROOT, port, dryRun = false, inSlot = fal
   // A long run looks for a free slot less often than most, so short jobs go first.
   const { release } = inSlot ? { release() {} } : await slot({ owner: owner ?? `score:candidate ${head.slice(0, 7)}`, timeoutMs: waitMs, pollMs: 25000,
     onWait: slots => log(waitingFor(slots)) });
-  const onSignal = () => { release(); process.exit(1); };
-  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, onSignal);
+  let stopped = null;
+  const onSignal = sig => { stopped = sig; };
+  for (const sig of SIGNALS) process.on(sig, onSignal);
   const where = () => {
     const now = git("rev-parse", "HEAD");
     if (now !== head) return `HEAD moved from ${head.slice(0, 7)} to ${now.slice(0, 7)}`;
@@ -124,8 +133,9 @@ export async function candidate({ cwd = ROOT, port, dryRun = false, inSlot = fal
       const args = s.id === "bench" ? candidatePlan(still, { port }).find(p => p.id === "bench").args : s.args;
       log(`\n== ${s.id}: ${still.map(c => c.id).join(", ")}`);
       const t = clock();
-      const status = run(s.cmd, args, { cwd, env: s.env });
+      const status = await run(s.cmd, args, { cwd, env: s.env });
       result.steps.push({ id: s.id, checks: still.map(c => c.id), status, ms: clock() - t });
+      if (stopped) { result.refused = "stopped"; log(`Stopped by ${stopped} during ${s.id}. No other step was started. Run ${CANDIDATE_COMMAND} again for what is missing.`); break; }
     }
     if (!result.refused) {
       const moved = where();
@@ -133,7 +143,7 @@ export async function candidate({ cwd = ROOT, port, dryRun = false, inSlot = fal
     }
     if (!result.refused) result.saved = save(head);
   } finally {
-    for (const sig of ["SIGINT", "SIGTERM"]) process.off(sig, onSignal);
+    for (const sig of SIGNALS) process.off(sig, onSignal);
     release();
   }
   result.missingAfter = missing();
@@ -163,7 +173,7 @@ export async function main(argv, io = {}) {
     const r = await candidate({ ...io, log, port: values.port == null ? undefined : Number(values.port), dryRun: values["dry-run"],
       inSlot: values["in-slot"], owner: values.owner, waitMs: wait * 60000 });
     if (values["dry-run"]) return 0;
-    return r.ok ? 0 : r.refused ? 2 : 1;
+    return r.ok ? 0 : r.refused === "stopped" ? 130 : r.refused ? 2 : 1;
   } catch (e) { error(e.message); return 2; }
 }
 
