@@ -161,7 +161,7 @@ const PROGRESS_MS = 1000;
 
 // Run a job and tell the client it is alive: one notification a second while it
 // runs, if the call asked for progress, and a note when it fetched a model.
-async function withProgress({ _meta, sendNotification } = {}, run) {
+async function withProgress({ _meta, sendNotification, signal } = {}, run) {
   let message = "Waiting for the local worker";
   let downloaded = false;
   const onProgress = (event) => {
@@ -184,6 +184,11 @@ async function withProgress({ _meta, sendNotification } = {}, run) {
       reply.content[0].text = JSON.stringify(reply.structuredContent);
     }
     return reply;
+  } catch (err) {
+    // The SDK may pass an arbitrary client string to AbortController.abort().
+    // A queued call throws that value directly when it gets its turn.
+    if (signal?.aborted && err === signal.reason) throw new DOMException("Call cancelled.", "AbortError");
+    throw err;
   } finally {
     clearInterval(timer);
   }

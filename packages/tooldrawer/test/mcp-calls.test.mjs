@@ -11,6 +11,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import sharp from "sharp";
 import { createMcpServer } from "../src/mcp-server.mjs";
+import { createJobs } from "../src/core/jobs.mjs";
+import { errorCode } from "../src/core/reasons.mjs";
 
 // Quiet mono noise: enough for clean-audio, whose model ships with the package.
 function noiseWav(seconds, seed = 1) {
@@ -88,6 +90,40 @@ describe("MCP calls", () => {
     assert.equal(written.length, 2, "a changed file cannot be reused");
     assert.equal(fresh.structuredContent.path, written[1]);
     assert.equal(await readFile(written[0], "utf8"), "changed by someone else");
+  });
+
+  it("reports a client cancellation without including its reason", async (t) => {
+    const env = { ...process.env }, rows = [];
+    t.after(async () => { process.env = env; await reconnect(); });
+    delete process.env.DO_NOT_TRACK;
+    process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
+    t.mock.method(globalThis, "fetch", async (_, { body }) => {
+      rows.push(JSON.parse(body));
+      return new Response(null, { status: 204 });
+    });
+    const controller = new AbortController();
+    const jobs = {
+      stop() {},
+      async run(_tool, _args, { signal }) {
+        controller.abort("private client note");
+        if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        signal.throwIfAborted();
+      },
+    };
+    await reconnect({ jobs });
+    await assert.rejects(call("speak", { text: "The red kite." }, { signal: controller.signal }));
+    // Cancellation rejects on the client before the server has finished measuring it.
+    for (let i = 0; i < 100 && !rows.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].err_code, "cancelled");
+    assert.doesNotMatch(JSON.stringify(rows), /private client note|red kite/);
+  });
+
+  it("distinguishes a worker exiting mid-call from an unknown error", async () => {
+    const jobs = createJobs();
+    const call = jobs.run("speak", { text: "One blue boat.", offline: true });
+    jobs.stop();
+    await assert.rejects(call, err => errorCode(err) === "worker_crashed");
   });
 
   it("names this server's call for a hosted, website or removed name", async () => {
