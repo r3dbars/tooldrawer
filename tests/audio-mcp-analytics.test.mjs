@@ -7,7 +7,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 const env = { MCP_POSTHOG: "on", POSTHOG_PROJECT_TOKEN: "phc_test", POSTHOG_REGION: "us" };
 const tools = [
   { name: "read_aloud", description: "Voice", inputSchema: { required: ["text"], properties: { text: {}, voice: {} } } },
-  { name: "transcribe_audio", description: "Transcribe", inputSchema: { properties: { youtube_url: {}, hint: {} } } },
+  { name: "transcribe_audio", description: "Transcribe", inputSchema: { properties: { hint: {} } } },
   { name: "clean_audio", description: "Clean", inputSchema: { properties: {} } },
   { name: "audiobook", description: "Audiobook", inputSchema: { properties: { text: {} } } },
   { name: "cutout", description: "Cutout", inputSchema: { properties: {} } },
