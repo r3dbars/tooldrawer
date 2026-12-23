@@ -17,10 +17,10 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const since = mark => diagnosticLog().slice(mark);
 const errors = (mark, stage) => since(mark).filter(e => e.event === "error" && (!stage || e.action === stage));
 
-// A framed panel environment for watchPanel, with real timers.
+// A framed panel environment for watchPanel, with real timers. Its ten-second watch must not keep this file alive.
 function panelEnv() {
   const env = Object.assign(new EventTarget(), {
-    performance, setTimeout, clearTimeout, innerWidth: 400,
+    performance, setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout, innerWidth: 400,
     navigator: { userAgent: "Mozilla/5.0" }, location: { origin: "https://example.test", protocol: "https:" },
     document: { querySelector: () => null },
   });

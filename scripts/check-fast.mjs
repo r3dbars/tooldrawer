@@ -19,6 +19,7 @@ import { parse } from "acorn";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
+import { inRepo } from "./test-results.mjs";
 
 const USAGE = `npm run check:fast                     the tests and checks that cover what changed since origin/dev
 npm run check:fast -- --direct         only the tests that name a changed file themselves (seconds)
@@ -47,9 +48,9 @@ export const isUnitTest = f => UNIT_TESTS.some(r => r.test(f));
 // The CLI package's own tests. The package-tests check runs them all; --direct picks from them.
 const PACKAGE = "packages/tooldrawer/";
 const isPackageTest = f => /^packages\/tooldrawer\/test\/[^/]+\.test\.mjs$/.test(f);
-// No unit test takes near five minutes, so a hang ends as a failure that names the test. Force-exit
-// ends the process: after a timeout node still waits for open handles. package.json has the same flags.
-export const TEST_FLAGS = ["--test", "--test-timeout=300000", "--test-force-exit"];
+// No unit test takes near five minutes, so a hang ends as a failure that names the test. test-end.mjs
+// then ends the file. package.json has the same flags.
+export const TEST_FLAGS = ["--test", "--test-timeout=300000"];
 export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs"];
 // Changes the map cannot judge: dependencies, the build itself. Run every unit test.
 export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", ".bun-version"];
@@ -193,10 +194,10 @@ export function resolveRef(ref, from, index, { isImport = false } = {}) {
 }
 
 // A folder named outside a test is often a list of places, not something the file reads: gate
-// paths, templates, archives to send elsewhere. Following those would select half the suite for a
-// one-line change. Every whole top-level folder ("tests/", "src/") is such a list, and so are these.
-const FOLDER_LISTS = ["scripts/fleet/plan.mjs"];
-const onlyLists = (file, dir) => !isUnitTest(file) && (!dir.includes("/") || FOLDER_LISTS.includes(file));
+// paths, templates, the archive for another host (scripts/fleet/plan.mjs). Following those would
+// select half the suite for a one-line change. So a whole top-level folder ("tests/", "src/") does
+// not count there.
+const onlyLists = (file, dir) => !isUnitTest(file) && (!dir.includes("/") || file === "scripts/fleet/plan.mjs");
 
 // files: repo-relative paths. refsOf(file) -> {imports, literals} for scannable files.
 export function buildGraph(files, refsOf) {
@@ -269,7 +270,7 @@ export function plan({ changed, graph, unitTests, all = false, direct = false, c
   const everything = mode === "all" || mode === "full-tests";
   if (everything) for (const t of unitTests) tests.set(t, { why: mode === "all" ? "--all" : "full fallback", hops: 0 });
   for (const [f, { changed: from, via, hops }] of hit) {
-    if (tests.has(f) || !(unitTests.includes(f) || (direct && isPackageTest(f))) || (direct && hops > 1)) continue;
+    if (tests.has(f) || !(unitTests.includes(f) || (direct && isPackageTest(f) && graph.files.has(f))) || (direct && hops > 1)) continue;
     tests.set(f, { why: hops === 0 ? "changed" : via ? `${from} via ${via}` : `imports or reads ${from}`, hops });
   }
   if (!direct) for (const t of ALWAYS_TESTS) if (!tests.has(t)) tests.set(t, { why: "always run", hops: Infinity });
@@ -429,13 +430,15 @@ export function runUnitTests(files, { cwd, stdio } = {}) {
   // One report per run: this file's own test calls this from inside check:fast.
   const dir = mkdtempSync(path.join(tmpdir(), "check-fast-")), out = path.join(dir, "results.json");
   try {
-    const ok = runStep(process.execPath, [...TEST_FLAGS,
+    const ok = runStep(process.execPath, [...TEST_FLAGS, "--import=" + new URL("test-end.mjs", import.meta.url),
       "--test-reporter=" + path.join(ROOT, "scripts/test-reporter.mjs"), "--test-reporter-destination=stdout",
       "--test-reporter=" + path.join(ROOT, "scripts/test-results.mjs"), "--test-reporter-destination=" + out,
       ...files.map(f => path.resolve(ROOT, f))], { cwd, stdio });
-    const report = existsSync(out) ? JSON.parse(readFileSync(out, "utf8") || "{}") : {};
-    return { ok, ms: Date.now() - started, skipped: report.skipped ?? [],
-      failed: Object.entries(report.files ?? {}).filter(([, outcome]) => outcome === "fail").map(([file]) => file) };
+    const { files: outcomes = {}, skipped = [] } = existsSync(out) ? JSON.parse(readFileSync(out, "utf8") || "{}") : {};
+    // A file with no outcome never ran, for example because it is gone. node says nothing about it.
+    const silent = files.map(f => inRepo(path.resolve(ROOT, f))).filter(f => !outcomes[f]);
+    const failed = [...Object.keys(outcomes).filter(f => outcomes[f] === "fail"), ...silent];
+    return { ok: ok && !failed.length, ms: Date.now() - started, skipped, failed };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -614,7 +617,7 @@ async function main() {
   else {
     console.log("");
     for (const line of gaps(p, skipped)) console.log(line);
-    console.log(`check:fast ${failed.length ? "FAILED" : "passed"}: ${counted.length - failed.length}/${counted.length} steps in ${(duration / 1000).toFixed(1)}s` +
+    console.log(`check:fast ${failed.length ? "FAILED" : counted.length ? "passed" : "ran nothing"}: ${counted.length - failed.length}/${counted.length} steps in ${(duration / 1000).toFixed(1)}s` +
       (scoreFile ? ` — scores in ${path.relative(ROOT, scoreFile)}` : ""));
     if (failed.length) console.log("Failed: " + failed.join(", "));
   }

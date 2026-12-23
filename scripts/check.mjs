@@ -108,7 +108,8 @@ export async function runCheck({ cwd = process.cwd(), git = gitState(cwd), write
       log(`Saved ${saved.added} new score${saved.added === 1 ? "" : "s"} for ${git.commit.slice(0, 7)} to the score store (${saved.kept} already there).`);
     } catch (error) { log(`Scores were not saved, so npm run release will ask for this check again: ${error.message}`); }
     const done = STEPS.filter(name => steps.results.get(name)?.ok), failed = STEPS.find(name => steps.results.get(name)?.ok === false);
-    log(failed ? `check FAILED at ${failed}: ${done.length} of ${STEPS.length} steps passed, the ones after it did not run.` : `check passed: ${done.length} of ${STEPS.length} steps.`);
+    log(done.length === STEPS.length ? `check passed: ${done.length} of ${STEPS.length} steps.`
+      : `check FAILED${failed ? " at " + failed : ""}: ${done.length} of ${STEPS.length} steps passed, the ones after it did not run.`);
   }
 }
 

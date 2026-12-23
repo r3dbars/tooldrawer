@@ -185,7 +185,7 @@ test("the explicit table covers the non-import cases", () => {
 
 test("unit test patterns match the npm test script", () => {
   const script = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts.test;
-  assert.equal(script, `node ${TEST_FLAGS.join(" ")} --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs`);
+  assert.equal(script, `node ${TEST_FLAGS.join(" ")} --import=./scripts/test-end.mjs --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs`);
   assert.ok(isUnitTest("tests/quote.test.mjs") && isUnitTest("tests/voice-loop/01.test.mjs"));
   assert.ok(!isUnitTest("tests/qa/e2e-audio.spec.mjs") && !isUnitTest("tests/mcp-smoke.mjs") && !isUnitTest("tests/a/b/c.test.mjs"));
 });
@@ -225,6 +225,8 @@ test("a run names each failing file, whatever its tests are called, and each ski
     assert.deepEqual(r.skipped, [{ file: good, name: "needs a model", why: "no <weights> here" }, { file: good, name: "bare", why: "no reason given" }]);
     assert.match(gaps(run(["src/a.js"]), r.skipped).join("\n"), /2 skipped test\(s\), which is not a pass/);
     assert.equal(runUnitTests([good, todo], { stdio: "ignore" }).ok, true);
+    const gone = runUnitTests([good, join(dir, "gone.test.mjs")], { stdio: "ignore" });
+    assert.deepEqual([gone.ok, gone.failed], [false, [join(dir, "gone.test.mjs")]], "a file that never ran did not pass");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

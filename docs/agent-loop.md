@@ -209,15 +209,15 @@ The worktree links `node_modules`, `packages/tooldrawer/node_modules` and `dist/
 
 ## Fast check
 
-While you edit, run `npm run check:fast -- --direct`: the tests that load a changed file themselves, usually in seconds. Before handoff, run `npm run check:fast` for every test and check that can reach the change. `npm run check` stays the gate.
+While you edit, run `npm run check:fast -- --direct`: the tests that load a changed file themselves, usually in seconds. Before handoff, run `npm run check:fast` for the tests and checks that cover the change. `npm run check` stays the gate.
 
 It takes the files changed since the merge base with `origin/dev`, plus the working tree.
 
-- A test covers a file when it imports it or names its path in a string, directly or through other files. A string naming a folder covers the files in it, except in the few lists in `FOLDER_LISTS`. The scan is cached in `dist/check-fast/graph.json`.
+- A test covers a file when it imports it or names its path in a string, directly or through other files. A string naming a folder covers the files in it. Outside a test, a whole top-level folder (`tests/`, `src/`) does not count: it is nearly always a list of places. The scan is cached in `dist/check-fast/graph.json`.
 - `CHECKS` in `scripts/check-fast.mjs` adds what imports cannot show: catalog and query files run the discovery bench, `src/worker/**` runs the Wrangler dry run and the MCP smoke against a local Worker, shared CLI files and `packages/tooldrawer/**` run the sync check and package tests, and `src/tools/model-files.json` runs the add-model check.
 - A change that reaches the UI build rebuilds it first. A change to `package.json`, the lockfile, `.bun-version` or `scripts/build-html.mjs` runs every unit test. `tests/loop-contracts.test.mjs` always runs.
 - It prints each choice with the reason, nearest tests first. It ends with what it did not prove: changed files nothing covers, skipped tests, and the browser tests to run for a tool, panel or page.
-- Exit code 0 means every step passed, 1 means a step failed and 2 means it could not run, such as a `--base` that does not exist.
+- Exit code 0 means every step passed, 1 means a step failed and 2 means it could not run, such as a `--base` that does not exist. With `--direct` the last line can also say `ran nothing`.
 - `npm run check:fast -- --help` lists the options.
 - Each run appends `check-fast` scores (`passed`, `failed`, `duration_ms`) to `dist/scores/<commit>.jsonl`. Each unit test file and each check counts as one step.
 - With `LOOP_FIX_SEALED` set (loop:fix sets it for an agent whose target has [guards](#guards)), it skips the unit tests that are or reach a sealed file, or name a sealed path's last part (`guards.mjs`, `holdout-v3`) in their own source, and the check commands that name one, and prints how many. The agent's sandbox cannot read those paths, so they would only fail there or print what they scored. The runner's own `check:fast`, the gate, runs without it.

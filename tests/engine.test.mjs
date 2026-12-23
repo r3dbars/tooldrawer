@@ -1,7 +1,12 @@
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload, modelError } from "../src/tools/engine.js";
+import { createEngine as makeEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload, modelError } from "../src/tools/engine.js";
 import { splitSentences } from "../src/tools/voice.js";
+
+// An engine waits a minute after its last run before it drops the model. Clear it, or this file lives that long.
+const engines = [];
+const createEngine = (...args) => { const engine = makeEngine(...args); engines.push(engine); return engine; };
+afterEach(() => { for (const engine of engines.splice(0)) engine.clear(); });
 
 const voice = { text: "Hello.", voice: "af_heart" };
 function harness(t, respond, device = {}) {

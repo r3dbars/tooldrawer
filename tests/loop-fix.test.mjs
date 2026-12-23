@@ -283,7 +283,8 @@ test("the fixer's settings deny pushes, gh, network and edits outside the worktr
   assert.deepEqual(s.sandbox.network.allowedDomains, []);
   assert.ok(s.permissions.allow.includes("Bash(node tests/*)"));
   assert.ok(s.permissions.allow.includes("Bash(npm run check:fast *)"));
-  for (const p of ["scripts/loop/", "package.json", "package-lock.json", "tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/"])
+  for (const p of ["scripts/loop/", "scripts/test-end.mjs", "scripts/test-reporter.mjs", "scripts/test-results.mjs", "package.json", "package-lock.json",
+    "tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/"])
     assert.ok(GATE_PATHS.includes(p), p);
   for (const d of ["Edit(//w/t/package.json)", "Edit(//w/t/tests/discovery-bench.mjs)", "Edit(//w/t/tests/holdout/**)"])
     assert.ok(s.permissions.deny.includes(d), d);

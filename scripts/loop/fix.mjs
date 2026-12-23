@@ -69,7 +69,8 @@ export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/discovery-sets
 // The agent's environment names its sealed paths; check:fast reads it (scripts/check-fast.mjs).
 export const SEALED_ENV = "LOOP_FIX_SEALED";
 const TEXT_OUTPUT_TEST = "tests/loop-text-output.test.mjs";
-export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", "scripts/args.mjs", ".github/", ".claude/",
+export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", "scripts/args.mjs",
+  "scripts/test-end.mjs", "scripts/test-reporter.mjs", "scripts/test-results.mjs", ".github/", ".claude/",
   "package.json", "package-lock.json", ...MEASURE_PATHS];
 
 // ---- The fixer's permission set ----

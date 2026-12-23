@@ -65,6 +65,8 @@ test("a check whose scores cannot be saved still reports its own result", async 
   lines.length = 0;
   await runCheck({ ...opts, body: async steps => { for (const name of STEPS) await steps.step(name, () => {}); } });
   assert.equal(lines.at(-1), "check passed: 16 of 16 steps.");
+  await assert.rejects(runCheck({ ...opts, body: async steps => { await steps.step("build-ui", () => {}); throw Error("no free port"); } }), /no free port/);
+  assert.match(lines.at(-1), /^check FAILED: 1 of 16 steps passed/, "an error between two steps is not a pass");
 });
 
 const checks = (rs, id) => rs.every(r => gateFor(id).checks.some(p => p.endsWith("*") ? r.check.startsWith(p.slice(0, -1)) : r.check === p));

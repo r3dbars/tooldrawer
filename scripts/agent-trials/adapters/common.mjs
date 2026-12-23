@@ -52,17 +52,19 @@ export function runProcess({ cmd, args, env, watch }, cwd, timeoutMs) {
   return new Promise(res => {
     const t0 = Date.now();
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-    let out = "", err = "", timedOut = false, stopped = null;
+    let out = "", err = "", timedOut = false, stopped = null, last;
     child.stdout.on("data", d => { out += d; });
     child.stderr.on("data", d => { err += d; if (err.length > 200000) err = err.slice(-100000); });
     const kill = sig => { try { process.kill(-child.pid, sig); } catch {} };
-    const timer = setTimeout(() => { timedOut = true; kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 5000); }, timeoutMs);
+    const stop = () => { kill("SIGTERM"); last ??= setTimeout(() => kill("SIGKILL"), 5000); };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     const poll = watch && setInterval(() => {
       let reason = null;
       try { reason = watch(); } catch {}
-      if (reason && !stopped) { stopped = String(reason); kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 5000); }
+      if (reason && !stopped) { stopped = String(reason); stop(); }
     }, 2000);
-    const done = () => { clearTimeout(timer); if (poll) clearInterval(poll); };
+    // The agent is gone. End what it started now, not five seconds later.
+    const done = () => { clearTimeout(timer); clearInterval(poll); if (last) { clearTimeout(last); kill("SIGKILL"); } };
     child.on("error", e => { done(); res({ code: null, out, err: err + String(e), timedOut, stopped, spawnError: e.code || "spawn_failed", ms: Date.now() - t0 }); });
     child.on("close", code => { done(); res({ code, out, err, timedOut, stopped, ms: Date.now() - t0 }); });
   });
