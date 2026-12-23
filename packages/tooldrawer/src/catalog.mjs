@@ -640,7 +640,7 @@ export const LOCAL_TOOLS = Object.freeze([
             items: {
               type: "object",
               properties: {
-                scene: { type: ["integer", "null"], minimum: 1, description: "Number an override can send. Null where overrides cut or joined scenes: use start and end." },
+                scene: { type: ["integer", "null"], minimum: 1, description: "Number an override can send. Null if a scene was cut or joined, or the analysis was skipped or unreliable. Use start and end then." },
                 start: { type: "number" },
                 end: { type: "number" },
                 layout: { type: "string", enum: ["follow", "split", "slides", "fit"] },

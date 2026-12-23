@@ -433,7 +433,7 @@ export async function readExternalAnalysis(filePath, absInput, { signal } = {}) 
  * Write an analysis JSON file for CLI `--analysis-out` with standard overwrite/input guards.
  * `source` is videoSource() of the video, read before the analysis started.
  */
-export async function writeExternalAnalysis(filePath, analysis, source, { overwrite = false, inputPaths = [], signal } = {}) {
+export async function writeExternalAnalysis(filePath, analysis, source, { overwrite = false, inputPaths = [], signal, beforeCommit } = {}) {
   const data = Buffer.from(JSON.stringify({ ...analysis, source }), "utf8");
-  return writeOutputFile(filePath, data, { overwrite, inputPaths, mode: 0o600, signal });
+  return writeOutputFile(filePath, data, { overwrite, inputPaths, mode: 0o600, signal, beforeCommit });
 }

@@ -627,7 +627,7 @@ When a shot has several people and no detected speech, `why` is `no-speech`. The
 For a second edit, use the same video and these rules.
 
 - **Send every override again, new ones last.** Each run starts from the automatic framing and remembers no earlier overrides. Where two overlap, the later one wins. It keeps an earlier `offsetX` unless it sets its own, picks a `speaker` or uses `fit`.
-- **Scene numbers never move.** They count the scenes before any override. In a reply with overrides, `scene` is `null` where an override cut a scene or joined two. Copy that scene's `start` and `end` instead.
+- **Scene numbers refer to the original analysis.** They count the scenes before any override. Use the same video and framing settings. If an override cut or joined scenes, the whole picture was fitted without analysis, or a check failed, `scene` is `null`. Copy that scene's `start` and `end` instead. A fresh analysis can put cuts in different places.
 - **Keep the same `--mode`, `--size` and `--no-auto-split`.** They can change which scenes exist, and so their numbers. Times always mean the same part of the video.
 - **Rounded times are fine.** An edge within 0.08 seconds of a scene edge moves onto it, so no frame or two of the old framing is left behind. The reply shows the times used.
 - **Only a crop can move.** Use `offsetX` with follow or split. The bottom panel (`panel: 1`) needs a split screen. The command stops with exit code `2` if there is no matching crop.

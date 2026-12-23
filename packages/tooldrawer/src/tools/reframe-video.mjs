@@ -103,6 +103,7 @@ async function reframeInPage({ agent, options, captureAnalysis }) {
       told = fraction;
       globalThis.tooldrawerProgress(fraction).catch(() => {});
     });
+    if (analysis?.doubtful) facts.doubtful = true;
     let hasAnalysis = false;
     if (captureAnalysis && analysis) {
       globalThis.tooldrawerAnalysis = analysis;
@@ -235,7 +236,7 @@ export function speakerNotice({ speakerChecked, speakerCheckedTo, fallbacks } = 
     speakerChecked,
     ...(speakerCheckedTo !== undefined && { speakerCheckedTo }),
     fallbacks,
-    warning: `${what} ${supplied ? "The supplied analysis has this gap. Leave it out to check again." : "Nothing was kept for the next run, so run it again to retry."}`,
+    warning: `${what} ${supplied ? "The supplied analysis has this gap. Leave it out to check again." : "Nothing was kept for the next run, so run it again to retry."} Scene numbers can change. Use start and end for edits.`,
   };
 }
 
@@ -252,7 +253,7 @@ export function resultNotice(result = {}, options) {
 }
 
 /** What the page says about the new video (or scene plan), in a fixed order. Anything that cannot be true is an error. */
-export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
+export function checkReframeFacts(facts, { analyzeOnly = false, needsAnalysis = true, overrides = [] } = {}) {
   const whole = (key, least) => Number.isSafeInteger(facts?.[key]) && facts[key] >= least;
   const scenes = facts?.scenes === undefined ? undefined : checkScenes(facts.scenes);
   const dimsOk = analyzeOnly
@@ -268,6 +269,14 @@ export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
     throw new ToolError("The vertical video did not come out right.", {
       hint: "Nothing was saved. Run the command again, or try an MP4 copy of the video.",
     });
+  }
+  // A retry can split the picture differently. Keep the time ranges, but never
+  // offer a number that could point at a different stretch on the next call.
+  if (!needsAnalysis || facts.speakerChecked === false || facts.doubtful) {
+    if (overrides.some(o => o.scene !== undefined)) {
+      throw inputError("Scene numbers are unavailable for this analysis.", "Use start and end instead of scene for each edit.");
+    }
+    for (const scene of scenes) scene.scene = null;
   }
   const { width, height, originalWidth, originalHeight, durationSec, shots, speakerCuts, layout, wholePictureScenes } = facts;
   if (analyzeOnly) {
@@ -430,8 +439,9 @@ export async function reframeVideo({
       durationSec,
       ...planned.summary,
       ...(speakerCheckFailed(cachedAnalysis) && { speakerChecked: false, speakerCheckedTo: cachedAnalysis.speakerCheckedTo }),
+      doubtful: cachedAnalysis.doubtful,
       scenes: planned.scenes,
-    }, { analyzeOnly: true });
+    }, { analyzeOnly: true, needsAnalysis, overrides: cleanOverrides });
     noteFallbacks(facts.fallbacks);
     const savedAnalysisPath = analysisOutPath
       ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, { overwrite, inputPaths: [absInput], signal })
@@ -551,10 +561,10 @@ export async function reframeVideo({
     if (captureAnalysis) evalArg.captureAnalysis = true;
     const made = await orStop(page.evaluate(reframeInPage, evalArg));
     if (made.failure) throw pageError(made.failure);
-    const facts = checkReframeFacts(made.facts, { analyzeOnly });
+    const facts = checkReframeFacts(made.facts, { analyzeOnly, needsAnalysis, overrides: cleanOverrides });
     noteFallbacks(facts.fallbacks);
 
-    let savedAnalysisPath = null;
+    let toSave = analysisOutPath && cachedAnalysis;
     if (made.hasAnalysis && captureAnalysis) {
       const [analysisDownload] = await orStop(Promise.all([
         page.waitForEvent("download", { timeout: START_MS }),
@@ -574,27 +584,23 @@ export async function reframeVideo({
               cacheMeta ??= await computeAnalysisKey(absInput, parts.origins);
               await writeCachedAnalysis(cacheMeta.key, encodeCacheEnvelope(freshAnalysis, cacheMeta));
             }
-            if (analysisOutPath) {
-              savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, freshAnalysis, source, {
-                overwrite,
-                signal: stop.signal,
-                inputPaths: [absInput, ...(outPath ? [outPath] : [])],
-              });
-            }
+            if (analysisOutPath) toSave = freshAnalysis;
           }
         } catch (err) {
           if (analysisOutPath) throw err;
         }
       }
-    } else if (analysisOutPath && cachedAnalysis) {
-      savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, {
-        overwrite,
-        signal: stop.signal,
-        inputPaths: [absInput, ...(outPath ? [outPath] : [])],
-      });
     }
+    if (analysisOutPath && needsAnalysis && !toSave) {
+      throw new ToolError("The scene analysis could not be saved.", { hint: "Nothing was saved. Look at the video again." });
+    }
+    const saveAnalysis = beforeCommit => writeExternalAnalysis(analysisOutPath, toSave, source, {
+      overwrite, inputPaths: [absInput, ...(outPath ? [outPath] : [])], signal: stop.signal, beforeCommit,
+    });
+    let savedAnalysisPath = null;
 
     if (analyzeOnly) {
+      if (toSave) savedAnalysisPath = await saveAnalysis();
       tell({ stage: "done", message: "Scene plan ready", progress: 1 });
       return {
         tool: "reframe-video",
@@ -611,9 +617,16 @@ export async function reframeVideo({
     const copied = await orStop(Promise.race([download.path(), new Promise((_, reject) => {
       slow = setTimeout(() => reject(chromeStopped()), COPY_MS);
     })])).finally(() => clearTimeout(slow));
-    const saved = await saveMp4(copied, outPath, {
-      expectedBytes: made.size, overwrite, inputPaths: [absInput], signal: stop.signal,
-    });
+    // Stage the JSON first, then publish the MP4 before replacing any analysis.
+    // A short download, full disk or cancellation must leave the old pair alone.
+    let saved;
+    const saveVideo = async () => {
+      saved = await saveMp4(copied, outPath, {
+        expectedBytes: made.size, overwrite, inputPaths: [absInput], signal: stop.signal,
+      });
+    };
+    if (toSave) savedAnalysisPath = await saveAnalysis(saveVideo);
+    else await saveVideo();
     tell({ stage: "done", message: "Vertical video saved", progress: 1 });
     return {
       tool: "reframe-video",

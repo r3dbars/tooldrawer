@@ -328,6 +328,7 @@ describe("reframe video command", () => {
     const result = await reframeVideo({ inputPath: clip, mode: "fit", offline: true }, parts);
     assert.equal(result.path, path.join(dir, "interview-vertical.mp4"));
     assert.deepEqual([result.layout, result.shots, result.speakerCuts], ["fit", 1, 0]);
+    assert.ok(result.scenes.every(s => s.scene === null), "a later follow edit will look for real scene boundaries");
     assert.deepEqual(seen.options.options, { mode: "fit" });
     assert.deepEqual(asked, []);
     assert.equal(existsSync(process.env.TOOLDRAWER_CACHE_DIR), false, "nothing was put in the cache");
@@ -1310,6 +1311,13 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     const analysisOut = path.join(dir, "partial.json");
     const first = await reframeVideo({ inputPath: clip, analysisOut }, parts(poisoned));
     assert.deepEqual([first.speakerChecked, first.speakerCheckedTo, first.fallbacks], [false, 9.52, failed]);
+    assert.deepEqual(first.scenes, SAMPLE_SCENES.map(s => ({ ...s, scene: null })), "offer time ranges only until the speaker check finishes");
+    const lookup = await reframeVideo({ inputPath: clip, analysisIn: analysisOut, analyzeOnly: true });
+    assert.ok(lookup.scenes.every(s => s.scene === null), "a supplied partial analysis is no more reliable");
+    const edit = overrides => reframeVideo({ inputPath: clip, analysisIn: analysisOut, analyzeOnly: true, overrides });
+    await assert.rejects(edit([{ scene: 1, layout: "fit" }]), /Scene numbers are unavailable/);
+    const { start, end } = lookup.scenes[0];
+    assert.equal((await edit([{ start, end, layout: "fit" }])).scenes[0].layout, "fit");
     assert.equal(existsSync(first.path), true);
     assert.equal(existsSync(file), false, "nothing was kept");
     assert.equal(JSON.parse(await readFile(analysisOut)).speakerChecked, false, "a file somebody asked for says so too");
@@ -1317,7 +1325,40 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     const second = await reframeVideo({ inputPath: clip, overwrite: true }, parts({ ...poisoned, speakerChecked: true, speakerCheckedTo: undefined }));
     assert.deepEqual([second.analysisCached, seen[1].server.analysisBytes, seen[1].options.captureAnalysis], [false, null, true], "the next run checks again");
     assert.deepEqual(["speakerChecked", "speakerCheckedTo", "fallbacks"].filter((name) => name in second), [], "a good run says nothing");
+    assert.deepEqual(second.scenes, SAMPLE_SCENES);
     assert.equal(existsSync(file), true, "and a whole analysis is kept");
+  });
+
+  it("keeps the earlier analysis until a requested MP4 has been saved", async () => {
+    const analysisIn = path.join(dir, "input.json"), analysisOut = path.join(dir, "scenes.json");
+    const outputPath = path.join(dir, "vertical.mp4");
+    await writeExternalAnalysis(analysisIn, makeInterviewAnalysis(), await videoSource(clip));
+    for (const overwrite of [false, true]) {
+      if (overwrite) {
+        await writeFile(analysisOut, "old analysis");
+        await writeFile(outputPath, "old video");
+      }
+      const job = { inputPath: clip, analysisIn, analysisOut, outputPath, overwrite };
+      await assert.rejects(reframeVideo(job, stage({ size: MP4.length + 1 }).parts), /did not come out right/);
+      if (overwrite) {
+        assert.equal(await readFile(analysisOut, "utf8"), "old analysis");
+        assert.equal(await readFile(outputPath, "utf8"), "old video");
+      } else {
+        assert.equal(existsSync(analysisOut), false);
+        assert.equal(existsSync(outputPath), false);
+      }
+    }
+    const done = await reframeVideo({ inputPath: clip, analysisIn, analysisOut, outputPath, overwrite: true }, stage().parts);
+    assert.equal(done.analysisPath, analysisOut);
+    assert.deepEqual(await readFile(outputPath), MP4);
+    assert.deepEqual(await readFile(analysisOut), await readFile(analysisIn));
+  });
+
+  it("keeps only times when an unreliable analysis is used, even with a finished speaker check", () => {
+    const uncertain = { ...FACTS, speakerChecked: true, doubtful: true };
+    assert.deepEqual(checkReframeFacts(uncertain).scenes, SAMPLE_SCENES.map(s => ({ ...s, scene: null })));
+    assert.throws(() => checkReframeFacts(uncertain, { overrides: [{ scene: 1, layout: "fit" }] }), /Scene numbers are unavailable/);
+    assert.equal(uncertain.scenes[0].scene, 1, "validation does not mutate the planner input");
   });
 
   it("never saves or reuses an analysis made while the graphics were failing", async () => {
