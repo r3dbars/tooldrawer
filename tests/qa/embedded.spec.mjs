@@ -322,7 +322,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
       const replacement = page.waitForEvent("filechooser");
       await panel.locator("#tx-pickBtn").click();
       await (await replacement).setFiles("public/examples/jfk.wav");
-      const guard = panel.getByRole("dialog", { name: "Unsaved edits" });
+      const guard = app.getByRole("dialog", { name: "Unsaved edits" });
       await guard.getByRole("button", { name: "Keep editing" }).click();
       await expect(panel.locator("#tx-output")).toContainText("Added after review.");
       await panel.locator("#tx-txtBtn").click();
