@@ -2,7 +2,8 @@
 // public release, is checked against origins.json and is kept in Cache Storage.
 // Pin files with: npm run add-model -- <repo> ... --manifest src/tools/reframe-video/origins.json
 import { cachedModel } from "../cached-model.js";
-import { LR_ASD_CACHE, download, fault, loadLrAsd, sha256 } from "./lr-asd.js";
+import { download, fault } from "../edit-video/download.js";
+import { LR_ASD_CACHE, loadLrAsd, sha256 } from "./lr-asd.js";
 import origins from "./origins.json" with { type: "json" };
 
 export const REFRAME_CACHE = LR_ASD_CACHE;

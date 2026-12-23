@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { checkManifest } from "../scripts/add-model.mjs";
+import { clock } from "./helpers.mjs";
 import { LARGEST_CONSTANT, constants, packGraph } from "../scripts/pack-lr-asd.mjs";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { REFRAME_ASSETS, REFRAME_CACHE, REFRAME_TOTAL_BYTES, fetchReframeAsset } from "../src/tools/reframe-video/assets.js";
@@ -66,22 +67,6 @@ function fixture(t, reply) {
     return reply(requests.length, options, url);
   });
   return { stores, requests };
-}
-
-// Runs the work on a mock clock. Resolves to its outcome and the time it took.
-async function clock(t, work) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let outcome, waited = 0;
-  work().then(value => { outcome = { value }; }, error => { outcome = { error }; });
-  for (; waited <= 120000; waited += 100) {
-    // Hashing finishes outside the mock clock, so give it real time.
-    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
-    if (outcome) break;
-    t.mock.timers.tick(100);
-  }
-  t.mock.timers.reset();
-  assert.ok(outcome, "still waiting");
-  return { ...outcome, waited };
 }
 
 const pieces = (bytes, size, end) => new ReadableStream({

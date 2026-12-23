@@ -1,5 +1,5 @@
 // Downloads one pinned model file and checks it against its hashes on the way in.
-// assets.js and clarity.js save the result in Cache Storage.
+// The caller saves the result in Cache Storage.
 
 const BLOCK = 4 * 1024 * 1024; // One hash in `parts` covers this much.
 const STALLED_MS = 12000;
