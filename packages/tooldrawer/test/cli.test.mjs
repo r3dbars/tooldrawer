@@ -155,6 +155,15 @@ describe("tooldrawer CLI contract", () => {
       assert.match(help, new RegExp(`^Usage: tooldrawer ${command}\\b`), command);
       assert.deepEqual(JSON.parse(await print("help", command, "--json")), { ok: true, command, help });
       if (command !== "mcp") assert.deepEqual(JSON.parse(await print(command, "--help", "--json")), { ok: true, command, help });
+      assert.equal(await print("help", command, "--help"), help);
+    }
+    // Some callers add the global options to every call.
+    for (const words of [["--help"], ["--version"], ["help", "speak"]]) {
+      const plain = await print(...words);
+      for (const option of ["--offline", "--full", "--quiet"]) {
+        assert.equal(await print(option, ...words), plain);
+        assert.equal(await print(...words, option), plain);
+      }
     }
   });
 

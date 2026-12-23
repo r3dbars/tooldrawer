@@ -589,6 +589,8 @@ function formatHumanList() {
 
 // For a command that only prints. --quiet is global, and there is no progress to hide.
 const PRINT_OPTIONS = { json: { type: "boolean" }, quiet: { type: "boolean", short: "q" }, help: { type: "boolean", short: "h" } };
+// Some callers add the other global options to every call. They change nothing in help and the version.
+const HELP_OPTIONS = { ...PRINT_OPTIONS, offline: { type: "boolean" }, full: { type: "boolean" } };
 
 // Global options work before the command too: tooldrawer --json speak "Hi".
 function commandFirst(argv) {
@@ -651,9 +653,9 @@ async function executeCli(args, io) {
   try {
     switch (command) {
       case "help": {
-        const { values, positionals } = parseArgs({ args: rest, strict: true, allowPositionals: true, options: PRINT_OPTIONS });
+        const { values, positionals } = parseArgs({ args: rest, strict: true, allowPositionals: true, options: HELP_OPTIONS });
         if (positionals.length > 1) throw inputError("Expected at most one command name.", "Usage: tooldrawer help [command]");
-        const typed = values.help ? command : positionals[0];
+        const typed = positionals[0] ?? (values.help ? command : undefined);
         const name = COMMAND_ALIASES.get(typed?.toLowerCase()) ?? typed?.toLowerCase();
         if (typed && !Object.hasOwn(COMMAND_HELP, name)) throw unknownCommandError(typed);
         writeHelp(name);
@@ -661,7 +663,7 @@ async function executeCli(args, io) {
       }
 
       case "version": {
-        const { values } = parseArgs({ args: rest, strict: true, allowPositionals: false, options: PRINT_OPTIONS });
+        const { values } = parseArgs({ args: rest, strict: true, allowPositionals: false, options: HELP_OPTIONS });
         if (values.help) {
           writeHelp(command);
           return EXIT_CODES.OK;
