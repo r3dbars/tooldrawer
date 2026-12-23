@@ -137,10 +137,10 @@ test("a spec that cannot load names itself and the build step, not just the fail
   assert.deepEqual(parseListReport(JSON.stringify({ suites: [] })), { suites: [] });
 });
 
-test("npm run qa asks for a built page, and passes every stop on as the one signal on which Playwright closes its server", async t => {
+test("a listing asks for a built page, and a run passes every stop on as the one signal on which Playwright closes its server", async t => {
   const root = mkdtempSync(join(tmpdir(), "qa-run-")) + "/";
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const dir of ["scripts/qa", "scripts/loop", "src/worker", "node_modules/@playwright/test"]) mkdirSync(root + dir, { recursive: true });
+  for (const dir of ["scripts/qa", "scripts/loop", "node_modules/@playwright/test"]) mkdirSync(root + dir, { recursive: true });
   for (const file of ["scripts/qa/run.mjs", "scripts/args.mjs", "scripts/loop/preflight.mjs"]) copyFileSync(new URL("../" + file, import.meta.url), root + file);
   writeFileSync(root + "scripts/qa/flows.mjs", `export const ROOT = ${JSON.stringify(root)}, CONFIG = "none", buildListing = null;`);
   // A stand-in for Playwright that says which signal reached it.
@@ -149,7 +149,7 @@ test("npm run qa asks for a built page, and passes every stop on as the one sign
   const unbuilt = spawnSync(process.execPath, [root + "scripts/qa/run.mjs", "--list"], { encoding: "utf8" });
   assert.deepEqual([unbuilt.status, unbuilt.stdout], [1, ""]);
   assert.match(unbuilt.stderr, /the page is not built\. Fix: npm run build:ui/);
-  writeFileSync(root + "src/worker/html.generated.js", "");
+  // The runs below have no page either: Playwright starts the site first, and that builds it.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     const run = spawn(process.execPath, [root + "scripts/qa/run.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "";

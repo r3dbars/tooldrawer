@@ -14,12 +14,13 @@ import { preflight, preflightError } from "../loop/preflight.mjs";
 import { ROOT, CONFIG, buildListing } from "./flows.mjs";
 
 guardArgs("qa", import.meta);
-const missing = preflight(ROOT, { needs: ["page"] });
+const args = process.argv.slice(2);
+// The specs import the built page. A real run builds it when it starts the site, but a listing starts none.
+const missing = args.includes("--list") ? preflight(ROOT, { needs: ["page"] }) : [];
 if (missing.length) {
-  console.error(preflightError(missing, "npm run qa").message);
+  console.error(preflightError(missing, "npm run qa -- --list").message);
   process.exit(1);
 }
-const args = process.argv.slice(2);
 if (args.includes("--list") && args.includes("--json")) {
   try {
     const listing = await buildListing(args.filter(a => a !== "--list" && a !== "--json"));
