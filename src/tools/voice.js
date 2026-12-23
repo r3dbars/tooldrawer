@@ -203,13 +203,14 @@ export function createVoiceTool({
     activeTake = null,
     audioUnlocked = false;
 
-  let scrubber, auditions;
+  // `wanted` is the Hear button waiting for its player on a slow connection.
+  let scrubber, auditions, wanted;
   let cue = () => {};
-  import("../ui/feedback.js").then(fx => {
+  const feedback = import("../ui/feedback.js").then(fx => {
     scrubber = new fx.Scrubber();
     cue = fx.cue;
     auditions = fx.createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
-  }).catch(() => {});
+  }).catch(err => failed("network", err));
   let pcm, pcmReady, pcmTake, resumeDrag;
   function ensurePcm(take) {
     if (!take) return null;
@@ -2139,7 +2140,7 @@ export function createVoiceTool({
   const picker = keysEl.closest("details");
   const pickerSummary = picker.querySelector("summary");
   const voiceTone = voiceMeta.nextElementSibling;
-  function stopAudition() { auditions?.stop(); }
+  function stopAudition() { wanted = null; auditions?.stop(); }
   let voiceChanged = false, voicePress;
   bind(picker, "toggle", () => {
     press("voices", { on: picker.open });
@@ -2231,7 +2232,11 @@ export function createVoiceTool({
       listen.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5 14 8 5 13.5Z"/><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>';
     }
     hearEls.push(listen);
-    listen.onclick = () => {
+    listen.onclick = async () => {
+      wanted = listen;
+      if (!auditions) await feedback;
+      if (wanted !== listen) return;
+      wanted = null;
       if (!auditions) return showError("Voice previews are unavailable. Reload the page.");
       const on = listen.getAttribute("aria-pressed") !== "true";
       if (on) reportChoice("audition");

@@ -144,7 +144,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     appendChild(n) { this.childNodes.push(n); return n; }
   }
   class StubAudio {
-    constructor() { this.src = ""; this.currentTime = 0; this.playbackRate = 1; this.paused = true; this.ended = false; this._l = new Map(); }
+    constructor(src = "") { this.src = src; this.currentTime = 0; this.playbackRate = 1; this.paused = true; this.ended = false; this._l = new Map(); }
     addEventListener(t, f) { if (!this._l.has(t)) this._l.set(t, []); this._l.get(t).push(f); }
     hasAttribute(k) { return k === "src" && !!this.src; }
     removeAttribute(k) { if (k === "src") this.src = ""; }
