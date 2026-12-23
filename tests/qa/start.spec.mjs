@@ -1,6 +1,33 @@
 import { test, expect } from "@playwright/test";
 import { websiteApps } from "../../src/website.js";
 
+test("@site without scripts the homepage keeps the directory and removes inactive sample controls", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    await expect(page.locator("#stage")).toBeHidden();
+    await expect(page.getByRole("tab")).toHaveCount(0);
+    const browse = page.getByRole("link", { name: "Browse all tools" });
+    await expect(browse).not.toHaveAttribute("aria-haspopup", "dialog");
+    await browse.click();
+    await expect(page).toHaveURL(/\/tools$/);
+    await expect(page.locator("a.tool")).toHaveCount(Object.keys(websiteApps).length);
+  } finally {
+    await context.close();
+  }
+});
+
+test("@site the seven carousel previews show Image Upscaler at the web app’s scale", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.locator(".sequence button")).toHaveCount(7);
+  await page.getByRole("button", { name: "Preview Image Upscaler" }).click();
+  await expect(page.locator(".image-demo small")).toHaveText("1× / 4×");
+  const pair = page.locator(".picture.detail.current canvas");
+  await expect.poll(() => pair.evaluateAll(nodes => nodes.map(node => node.height))).toEqual([432, 108]);
+});
+
 for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
   test(`@site clean homepage and setup at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height });

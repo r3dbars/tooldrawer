@@ -282,6 +282,9 @@ const { setupDrawer, openDrawer } = createDrawer(chooser, {
   },
 });
 setupDrawer();
+browse.setAttribute("aria-haspopup", "dialog");
+browse.setAttribute("aria-controls", "toolDrawer");
+browse.setAttribute("aria-expanded", "false");
 function checkDrawer() {
   if (location.hash === "#drawer") openDrawer(browse);
 }

@@ -39,7 +39,9 @@ export function homepage(site) {
       chapter();
       addEventListener("hashchange", chapter);
     </script>
-    <style>${build.DESIGN.start}</style></head><body id="top" class="site">
+    <style>${build.DESIGN.start}</style>
+    <noscript><style>#stage,.info.access{display:none}.hero{display:block}</style></noscript>
+  </head><body id="top" class="site">
     <header class="wrap">
       <a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
       <nav aria-label="Project">${githubLink}<a class="add add-ai" href="#add-to-ai">Add to AI</a></nav>
@@ -49,7 +51,7 @@ export function homepage(site) {
 <div class="message">
 <h1>Free AI tools<br> that run on<br> your device.</h1>
 <p class="lede-copy">Your files stay on your device.<br> No account or installation needed.</p>
-<a href="/tools" class="browse" aria-haspopup="dialog" id="toolSwitch" aria-controls="toolDrawer" aria-expanded="false">${drawer}<span>Browse all tools</span></a>
+<a href="/tools" class="browse" id="toolSwitch">${drawer}<span>Browse all tools</span></a>
 </div>
 <div id="stage" class="stage" role="region" aria-label="Tool samples" aria-roledescription="carousel">
 <div class="showcase" aria-label="Sample result">
