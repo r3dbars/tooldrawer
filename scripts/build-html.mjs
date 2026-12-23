@@ -2,6 +2,7 @@ import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
 import { buildEditVideo } from "./edit-video-asset.mjs";
+import { sourceHash } from "./ui-sources.mjs";
 import { projectLinks } from "../src/ui/project-links.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
@@ -369,15 +370,7 @@ export function writeStaticFiles({ chunks, design, versioned }, publicDir = path
 
 async function runBuild() {
   // Stable client source fingerprint. A retained panel can outlive its serving Worker.
-  const digest = crypto.createHash("sha256");
-  const sources = ["src/tools", "src/ui"].flatMap(dir =>
-    fs.readdirSync(path.join(root, dir), { recursive: true }).map(name => dir + "/" + name));
-  for (const file of [...sources, "src/edition.js", "src/brand.js", "src/tagline.js", "src/worker/catalog.js",
-    "scripts/build-html.mjs", "scripts/edit-video-asset.mjs", "scripts/edit-video-runtime.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
-    if (/\.(?:m?js|html|css|json|svg)$/.test(file))
-      digest.update(file).update("\0").update(fs.readFileSync(path.join(root, file))).update("\0");
-  }
-  const appBuild = digest.digest("hex").slice(0, 12);
+  const appBuild = sourceHash(root);
 
   // Spawn worker threads immediately so terser/acorn imports overlap with Bun.build and CSS/HTML prep.
   const cpus = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
