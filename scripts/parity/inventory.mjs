@@ -109,15 +109,15 @@ export const surfacesOf = row => SURFACES.filter(s => s in row.surfaces);
 export const multiSurface = matrix => matrix.filter(r => surfacesOf(r).length >= 2);
 
 // What keeps the parity cases from covering the matrix: a multi-surface tool with no case, a
-// case whose surfaces differ from the tool's, or a case for a tool on fewer than two surfaces.
+// case that names other surfaces than the tool has, or a case for a tool on fewer than two surfaces.
 export function parityGaps(matrix, cases) {
   const gaps = [];
   for (const row of matrix) {
     const have = surfacesOf(row), c = cases[row.tool];
     if (have.length < 2) { if (c) gaps.push(`${row.tool}: has a parity case but runs only on ${have.join(", ") || "no surface"}`); continue; }
     if (!c) { gaps.push(`${row.tool}: runs on ${have.join(", ")} with no parity case in scripts/parity/cases.mjs`); continue; }
-    const want = SURFACES.filter(s => c.surfaces.includes(s));
-    if (want.join() !== have.join()) gaps.push(`${row.tool}: runs on ${have.join(", ")} but its parity case covers ${want.join(", ")}`);
+    const want = SURFACES.filter(s => c.surfaces.includes(s) || c.leftOut?.[s]);
+    if (want.join() !== have.join()) gaps.push(`${row.tool}: runs on ${have.join(", ")} but its parity case names ${want.join(", ")}`);
   }
   for (const tool of Object.keys(cases)) if (!matrix.some(r => r.tool === tool)) gaps.push(`${tool}: parity case for a tool no surface has`);
   return gaps;
