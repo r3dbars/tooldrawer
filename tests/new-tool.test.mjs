@@ -152,8 +152,8 @@ test("a new tool of every kind opens on the website, runs its file and offers th
   set("document", { createElement: (tag) => new Element(tag), body: new Element("body"), hasFocus: () => false });
   for (const name of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) set(name, class {});
   t.mock.method(globalThis, "fetch", async (url) => { fetched.push(String(url)); throw new Error("offline"); });
-  const [{ DRAWERS }, { mountDrawer, needs }, { examples }] = await Promise.all(["drawers", "studio", "examples"]
-    .map((name) => import(join(root, "src/tools", name + ".js"))));
+  const [{ DRAWERS }, { mountDrawer, needs }, { examples }, { renderGuide }] = await Promise.all(["tools/drawers", "tools/studio", "tools/examples", "guides"]
+    .map((name) => import(join(root, "src", name + ".js"))));
   for (const [kind, [category, sample]] of Object.entries(kinds)) {
     const tool = DRAWERS.find((d) => d.id === "new-" + kind), panel = new Element("main");
     assert.deepEqual([tool.category, tool.size, !!needs[tool.id].supported], [category, "TODO", category === "Video"], kind);
@@ -163,6 +163,8 @@ test("a new tool of every kind opens on the website, runs its file and offers th
     for (let i = 0; i < 400 && !result(); i++) await new Promise((r) => setTimeout(r, 5));
     assert.match(result() ?? panel.all().map((n) => n.textContent).join(" "), RegExp(`^Placeholder result for New ${kind}\\.[^]*Some words\\.$`));
     assert.ok(panel.all().some((n) => n.textContent === "Save TXT"), kind);
+    // Only the license is left for the author to add.
+    assert.doesNotMatch(renderGuide(tool.id).replace("undefined license", ""), /undefined/, kind + ": its guide has every field the page prints");
     if (!sample) continue;
     const asksFor = async (id) => { await assert.rejects(examples(id, { tool })); return fetched.splice(0); };
     assert.deepEqual(await asksFor(tool.id), await asksFor(sample), kind + " borrows a sample of its own kind");

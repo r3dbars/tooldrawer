@@ -74,6 +74,7 @@ export function plan(o) {
   add("src/guides.js", "after", "export const guides = {\n",
     `  // ${todo}: write the guide from the person's sentence: input, result, how to check it, what they keep. Add the model's license to LICENSES above.
   ${q(o.id)}: {
+    summary: ${q(o.does + " No account, and your file stays on your device.")},
     input: ${q(formats)},
     output: "TXT placeholder result",
     limit: "Placeholder. Say what the model can miss and how to check it.",

@@ -113,13 +113,19 @@ test("every surface names the same download size", async () => {
   }
   assert.ok(firstRun("claude").includes(`about ${DOWNLOAD_SIZE.transcribe}`));
   for (const path of Object.keys(guides)) {
-    assert.ok(!guideFacts(path).join().includes("undefined"), `${path}: its guide has no license (LICENSES in src/guides.js)`);
     const size = path === "upscale" ? downloadMB.upscale + " MB" : DOWNLOAD_SIZE[path];
     for (const url of ["/" + path, `/${path}.md`]) assert.ok((await get(url)).includes(/\d/.test(size) ? `About ${size} on first use` : size), url);
   }
   // The sizes before the files were compressed.
   for (const page of [...DRAWERS.map(tool => tool.path), "/voice", "/transcribe", "/free-transcription", "/remove-background", "/docs"])
     assert.doesNotMatch(await get(page), /\b(?:44|50) MB/, page);
+});
+
+test("no guide page has a gap", async () => {
+  for (const id of Object.keys(guides)) {
+    const [gap] = (await get(`/${id}.md`)).match(/.*undefined.*/) ?? [];
+    assert.ok(!gap, `/${id}.md says "${gap}". Complete its entry and its license in src/guides.js.`);
+  }
 });
 
 test("published limits are the ones the tools enforce", async () => {
