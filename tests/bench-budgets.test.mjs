@@ -104,8 +104,8 @@ test("a case the candidate never ran fails, and repeats count as their median", 
   const short = voice("kitten", 2, { medianMs: 300 }), clip = (id, names) => ({ ...short, task: "transcribe", id, scores: names.map(name => ({ name, rate: 0 })) });
   assert.deepEqual(failures(clip("moonshine", ["clean", "0dB"]), { ...clip("whisper", ["clean"]), medianMs: 100 }), ["whisper wer_0db", "whisper cases"]);
   const five = (id, times) => times.map(medianMs => voice(id, 2, { medianMs }));
-  assert.deepEqual(failures(...five("kokoro", [600, 590, 2000]), ...five("kitten", [300, 1900, 310])), [], "one slow repeat a side");
-  assert.deepEqual(failures(...five("kokoro", [600, 590, 2000]), ...five("kitten", [600, 610, 100])), ["kitten swap_gain"], "one fast repeat is not a gain");
+  assert.deepEqual(failures(...five("kokoro", [600, 590, 2000]), ...five("kitten", [1900, 300, 310])), [], "one slow repeat a side");
+  assert.deepEqual(failures(...five("kokoro", [600, 590, 2000]), ...five("kitten", [100, 600, 610])), ["kitten swap_gain"], "one fast repeat is not a gain");
 });
 
 test("a candidate with no cost gain or a missing cost fails", () => {
