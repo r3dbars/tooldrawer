@@ -46,17 +46,17 @@ Run the MCP Registry workflow on `main` in **r3dbars/tooldrawer-dev**. Only the 
 
 The CLI uses the public mirror because npm checks that the publisher matches the package repository. A site release, a public mirror update and an npm publication each require the owner's instruction. No push triggers npm. The MCP Registry remains a separate release.
 
-**One-time setup for a maintainer.** On the public repository restrict the GitHub environment `npm-publish` to deployments from the branch `main` only. Do not add a reviewer if unattended release is intended. Only trusted maintainers should have write access. In npm package settings, check existing trusted publishers first. Authorize this exact GitHub Actions workflow for direct publishing and complete npm's two-factor prompt. Keep account two-factor authentication enabled. No npm token belongs in GitHub secrets or the agent's environment.
+**One-time setup for a maintainer.** On the public repository restrict the GitHub environment `npm-publish` to deployments from the branch `main` only. Do not add a reviewer if unattended release is intended. Only trusted maintainers should have write access. In npm package settings, check existing trusted publishers first. Authorize this exact GitHub Actions workflow for direct publishing and complete npm's two-factor prompt. Use the public mirror’s publisher even if an older entry has the same repository name. npm binds a validated publisher to the repository ID on its first publish. A replacement repository needs its own connection and a first publish within [two days](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry). Keep account two-factor authentication enabled. No npm token belongs in GitHub secrets or the agent's environment.
 
 ```sh
-npm trust github tooldrawer --repo r3dbars/tooldrawer --file publish-cli.yml --env npm-publish --allow-publish
+npm trust github tooldrawer --repo r3dbars/tooldrawer --file publish-npm.yml --env npm-publish --allow-publish
 ```
 
 **For each release**, verify the reviewed version and the SHA-512 integrity from the local `npm pack --json` result for `packages/tooldrawer`. Run the package verifier. Follow the public mirror steps above with the approved source. Check that public main contains the exact reviewed release, then use its public commit SHA. Keep the development history private.
 
 ```sh
 repo=r3dbars/tooldrawer
-gh workflow run publish-cli.yml --repo "$repo" --ref main \
+gh workflow run publish-npm.yml --repo "$repo" --ref main \
   -f commit="$public_sha" -f version="$version" -f integrity="$integrity" -f tag=latest
 ```
 

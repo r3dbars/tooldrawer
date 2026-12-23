@@ -6,7 +6,7 @@ import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 const read = name => readFile(new URL(`../.github/${name}`, import.meta.url), "utf8");
 
 test("npm publication requires a manual request for the exact public main commit", async () => {
-  const yml = await read("workflows/publish-cli.yml");
+  const yml = await read("workflows/publish-npm.yml");
   assert.match(yml, /^  workflow_dispatch:/m);
   assert.doesNotMatch(yml, /^  (push|pull_request|workflow_run|schedule):/m);
   assert.match(yml, /publish:\n +description: [^\n]+\n +type: boolean\n +default: false/);
@@ -19,7 +19,7 @@ test("npm publication requires a manual request for the exact public main commit
 });
 
 test("only the isolated publish job gets an identity, and it must use the checked tarball", async () => {
-  const yml = await read("workflows/publish-cli.yml");
+  const yml = await read("workflows/publish-npm.yml");
   const [verify, publish] = yml.split("\n  publish:\n");
   assert.doesNotMatch(verify, /id-token: write/);
   assert.match(verify, /npm test --prefix packages\/tooldrawer/);
@@ -40,7 +40,7 @@ test("only the isolated publish job gets an identity, and it must use the checke
 });
 
 test("workflows pin every action to a full commit SHA", async () => {
-  for (const name of ["local-package.yml", "publish-cli.yml", "publish-mcp.yml"]) {
+  for (const name of ["local-package.yml", "publish-npm.yml", "publish-mcp.yml"]) {
     const yml = await read(`workflows/${name}`);
     for (const [, ref] of yml.matchAll(/uses:\s*(\S+)/g)) {
       assert.match(ref, /@[0-9a-f]{40}$/, `${name}: ${ref}`);
