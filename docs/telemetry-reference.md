@@ -757,7 +757,7 @@ Related errors outside the timeline:
 * WebGPU device lost: the shared engine watches each device the model library asks for during a GPU load. A lost device fails the load (`model_session`) or the job in progress (`model_infer`) at once with `webgpu_device_lost`, and the CPU retry follows as for any GPU failure, so the error has `fallback: true` when the retry runs. A device lost while idle fails the next job the same way.
 * Cancels and skipped uncached downloads are never errors.
 * Remove Fillers & Pauses: its worker posts fixed notes and the page reports them ([loads.js](../src/tools/edit-video/loads.js)). The transcriber has the full timeline. Each sound check has only `start` and `ready` (with `cache`), when its session is made, and a run keeps the transcriber as its model and load. A sound check that cannot download adds `start` and `failed`. Browser storage failures are sent once per kind per job. Failures to read the video are `input_decode` or `input_read`, and failures to save it are `export`.
-* Reframe Video: the same arrangement ([loads.js](../src/tools/reframe-video/loads.js)). D-FINE Nano has the main timeline because it is most of the download, and the other models are helpers. If the speaker check fails, the job goes on without it and the error has `fallback: true`.
+* Reframe Video: the same arrangement and the same reporter, with its own table of models ([loads.js](../src/tools/reframe-video/loads.js)). D-FINE Nano has the main timeline because it is most of the download, and the other models are helpers. A video with one person downloads the two sound models but never starts them, so they send nothing. If the speaker check fails, the job goes on without it and the error has `fallback: true`.
 
 Known gaps:
 

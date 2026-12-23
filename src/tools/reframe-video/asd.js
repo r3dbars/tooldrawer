@@ -84,10 +84,11 @@ export function runsOf(present) {
 }
 
 // Silero reads 512 new samples at a time after the 64 before them, and carries its
-// state along. Takes -1..1 floats or 16-bit samples. One value for every 40 ms:
-// how sure it is of a voice, and how loud the sound is from 0 to 1.
-export async function runSileroVad(ort, sileroBytes, pcm, sessionOpts, onProgress = () => {}) {
-  const session = await ort.InferenceSession.create(sileroBytes, sessionOpts), scale = pcm instanceof Int16Array ? 1 / 32768 : 1;
+// state along. Takes -1..1 floats or 16-bit samples, and lets go of `session` at the
+// end. One value for every 40 ms: how sure it is of a voice, and how loud the sound
+// is from 0 to 1.
+export async function runSileroVad(ort, session, pcm, onProgress = () => {}) {
+  const scale = pcm instanceof Int16Array ? 1 / 32768 : 1;
   const voice = [], hop = HOP * RATE, count = Math.ceil(pcm.length / hop), vad = [], rms = [];
   try {
     const sr = new ort.Tensor("int64", BigInt64Array.of(BigInt(RATE)), []);

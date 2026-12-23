@@ -10,9 +10,10 @@ import { assign, between, cropBoxes, frameRange, people, stitch, trackShots } fr
 import { calibrate, createSpeakerModel, CROP_SPEC, runSileroVad, runsOf, soundFeatures, TALKSET_CROP } from "../src/tools/reframe-video/asd.js";
 import { createScreenFinder, gridOf, lumaOf, screenContent } from "../src/tools/reframe-video/screen.js";
 import { createAnalysis, createFaceWatch, describe, lookOf } from "../src/tools/reframe-video/worker.js";
-import { watchLoads } from "../src/tools/reframe-video/loads.js";
+import { watchReframeLoads } from "../src/tools/reframe-video/loads.js";
 import { boxReader } from "../src/tools/reframe-video/analyze.js";
 import { planVideo } from "../src/tools/reframe-video/planner.js";
+import { onDiagnostic } from "../src/ui/metrics.js";
 
 const close = (a, b, by = 1e-6, note) => assert.ok(Math.abs(a - b) <= by, `${note ?? ""} ${a} is not within ${by} of ${b}`);
 const tone = (hz, seconds, loud = 8000) => Int16Array.from({ length: seconds * 16000 }, (_, i) => Math.round(loud * Math.sin(2 * Math.PI * hz * i / 16000)));
@@ -114,12 +115,15 @@ test("shots cover the video on the frames' own times", () => {
 });
 
 // A runtime whose models are plain functions, found by the first byte of the file.
+// Starting one takes 60 ms on this clock.
+let clock = 0;
 function fakeOrt(models) {
   const log = { open: 0, created: [] };
   class Tensor { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); if (dims.reduce((a, b) => a * b, 1) !== data.length) throw Error("Wrong tensor size"); } }
   return { log, Tensor, InferenceSession: { async create(bytes) {
     const run = models[bytes[0]];
     if (!run) throw Error("no such model");
+    clock += 60;
     log.open++;
     log.created.push(bytes[0]);
     return { run: async feed => run(feed), release: async () => { log.open--; } };
@@ -390,7 +394,7 @@ test("voice is read in overlapping steps and given every 40 ms", async () => {
   } });
   const pcm = new Int16Array(32000);
   pcm.fill(16384, 16000);
-  const { hop, vad, rms } = await runSileroVad(ort, [9], pcm, {});
+  const { hop, vad, rms } = await runSileroVad(ort, await ort.InferenceSession.create([9]), pcm);
   assert.deepEqual([hop, vad.length, rms.length, inputs.length], [0.04, 50, 50, 63]);
   assert.ok(vad.slice(0, 24).every(v => v < 0.5) && vad.slice(26).every(v => v > 0.5));
   assert.equal(rms[0], 0);
@@ -398,7 +402,7 @@ test("voice is read in overlapping steps and given every 40 ms", async () => {
   assert.deepEqual([...inputs[1].subarray(0, 64)], [...new Float32Array(64)]);
   assert.equal(inputs[40][0], 0.5);
   assert.equal(ort.log.open, 0);
-  const floats = await runSileroVad(ort, [9], Float32Array.from(pcm, v => v / 32768), {});
+  const floats = await runSileroVad(ort, await ort.InferenceSession.create([9]), Float32Array.from(pcm, v => v / 32768));
   assert.deepEqual(floats.vad, vad);
 });
 
@@ -486,7 +490,7 @@ test("the colours of a box add up to one", () => {
 });
 
 const FILES = { "leanscene-features.onnx": [1], "leanscene-head.onnx": [2], "yunet.onnx": [3], "dfine-nano.onnx": [4], "silero.onnx": [9], "lr-asd": { front: [7], back: [8] } };
-function job({ faces = 2, broken } = {}) {
+function job({ faces = 2, broken, saved = false, onLoad = () => {} } = {}) {
   const fed = Object.assign([], { spans: [] }), posts = [], looks = [];
   const ort = fakeOrt({
     ...shotModels(), ...speakerModels(fed),
@@ -495,10 +499,10 @@ function job({ faces = 2, broken } = {}) {
     9: ({ state }) => ({ output: out([0.9], [1, 1]), stateN: state }),
   });
   const run = createAnalysis({
-    runtime: async () => ort, post: message => posts.push(message),
+    runtime: async () => ort, post: message => { posts.push(message); if (message.load) onLoad(message.load); },
     fetchAsset: async (path, signal, progress, note) => {
       if (path === broken) throw Object.assign(Error("Corrupt model download"), { code: "hash_mismatch" });
-      note({ stage: "cache_miss" });
+      if (!saved) note({ stage: "cache_miss" });
       progress(1);
       return FILES[path];
     },
@@ -543,6 +547,35 @@ test("the worker finds two people, scores them and lets go of every model", asyn
   for (const { load } of posts.filter(p => p.load)) assert.ok(!/onnx/.test(JSON.stringify(load)), "no file names in reports");
 });
 
+// How each model's load ended, by the page's own reporter.
+async function reports(options, late) {
+  const ends = {}, errors = [], stop = onDiagnostic(({ event, action, fields }) => {
+    if (event === "error") errors.push([action, fields.model_id]);
+    if (event === "model_load" && ["ready", "failed", "cancelled"].includes(action)) ends[fields.model_id] = [action, fields.load_ms, fields.cache];
+  });
+  const loads = watchReframeLoads(), { run } = job({ ...options, onLoad: loads.note }), { multiFaceRanges } = await firstPass(run);
+  loads.firstResult();
+  if (multiFaceRanges.length) await run({ type: "initAsd", pcm: new Int16Array(32000) });
+  if (late) loads.skipped(late);
+  loads.close();
+  stop();
+  return { ends, errors };
+}
+
+test("each model reports how long it took to start, and only models that were needed", async t => {
+  t.mock.method(performance, "now", () => clock);
+  for (const saved of [false, true]) {
+    // Shots and speakers are two files each. The biggest model counts from the start of the job.
+    const pictures = { leanscene: ["ready", 120, saved], yunet: ["ready", 60, saved], dfine: ["ready", 240, saved] };
+    assert.deepEqual((await reports({ saved })).ends, { ...pictures, silero_vad: ["ready", 60, saved], "lr-asd": ["ready", 120, saved] });
+    assert.deepEqual((await reports({ saved, faces: 1 })).ends, pictures, "one person needs no speaker check");
+  }
+});
+
+test("a failure after every model has started names none of them", async () => {
+  assert.deepEqual((await reports({}, new Error("The second pass stopped"))).errors, [["worker", undefined]]);
+});
+
 test("a broken speaker model fails only its own step, and a broken face model the job", async () => {
   const { run } = job({ broken: "lr-asd" }), { analysis } = await firstPass(run);
   assert.equal(analysis.tracks.length, 2);
@@ -561,8 +594,8 @@ test("failures are worded for a person", () => {
   assert.match(describe(Error("out of memory")).message, /memory/);
 });
 
-test("watchLoads never mutates DOMException or throws when reporting a skipped speaker check", () => {
-  const loads = watchLoads();
+test("reporting a skipped speaker check never changes the browser's own error, and never throws", () => {
+  const loads = watchReframeLoads();
   const domErr = new DOMException("The source image could not be decoded", "InvalidStateError");
   assert.doesNotThrow(() => loads.skipped(domErr));
   assert.equal(domErr.code, DOMException.INVALID_STATE_ERR);

@@ -13,7 +13,7 @@ import { cameraAt, cutMarks, facesAt, planMoves, planVideo, summarizePlan } from
 import { createEdits } from "./reframe-video/edits.js";
 import { createReframePlayer, placeName } from "./reframe-video/player.js";
 import { createTimeline } from "./reframe-video/timeline.js";
-import { watchLoads } from "./reframe-video/loads.js";
+import { watchReframeLoads } from "./reframe-video/loads.js";
 
 // How far one press moves the frame, as a share of its width.
 const STEP = 0.1;
@@ -48,7 +48,7 @@ export async function runReframe(ctx, files) {
       if (signal.aborted) return;
       if (typeof stage === "string") ctx.status(stage, fraction, transfer);
       else if (stage?.label) ctx.status(stage.label, stage.fraction, stage.transfer);
-    }, signal, { loads: watchLoads() });
+    }, signal, { loads: watchReframeLoads() });
     signal.throwIfAborted();
     const right = await upright;
     signal.throwIfAborted();

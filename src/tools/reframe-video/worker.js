@@ -19,6 +19,9 @@ const SESSION = { executionProviders: ["wasm"], logSeverityLevel: 3 };
 // and hashes live with the downloads in assets.js.
 const PICTURE_FILES = { "leanscene-features.onnx": 279293, "leanscene-head.onnx": 1308625, "yunet.onnx": 229738, "dfine-nano.onnx": 15434994 };
 const SOUND_FILES = { "lr-asd": 3426337, "silero.onnx": 2204103 };
+// Every video needs all three picture models. D-FINE is most of the download, so its
+// load has every step. The others report when they start and when they are ready.
+const MAIN = "dfine";
 const modelOf = path => path.startsWith("leanscene") ? "leanscene" : path.startsWith("dfine") ? "dfine" : path.replace(".onnx", "");
 // A cut changes this much of the average picture. A face that was there counts as
 // turned away for this many seconds before the search for its body slows down.
@@ -106,7 +109,7 @@ export function createAnalysis({ runtime, fetchAsset, post }) {
       if (kind === "error") return note({ model, warning: stage, name: err?.name, code: err?.code });
       if (stage !== "cache_miss") return;
       downloading = true;
-      if (!missed.has(model)) note({ model, stage });
+      if (!missed.has(model) && model === MAIN) note({ model, stage });
       missed.add(model);
     };
     return path => at("model_fetch", fetchAsset(path, signal, share => { received.set(path, share); report(); }, told => noted(modelOf(path), told)).then(bytes => {
@@ -117,8 +120,9 @@ export function createAnalysis({ runtime, fetchAsset, post }) {
   }
   // Starts one model and reports how that went.
   async function start(model, create) {
-    const began = performance.now(), made = await at("model_session", create(), model);
-    if (!missed.has(model)) note({ model, stage: "cache_hit" });
+    const began = performance.now();
+    note({ model, stage: "start" });
+    const made = await at("model_session", create(), model);
     note({ model, stage: "session_created", ms: performance.now() - began });
     note({ model, stage: "ready", cache: !missed.has(model) });
     return made;
@@ -129,17 +133,18 @@ export function createAnalysis({ runtime, fetchAsset, post }) {
     async init({ video }) {
       info = video;
       const load = loader({ ...PICTURE_FILES, ...(video.hasAudio && SOUND_FILES) }), files = {};
-      note({ model: "dfine", stage: "fetch_start" });
+      note({ model: MAIN, stage: "fetch_start" });
       // Without these the job still finds everyone, so nothing waits for them until
       // initAsd, which also reports what went wrong.
       sound = video.hasAudio && Promise.all(Object.keys(SOUND_FILES).map(load));
       if (sound) sound.catch(() => {});
       await Promise.all([
-        at("model_fetch", runtime(), "dfine").then(lib => { ort = lib; }),
+        at("model_fetch", runtime(), MAIN).then(lib => { ort = lib; }),
         ...Object.keys(PICTURE_FILES).map(async path => { files[path] = await load(path); }),
       ]);
       loading = false;
-      note({ model: "dfine", stage: "fetch_done" });
+      if (!missed.has(MAIN)) note({ model: MAIN, stage: "cache_hit" });
+      note({ model: MAIN, stage: "fetch_done" });
       shots = await start("leanscene", () => createShotDetector(ort, files["leanscene-features.onnx"], files["leanscene-head.onnx"], SESSION));
       faces = await start("yunet", () => createFaceDetector(ort, files["yunet.onnx"], SESSION));
       things = await start("dfine", () => createPersonObjectDetector(ort, files["dfine-nano.onnx"], SESSION));
@@ -195,7 +200,8 @@ export function createAnalysis({ runtime, fetchAsset, post }) {
       const [graphs, silero] = await sound;
       sound = null;
       const heard = fraction => post({ message: { type: "progress", fraction } });
-      analysis.audio = await at("model_infer", runSileroVad(ort, silero, pcm, SESSION, heard), "silero");
+      const listener = await start("silero", () => ort.InferenceSession.create(silero, SESSION));
+      analysis.audio = await at("model_infer", runSileroVad(ort, listener, pcm, heard), "silero");
       speaker = await start("lr-asd", () => createSpeakerModel(ort, graphs, SESSION));
       features = soundFeatures(pcm, info.duration);
       for (const { id, frames } of analysis.tracks) scored.set(id, new Map(frames.map(f => [Math.round(f.t * FPS), f])));
@@ -226,11 +232,7 @@ export function createAnalysis({ runtime, fetchAsset, post }) {
 }
 
 // Fixed fields for our reports and words a person can act on.
-export function describe(error) {
-  const failure = describeFailure(error);
-  if (!error?.plain) failure.message = failure.message.replace("the speech model", "the video models").replace("checking the sound", "checking the video");
-  return failure;
-}
+export const describe = error => describeFailure(error, "the video models", "checking the video");
 
 if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlobalScope) {
   const base = new URL("./", import.meta.url).href;

@@ -99,8 +99,8 @@ export function boxReader({ first, boxes }) {
 // it still resolves, with speakerChecked false. Rejects with signal.reason on
 // cancel, else an error whose message can be shown as it is.
 //
-// The panel passes loads: watchLoads() from loads.js to report how the models
-// loaded. This file must not import it: the agent bundle carries no report code.
+// The panel passes loads: watchReframeLoads() from loads.js to report how the
+// models loaded. This file must not import it: the agent bundle carries no report code.
 export async function analyzeVideo(file, onProgress = () => {}, signal, { base, workerUrl, loads } = {}) {
   signal?.throwIfAborted();
   const opened = await openVideo(file).catch(error => { loads?.close(); throw error; });
@@ -138,7 +138,7 @@ export async function analyzeVideo(file, onProgress = () => {}, signal, { base, 
       onProgress: fraction => tell(SCENES, fraction),
     });
     await pictures.done();
-    loads?.seen();
+    loads?.firstResult();
     const { analysis, multiFaceRanges, trackBoxesByShot } = await link.call("finishPass1");
     if (!multiFaceRanges.length || !audio) return analysis;
 
