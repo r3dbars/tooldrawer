@@ -37,31 +37,23 @@ const BASE_EVENT = {
   problem: "quota",
 };
 
-test("editionFromUrl matches new URL(url).pathname === '/mcp/claude' across edge cases", () => {
-  const urls = [
-    "https://tooldrawer.app/mcp",
+test("only the path /mcp/claude is the focused edition", () => {
+  for (const url of [
     "https://tooldrawer.app/mcp/claude",
-    "https://tooldrawer.app/mcp?token=canary",
     "https://tooldrawer.app/mcp/claude?token=canary#frag",
+    "https://tooldrawer.app/a/../mcp/claude",
+    "http://127.0.0.1:8787/mcp/claude",
+    "http://[::1]:8787/mcp/claude",
+  ]) assert.equal(editionFromUrl(url), "focused", url);
+  for (const url of [
+    "https://tooldrawer.app/mcp",
+    "https://tooldrawer.app/mcp?token=canary",
     "https://tooldrawer.app/mcp/claude/",
     "https://tooldrawer.app/mcp/claude2",
-    "https://tooldrawer.app/a/../mcp/claude",
-    "https://tooldrawer.app/mcp/./claude",
     "https://tooldrawer.app?redirect=/mcp/claude",
     "https://tooldrawer.app#hash/mcp/claude",
     "https://tooldrawer.app",
-    "http://127.0.0.1:8787/mcp",
-    "http://127.0.0.1:8787/mcp/claude",
-    "http://[::1]:8787/mcp/claude",
-    "https://user:pass@tooldrawer.app/mcp/claude",
-  ];
-  for (const u of urls) {
-    const expected = new URL(u).pathname === "/mcp/claude" ? "focused" : "full";
-    assert.equal(editionFromUrl(u), expected, u);
-    // Repeat to exercise cache hit path on query-free URLs
-    assert.equal(editionFromUrl(u), expected, "repeat " + u);
-  }
-  assert.throws(() => editionFromUrl("not-a-valid-url"));
+  ]) assert.equal(editionFromUrl(url), "full", url);
 });
 
 test("clientFamily preserves exact match priority order", () => {

@@ -78,80 +78,8 @@ export function clientFamily(name) {
   return n.indexOf("chatgpt") !== -1 ? "openai" : "other";
 }
 
-function hasNonWhitespace(s) {
-  if (s.length === 0) return false;
-  const c0 = s.charCodeAt(0);
-  if (c0 > 32 && c0 < 127) return true;
-  return s.trim().length > 0;
-}
-
-const editionCache = new Map();
-export function editionFromUrl(url) {
-  if (typeof url === "string") {
-    const hit = editionCache.get(url);
-    if (hit !== undefined) return hit;
-    const scheme = url.startsWith("https://") ? 8 : url.startsWith("http://") ? 7 : 0;
-    if (scheme) {
-      const p = url.indexOf("/", scheme);
-      if (p === -1) {
-        if (url.indexOf("\\", scheme) === -1) {
-          if (url.length <= 128 && url.indexOf("?") === -1 && url.indexOf("#") === -1) {
-            if (editionCache.size >= 16) editionCache.clear();
-            editionCache.set(url, "full");
-          }
-          return "full";
-        }
-      } else {
-        let ok = true;
-        for (let i = scheme; i < p; i++) {
-          const c = url.charCodeAt(i);
-          if (c <= 32 || c === 92 || c === 63 || c === 35) {
-            ok = false;
-            break;
-          }
-        }
-        if (
-          ok &&
-          url.charCodeAt(p + 1) === 109 &&
-          url.charCodeAt(p + 2) === 99 &&
-          url.charCodeAt(p + 3) === 112
-        ) {
-          const next = p + 4;
-          if (next === url.length) {
-            if (url.length <= 128) {
-              if (editionCache.size >= 16) editionCache.clear();
-              editionCache.set(url, "full");
-            }
-            return "full";
-          }
-          const nc = url.charCodeAt(next);
-          if (nc === 63 || nc === 35) return "full";
-          if (
-            nc === 47 &&
-            url.charCodeAt(next + 1) === 99 &&
-            url.charCodeAt(next + 2) === 108 &&
-            url.charCodeAt(next + 3) === 97 &&
-            url.charCodeAt(next + 4) === 117 &&
-            url.charCodeAt(next + 5) === 100 &&
-            url.charCodeAt(next + 6) === 101
-          ) {
-            const end = next + 7;
-            if (end === url.length) {
-              if (url.length <= 128) {
-                if (editionCache.size >= 16) editionCache.clear();
-                editionCache.set(url, "focused");
-              }
-              return "focused";
-            }
-            const ec = url.charCodeAt(end);
-            if (ec === 63 || ec === 35) return "focused";
-          }
-        }
-      }
-    }
-  }
-  return new URL(url).pathname === "/mcp/claude" ? "focused" : "full";
-}
+// `/mcp/claude` serves the focused edition, `/mcp` the full one.
+export const editionFromUrl = (url) => (new URL(url).pathname === "/mcp/claude" ? "focused" : "full");
 
 const results = new WeakMap();
 export function replyOutcome(response) {
@@ -213,7 +141,7 @@ export function rpcSummary(msg, response) {
   let mode;
   let id;
   if (name === "find_tool") {
-    mode = typeof args?.query === "string" && hasNonWhitespace(args.query) ? "search" : "browse";
+    mode = typeof args?.query === "string" && args.query.trim() ? "search" : "browse";
   } else if (name === "open_tool") {
     mode = "open";
     if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
@@ -517,31 +445,6 @@ export async function forward(env, events, send = fetch) {
   await Promise.all(jobs);
 }
 
-function sameOrigin(url, origin) {
-  let start = 0;
-  if (url.startsWith("https://")) start = 8;
-  else if (url.startsWith("http://")) start = 7;
-  else return origin === new URL(url).origin;
-  let end = url.indexOf("/", start);
-  if (end === -1) end = url.length;
-  if (end <= start) return origin === new URL(url).origin;
-  const last = url.charCodeAt(end - 1);
-  if (last < 97 || last > 122) return origin === new URL(url).origin;
-  let prevDot = false;
-  for (let i = start; i < end; i++) {
-    const c = url.charCodeAt(i);
-    if (c === 46) {
-      if (prevDot || i === start) return origin === new URL(url).origin;
-      prevDot = true;
-    } else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) {
-      prevDot = false;
-    } else {
-      return origin === new URL(url).origin;
-    }
-  }
-  return origin.length === end && url.startsWith(origin);
-}
-
 let cachedPanelOriginsRaw;
 let cachedPanelOriginsSet;
 function isAllowedPanelOrigin(raw, origin) {
@@ -564,7 +467,7 @@ const SIGNED_CARD_VSCODE_RE = /^vscode-webview:\/\/[a-z0-9.-]+$/i;
 function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
   if (origin === null || origin === "null" || origin === "https://grok.com") return true;
   if (typeof origin !== "string" || !origin) return false;
-  if (sameOrigin(requestUrl, origin)) return true;
+  if (origin === new URL(requestUrl).origin) return true;
   if (origin.startsWith("https://")) {
     return (
       isAllowedPanelOrigin(rawPanelOrigins, origin) ||
@@ -994,7 +897,7 @@ export async function collect(request, env, ctx, card = false) {
   if (card && !isAllowedCardOrigin(request.url, env.PANEL_ORIGINS, origin))
     return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
   if (!card && (!origin || origin === "null")) return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
-  const panel = card || !sameOrigin(request.url, origin);
+  const panel = card || origin !== new URL(request.url).origin;
   if (!card && panel && (!origin.startsWith("https://") || !isAllowedPanelOrigin(env.PANEL_ORIGINS, origin))) {
     return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
   }
