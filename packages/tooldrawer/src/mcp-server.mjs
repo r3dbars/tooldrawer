@@ -798,7 +798,7 @@ export function createMcpServer({
     speaker: z.string().trim().min(1).optional()
       .describe("Person to follow: left, right, middle, or a track id such as s0p2."),
     offsetX: z.number().min(-1).max(1).optional()
-      .describe("Horizontal crop nudge as a fraction of crop width from -1 (left) to 1 (right), default 0."),
+      .describe("Move a follow or split crop horizontally by a fraction of its width from -1 (left) to 1 (right), default 0."),
     panel: z.literal([0, 1]).optional()
       .describe("Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom. 1 is refused where there is no split screen."),
   });

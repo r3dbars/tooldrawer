@@ -681,6 +681,7 @@ describe("agent-plan: scenes, override validation & compilation", () => {
     assert.equal(slideScenes[0].layout, "slides");
     assert.equal(slideScenes[0].speaker, "right");
     assert.equal(slideScenes[0].why, "slides");
+    assert.throws(() => planForAgent(slides, { overrides: [{ scene: 1, offsetX: 0.2 }] }), /offsetX needs/);
 
     // Fit unseen
     const unseenFit = { width: 1920, height: 1080, length: 16, shots: [{ id: "0", start: 0, end: 16 }], tracks: [] };
@@ -831,6 +832,20 @@ describe("agent-plan: scenes, override validation & compilation", () => {
       [nudge, { scene: 1, layout: "split" }],
       [{ ...nudge, scene: splitNumber }, { scene: splitNumber, layout: "fit" }],
     ]) assert.ok(planForAgent(analysis, { overrides }).scenes.length, JSON.stringify(overrides));
+  });
+
+  it("only nudges ranges with a crop, even when the layout comes from another edit", () => {
+    const analysis = makeInterviewAnalysis();
+    const nudge = { scene: 1, panel: 0, offsetX: 0.25 };
+    const fit = { scene: 1, layout: "fit" };
+    const follow = { scene: 1, layout: "follow" };
+    assert.throws(() => planForAgent(analysis, { mode: "fit", overrides: [nudge] }), /offsetX needs/);
+    assert.throws(() => planForAgent(analysis, { overrides: [fit, nudge] }), /Override 2.*offsetX needs/);
+    const a = planForAgent(analysis, { overrides: [fit, nudge, follow] });
+    const b = planForAgent(analysis, { overrides: [fit, follow, nudge] });
+    assert.deepEqual(framing(a.plan, 0, 4), framing(b.plan, 0, 4));
+    assert.notDeepEqual(framing(a.plan, 0, 4), framing(planForAgent(analysis).plan, 0, 4));
+    assert.equal(planForAgent(analysis, { overrides: [nudge, fit] }).scenes[0].layout, "fit");
   });
 
   it("says null, not false, when nobody checked who was speaking", () => {

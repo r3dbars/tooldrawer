@@ -577,7 +577,7 @@ export const LOCAL_TOOLS = Object.freeze([
                   type: "number",
                   minimum: -1,
                   maximum: 1,
-                  description: "Horizontal crop nudge as a fraction of crop width from -1 (left) to 1 (right), default 0.",
+                  description: "Move a follow or split crop horizontally by a fraction of its width from -1 (left) to 1 (right), default 0.",
                 },
                 panel: {
                   type: "number",

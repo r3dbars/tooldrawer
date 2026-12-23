@@ -625,7 +625,7 @@ To change another section later:
 - **Scene numbers never move.** They count the scenes before any override. In a reply with overrides, `scene` is `null` where an override cut a scene or joined two. Copy that scene's `start` and `end` instead.
 - **Keep the same `--mode`, `--size` and `--no-auto-split`.** They can change which scenes exist, and so their numbers. Times always mean the same part of the video.
 - **Rounded times are fine.** An edge within 0.08 seconds of a scene edge moves onto it, so no frame or two of the old framing is left behind. The reply shows the times used.
-- **`panel: 1` needs a split screen.** The command stops with exit code `2` if the section has none.
+- **Only a crop can move.** Use `offsetX` with follow or split. The bottom panel (`panel: 1`) needs a split screen. The command stops with exit code `2` if there is no matching crop.
 
 Repeated `--analyze-only` calls on a cached video plan directly in Node without launching Chrome.
 

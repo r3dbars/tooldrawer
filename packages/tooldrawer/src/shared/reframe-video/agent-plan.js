@@ -185,18 +185,22 @@ export function scenePeople(P, S, start, end) {
  */
 export function buildScenes(analysis, plan, basePlan = plan) {
   const P = prepare(analysis);
+  const shots = new Map(P.shots.map((s) => [s.shot.id, s]));
   const near = (a, b) => Math.abs(a - b) <= K.EPS;
+  let index = 0;
   return plan.segments.map((seg) => {
-    const S = P.shots.find((s) => s.shot.id === seg.shot);
+    const S = shots.get(seg.shot);
     const people = scenePeople(P, S, seg.start, seg.end);
     let speaker = null;
     if ((seg.layout === "single" || seg.layout === "slides") && seg.targets.length === 1) {
       const person = people.find((p) => p.id === seg.targets[0]);
       speaker = person ? person.side : null;
     }
-    const number = basePlan.segments.findIndex((b) => near(b.start, seg.start) && near(b.end, seg.end)) + 1;
+    // Both lists are in time order. Walk the original once, including across joins.
+    while (basePlan.segments[index]?.start < seg.start - K.EPS) index++;
+    const base = basePlan.segments[index];
     return {
-      scene: number || null,
+      scene: base && near(base.start, seg.start) && near(base.end, seg.end) ? index + 1 : null,
       start: Number(seg.start.toFixed(3)),
       end: Number(seg.end.toFixed(3)),
       layout: SCENE_LAYOUT_MAP[seg.layout] ?? "fit",
@@ -213,6 +217,7 @@ export const describeScenes = buildScenes;
 // Move a range edge onto a cut one or two frames away, so a rounded time leaves no
 // flash of the old framing. A range too short to survive that stays as asked.
 function snapRange(plan, from, to) {
+  if (!plan.segments.length) return [from, to];
   const cuts = [...plan.segments.map((s) => s.start), plan.segments.at(-1).end];
   const snap = (t) => {
     const cut = cuts.reduce((best, c) => (Math.abs(c - t) < Math.abs(best - t) ? c : best));
@@ -234,12 +239,21 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
   const P = prepare(analysis);
   const planWith = (list) => planVideo(analysis, { v: 1, mode, autoSplit, overrides: list });
   const basePlan = planWith([]);
-  const splitIn = (from, to) => planWith(internal).segments
-    .some((s) => s.layout === "split" && Math.min(to, s.end) - Math.max(from, s.start) >= K.DT / 2);
-  const noSecondPanel = [];
+  // paint() returns a new list. Reuse a plan while the list is unchanged.
+  let internal = [], planned = internal, current = basePlan;
+  const currentPlan = () => {
+    if (planned !== internal) {
+      current = planWith(internal);
+      planned = internal;
+    }
+    return current;
+  };
+  const canNudge = ({ from, to, panel }) => currentPlan().segments.some((s) =>
+    (s.layout === "split" || (panel !== 1 && s.layout === "single")) &&
+    Math.min(to, s.end) - Math.max(from, s.start) >= K.DT / 2);
+  const pendingNudges = [];
   const duration = analysis.duration ?? analysis.length ?? basePlan.segments.at(-1)?.end ?? 0;
 
-  let internal = [];
   for (const [i, o] of clean.entries()) {
     let from, to;
     if (o.scene !== undefined) {
@@ -259,7 +273,7 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
       from = o.start;
       to = Math.min(o.end, duration);
       if (to <= from + 1e-3) continue;
-      [from, to] = snapRange(internal.length ? planWith(internal) : basePlan, from, to);
+      [from, to] = snapRange(currentPlan(), from, to);
     }
 
     const offsetKey = o.panel === 1 ? "offsetX2" : "offsetX";
@@ -277,7 +291,10 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
         patch = { [offsetKey]: o.offsetX };
       }
       internal = paint(internal, from, to, patch);
-      if (o.panel === 1 && !splitIn(from, to)) noSecondPanel.push({ n: i + 1, layout: o.layout, from, to });
+      if (hasOffset) {
+        const nudge = { n: i + 1, panel: o.panel, layout: o.layout, from, to };
+        if (!canNudge(nudge)) pendingNudges.push(nudge);
+      }
       continue;
     }
 
@@ -325,9 +342,11 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
     }
     if (!matchedAny) throw invalid(`No speaker "${o.speaker}" found in ${from}–${to}s.`);
   }
-  // A later override may still have made the split, so judge the finished list.
-  for (const { n, layout, from, to } of noSecondPanel) {
-    if (splitIn(from, to)) continue;
+  // A later override can add the missing crop.
+  for (const nudge of pendingNudges) {
+    if (canNudge(nudge)) continue;
+    const { n, panel, layout, from, to } = nudge;
+    if (panel !== 1) throw invalid(`Override ${n}: offsetX needs a cropped picture. Use layout "follow" or "split", or leave out offsetX.`);
     throw invalid(`Override ${n}: panel 1 needs a split screen, and ${Number(from.toFixed(3))}–${Number(to.toFixed(3))}s has none. ` +
       (layout === "split" ? "Splitting needs two people there." : 'Leave out panel to move the picture, or add layout "split".'));
   }
