@@ -190,7 +190,7 @@ test("serialized phononRuntime decodes compact weights and falls back to origina
 });
 
 const stagedTdk = "dist/model-onboard/phonon-31m-en/84b14b2c257b9284cab71009aa540f67bae0f096460ca2fb5ddd8680291ed75d.bin";
-test("staged Phonon 31M compact .tdk decodes bit-identically to its pinned SHA-256", { skip: !existsSync(stagedTdk) }, async () => {
+test("staged Phonon 31M compact .tdk decodes bit-identically to its pinned SHA-256", { skip: !existsSync(stagedTdk) && `save the pinned compact Phonon model as ${stagedTdk} first` }, async () => {
   const { phononAssets } = phononRuntime(false);
   const { weights } = phononAssets();
   const tdk = new Uint8Array(readFileSync(stagedTdk));

@@ -387,7 +387,7 @@ test("the seven local recipes match stdio schemas and link the output checks fro
 });
 
 for (const endpoint of ["/mcp", "/mcp/claude"]) {
-  test(endpoint + " exposes verified skill resources independently of the UI panel", {skip: !generated}, async () => {
+  test(endpoint + " exposes verified skill resources independently of the UI panel", { skip: !generated && "run npm run build:ui first" }, async () => {
     const index = await (await get("/.well-known/agent-skills/index.json")).json();
     async function rpc(method, params = {}) {
       const res = await worker.fetch(new Request(ORIGIN + endpoint, {
