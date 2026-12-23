@@ -5,7 +5,7 @@ import {
   VideoSample, VideoSampleSource, EncodedAudioPacketSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget,
   canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
-import { speech } from "../edit-video/media.js";
+import { mixTo, planesOf, soundRate, speech, timedSamples } from "../edit-video/media.js";
 import { checkWhole } from "../edit-video/cut-short.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
 import { MAX_REFRAME_MINUTES } from "./support.js";
@@ -66,7 +66,6 @@ export function outputSize({ width, height, fps, codec, bitrate }, size = Math.m
   return { width: size, height: size * 16 / 9, bitrate: Math.round(Math.max(want * 0.4, Math.min(want, room))) };
 }
 
-const soundRate = channels => channels > 1 ? 192e3 : 128e3;
 // AAC is copied packet for packet: nothing is lost, and browsers that cannot make
 // AAC still save it. MP3 is never copied, because Apple players show no sound for
 // MP3 inside MP4. `last` also copies what nothing here can decode, such as AC-3.
@@ -483,53 +482,6 @@ export async function checkSaved(blob, length, { width, height, hasAudio, audioE
   throw plain("The new video did not come out right. Try saving again.", "encode_failed", cause);
 }
 
-// ---- Sound that has to be encoded again ----
-// planesOf, mixTo and timedSamples are the same as in edit-video/media.js, which
-// does not export them. Change both together.
-function planesOf(sample) {
-  return Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
-    const plane = new Float32Array(sample.numberOfFrames);
-    sample.copyTo(plane, { planeIndex, format: "f32-planar" });
-    return plane;
-  });
-}
-// Surround sound keeps its center channel, which is where the voice usually is.
-function mixTo(channels, planes) {
-  if (planes.length === channels) return planes;
-  if (planes.length < channels) return [planes[0], planes[0]];
-  if (channels === 1) return [planes[0].map((_, i) => planes.reduce((sum, plane) => sum + plane[i], 0) / planes.length)];
-  const share = Math.SQRT1_2, extra = { 4: [[2], [3]], 5: [[2, 3], [2, 4]] }[planes.length] ?? [[2, 4, 6], [2, 5, 7]];
-  return extra.map((list, side) => {
-    const out = planes[side].slice();
-    for (const c of list) if (planes[c]) for (let i = 0; i < out.length; i++) out[i] += planes[c][i] * share;
-    return out;
-  });
-}
-// Browsers may close small gaps in AAC, which adds up to seconds over a long
-// recording. Each packet decodes to one block, so take the time from the packet.
-async function* timedSamples(track) {
-  const samples = new AudioSampleSink(track).samples(0);
-  if (await track.getCodec() !== "aac") return yield* samples;
-  const sink = new EncodedPacketSink(track), options = { metadataOnly: true };
-  let packets, shift = 0;
-  try {
-    for await (const sample of samples) {
-      try {
-        packets ??= sink.packets(await sink.getPacket(sample.timestamp + sample.duration / 2, options) ?? undefined, undefined, options);
-        const { value: packet } = await packets.next();
-        if (packet && Math.abs(packet.duration - sample.duration) < sample.duration / 2) shift = packet.timestamp - sample.timestamp;
-        if (shift) sample.setTimestamp(sample.timestamp + shift);
-      } catch (error) {
-        sample.close();
-        throw error;
-      }
-      yield sample;
-    }
-  } finally {
-    await packets?.return();
-  }
-}
-
 // ---- Saving ----
 // TIGHTEST thins anything above 60 frames a second. A frame held for long is drawn
 // again SMOOTH times a second while the camera moves, so a pan over a still slide glides.
@@ -661,7 +613,7 @@ export async function exportReframed(file, planAtFn, { size, movesFn, onProgress
         }
       };
       const at = () => written + filled;
-      for await (const sample of timedSamples(sound)) {
+      for await (const sample of timedSamples(sound, 0)) {
         let source, start;
         try {
           stop.signal.throwIfAborted();

@@ -49,7 +49,7 @@ export async function openVideo(file) {
   }
 }
 
-function planesOf(sample) {
+export function planesOf(sample) {
   return Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
     const plane = new Float32Array(sample.numberOfFrames);
     sample.copyTo(plane, { planeIndex, format: "f32-planar" });
@@ -63,7 +63,7 @@ function monoOf(sample) {
 }
 // Surround sound keeps its center channel, which is where the voice usually is.
 // Order: left, right, center, bass, then the surrounds. Four channels have no center.
-function mixTo(channels, planes) {
+export function mixTo(channels, planes) {
   if (planes.length === channels) return planes;
   if (planes.length < channels) return [planes[0], planes[0]];
   if (channels === 1) return [planes[0].map((_, i) => planes.reduce((sum, plane) => sum + plane[i], 0) / planes.length)];
@@ -78,7 +78,7 @@ function mixTo(channels, planes) {
 // Decoded sound carrying the file's own clock. Browsers may close small gaps in
 // AAC, which adds up to seconds of drift over a long recording. Each packet
 // decodes to one block, so take the time from the packet.
-async function* timedSamples(track, from, to) {
+export async function* timedSamples(track, from, to) {
   const samples = new AudioSampleSink(track).samples(from, to);
   if (await track.getCodec() !== "aac") {
     yield* samples;
@@ -226,7 +226,7 @@ async function saveFormat(video, { rate, channels }) {
     return { mp4: false, video: codec, audio: "opus", bitrate, ...drawn && { picture: { force: true } }, ...soundAt(48000) };
   throw plain("This browser cannot save video. Use Chrome on a computer.", "not_supported");
 }
-const soundRate = channels => channels > 1 ? 192e3 : 128e3;
+export const soundRate = channels => channels > 1 ? 192e3 : 128e3;
 
 // ---- Where the new file is written ----
 // A file in the browser's private storage, so a long export never sits in
