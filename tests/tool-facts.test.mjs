@@ -25,7 +25,7 @@ test("the website offers 4× and discovery distinguishes the chat and local 3× 
   assert.match(upscale.tagline, /4× on the web.*3× in chat.*command line/);
   assert.match(TOOLS_CATALOG.find(t => t.id === "upscale").tagline, /three times/);
   assert.match(await get("/tools"), /Image Upscaler<\/h2><p>Enlarge a small photo to four times/);
-  assert.match(await get("/"), /Compare the illustration at original and four times the resolution/);
+  assert.match(await get("/"), /Enlarge a small picture up to four times/);
 });
 
 test("published download sizes match the pinned model files", () => {

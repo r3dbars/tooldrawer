@@ -89,6 +89,7 @@
     "hash-wasm": "4.12.0",
     "onnxruntime-web": "1.31.1",
     "terser": "5.51.4",
+    "three": "0.170.0",
     "wrangler": "4.175.0"
   }
 }

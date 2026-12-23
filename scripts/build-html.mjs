@@ -800,7 +800,7 @@ async function runBuild() {
     const intent = Object.entries(site.metafile.outputs).find(([, info]) =>
       info.entryPoint?.replaceAll("\\", "/").endsWith("src/tools/intent.js"));
     if (!intent) throw Error("Missing standalone search chunk");
-    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, "/" + path.basename(intent[0]));
+    const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild);
     const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
@@ -868,6 +868,9 @@ async function runBuild() {
         "/guides.js": { version: guideVersion, data: guideJs, type: "js" },
       },
     });
+    const mediaDir = path.join(root, "public", STATIC_DIR, "home");
+    fs.mkdirSync(mediaDir, { recursive: true });
+    for (const [file, data] of homeFiles) fs.writeFileSync(path.join(mediaDir, file), data);
     // The chat resources go out as JSON strings in resources/read. Encode them once here.
     const exports = {
       DESIGN: workerDesign, APP_BUILD: appBuild, ENGINE_PATH: enginePath,

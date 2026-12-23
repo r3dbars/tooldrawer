@@ -53,16 +53,15 @@ test("@site a link that opens another tool does not keep the first page's exampl
 });
 
 test("@site a homepage recording that fails to download can be played once the connection is back", async ({ page }) => {
-  const recording = /\/examples\/.*\.mp3/;
+  const recording = /\/static\/home\/.*\.mp3/;
   await page.route(recording, route => route.abort());
-  await page.goto("/");
-  const play = page.locator(".listen"), subtitle = page.locator(".subtitle");
+  await page.goto("/#voice");
+  const play = page.locator("#voice .listen");
   await play.click();
-  await expect(subtitle).toHaveText("Open the tool to listen to this sample.");
-  await page.waitForTimeout(300);
-  await expect(subtitle).toHaveText("Open the tool to listen to this sample.");
-  await expect(play).toHaveAccessibleName(/^Play /);
+  await expect(play).toHaveText("Try again");
   await page.unroute(recording);
+  const retry = page.waitForResponse(r => recording.test(r.url()) && r.ok());
   await play.click();
-  await expect.poll(() => page.locator("#voice").evaluate(audio => audio.currentTime)).toBeGreaterThan(0.1);
+  await retry;
+  await expect(play).toHaveText("Stop");
 });

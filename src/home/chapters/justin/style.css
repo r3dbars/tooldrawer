@@ -1,0 +1,154 @@
+/* Two posters. On a wide screen the box is low, he stands left of the middle, and one sheet at his right holds the whole letter, in front of the open drawer.
+   In a tall or small window the letter doesn't fit next to him: he says hello in a small bubble, and the letter is the next one. It comes up from below and stops under the box. */
+.justin{
+  --tall:0;--roof:104px;    /* for index.js: which of the two it is, and where the shade under the header ends */
+  --px:3px;                 /* one pixel of the drawing. index.js sets it, always a whole number of pixels on the screen. */
+  --p:calc(3*var(--px));    /* one step of a bubble, so that it is made of the same stuff as he is */
+  --w:calc(70*var(--v));--h:calc(9.2*var(--v));--curve:calc(1.7*var(--v));--send:max(50px,3.4*var(--v)); /* the box: the same width, corners and button as in `ask` */
+  --mid:.86;--y:calc(var(--mid)*max(100svh,520px) - var(--h)/2);    /* its upper edge */
+  --x:max(50% - 18.6*var(--v) - 62*var(--px),50% - 31.2*var(--v));  /* his left side, always inside the drawer */
+  --lift:calc(7.6*var(--v));                                      /* from the box up to the sheet */
+  --big:calc(5.2*var(--v));--text:max(15px,1.39*var(--v));--lead:1.45;--gap:.6em;
+  --pad:calc(2.2*var(--v)) calc(3.2*var(--v)) calc(1.4*var(--v));
+  /* A tail is four steps, and a fifth that lies on the sheet, so that there is never a line between the two. */
+  --aside:polygon(60% 0,100% 0,100% 100%,0 100%,0 75%,20% 75%,20% 50%,40% 50%,40% 25%,60% 25%); /* down and to the left */
+  --down:polygon(0 0,100% 0,100% 40%,75% 40%,75% 60%,50% 60%,50% 80%,25% 80%,25% 100%,0 100%);
+  --upward:polygon(0 0,25% 0,25% 20%,50% 20%,50% 40%,75% 40%,75% 60%,100% 60%,100% 100%,0 100%);
+}
+@media(max-width:699px){.justin{--roof:92px}}
+.ch.justin>.pin{min-height:100svh} /* index.js reads it, to know how high that is */
+
+/* ---------- the chat box from the chapter before: the front of the drawer. index.js lays it on the 3D front. ---------- */
+.justin .place{position:absolute;left:calc(50% - var(--w)/2);top:var(--y);width:var(--w);height:var(--h)}
+.justin .box{z-index:2;width:var(--w);height:var(--h);display:flex;align-items:center;justify-content:space-between;padding:0 .185em 0 .27em;font-size:var(--h);border-radius:var(--curve);background:var(--panel2);cursor:pointer}
+html.js:not(.flat) .justin .box:not([style*=matrix]){visibility:hidden} /* until it has been laid in its place */
+.justin .box p{position:relative;font-size:.258em;line-height:1.2;letter-spacing:-.042em;font-weight:520;white-space:nowrap}
+.justin .caret{position:absolute;left:100%;top:.12em;width:.085em;height:.98em;margin-left:.08em;background:var(--hot);animation:justin-caret 1.1s step-end infinite}
+@keyframes justin-caret{50%{opacity:0}}
+.justin .send{position:relative;flex:none;width:var(--send);height:var(--send);border-radius:28%;background:var(--hot);color:#0a0a0c;display:grid;place-items:center;font-size:inherit}
+.justin .send svg{width:50%;height:50%}
+@media(hover:hover){.justin .box:hover .send{translate:0 -2px}}
+
+/* ---------- him. The hole is the opening of the drawer: what is under its lower edge is behind the front. Beside it there is room for his hand.
+   --flat: from there on the upper edge of the front is straight. To the left of it, at the round corner, his sleeve goes one of his pixels further down. index.js sets it. ---------- */
+.justin .hole{--flat:100vw;--deep:calc(100% + var(--px));position:absolute;z-index:1;left:var(--x);top:calc(var(--y) - 154*var(--px));width:calc(124*var(--px));height:calc(154*var(--px));clip-path:polygon(-50vw 0,150vw 0,150vw 100%,var(--flat) 100%,var(--flat) var(--deep),-50vw var(--deep))}
+.justin .him{position:absolute;inset:0;translate:0 calc(4*var(--px))}
+.justin .him img{width:100%;height:100%}
+.justin .him>*{image-rendering:pixelated}
+/* Four things on him move by themselves, and each is a strip of drawings. The fans: three positions. His face: smile, talking, oh. His eyes: open, half shut, shut, poked.
+   The arm he waves with: see wave.js. Without that you see the third drawing, his hand up. .card is what you see when that hand lets go of the card. */
+.justin .him i{position:absolute;left:calc(var(--l)*var(--px));top:calc(var(--t)*var(--px));width:calc(var(--wide)*var(--px));height:calc(var(--high)*var(--px));background-size:100% auto}
+.justin .fans{--l:37;--t:116;--wide:57;--high:25;background-image:url(asset:fans.webp)}
+.justin .face{--l:28;--t:75;--wide:64;--high:21;background-image:url(asset:face.webp)}
+.justin .eyes{--l:41;--t:58;--wide:44;--high:24;background-image:url(asset:eyes.webp)}
+.justin .card{--l:8;--t:121;--wide:26;--high:31;background-image:url(asset:card.webp)}
+.justin .arm{--l:-38;--t:68;--wide:74;--high:86;background-image:url(asset:arm.webp);background-position:0 calc(200%/7)}
+.justin .holds :is(.card,.arm){visibility:hidden} /* both hands are on the card, as in the portrait */
+/* The button is as big as he is. While his hand is up it is wider, so that you can press that too, and the focus ring goes around it. */
+.justin .poke{position:absolute;right:0;top:0;width:100%;height:100%;-webkit-tap-highlight-color:transparent}
+.justin .hole:not(.holds) .poke{width:calc(162*var(--px))}
+.justin .poke:focus-visible{outline-offset:-4px}
+
+/* ---------- what he says. It starts beside him, and it is as wide as its words if there is room for that. ---------- */
+.justin .says{--from:max(50% - 2.5*var(--v),var(--x) + 124*var(--px) + 1.2*var(--v));position:absolute;z-index:3;left:var(--from);width:min(30.2*var(--text) + 6.4*var(--v),100% - var(--from) - max(var(--edge),50% - 62*var(--v)));bottom:calc(100% - var(--y) + var(--lift));color:#0a0a0c}
+.justin .paper{position:relative;isolation:isolate;height:100%;padding:var(--pad)}
+.justin h2{font-size:var(--big)}
+.justin .letter{margin-top:calc(1.4*var(--v));font-size:var(--text);line-height:var(--lead)}
+.justin .letter p{max-width:30.2em} /* here the lines break where a sentence does */
+.justin .letter p+p{margin-top:var(--gap)}
+.justin .letter em{display:block}
+.justin h2,.justin .letter p{background:var(--ink)} /* the paper once more: a tool that measures contrast doesn't see the sheet below */
+.justin .letter .gloss{font-size:.84em;color:var(--faint);text-wrap:balance} /* this one is not from him: he takes for granted that you know the site */
+.justin .letter .links{display:flex;flex-wrap:wrap;gap:0 1.6em;margin-top:.35em;font-weight:560}
+.justin .links a{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline;text-decoration-thickness:1px;text-decoration-color:rgb(10 10 12/.35);text-underline-offset:.24em}
+.justin .links a:hover{text-decoration-color:var(--hot);text-decoration-thickness:2px}
+.justin .links a:focus-visible{outline-offset:2px} /* so that the ring doesn't touch the line above */
+
+/* A white sheet with corners cut in steps. --t --r --b --l pull a side in while it is still growing. */
+.justin .says::after,.justin :is(.paper,.hello,.letter)::before{--t:0px;--r:0px;--b:0px;--l:0px;
+  --x1:var(--l);--x2:calc(var(--l) + var(--p));--x3:calc(var(--l) + 3*var(--p));--x4:calc(100% - var(--r) - 3*var(--p));--x5:calc(100% - var(--r) - var(--p));--x6:calc(100% - var(--r));
+  --y1:var(--t);--y2:calc(var(--t) + var(--p));--y3:calc(var(--t) + 3*var(--p));--y4:calc(100% - var(--b) - 3*var(--p));--y5:calc(100% - var(--b) - var(--p));--y6:calc(100% - var(--b));
+  position:absolute;z-index:-1;inset:0;background:var(--ink);
+  clip-path:polygon(var(--x1) var(--y3),var(--x2) var(--y3),var(--x2) var(--y2),var(--x3) var(--y2),var(--x3) var(--y1),var(--x4) var(--y1),var(--x4) var(--y2),var(--x5) var(--y2),var(--x5) var(--y3),var(--x6) var(--y3),
+    var(--x6) var(--y4),var(--x5) var(--y4),var(--x5) var(--y5),var(--x4) var(--y5),var(--x4) var(--y6),var(--x3) var(--y6),var(--x3) var(--y5),var(--x2) var(--y5),var(--x2) var(--y4),var(--x1) var(--y4))}
+.justin .says::after,.justin .paper::before,.justin .paper::after{content:""}
+.justin .says::after{inset:calc(-1*var(--p));background:var(--bg)} /* a black line around it, where it stands in front of the drawer */
+/* The sheet goes under the header, and there it gets new corners. That is a strip as black as the page, 52px of it above the line and three steps below, and 4px wider than the sheet
+   on each side. The browser itself holds it there, so the edge never trembles while somebody reads. Until the sheet gets there, the strip lies above it, or in a tall window behind the box.
+   Without 3D the sheet goes into the shade under the header together with him. */
+html.js:not(.flat) .justin .says::before{content:"";display:block;position:sticky;z-index:1;top:calc(var(--roof) - 52px);height:calc(52px + 3*var(--p));margin:calc(-52px - 3*var(--p)) -4px 0;background:var(--bg);
+  --x2:calc(4px + var(--p));--x3:calc(4px + 3*var(--p));--y1:calc(100% - 3*var(--p));--y2:calc(100% - 2*var(--p));
+  clip-path:polygon(0 0,100% 0,100% 100%,calc(100% - var(--x2)) 100%,calc(100% - var(--x2)) var(--y2),calc(100% - var(--x3)) var(--y2),calc(100% - var(--x3)) var(--y1),
+    var(--x3) var(--y1),var(--x3) var(--y2),var(--x2) var(--y2),var(--x2) 100%,0 100%)}
+/* The tail ends beside his mouth. --low is how far that is above the lower edge of the sheet. speech.js rounds it to a whole pixel. */
+.justin .says{--low:calc(60*var(--px) - var(--lift))}
+.justin :is(.paper,.hello,.letter)::after{position:absolute;width:calc(4*var(--p));height:calc(5*var(--p));background:var(--ink)}
+.justin .paper::after{right:calc(100% - var(--p));bottom:var(--low);width:calc(5*var(--p));height:calc(4*var(--p));clip-path:var(--aside)}
+.justin .says[data-tail=box] .paper::after{right:auto;left:calc(6*var(--p));bottom:calc(-4*var(--p));width:calc(4*var(--p));height:calc(5*var(--p));clip-path:var(--down)} /* he is in the box, so it points there */
+.justin .says[data-tail=none] .paper::after{visibility:hidden}
+
+/* The sheet grows out of the tail in three hard steps, like something in an old game. The words come when it is there. */
+.justin .says[data-size]:not([data-size="3"])::after,.justin .says[data-size="0"] :is(.paper,.hello)::before,.justin .says[data-size="0"] :is(.paper,.hello)::after{visibility:hidden}
+.justin .says[data-size]:not([data-size="3"]) h2{opacity:0}
+.justin .says[data-size="1"] .paper::before{--t:calc(100% - var(--low) - 9*var(--p));--b:calc(var(--low) - 3*var(--p));--r:calc(100% - 15*var(--p))}
+.justin .says[data-size="2"] .paper::before{--t:42%;--b:calc(.5*var(--low));--r:42%}
+
+/* Short screens: the letter keeps its size and its lines stand closer together. */
+@media(max-height:800px){.justin{--lift:calc(6.6*var(--v));--lead:1.4;--gap:.5em;--pad:calc(1.9*var(--v)) calc(3.2*var(--v)) calc(1.1*var(--v))}}
+@media(max-height:660px){.justin{--mid:.885;--big:calc(4.4*var(--v));--text:16.5px;--gap:.42em;--lift:calc(7.4*var(--v));--pad:calc(1.6*var(--v)) calc(3*var(--v)) calc(.4*var(--v))}}
+
+/* ---------- tall and small windows ---------- */
+@media(max-aspect-ratio:1/1),(max-width:999px),(max-height:599px),(max-width:1239px) and (max-height:659px){
+  .justin{
+    --tall:1;--rows:158;    /* from the greeting to the box: his 150 rows, and a little air */
+    --px:2px;--w:min(90vw,max(300px,min(120*var(--v),214*var(--px))));--h:clamp(84px,min(12.8vw,14svh),108px);--curve:min(6.2*var(--v),.3*var(--h));--send:calc(.6*var(--h));
+    --big:clamp(36px,min(10.6vw,max(8svh,44px)),72px);--tag:calc(1.86*var(--big));--hi:var(--tag);--text:clamp(16.5px,5.9px + .03*var(--w),21px);--lead:1.42;--gap:.6em;
+    --least:calc(var(--roof) - 4px);--top:max(var(--least),(100svh - var(--hi) - var(--rows)*var(--px) - var(--h))/2); /* in the middle of the window, but not under the header */
+    --in:max(14*var(--px),36*var(--px) + 10px - (100vw - var(--w))/2); /* from the side of the box to his. His raised hand reaches 36 of his pixels further, and on a phone it has to stay on the screen. */
+    --x:calc(50% - var(--w)/2 + var(--in));--y:calc(var(--top) + var(--hi) + var(--rows)*var(--px));
+  }
+  .ch.justin:has(>.pin){height:auto}
+  html.js:not(.flat) .justin::after{content:"";display:block;height:calc(440px + 40svh)} /* for so long he stands still. Somebody who flicks through the page has to meet him too. */
+  .ch.justin>.pin{display:flow-root;height:auto;padding-bottom:clamp(72px,10vw,120px)}
+  .justin .box{padding:0 .2em 0 .25em}
+  .justin .says{position:static;width:var(--w);margin:calc(var(--y) + var(--h) + 6px) auto 0}
+  .justin .paper{display:contents}
+  .justin .paper::before,.justin .paper::after,.justin .says::after{content:none}
+  .justin :is(.hello,.letter)::before,.justin :is(.hello,.letter)::after{content:""}
+  /* --at is where the tail is, from the left side of this bubble. It grows from there. speech.js rounds it to a whole pixel. */
+  .justin .hello{--at:min(100% - var(--w) + var(--in) + 105*var(--px),100% - 8*var(--p));position:absolute;z-index:3;right:calc(50% - var(--w)/2);top:var(--top);height:var(--tag);padding:0 .52em;font-size:var(--big);display:grid;align-items:center}
+  .justin .hello::after{left:var(--at);top:calc(100% - var(--p));clip-path:var(--down)}
+  .justin h2{font-size:1em}
+  .justin .says[data-size="1"] .hello::before{--t:calc(100% - 8*var(--p));--l:calc(var(--at) - 4*var(--p));--r:calc(100% - var(--at) - 10*var(--p))}
+  .justin .says[data-size="2"] .hello::before{--t:var(--p);--l:calc(.5*var(--at));--r:calc(.3*(100% - var(--at)))}
+  /* The letter has its tail on top, and it points up at the drawer. */
+  .justin .letter{position:relative;isolation:isolate;margin:0;padding:calc(4*var(--p) + 1.5*var(--text)) calc(1.35*var(--text)) calc(.7*var(--text));container-type:inline-size}
+  .justin .letter::before{top:calc(4*var(--p))}
+  .justin .letter::after{left:calc(var(--in) + 40*var(--px));top:0;clip-path:var(--upward)}
+}
+@media(min-width:760px) and (min-height:1000px){.justin{--px:3px}} /* for pages without index.js, on a tablet */
+/* Three links don't fit next to each other here. The line breaks after the first one. */
+@container(max-width:545px){.justin .letter .links{gap:0 1.3em}.justin .links::before{content:"";order:1;flex-basis:100%}.justin .links a+a{order:2}}
+
+/* Low windows: the greeting is as small as it can be, so that he doesn't have to be … */
+@media(max-height:599px){.justin{--big:36px;--tag:calc(1.7*var(--big))}}
+/* … and where there is room beside him, for example on a phone lying on its side, he says it there. */
+@media(min-width:640px) and (max-height:599px),(min-width:640px) and (max-width:1239px) and (max-height:659px){
+  .justin{--rows:150;--hi:0px;--big:40px;--tag:calc(1.7*var(--big));--least:calc(var(--roof) - 20px);--w:min(90vw,620px);--h:64px;--send:44px}
+  .justin .hello{right:auto;left:calc(var(--x) + 130*var(--px));top:calc(var(--y) - max(60*var(--px) - 3*var(--p),78px) - var(--tag))} /* beside his mouth, and not on the rim of the tray */
+  .justin .hello::after{left:auto;right:calc(100% - var(--p));top:auto;bottom:calc(3*var(--p));width:calc(5*var(--p));height:calc(4*var(--p));clip-path:var(--aside)}
+  .justin .says[data-size="1"] .hello::before{--t:calc(100% - 10*var(--p));--l:0px;--r:calc(100% - 15*var(--p))}
+  .justin .says[data-size="2"] .hello::before{--t:var(--p);--l:0px;--r:42%}
+}
+@media(prefers-reduced-motion:reduce){html.js:not(.flat) .justin::after{content:none}}
+
+/* ---------- without 3D: the box lies flat, with a plain orange tray behind it, and both have a white rim ---------- */
+:is(.flat,html:not(.js)) .justin{height:auto}
+:is(.flat,html:not(.js)) .justin .box{left:calc(50% - var(--w)/2);top:var(--y);box-shadow:0 calc(-2*var(--px)) var(--ink)}
+:is(.flat,html:not(.js)) .justin .place::before{content:"";position:absolute;inset:auto 3% 100%;height:108%;background:linear-gradient(var(--ink) calc(2*var(--px)),var(--hot) 0);clip-path:polygon(7% 0,93% 0,100% 100%,0 100%)}
+:is(.flat,html:not(.js)) .justin .caret{display:none}
+/* Here nobody holds still, so where the sheet would begin under the header, the chapter is a little higher than the window. */
+@media(max-height:660px) and (min-width:1000px) and (min-aspect-ratio:1/1){
+  :is(.flat,html:not(.js)) .justin{--px:2px;--more:max(0px,660px - 100svh);--y:calc(var(--mid)*100svh - var(--h)/2 + var(--more))}
+  :is(.flat,html:not(.js)) .justin>.pin{height:calc(100svh + var(--more))}
+}

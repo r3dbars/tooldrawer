@@ -1,0 +1,96 @@
+/* Tokens. Six dither colours, four greys, one font. Nothing else. */
+:root{
+  --bg:#050506;--ink:#f7f7f8;--dim:#9092a0;--faint:#5b5d69;--line:#1d1e24;--panel:#0f1014;--panel2:#191a20;
+  --deep:#1b22c4;--blue:#3f55ff;--pale:#a9b9ff;--hot:#ff5428;
+  --gut:clamp(20px,4.400vw,104px);--wide:2200px;--edge:max(var(--gut),calc((100vw - var(--wide))/2 + var(--gut)));--round:24px;--ease:cubic-bezier(.2,.7,.1,1);
+  --v:min(1vw,max(1.600svh,8.320px)); /* the poster unit: 1/100 of the width, or less on a short screen. f.v in a chapter's code. */
+  --cell:3px; /* one pixel of the pattern, for HTML that has to match the stage */
+  --lip:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12' width='8' height='12' shape-rendering='crispEdges'%3E%3Cpath fill='%236b2311' d='M0 0h8v1h-8zM0 1h2v1h-2zM3 1h3v1h-3zM7 1h1v1h-1zM0 2h5v1h-5zM6 2h2v1h-2zM1 3h1v1h-1zM3 3h1v1h-1zM5 3h1v1h-1zM7 3h1v1h-1zM0 4h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM1 5h1v1h-1zM3 5h1v1h-1zM5 5h1v1h-1zM7 5h1v1h-1zM0 6h1v1h-1zM2 6h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1zM0 8h1v1h-1zM2 8h1v1h-1zM4 8h1v1h-1zM6 8h1v1h-1zM2 10h1v1h-1z'/%3E%3C/svg%3E"); /* the shadow under a drawer front, 8 by 12 pixels of the pattern */
+  --mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;
+}
+@font-face{font-family:Inter;src:url(inter-display.woff2) format("woff2");font-weight:100 900;font-display:swap}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-tap-highlight-color:transparent;scrollbar-gutter:stable;background:var(--bg);color-scheme:dark;scrollbar-color:#2b2d37 var(--bg);-webkit-text-size-adjust:100%;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 clamp(16.500px,1.180vw,21px)/1.500 Inter,"Helvetica Neue",Arial,sans-serif;font-optical-sizing:auto;letter-spacing:-.012em;-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3,p,ul,ol,figure,blockquote,dl,dd{margin:0;padding:0}ul,ol{list-style:none}a{color:inherit;text-decoration:none}img,svg,canvas,video{display:block;max-width:100%}
+button{font:inherit;color:inherit;letter-spacing:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:inherit;touch-action:manipulation}
+::selection{background:var(--hot);color:#050506}
+:focus-visible{outline:2px solid var(--hot);outline-offset:4px;border-radius:4px}
+/* Type. h1 says what this is, h2 opens a chapter, .lead is the one sentence under it. */
+h1{font-size:clamp(28px,3.100vw,66px);line-height:1.06;letter-spacing:-.042em;font-weight:560;text-wrap:balance}
+h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;font-weight:580;text-wrap:balance}
+.lead{font-size:clamp(17px,1.500vw,29px);line-height:1.420;letter-spacing:-.02em;color:var(--dim);max-width:25em;text-wrap:pretty}
+/* .say is for words that are the material of a demo: a script, a transcript, a caption. .small is for limits and other honest small print. */
+.say{font-size:clamp(28px,3.700vw,80px);line-height:1.140;letter-spacing:-.045em;font-weight:540;text-wrap:pretty}
+.small{font-size:14.500px;line-height:1.450;letter-spacing:-.005em;color:var(--dim);max-width:34em}
+.in{width:100%;max-width:var(--wide);margin-inline:auto;padding-inline:var(--gut)}
+/* The page sits on the stage. #stage is behind the text, #over is in front of it. */
+#stage,#over{position:fixed;left:0;top:0;pointer-events:none;image-rendering:pixelated;max-width:none}#stage{z-index:0}#over{z-index:6}
+#page{position:relative;z-index:1}
+/* A chapter. With a .pin inside, it holds still for --hold extra screens while you scroll. */
+.ch{position:relative}.ch>.pin{position:sticky;top:0;height:100vh;height:100svh;min-height:520px;overflow:clip;perspective:var(--lens,1900px);perspective-origin:50% var(--lens-y,50%)}
+.ch:has(>.pin){height:calc(100vh + var(--hold,1.500)*100vh);height:calc(100svh + var(--hold,1.500)*100svh)}
+/* Buttons are drawer fronts: point at one and it slides toward you, and you see the orange inside. */
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.btn,.pill{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:50px;padding:0 23px;border-radius:14px;font-weight:560;font-size:16px;letter-spacing:-.015em;white-space:nowrap;background:var(--panel2);color:var(--ink);transition:translate .22s var(--ease),box-shadow .22s var(--ease),background .2s}
+.btn svg,.pill svg{width:18px;height:18px;flex:none}.hi,.pill{background:var(--ink);color:#0a0a0c}
+@media(hover:hover){.btn:hover,.pill:hover{translate:0 -4px;box-shadow:0 4px 0 0 var(--hot)}.btn:not(.hi):hover{background:#22242c}}
+.btn:active,.pill:active{translate:0 0;box-shadow:0 0 0 0 var(--hot);transition-duration:.06s}
+@media(hover:none){.btn:active,.pill:active{translate:0 -4px;box-shadow:0 4px 0 0 var(--hot)}}
+/* A choice is a small drawer, and the chosen one stays open. Use aria-pressed, or aria-checked inside a radiogroup. */
+.pick{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:50px;padding:0 18px;border-radius:12px;background:var(--panel2);color:#c6c8d2;font-weight:560;font-size:16px;letter-spacing:-.015em;white-space:nowrap;box-shadow:0 0 0 0 var(--hot);transition:translate .24s var(--ease),box-shadow .24s var(--ease),background .2s,color .2s}
+.pick:is([aria-pressed=true],[aria-checked=true]){translate:0 -7px;box-shadow:0 7px 0 0 var(--hot);background:var(--ink);color:#0a0a0c}
+@media(hover:hover){.pick:not([aria-pressed=true],[aria-checked=true]):hover{translate:0 -3px;box-shadow:0 3px 0 0 var(--hot);color:var(--ink)}}
+.pick:active{translate:0 0;box-shadow:0 0 0 0 var(--hot);transition-duration:.06s}
+.go{display:inline-flex;align-items:center;gap:8px;font-weight:560;color:var(--ink);padding:10px 0;position:relative}.go svg{width:19px;height:19px;transition:translate .25s var(--ease)}.go:hover svg{translate:5px 0}.go::after{content:"";position:absolute;left:0;right:27px;bottom:9px;height:1px;background:currentColor;opacity:.28;transition:opacity .2s}.go:hover::after{opacity:1}
+/* A wide drawer: a front you press, and a tray that slides out from under it. Markup from slot() in parts/bits.mjs, movement by parts/slots.js.
+   It shuts the way a good kitchen drawer does: quickly, then softly over the last bit. */
+.slot{position:relative}
+.front{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;min-height:76px;padding:12px 24px;border-radius:14px;background:var(--panel2);font-weight:560;font-size:clamp(17px,1.460vw,27px);line-height:1.250;letter-spacing:-.025em;transition:translate .24s var(--ease),background .2s,color .2s}
+.front::after{content:"";flex:none;width:44px;height:12px;border-radius:5px;background:var(--hot);transition:translate .24s var(--ease)}
+@media(hover:hover){.front:hover{background:#22242c}.front:hover::after{translate:0 3px}}
+.front:active{translate:0 2px}.front[aria-expanded=true]{background:var(--ink);color:#0a0a0c}
+/* The inside of every drawer: flat orange, black print, and the front's shadow in dither. */
+.tray{background:var(--hot) var(--lip) repeat-x 0 0/calc(8*var(--cell)) calc(12*var(--cell));color:#0a0a0c}
+.tray a:not(.btn){text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.2em}.tray :focus-visible{outline-color:#0a0a0c}.tray ::selection{background:#0a0a0c;color:#fff}
+.tray .btn{background:#0a0a0c;color:#fff}@media(hover:hover){.tray .btn:hover{background:#0a0a0c;box-shadow:0 4px 0 0 #6b2311}}
+.slot>.tray{display:grid;grid-template-rows:0fr;visibility:hidden;margin:-14px 10px 0;border-radius:0 0 14px 14px;transition:grid-template-rows .36s linear(0,.3 14%,.6 28%,.84 40%,.9 52%,.945 66%,.975 80%,1),visibility 0s .36s}
+.slot>.tray>div{overflow:hidden;min-height:0;display:flex;flex-direction:column;justify-content:flex-end}.slot>.tray .body{flex:none;padding:42px 24px 26px}
+:is(.slot.open,html:not(.js) .slot)>.tray{grid-template-rows:1fr;visibility:visible;transition:grid-template-rows .3s var(--ease),visibility 0s}
+/* A command or an address with a copy button. */
+.cmd{display:flex;align-items:center;gap:10px;min-height:54px;padding:0 7px 0 18px;border-radius:14px;background:var(--panel2);max-width:100%}.tray .cmd{background:#0a0a0c;color:#f7f7f8}
+.cmd code{flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;white-space:nowrap;font:500 15px/1.500 var(--mono);letter-spacing:-.01em}
+.cmd button{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 13px;border-radius:10px;font-weight:560;font-size:14.500px;color:#c6c8d2;transition:color .2s,background .2s}.cmd button svg{width:17px;height:17px}.cmd button:hover{color:#fff;background:#2a2c35}
+/* HTML that S.print() lays on a 3D thing. */
+.print{position:absolute;left:0;top:0;transform-origin:0 0;backface-visibility:hidden}
+/* The foot of a tool chapter: the limit that matters, the link to the tool, and what the toy needs at the right. Markup from foot() in parts/bits.mjs. */
+.foot{position:absolute;left:var(--edge);right:var(--edge);bottom:clamp(20px,5.200svh,64px);display:flex;align-items:flex-end;justify-content:space-between;gap:18px 40px}.foot .small{max-width:27em}.foot .go{padding-bottom:0}.foot .go::after{bottom:-1px}
+/* Words that depend on what you're holding: "your computer" on a wide screen, "your phone" on a phone. */
+.on-phone{display:none}
+/* Buttons and toys that need the stage. They go away when it can't start. */
+.flat [data-live],html:not(.js) [data-live]{display:none!important}.flat .ch:has(>.pin){height:auto}html:not(.js) .mark{opacity:1!important;visibility:visible!important;translate:0 0!important}
+/* Header */
+.skip{position:absolute;left:var(--gut);top:-60px;z-index:20;background:var(--ink);color:#050506;padding:10px 16px;border-radius:0 0 12px 12px}.skip:focus{top:0}
+/* The header's words sit above everything. The shade under them is part of the page, so tools can fly over it. */
+.hd{position:fixed;left:0;right:0;top:0;z-index:7}.hd .in{display:flex;align-items:center;justify-content:space-between;height:76px;position:relative}
+#page::before{content:"";position:fixed;inset:0 0 auto;height:102px;z-index:5;background:linear-gradient(var(--bg) 52%,transparent);opacity:0;transition:opacity .3s;pointer-events:none}body:has(.hd:is(.on,.under)) #page::before{opacity:1}
+.mark{opacity:0;translate:0 8px;transition:opacity .25s,translate .25s;pointer-events:none}.on .mark{opacity:1;translate:0 0;pointer-events:auto}.mark svg{width:146px;height:auto;overflow:visible}
+.hd nav{display:flex;align-items:center;gap:26px;margin-left:auto;font-size:15px;color:#b9bbc6}.hd nav a:hover,.hd nav button:hover{color:#fff}.hd .ic svg{width:20px;height:20px}.hd .ic{position:relative}.hd .ic::after{content:"";position:absolute;inset:-12px}
+.hd .pill{min-height:38px;padding:0 17px;font-size:15px;border-radius:11px}.hd nav .pill:hover{color:#0a0a0c}
+#snd .w1,#snd .w2{transition:opacity .2s;opacity:0}#snd[aria-pressed=true] .w1,#snd[aria-pressed=true] .w2{opacity:1}#snd[aria-pressed=true] .off{opacity:0}
+/* Footer */
+.ft{font-size:14.500px;color:var(--dim)}.ft .in{display:flex;flex-wrap:wrap;gap:14px 32px;justify-content:space-between;padding-block:30px 40px}.ft nav{display:flex;flex-wrap:wrap;gap:10px 26px}.ft :is(a,button):hover{color:#fff}
+/* First visit */
+#gate{position:fixed;inset:0;z-index:8;display:none}.intro #gate{display:block}.lock{overflow:hidden}
+#enter{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;color:var(--dim);font-size:15px;outline:none;text-align:center}#hint{position:absolute;left:0;right:0;bottom:7.500%;transition:opacity .4s}#enter:focus-visible #hint{color:#fff}.keys #enter:focus-visible #hint{text-decoration:underline;text-underline-offset:6px}
+.gx{position:absolute;right:20px;bottom:20px;display:flex;gap:6px}.gx button{border-radius:11px;background:#131418;color:var(--dim);font-weight:560;font-size:13.500px;padding:9px 14px}.gx button:hover{color:#fff}
+.playing #hint{opacity:0}.playing.hush #hint{opacity:1}@media(min-width:700px){.hush #hint{bottom:2%}}.playing #enter{cursor:default}.hush #enter{cursor:pointer}
+.tap{display:none}@media(hover:none){.tap{display:inline}.click{display:none}}.hd{transition:opacity .8s .5s}.intro :is(#page,.hd){opacity:0;visibility:hidden;transition:none}
+.wipe{position:fixed;inset:0;z-index:30;background:var(--bg)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-aspect-ratio:1/1){:root{--v:min(1vw,.462svh)}}
+@media(max-width:1099px){:root{--cell:2px}}@media(min-width:2000px){:root{--cell:4px}}
+@media(max-width:699px){.on-phone{display:inline}.on-computer{display:none}.front{min-height:64px;padding:10px 18px}.slot>.tray .body{padding:40px 18px 22px}.hd .in{height:64px}#page::before{height:90px}.foot{flex-direction:column-reverse;align-items:stretch}.hd nav{gap:20px}.hd .wide{display:none}.mark svg{width:128px}.btn{min-height:52px;padding:0 16px}.ft .in{flex-direction:column}.gx{right:14px;bottom:14px}}
+/* A phone on its side is lower than a part. What you press comes up to where you can see it. */
+@media(max-height:519px) and (min-aspect-ratio:1/1){.ch>.pin>.foot,.ch>.pin>.in>.foot{translate:0 calc(100svh - 520px)}:is(.voice,.upscale) .foot .small{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.ch:has(>.pin){height:auto}.ch>.pin{position:relative;height:auto;min-height:100svh}}

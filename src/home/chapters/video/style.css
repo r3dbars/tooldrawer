@@ -1,0 +1,215 @@
+/* Two layouts. First the quiet one: a normal page with the finished clip on it, for reduced motion and for browsers without 3D.
+   Then, at the end, the held one: three acts in the same place, one after another. */
+.video{--word:clamp(24px,2.6vw,56px)}
+.video.video{height:auto}
+.video>.pin{position:relative;height:auto;min-height:0;overflow:clip;padding:clamp(72px,12svh,130px) var(--edge) clamp(56px,10svh,120px);
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto auto 1fr auto;gap:clamp(28px,4svh,48px) clamp(28px,4vw,72px)}
+.video .start{position:absolute;top:0}
+.video .away{visibility:visible!important;opacity:0;pointer-events:none} /* nobody can see it, but a keyboard and a screen reader still find it */
+.video .act{display:contents}
+.video h2{grid-area:1/1/2/3;align-self:end}
+.video h2 span{display:block}
+.video h2 b{display:inline-block;font-weight:inherit}
+
+/* What the host says. In the quiet layout the ums are crossed out. In the held one they are 3D letters, and these only keep their place. */
+.video .talk{grid-area:2/1/3/3;max-width:calc(17*var(--word))}
+.video .lines{font-size:var(--word);line-height:1.34;letter-spacing:-.04em;font-weight:540;text-wrap:balance}
+.video .lines del{color:var(--hot);text-decoration-thickness:.09em}
+.video :is(.hole,.lines br){display:none}
+.video .count{margin-top:.7em}
+.video .count.done{color:var(--ink)}
+.video .lines b{font-weight:inherit;transition:color .12s}
+.video .lines.playing b{color:var(--dim)}
+.video .lines.playing b.said{color:var(--ink)}
+
+/* Two buttons. The big one belongs to the host, and it stays as wide as the longest thing it says. */
+.video .play{min-width:118px}
+.video .play svg+svg,.video .play.on svg:first-child{display:none}
+.video .play.on svg+svg{display:block}
+.video .listen{grid-area:3/1/4/3;place-self:start;min-height:64px;min-width:15.400em;padding:0 26px;gap:12px;border-radius:16px;font-size:clamp(18px,1.350vw,25px)}
+.video .listen svg{width:1.300em;height:1.300em}
+
+/* The finished clip. A unit of cqw is a hundredth of its width. */
+.video .clip{position:relative;container-type:size;grid-column:3;grid-row:1/4;justify-self:center;align-self:end;width:min(100%,calc(66svh*9/16));aspect-ratio:9/16}
+.video .full{position:absolute;inset:0;overflow:hidden}
+/* Without 3D it is a picture of what the stage draws, 112 by 199 dots, and every dot is as big as one on the stage. */
+.video .full img{width:100%;height:100%;image-rendering:pixelated}
+.video:where(.js:not(.flat) *) .full img{display:none}
+
+/* The captions, in the tool's own "Stack" style: capitals, 9% of the clip's width, a soft shadow, around 70.5% of the way down. */
+.video .caps{position:absolute;inset:0;font-size:9cqw;line-height:1.240;font-weight:900;letter-spacing:0;text-transform:uppercase;text-align:center;
+  color:#fff;text-shadow:0 .046em .115em #000d,0 .02em .3em #0008}
+.video .cap{position:absolute;left:0;right:0;top:70.500%;translate:0 -50%;visibility:hidden}
+.video .cap:last-child{visibility:visible}
+.video .hit{display:block;width:max-content;margin-inline:auto}
+.video .hit b{display:inline-block;font-weight:inherit}
+.video .grab{position:absolute;inset:0;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.video .grab:active{cursor:grabbing}
+.video .grab input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none}
+.video .grab:has(:focus-visible){outline:2px solid var(--hot);outline-offset:4px}
+
+.video .tag{grid-column:3;justify-self:center;display:grid;text-align:center;margin-top:-8px;color:var(--ink)}
+.video .tag span{grid-area:1/1}
+.video .tag span:where(:not(:nth-child(2))){visibility:hidden}
+.video .wide,.video .near,.video .lie{display:none}
+
+.video .foot{position:static;display:block;grid-row:5}
+/* Tall enough for a thumb, while the ring around it stays clear of the small print above. */
+.video .foot .go{padding-top:2px;margin-top:8px}
+.video .foot .go::before{content:"";position:absolute;inset:-17px 0 -9px}
+.video .foot .small{text-wrap:balance}
+.video .side{margin-top:16px}
+.video .send{display:none}
+
+@media(max-width:699px),(max-aspect-ratio:1/1){
+  .video>.pin{display:flex;flex-direction:column;gap:30px}
+  .video h2{align-self:stretch}
+  .video .listen{align-self:flex-start}
+  .video .clip{align-self:center;width:min(74vw,calc(62svh*9/16))}
+  .video .tag{align-self:center;margin-top:-6px}
+}
+@media(max-width:699px){
+  .video .side{display:flex;flex-wrap:wrap;gap:10px}
+  /* A link that can't work on the phone in your hand makes way for a button that sends it to the computer, and the small print says which tool it is. */
+  .video:where(.js:not(.flat) *) .go{display:none}
+  .video .send{display:inline-flex}
+  .video .which{display:block;font-weight:600;color:var(--ink)}
+}
+/* Without 3D the picture of the clip has a fixed size, so that its dots stay whole. */
+.video:where(html:not(.js) *,.flat *) .clip{--dot:3px;aspect-ratio:auto;width:calc(112*var(--dot));height:calc(199*var(--dot))}
+@media(max-width:379px){.video:where(html:not(.js) *,.flat *) .clip{--dot:2px}}
+@media(min-width:2000px){.video:where(html:not(.js) *,.flat *) .clip{--dot:4px}}
+/* Without motion, but with the stage, the tools lie next to what they did: the magnet beside the heading, the stamp at the corner of the clip.
+   These boxes say where. The frame needs none, it is around the clip. */
+@media(prefers-reduced-motion:reduce){.video:where(.js:not(.flat) *){
+  .lie{display:block}
+  .cap,.tag span{visibility:visible} /* index.js decides which one is there */
+  .magnet{grid-column:2;grid-row:1;place-self:end;width:clamp(150px,14vw,280px);height:clamp(190px,18vw,360px);margin-right:4px}
+  .stamp{position:absolute;width:36cqw;height:50cqw;left:-30cqw;bottom:-9cqw}
+  @media(max-width:699px),(max-aspect-ratio:1/1){
+    .magnet{place-self:auto;align-self:center;margin:0 0 16px}
+    .stamp{left:-15cqw}
+  }
+}}
+
+/* ---------- held, with three acts ---------- */
+@media(prefers-reduced-motion:no-preference){.video.video:where(.js:not(.flat) *){
+  /* Where the heading begins, its size, and where it ends. The size of the host's words. Where the tall clip begins. */
+  --top:max(98px,calc(7.200*var(--v)));--big:max(40px,calc(6.100*var(--v)));--below:calc(var(--top) + .98*var(--big));
+  --word:calc(3.150*var(--v));--clip:max(100px,calc(50svh - 22.300*var(--v)));--low:clamp(20px,5.200svh,64px);
+  /* On a screen of more than 2560 by 1400 the page's own margins would push the heading into the clip. The two need 89v. */
+  --edge:max(var(--gut),min(calc((100vw - var(--wide))/2 + var(--gut)),calc((100vw - 89*var(--v))/2)));
+  height:calc(100vh + var(--hold)*100vh);height:calc(100svh + var(--hold)*100svh);
+  >.pin{display:block;position:sticky;height:100vh;height:100svh;min-height:520px;padding:0}
+  .start{top:calc(var(--at)*var(--hold)*100svh)}
+  h2{position:absolute;left:var(--edge);top:var(--top);font-size:var(--big);display:grid;white-space:nowrap}
+  h2 span{grid-area:1/1}
+  /* The word does what it says, together with the clip: as much taller as 16 is to 9. index.js sets --grow. */
+  .tall{transform-origin:0 14%;transform:scaleY(calc(1 + .78*var(--grow,0)))}
+
+  .talk{--y:calc(var(--below) + clamp(16px,16svh - 66px,5.700*var(--v)));position:absolute;max-width:none;left:var(--edge);top:var(--y)}
+  .lines{--step:1.340em;white-space:nowrap;line-height:var(--step)}
+  .lines br{display:inline}
+  .lines .on-phone{display:none}
+  .run{display:inline-block}
+  .lines :is(del,.hole){display:inline-block;height:.920em;overflow:hidden;visibility:hidden;text-decoration:none}
+  .lines del{width:3em}
+  .lines .hole{width:calc(var(--s)*3.600em)}
+  /* The host in the close-up. The stage draws the whole figure as wide as this box, and it runs out of the screen at the right and at the bottom. The figure is
+     55v high, so that it always stands on the bottom edge, also in a window that is nearly square. */
+  .near{display:block;position:absolute;width:calc(47*var(--v));height:calc(53.500*var(--v));left:calc(100% - var(--edge) - 39*var(--v));top:calc(100% - 53.500*var(--v));cursor:pointer}
+  .listen{position:absolute;right:var(--edge);bottom:var(--low);margin:0}
+
+  /* The wide clip, and the tall one it turns into. The tall one has its middle 30v from the margin, and its edges on whole pixels of the pattern. */
+  .wide{display:block;position:absolute;width:calc(61.500*var(--v));height:calc(34.600*var(--v));right:var(--edge);top:calc(50% - 15.200*var(--v))}
+  .clip{--w:calc(25.313*var(--v));--h:calc(45*var(--v));--l:calc(100% - var(--edge) - 42.656*var(--v));--t:var(--clip);
+    position:absolute;aspect-ratio:auto;width:var(--w);height:var(--h);left:var(--l);top:var(--t)}
+  .cap{visibility:visible}
+  /* The three acts lie on top of each other, so empty boxes must not catch clicks that are meant for a button under them. */
+  :is(.wide,.clip,.tag){pointer-events:none}
+  .grab:not(.away){pointer-events:auto}
+  .tag{position:absolute;width:calc(60*var(--v));max-width:none;margin:0;right:var(--edge);top:calc(var(--clip) + 47.500*var(--v));font-size:calc(2*var(--v));letter-spacing:-.03em}
+  .tag span{visibility:visible}
+
+  .foot{position:absolute;display:flex;bottom:var(--low);pointer-events:none}
+  .foot:not(.away)>*{pointer-events:auto} /* the empty space between them lies on the host, on the big button and on the clip */
+  .foot .small{max-width:24em}
+  .side{margin:0;display:flex;flex-direction:column;align-items:flex-end}
+
+  @media(max-height:660px) and (min-aspect-ratio:1/1){--word:calc(2.800*var(--v));.lines{--step:1.260em}}
+
+  /* The tall poster: words on top, picture below, and the clip as big as the space between heading and foot. */
+  @media(max-aspect-ratio:1/1){
+    --top:max(86px,calc(21.500*var(--v)));--big:max(38px,calc(10.300*var(--v)));--word:max(21px,calc(6.670*var(--v)));
+    --foot:calc(var(--low) + 112px);--room:calc(100svh - var(--below) - var(--foot) - 76px);
+    .talk{--y:calc(var(--below) + clamp(16px,3.300svh,40px))}
+    .lines del{width:2.640em}
+    .foot .small{max-width:27em}
+    .tall{transform-origin:0 81%;transform:scaleY(calc(1 + .5*var(--grow,0)))}
+    .near{width:calc(88*var(--v));height:calc(103*var(--v));left:calc(50% - 40*var(--v));top:calc(100svh - var(--foot) - 82*var(--v))}
+    .wide{width:calc(100% - 2*var(--edge));height:calc((100vw - 2*var(--edge))*9/16);right:var(--edge);top:calc((var(--below) + 100svh - var(--foot))/2 - (100vw - 2*var(--edge))*9/32)}
+    .clip{--w:calc(var(--room)*9/16);--h:var(--room);--l:calc(50% - var(--room)*9/32);--t:calc(var(--below) + 22px)}
+    .tag{width:100%;right:0;top:calc(var(--below) + var(--room) + 38px);font-size:clamp(18px,3.300*var(--v),29px)}
+  }
+  @media(max-width:699px){
+    --low:clamp(14px,2.700svh,40px);--foot:calc(var(--low) + 146px);
+    .lines .on-phone{display:inline}
+    .lines .on-desk{display:none}
+    .tall{transform-origin:0 25%;transform:scaleY(calc(1 + .42*var(--grow,0)))} /* most of it downward, because the shade of the header begins right above */
+    .lines{--step:1.280em}
+    .count{max-width:10.5em;text-wrap:balance} /* so that no line of it is long enough to run into the host */
+    .near{width:calc(66*var(--v));left:calc(50% - 19*var(--v));top:calc(100svh - var(--foot) - 58px - 57.5*var(--v))}
+    .listen{left:0;right:0;margin-inline:auto;width:max-content;bottom:calc(var(--foot) - 4px);min-height:58px;min-width:15.600em}
+    .foot{gap:14px}
+    .side{flex-flow:row;gap:10px}
+    .side .play{flex:none}
+    .send{flex:1}
+  }
+  @media(max-width:379px){
+    .side .btn{font-size:15px;padding:0 11px;min-width:0}
+  }
+  /* A short phone: the name of the tool and what it does run on in one line, and the rest of the height is for the picture. */
+  @media(max-width:699px) and (max-height:759px){
+    --low:14px;--foot:126px;
+    .near{width:calc(62*var(--v));left:calc(50% - 14*var(--v));top:calc(100svh - var(--foot) - 58px - 56*var(--v))}
+    .listen{left:auto;right:var(--edge);bottom:calc(var(--foot) + 4px);margin:0}
+    .foot{gap:10px}
+    :is(.which,.does){display:inline}
+    .which::after{content:". "}
+  }
+  /* Shorter still, and there is no room under the words. So the host stands beside them. */
+  @media(max-width:699px) and (max-height:649px){
+    .near{width:calc(58*var(--v));left:calc(100% - 60*var(--v));top:calc(100svh - var(--foot) - 58px - 52*var(--v))}
+  }
+  /* Half a computer screen: as narrow as a phone, but not as tall. The words of a phone, and the picture of a computer. */
+  @media(max-width:699px) and (min-aspect-ratio:1/1){
+    --clip:calc(var(--below) + 14px);--tall:min(45*var(--v),100svh - var(--below) - 196px);
+    .near{width:calc(52*var(--v));left:calc(100% - 50*var(--v));top:calc(100svh - var(--foot) - 58px - 45*var(--v))}
+    .listen{left:auto;right:var(--edge)}
+    .clip{--h:var(--tall);--w:calc(var(--tall)*9/16)}
+    .tag{top:calc(var(--clip) + var(--tall) + 17px)}
+  }
+  /* A phone on its side. The part is taller than the screen there, so link and buttons move up into it, like everywhere on the page. */
+  @media(max-height:519px) and (min-aspect-ratio:1/1){
+    --word:calc(2.300*var(--v));--clip:90px;--tall:calc(100svh - 112px);--broad:min(var(--tall)*16/9,100vw - 2*var(--edge) - 200px);
+    .lines{--step:1.180em}
+    .lines .on-phone{display:none}
+    .lines .on-desk{display:inline}
+    /* Both clips are seen whole, beside the heading, and what is said about them stands below it. */
+    .wide{width:var(--broad);height:calc(var(--broad)*9/16);top:calc(var(--clip) + (var(--tall) - var(--broad)*9/16)/2)}
+    .clip{--h:var(--tall);--w:calc(var(--tall)*9/16);--l:calc(100% - var(--edge) - 30*var(--v) - var(--tall)*9/32)}
+    .tag{left:var(--edge);right:auto;width:max-content;text-align:left;top:calc(var(--below) + 36px);font-size:18px}
+    .foot{translate:0 calc(100svh - 520px);justify-content:flex-start;gap:28px} /* the stamp works at the right */
+    .listen{bottom:calc(var(--low) + 520px - 100svh)}
+    .near{width:calc(38*var(--v));left:calc(100% - var(--edge) - 35*var(--v));top:66px}
+    .foot .small{display:none}
+    .side{align-self:flex-start}
+    .send{flex:none}
+  }
+  /* The clip meets the pattern, and the words change lines. So both stand on whole cells of it, and nothing is ever half a pixel off. */
+  @supports(width:round(1px,1px)){
+    .clip{width:round(var(--w),var(--cell));height:round(var(--h),var(--cell));left:round(var(--l),var(--cell));top:round(var(--t),var(--cell))}
+    .talk{top:round(var(--y),var(--cell))}
+    .lines{line-height:round(var(--step),var(--cell))}
+  }
+}}
