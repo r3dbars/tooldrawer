@@ -56,14 +56,13 @@ const element = tag => ({
 
 let instance = 0;
 // A fake page around a fresh copy of metrics.js. `embedded` makes it a chat card.
-async function page(t, { embedded = false, webdriver = false, gpc, dnt, local = storage(), session = storage(), referrer, search = "",
-  pathname = "/", hash = "" } = {}) {
+async function page(t, { embedded = false, origin = embedded ? CARD_ORIGIN : SITE, webdriver = false, gpc, dnt,
+  local = storage(), session = storage(), referrer, search = "", pathname = "/", hash = "" } = {}) {
   const posts = [];
   const window = new EventTarget();
   // The address bar: replaceState rewrites it, as a browser would.
   const addresses = [];
-  const location = { search, pathname, hash, origin: embedded ? CARD_ORIGIN : SITE, hostname: new URL(embedded ? CARD_ORIGIN : SITE).hostname,
-    protocol: "https:" };
+  const location = { search, pathname, hash, origin, hostname: new URL(origin).hostname, protocol: "https:" };
   const history = { state: null, replaceState(state, _title, url) {
     const next = new URL(url, SITE);
     addresses.push(url);
@@ -585,6 +584,10 @@ test("production automation marks the first batch without a probe URL", async t 
   const rows = p.events();
   assert.ok(rows.length);
   assert.ok(rows.every(e => e.probe === "audit" && !e.qa_run));
+  // Browser tests on a local copy still see what an unmarked visit sends.
+  const local = (await page(t, { webdriver: true, origin: "http://localhost:8787" })).events();
+  assert.ok(local.length);
+  assert.ok(local.every(e => !e.probe));
 });
 
 test("an explicit audit survives unavailable session storage", async t => {
