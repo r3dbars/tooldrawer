@@ -1,7 +1,7 @@
-// Edit Video. Read the words in a video, cut some of them, save the video
-// without them. This file is the panel. The video itself is handled by
-// edit-video/media.js and the speech models by edit-video/analyze.js, which
-// load once someone has chosen a video.
+// Remove Fillers & Pauses (edit-video). Read the words in a video, cut some of
+// them, save the video without them. This file is the panel. The video itself is
+// handled by edit-video/media.js and the speech models by edit-video/analyze.js,
+// which load once someone has chosen a video.
 import { el, button, line, followWords, outputName, save, scrollSafe } from "./controls.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey, glyph } from "../ui/components/controls.js";

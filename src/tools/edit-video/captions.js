@@ -1,4 +1,5 @@
-// The only model this drawer needs is the video editor's timed transcriber.
+// Add Captions (add-captions). The only model this drawer needs is the video
+// editor's timed transcriber.
 import { el, button, line, outputName, save } from "../controls.js";
 import { transport } from "../transport.js";
 import { transcript } from "./caption-editor.js";

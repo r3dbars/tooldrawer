@@ -14,7 +14,7 @@ test("recording always places Cancel before Stop so Stop stays in Record's colum
 
 test("standalone Speech to Text enables Edit text whenever words exist", () => {
   assert.match(transcribeJs, /edit\.hidden\s*=\s*!words;/);
-  assert.doesNotMatch(transcribeJs, /edit\.hidden\s*=\s*simple\s*\|\|\s*!words/);
+  assert.doesNotMatch(transcribeJs, /edit\.hidden\s*=\s*site\s*\|\|\s*!words/);
 });
 
 test("decodeTo16kMono passes ArrayBuffer directly without eager slice(0) and re-reads Blob only in catch", () => {

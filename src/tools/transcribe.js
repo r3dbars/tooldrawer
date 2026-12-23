@@ -120,7 +120,6 @@ export function createTranscribeTool({
   const toolId = "transcribe";
   const speech = { tool: toolId, model_id: "moonshine", backend: "wasm" };
   const site = typeof __SITE_BUILD__ !== "undefined";
-  const simple = site;
   const sample = '<button type="button" class="tx-sample" id="tx-sampleBtn"></button>';
   container.innerHTML = `
     <div class="tx">
@@ -159,7 +158,7 @@ export function createTranscribeTool({
         ${reviewPlayer("tx")}
         <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
         <div class="tx-out" id="tx-output" tabindex="0"></div>
-        ${textExports("tx", simple ? "Download TXT" : "TXT", { share: !site, compact: !simple })}
+        ${textExports("tx", site ? "Download TXT" : "TXT", { share: !site, compact: !site })}
       </div>
 
       <div class="err" role="alert" id="tx-err" hidden></div>
@@ -189,7 +188,7 @@ export function createTranscribeTool({
   const status = $("#tx-status");
   const progDeck = $("#tx-progDeck");
   // The web status and controls share one row so the input never jumps.
-  if (simple) $(".tx-actions").after(progDeck);
+  if (site) $(".tx-actions").after(progDeck);
   const progLabel = $("#tx-progLabel");
   const meter = site ? processingMeter(progLabel, "transcribe") : null;
   const progPct = $("#tx-progPct");
@@ -197,7 +196,7 @@ export function createTranscribeTool({
   const cancelBtn = $("#tx-cancel");
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
-  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), showError, simple);
+  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), showError, site);
   // Fixed labels for the capture and replay controls a person used. No text,
   // names or positions.
   const control = action => metric("audio_control", action, { tool: "transcribe" });
@@ -308,10 +307,10 @@ export function createTranscribeTool({
     return count;
   }
   const review = quoteReview(() => lastTranscript);
-  if (!simple) $(".tx-deck-acts").after(review);
+  if (!site) $(".tx-deck-acts").after(review);
   const nextTools = document.createElement("div");
   nextTools.className = "tx-next";
-  if (!simple) {
+  if (!site) {
     function addAction(label, action, id) {
       const button = document.createElement("button");
       button.type = "button";
@@ -833,10 +832,10 @@ export function createTranscribeTool({
       hasTranscript = true;
       lastFilename = filename;
       lastTranscript = segments.join("\n\n");
-      lastLabel = simple && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
+      lastLabel = site && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
       const words = updateMeta(lastLabel);
       if (!words) metaEl.textContent = lastLabel;
-      if (simple) $(".tx-deck-acts").hidden = !words;
+      if (site) $(".tx-deck-acts").hidden = !words;
       edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
       if (words) firstWords();
