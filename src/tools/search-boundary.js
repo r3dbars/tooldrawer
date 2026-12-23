@@ -94,7 +94,8 @@ const boundaryRules = [
     // If transcription is a separate request, offer it and explain the limit.
     test: (q) => !/\btranscrib(?:e|ing)\b.*\band (?:also )?(?:label|identify|distinguish|separate)\b/.test(q) &&
       !/\b(?:no|without|don t need) (?:timestamps? (?:or |and )?)?(?:speaker (?:names?|labels?)|diari[sz]\w*)\b/.test(q) &&
-      /\b(?:diari[sz]\w*|speaker (?:names?|labels?|identification)|who (?:said what|is speaking|speaks when)|(?:identify|label|separate|distinguish) (?:the |each |different |individual )?speakers?|tell (?:\w+ ){0,3}speakers apart)\b/.test(q),
+      ((/\bwho is speaking\b/.test(q) && !/\b(?:reframe|vertical|9 16|follow|center|frame|crop)\b/.test(q)) ||
+      /\b(?:diari[sz]\w*|speaker (?:names?|labels?|identification)|who (?:said what|speaks when)|(?:identify|label|separate|distinguish) (?:the |each |different |individual )?speakers?|tell (?:\w+ ){0,3}speakers apart)\b/.test(q)),
   },
   {
     id: "english-only",

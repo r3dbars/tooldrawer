@@ -13,6 +13,7 @@ const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
+  "make the video vertical and follow who is speaking": "reframe-video",
   "transcribe an interview with two speakers": "transcribe",
   "make a transcript without speaker labels": "transcribe",
   "transcribe an English interview about Japanese food": "transcribe",
