@@ -53,7 +53,7 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   }
 
   // The homepage script and the shared script of the text pages.
-  const [viewer] = chunks.find(([, code]) => /\bas mountDiagnostics\b/.test(code));
+  const viewer = chunks.find(([, code]) => /\bas mountDiagnostics\b/.test(code))?.[0];
   for (const [file, limit] of [["/start.js", 38_500], ["/pages.js", 26_000]]) {
     const { data } = gen.ASSETS[file];
     assert.ok(data.includes(`import("${viewer}")`), `${file} must load the diagnostics viewer on demand`);

@@ -763,7 +763,7 @@ async function runBuild() {
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
     const chunkOf = file => {
       const hit = Object.entries(site.metafile.outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
-      if (!hit) throw Error("The tool pages no longer load " + file + " on demand, so it has no chunk.");
+      if (!hit) throw Error("No chunk for " + file + ". Load it with import() on the tool pages, or drop its line in scripts/site-assets.mjs.");
       return "/" + path.basename(hit[0]);
     };
     const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
