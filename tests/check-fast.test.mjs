@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
@@ -185,13 +185,14 @@ test("the explicit table covers the non-import cases", () => {
 
 test("unit test patterns match the npm test script", () => {
   const script = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts.test;
-  assert.equal(script, `node ${TEST_FLAGS.join(" ")} --import=./scripts/test-end.mjs --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs`);
+  assert.equal(script, `node ${TEST_FLAGS.join(" ")} --import=./scripts/test-end.mjs --test-global-setup=./scripts/test-temp.mjs --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs`);
   assert.ok(isUnitTest("tests/quote.test.mjs") && isUnitTest("tests/voice-loop/01.test.mjs"));
   assert.ok(!isUnitTest("tests/qa/e2e-audio.spec.mjs") && !isUnitTest("tests/mcp-smoke.mjs") && !isUnitTest("tests/a/b/c.test.mjs"));
 });
 
 test("the real repo maps a source file to its own test and shared files to the CLI checks", () => {
-  const cacheFile = join(mkdtempSync(join(tmpdir(), "check-fast-")), "graph.json");
+  const dir = mkdtempSync(join(tmpdir(), "check-fast-")), cacheFile = join(dir, "graph.json");
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = repoFiles();
   const first = loadGraph(repo, { cacheFile });
   const again = loadGraph(repo, { cacheFile });
@@ -228,6 +229,24 @@ test("a run names each failing file, whatever its tests are called, and each ski
     const gone = runUnitTests([good, join(dir, "gone.test.mjs")], { stdio: "ignore" });
     assert.deepEqual([gone.ok, gone.failed], [false, [join(dir, "gone.test.mjs")]], "a file that never ran did not pass");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a run removes the folders its tests leave in the temp folder, whether it passes or fails", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "check-fast-temp-"))), temp = join(dir, "temp"), saved = process.env.TMPDIR;
+  mkdirSync(temp);
+  try {
+    process.env.TMPDIR = temp;
+    for (const [name, end] of [["good", ""], ["bad", `throw Error("x");`]]) {
+      const file = join(dir, name + ".test.mjs");
+      writeFileSync(file, `import { test } from "node:test"; import { mkdtempSync } from "node:fs"; import { tmpdir } from "node:os";
+        test("leaves a folder", () => { mkdtempSync(tmpdir() + "/left-"); ${end} });`);
+      assert.equal(runUnitTests([file], { stdio: "ignore" }).ok, name === "good");
+      assert.deepEqual(readdirSync(temp), [], name);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a run that fails without naming a test is a failure, never a pass", async () => {

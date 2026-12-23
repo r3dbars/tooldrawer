@@ -431,6 +431,7 @@ export function runUnitTests(files, { cwd, stdio } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "check-fast-")), out = path.join(dir, "results.json");
   try {
     const ok = runStep(process.execPath, [...TEST_FLAGS, "--import=" + new URL("test-end.mjs", import.meta.url),
+      "--test-global-setup=" + path.join(ROOT, "scripts/test-temp.mjs"),
       "--test-reporter=" + path.join(ROOT, "scripts/test-reporter.mjs"), "--test-reporter-destination=stdout",
       "--test-reporter=" + path.join(ROOT, "scripts/test-results.mjs"), "--test-reporter-destination=" + out,
       ...files.map(f => path.resolve(ROOT, f))], { cwd, stdio });

@@ -15,7 +15,7 @@
     "verify:connectors": "node scripts/verify-connectors.mjs",
     "test:mcp": "node tests/mcp-smoke.mjs",
     "test:directory": "node tests/directory-acceptance.mjs",
-    "test": "node --test --test-timeout=300000 --import=./scripts/test-end.mjs --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs",
+    "test": "node --test --test-timeout=300000 --import=./scripts/test-end.mjs --test-global-setup=./scripts/test-temp.mjs --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs",
     "check": "node scripts/check.mjs",
     "check:fast": "node scripts/check-fast.mjs",
     "check:worker": "TOOLDRAWER_DEPLOY=dry-run wrangler deploy --dry-run",
