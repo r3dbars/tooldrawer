@@ -20,6 +20,7 @@ import { downloadMB } from "../src/tools/model-storage.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { REFRAME_TOTAL_BYTES } from "../src/tools/reframe-video/assets.js";
 import { outputName } from "../src/tools/controls.js";
+import { needs } from "../src/tools/studio.js";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 const models = Object.assign({}, ...["model-files.json", "upscale-model.json"].map(file => JSON.parse(read("src/tools/" + file))));
@@ -81,8 +82,17 @@ test("published download sizes match the pinned model files", () => {
 
 test("both size tables agree where they mean the same files", () => {
   // Text to Speech is a range in one table, and Image Upscaler another model.
-  for (const { id } of TOOL_REGISTRY.filter(tool => !["voice", "upscale"].includes(tool.id)))
+  for (const id of Object.keys(DOWNLOAD_SIZE).filter(id => !["voice", "upscale"].includes(id)))
     assert.equal(DOWNLOAD_SIZE[id], Math.round(downloadMB[id]) + " MB", `${id}: DOWNLOAD_SIZE in src/tools/drawers.js says ${DOWNLOAD_SIZE[id]}, downloadMB in src/tools/model-storage.js says ${downloadMB[id]}`);
+});
+
+test("studio.js says what every file tool needs", () => {
+  assert.deepEqual(Object.keys(needs).sort(), DRAWERS.map(tool => tool.id).sort());
+  for (const { id, category } of DRAWERS) {
+    assert.notEqual(!!needs[id].noDownload, id in DOWNLOAD_SIZE, `${id}: give it a size in DOWNLOAD_SIZE (src/tools/drawers.js) or noDownload in src/tools/studio.js, not both`);
+    if (category === "Video") for (const field of ["supported", "verb", "leftovers"])
+      assert.ok(needs[id][field], `${id}: a video tool needs ${field} in src/tools/studio.js`);
+  }
 });
 
 test("every sentence about a download names a size some tool has", () => {

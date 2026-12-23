@@ -39,11 +39,7 @@ export function privacyLine(tool) {
 
 // The video tools keep a finished video in private storage. A page that closed or
 // crashed can leave one behind. Look before loading the editor, which clears it.
-const leftovers = {
-  "edit-video": ["edited-videos", async () => (await import("./edit-video.js")).clearLeftovers()],
-  "add-captions": ["edited-videos", async () => (await import("./edit-video.js")).clearLeftovers()],
-  "reframe-video": ["reframed-videos", async () => (await import("./reframe-video.js")).clearReframeLeftovers()],
-};
+const editedVideos = ["edited-videos", async () => (await import("./edit-video.js")).clearLeftovers()];
 async function clearLeftovers([name, clear]) {
   try {
     const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
@@ -51,18 +47,50 @@ async function clearLeftovers([name, clear]) {
   } catch { /* No storage here, or nothing in it. */ }
 }
 
-// Whether this browser can read and write video. Checked before a video is chosen.
-const videoSupport = { "edit-video": canEditVideo, "add-captions": canEditVideo, "reframe-video": canReframeVideo };
-
-// The warm worker each tool's jobs use. While the tool is open, it loads the
-// runtime and, from weights this device already cached, the model itself.
-const warm = { upscale: "upscale", cutout: "cutout" };
+// What each tool in drawers.js needs from this drawer.
+// open: load the tool's code and start on the files.
+// noDownload: true for a tool that fetches no model. Every other tool asks
+//   before a download of 1 GB or more, or of unknown size.
+// warm: the worker its jobs use. While the tool is open, it loads the runtime
+//   and, from weights this device already cached, the model itself.
+// promised: the sample that homepage demo links (#example) name.
+// A video tool also has supported (can this browser read and write video, asked
+//   before a video is chosen), its verb, and leftovers (the folder and how to clear it).
+export const needs = {
+  upscale: {
+    open: async (ctx, [file]) => { return (await import("./photos.js")).upscale(ctx, file); },
+    warm: "upscale",
+    promised: "Upscale the butterfly sample",
+  },
+  cutout: {
+    open: async (ctx, [file]) => { return (await import("./local-vision.js")).cutout(ctx, file); },
+    warm: "cutout",
+    promised: "Cut out the daisy sample",
+  },
+  "clean-audio": {
+    open: async (ctx, [file]) => { return (await import("./sound.js")).soundTool(ctx, file); },
+    promised: "Clean the noisy clip sample",
+  },
+  "edit-video": {
+    open: async (ctx, files) => (await import("./edit-video.js")).run(ctx, files),
+    supported: canEditVideo, verb: "edit", leftovers: editedVideos,
+  },
+  "add-captions": {
+    open: async (ctx, files) => (await import("./edit-video/captions.js")).runCaptions(ctx, files),
+    supported: canEditVideo, verb: "edit", leftovers: editedVideos,
+  },
+  "reframe-video": {
+    open: async (ctx, files) => (await import("./reframe-video.js")).runReframe(ctx, files),
+    supported: canReframeVideo, verb: "reframe",
+    leftovers: ["reframed-videos", async () => (await import("./reframe-video.js")).clearReframeLeftovers()],
+  },
+};
 
 export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
   let preparation, heldSpeech;
   let pick = el("input"), pickerTimer, warmTimer;
-  const videoTool = videoSupport[tool.id];
+  const { open, noDownload, warm: key, promised, supported: videoTool, verb, leftovers } = needs[tool.id];
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
   const clean = tool.id === "clean-audio";
   // Telemetry: fixed control labels and counts only, never text. Never throws.
@@ -95,7 +123,6 @@ export function mountDrawer(tool, options) {
   // savedOnly: read the copy on this device and download nothing. Resolves true,
   // false when the model did not start, or undefined when it was not tried.
   const preloadModel = typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
-    const key = warm[tool.id];
     const captions = tool.id === "add-captions";
     if (job || preparation || (!clean && !key && !captions) || !canCompile()) return;
     if (captions && (savedOnly || !canEditVideo())) return;
@@ -238,7 +265,6 @@ export function mountDrawer(tool, options) {
   function canOpen() {
     // Checked before the picker opens, so nobody chooses a video for nothing.
     if (videoTool?.() === false) {
-      const verb = tool.id === "reframe-video" ? "reframe" : "edit";
       recordBlock(tool.id, "runtime-blocked");
       if (options.isStandalone()) warn(`This browser can't ${verb} video. Use Chrome on a computer.`);
       else unavailable(`This chat can't ${verb} video. Open `);
@@ -436,7 +462,7 @@ export function mountDrawer(tool, options) {
   // via: how the files arrived when the caller knows (drop, paste, prefill, other).
   const acceptFiles = (files, sample = false, pasted = false, again = false, via) => {
     if (!canOpen()) return;
-    if (typeof __SITE_BUILD__ !== "undefined" && (clean || videoTool || warm[tool.id]) && !allowDownload(tool.id)) return;
+    if (typeof __SITE_BUILD__ !== "undefined" && !noDownload && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
@@ -479,46 +505,24 @@ export function mountDrawer(tool, options) {
         finally { ctx.signal.removeEventListener("abort", stop); }
         ctx.signal.throwIfAborted();
       }
-      const file = files[0];
-      switch (tool.id) {
-        case "upscale":
-          return (await import("./photos.js")).upscale(ctx, file);
-        case "cutout":
-          return (await import("./local-vision.js")).cutout(ctx, file);
-        case "clean-audio":
-          return (await import("./sound.js")).soundTool(ctx, file);
-        case "edit-video":
-          return (await import("./edit-video.js")).run(ctx, files);
-        case "reframe-video":
-          return (await import("./reframe-video.js")).runReframe(ctx, files);
-        case "add-captions":
-          if (heldSpeech) ctx.takeSpeech = () => {
-            const files = heldSpeech;
-            heldSpeech = undefined;
-            return files;
-          };
-          return (await import("./edit-video/captions.js")).runCaptions(ctx, files);
-        default:
-          throw Object.assign(new Error("Unsupported tool."), { code: "not_supported" });
-      }
+      if (heldSpeech) ctx.takeSpeech = () => {
+        const files = heldSpeech;
+        heldSpeech = undefined;
+        return files;
+      };
+      return open(ctx, files);
     }, sample ? "sample" : via === "prefill" ? "prefill" : pasted ? "paste" : "file", {
       retry: again || undefined,
       files: sample || pasted ? undefined : Math.min(files.length, 1000),
       mb: sample ? undefined : Math.min(10000, Math.ceil(files.reduce((n, f) => n + f.size, 0) / 1e6)),
     });
   };
-  // Homepage demo links arrive with #example; name the sample they promised.
-  const promised = typeof __SITE_BUILD__ !== "undefined" && {
-    cutout: "Cut out the daisy sample",
-    upscale: "Upscale the butterfly sample",
-    "clean-audio": "Clean the noisy clip sample",
-  }[tool.id];
   const sample = button("Try a sample", () => {
     ctl("studio.sample");
     acceptFiles([], true);
   });
   const syncSample = () => {
-    sample.textContent = promised && location.hash === "#example" ? promised : "Try a sample";
+    sample.textContent = typeof __SITE_BUILD__ !== "undefined" && promised && location.hash === "#example" ? promised : "Try a sample";
   };
   sample.className = "example";
   face.append(sample);
@@ -561,7 +565,6 @@ export function mountDrawer(tool, options) {
       heldSpeech = undefined;
       clearTimeout(warmTimer);
       activation++;
-      const key = warm[tool.id];
       if (key) {
         release(key);
         hold(key);
@@ -573,18 +576,18 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
-      if (leftovers[tool.id] && !tidied) {
+      if (leftovers && !tidied) {
         tidied = true;
         // A download begun just before a reload may still be reading its file.
-        setTimeout(clearLeftovers, 60000, leftovers[tool.id]);
+        setTimeout(clearLeftovers, 60000, leftovers);
       }
       clearTimeout(warmTimer);
       if (typeof __SITE_BUILD__ !== "undefined") {
-        if (warm[tool.id]) hold(warm[tool.id]);
+        if (key) hold(key);
         return;
       }
       // Let the panel paint first. Skip on data saver and slow connections.
-      const opened = activation, key = warm[tool.id];
+      const opened = activation;
       if (key) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
         // A job is already loading the model. Keep its worker, not a second one.
@@ -605,7 +608,7 @@ export function mountDrawer(tool, options) {
       activation++;
       clearTimeout(pickerTimer);
       clearTimeout(warmTimer);
-      release(warm[tool.id]);
+      release(key);
       pick = resetPicker(pick);
       if (notice.querySelector("a")) warn();
       if (job) stop();

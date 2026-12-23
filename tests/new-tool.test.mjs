@@ -65,7 +65,6 @@ test("a drawer lands in every contract list and --remove restores each file byte
     assert.match(read(root, "src/worker/index.js"), /drawerTool\("paper_lantern", /);
     assert.match(read(root, "src/worker/index.js"), /TEXT_CAPABLE_TOOL_IDS = new Set\(\["paper-lantern"\]\)/);
     assert.match(read(root, "src/worker/index.js"), /Optional text already in chat for Paper Lantern, /);
-    assert.match(read(root, "src/tools/studio.js"), /case "paper-lantern": return \(await import\("\.\/paper-lantern\.js"\)\)\.run\(ctx, files\);/);
     assert.match(read(root, "src/guides.js"), /"paper-lantern": \{/);
     assert.match(read(root, "src/examples.js"), /"paper-lantern": /);
     for (const folder of Object.keys(DISCOVERY_SETS)) {
@@ -153,11 +152,11 @@ test("a new tool of every kind opens on the website, runs its file and offers th
   set("document", { createElement: (tag) => new Element(tag), body: new Element("body"), hasFocus: () => false });
   for (const name of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) set(name, class {});
   t.mock.method(globalThis, "fetch", async (url) => { fetched.push(String(url)); throw new Error("offline"); });
-  const [{ DRAWERS }, { mountDrawer }, { examples }] = await Promise.all(["drawers", "studio", "examples"]
+  const [{ DRAWERS }, { mountDrawer, needs }, { examples }] = await Promise.all(["drawers", "studio", "examples"]
     .map((name) => import(join(root, "src/tools", name + ".js"))));
   for (const [kind, [category, sample]] of Object.entries(kinds)) {
     const tool = DRAWERS.find((d) => d.id === "new-" + kind), panel = new Element("main");
-    assert.deepEqual([tool.category, tool.size], [category, "TODO"], kind);
+    assert.deepEqual([tool.category, tool.size, !!needs[tool.id].supported], [category, "TODO", category === "Video"], kind);
     mountDrawer(tool, { container: panel, isStandalone: () => true, onStatus() {} })
       .acceptFiles([new File(["Some words."], "File.txt", { type: "text/plain" })]);
     const result = () => panel.all().find((n) => n.tag === "textarea")?.value;

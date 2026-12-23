@@ -60,8 +60,15 @@ export function plan(o) {
     size: DOWNLOAD_SIZE[${q(o.id)}],
   },
 `, "declaration");
-  add("src/tools/studio.js", "before", "        default:\n          throw Object.assign(new Error(\"Unsupported tool.\"), { code: \"not_supported\" });",
-    `        case ${q(o.id)}: return (await import("./${o.id}.js")).run(ctx, files);\n`, "run route");
+  // A video tool gets the codec check now. Only its author knows where it keeps a finished video.
+  const video = o.category === "Video";
+  add("src/tools/studio.js", "after", "export const needs = {\n",
+    `  // ${todo}: delete noDownload once it downloads a model.${video ? " Add leftovers, as the other video tools do." : ""}
+  ${q(o.id)}: {
+    open: async (ctx, files) => (await import("./${o.id}.js")).run(ctx, files),
+    noDownload: true,${video ? '\n    supported: canEditVideo, verb: "edit",' : ""}
+  },
+`, "needs");
   const sample = borrowed
     ? `  // ${todo}: give the tool its own sample that shows the real result.\n  if (id === ${q(o.id)}) return examples(${q(borrowed)}, ctx);\n`
     : `  // ${todo}: give the tool its own sample that shows the real result.\n  if (id === ${q(o.id)}) return [new File([${q(sampleText)}], "Example.txt", { type: "text/plain" })];\n`;
