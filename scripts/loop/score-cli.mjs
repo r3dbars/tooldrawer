@@ -3,7 +3,7 @@
 //
 //   npm run score -- compare <base> <head> [--json] [--dir dist/scores] [--budgets file.mjs] [--noise file.json | --no-noise]
 //   npm run score -- show [commit] [--json] [--dir dist/scores]
-//   npm run score -- noise build|show|missing|budgets ...   (scripts/loop/noise-cli.mjs)
+//   npm run score -- noise build|show|missing|budgets|prune ...   (scripts/loop/noise-cli.mjs)
 //
 // A ref is a commit (full, short or any git ref), a path to a .jsonl file, or either one with
 // :clean or :dirty to keep only records from a clean or dirty tree at that commit.
@@ -189,7 +189,7 @@ function parse(argv) {
 
 const USAGE = `usage: npm run score -- compare <base> <head> [--json] [--dir dist/scores] [--budgets file.mjs] [--noise file.json | --no-noise]
        npm run score -- show [commit] [--json] [--dir dist/scores]
-       npm run score -- noise build|show|missing|budgets [--json]`;
+       npm run score -- noise build|show|missing|budgets|prune [--json]`;
 
 export async function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv[0] === "noise") return noiseMain(argv.slice(1), { log, error });
