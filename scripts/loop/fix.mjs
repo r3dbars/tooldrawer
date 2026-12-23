@@ -330,12 +330,12 @@ const readLog = file => { try { return readFileSync(file, "utf8"); } catch { ret
 
 // ---- The target's own move ----
 
-// Budgets say how far a score may drift the wrong way before compare calls it a regression (10%
-// for bytes and times, 100 ms for Blur Faces). As the bar for an improvement they are too high: a
-// fix that cuts the chat panel by 5% is real when repeats show the bytes do not wobble. So for the
-// target score only, a move the better way counts when it clears the noise measured between
-// repeats on both sides (SPREAD_K robust deviations of the difference, as compare uses). It needs
-// at least two repeats a side; with one, only compare's own "improved" counts.
+// Budgets say how far a score may drift the wrong way before compare calls it a regression, such
+// as a full point of word error rate. As the bar for an improvement that is too high: half a point
+// is real when every repeat gives the same score. So for the target score only, a move the better
+// way counts when it clears the noise measured between repeats on both sides (SPREAD_K robust
+// deviations of the difference, as compare uses). It needs at least two repeats a side; with one,
+// only compare's own "improved" counts.
 // A no-op comment moved the chat panel by 1 byte in 245 KB, steady across repeats, so the target
 // must also gain at least this share of its base value. A fixer's build change cut the same panel
 // by 918 bytes (0.37%), deterministic: real, so the floor sits well below that. --min-gain sets it.

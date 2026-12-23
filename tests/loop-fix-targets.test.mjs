@@ -213,22 +213,22 @@ test("no-op control: timings that drift the better way once a side are not evide
   // Seen on the shared Mac: a comment-only change, one mcp-perf run a side, 96 timings "improved"
   // past their 10% budget and none regressed in one draw. That must not be a KEEP.
   const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
-  // Use a change beyond the measured 96% MCP timing allowance.
-  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10], head: [0.2] } }));
+  // Two and a half times as fast: past the 96% allowance for MCP timings.
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10], head: [4] } }));
   assert.equal(r.compare.counts.improved, 1, "compare sees the drift");
   assert.equal(r.compare.counts.regressed, 0);
   assert.equal(r.verdict, "revert");
   assert.equal(r.step, "improvement");
   assert.match(r.reason, /timings measured once a side do not count/);
   // Repeated, a timing move the better way does count when it clears budget and spread.
-  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [0.2, 0.2, 0.21] } }), { repeat: 3 });
+  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [4, 4, 4.1] } }), { repeat: 3 });
   assert.equal(kept.verdict, "keep", kept.reason);
   assert.deepEqual(kept.evidence, [kept.compare.rows.find(x => x.status === "improved").key]);
 });
 
 test("with --target, only the target's own move is evidence", () => {
   const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
-  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [0.2, 0.2, 0.21] } }), { repeat: 3, target: TARGET });
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [4, 4, 4.1] } }), { repeat: 3, target: TARGET });
   assert.equal(r.compare.counts.improved, 1, "a timing improved");
   assert.equal(r.verdict, "revert", "but it is not the target");
   assert.equal(r.step, "improvement");

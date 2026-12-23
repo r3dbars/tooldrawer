@@ -50,6 +50,14 @@ test("higher-is-better and relative cost budgets", () => {
   assert.equal(rel(100, 80).status, "improved");
 });
 
+test("a timing that gets faster is judged by the same ratio as one that gets slower", () => {
+  const ms = (commit, value) => mk(commit, { check: "bench.mcp", metric: "p95_ms", unit: "ms", value });
+  const status = (b, h, rel) => compareScores([ms(BASE, b)], [ms(HEAD, h)], { budgets: [{ unit: "ms", rel, gate: "drift", why: "noisy" }] }).rows[0].status;
+  // Allowed up to three times the base, so a third of it is the same size of move.
+  assert.deepEqual([290, 310, 35, 32].map(h => status(100, h, 2)), ["unchanged", "regressed", "unchanged", "improved"]);
+  assert.equal(status(100, 0, 2), "unchanged", "no ratio to a time of zero");
+});
+
 test("repeats use the median and a spread-based tolerance", () => {
   const ms = (commit, values) => many(commit, values, { check: "bench.mcp", metric: "ready_ms", unit: "ms" });
   // Noisy repeats: medians 100 and 125, spread wide enough to call it noise (10% budget alone would not).

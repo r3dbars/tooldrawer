@@ -124,6 +124,14 @@ export function budgetTolerance(budget, base) {
   return Math.max(budget.abs ?? 0, (budget.rel ?? 0) * Math.abs(base ?? 0));
 }
 
+// How far a value moved, to hold against a tolerance around the base. Timing noise is a ratio, so
+// half the time is as big a move as twice the time. Measured from the base alone, a tolerance of
+// 100% or more could never see a tool get faster.
+export function moveSize(base, head, unit) {
+  const delta = head - base;
+  return unit === "ms" && delta < 0 && head > 0 ? -delta * base / head : Math.abs(delta);
+}
+
 export const meets = (value, { op, value: t }) =>
   op === ">=" ? value >= t : op === "<=" ? value <= t : op === ">" ? value > t : op === "<" ? value < t : value === t;
 

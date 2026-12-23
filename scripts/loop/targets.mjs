@@ -37,7 +37,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { BETTER, LABEL, gitState } from "./contracts.mjs";
-import { budgetFor, budgetTolerance, BUDGETS } from "./budgets.mjs";
+import { budgetFor, budgetTolerance, BUDGETS, moveSize } from "./budgets.mjs";
 import { loadScores, loopHome } from "./history.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
@@ -306,7 +306,8 @@ export function targetProgress(target, base, head, { budgets = BUDGETS } = {}) {
   const b = side(base), h = side(head);
   if (b.value == null || h.value == null) return { id: target.id, base: b.value, head: h.value, delta: null, noise: null, verdict: "unmeasured" };
   const delta = h.value - b.value;
-  const gain = target.better === "higher" ? delta : -delta;
+  const size = moveSize(b.value, h.value, b.recs[0]?.unit);
+  const gain = (target.better === "higher") === (delta > 0) ? size : -size;
   const spreads = [b.spread, h.spread].filter(x => x != null);
   const budget = budgetFor(b.recs[0], budgets);
   const tolerance = budgetTolerance(budget, b.value);

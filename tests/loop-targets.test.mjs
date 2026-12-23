@@ -145,6 +145,9 @@ test("targetProgress: improved only past the run-to-run spread, else the budget"
   // One run each side: the budget tolerance (10% for ms) decides.
   assert.equal(progress([at(100)], [at(95)]).verdict, "unchanged");
   assert.equal(progress([at(100)], [at(80)]).verdict, "improved");
+  // A budget past 100% can still see a tool get faster: a third of the time is three times the speed.
+  const wide = ms => targetProgress(target, [at(100)], [at(ms)], { budgets: [{ unit: "ms", rel: 1.9 }] }).verdict;
+  assert.deepEqual([33, 36, 280, 300].map(wide), ["improved", "unchanged", "unchanged", "worse"]);
   // An exact metric (bytes, quality) moves on any change when both sides repeat exactly.
   const q = T("q", {});
   const r = (v) => rec({ check: "c.q", tool: "voice", metric: "m", value: v });

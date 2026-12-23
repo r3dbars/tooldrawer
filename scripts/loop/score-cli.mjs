@@ -13,7 +13,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readScores, scoreKey, SCORES_DIR } from "./contracts.mjs";
-import { BUDGETS, budgetFor, budgetTolerance, loadBudgets, meets } from "./budgets.mjs";
+import { BUDGETS, budgetFor, budgetTolerance, loadBudgets, meets, moveSize } from "./budgets.mjs";
 import { loadNoise, median, robustSigma, SPREAD_K, storedSigma } from "./noise.mjs";
 import { noiseMain } from "./noise-cli.mjs";
 
@@ -105,7 +105,7 @@ export function compareGroup(b, h, budgets = BUDGETS, noise = null, scope = "com
   if (fails.length) return done("regressed", fails.join("; ") + (b.median !== null && headFailures(b, budget).length ? " (base failed too)" : ""));
   const eps = 1e-9 * Math.max(1, Math.abs(b.median), Math.abs(h.median));
   const why = row.noise && spread >= allowed ? (row.noise === "stored" ? "within stored noise" : "within noise") : "within budget";
-  if (Math.abs(row.delta) <= row.tolerance + eps) return done("unchanged", why);
+  if (moveSize(b.median, h.median, meta.unit) <= row.tolerance + eps) return done("unchanged", why);
   if (meta.better === "none") return done("changed", "no better direction");
   const better = meta.better === "higher" ? row.delta > 0 : row.delta < 0;
   return done(better ? "improved" : "regressed", better ? "" : "beyond tolerance");
