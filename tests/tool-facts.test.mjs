@@ -106,7 +106,7 @@ test("every sentence about a download names a size some tool has", () => {
 });
 
 test("every surface names the same download size", async () => {
-  for (const id of ["voice", "transcribe", "cutout", "upscale"]) {
+  for (const { id } of TOOLS_CATALOG) {
     assert.equal(TOOL_REGISTRY.find(tool => tool.id === id).size, DOWNLOAD_SIZE[id]);
     assert.equal(TOOLS_CATALOG.find(tool => tool.id === id).size, DOWNLOAD_SIZE[id]);
   }

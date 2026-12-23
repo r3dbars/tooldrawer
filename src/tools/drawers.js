@@ -47,6 +47,7 @@ function drawer({ id, name, category, model, tagline, keywords, examplePrompt, a
     tags: [...keywords.split(" "), ...aliases.map(a => a.toLowerCase())],
     aliases,
     status: "live",
+    size: DOWNLOAD_SIZE[id],
     mcpToolName: id.replaceAll("-", "_"),
     art: id,
     path: "/" + id,
@@ -81,7 +82,6 @@ export const DRAWERS = [
       pick: "Choose a photo",
       formats: "JPG, PNG or WebP",
     }),
-    size: DOWNLOAD_SIZE.cutout,
   },
   {
     ...drawer({
@@ -96,7 +96,6 @@ export const DRAWERS = [
       pick: "Choose a video",
       formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
     }),
-    size: DOWNLOAD_SIZE["edit-video"],
   },
   {
     ...drawer({
@@ -112,7 +111,6 @@ export const DRAWERS = [
       formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer.`,
     }),
     multiple: true,
-    size: DOWNLOAD_SIZE["add-captions"],
   },
   {
     ...drawer({
@@ -127,7 +125,6 @@ export const DRAWERS = [
       pick: "Choose a video",
       formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
     }),
-    size: DOWNLOAD_SIZE["reframe-video"],
   },
   {
     ...drawer({
@@ -142,6 +139,5 @@ export const DRAWERS = [
       pick: "Choose a small photo",
       formats: `JPG, PNG or WebP · up to ${MAX_UPSCALE_PIXELS / 1e6} MP and ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side`,
     }),
-    size: DOWNLOAD_SIZE.upscale,
   },
 ];
