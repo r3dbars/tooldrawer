@@ -2,8 +2,6 @@
 
 This scorecard includes historical model trials. The current runner covers the seven jobs on the [website](https://tooldrawer.app/tools). Older tables document experiments, including tasks and source files retired from this checkout.
 
-See the [offline audit](model-benchmark-audit.md) for reproducible scoring failures and limits on interpreting these results.
-
 ## Reproduce
 
 Use Node 24, npm and installed Google Chrome. From the repository root run these commands on an idle machine.
@@ -99,6 +97,7 @@ Measured December 11, 2026 (Chicago) on a shared Apple M5 Max, macOS 27, Chrome 
 - **Memory** is the increase over pre-load renderer RSS, summed across this Chrome instance's renderers via CDP and `ps`, sampled about every 125 ms through the extra quality cases. Sampling can miss short peaks, counts shared pages and excludes other processes. Do not interpret desktop RSS as a phone memory limit.
 - **Quality** uses the [synthetic fixtures](../scripts/bench/fixtures.mjs). Each pair must match input SHA-256s. Voice uses three prompts, 24 kHz mono at default speed, resampled to 16 kHz for a separate Moonshine pass after timing. Word error rate (WER) pools edits over 25 words, ignoring case, punctuation and digit formatting for three and twelve. It cannot judge naturalness or separate synthesis errors from recognizer errors. Transcribe uses the same 12 words of [Kokoro narration](../public/examples/story.mp4) clean and with seeded white noise at 10 and 0 dB signal-to-noise ratio (SNR). No word timestamps requested.
 - OCR character error rate (CER) preserves punctuation and case, collapses whitespace and pools the same invoice at 480 and 240 px. Cutout averages foreground intersection over union (IoU at alpha ≥128) and absolute alpha error (0–1) for a drawn mug against plain and striped backgrounds. Cleanup uses the narration at 48 kHz and the two noise levels. SNR gain compares to the clean waveform, without fitting gain. After the app's one-frame flush, also test 0, 10 and 20 ms residual delays over a common window excluding the final 20 ms.
+- **What the scores miss.** Word error rate treats only 3 and 12 as words, so "four" against "4" counts as a wrong word. (The seeded Voice passages, Edit Video and Add Captions spell numbers out first.) It drops every letter outside a to z, so a lost 李 costs nothing. One wrong word in the 12-word Transcribe clip is 8.3 points. A mean hides one bad picture: 29 perfect masks and one blank one still average IoU 0.967, above the 0.95 gate. The check for silent audio runs before export, so a clip that peaks at 0.00002 passes and saves as silence.
 
 ## Tool quality metrics
 
