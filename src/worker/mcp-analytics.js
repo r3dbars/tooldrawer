@@ -53,7 +53,7 @@ function valueBand(v) {
   return undefined;
 }
 
-// What a tools/call result carried. index.js notes a fixed developer shape on
+// What a tools/call result carried. mcp.js notes a fixed developer shape on
 // each reply it builds. Nothing from the reply body is read here.
 const resultShapes = new WeakMap();
 export const TOOL_RESULT_PANEL = Object.freeze({ text: 1, resource: 0, image: 0, structured: true, ui: true });

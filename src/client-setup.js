@@ -31,7 +31,7 @@ export const INSTALL_LINKS = Object.freeze({
 });
 
 // Goose shows this when it asks to add the server.
-const GOOSE_DESCRIPTION = "Voiceovers, transcripts, cleaner audio, background removal and image upscaling";
+const GOOSE_DESCRIPTION = "Voiceovers, transcripts, cleaner audio, background removal, image upscaling and video editing";
 const gooseRemote = [
   ["url", HOSTED_MCP_URL], ["type", "streamable_http"], ["id", REMOTE_NAME], ["name", "ToolDrawer"],
   ["description", GOOSE_DESCRIPTION + "."], ["timeout", "300"],
