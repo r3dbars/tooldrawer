@@ -1,3 +1,4 @@
+import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { QUICK_VOICES } from "../src/tools/quick-voices.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -43,9 +44,7 @@ test("voice labels match the voices the speech tools ship", async () => {
   const quick = QUICK_VOICES.map(voice => voice.id);
   assert.ok(quick.length >= 4);
   for (const id of quick) assert.ok(VOICE_IDS.includes(id), id);
-  const worker = await readFile(new URL("../src/worker/index.js", import.meta.url), "utf8");
-  const kokoro = JSON.parse(/const KOKORO_VOICES = (\[[^\]]+\])/.exec(worker)[1]);
-  for (const id of kokoro) assert.ok(VOICE_IDS.includes(id), id);
+  for (const { id } of KOKORO_VOICES) assert.ok(VOICE_IDS.includes(id), id);
   assert.ok(VOICE_IDS.includes("device"));
 });
 

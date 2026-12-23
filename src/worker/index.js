@@ -27,6 +27,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { BRAND, TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
 import { retiredTool } from "../tools/tool-names.js";
+import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { installMarkdown } from "./install-md.js";
 import { limited } from "./rate-limit.js";
@@ -90,8 +91,8 @@ const UI_TOOL_META = {
   "openai/outputTemplate": UI_RESOURCE_URI,
 };
 
-const KOKORO_VOICES = ["af_heart", "af_bella", "af_nova", "af_sky", "am_michael", "am_adam", "bf_emma", "bm_george"];
-const DEFAULT_VOICE = "af_heart";
+const VOICE_IDS = KOKORO_VOICES.map(voice => voice.id);
+const DEFAULT_VOICE = VOICE_IDS[0];
 
 // Only drawers with a paste field can accept text from chat. Files stay in the panel.
 function drawerTool(name, description, textDescription) {
@@ -177,7 +178,7 @@ const CALLABLE_TOOLS = [
     name: "read_aloud",
     title: "Text to Speech",
     description:
-      "Speak a script or draft aloud in eight English voices and save a WAV voiceover. This call opens a player panel and returns its webUrl; speech is generated on the device, and nothing saves until the user downloads it. Pass only the words to speak as text, and voice only if chosen. Use it for text to speech, not audio files. To turn speech into text use transcribe_audio. For private text call open_tool with tool_id voice. Long scripts run slower on CPU.",
+      `Speak a script or draft aloud in ${VOICE_IDS.length} English voices and save a WAV voiceover. This call opens a player panel and returns its webUrl; speech is generated on the device, and nothing saves until the user downloads it. Pass only the words to speak as text, and voice only if chosen. Use it for text to speech, not audio files. To turn speech into text use transcribe_audio. For private text call open_tool with tool_id voice. Long scripts run slower on CPU.`,
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -189,7 +190,7 @@ const CALLABLE_TOOLS = [
         },
         voice: {
           type: "string",
-          enum: KOKORO_VOICES,
+          enum: VOICE_IDS,
           description: "Optional voice ID. af_ is American female, am_ American male, bf_ British female, bm_ British male. Default af_heart. Omit unless the user picks a voice.",
         },
       },
@@ -248,7 +249,7 @@ const CALLABLE_TOOLS = [
         },
         voice: {
           type: "string",
-          enum: KOKORO_VOICES,
+          enum: VOICE_IDS,
           description: "Optional voice ID, such as af_heart. Only for tool_id voice.",
         },
       },
@@ -332,7 +333,7 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
         properties: {
           tool_id: { type: "string", enum: ["home", ...directoryIds], description: `home for the library, or a tool ID: ${directoryIds.slice(0, -1).join(", ")} or ${directoryIds.at(-1)}.` },
           text: { type: "string", description: OPEN_TOOL_TEXT_DESCRIPTION },
-          voice: { type: "string", enum: KOKORO_VOICES, description: "Optional voice ID, such as af_heart. Only for tool_id voice." },
+          voice: { type: "string", enum: VOICE_IDS, description: "Optional voice ID, such as af_heart. Only for tool_id voice." },
         },
       };
     }
@@ -387,8 +388,8 @@ const VOICE_TOOL = { id: "voice" };
 const TRANSCRIBE_TOOL = { id: "transcribe" };
 
 const VOICE_NAME_ALIASES = new Map([
-  ...KOKORO_VOICES.map(id => [id, id]),
-  ...KOKORO_VOICES.map(id => [id.split("_")[1], id]),
+  ...VOICE_IDS.map(id => [id, id]),
+  ...VOICE_IDS.map(id => [id.split("_")[1], id]),
 ]);
 const VOICE_PREFIX_RE = /^[ab][fm]_/;
 const OPENAI_UA_RE = /openai|chatgpt/i;
@@ -806,7 +807,7 @@ function argumentHelp(name, props) {
   const keys = Object.keys(props);
   return keys.length ? `${name} takes only these arguments: ${keys.join(", ")}.` : `${name} takes no arguments. ${fileHelp(getToolById(name))}`;
 }
-const VOICE_HELP = `voice must be one of ${KOKORO_VOICES.join(", ")}. Omit it for ${DEFAULT_VOICE}.`;
+const VOICE_HELP = `voice must be one of ${VOICE_IDS.join(", ")}. Omit it for ${DEFAULT_VOICE}.`;
 
 // open_tool with an ID this server does not serve. Names what to open instead, and never repeats the ID.
 function unknownToolPayload(toolId, origin, focused) {
