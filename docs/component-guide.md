@@ -164,8 +164,10 @@ Use 44 × 44 CSS pixels as the default hit area for custom touch controls. A sma
    | Base | `template.html`, `drawer.css`, `studio.css`, `tape-keys.css` | Chat panels and tool pages |
    | Site layout | `site-guides.css` | Tool pages |
    | Theme | `apps`, `picker`, `transport` and `library` in `atelier/` | Chat panels and tool pages. `apps.css` sets the light and dark colors. |
-   | Site theme | `atelier/guides.css` | Tool pages |
+   | Site theme | `atelier/mark.css`, `atelier/guides.css` | Tool pages |
    | Craft | `craft/`, `atelier/project.css` | Tool pages |
+
+   The video tools load two more sheets last: `src/tools/edit-video/editor.css` and `src/tools/reframe-video/reframe.css`.
 
    Every other page the Worker builds has its own sheet in `atelier/`: `start.css` for Home, `directory.css` for `/tools`, and `pages.css`, `docs.css` and `privacy.css` for the rest. [site-assets.mjs](../scripts/site-assets.mjs) adds the shared parts. `/tools` and the rest start with a short sheet in their file in `src/worker/`. `/install` uses `public/install/install.css`, and the two local model pages in `public/` hold their own styles.
 2. **Extend the existing keys.** [Key behavior](../src/ui/tape-keys.js), [sounds](../src/ui/sfx.js) and [transport styles](../src/ui/atelier/transport.css) already carry much of the feel. Use the shared key roles for color and sound. Keep IDs for events and accessibility. Keep one owner for each sound.
