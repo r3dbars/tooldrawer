@@ -68,7 +68,7 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 - Pin one with `npm run add-model -- --npm <package>@<exact version> --files <path> --key <key>`. It downloads from jsDelivr, refuses tags and ranges, and prints `Content-Type: text/javascript` for both mirror objects.
 - `deliveredImport` in [`verified-import.js`](../src/tools/verified-import.js) installs delivery on a private `fetch` (the page's `fetch` stays untouched), reads the verified bytes and runs them from a blob URL. Its source URL is `https://cdn.jsdelivr.net/npm/<npm>/<file>`.
 - A host whose policy refuses blob: modules imports the URL that served the checked bytes, then the jsDelivr URL. That is why the mirror copy needs a script type: `node scripts/models.mjs --verify` checks it for `.js` files.
-- There is no Cache Storage here, so the first mirror attempt may use the HTTP cache. A warm load downloads nothing.
+- On the website the checked file stays in Cache Storage (`tooldrawer-compact-v1`, key `/models/rnnoise/<sha256>`) and is checked again on every read. A chat panel keeps no copy, so its first mirror attempt may use the HTTP cache. A warm load downloads nothing.
 - A two-block file streams, so delivery cannot switch hosts after a bad block. `deliveredImport` then loads the jsDelivr copy with its own integrity check, and records the reason as a fallback. Nothing from the bad copy runs.
 - Telemetry keeps the package labels (`rnnoise-weights-<version>`, `rnnoise-<version>`). An `npm` entry gets no `MODEL_REVS` label of its own. A host switch adds `mirror_fallback` and `fallback_reason` to the load's `ready` mark.
 

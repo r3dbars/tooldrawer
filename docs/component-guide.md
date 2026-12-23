@@ -12,7 +12,7 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 
 | Piece | Where | Use it when | API |
 | --- | --- | --- | --- |
-| Tool entry | `src/tools/drawers.js` | Every new file tool. One entry feeds the switcher, the site, MCP discovery and routes. | `drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats })`. It drops any other field, so add `size` and `multiple` beside it: `{ ...drawer({…}), size, multiple: true }`. |
+| Tool entry | `src/tools/drawers.js` | Every new file tool. One entry feeds the switcher, the site, MCP discovery and routes. | `drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats })`. It takes the size from `DOWNLOAD_SIZE` and drops any other field, so add `multiple` beside it: `{ ...drawer({…}), multiple: true }`. |
 | Registry | `src/tools/registry.js` | Only for a tool with its own panel, like Text to Speech or Speech to Text. | `{ id, mcpToolName, label, path, model, size, mount }` in `TOOL_REGISTRY`. |
 | Drawer shell | `src/tools/studio.js` | Default for file tools. You get the file picker, Try a sample, drop and paste routing, Cancel, Retry, Start over, the status line and URL cleanup for free. | `mountDrawer(tool, options)`. Your code receives `ctx`. |
 | Job context | `ctx` from `mountDrawer` | Inside your tool function. | `ctx.status(text, fraction?)`, `ctx.show(...nodes)`, `ctx.url(blob)`, `ctx.cleanup(fn)`, `ctx.guard(unsaved)` to ask before Start over or a new file discards edits, `ctx.signal`, `ctx.run(work)` for a later step, `ctx.measure?.(check, items, issues)`, which is missing when reporting is off. |
