@@ -49,7 +49,7 @@
   "scripts": {
     "start": "node ./bin/tooldrawer.mjs mcp",
     "prepack": "npm ls --omit=dev @modelcontextprotocol/sdk zod playwright-core 1>&2 && node ../../scripts/build-video-cli.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --test-timeout=300000 --test-reporter=../../scripts/test-reporter.mjs test/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
