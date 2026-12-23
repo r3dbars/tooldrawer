@@ -199,7 +199,7 @@ test("the CLI writes the findings file and exits 1 only for regressions at the c
 test("bad input exits 2 with its own reason last, and never prints the export back", () => {
   const dir = mkdtempSync(join(tmpdir(), "agent-report-bad-"));
   const file = (name, text) => { writeFileSync(join(dir, name), text); return join(dir, name); };
-  const page = "<html>private words";
+  const page = "<bakery>"; // short, because a JSON error quotes only the first characters
   try {
     const good = file("good.json", JSON.stringify(example())), at = "2026-01-01T00:00:00Z";
     file("sentry.meta.json", JSON.stringify({ complete: true, window: { from: at, to: at, baseline_from: at, baseline_to: at } }));
@@ -225,7 +225,7 @@ test("bad input exits 2 with its own reason last, and never prints the export ba
       assert.equal(r.status, 2, args.join(" ") + "\n" + r.stderr);
       assert.match(r.stderr.trimEnd().split("\n").at(-1), reason);
       assert.equal(r.stderr.startsWith("Usage:"), usage, args.join(" "));
-      assert.doesNotMatch(r.stdout + r.stderr, /private/);
+      assert.doesNotMatch(r.stdout + r.stderr, /bakery/);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
