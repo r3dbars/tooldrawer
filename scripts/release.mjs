@@ -103,6 +103,7 @@ function verify(sha, fromOrigin = null) {
 
 // npm run release [-- --allow-regression "<reason>"] [--allow-package-drift "<reason>"]
 // npm run release -- --publish <sha> [the same flags]
+// npm run release -- --from-dev <full-commit> <checkout> [any of the above]: an earlier commit of dev, from its own clean clone
 export function parseReleaseArgs(args, sha) {
   const rest = [...args];
   const take = flag => {

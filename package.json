@@ -12,7 +12,7 @@
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "node scripts/release.mjs",
     "verify:connectors": "node scripts/verify-connectors.mjs",
-    "test:live": "node tests/mcp-smoke.mjs",
+    "test:mcp": "node tests/mcp-smoke.mjs",
     "test:directory": "node tests/directory-acceptance.mjs",
     "test": "node --test --test-timeout=300000 --test-force-exit --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs",
     "check": "node scripts/check.mjs",
