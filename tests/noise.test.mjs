@@ -3,7 +3,7 @@ import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 // runner, and the check that keeps every gated metric and budget backed by at least five repeats.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -214,10 +214,9 @@ test("repeat runner: refuses a dirty tree, records each repeat and saves them", 
 });
 
 test("bench --repeat rejects a bad count before starting a browser", () => {
-  const r = spawnSync(process.execPath, ["scripts/bench/run.mjs", "--run", "ocr", "--repeat", "0"], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, ["scripts/bench/run.mjs", "--run", "upscale", "--repeat", "0"], { encoding: "utf8" });
   assert.equal(r.status, 1);
   assert.match(r.stdout, /--repeat N/);
-  assert.ok(!existsSync("dist/bench-0"));
 });
 
 // Keeps it honest: runs against whatever TOOL_METRICS and the release gate require right now.

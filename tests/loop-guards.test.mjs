@@ -8,7 +8,7 @@ import { TARGETS, validateTarget, guardsOf, guardPaths, protectedPaths, guardCom
 import * as G from "../scripts/bench/guards.mjs";
 import { SPEECH_TEXTS, HARD_SPEECH } from "../scripts/bench/references.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
-import { SHIPPED, toolOf } from "../scripts/bench/tool-metrics.mjs";
+import { toolOf } from "../scripts/bench/tool-metrics.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
 import { gateFor } from "../scripts/loop/gate-scores.mjs";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
@@ -129,7 +129,7 @@ test("guard sets: every one belongs to a target and has the cases its tuning set
 });
 
 test("bench: a guard run writes guard.bench records, quality only, no gates", () => {
-  const row = { task: "transcribe-hard", id: SHIPPED["transcribe-hard"], guard: true, firstMs: 1, medianMs: null, coldBytes: 0,
+  const row = { task: "transcribe-hard", id: "moonshine", guard: true, firstMs: 1, medianMs: null, coldBytes: 0,
     scores: [{ name: "two-voices-5dB", rate: 0.5, edits: 5, count: 10 }] };
   const rs = benchScores(row, { git, at: "2026-12-18T12:00:00.000Z" });
   for (const r of rs) {
