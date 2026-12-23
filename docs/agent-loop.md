@@ -458,7 +458,7 @@ Choosing targets:
 - A target must be fixable in app code, without new models, weight changes, the owner's approval or a real device.
 - It must be measurable in minutes, and give the same value twice on one commit within its budget.
 - A bench target only moves when the bench runs the app's own code, such as Transcribe's `speechCuts`. When a fix lives elsewhere, the bench must call the same shared function, never a copy. Never edit a fixture or a reference to move a score.
-- Discovery targets tune on a training set (`docs/search-measurement.md`) where their tool has headroom. The sealed sets are their guards, never their target.
+- Discovery targets tune on a training set (`docs/search-measurement.md`) where their tool has headroom. `holdout-v3` and `adversarial-v2` are their guards, never their target.
 - `bench:models -- --run --shipped <task>` measures only the adapter the tool ships. Use it for targets. Candidate adapters are for swap decisions.
 
 ### Guards
@@ -466,7 +466,7 @@ Choosing targets:
 A fixer sees its target's cases and, through `dist/loop/base/`, how the base scored on each of them. A fix can then win by fitting those cases: an early run raised a discovery holdout rate by adding rules aimed at the held-out phrasings, with nothing held back to check it. So every quality target has a **tuning set**, its own `score` command, which the fixer may see, and a **guard** it never sees:
 
 - **Bench targets.** `npm run bench:models -- --run --guard <task>` builds the task's guard set from `scripts/bench/guards.mjs` with the same code as the tuning cases and scores it the same way. Each guard case has the tuning case's name, so its record has the same metric under check `guard.bench.<task>`. What differs is the data. Transcribe, the one bench target today, tunes on the Draft and Story sample recordings and is guarded by Pitch and Radio, with other voices together and another noise seed. Results go to `dist/guard-<QA_PORT>/`, never `dist/bench-<QA_PORT>/`, and the guard run skips the timing repeats.
-- **Discovery targets.** The sealed sets `holdout-v3` and `adversarial-v2`: the tool's own rate and the combined rate of each. They have not been tuned on and are not in the word model.
+- **Discovery targets.** The query sets `holdout-v3` and `adversarial-v2`: the tool's own rate and the combined rate of each. They are sealed from the fixer, but the shipped word model has trained on both since December 18, 2026. So they catch a drop and do not prove a gain. To judge a gain, run `node tests/search-surfaces.mjs --set sealed`: its 240 requests are kept out of the model's training. A fixer cannot rebuild the word model, because `scripts/build-search-model.mjs` reads both guard sets.
 
 A target's `guard` is `{ check, metric, tool?, better?, score, tolerance?, paths }` or a list (`tool` and `better` default to the target's). It holds when its median on the head is no worse than the base's by more than `tolerance` (zero by default). A guard with no record on either side fails: a guard that did not run proves nothing. `guardVerdicts(target, base, head)` gives the verdicts; `loop:targets -- --guards --base <sha>` prints them. A fix is kept only when `score compare` keeps it, its target `improved` and every guard held.
 

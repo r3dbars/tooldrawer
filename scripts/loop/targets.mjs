@@ -24,7 +24,7 @@
 //   guard    required for quality targets: the held-out check(s) a fix must not make worse, one
 //            { check, metric, tool?, better?, score, tolerance?, paths } or a list. The target's own cases
 //            are the tuning set a fixer may see; a guard is built from other seeds or sentence
-//            templates (scripts/bench/guards.mjs) or is a sealed query set, scored by the same code.
+//            templates (scripts/bench/guards.mjs) or is a query set in SEALED_SETS, scored by the same code.
 //            score runs only after the fixer stops; paths are never shown to it and never editable
 //            (guardPaths, protectedPaths). A guard holds when its value is no worse than the base's
 //            by more than tolerance (default 0, the bench and discovery values repeat exactly).
@@ -54,8 +54,9 @@ const MCP_APP = "npm run build:ui && node scripts/bench/mcp-perf.mjs --only app 
 const bench = task => `npm run bench:models -- --run --shipped ${task}`;
 
 // Guards. A bench guard scores the task's guard set (bench:models --guard) under check
-// guard.bench.<task>, with the metric of the same name as the target's. Discovery guards are the
-// sealed query sets (docs/search-measurement.md): scored, never tuned on, never in the word model.
+// guard.bench.<task>, with the metric of the same name as the target's. Discovery guards are two
+// query sets sealed from the fixer. The shipped word model has trained on both since December 18,
+// 2026 (docs/search-measurement.md), so they catch a drop and do not prove a gain.
 export const GUARD_FILES = ["scripts/bench/guards.mjs"];
 export const SEALED_SETS = ["holdout-v3", "adversarial-v2"];
 const benchGuard = (task, metric, { tolerance = 0, better } = {}) => ({ check: "guard.bench." + task, metric, tolerance,
@@ -84,9 +85,10 @@ export const TARGETS = [
     check: "discovery", metric: "dev3_top1_rate", better: "higher", goal: 1,
     score: discovery("dev-3"), repro: "node tests/discovery-bench.mjs --set dev-3 --verbose", guard: sealedGuards("cutout"),
     heavy: false, minutes: 0.2,
-    scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js", "src/tools/search-model.generated.js"],
-    notes: "Background Remover requests in the dev-3 training set. Improve ranking in general words and keep the word model " +
-      "current (scripts/build-search-model.mjs). The guards are the sealed query sets (holdout-v3 and adversarial-v2).",
+    scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js"],
+    notes: "Background Remover requests in the dev-3 training set. Improve ranking in general words. The guards are the query " +
+      "sets holdout-v3 and adversarial-v2, which you cannot read. The word model trains on them too, so you cannot rebuild it " +
+      "(scripts/build-search-model.mjs). check:fast refuses a change to src/tools/search-terms.js that leaves the model stale.",
   },
   // ---------------------------------------------------------------- size
   {

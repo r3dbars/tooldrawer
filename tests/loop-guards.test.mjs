@@ -112,11 +112,11 @@ test("guard sets: disjoint from the tuning sets", () => {
     assert.ok(existsSync(`public/examples/speech/v1/${c}.mp3`), c);
     assert.ok(G.guardSpeechText(c), c);
   }
-  // Discovery: the sealed sets share no request with a training set.
+  // Discovery: the sealed sets share no request with any other set, the target's own included.
   const read = (set) => readdirSync(`tests/${set}`).filter(f => f.endsWith(".json"))
     .flatMap(f => JSON.parse(readFileSync(`tests/${set}/${f}`, "utf8"))).map(norm);
-  const training = Object.keys(DISCOVERY_SETS).filter(s => !SEALED_SETS.includes(s)).flatMap(read);
-  for (const s of SEALED_SETS) assert.deepEqual(overlap(read(s), training), [], s);
+  const others = Object.keys(DISCOVERY_SETS).filter(s => !SEALED_SETS.includes(s)).flatMap(read);
+  for (const s of SEALED_SETS) assert.deepEqual(overlap(read(s), others), [], s);
 });
 
 test("guard sets: every one belongs to a target and has the cases its tuning set has", () => {
