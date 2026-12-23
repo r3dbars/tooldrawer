@@ -965,8 +965,9 @@ async function executeCli(args, io) {
           // `succeeded` already includes the files an earlier run finished.
           const meta = [`${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`, failed > 0 && `${failed} failed`];
           if (omitted) meta.push(`${omitted.files} unsupported files and ${omitted.folders} subfolders left out`);
-          if (warning) meta.push(warning);
+          if (warning && !quiet) meta.push(warning);
           writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
+          if (warning && quiet) writeErr(warning);
           if (error) writeErr(`Error: ${error.message}\nHint: ${error.hint}`);
         }
         return done ? EXIT_CODES.OK : EXIT_CODES.ERROR;
@@ -1047,7 +1048,7 @@ async function executeCli(args, io) {
           signal,
           onProgress,
         });
-        if (result.warning && !jsonMode) writeErr(result.warning, quiet);
+        if (result.warning && !jsonMode) writeErr(result.warning);
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {

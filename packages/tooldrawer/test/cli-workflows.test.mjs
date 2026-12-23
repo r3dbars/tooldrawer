@@ -106,15 +106,18 @@ describe("saved results", () => {
     assert.equal((await run(["transcribe", "memo.wav", "-q"])).stdout.trim(), LONG.trim());
   });
 
-  it("says that the --analysis-out file is missing, also with --quiet", async (t) => {
-    const made = { ...RESULTS["reframe-video"], path: "/out/b.mp4", warning: "The analysis file was not saved." };
+  for (const name of ["speak", "reframe-video"]) it(`${name} prints a warning about its result, also with --quiet`, async (t) => {
+    const made = { ...RESULTS[name], path: saved[name].at(-1), warning: "Something is missing." };
     t.mock.method(globalThis, "standIn", () => made);
     for (const quiet of [[], ["--quiet"]]) {
-      const { code, stdout, stderr } = await run([...saved["reframe-video"], ...quiet]);
-      assert.deepEqual([code, stdout.split("\n")[0], stderr], [0, made.path, `${made.warning}\n`]);
+      const { code, stdout, stderr } = await run([...saved[name], ...quiet]);
+      assert.equal(code, 0);
+      assert.ok(stdout.includes(made.path));
+      assert.equal(stderr, `${made.warning}\n`);
     }
-    const { body, stderr } = await json([...saved["reframe-video"], "--json"]);
-    assert.deepEqual([body.warning, stderr], [made.warning, ""]);
+    const { body, stderr } = await json([...saved[name], "--json"]);
+    assert.ok(body.warning);
+    assert.equal(stderr, "");
   });
 });
 
@@ -152,6 +155,12 @@ describe("batch", () => {
     return json(["batch", ...args, "--json"], { runBatch: async (options) => { calls.push(options); return result; } })
       .then((done) => ({ ...done, calls }));
   };
+
+  it("prints a warning about its files, also with --quiet", async () => {
+    const io = { runBatch: async () => ({ ...summary, warning: "Check the manifest." }) }, args = ["batch", "a.txt", "--steps", "speak", "-o", "/out"];
+    assert.match((await run(args, io)).stdout, /100 of 100 done · Check the manifest\./);
+    assert.deepEqual(await run([...args, "--quiet"], io), { code: 0, stdout: "/out\n", stderr: "Check the manifest.\n" });
+  });
 
   it("passes one plan for many inputs and returns only the summary", async () => {
     const { code, body, calls } = await batch(
