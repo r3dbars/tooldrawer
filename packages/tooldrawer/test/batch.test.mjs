@@ -111,6 +111,7 @@ describe("one plan over 100 mixed files", () => {
 
     assert.equal(summary.firstFailure.file, "needs-attention.wav");
     assert.equal(summary.firstFailure.step, "clean-audio");
+    assert.equal(summary.firstFailure.path, bad, "the path tells same-named files apart");
     const reply = JSON.stringify(summary);
     assert.doesNotMatch(reply, /FULL TRANSCRIPT/);
     assert.ok(reply.length < 4000, `summary is ${reply.length} characters`);

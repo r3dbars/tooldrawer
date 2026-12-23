@@ -283,11 +283,12 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 | `--offline` | `offline: true` | Fail instead of downloading missing models. |
 
 - **To resume or retry**, run the same command or call again. It checks each saved file's SHA-256, skips finished work and retries what failed. There is no resume flag. `skipped` counts files that were already done, and `succeeded` includes them.
+- **A WAV that is still copying** fails instead of being saved short. Run the same command once the copy finishes. This only checks WAV files under 4 GB. Part of an MP3, FLAC or other recording can still pass as a shorter one, so let copies finish first.
 - **If an input or a result changed** since the last run, the batch keeps the saved file and reports that item as failed. Move the old result or choose another output folder.
 - **If `failed` is above 0**, read the manifest at `manifestPath`. It has a result or error for each file. One bad file doesn't stop the others, and the CLI exits `1`.
 - **To find a result**, use the paths in the manifest. Output names include a short hash so files with the same name don't collide.
 - **Check the optional `omitted` counts.** Unsupported files and subfolders in a folder scan are outside `total`. Hidden entries are ignored.
-- **Check the result.** `firstFailure` names the first failed file, step and error code. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
+- **Check the result.** `firstFailure` names the first failed file, its full path, the step and the error code. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
 - **Check captions.** New SRT and VTT files share the preceding media filename. Previously saved captions keep their paths on resume. When `speak` immediately precedes subtitle generation, a verified script supplies the words for narration under 25 seconds. Skipped words, angle brackets or longer recordings trigger ordinary recognition. Check timing and wording before delivery.
 
 ## Local tools

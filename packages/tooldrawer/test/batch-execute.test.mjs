@@ -10,6 +10,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { executeStep } from "../src/core/batch-execute.mjs";
+import { runBatch } from "../src/core/batch.mjs";
 import { wavHeader } from "../src/shared/encode-wav.js";
 
 delete process.env.TOOLDRAWER_DIAGNOSTICS;
@@ -231,4 +232,35 @@ test("the real tools reject an unreadable input without saving", async (t) => {
     await assert.rejects(readFile(outputPath), { code: "ENOENT" });
   }
   assert.equal(typeof (await import("../src/tools/edit-video.mjs")).editVideo, "function");
+});
+
+test("a recording still being copied fails, then the same batch finishes it once it is whole", async (t) => {
+  const { dir } = await folder(t);
+  const rate = 48000, sound = Buffer.alloc(rate * 2); // one second
+  for (let i = 0; i < rate; i++) sound.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 220 * i) / rate)), i * 2);
+  const whole = Buffer.concat([Buffer.from(wavHeader(sound.length, rate)), sound]);
+  const first = join(dir, "first.wav"), copying = join(dir, "copying.wav"), outputDir = join(dir, "out");
+  await writeFile(first, whole);
+  await writeFile(copying, whole.subarray(0, whole.length >> 1));
+
+  const go = () => runBatch({ inputs: [first, copying], steps: ["clean-audio"], outputDir, offline: true });
+  const manifest = async () => JSON.parse(await readFile(join(outputDir, "tooldrawer-batch.json"), "utf8"));
+  const wavs = async () => (await readdir(outputDir)).filter((name) => name.endsWith(".wav"));
+  const partial = await go();
+  assert.deepEqual([partial.ok, partial.succeeded, partial.failed], [false, 1, 1]);
+  assert.equal(partial.firstFailure.file, "copying.wav");
+  const { items } = await manifest();
+  assert.deepEqual(items[1].outputs, []);
+  assert.match(items[1].error.message, /WAV file is incomplete/);
+  assert.match(items[1].error.hint, /still copying/);
+  assert.equal((await wavs()).length, 1, "no file for the half recording");
+  const kept = await readFile(items[0].outputs[0].path);
+
+  await writeFile(copying, whole);
+  const done = await go();
+  assert.deepEqual([done.ok, done.succeeded, done.failed, done.skipped], [true, 2, 0, 1]);
+  const finished = await manifest();
+  const saved = await readFile(finished.items[1].outputs[0].path);
+  assert.equal(saved.length, whole.length, "the whole recording");
+  assert.ok(saved.equals(kept), "the same sound as a copy that was never interrupted");
 });

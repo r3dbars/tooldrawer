@@ -702,7 +702,7 @@ export const BATCH = {
         ok: { type: "boolean" }, total: { type: "integer" }, succeeded: { type: "integer" }, failed: { type: "integer" },
         skipped: { type: "integer", description: "Verified previous results included in succeeded." },
         outputDir: { type: "string" }, manifestPath: { type: "string" },
-        firstFailure: { type: "object", properties: { file: { type: "string" }, step: { type: "string" }, code: { type: "string" } } },
+        firstFailure: { type: "object", properties: { file: { type: "string" }, path: { type: "string" }, step: { type: "string" }, code: { type: "string" } } },
         omitted: { type: "object", properties: { files: { type: "integer" }, folders: { type: "integer" } } },
         warning: { type: "string" },
       },

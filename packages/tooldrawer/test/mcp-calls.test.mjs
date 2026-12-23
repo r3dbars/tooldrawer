@@ -136,7 +136,7 @@ describe("MCP calls", () => {
       assert.ok(!first.isError, "some files worked, so the call did too");
       assert.deepEqual(counts(first), [100, 99, 1, 0]);
       const { tool, ok, manifestPath, firstFailure, ...rest } = first.structuredContent;
-      assert.deepEqual(firstFailure, { file: "memo-041.wav", step: "clean-audio", code: "invalid_input" });
+      assert.deepEqual(firstFailure, { file: "memo-041.wav", path: path.join(inputs, "memo-041.wav"), step: "clean-audio", code: "invalid_input" });
       assert.deepEqual([tool, ok], ["run_batch", false], "ok is false while a file needs attention");
       assert.deepEqual(Object.keys(rest).sort(), ["failed", "outputDir", "skipped", "succeeded", "total"], "counts and paths only");
       assert.equal(rest.outputDir, outputDir);

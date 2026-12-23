@@ -15,6 +15,7 @@ import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { planBatch } from "./batch-plan.mjs";
+import { noteFirstFailure } from "./diagnostics.mjs";
 import { ToolError, inputError, serializeError } from "./errors.mjs";
 import { assertOutputFolder, atomicWriteFile, ensureReadableFile, localPath } from "./io.mjs";
 
@@ -362,7 +363,7 @@ export async function runBatch({
 
     const stagedAt = new WeakMap();
     // Without its record a batch cannot resume, so this failure is not one file's.
-    let fatal = null;
+    let fatal = null, firstError;
     const saveOrStop = (state) => save(state).catch((err) => {
       fatal = { err };
       throw err;
@@ -464,6 +465,7 @@ export async function runBatch({
         // A stop is not this file's fault. It stays pending for the next run.
         signal?.throwIfAborted();
         item.status = "failed";
+        firstError ??= err;
         item.error = describeError(err, current.tool, stagedAt.get(err), current.outputPath);
       }
       // The last save covers items that needed no work.
@@ -487,11 +489,13 @@ export async function runBatch({
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
     await save("finished");
     // Surface one actionable failure without including arbitrary decoder text
-    // or a list that grows with the batch. The manifest has every error.
+    // or a list that grows with the batch. The manifest has every error. `path`
+    // tells apart two files with the same name.
     const problem = items.find(item => item.status === "failed");
     const firstFailure = problem && {
-      file: basename(problem.inputPath), step: problem.error.step, code: problem.error.code,
+      file: basename(problem.inputPath), path: problem.inputPath, step: problem.error.step, code: problem.error.code,
     };
+    if (problem) noteFirstFailure(firstError);
     return { ...count(), manifestPath, outputDir: root, ...(firstFailure && { firstFailure }) };
   } finally {
     if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {});

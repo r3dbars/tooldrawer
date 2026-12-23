@@ -4,12 +4,17 @@ import { open } from "node:fs/promises";
 import { wavHeader } from "../shared/encode-wav.js";
 import { inputError, unsupportedError } from "./errors.mjs";
 import { ensureReadableFile, writeOutputFile } from "./io.mjs";
+import { step } from "./stage.mjs";
 
 // The longest recording one command reads. A 48 kHz mono WAV of 12 hours is
 // the last whole hour that fits the format's 4 GB size field.
 export const MAX_AUDIO_HOURS = 12;
 
 const WAV_READ_FRAMES = 65536;
+
+// A program that streams a WAV can't go back to fill in how long it became. It
+// leaves a size just under 4 GB, or within 4 KB of 2 GB, that means "unknown".
+const unknownSize = (bytes) => bytes >= 0xfffff000 || (bytes >= 0x7ffff000 && bytes <= 0x80000000);
 
 // Walk a WAV file's chunks without reading its samples. Returns null for any
 // other file.
@@ -51,7 +56,7 @@ async function wavChunks(file, size) {
         fmt.encoding = bytes.readUInt16LE(24);
       }
     } else if (id === "data") {
-      data = { start, bytes: Math.min(length, size - start) };
+      data = { start, bytes: Math.min(length, size - start), stated: length };
     }
     // A recorder that streams its output leaves the last size unset.
     if (length === 0xffffffff) break;
@@ -63,6 +68,17 @@ async function wavChunks(file, size) {
   if (fmt.channels < 1 || fmt.sampleRate < 1 || fmt.sampleRate > 768000) {
     throw inputError("Invalid WAV file: invalid channels or sample rate.");
   }
+  const sampleBytes = fmt.bits / 8;
+  const frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels, 1);
+  const frames = Math.floor(data.bytes / frameBytes);
+  // A copy or download that stopped early. What is there would play, so nothing
+  // later could tell that the end of the recording is missing.
+  if (!unknownSize(data.stated) && frames < Math.floor(data.stated / frameBytes)) {
+    throw inputError(
+      `This WAV file is incomplete. It has ${data.bytes} of the ${data.stated} bytes of sound it should.`,
+      "If it is still copying or downloading, run this again when that finishes. If the rest is lost, open the file in an audio app, save it as a new WAV and use that.",
+    );
+  }
   const pcm = fmt.encoding === 1 && [8, 16, 24, 32].includes(fmt.bits);
   const float = fmt.encoding === 3 && [32, 64].includes(fmt.bits);
   // Phone and voicemail systems save WAV files in other encodings, which ffmpeg reads.
@@ -70,9 +86,7 @@ async function wavChunks(file, size) {
     `Unsupported WAV encoding (format=${fmt.encoding}, bits=${fmt.bits}).`,
     "Install ffmpeg, or convert the WAV file to 8/16/24/32-bit PCM or 32-bit IEEE float.",
   ) };
-  const sampleBytes = fmt.bits / 8;
-  const frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels);
-  return { ...fmt, float, sampleBytes, frameBytes, start: data.start, frames: Math.floor(data.bytes / frameBytes) };
+  return { ...fmt, float, sampleBytes, frameBytes, start: data.start, frames };
 }
 
 const READERS = {
@@ -268,7 +282,7 @@ async function* limited(blocks, rate, signal) {
 export async function openAudio(inputPath, rate, { signal } = {}) {
   const path = await ensureReadableFile(inputPath);
   signal?.throwIfAborted();
-  const wav = await wavFormat(path);
+  const wav = await step("input_read", () => wavFormat(path));
   const audio = { seconds: wav?.frames ? wav.frames / wav.sampleRate : null };
   audio.blocks = limited(
     wav?.frames !== undefined

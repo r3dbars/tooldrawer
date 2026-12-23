@@ -87,19 +87,108 @@ test("a compressed stereo or surround recording is mixed to mono at the level a 
 test("a recording over the limit is refused with the limit", async (t) => {
   const path = join(await folder(t), "long.wav");
   // One 8-bit sample per second keeps 12 hours small. The file is sparse.
-  const seconds = MAX_AUDIO_HOURS * 3600, header = Buffer.from(wavHeader(seconds + 1, 1));
-  header.writeUInt16LE(1, 32);
-  header.writeUInt16LE(8, 34);
+  const seconds = MAX_AUDIO_HOURS * 3600;
+  const save = async (length) => {
+    const header = Buffer.from(wavHeader(length, 1));
+    header.writeUInt16LE(1, 32);
+    header.writeUInt16LE(8, 34);
+    await writeFile(path, header);
+    await truncate(path, 44 + length);
+  };
   const count = async () => {
     let samples = 0;
     for await (const block of (await openAudio(path, 1)).blocks) samples += block.length;
     return samples;
   };
-  await writeFile(path, header);
-  await truncate(path, 44 + seconds);
+  await save(seconds);
   assert.equal(await count(), seconds);
-  await truncate(path, 44 + seconds + 1);
+  await save(seconds + 1);
   await assert.rejects(count(), (error) => error.exitCode === 2 && /longer than 12 hours/.test(error.message) && /Split/.test(error.hint));
+});
+
+// A WAV chunk, with the pad byte an odd length needs. `stated` overrides the size field.
+const chunk = (id, body, stated = body.length) => {
+  const head = Buffer.alloc(8);
+  head.write(id, "latin1");
+  head.writeUInt32LE(stated, 4);
+  return Buffer.concat([head, body, Buffer.alloc(body.length & 1)]);
+};
+const wavFile = (...chunks) => {
+  const body = Buffer.concat(chunks), riff = Buffer.from("RIFF\0\0\0\0WAVE", "latin1");
+  riff.writeUInt32LE(4 + body.length, 4);
+  return Buffer.concat([riff, body]);
+};
+const fmtChunk = ({ encoding = 1, channels = 1, rate = 8000, bits = 16 } = {}) => {
+  const body = Buffer.alloc(16), frame = (channels * bits) / 8;
+  body.writeUInt16LE(encoding, 0);
+  body.writeUInt16LE(channels, 2);
+  body.writeUInt32LE(rate, 4);
+  body.writeUInt32LE(rate * frame, 8);
+  body.writeUInt16LE(frame, 12);
+  body.writeUInt16LE(bits, 14);
+  return chunk("fmt ", body);
+};
+const LIST = chunk("LIST", Buffer.from("INFOISFT\x05\0\0\0Lavf\0", "latin1"));
+const cutShort = (error) => error.exitCode === 2 && error.code === "invalid_input" &&
+  /WAV file is incomplete/.test(error.message) && /still copying/.test(error.hint);
+
+test("a WAV that ends inside its sound is refused, wherever it was cut", async (t) => {
+  const dir = await folder(t), path = join(dir, "call.wav");
+  const read = async (bytes) => {
+    await writeFile(path, bytes);
+    return (await decodeAudioToMono(path, 8000)).samples.length;
+  };
+  for (const [name, fmt, before] of [
+    ["16-bit mono", {}, []],
+    ["16-bit stereo", { channels: 2 }, []],
+    ["24-bit stereo", { channels: 2, bits: 24 }, []],
+    ["32-bit float", { encoding: 3, bits: 32 }, []],
+    ["a chunk before the sound", {}, [LIST]],
+  ]) {
+    const frame = ((fmt.channels ?? 1) * (fmt.bits ?? 16)) / 8, sound = Buffer.alloc(800 * frame);
+    const head = wavFile(fmtChunk(fmt), ...before).length + 8;
+    const whole = wavFile(fmtChunk(fmt), ...before, chunk("data", sound), LIST);
+    assert.equal(await read(whole), 800, name);
+    // Nothing yet, one frame, half, half with a split frame, all but one byte.
+    for (const kept of [0, frame, 400 * frame, 400 * frame + 1, sound.length - 1]) {
+      await assert.rejects(read(whole.subarray(0, head + kept)), cutShort, `${name}: ${kept} bytes`);
+    }
+  }
+  // Other encodings are refused here too. ffmpeg would read the part without a word.
+  const law = wavFile(fmtChunk({ encoding: 7, bits: 8 }), chunk("data", Buffer.alloc(801, 0xff)));
+  await assert.rejects(read(law.subarray(0, 400)), cutShort, "mu-law");
+});
+
+test("whole WAV files with odd lengths, extra chunks or a missing pad byte still open", async (t) => {
+  const path = join(await folder(t), "odd.wav");
+  const read = async (bytes) => {
+    await writeFile(path, bytes);
+    return (await decodeAudioToMono(path, 8000)).samples.length;
+  };
+  const eight = { bits: 8 }, odd = Buffer.alloc(801, 128);
+  assert.equal(await read(wavFile(fmtChunk(eight), chunk("data", odd))), 801, "odd length");
+  assert.equal(await read(wavFile(fmtChunk(eight), chunk("data", odd)).subarray(0, -1)), 801, "no pad byte");
+  assert.equal(await read(wavFile(LIST, fmtChunk(eight), LIST, chunk("data", odd), LIST, LIST)), 801, "chunks all round");
+  assert.equal(await read(wavFile(chunk("data", odd), fmtChunk(eight))), 801, "sound before its format");
+  assert.equal(await read(Buffer.concat([wavFile(fmtChunk(), chunk("data", Buffer.alloc(1600))), Buffer.alloc(37)])), 800, "bytes after the end");
+  // A size that isn't a whole number of frames loses no frame.
+  const stereo = fmtChunk({ channels: 2 });
+  assert.equal(await read(wavFile(stereo, chunk("data", Buffer.alloc(3200), 3203))), 800, "part of a frame");
+});
+
+test("a streamed WAV that never learned its length still opens", async (t) => {
+  const path = join(await folder(t), "streamed.wav");
+  // The sizes that programs write when they can't go back to fill in the real one.
+  for (const stated of [0xffffffff, 0xffffffff - 36, 0xfffff000, 0x80000000, 0x7fffffff, 0x7fffff00, 0x7ffff000]) {
+    await writeFile(path, wavFile(fmtChunk(), chunk("data", Buffer.alloc(1600), stated)));
+    assert.equal((await decodeAudioToMono(path, 8000)).samples.length, 800, stated.toString(16));
+  }
+  if (noFfmpeg) return;
+  // And one a real program streamed.
+  const made = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=1", "-f", "wav", "pipe:1"]);
+  assert.equal(made.stdout.readUInt32LE(made.stdout.indexOf("data", 36) + 4), 0xffffffff, "ffmpeg leaves the size open");
+  await writeFile(path, made.stdout);
+  assert.equal((await decodeAudioToMono(path, 8000)).samples.length, 8000);
 });
 
 test("a file that is not audio fails as bad input and says why", { skip: noFfmpeg }, async (t) => {

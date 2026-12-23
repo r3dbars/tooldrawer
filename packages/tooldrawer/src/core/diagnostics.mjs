@@ -112,13 +112,23 @@ const STAGE_OF_CODE = {
   session_failed: "model_session", wasm_compile: "model_session", wasm_unsupported: "model_session",
 };
 
+// A batch ends normally even when files failed. Its one report names the first
+// failure's fixed code and step, whatever ran after it, and never the file.
+export function noteFirstFailure(err) {
+  const row = active.getStore();
+  if (!row) return;
+  row.err_code = errorCode(err);
+  noteStage(failedStage(err) ?? STAGE_OF_CODE[row.err_code] ?? "run");
+}
+
 // The MCP server's tools run in a child process. The child collects what a
 // report needs without sending anything, and the server adds it to the one
 // report it sends for the call.
 export async function collect(run) {
   const row = {hits:0, attempts:0, bytes:0, download_ms:0}, steps = {};
   try {
-    return {result:await active.run(row, () => trackStages(steps, run)), notes:{row}};
+    const result = await active.run(row, () => trackStages(steps, run));
+    return {result, notes:{row, ...(row.err_code && {stage:steps.stage})}};
   } catch (err) {
     const {name, message, stack, ...rest} = err ?? {};
     return {error:JSON.parse(JSON.stringify({...rest, name, message:message ?? String(err)})), notes:{row:{...row, err_code:errorCode(err)}, stage:failedStage(err) ?? steps.stage}};

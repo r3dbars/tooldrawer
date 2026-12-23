@@ -345,3 +345,60 @@ test("a second process gets a different random ID", async () => {
   assert.match(a, /^[0-9a-f-]{36}$/);
   assert.notEqual(a, b);
 });
+
+test("a partly failed batch reports the first failure's code and step, and nothing about any file", async t => {
+  const rows = await reporting(t);
+  const {collect, absorb} = await import("../src/core/diagnostics.mjs");
+  const {runBatch} = await import("../src/core/batch.mjs");
+  const {step} = await import("../src/core/stage.mjs");
+  const {coded} = await import("../src/core/reasons.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "td-lanterns-"));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const inputs = [];
+  for (const name of ["avery-memo.wav", "avery-notes.wav", "avery-talk.wav"]) {
+    await writeFile(join(dir, name), "Priya said lanterns");
+    inputs.push(join(dir, name));
+  }
+  const secret = "Priya said lanterns in /Users/avery/talk.wav, see https://example.com/talk";
+  const invalid = () => Object.assign(new Error(secret), {code:"invalid_input"});
+  // One entry per input: how it fails and in which step. null saves a file.
+  const batch = plan => {
+    let at = 0;
+    return () => runBatch({inputs, steps:["clean-audio"], outputDir:join(dir, `out-${++runs}`), execute: async ({outputPath}) => {
+      const [stage, err] = plan[at++] ?? [];
+      if (stage) await step(stage, async () => { throw err; });
+      if (err) throw err;
+      await step("model_infer", async () => {});
+      await writeFile(outputPath, "saved");
+      return {path:outputPath};
+    }});
+  };
+  let runs = 0;
+  const plans = [
+    [[["input_read", invalid()], ["model_fetch", coded(new Error(secret), "http_503")]], "invalid_input", "input_read"],
+    [[null, ["model_fetch", coded(new Error(secret), "http_503")], ["input_read", invalid()]], "http_503", "model_fetch"],
+    // No step of its own. The later failure's step must not stand in for it.
+    [[[null, invalid()], ["output", coded(new Error(secret), "quota_exceeded")]], "invalid_input", "run"],
+    // An error that brings its own label has it replaced.
+    [[[null, Object.assign(new Error(secret), {code:"Priya's talk", errCode:"avery-memo"})]], "unknown", "run"],
+  ];
+  for (const [plan, code, stage] of plans) {
+    const reply = await measure("batch","0.8.0",null,false,async () => { const r = await batch(plan)(); return r.ok ? 0 : 1; });
+    assert.equal(reply, 1);
+    // The MCP server hears it from its child process.
+    await measure("batch","0.8.0","claude-code",false,async () => {
+      const child = JSON.parse(JSON.stringify(await collect(batch(plan))));
+      absorb(child.notes);
+      return {structuredContent:child.result};
+    });
+    for (const row of rows.splice(0)) {
+      assert.deepEqual([row.ok, row.err_code, row.stage], [false, code, stage], row.surface);
+      assert.deepEqual(Object.keys(row).sort(), ["agent","arch","attempts","bytes","download_ms","err_code","hits","ms",
+        "node_major","ok","os","os_major","process","return_band","stage","surface","tool","version"]);
+      assert.doesNotMatch(JSON.stringify(row), /Priya|lanterns|avery|example\.com|talk|memo|notes|\.wav|\//);
+    }
+  }
+  // A batch with nothing wrong names neither.
+  await measure("batch","0.8.0",null,false,async () => (await batch([])()).ok ? 0 : 1);
+  assert.deepEqual([rows[0].ok, rows[0].err_code, rows[0].stage], [true, undefined, undefined]);
+});
