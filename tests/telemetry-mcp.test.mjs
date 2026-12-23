@@ -24,7 +24,7 @@ const panel = () => noteToolResult(tagReply(new Response("{}"), { structuredCont
 const data = (sc) => noteToolResult(tagReply(new Response("{}"), { structuredContent: sc }), TOOL_RESULT_DATA);
 const rpcError = (code, reason) => tagReply(new Response("{}"), null, code, reason);
 
-async function run(entries, { env: e = env, headers = {} } = {}) {
+async function run(entries, { env: e = env, headers = {}, list = tools, from = server } = {}) {
   const bodies = [];
   const pending = [];
   const realFetch = globalThis.fetch;
@@ -32,7 +32,7 @@ async function run(entries, { env: e = env, headers = {} } = {}) {
   try {
     const request = new Request("https://tooldrawer.test/mcp", { method: "POST", headers });
     const body = entries.length === 1 ? entries[0][0] : entries.map(([m]) => m);
-    const a = await mcpAnalytics(e, { waitUntil: (p) => pending.push(p) }, request, body, tools, server);
+    const a = await mcpAnalytics(e, { waitUntil: (p) => pending.push(p) }, request, body, list, from);
     for (const [msg, response, elapsed = 3, thrown] of entries) a.record(msg, response, elapsed, crypto.randomUUID(), thrown);
     a.flush();
     await Promise.all(pending);
@@ -168,6 +168,16 @@ test("HTTP client family is a fixed label", () => {
     ["python-httpx/0.27", "python"], ["curl/8.4.0", "curl"], ["Mozilla/5.0 " + CANARY, "other"], [null, "other"], ["", "other"],
   ];
   for (const [ua, family] of cases) assert.equal(httpClientFamily(ua), family, String(ua));
+});
+
+test("a server with no name and a tool with no input schema still send whole events", async () => {
+  const nameless = await run([[{ jsonrpc: "2.0", id: 1, method: "tools/list" }, panel()]], { from: {} });
+  assert.deepEqual(nameless.events.map((e) => e.event), ["$mcp_tools_list"]);
+  const bare = await run([[call(1, "bare", { text: CANARY }), panel()]], { list: [{ name: "bare" }] });
+  assert.ok(!bare.raw.includes(CANARY));
+  assert.equal(bare.events.length, 1);
+  const p = bare.events[0].properties;
+  assert.deepEqual([p.$mcp_tool_name, p.arg_count, p.known_arg_count, p.unknown_arg_count], ["bare", 1, 0, 1]);
 });
 
 test("batches stay at 50 events per PostHog request and probes stay suppressed", async () => {
