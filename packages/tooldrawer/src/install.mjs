@@ -16,6 +16,7 @@ import { inputError } from "./core/errors.mjs";
 import { atomicWriteFile } from "./core/io.mjs";
 import { LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_STDIO } from "./shared/connectors.js";
 import { clientSetup } from "./shared/client-setup.js";
+import { planSkills, applySkill } from "./install-skill.mjs";
 import { VERSION } from "./version.mjs";
 
 const WINDOWS = process.platform === "win32";
@@ -198,7 +199,7 @@ async function planClient(id) {
 
 function describe(plan) {
   if (plan.status === "failed") return `${plan.name}: ${plan.message}`;
-  if (plan.status === "current") return `${plan.name}: ${LOCAL_NAME} is already there. No change.`;
+  if (plan.status === "current") return `${plan.name}: ${LOCAL_NAME} server is already configured.`;
   if (plan.command) return `${plan.name}: run\n  ${plan.command}`;
   const what = {
     create: `create ${plan.file} with`,
@@ -291,7 +292,7 @@ const shown = ({ id, name, status, command, file, backup, message }) => ({
  * Plan, confirm, apply and check. `say` prints one block of text for a person.
  * Returns the --json result; `ok` is false when a client or the server failed.
  */
-export async function install({ client, dryRun = false, yes = false, say = () => {}, terminal = null }) {
+export async function install({ client, skill = true, dryRun = false, yes = false, say = () => {}, terminal = null }) {
   const typed = client?.trim().toLowerCase().replace(/[\s_]+/g, "-");
   const query = ALIASES[typed] ?? typed;
   if (query && !INSTALL_CLIENTS.includes(query)) {
@@ -305,15 +306,26 @@ export async function install({ client, dryRun = false, yes = false, say = () =>
 
   const plans = await Promise.all(ids.map(planClient));
   const planned = plans.filter((plan) => plan.status === "planned");
-  const result = (extra) => ({ ok: plans.every((plan) => plan.status !== "failed"), dryRun, server: LOCAL_NAME, command: LOCAL_MCP_COMMAND, clients: plans.map(shown), ...extra });
+  const skills = skill ? await planSkills(plans) : [];
+  const pending = skills.filter(s => s.status === "planned");
+  const changes = new Set([...planned.map(p => p.id), ...pending.flatMap(s => s.ids)]);
+  const details = () => ({ clients: plans.map(shown), skills: skills.map(({ before, ...visible }) => visible) });
+  const result = (extra) => ({
+    ok: [...plans, ...skills].every(p => p.status !== "failed"),
+    dryRun, server: LOCAL_NAME, command: LOCAL_MCP_COMMAND, ...details(), ...extra,
+  });
   say(plans.map(describe).join("\n\n"));
+  for (const s of skills) {
+    const action = s.message || s.action || (s.status === "preserved" ? "keep existing file" : "already installed");
+    say(`Skill for ${s.ids.join(", ")}: ${action} ${s.file}`);
+  }
   if (dryRun) {
     say("\nDry run. Nothing was changed.");
     return result();
   }
-  if (planned.length && !yes) {
-    if (!terminal) throw inputError("Nothing was changed. Pass --yes to make this change, or --dry-run to only see it.", undefined, { clients: plans.map(shown) });
-    if (!await confirm(`\nMake ${planned.length === 1 ? "this change" : "these changes"}? [y/N] `, terminal)) {
+  if (changes.size && !yes) {
+    if (!terminal) throw inputError("Nothing was changed. Pass --yes to make this change, or --dry-run to only see it.", undefined, details());
+    if (!await confirm(`\nMake ${changes.size === 1 ? "this change" : "these changes"}? [y/N] `, terminal)) {
       say("Nothing was changed.");
       return result();
     }
@@ -329,6 +341,19 @@ export async function install({ client, dryRun = false, yes = false, say = () =>
     }
   }
   const ready = plans.filter((plan) => plan.status !== "failed");
+  for (const s of pending) {
+    if (!ready.some(p => s.ids.includes(p.id))) {
+      s.status = "skipped";
+      continue;
+    }
+    try {
+      await applySkill(s);
+      say("Installed skill at " + s.file);
+    } catch (err) {
+      Object.assign(s, { status: "failed", message: err.message });
+      say("Could not install the skill at " + s.file + ". " + err.message);
+    }
+  }
   if (!ready.length) return result();
 
   say(`\nStarting ${LOCAL_NAME} to check it. npx downloads ToolDrawer first if it is not on this computer.`);
@@ -343,6 +368,6 @@ export async function install({ client, dryRun = false, yes = false, say = () =>
   if (notes.length) say(`\n${notes.join("\n")}`);
   const next = 'Use ToolDrawer to make a voiceover: "The red kite sailed over the dunes."';
   const size = LOCAL_TOOLS.find((tool) => tool.id === "speak").approxSize.match(/~\d+ MB/)[0].slice(1);
-  say(`\n${planned.length ? `Restart ${ready.map((plan) => plan.name).join(", ")}, then ask` : "Try asking"}:\n  ${next}\nThe first voiceover downloads a ${size} voice model once.`);
+  say(`\n${changes.size ? `Restart ${ready.map((plan) => plan.name).join(", ")}, then ask` : "Try asking"}:\n  ${next}\nThe first voiceover downloads a ${size} voice model once.`);
   return result({ check, next });
 }

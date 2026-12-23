@@ -498,6 +498,8 @@ const COMMAND_HELP = {
     "Usage: tooldrawer install [client] [options]",
     "",
     "Add the local MCP server to your AI apps, then start it once to check it.",
+    "Also install a personal ToolDrawer skill for supported agents. The shared",
+    "~/.agents skill can be discovered by other compatible agents on this computer.",
     "Without a client it sets up every supported app it finds. It shows each change",
     "and asks first, saves a backup of a file it edits, and keeps your other servers.",
     "",
@@ -505,6 +507,7 @@ const COMMAND_HELP = {
     "You can also use the names VS Code, Gemini CLI and Codex CLI.",
     "",
     "Options:",
+    "  --no-skill    Set up only the MCP server",
     "  --dry-run     Show the changes and make none",
     "  -y, --yes     Make the changes without asking (needed outside a terminal)",
     "  --json        Emit the result as JSON only to stdout; needs --yes or --dry-run",
@@ -904,6 +907,7 @@ async function executeCli(args, io) {
           strict: true,
           allowPositionals: true,
           options: {
+            "no-skill": { type: "boolean" },
             "dry-run": { type: "boolean" },
             yes: { type: "boolean", short: "y" },
             json: { type: "boolean" },
@@ -919,6 +923,7 @@ async function executeCli(args, io) {
         const { install } = await import("./install.mjs");
         const result = await install({
           client: positionals.join(" "),
+          skill: !values["no-skill"],
           dryRun: Boolean(values["dry-run"]),
           yes: Boolean(values.yes),
           say: jsonMode ? undefined : writeOut,
