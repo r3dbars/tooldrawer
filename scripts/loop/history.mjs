@@ -15,7 +15,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFile
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import os from "node:os";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { SCORES_DIR, validateScore } from "./contracts.mjs";
 
 export const DEFAULT_HOME = join(os.homedir(), ".local", "share", "tooldrawer-loop");
@@ -314,4 +314,7 @@ export function main(argv = process.argv.slice(2), { git = gitRunner(), env = pr
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) process.exitCode = main();
+if (isMain(import.meta)) {
+  guardArgs("score:history", USAGE);
+  process.exitCode = main();
+}

@@ -1,5 +1,7 @@
 // Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
-import { pathToFileURL } from "node:url";
+//
+//   node scripts/mcp-dashboard.mjs   prints them as JSON
+import { isMain, readArgs } from "./args.mjs";
 import { ADOPTION_FILTERS, park } from "./posthog-scope.mjs";
 // The native session and tool-quality views remain the source for sequences.
 export const dashboard = {
@@ -58,7 +60,7 @@ export const insights = [
   trend("First search suggestion", "Top result only. Agents can choose a different tool.", call, "top_match", [
     eq("route", "search"),
   ]),
-  trend("Inputs provided", "Panel launch, text prefill or video link. Values are excluded.", call, "input_kind", [
+  trend("Inputs provided", "Panel launch or text prefill. Values are excluded.", call, "input_kind", [
     eq("route", "^(open|direct)$", "regex"),
   ]),
   trend(
@@ -134,5 +136,7 @@ export const insights = [
     panel,
   ),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   console.log(JSON.stringify({ dashboard, insights }, null, 2));
+}

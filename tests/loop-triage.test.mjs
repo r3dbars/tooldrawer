@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -33,6 +33,7 @@ function fakeSteps({ findings = [finding()], available = {}, fail = {}, reproOut
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "triage-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   return { dir, ledger: join(dir, "home", "ledger.jsonl"), out: join(dir, "loop"), telemetryDir: join(dir, "telemetry") };
 }
 const run = (ctx, steps, opts = {}) => runTriage({ steps, ledger: ctx.ledger, out: ctx.out, telemetryDir: ctx.telemetryDir, now: NOW, releaseOf: () => null, ...opts });
@@ -354,6 +355,7 @@ test("--record adds findings from another source, then --mark works on them", ()
 
 test("--demo runs end to end on synthetic data in a scratch folder", () => {
   const cwd = mkdtempSync(join(tmpdir(), "triage-demo-"));
+  after(() => rmSync(cwd, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("../scripts/loop/triage.mjs", import.meta.url));
   const env = { ...process.env, TOOLDRAWER_LOOP_HOME: join(cwd, "never-used") };
   const r = spawnSync(process.execPath, [script, "--demo", "--json"], { cwd, encoding: "utf8", env });
@@ -376,6 +378,7 @@ test("--demo runs end to end on synthetic data in a scratch folder", () => {
 
 test("--exports, --out and --release-repo run the real steps on given exports, folders and tags", () => {
   const dir = mkdtempSync(join(tmpdir(), "triage-cli-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("../scripts/loop/triage.mjs", import.meta.url));
   const root = fileURLToPath(new URL("..", import.meta.url));
   const env = { ...process.env, TOOLDRAWER_LOOP_HOME: join(dir, "home") };
@@ -496,6 +499,21 @@ test("a missing token skips that source with its reason, and the others still br
   const none = run(setup(), edgeSteps({ posthog: 2, sentry: 2, cloudflare: 2 }));
   assert.equal(none.code, EXIT.broken);
   assert.match(none.next[0], /No source had a credential/);
+});
+
+test("a failed PostHog pull is named and exits 2, while Sentry and Cloudflare still brief", () => {
+  const ctx = setup();
+  const r = run(ctx, edgeSteps({ posthog: 1, findings: { sentry: [sentryFinding()], cloudflare: [edgeFinding()] } }));
+  assert.equal(r.code, EXIT.broken);
+  assert.deepEqual(r.failed, ["agent-current"]);
+  assert.deepEqual(r.briefs.map(b => b.id).sort(), ["mcp.tools_call.error_rate-0123456789ab", "sentry-issue-101"]);
+  assert.ok(r.next.some(n => /The agent-current source failed this run/.test(n)));
+
+  // With nothing read there is nothing to judge, so the ledger stays as it was.
+  const none = setup(), nothing = run(none, edgeSteps({ posthog: 1, sentry: 1, cloudflare: 2 }));
+  assert.equal(nothing.code, EXIT.broken);
+  assert.match(nothing.next[0], /No source could be read\. Failed: agent-current, sentry-issues\./);
+  assert.equal(readLedger(none.ledger).size, 0);
 });
 
 test("a failed edge source is named and exits 2, while other sources still brief", () => {
@@ -654,6 +672,7 @@ test("a fresh checkout builds the UI before the repro step lists QA flows", () =
 test("the default runner builds the UI only when its output is missing", async () => {
   const { defaultRunner, UI_BUILD } = await import("../scripts/loop/triage.mjs");
   const dir = mkdtempSync(join(tmpdir(), "triage-ui-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const r = defaultRunner({ cwd: dir });
   assert.equal(r.available.uiBuilt(), false);
   mkdirSync(join(dir, "src", "worker"), { recursive: true });

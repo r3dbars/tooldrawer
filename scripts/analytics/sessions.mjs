@@ -1,7 +1,7 @@
 // Show what happened in individual visits. Prints read-only queries or reads a
 // saved export locally. No credentials, network or model access.
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { HOST_APPS, MODEL_STAGES } from "../../src/telemetry/vocab.js";
 
 export const PROJECT_ID = 817129;
@@ -405,7 +405,8 @@ export function formatSessions({ visits, unmatched_mcp }, { color = false } = {}
 
 // ---- CLI ----
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("analytics:sessions", USAGE);
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.query) console.log(sessionsQuery(opts));

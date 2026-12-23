@@ -9,7 +9,7 @@
 // MCP handlers wait on no I/O, so the Worker clock reads 0 for them; Cloudflare measures CPU
 // time outside the isolate, so these quantiles are the measured alternative. They cover every
 // route of the script: Cloudflare does not split them by path.
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { LATENCY_MIN_MS, LATENCY_RISE, LATENCY_MEDIUM, MIN_RUNS } from "./findings.mjs";
 import { makeFinding, readerCli, label } from "./edge-findings.mjs";
 
@@ -148,7 +148,8 @@ export function workerTimingFindings({ rows, skipped = 0, window }) {
 
 const USAGE = `Usage: npm run analytics:worker-timing -- <cf-worker-timing.json> [--findings-out file] [--fail-on high|medium|low] [--json]
        npm run analytics:worker-timing -- --query [--since 24h] [--baseline]`;
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("analytics:worker-timing", USAGE);
   const argv = process.argv.slice(2);
   if (argv.includes("--query")) {
     try {

@@ -1,6 +1,11 @@
 // Independent local routing diagnostic. Does not test agent behavior.
+//
+//   node scripts/agent-trials/organic-routing.mjs   how high find_tool ranks the right tool for tests/organic-100.json
 import { readFileSync } from 'node:fs';
+import { readArgs } from '../args.mjs';
 import { searchTools } from '../../src/worker/find-tool-search.js';
+
+readArgs(null, import.meta);
 const tasks = JSON.parse(readFileSync(new URL('../../tests/organic-100.json',import.meta.url)));
 const results = tasks.map(({tool,prompt,split})=>{
   const target = ({speak:'voice',clean_audio:'clean-audio'})[tool] || tool;

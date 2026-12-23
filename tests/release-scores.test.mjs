@@ -3,16 +3,15 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
 import { scoreGate, gateRecords, requiredChecks, parseReason } from "../scripts/loop/release-scores.mjs";
 import { parseReleaseArgs, requireScores } from "../scripts/release.mjs";
 import { benchTasks } from "../scripts/loop/seed-scores.mjs";
 import { saveMerged, installHook, HOOK, loadScores, main as historyMain } from "../scripts/loop/history.mjs";
 import { devMerge } from "../scripts/loop/dev-merge.mjs";
-import { stepRunner, writeGateScores } from "../scripts/loop/gate-scores.mjs";
 
 const BASE = "b".repeat(40), HEAD = "c".repeat(40), OTHER = "d".repeat(40);
 const tmp = () => mkdtempSync(join(tmpdir(), "release-scores-"));
@@ -140,6 +139,9 @@ test("a full package run that failed holds the release until a newer one passes"
   assert.equal(bad.refused, "regressed");
   assert.match(bad.lines.join("\n"), /local-package.*checks_failed.* -> 2 .*full package run.*npm run verify:local-package/);
   assert.equal(verdict(packageRun(HEAD, 1, { full: true, failed: 2 }), packageRun(HEAD, 2, { full: true })).ok, true);
+  // A run that failed while it downloaded a model has no cache.prepare key. Its run_id still says full.
+  const early = [...packageRun(HEAD, 1, { failed: 1 })].map(r => ({ ...r, run_id: "full" }));
+  assert.equal(verdict(early).refused, "regressed", "failed before the first model was ready");
 });
 
 test("a later failed run at the last release does not lower the bar", () => {

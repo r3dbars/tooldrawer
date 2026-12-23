@@ -9,17 +9,10 @@ import { joinPiece, pauseMeter } from "./pauses.js";
 import { voiceMix } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
+import { markReported } from "../telemetry/reported.js";
 import { actionKey } from "../ui/components/controls.js";
 import { deliveredImport, forgetImport } from "./verified-import.js";
 import { loadDenoiser } from "./denoise-simd.js";
-
-const REPORTED = Symbol.for("td.reported");
-function reported(err) {
-  try {
-    if (err && typeof err === "object" && !err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true });
-  } catch {}
-  return err;
-}
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -493,8 +486,8 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
   } catch (error) {
     // Report the browser's own error before replacing it with the readable one.
     reportError(data ? "input_decode" : "input_read", error);
-    if (error?.message === INCOMPLETE_WAV || error?.message === NO_AUDIO_TRACK) throw reported(error);
-    throw reported(new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"));
+    if (error?.message === INCOMPLETE_WAV || error?.message === NO_AUDIO_TRACK) throw markReported(error);
+    throw markReported(new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"));
   }
   data = null;
   if (buffer.length > rate * maxSeconds) throw Object.assign(new Error(tooLong), { code: "too_large" });
@@ -502,7 +495,7 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
     return mixMono(buffer);
   } catch (error) {
     reportError("input_decode", error);
-    throw reported(error);
+    throw markReported(error);
   }
 }
 // firstDenoise: the fresh load's ID until its first frame is timed.
@@ -595,7 +588,7 @@ async function denoise(ctx, pcm, model, first, source) {
       }
     }
   } catch (error) {
-    if (!ctx.signal.aborted) reportError("model_infer", reported(error), { tool: CLEAN, model_id: "denoise", backend: "wasm" });
+    if (!ctx.signal.aborted) reportError("model_infer", markReported(error), { tool: CLEAN, model_id: "denoise", backend: "wasm" });
     throw error;
   } finally {
     state.destroy();
@@ -637,7 +630,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
           } catch (error) {
             file = undefined;
             reportError("output", error, { tool: CLEAN });
-            throw reported(error);
+            throw markReported(error);
           }
         })();
       },
@@ -759,7 +752,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
         edited = await shorten(out, 48000);
       } catch (error) {
         reportError("output", error, { tool: CLEAN });
-        throw reported(error);
+        throw markReported(error);
       } finally {
         editing = false;
       }
@@ -810,7 +803,7 @@ export const CLEAN_MAX_SECONDS = 600;
 export const LONG_CLEAN_SECONDS = 7200;
 
 async function longDecoder() {
-  if (typeof __SITE_BUILD__ !== "undefined" && __SITE_BUILD__) return import("./long-clean.js");
+  if (typeof __SITE_BUILD__ !== "undefined") return import("./long-clean.js");
   const { verifiedImport } = await import("./verified-import.js");
   return verifiedImport("https://tooldrawer.app__CLEAN_JS_PATH__", "__CLEAN_JS_HASH__");
 }

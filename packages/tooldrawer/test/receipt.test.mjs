@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
-import { receiptFor } from "../src/core/receipt.mjs";
+import { receiptFor, withoutBytes } from "../src/core/receipt.mjs";
 
 const SECRET = "marmalade";
 const saved = { bytes: 1234, sha256: "a".repeat(64) };
@@ -126,4 +126,11 @@ test("an unknown tool or an unsaved result is a caller mistake", () => {
   for (const raw of [undefined, null, {}, { ...RESULTS.transcribe, outputPath: null }]) {
     assert.throws(() => receiptFor("transcribe", raw), TypeError);
   }
+});
+
+test("a complete reply leaves out raw bytes and keeps the rest", () => {
+  const result = { path: null, wav: Buffer.from("RIFF"), pcm: new Float32Array(2), raw: new ArrayBuffer(4), done() {}, missing: undefined,
+    segments: [{ text: "Hello.", start: 0 }, new Uint8Array(1)], warning: "", nested: { ok: false, bytes: 4, data: new Uint8Array(1) } };
+  assert.deepEqual(withoutBytes(result),
+    { path: null, segments: [{ text: "Hello.", start: 0 }], warning: "", nested: { ok: false, bytes: 4 } });
 });

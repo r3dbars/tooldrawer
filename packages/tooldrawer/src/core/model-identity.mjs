@@ -11,9 +11,9 @@ import manifest from "../shared/model-files.json" with { type: "json" };
 //
 //   model_rev      <manifest key slug>-<first 7 hex of the pinned revision>,
 //                  or of the file's SHA-256 when the entry has no revision
-//   model_variant  q8 for quantized weights and Tesseract's integer file,
-//                  compact for a decoded compact Kokoro download, bundled for
-//                  RNNoise's weights compiled into its package, else fp32.
+//   model_variant  q8 for quantized weights, compact for a decoded compact
+//                  Kokoro download, bundled for RNNoise's weights compiled
+//                  into its package, else fp32.
 //                  Edit Video's transcriber is q4
 //   runtime        <library>-<version> of the pinned inference package, or of
 //                  the browser library in a video tool's page

@@ -2,13 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { setImmediate as nextTurn } from "node:timers/promises";
 import { crc32, deflateRawSync } from "node:zlib";
 import { checkManifest } from "../scripts/add-model.mjs";
 import { VIDEO_ASSETS, VIDEO_CACHE, fetchVideoAsset, unzip } from "../src/tools/edit-video/assets.js";
 import { CLARITY_BYTES, CLARITY_CACHE, CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import origins from "../src/tools/edit-video/origins.json" with { type: "json" };
 import { CHECKS, NANO_FILES } from "../src/tools/edit-video/precise.js";
+import { clock } from "./helpers.mjs";
 
 const BLOCK = 4 * 1024 * 1024;
 const WHEEL = "onnx_asr-0.13.0-py3-none-any.whl";
@@ -41,33 +41,6 @@ function fixture(t, reply) {
     return reply(requests.length, options, url);
   });
   return { saved, opened, requests };
-}
-
-// Runs the work on a mock clock. Resolves to its outcome and the time it took.
-async function clock(t, work, each) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const hashes = t.mock.method(crypto.subtle, "digest");
-  let outcome, waited = 0, checked = 0;
-  try {
-    work().then(value => { outcome = { value }; }, error => { outcome = { error }; });
-    for (; waited <= 120000; waited += 100) {
-      // Only network waits advance the clock. A real digest can take any
-      // number of event loop turns, and its result can start another digest.
-      await nextTurn();
-      while (checked < hashes.mock.callCount()) {
-        await hashes.mock.calls[checked++].result;
-        await nextTurn();
-      }
-      if (outcome) break;
-      each?.(waited);
-      t.mock.timers.tick(100);
-    }
-  } finally {
-    hashes.mock.restore();
-    t.mock.timers.reset();
-  }
-  assert.ok(outcome, "still waiting");
-  return { ...outcome, waited };
 }
 
 const pieces = (bytes, size, end) => new ReadableStream({

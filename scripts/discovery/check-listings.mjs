@@ -1,6 +1,11 @@
 // Read public pages only. A version in prose may describe a previous release.
 // Never infer ownership, successful installation or ranking from a page match.
+//
+//   node scripts/discovery/check-listings.mjs   prints what each listing says about ToolDrawer
 import {readFileSync} from "node:fs";
+import {readArgs} from "../args.mjs";
+
+readArgs(null, import.meta);
 const target = JSON.parse(readFileSync(new URL("../../server.json", import.meta.url))).version;
 const pages = [
   "https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer",

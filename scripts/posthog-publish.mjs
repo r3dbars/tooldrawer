@@ -15,7 +15,7 @@
 // --check and --apply read a personal API key from POSTHOG_PERSONAL_API_KEY (scopes:
 // insight, dashboard and query read and write). Pass it inline from a keychain and
 // never write it down. The key is only sent in the Authorization header and never printed.
-import { pathToFileURL } from "node:url";
+import { isMain } from "./args.mjs";
 import * as usage from "./telemetry-dashboard.mjs";
 import * as mcp from "./mcp-dashboard.mjs";
 import * as outcomes from "./outcomes-dashboard.mjs";
@@ -250,7 +250,7 @@ export async function publish({ key, apply = false, prune = false, validate = tr
   return report;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const args = process.argv.slice(2);
   const mode = args.find(a => a === "--check" || a === "--apply");
   if (args.some(a => !["--check", "--apply", "--no-validate", "--prune"].includes(a)) || (args.includes("--prune") && mode !== "--apply")) {

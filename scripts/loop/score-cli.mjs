@@ -9,13 +9,13 @@
 // :clean or :dirty to keep only records from a clean or dirty tree at that commit.
 // Exit codes: 0 keep, 1 a regression or a missing value, 2 bad input. See docs/agent-loop.md.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { readScores, scoreKey, SCORES_DIR } from "./contracts.mjs";
 import { BUDGETS, budgetFor, budgetTolerance, loadBudgets, meets, moveSize } from "./budgets.mjs";
 import { loadNoise, median, robustSigma, SPREAD_K, storedSigma } from "./noise.mjs";
-import { noiseMain } from "./noise-cli.mjs";
+import { NOISE_USAGE, noiseMain } from "./noise-cli.mjs";
 
 export { median, robustSigma, SPREAD_K };
 
@@ -189,7 +189,7 @@ function parse(argv) {
 
 const USAGE = `usage: npm run score -- compare <base> <head> [--json] [--dir dist/scores] [--budgets file.mjs] [--noise file.json | --no-noise]
        npm run score -- show [commit] [--json] [--dir dist/scores]
-       npm run score -- noise build|show|missing|budgets|prune ...`;
+       ${NOISE_USAGE}`;
 
 export async function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv[0] === "noise") return noiseMain(argv.slice(1), { log, error });
@@ -227,10 +227,10 @@ export async function main(argv, { log = console.log, error = console.error } = 
   }
 }
 
-function isMain() {
-  try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
-}
 
 // No top-level await: release-scores.mjs imports this module, and `noise missing` imports that one
 // while main runs, so this module must finish evaluating first.
-if (isMain()) main(process.argv.slice(2)).then(code => { process.exitCode = code; });
+if (isMain(import.meta)) {
+  guardArgs("score", USAGE);
+  main(process.argv.slice(2)).then(code => { process.exitCode = code; });
+}

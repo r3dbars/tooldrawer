@@ -23,7 +23,8 @@ const COMMANDS = {
   budgets: "[--file noise.json] [--json]",
   prune: "[--file noise.json] [--keys gate-keys.json] [--dry-run]",
 };
-const USAGE = "usage: " + Object.entries(COMMANDS).map(([cmd, takes]) => `npm run score -- noise ${cmd} ${takes}`).join("\n       ");
+export const NOISE_USAGE = Object.entries(COMMANDS).map(([cmd, takes]) => `npm run score -- noise ${cmd} ${takes}`).join("\n       ");
+const USAGE = "usage: " + NOISE_USAGE;
 
 function parse(argv) {
   const o = { json: false, fresh: false, dryRun: false, all: false, write: false, min: MIN_REPEATS, dir: SCORES_DIR, store: storeDir(), out: NOISE_FILE, file: NOISE_FILE, keys: GATE_KEYS_FILE }, pos = [];

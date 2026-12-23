@@ -157,7 +157,7 @@ npx -y tooldrawer batch meetings/ --steps transcribe -o transcripts --json
 
 The reply gives counts and a manifest path. The words stay in the files until the agent needs them. Run the same command to resume, or use `run_batch` through local MCP. For a folder of interviews that need shorter pauses and matching subtitles, use `--steps edit-video,transcribe --format srt` with a separate output folder.
 
-[Explore eight agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
+[Explore the agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
 
 [Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)
 

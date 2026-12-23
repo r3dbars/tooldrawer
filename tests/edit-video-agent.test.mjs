@@ -3,12 +3,17 @@
 // Every picture carries its frame number, so a saved file shows what it kept.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import {
   AudioSample, BlobSource, BufferTarget, CustomAudioDecoder, CustomAudioEncoder, CustomVideoDecoder, CustomVideoEncoder, EncodedAudioPacketSource,
   EncodedPacket, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, VideoSample, registerDecoder, registerEncoder,
 } from "mediabunny";
 import { build } from "esbuild";
 import { run } from "../src/tools/edit-video/agent.js";
+import { readSound } from "../src/tools/edit-video.js";
+import { runCaptions } from "../src/tools/edit-video/captions.js";
+import * as media from "../src/tools/edit-video/media.js";
+import { MAX_VIDEO_MINUTES } from "../src/tools/limits.js";
 import { ERROR_CODES } from "../src/telemetry/vocab.js";
 
 const RATE = 48000, FPS = 25, BLOCK = 1024;
@@ -198,11 +203,29 @@ const fails = async (file, code, message) => {
 
 test("a video that can never be saved is refused before the analysis", async () => {
   await fails(new File(["not a video"], "talk.mp4"), "unsupported_format", /could not be opened/);
-  await fails(await video({ seconds: 1860, fps: 0.1, heard: 1 }), "too_large", /30 minutes/);
   await fails(await video({ seconds: 1, pad: 30000 }), "not_supported", /cannot save an MP4/);
   mode = { brokenSound: true };
   await fails(await video({ seconds: 1 }), "decode_failed", /MP4 copy/);
   assert.equal(workers.length, 0);
+});
+
+test("the command, the editor and captions take a video at the limit and refuse a longer one", async () => {
+  const minutes = n => video({ seconds: n * 60, fps: 0.1, heard: 1 });
+  const most = await minutes(MAX_VIDEO_MINUTES), over = await minutes(MAX_VIDEO_MINUTES + 1);
+  const refusal = { code: "too_large", message: `Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.` };
+  const ctx = { signal: new AbortController().signal, status() {} };
+  await assert.rejects(run(over), refusal);
+  await assert.rejects(readSound(media, over, ctx), refusal);
+  // Captions that come with their own timings skip reading the sound.
+  const captions = file => runCaptions(ctx, [file, new File(["[]"], "words.json")]);
+  await assert.rejects(captions(over), refusal);
+  assert.equal(workers.length, 0);
+
+  assert.equal((await readSound(media, most, ctx)).length, MAX_VIDEO_MINUTES * 60);
+  // Past the length check, each stops at what this file lacks.
+  script = answer([]);
+  await assert.rejects(run(most), { code: "empty_input" });
+  await assert.rejects(captions(most), { code: "unsupported_format" });
 });
 
 test("no speech, or nothing but fillers, says so instead of saving", async () => {
@@ -234,12 +257,12 @@ test("a failed analysis or save gives a message that can be shown", async () => 
 
 test("the bundle is one browser module without the page, its reports or Node", async () => {
   const { outputFiles: [{ text }], metafile } = await build({
-    entryPoints: ["src/tools/edit-video/agent.js"], absWorkingDir: new URL("..", import.meta.url).pathname,
+    entryPoints: ["src/tools/edit-video/agent.js"], absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
     bundle: true, minify: true, write: false, metafile: true, platform: "browser", format: "esm", target: "es2022", logLevel: "error",
   });
   assert.match(text, /new URL\("\.\/worker\.js",import\.meta\.url\)/);
   const own = Object.keys(metafile.inputs).filter(name => !name.includes("node_modules/")).sort();
-  assert.deepEqual(own, ["agent", "caption-paint", "caption-text", "cut-short", "cuts", "edits", "media"].map(name => `src/tools/edit-video/${name}.js`));
+  assert.deepEqual(own, [...["agent", "caption-paint", "caption-text", "cut-short", "cuts", "edits", "media", "scratch", "support"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
   const [bundle] = Object.values(metafile.outputs);
   assert.deepEqual(bundle.exports, ["run"]);
   assert.deepEqual(bundle.imports, []);

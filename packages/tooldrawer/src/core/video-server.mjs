@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { ToolError } from "./errors.mjs";
+import { missingRuntime, ToolError } from "./errors.mjs";
 import { VIDEO_MODELS, videoModel } from "./video-assets.mjs";
 
 const HOST = "127.0.0.1";
@@ -91,11 +91,7 @@ function* chunks(bytes) {
 async function checkRuntime() {
   for (const name of Object.keys(RUNTIME)) {
     const info = await stat(runtimePath(name)).catch(() => null);
-    if (!info?.isFile()) {
-      throw Object.assign(new ToolError(`The video editor is missing a file: ${name}`, {
-        code: "runtime_missing", hint: "Reinstall the tooldrawer package.",
-      }), { errCode: "module_load_failed" });
-    }
+    if (!info?.isFile()) throw missingRuntime("video editor", name);
   }
 }
 
@@ -166,7 +162,7 @@ export async function startVideoServer({ offline = false, signal, onProgress } =
     if (res.destroyed) return;
     const type = "application/octet-stream", { bytes } = VIDEO_MODELS[index];
     if (saved.path) return sendFile(res, type, saved.path, bytes);
-    if (saved.bytes?.length !== bytes) throw new ToolError("A video model has an unexpected size.", { code: "model_error" });
+    if (saved.bytes?.length !== bytes) throw new ToolError("A video model has an unexpected size.", { code: "model_error", hint: "Run the command again." });
     return sendBytes(res, type, saved.bytes);
   }
 
@@ -226,7 +222,9 @@ export async function startVideoServer({ offline = false, signal, onProgress } =
     server.once("error", reject);
     server.listen(0, HOST, () => { server.off("error", reject); resolve(); });
   }).catch(error => {
-    throw new ToolError("Could not start the local video editor.", { code: "server_error", cause: error });
+    throw new ToolError("Could not start the local video editor.", {
+      code: "server_error", hint: "Let Node open a port on 127.0.0.1, then run the command again.", cause: error,
+    });
   });
   server.on("error", failed);
   host = `${HOST}:${server.address().port}`;

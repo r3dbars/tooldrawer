@@ -47,6 +47,7 @@ export const ARCHIVE_PATHS = Object.freeze([
   "scripts/posthog-scope.mjs",
   "scripts/qa",
   "scripts/site-assets.mjs",
+  "scripts/ui-sources.mjs",
   "scripts/voice",
   "scripts/voice-wav.mjs",
   "tests/discovery-sets.mjs",

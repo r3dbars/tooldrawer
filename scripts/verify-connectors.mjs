@@ -1,10 +1,16 @@
-import { AUDIT_MCP_URL, METHOD, NOT_TRIED, clients, surfaces, interview, outcome, latest, target } from "./connector-acceptance.mjs";
 // Manual acceptance. The MCP smoke test cannot tell whether a chat client opened the panel.
+//
+//   npm run verify:connectors -- --status      every result saved for this checkout
+//   npm run verify:connectors -- <claude|chatgpt|grokbot> <web|mac|windows|iphone>   ask, then save one
+//   npm run verify:connectors -- --challenge   compare the live OpenAI challenge with OPENAI_APPS_CHALLENGE
+import { guardArgs } from "./args.mjs";
+import { AUDIT_MCP_URL, METHOD, NOT_TRIED, clients, surfaces, interview, outcome, latest, target } from "./connector-acceptance.mjs";
 import { createInterface } from "node:readline/promises";
 import { mkdir, writeFile, readdir, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
 
+guardArgs("verify:connectors", import.meta);
 const site = new URL(HOSTED_MCP_URL).origin;
 const sha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const get = path => fetch(site + path, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000) });

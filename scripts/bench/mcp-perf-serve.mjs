@@ -4,9 +4,10 @@ import { createServer } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { extname, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
 import { QA_MODELS, VIDEO_PINS } from "../qa/video-models.mjs";
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TYPES = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webp": "image/webp", ".png": "image/png", ".svg": "image/svg+xml",
   ".pdf": "application/pdf", ".woff2": "font/woff2", ".json": "application/json", ".js": "text/javascript", ".css": "text/css" };
 

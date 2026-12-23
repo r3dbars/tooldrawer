@@ -5,6 +5,3 @@ export const directoryIds = [
 ];
 export const directoryBuild = typeof __DIRECTORY_BUILD__ !== "undefined" && __DIRECTORY_BUILD__;
 export const inEdition = id => !directoryBuild || directoryIds.includes(id);
-
-// Hosted /mcp serves the exact same tools as the website and directory build.
-export const hostedMcpOmits = [];

@@ -52,7 +52,7 @@ for (const path of ["/mcp", "/mcp/claude"]) {
   });
 
   test(`${path}: no clear match is not a refusal and lists what every tool makes`, async () => {
-    for (const query of ["recreate this antique lamp", "quitar el fondo de una foto", "zqxj"]) {
+    for (const query of ["recreate this antique lamp", "quitar el fondo de una foto", "zqxj", "landscape to portrait", "pdf landscape to portrait"]) {
       const { readyNow, unsupported, instead, note } = await find(query, path);
       assert.deepEqual(readyNow, [], query);
       assert.equal(unsupported, "no-tool", query);
@@ -77,6 +77,30 @@ for (const path of ["/mcp", "/mcp/claude"]) {
       assert.doesNotMatch(plain.note, /SRT/, query);
     }
   });
+
+  test(`${path}: captions are words on a video or a file of them, so both tools are listed`, async () => {
+    for (const query of ["captions", "caption generator", "auto captions", "captions for instagram", "caption my clip", "captoins for a clip", "I need captions"]) {
+      const { readyNow, note } = await find(query, path);
+      assert.deepEqual(readyNow.map((t) => t.id), ["add-captions", "transcribe"], query);
+      assert.match(readyNow[1].localCli, /--format srt -o captions\.srt --json$/, query);
+      assert.match(note, /^For words shown on the video open add_captions\. .*For an SRT file run localCli/, query);
+    }
+    // A file or a sound settles it, and another job keeps its place.
+    for (const [query, id] of [["caption file", "transcribe"], ["download captions", "transcribe"], ["captions for my podcast", "transcribe"],
+      ["turn captions into speech", "voice"], ["read my captions aloud", "voice"]]) {
+      const { readyNow, note } = await find(query, path);
+      assert.equal(readyNow[0].id, id, query);
+      assert.doesNotMatch(note, /add_captions/, query);
+    }
+  });
+
+  // The panel stops at 3×, and so does the page the Claude panel links to.
+  test(`${path}: every Image Upscaler answer names the page that makes 4×`, async () => {
+    const page = "https://tooldrawer.app/upscale makes up to 4×.";
+    const [match] = (await find("make this icon 4x bigger", path)).readyNow;
+    assert.ok(match.id === "upscale" && match.howToOpen.includes(page));
+    for (const { note } of [await call("upscale", {}, path), await open("upscale", path)]) assert.ok(note.includes(page), note);
+  });
 }
 
 test("translating and retiming subtitles stay unsupported", async () => {
@@ -90,9 +114,10 @@ test("translating and retiming subtitles stay unsupported", async () => {
 test("Remove Fillers & Pauses answers cuts to what was said, on find_tool and in the site search", async () => {
   const first = async (query) => [(await find(query)).readyNow[0]?.id, rankTools(query, startingTools).tools[0].id];
   for (const query of ["Remove Fillers & Pauses", "remove fillers and pauses", "Edit Video", "remove the ums from my video", "shorten the pauses in my screen recording", "edit my video by deleting words from the transcript",
-    "I say um a lot in this video. Can you cut those?", "video editor", "remove fillers", "remove um", "remove-ums"]) {
+    "I say um a lot in this video. Can you cut those?", "video editor", "remove fillers", "remove um", "remove-ums", "text based editing"]) {
     assert.deepEqual(await first(query), ["edit-video", "edit-video"], query);
   }
+  assert.equal((await find("jump cuts")).readyNow[0]?.id, "edit-video");
   // The same words about sound alone, or for another result, keep their tool.
   for (const [query, id] of [["shorten the pauses in my podcast", "clean-audio"], ["remove background noise from my video", "clean-audio"],
     ["get the words from my video", "transcribe"], ["make subtitles for my mp4", "transcribe"], ["burn subtitles into my video", "add-captions"]]) {
@@ -189,10 +214,21 @@ test("a retired tool is explained and never swapped for an unrelated panel", asy
     assert.match(message, /^ToolDrawer no longer has .*Open it only if/, name);
     assert.deepEqual(suggestions.map((s) => s.id), [nearest], name);
   }
-  assert.match((await open("redact", "/mcp/claude")).error.message, /^ToolDrawer no longer has Redact/);
+  assert.match((await open("caption")).message, /words on a video, use Add Captions\. Speech to Text .*SRT/);
   for (const { id, name, mcpToolName } of [...DRAWERS, ...TOOLS_CATALOG]) {
     for (const known of [id, name, mcpToolName]) assert.equal(retiredTool(known), null, `${known} is live`);
   }
+});
+
+test("an unknown tool ID gets the IDs to open instead, the same on both servers", async () => {
+  const unknown = await open("canary");
+  assert.equal(unknown.status, "not_found");
+  assert.match(unknown.message, /suggested IDs, or call find_tool/);
+  assert.ok(!JSON.stringify(unknown).includes("canary"));
+  assert.deepEqual(unknown.suggestions, TOOLS_CATALOG.map(({ id, mcpToolName }) => ({ id, mcpToolName })));
+  assert.deepEqual((await open("photo")).suggestions.map((s) => s.id), ["cutout", "upscale"], "near matches come alone");
+  for (const id of ["canary", "photo", "redact"])
+    assert.deepEqual(await open(id, "/mcp/claude"), { ...await open(id), drawerUrl: "https://tooldrawer.app/claude/home" }, id);
 });
 
 test("a call by its name on the local server says which call works here", async () => {

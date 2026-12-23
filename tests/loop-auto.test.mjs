@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -135,6 +135,7 @@ test("targets with a goal rank by the room left to it, after failing ones; a tar
 
 test("loop:auto without --run ranks every hill-climb target, starts nothing and says what --run would cost", () => {
   const dir = mkdtempSync(join(tmpdir(), "loop-auto-dry-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const home = join(dir, "home"), store = join(home, "scores");
   mkdirSync(store, { recursive: true });
   // Two stored scores: one target far from its goal, one already at it.
@@ -170,6 +171,7 @@ test("loop:auto without --run ranks every hill-climb target, starts nothing and 
 
 test("field findings come from briefed or reverted ledger entries, with the brief's repro", () => {
   const root = mkdtempSync(join(tmpdir(), "loop-auto-f-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "dist/loop/briefs"), { recursive: true });
   writeFileSync(join(root, "dist/loop/briefs/a.md"), "# Fix brief: a\n\n## Reproduce\n\n```sh\nnpm run qa -- voice-quick\n```\n");
   const ledger = new Map([
@@ -199,10 +201,15 @@ test("a target brief holds labels and numbers, the commands, the bar and the pri
   assert.doesNotMatch(b, /noise tolerance/);
   assert.match(b, /## Privacy rules/);
   assert.doesNotMatch(b, /https?:|@|undefined|NaN/);
+  // Most targets have only a score command, so their brief may not point at a repro.
+  const scoreOnly = renderTargetBrief({ ...c, repro: null });
+  assert.doesNotMatch(scoreOnly, /## Reproduce|repro command|null/);
+  assert.match(scoreOnly, /\n4\. `npm run check:fast` passes on your change\.\n/);
 });
 
 test("plan and writeBriefs: ranked picks, briefs on disk, ledger entries with source score that survive a fix run", () => {
   const root = mkdtempSync(join(tmpdir(), "loop-auto-p-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const ledger = join(root, "ledger.jsonl");
   const deps = { latest: () => latestOf([rec("discovery", null, "holdout_top1_rate", 0.92, { op: ">=", value: 0.9 }), rec("discovery", null, "top1_rate", 0.97, { op: ">=", value: 0.9 })]),
     openPrs: () => [], newCommits: () => false };
@@ -257,6 +264,7 @@ const deadPid = () => spawnSync(process.execPath, ["-e", "process.stdout.write(S
 
 test("the run lock is exclusive while its holder lives and replaced once it is gone", () => {
   const home = mkdtempSync(join(tmpdir(), "loop-auto-l-"));
+  after(() => rmSync(home, { recursive: true, force: true }));
   const a = takeRunLock("auto", { home, info: { run: "r1" } });
   assert.equal(readLock("auto", { home }).run, "r1");
   assert.throws(() => takeRunLock("auto", { home }), e => e.code === "LOCKED" && e.holder.pid === process.pid);
@@ -276,6 +284,7 @@ test("the run lock is exclusive while its holder lives and replaced once it is g
 // A repo with dev on a local bare origin, a briefed finding in the ledger, all in a temp folder.
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "loop-auto-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);
@@ -564,6 +573,7 @@ test("a fake-agent loop:auto pass reverts an overfit: the target rises but its h
 // as already at its goal. A fix head counts only once the base contains it.
 test("scores from a fix head that is not on the base never stand in for the base", () => {
   const dir = mkdtempSync(join(tmpdir(), "loop-auto-offbase-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, "repo"), home = join(dir, "home"), store = join(dir, "scores");
   mkdirSync(repo); mkdirSync(store, { recursive: true });
   git(repo, "init", "-q", "-b", "main");

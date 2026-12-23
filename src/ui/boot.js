@@ -22,16 +22,18 @@ import {
   drawerBrowse,
   standaloneBar,
   loadStage,
-  lazyFailed,
   copyText,
   refreshCacheInfo,
   canWriteUrl,
   syncTitle,
+  syncUrl,
   hostNotice,
+  keepsRecording,
   setActiveTab,
   syncSwitcher,
   clearRecovery,
   showToolLoadRecovery,
+  withToolCode,
   ensureTool,
   stopActiveTool,
   openDrawer,
@@ -79,18 +81,10 @@ function applyQueryPrefill(route) {
   const args = {};
   if (text && text.trim()) args.text = text.slice(0, 8000);
   if (voice) args.voice = voice.trim();
-  if (!route.explicit || route.id === "voice") {
-    const finish = () => {
-      setActiveTab("voice", false, { updateUrl: false });
-      ensureTool("voice")?.applyInput?.(args);
-    };
-    if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice"));
-    else finish();
-    return;
-  }
-  const applyVoice = () => ensureTool("voice")?.applyInput?.(args);
-  if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(applyVoice, lazyFailed("voice"));
-  else applyVoice();
+  withToolCode("voice", () => {
+    if (!route.explicit || route.id === "voice") setActiveTab("voice", false, { updateUrl: false });
+    ensureTool("voice")?.applyInput?.(args);
+  });
 }
 
 // ---------- Page-wide drop to transcribe (standalone) ----------
@@ -133,13 +127,11 @@ function setupPageDrop() {
     if (!file) return;
     const active = state.mountedTools.get(state.activeTab);
     control("app.page_drop", { tool: active?.acceptFiles ? state.activeTab : "transcribe", count: e.dataTransfer.files.length });
-    if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files], false, false, false, "drop");
-    const finish = () => {
+    if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files], { via: "drop" });
+    withToolCode("transcribe", () => {
       if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
-      state.mountedTools.get("transcribe")?.transcribeFile?.(file, "drop");
-    };
-    if (!toolById("transcribe")?.mount && !state.mountedTools.has("transcribe")) loadTool("transcribe").then(finish, lazyFailed("transcribe"));
-    else finish();
+      state.mountedTools.get("transcribe")?.acceptFiles([file], { via: "drop" });
+    });
   });
   window.addEventListener("blur", hide);
 }
@@ -175,7 +167,7 @@ function setupStandalone(installAddDialog) {
     if (!tool) return;
     event.preventDefault();
     control("app.guide_link", { tool: tool.id });
-    setActiveTab(tool.id);
+    if (!keepsRecording(tool.id)) setActiveTab(tool.id);
     window.scrollTo(0, 0);
     switchBtn.focus({ preventScroll: true });
   });
@@ -183,6 +175,7 @@ function setupStandalone(installAddDialog) {
     const id = initialTab().id;
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     if (state.modalOpen) addDialog?.close();
+    if (keepsRecording(id)) return syncUrl(state.activeTab); // Back stays on this tool, so its address does too.
     if (id !== state.activeTab) setActiveTab(id, false, { updateUrl: false });
     syncTitle(id);
   });
@@ -220,10 +213,9 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
+export async function boot(host, { syncPage, connectHost, grokVoice, installAddDialog }) {
   setupTapeKeys();
   state.syncPage = syncPage;
-  state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;
   const app = setHost(host);
   const embedded = app && window.self !== window.top;
@@ -236,7 +228,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
       if (e.target instanceof HTMLImageElement) e.target.hidden = true;
     }, true);
   }
-  const tabHint = embedded && (new URLSearchParams(location.search).get("tab") || (typeof globalThis.__TD_TAB__ === "string" && globalThis.__TD_TAB__));
+  const tabHint = embedded && new URLSearchParams(location.search).get("tab");
   const hinted = tabHint && toolById(tabHint);
   const route = embedded ? { id: hinted ? hinted.id : TOOL_REGISTRY[0].id } : initialTab();
   state.activeTab = route.id;
@@ -273,7 +265,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
     event.preventDefault();
     control("app.page_paste", { tool: state.activeTab, count: files.length });
-    state.mountedTools.get(state.activeTab)?.acceptFiles(files, false, false, false, "paste");
+    state.mountedTools.get(state.activeTab)?.acceptFiles(files, { via: "paste" });
   });
   setupDrawer();
   setupResizeObservers();
@@ -288,9 +280,9 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     home.append(...brand.childNodes);
     brand.replaceWith(home);
     home.onclick = () => {
-      if (state.activeTab === "home") return;
+      if (state.activeTab === "home" || keepsRecording("home")) return;
       state.chosePanel = true;
-      state.panelRevision = (state.panelRevision || 0) + 1;
+      state.panelRevision++;
       if (directoryBuild && state.standalone) history.pushState(null, "", "/claude/home");
       showLibrary();
     };

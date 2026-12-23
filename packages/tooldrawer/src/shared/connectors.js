@@ -5,7 +5,7 @@ export const CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
 
 // Public directory listings. Leave a value empty until that listing is
 // published and has been installed from an unrelated account. Then paste its
-// public URL here: every Add button, invite and setup step switches from the
+// public URL here: every Add button and setup step switches from the
 // custom connector path to the listing. Claude listing URLs look like
 // https://claude.ai/directory/connectors/<slug>. See docs/demos/README.md.
 export const DIRECTORY_LISTINGS = Object.freeze({
@@ -61,12 +61,6 @@ export const SETUP = {
   },
 };
 
-// A personal ChatGPT plugin page is private. Share our public setup steps
-// instead. Claude supports a URL that prefills its connector form directly.
-export const INVITES = {
-  chatgpt: DIRECTORY_LISTINGS.chatgpt || new URL("/#add-chatgpt", HOSTED_MCP_URL).href,
-  claude: SETUP.claude.href,
-};
 export const LIBRARY_PROMPT = "Open ToolDrawer and show me the tool library. Use open_tool with tool_id home.";
 
 // Server names and the commands that add them. Every client's full setup is in

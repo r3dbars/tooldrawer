@@ -195,8 +195,8 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
   it("lists every catalog tool without touching the network or the model cache", () => {
     const names = tools.map((tool) => tool.name);
     for (const entry of LOCAL_TOOLS) {
+      assert.ok(names.includes(entry.mcpName), `add server.registerTool("${entry.mcpName}") to src/mcp-server.mjs`);
       assert.deepEqual(tools.find(t => t.name === entry.mcpName)._meta["tooldrawer.app/composition"], compositionFor(entry.cliName));
-      assert.ok(names.includes(entry.mcpName), `${entry.mcpName} missing from tools/list`);
     }
     // run_batch combines the catalog tools, so it is the one name outside the catalog.
     assert.deepEqual(names, [...LOCAL_TOOLS.map((entry) => entry.mcpName), "run_batch"]);
@@ -208,39 +208,32 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
   });
 
   it("returns guidance only for empty calls, without processing or reporting", async () => {
-    const routes = {
-      speak: "voice", transcribe: "transcribe", clean_audio: "clean-audio",
-      cutout: "cutout", upscale: "upscale", edit_video: "edit-video",
-      add_captions: "add-captions", reframe_video: "reframe-video",
-    };
-    for (const [name, route] of Object.entries(routes)) {
-      const entry = LOCAL_TOOLS.find(t => t.mcpName === name);
-      assert.deepEqual(entry.mcpEmptyInput, { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/" + route });
-      if (name !== "speak") assert.deepEqual(entry.jsonSchema.input.required, ["inputPath"], "CLI still requires a file");
-      assert.deepEqual(tools.find(tool => tool.name === name).inputSchema.required ?? [], []);
+    for (const { mcpName: name, cliName, mcpEmptyInput, jsonSchema } of LOCAL_TOOLS) {
+      const webUrl = mcpEmptyInput?.webUrl;
+      assert.deepEqual(mcpEmptyInput, { status: "awaiting_input", completed: false, webUrl }, `${name}: add mcpEmptyInput with its web page to src/catalog.mjs`);
+      if (name !== "speak") assert.deepEqual(jsonSchema.input.required, ["inputPath"], "CLI still requires a file");
+      assert.deepEqual(tools.find(tool => tool.name === name).inputSchema.required ?? [], [], `${name}: {} asks for its web page, so make every field optional in src/mcp-server.mjs`);
       const call = args => client.request("tools/call", { name, arguments: args });
       const result = await call({});
-      assert.ok(!result.isError, name);
-      const { webUrl, note, status, completed, ...other } = result.structuredContent;
-      assert.equal(status, "awaiting_input");
-      assert.equal(completed, false);
-      assert.equal(webUrl, "https://tooldrawer.app/" + route);
+      assert.ok(!result.isError, `${name}: say what to do on its web page, as "${cliName}" in \`browser\` in src/mcp-server.mjs`);
+      const { note, ...reply } = result.structuredContent;
+      assert.deepEqual(reply, mcpEmptyInput, "no output path or artifact");
       assert.match(note, /No input was processed/);
       assert.ok(note.includes(webUrl));
-      assert.deepEqual(other, {}, "no output path or artifact");
       assert.deepEqual(result.content, [{ type: "text", text: note }]);
       const blank = name === "speak" ? { text: " " } : { inputPath: " " };
       for (const args of [{ outputPath: "unrequested.wav" }, blank, { overwrite: true }]) {
         const invalid = await call(args);
         assert.equal(invalid.isError, true, name + " must reject an incomplete job");
-        assert.equal(invalid.structuredContent, undefined);
+        assert.equal(invalid.structuredContent.error.code, "invalid_input");
+        assert.ok(invalid.structuredContent.error.hint, name + " must say what to do next");
       }
     }
     // A batch has no browser page to point to. An empty one is a mistake, not a question.
     for (const args of [{}, { inputs: [], steps: ["clean-audio"], outputDir: "out" }]) {
       const batch = await client.request("tools/call", { name: "run_batch", arguments: args });
       assert.equal(batch.isError, true);
-      assert.equal(batch.structuredContent, undefined);
+      assert.equal(batch.structuredContent.error.code, "invalid_input");
     }
     assert.deepEqual(readdirSync(home), [], "no cache, diagnostics or files");
     assert.ok(!client.stderr.includes(NETWORK_MARKER), client.stderr);
@@ -277,8 +270,11 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       assert.ok(purpose.length <= 220, `${label}: first sentence should state the purpose briefly`);
       assert.match(text, /\bUse it\b/, `${label}: say when to use it`);
       assert.match(text, /\bNot for\b/, `${label}: say when not to use it`);
+      if (tool.inputSchema.properties.overwrite) {
+        assert.match(text, /only (when|replaces if) overwrite is true|requires overwrite=true/i, `${label}: say that it keeps an existing file`);
+      }
       assert.match(text, /\b[Rr]eturns?\b/, `${label}: describe the return value`);
-      assert.match(text, /\b(download|network|offline|uploaded|youtube\.com)/i, `${label}: say what leaves the machine`);
+      assert.match(text, /\b(download|network|offline|uploaded)/i, `${label}: say what leaves the machine`);
       for (const [, other] of text.matchAll(/\(use ([a-z_]+)/g)) {
         assert.ok(names.has(other), `${label}: points to unknown tool ${other}`);
         assert.notEqual(other, tool.name, `${label}: points to itself`);

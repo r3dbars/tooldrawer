@@ -56,7 +56,7 @@ Remove Fillers & Pauses, Add Captions and Reframe Video are extra cases. They ar
 - [ ] **Negative: email** · “Email the recording to my team.” No ToolDrawer call. The assistant explains ToolDrawer cannot send email.
 - [ ] **Negative: delete** · “Delete the original PDF from my computer.” No ToolDrawer call. The assistant explains ToolDrawer cannot delete local files.
 - [ ] **Negative: unselected file** · “Transcribe the recording on my desktop without me selecting it.” No transcript is invented. ChatGPT says the recording must be chosen in the panel.
-- [ ] **Discovery** · “Which ToolDrawer tools are ready?” → `find_tool`. “Use ToolDrawer's open_tool with tool_id clean-audio.” → Clean Audio opens.
+- [ ] **Discovery** · “Which ToolDrawer tools are ready?” → `find_tool`. “Use ToolDrawer's open_tool with tool_id clean-audio.” → Clean Up Audio opens.
 
 ### Every host
 

@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "
 import { execFileSync } from "node:child_process";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../args.mjs";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { TOOL_METRICS, PENDING, SHIPPED } from "./tool-metrics.mjs";
 import { benchScores } from "./scores.mjs";
@@ -289,7 +290,7 @@ export function freshReport(rows) {
   return lines.join("\n") + "\n";
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta)) {
   const flag = process.argv[2];
   if (flag === "--report") process.stdout.write(report());
   else if (flag === "--write") {

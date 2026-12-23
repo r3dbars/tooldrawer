@@ -118,7 +118,7 @@ export function qselect(arr, k, left = 0, right = arr.length - 1) {
 const str = (v) => (typeof v === "string" ? v : undefined);
 const failed = (outcome) => outcome === "error" || outcome === "exception" || outcome.startsWith("-");
 // A validated open_tool call can still name no usable tool.
-const unreached = (outcome) => failed(outcome) || outcome === "not_found" || outcome === "soon";
+const unreached = (outcome) => failed(outcome) || outcome === "not_found";
 const order = (x = "", y = "") => (x < y ? -1 : x > y ? 1 : 0);
 
 // PostHog stores UTC. Some exports drop the zone, which Date.parse would read as

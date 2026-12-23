@@ -327,7 +327,7 @@ export const FIXTURES = Object.freeze([
     offlineMiss: async (ctx) => ["upscale", await mugPng(ctx), "--offline", "--json"],
     async cli(ctx) {
       const out = path.join(ctx.dir, "enlarged.png");
-      const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"]);
+      const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"], { budget: "upscale.cli" });
       assert.equal(json.tool, "upscale");
       assert.equal(json.detail, 50);
       await assertEnlargedMug(ctx, await readWritten(json, out), 1536);
@@ -455,7 +455,7 @@ export const FIXTURES = Object.freeze([
     },
     async cli(ctx) {
       const input = await updateMp4(ctx), out = path.join(ctx.dir, "captioned.mp4");
-      const { json } = await ctx.cli(["add-captions", input, "-o", out, "--offline", "--json"], { timeoutMs: VIDEO_TIMEOUT_MS });
+      const { json } = await ctx.cli(["add-captions", input, "-o", out, "--offline", "--json"], { timeoutMs: VIDEO_TIMEOUT_MS, budget: "add-captions.cli" });
       const mp4 = parseMp4(await readWritten(json, out));
       assert.ok(json.wordCount > 0 && !json.words && Math.abs(mp4.durationSec - json.durationSec) < 0.2);
       await assertInputKept(ctx);

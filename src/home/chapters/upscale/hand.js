@@ -2,7 +2,7 @@
 // and can take it by its orange handle and pull it anywhere. The arrow keys take it across his face. Whoever does none of that sees it as the page moves on.
 import { Spring, clamp, damp, mix, smooth, span } from '../../engine/ease.js';
 import { css } from './css.js';
-import { GRIP, INNER, LENGTH, OUTER } from './hole.js';
+import { GRIP, LENGTH, OUTER } from './hole.js';
 
 // The way across his face, as shares of the picture, and what is there. The slider moves the lens along it.
 const WAY = [[.19, .6], [.3, .38], [.52, .335], [.84, .56]];

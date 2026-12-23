@@ -107,7 +107,7 @@ node scripts/qa-matrix.mjs browser "dist/qa-$QA_PORT/results.json" "$(git rev-pa
 
 Retain the original test exit status and process the report even if some cases failed. Confirm the plan includes all tool and surface pairs. An absent plan or duplicate test ID is an error. Missing cases, absent capture on either surface and incomplete journeys block a full pass. Check the skipped and flaky rows separately. Test IDs come from Playwright. Use the matching plan to find the test title locally.
 
-For the protocol suite use the complete stdout of `npm run check`. For stdio use the TAP output of the package tests. The reporter accepts `protocol` and `stdio` in place of `browser` with the corresponding log as input. The `followup` suite records targeted retries and additional cases. It includes only observed control labels. A follow-up may contain local fixes on top of the base revision. Always preserve the first result.
+For the protocol suite use the complete stdout of `npm run check`. For stdio run `node --test --test-reporter=tap test/*.test.mjs` in `packages/tooldrawer` and use its output; `npm test` prints another format. The reporter accepts `protocol` and `stdio` in place of `browser` with the corresponding log as input. The `followup` suite records targeted retries and additional cases. It includes only observed control labels. A follow-up may contain local fixes on top of the base revision. Always preserve the first result.
 
 ### Verify delivery
 

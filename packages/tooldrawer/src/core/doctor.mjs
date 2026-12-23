@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import manifestFile from "../shared/model-files.json" with { type: "json" };
 import { MODEL_ORIGIN, findCachedAsset, getCacheDir } from "./assets.mjs";
 import { qaHeaders } from "./diagnostics.mjs";
-import { EXIT_CODES, inputError } from "./errors.mjs";
+import { EXIT_CODES, ToolError, inputError, serializeError } from "./errors.mjs";
 import { PREPARE_TARGETS } from "./prepare.mjs";
 import { reframeCacheStatus } from "./reframe-assets.mjs";
 import { CAPTION_FILES, VIDEO_FILES, VIDEO_MODELS } from "./video-assets.mjs";
@@ -282,15 +282,15 @@ export async function runDoctor({
 
   // The first failure decides the exit code: an old Node, then the cache, then the network.
   const failed = problems.find(p => p.status === "fail");
-  const exitCode = !failed ? EXIT_CODES.OK
-    : failed.check === "node" ? EXIT_CODES.UNSUPPORTED
-      : failed.check === "network" ? EXIT_CODES.NETWORK : EXIT_CODES.ERROR;
+  const code = { node: "unsupported", cache: "cache_error", network: "network_error" }[failed?.check];
+  const error = failed && serializeError(new ToolError(failed.message, { code, hint: failed.hint })).error;
   return {
     ok: !failed,
     version,
-    exitCode,
+    exitCode: error?.exitCode ?? EXIT_CODES.OK,
     checks: { node, platform: platformCheck, cache, disk, models, video, network, site: siteCheck, release },
     problems,
+    ...(error && { error }),
   };
 }
 

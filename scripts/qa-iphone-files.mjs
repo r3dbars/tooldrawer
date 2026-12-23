@@ -20,7 +20,8 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "./args.mjs";
 import { currentQaRun } from "./loop/qa-run.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
 import { COLD, auditMark, backend, decodePng, keep, ms, openTool, takeSave, tapButton, upscaleStats, wavStats, wer, WEB_SCALE, words } from "./qa-iphone-six.mjs";
@@ -321,7 +322,8 @@ export async function runFiles(env = process.env) {
   return receipt;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   runFiles().then(r => console.log(JSON.stringify(r, null, 2)), e => {
     console.error(String(e?.message || e).split("\n")[0]);
     process.exitCode = 1;

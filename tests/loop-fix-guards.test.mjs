@@ -1,12 +1,12 @@
 // loop:fix with a target's held-out guards: guards run on both sides only after the agent stops,
 // stay out of what the agent sees, and a fix is kept only when every guard held.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { runFix, defaultDeps, parseArgs, fixerSettings, fixerPrompt, prBody, copyMeasurements, sealedTokens, EXIT, DEFAULT_SCORES,
+import { runFix, defaultDeps, parseArgs, fixerSettings, prBody, copyMeasurements, sealedTokens, EXIT, DEFAULT_SCORES,
   GATE_PATHS, MEASURE_PATHS, SEALED_ENV, commandEnv } from "../scripts/loop/fix.mjs";
 import { fixArgs, renderTargetBrief, targetCandidates } from "../scripts/loop/auto.mjs";
 import { TARGETS, guardPaths, protectedPaths } from "../scripts/loop/targets.mjs";
@@ -29,6 +29,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 
 function setup({ entry = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-guards-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);
@@ -261,6 +262,7 @@ test("a score target's ledger entry names its guards by itself; --guard must nam
 
 test("copyMeasurements drops guard records and guard outputs", () => {
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-guards-copy-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const dist = join(dir, "dist"), dest = join(dir, "out");
   mkdirSync(join(dist, "scores"), { recursive: true });
   mkdirSync(join(dist, "guard-9172"), { recursive: true });
@@ -332,6 +334,7 @@ test("gate commands never inherit the runner's own supervision variables", () =>
   assert.deepEqual(env, { PATH: "/bin", TOOLDRAWER_LOOP_HOME: "/h", QA_PORT: "9172" });
   const sh = defaultDeps().sh;
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-env-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const saved = process.env.LOOP_FIX_WORKER;
   process.env.LOOP_FIX_WORKER = "1";
   try { sh('echo "worker=${LOOP_FIX_WORKER:-none}"', { cwd: dir, env: {}, timeout: 10000, log: join(dir, "x.log") }); }

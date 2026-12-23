@@ -1,6 +1,6 @@
 :where(body.standalone)
   .studio
-  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="search"]), textarea, select) {
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="search"]), textarea) {
   max-width: 100%;
   caret-color: var(--td-ink);
   scroll-margin-block: 16px;
@@ -8,12 +8,9 @@
 :where(body.standalone) .studio textarea {
   overflow-wrap: anywhere;
 }
-:where(body.standalone) .studio select {
-  text-overflow: ellipsis;
-}
 :where(body.standalone)
   .studio
-  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="search"]), textarea, select):is(
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="search"]), textarea):is(
     [aria-invalid="true"],
     :user-invalid
   ) {
@@ -25,14 +22,13 @@
     .studio
     :is(
       input:not([type="checkbox"], [type="radio"], [type="range"], [type="search"]),
-      textarea,
-      select
+      textarea
     ):hover:enabled:not(:focus, [readonly]) {
     border-color: var(--td-quiet);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :where(body.standalone) .studio :is(input, textarea, select) {
+  :where(body.standalone) .studio :is(input, textarea) {
     transition: border-color var(--td-fast) var(--td-ease);
   }
 }

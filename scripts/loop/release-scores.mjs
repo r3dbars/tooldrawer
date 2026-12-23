@@ -40,10 +40,11 @@ export function requiredChecks(metrics = TOOL_METRICS) {
 }
 
 // A release runs the quick package check. A full one (it prepares the models) writes more keys under
-// the same names, so comparing the two refuses an unchanged product. Every record of one package run
+// the same names, so comparing the two refuses an unchanged product. Records from before `run_id` said
+// which it was are told apart by the keys, which a run that failed early does not have. Every record of one package run
 // has the same `at`.
 const splitPackageRuns = records => {
-  const full = new Set(records.filter(r => r.check === "local-package" && r.metric.startsWith("cache.prepare")).map(r => r.at));
+  const full = new Set(records.filter(r => r.check === "local-package" && (r.run_id === "full" || r.metric.startsWith("cache.prepare"))).map(r => r.at));
   const isFull = r => r.check === "local-package" && full.has(r.at);
   return { full: records.filter(isFull), comparable: records.filter(r => !isFull(r)) };
 };

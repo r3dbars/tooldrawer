@@ -53,8 +53,10 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   }
 
   // The homepage script and the shared script of the text pages.
+  const viewer = chunks.find(([, code]) => /\bas mountDiagnostics\b/.test(code))?.[0];
   for (const [file, limit] of [["/start.js", 38_500], ["/pages.js", 26_000]]) {
     const { data } = gen.ASSETS[file];
+    assert.ok(data.includes(`import("${viewer}")`), `${file} must load the diagnostics viewer on demand`);
     assert.ok(gzip(data) < limit, `${file} is ${kb(gzip(data))} gzipped, over the ${limit} byte budget`);
   }
 });
@@ -80,12 +82,8 @@ test("sample and card images stay inside their size budget", () => {
     "art/drawer.webp": 73_000,
     "art/minimal/share.jpg": 50_000,
     "examples/studio.webp": 60_000,
-    "examples/studio-cutout.webp": 64_000,
     "examples/dial.webp": 64_000,
-    "examples/dial-3x.webp": 88_000,
-    "examples/radio.webp": 131_000,
     "examples/podcast.webp": 83_000,
-    "examples/headphones.webp": 68_000,
     "examples/macaw-3x.webp": 64_000,
     "examples/daisy.png": 79_000,
   };

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { report } from "../../scripts/agent-report.mjs";
 import { columns } from "../../scripts/analytics/export.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { isDiagnostic } from "../../scripts/analytics/diagnostic-events.mjs";
 
 // Synthetic private text for a fictional person. Any trace of it in the report is a leak.
@@ -35,7 +35,7 @@ function window({ failing }) {
     add("$mcp_tool_call", session, { tool, $session_id: session, session_evidence: "continued", $mcp_tool_name: "read_aloud",
       route: "direct", outcome: "panel_offered", call_id, $mcp_client_name: "claude-code", $mcp_is_error: false });
     const base = { tool, surface, client: "openai", run, call_id, experiment: "voice_startup", variant: "control", model: "fast",
-      backend: "wasm", browser: "chrome", player: "media", check: "speech_word_times", items: 3, issues: 1, intent: "speech",
+      backend: "wasm", browser: "chrome", player: "media", check: "clean_audio_output", items: 3, issues: 1, intent: "speech",
       return_band: "first", ms: 1200, first_ms: 300, load_ms: 500, heap_pct: 20, warm: false };
     // The export query leaves out diagnostic events (errors, model loads, panel, controls), so the
     // report never receives them; the fixture mirrors the export.

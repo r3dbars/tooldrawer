@@ -1,6 +1,6 @@
 import { capture } from "./capture-metrics.mjs";
 import { test, expect } from "./fixture.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 // Synthetic draft. It must reach the clipboard and never a metric.
 const draft = "Ferns 7319 grew behind the quiet mill.";

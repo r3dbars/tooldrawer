@@ -1,8 +1,10 @@
 import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
 import { hostChoice } from "./host-choice.js";
-import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason, mirrorReason } from "../telemetry/vocab.js";
-import { modelLabels } from "../telemetry/vocab.js";
+import { limitedDevice } from "./device.js";
+import { modelBucket } from "./model-storage.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason, mirrorReason, modelLabels } from "../telemetry/vocab.js";
+import { markReported } from "../telemetry/reported.js";
 import { cpuPolicyReason, gpuVendor, noteBackend, relayedAdapter, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
 
 const gpuCache = new WeakMap();
@@ -11,8 +13,6 @@ const KOKORO = "Kokoro-82M-v1.0-ONNX";
 const MAIN = "/resolve/main/";
 const SMALL = "onnx/model_quantized.onnx";
 const FULL = "onnx/model.onnx";
-const CACHE = "transformers-cache";
-const MOBILE = /Android|iPhone|iPad|iPod/;
 const QUOTA = "QuotaExceededError";
 const connMsg = s => s + " Check your connection and try again.";
 const localMsg = s => "The local " + s;
@@ -21,16 +21,14 @@ const clear = id => clearTimeout(id);
 const later = (fn, ms) => setTimeout(fn, ms);
 const noop = () => {};
 
-// ---- Telemetry. Best effort: never throws, never waits, never changes a decision. ----
+// ---- Telemetry. Best effort: never throws, never waits. ----
 // Fixed codes for which "check your connection" is the truthful advice.
 const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "connection_reset", "dns_failed",
   "tls_failed", "http_408", "http_429", "http_500", "http_502", "http_503", "http_504", "http_5xx"]);
 const BLOCKED = new Set(["cors_blocked", "csp_blocked", "blocked_by_client", "redirect_blocked", "sandbox_blocked", "security_error"]);
 const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"]);
-// Callers skip an error the engine already reported (voice.js, transcribe.js, studio.js).
-const REPORTED = Symbol.for("td.reported");
-const markReported = e => safe(() => { if (e && typeof e === "object") e[REPORTED] = true; });
-// Where a failure happened, from its fixed code. The first match wins.
+// Where a failure happened, from its fixed code. The first match wins. It also
+// decides the second try: retriesDownload() needs a dropped download at model_fetch.
 const STAGE_BY_CODE = [
   [/^(quota_exceeded|cache_unavailable|opfs_unavailable|idb_failed|storage_blocked)$/, "model_cache"],
   [/^(hash_mismatch|size_mismatch)$/, "model_verify"],
@@ -83,11 +81,11 @@ function noteWebGPU(code, message, raw, sink, who = {}) {
 // Extra workers for the rest of a long clip. Desktop-class
 // devices only, matching the cached warm-up rules, with a core left free.
 export const helperCount = (left, n = navigator) =>
-  MOBILE.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8 ? 0
-    : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
+  limitedDevice(n) ? 0 : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
 
-// Q8 Moonshine measured faster on WASM. The voice player can use a hardware
-// adapter on iPhone. Keep restricted frames and other mobile devices on CPU.
+// Q8 Moonshine measured faster on WASM. Phones and tablets keep the voice on
+// the CPU. Only code in scripts/ passes allowIPhoneGPU: the GPU crashed the
+// page on a real iPhone, see docs/local-runtime-plan.md.
 // Resolves {gpu, reason}: reason is a CPU_REASONS label when gpu is false.
 // The adapter request is shared with the page's capability report
 // (src/telemetry/capabilities.js), so the page never asks twice.
@@ -113,11 +111,6 @@ function voiceBackend(allowIPhoneGPU, sink, who) {
       return { gpu: false, reason: "no_adapter" };
     }
   })()).get(gpu);
-}
-
-// A preference never bypasses the adapter check in the voice panel.
-export function deferVoiceDownload(c = navigator.connection) {
-  return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
 }
 
 // Only store relative processing time, never text, audio or device identifiers.
@@ -148,7 +141,7 @@ export function recordVoiceSpeed(mode, milliseconds, seconds) {
 export async function onlySmallVoiceCached(preferSmallOnMiss = false) {
   try {
     const root = HF + KOKORO + MAIN, full = root + FULL, smallUrl = root + SMALL;
-    const list = await (await caches.open(CACHE)).keys();
+    const list = await (await caches.open(modelBucket)).keys();
     let small = false;
     for (let i = 0; i < list.length; i++) {
       const url = list[i].url;
@@ -168,12 +161,11 @@ export function preferSmallVoice(saved) {
 // One request at a time per tool. A timeout destroys its worker, including
 // hung imports, downloads or synchronous ONNX work. Late replies are ignored.
 //
-// Telemetry options: `modelId` names the model in reports (default by kind).
-// `tool` labels the engine's reports (default "voice" for the voice kind).
+// Telemetry options: `tool` labels the engine's reports (default "voice" for the voice kind).
 // `timing: false` leaves model_load timing to the caller. A frame that runs
 // this engine for an outer page passes `relay(note)`: reports then travel as
 // {type:"td"} notes to the outer engine, which forwards them to metrics.
-export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60000, inferenceMs = 90000, modelId, timing = true, relay, tool } = {}) {
+export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60000, inferenceMs = 90000, timing = true, relay, tool } = {}) {
   const voice = kind === "voice";
   const toolName = typeof tool === "string" ? tool : voice ? "voice" : undefined;
   const withTool = fields => toolName ? { tool: toolName, ...fields } : fields;
@@ -213,8 +205,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     firstPending = null;
   }
 
-  const modelOf = input => MODEL_IDS.includes(modelId) ? modelId
-    : voice ? (input?.phonon ? "phonon" : input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
+  const modelOf = input => voice ? (input?.phonon ? "phonon" : input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
   const backendOf = (gpu, input) => gpu && !input?.quick && !input?.phonon ? "webgpu" : "wasm";
   // Which pinned file, weights and library a load uses (engine-runtime.js:
   // Kokoro FP32 on the GPU and Q8 on the CPU through kokoro-js, Moonshine Q8
@@ -294,7 +285,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   // err: {name, code, status, msg}}. Notes from engine-runtime.js or a relay
   // frame feed this engine's timer. Records with a top-level model_id (the
   // JavaScript Kokoro worker, Kitten) carry their own timeline and go through
-  // forwardTd unchanged. Returns true when the note reported an error.
+  // forwardTd unchanged. Returns true when the note reported this attempt's
+  // failure, not a recovery.
   function forward(data, input, gpu, attemptNo) {
     return safe(() => {
       if (typeof data.model_id === "string") {
@@ -304,7 +296,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (relay) note(data.err && typeof data.err === "object"
           ? { ...data, err: { ...data.err, msg: scrubMessage(data.err.msg) } } : data);
         else forwardTd(data, { attempt: attemptNo, tool: toolName });
-        return data.kind === "error" || !!data.err;
+        return !data.fields?.fallback && (data.kind === "error" || !!data.err);
       }
       const f = data.fields && typeof data.fields === "object" ? data.fields : {};
       const extra = {};
@@ -605,14 +597,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     // because the caller already chose to split a job across workers. Resolves true, false when the model did not start, or undefined
     // when there was nothing to do.
     async warm(helper = false) {
-      const n = navigator, busy = () => ready || pending || warming || (!helper && document.hidden);
-      if (busy() || (!helper && (
-          n.connection?.saveData || (n.deviceMemory || 8) < 8 ||
-          MOBILE.test(n.userAgent) || n.maxTouchPoints > 1))) return;
+      const busy = () => ready || pending || warming || (!helper && document.hidden);
+      if (busy() || (!helper && (navigator.connection?.saveData || limitedDevice()))) return;
       const revision = generation;
       try {
         const [gpu, cache, { models }] = await Promise.all([
-          useGPU ?? canAccelerate(), caches.open(CACHE), import("./model-manifest.js"),
+          useGPU ?? canAccelerate(), caches.open(modelBucket), import("./model-manifest.js"),
         ]);
         const keys = new Set();
         for (const { url } of await cache.keys()) keys.add(url);

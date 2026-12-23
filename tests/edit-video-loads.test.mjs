@@ -2,7 +2,7 @@
 // analyze.js, loads.js, metrics.js and collector rules, with a stand-in worker.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { MODEL_REV_LABELS } from "../src/telemetry/vocab.js";
 
 const posts = [], window = new EventTarget(), realNow = performance.now.bind(performance);

@@ -13,6 +13,7 @@ import { gzipSync } from "node:zlib";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import {
   classifyPrepareProbe,
+  DEFAULT_BUDGETS,
   VIDEO_RUNTIME_FILES,
   coverageProblems,
   encodeWav16,
@@ -343,6 +344,14 @@ describe("budgets and audio helpers", () => {
     assert.equal(evaluateBudget("warm:speak", 10, { budgets: { warm: 5 } }).budget, 5);
     assert.equal(evaluateBudget("speak.rtf", 2.5, { budgets: { "speak.rtf": 2 }, scale: 1.5 }).budget, 3);
     assert.equal(evaluateBudget("unknown.key", 1e9).ok, true);
+  });
+
+  it("limits and times every command, and no other", async () => {
+    const commands = LOCAL_TOOLS.map((tool) => `${tool.cliName}.cli`).sort();
+    assert.deepEqual(Object.keys(DEFAULT_BUDGETS).filter((key) => key.endsWith(".cli")).sort(), commands);
+    const fixtures = await readFile(new URL("./local-package/fixtures.mjs", import.meta.url), "utf8");
+    const timed = [...fixtures.matchAll(/budget: "([^"]+\.cli)"/g)].map(([, key]) => key).sort();
+    assert.deepEqual(timed, commands);
   });
 
   it("round-trips a WAV", () => {

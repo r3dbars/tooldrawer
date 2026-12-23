@@ -220,7 +220,7 @@ test("the fault hook is a private symbol that only the local audit entry sets", 
   const release = readFileSync(join(root, "scripts/release.mjs"), "utf8");
   assert.doesNotMatch(release, /AUDIT_FAULT|AUDIT_SINK|audit-worker|DEV_FAULT/);
   const walk = d => readdirSync(d).flatMap(n => statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]);
-  const setters = walk(join(root, "src")).filter(f => /\.m?js$/.test(f) && /\[DEV_FAULT\]\s*:/.test(readFileSync(f, "utf8")));
+  const setters = walk(join(root, "src/")).filter(f => /\.m?js$/.test(f) && /\[DEV_FAULT\]\s*:/.test(readFileSync(f, "utf8")));
   assert.deepEqual(setters.map(f => relative(root, f)), []);
   const entry = readFileSync(join(root, "scripts/loop/audit-worker.js"), "utf8");
   assert.match(entry, /\[DEV_FAULT\]: fault/);

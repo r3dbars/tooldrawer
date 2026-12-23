@@ -70,7 +70,7 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 - Pin one with `npm run add-model -- --npm <package>@<exact version> --files <path> --key <key>`. It downloads from jsDelivr, refuses tags and ranges, and prints `Content-Type: text/javascript` for both mirror objects.
 - `deliveredImport` in [`verified-import.js`](../src/tools/verified-import.js) installs delivery on a private `fetch` (the page's `fetch` stays untouched), reads the verified bytes and runs them from a blob URL. Its source URL is `https://cdn.jsdelivr.net/npm/<npm>/<file>`.
 - A host whose policy refuses blob: modules imports the URL that served the checked bytes, then the jsDelivr URL. That is why the mirror copy needs a script type: `node scripts/models.mjs --verify` checks it for `.js` files.
-- There is no Cache Storage here, so the first mirror attempt may use the HTTP cache. A warm load downloads nothing.
+- On the website the checked file stays in Cache Storage (`tooldrawer-compact-v1`, key `/models/rnnoise/<sha256>`) and is checked again on every read, so a warm load downloads nothing. A chat panel keeps no copy, so its first mirror attempt may use the HTTP cache.
 - A two-block file streams, so delivery cannot switch hosts after a bad block. `deliveredImport` then loads the jsDelivr copy with its own integrity check, and records the reason as a fallback. Nothing from the bad copy runs.
 - Telemetry keeps the package labels (`rnnoise-weights-<version>`, `rnnoise-<version>`). An `npm` entry gets no `MODEL_REVS` label of its own. A host switch adds `mirror_fallback` and `fallback_reason` to the load's `ready` mark.
 
@@ -81,7 +81,7 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 | Every manifest file has `bytes`, `sha256` (64 lowercase hex) and `parts`. | `scripts/models.mjs` (`assert.match(sha256, ...)`); `delivery.js` at load time |
 | `parts.length` must equal `ceil(bytes / 4 MiB)`. Each part is base64 SHA-256 of one 4 MiB block. | `checkedBody` in `delivery.js` throws `truncated` otherwise; `scripts/models.mjs`; `tests/delivery.test.mjs` |
 | Mirror keys are `v1/<sha256>.bin` and `v1/<sha256>.bin.gz`. | `delivery.js`, `scripts/models.mjs` |
-| An `npm` pin is an exact version. Each entry has exactly one of `revision`, `base` or `npm`. JavaScript mirror objects are served as `text/javascript`. | `checkManifest` in `scripts/add-model.mjs`; `scripts/models.mjs --verify`; `tests/add-model.test.mjs` |
+| An `npm` pin is an exact version. Each entry has exactly one of `revision`, `base` (a fixed folder URL) or `npm`. `delivery.js` cannot fetch a `base` pin, so only the video tools' own `origins.json` files may use one. JavaScript mirror objects are served as `text/javascript`. | `checkManifest` in `scripts/add-model.mjs`; `scripts/models.mjs --verify`; `tests/add-model.test.mjs`; `tests/pinned-models.test.mjs` |
 | A runtime module runs only after its blocks and SHA-256 match, from any host. Mirror 404s, 5xx and bad bytes fall back to jsDelivr. | `deliveredImport`; `tests/delivered-import.test.mjs` |
 | Every block is hashed as it arrives. A bad block, short body, extra bytes or missing EOF fails the download. | `checkedBody`; `tests/delivery.test.mjs` ("reject incomplete, altered or oversized streams") |
 | A stalled network read fails after 12 s of no data. Hashing time does not count. | `inactivityMs` in `delivery.js`; `tests/stalled-read.test.mjs` |

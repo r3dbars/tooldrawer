@@ -1,7 +1,9 @@
 import { TOOL_IDS, eventTime, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
-import { eventSchema, MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
+import { MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 import { CALL_LINKS } from "../../src/telemetry/vocab.js";
+import { guardArgs, isMain, refuse } from "../args.mjs";
 
 // Aggregate the MCP hand-off funnel from exported PostHog events:
 // panel offered by the server -> host.result in the panel with the same call_id
@@ -11,6 +13,8 @@ import { CALL_LINKS } from "../../src/telemetry/vocab.js";
 // for the result only beside that exact run, never alongside a host.result.
 // Output holds counts only. Any join that is ambiguous, out of order or across
 // tools is dropped and counted under `dropped`, never guessed.
+//
+//   node scripts/analytics/handoffs.mjs events.json
 
 // The MCP protocol distinguishes individual clients within host families.
 // Every label the Worker can record (src/worker/observability.js MCP_CLIENT_NAMES).
@@ -560,13 +564,10 @@ export function handoffs(events) {
   return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const { readFile } = await import("node:fs/promises");
-  const file = process.argv[2];
-  if (!file) {
-    console.error("usage: node scripts/analytics/handoffs.mjs events.json");
-    process.exit(2);
-  }
+  const file = process.argv[2] || refuse("Name the file of exported events.", import.meta);
   const data = JSON.parse(await readFile(file, "utf8"));
   console.log(JSON.stringify(handoffs(Array.isArray(data) ? data : data.results), null, 2));
 }

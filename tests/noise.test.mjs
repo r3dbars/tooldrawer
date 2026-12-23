@@ -215,8 +215,8 @@ test("repeat runner: refuses a dirty tree, records each repeat and saves them", 
 
 test("bench --repeat rejects a bad count before starting a browser", () => {
   const r = spawnSync(process.execPath, ["scripts/bench/run.mjs", "--run", "upscale", "--repeat", "0"], { encoding: "utf8" });
-  assert.equal(r.status, 1);
-  assert.match(r.stdout, /--repeat N/);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--repeat takes a whole number from 1 to 20\.$/m);
 });
 
 // Keeps it honest: runs against whatever TOOL_METRICS and the release gate require right now.

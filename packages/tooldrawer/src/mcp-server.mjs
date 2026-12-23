@@ -9,22 +9,22 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ToolError, inputError } from "./core/errors.mjs";
+import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { MANIFEST_NAME } from "./core/batch.mjs";
 import { localPath, resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor } from "./core/composition.mjs";
-import { receiptFor } from "./core/receipt.mjs";
+import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
-import { LOCAL_TOOLS } from "./catalog.mjs";
-import { retiredCommand, suggestCommand } from "./suggest.mjs";
+import { BATCH, LOCAL_TOOLS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
+import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
 const BATCH_STEPS = LOCAL_TOOLS.map((tool) => tool.cliName);
 
-// Process-wide queue so concurrent heavy ONNX/WASM/OCR calls never OOM or corrupt shared sessions.
+// Process-wide queue so concurrent heavy ONNX/WASM calls never OOM or corrupt shared sessions.
 // A failed or cancelled job can never poison the queue.
 let inferenceQueue = Promise.resolve();
 
@@ -44,38 +44,6 @@ function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function sanitizeValue(value) {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
-  if (Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-    return undefined;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeValue(item)).filter((item) => item !== undefined);
-  }
-  if (typeof value === "object") {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      const cleaned = sanitizeValue(v);
-      if (cleaned !== undefined) out[k] = cleaned;
-    }
-    return out;
-  }
-  return undefined;
-}
-
-function sanitizeResult(result) {
-  const cleaned = sanitizeValue(result);
-  return cleaned && typeof cleaned === "object" && !Array.isArray(cleaned) ? cleaned : { result: cleaned };
-}
-
 function mimeForTranscriptFormat(format) {
   switch (format) {
     case "json":
@@ -93,7 +61,7 @@ function mimeForTranscriptFormat(format) {
 // transcript to keep one. Nothing saved, or full: true, returns the whole result.
 // `more` holds fields the short receipt leaves out but nobody should miss.
 async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more } = {}) {
-  const whole = sanitizeResult(rawResult);
+  const whole = withoutBytes(rawResult);
   if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
   const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
   const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
@@ -130,9 +98,10 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
   return { structuredContent: structured, content };
 }
 
-// Counts and paths only. The manifest on disk has one entry per file.
+// Counts, paths and the next step. The manifest on disk has one entry per file.
 function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, outputIndex }, indexes) {
-  const structured = sanitizeResult({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure });
+  const { error } = ok ? {} : serializeError(batchError({ total, failed, manifestPath }));
+  const structured = withoutBytes({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error });
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
     const uri = pathToFileURL(resolve(manifestPath)).href;
@@ -151,11 +120,15 @@ function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outpu
   return { structuredContent: structured, content, ...(failed > 0 && !succeeded && !skipped && { isError: true }) };
 }
 
-function formatToolError(err) {
-  if (err instanceof ToolError) {
-    return err.hint ? `${err.message} Hint: ${err.hint}` : err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
+// The CLI's error object, and the same in words for clients that show only text.
+function failedCall(err) {
+  const { ok, error } = serializeError(err);
+  if (error.exitCode === EXIT_CODES.INPUT) error.hint ??= "Check this tool's inputSchema in tools/list.";
+  return {
+    isError: true,
+    structuredContent: { ok, error },
+    content: [{ type: "text", text: error.hint ? `${error.message} Hint: ${error.hint}` : error.message }],
+  };
 }
 
 const PROGRESS_MS = 1000;
@@ -196,11 +169,13 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
 }
 
 // Agents carry names over from the hosted connector and from older releases.
-function unknownToolMessage(name) {
-  const cliName = suggestCommand(name, { toolsOnly: true });
-  const match = LOCAL_TOOLS.find((tool) => tool.cliName === cliName);
-  return retiredCommand(name) ?? `This server has no tool named "${name}". ` +
-    (match ? `Call ${match.mcpName}.` : `Its tools are ${[...new Set([...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"])].join(", ")}.`);
+function unknownToolError(name) {
+  const page = websiteOnly(name);
+  if (page) return inputError(`"${name}" runs in the browser, not on this server.`, `Give the person this link: ${page}.`);
+  const retired = retiredCommand(name);
+  const match = !retired && findTool(suggestCommand(name, { toolsOnly: true }));
+  return inputError(retired ?? `This server has no tool named "${name}".`, match ? `Call ${match.mcpName}.`
+    : `This server's tools are ${[...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName).join(", ")}.`);
 }
 
 function wrapHandler(fn) {
@@ -208,10 +183,7 @@ function wrapHandler(fn) {
     try {
       return await fn(args, extra ?? {});
     } catch (err) {
-      return {
-        isError: true,
-        content: [{ type: "text", text: formatToolError(err) }],
-      };
+      return failedCall(err);
     }
   };
 }
@@ -224,8 +196,8 @@ const FULL_RESULT = z
 // Annotations describe the whole tool, not one call. A tool that can write a file is not
 // read-only, and since it can replace a file already at its output path (overwrite: true) it is destructive.
 // Repeating a call with the same arguments leaves the same file (it is rewritten with overwrite: true
-// and refused without), so writers are idempotent unless they name a new file each time. Model downloads come from ToolDrawer's own pinned
-// mirror and do not make a tool open-world; reaching public sites such as YouTube does.
+// and refused without), so writers are idempotent unless they name a new file each time. A tool
+// fetches nothing but its pinned model files, so no tool is open-world.
 const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
   readOnlyHint: false,
   destructiveHint: true,
@@ -251,11 +223,10 @@ export function createMcpServer({
   });
   // Models live in a child process that ends when it has been idle for a while.
   server.server.onclose = jobs.stop;
-  // The SDK answers an unknown name with this message and nothing else.
-  const createToolError = server.createToolError.bind(server);
+  // The SDK answers an unknown name or refused arguments with this message and nothing else.
   server.createToolError = (message) => {
     const name = /: Tool (.+) not found$/.exec(message)?.[1];
-    return createToolError(name ? unknownToolMessage(name) : message);
+    return failedCall(name ? unknownToolError(name) : inputError(message));
   };
   const readSkill = uri => {
     const entry = skillByUri.get(uri);
@@ -282,23 +253,23 @@ export function createMcpServer({
   );
   // Empty arguments are a request for guidance, never a processing attempt.
   // Handle them before diagnostics, model loading, or resolving input paths.
+  // The catalog has the address of each page. This says what to do there.
   const browser = {
-    speak: ["voice", "Paste your English script, choose a voice, listen and save the WAV."],
-    transcribe: ["transcribe", "Choose a recording or record English speech. Replay it to check the words, then copy the text or save a TXT file."],
-    "clean-audio": ["clean-audio", "Choose your speech recording, compare Original and Cleaned, then save the WAV."],
-    cutout: ["cutout", "Choose a photo, inspect the subject edges and save the transparent PNG."],
-    upscale: ["upscale", "Choose a small image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check fine edges at 100% and save the enlarged PNG."],
-    "add-captions": ["add-captions", "Choose an English video in desktop Chrome, review the words and save the captioned video."],
-    "edit-video": ["edit-video", "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB."],
-    "reframe-video": ["reframe-video", "Use desktop Chrome. Choose a wide video up to 30 minutes, play the vertical preview, change any scene that follows the wrong person and save the video. The first use downloads about 23 MB."],
+    speak: "Paste your English script, choose a voice, listen and save the WAV.",
+    transcribe: "Choose a recording or record English speech. Replay it to check the words, then copy the text or save a TXT file.",
+    "clean-audio": "Choose your speech recording, compare Original and Cleaned, then save the WAV.",
+    cutout: "Choose a photo, inspect the subject edges and save the transparent PNG.",
+    upscale: "Choose a small image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check fine edges at 100% and save the enlarged PNG.",
+    "add-captions": "Choose an English video in desktop Chrome, review the words and save the captioned video.",
+    "edit-video": "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB.",
+    "reframe-video": "Use desktop Chrome. Choose a wide video up to 30 minutes, play the vertical preview, change any scene that follows the wrong person and save the video. The first use downloads about 23 MB.",
   };
   const measured = (tool, fn) => wrapHandler((args, extra) => {
     if (browser[tool]) {
       if (Object.keys(args).length === 0) {
-        const [path, next] = browser[tool];
-        const webUrl = "https://tooldrawer.app/" + path;
-        const note = "No input was processed or file created. Open " + webUrl + " to work privately in your browser. " + next;
-        return { structuredContent: { status: "awaiting_input", completed: false, webUrl, note }, content: [{ type: "text", text: note }] };
+        const { mcpEmptyInput } = findTool(tool);
+        const note = `No input was processed or file created. Open ${mcpEmptyInput.webUrl} to work privately in your browser. ${browser[tool]}`;
+        return { structuredContent: { ...mcpEmptyInput, note }, content: [{ type: "text", text: note }] };
       }
       if (tool === "speak" && !args.text && !args.takeId) throw inputError("Supply English text or a previous takeId, or pass {} for the browser link.");
       if (tool !== "speak" && !args.inputPath) throw inputError("Provide inputPath to process a local file, or pass {} for the browser link.");
@@ -347,7 +318,7 @@ export function createMcpServer({
           .string()
           .trim()
           .min(1)
-          .max(30000)
+          .max(MAX_SPEECH_CHARS)
           .optional()
           .describe("English script to synthesize. Omit when revising an existing takeId."),
         takeId: z
@@ -393,8 +364,8 @@ export function createMcpServer({
       // Each new take is a new file with its own takeId, so repeats are not idempotent.
       annotations: { ...WRITE_LOCAL_ANNOTATIONS, idempotentHint: false },
     },
-    measured("speak", async (args, { signal, onProgress }) => {
-      const prev = args.takeId ? lookupTake(args.takeId) : null;
+    measured("speak", async ({ full, takeId: prevId, ...args }, { signal, onProgress }) => {
+      const prev = prevId ? lookupTake(prevId) : null;
       const text = args.text ?? prev?.text;
       if (!text) {
         throw inputError("Supply English text or a previous takeId.");
@@ -424,7 +395,7 @@ export function createMcpServer({
           if (!existingBytes) continue;
           signal?.throwIfAborted();
           const { text: _script, compact: _compact, ...publicTake } = take;
-          return await toolReply("speak", publicTake, "audio/wav", { full: args.full, size: existingBytes.length });
+          return await toolReply("speak", publicTake, "audio/wav", { full, size: existingBytes.length });
         }
 
         const takeId = randomUUID();
@@ -432,13 +403,13 @@ export function createMcpServer({
         const targetPath = explicitOut ?? join(defaultSpeechDir, `${voiceSlug}-${takeId}.wav`);
 
         const raw = await jobs.run("speak", {
+          ...args,
           text,
           voice,
           speed,
           outputPath: targetPath,
           overwrite: Boolean(explicitOut && args.overwrite),
           compact,
-          offline: args.offline,
         }, { signal, onProgress });
         // The worker returns only after it publishes the WAV. If a cancellation
         // crossed that write, keep its receipt so an identical retry can find
@@ -454,7 +425,7 @@ export function createMcpServer({
               : 0;
 
         const result = {
-          ...sanitizeResult(raw),
+          ...withoutBytes(raw),
           tool: "speak",
           takeId,
           path: savedPath,
@@ -472,7 +443,7 @@ export function createMcpServer({
         }
 
         signal?.throwIfAborted();
-        return await toolReply("speak", result, "audio/wav", { full: args.full, size: wavBytes.length });
+        return await toolReply("speak", result, "audio/wav", { full, size: wavBytes.length });
       }, signal);
     }),
   );
@@ -528,17 +499,10 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("transcribe", async (args, { signal, onProgress }) => {
+    measured("transcribe", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("transcribe", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          format: args.format,
-          chunkSec: args.chunkSec,
-          offline: args.offline,
-        }, { signal, onProgress });
-        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full: args.full });
+        const result = await jobs.run("transcribe", args, { signal, onProgress });
+        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full });
       }, signal);
     }),
   );
@@ -599,19 +563,10 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("cutout", async (args, { signal, onProgress }) => {
+    measured("cutout", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("cutout", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          background: args.background,
-          trim: args.trim,
-          solidBackground: args.solidBackground,
-          square: args.square,
-          offline: args.offline,
-        }, { signal, onProgress });
-        return await toolReply("cutout", result, "image/png", { full: args.full });
+        const result = await jobs.run("cutout", args, { signal, onProgress });
+        return await toolReply("cutout", result, "image/png", { full });
       }, signal);
     }),
   );
@@ -671,17 +626,10 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("clean-audio", async (args, { signal, onProgress }) => {
+    measured("clean-audio", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("clean-audio", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          shortenPauses: args.shortenPauses,
-          keepPauseMs: args.keepPauseMs,
-          minPauseMs: args.minPauseMs,
-        }, { signal, onProgress });
-        return await toolReply("clean-audio", result, "audio/wav", { full: args.full });
+        const result = await jobs.run("clean-audio", args, { signal, onProgress });
+        return await toolReply("clean-audio", result, "audio/wav", { full });
       }, signal);
     }),
   );
@@ -779,7 +727,8 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("add-captions") },
       description: "Burn word-timed English captions into a new local MP4. Use it after reframe_video to highlight each spoken word. " +
         "Use desktop Chrome with H.264/AAC for videos up to 30 minutes. The first call downloads about 547 MB unless wordsPath is supplied. " +
-        "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. Returns the saved path, duration and word count. Full results include the spoken words.",
+        "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. " +
+        "Writes <name>-captioned.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, duration and word count. Full results include the spoken words.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional().describe("Local MP4, MOV or WebM path."),
         outputPath: z.string().trim().min(1).optional().describe("Default path is <name>-captioned.mp4."),
@@ -827,9 +776,9 @@ export function createMcpServer({
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. " +
         "Use it for interviews, podcasts and calls up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from the local cache. " +
         "Not for trimming. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
-        "Needs Google Chrome installed. The first call downloads ~23 MB. The video is never uploaded. " +
+        "Needs Google Chrome installed. The first call downloads ~23 MB once; the video is never uploaded. " +
         "The choice of speaker can be wrong. Watch the result and use full=true to see each scene. " +
-        "Writes <name>-vertical.mp4 beside the input unless overwrite=false blocks it or analyzeOnly=true, and returns path, size, counts, bytes and sha256 (or full scenes with analyzeOnly=true or full=true).",
+        "Writes <name>-vertical.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, size, counts, bytes and sha256. analyzeOnly=true returns the scenes and saves no video; full=true adds them.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional()
           .describe("Absolute path to a local wide video up to 30 minutes long, e.g. interview.mp4 (MP4, MOV or WebM)."),
@@ -885,7 +834,7 @@ export function createMcpServer({
           .min(1)
           .describe('Absolute file or folder paths the user supplied, e.g. ["/recordings"]. A folder adds only the supported files directly inside it.'),
         steps: z
-          .array(z.enum(BATCH_STEPS))
+          .array(z.preprocess((name) => findTool(name)?.cliName ?? name, z.enum(BATCH_STEPS)))
           .min(1)
           .describe('Steps to run on each file in order, such as ["edit-video", "transcribe"]. Each must accept what the step before it saves. speak reads .txt files.'),
         outputDir: z
@@ -933,7 +882,7 @@ function describeFailure(err) {
 }
 
 // Keep a stray rejection from killing the session, log crashes to stderr (stdout
-// carries the protocol), and exit cleanly when the host closes stdin or stops us.
+// carries the protocol), and exit cleanly when the host closes a pipe or stops us.
 export function installProcessHandlers(server, { proc = process, stdin = process.stdin } = {}) {
   let stopping = false;
   const log = (text) => {
@@ -963,6 +912,7 @@ export function installProcessHandlers(server, { proc = process, stdin = process
   proc.on("SIGINT", onStop);
   stdin.on("end", onStop);
   stdin.on("close", onStop);
+  proc.stdout.on("error", onStop);
   return shutdown;
 }
 

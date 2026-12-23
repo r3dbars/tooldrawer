@@ -12,13 +12,13 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 
 | Piece | Where | Use it when | API |
 | --- | --- | --- | --- |
-| Tool entry | `src/tools/drawers.js` | Every new file tool. One entry feeds the switcher, the site, MCP discovery and routes. | `drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats })`. It drops any other field, so add `size` and `multiple` beside it: `{ ...drawer({…}), size, multiple: true }`. |
+| Tool entry | `src/tools/drawers.js` | Every new file tool. One entry feeds the switcher, the site, MCP discovery and routes. | `drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats })`. It takes the size from `DOWNLOAD_SIZE` and drops any other field, so add `multiple` beside it: `{ ...drawer({…}), multiple: true }`. |
 | Registry | `src/tools/registry.js` | Only for a tool with its own panel, like Text to Speech or Speech to Text. | `{ id, mcpToolName, label, path, model, size, mount }` in `TOOL_REGISTRY`. |
 | Drawer shell | `src/tools/studio.js` | Default for file tools. You get the file picker, Try a sample, drop and paste routing, Cancel, Retry, Start over, the status line and URL cleanup for free. | `mountDrawer(tool, options)`. Your code receives `ctx`. |
 | Job context | `ctx` from `mountDrawer` | Inside your tool function. | `ctx.status(text, fraction?)`, `ctx.show(...nodes)`, `ctx.url(blob)`, `ctx.cleanup(fn)`, `ctx.guard(unsaved)` to ask before Start over or a new file discards edits, `ctx.signal`, `ctx.run(work)` for a later step, `ctx.measure?.(check, items, issues)`, which is missing when reporting is off. |
 | Protect corrections | `src/tools/controls.js` | A custom panel holds edits that a new input could replace. | Create `ask = editGuard(id)` once. Call `ask(message, replace, label)` for a changed result. Keep editing and Escape preserve the work. Keep the original available if processing the new file fails. |
 | Mount contract | `src/ui/app.js`, the list above `def.mount` | A custom panel. The shell calls or reads each member if it exists. | Return the members your panel needs, such as `acceptFiles(files, { via })`. The list says when each one is used. |
-| Warm model | `src/tools/warm.js`, `inference.js` and the `warm` table in `studio.js`; on the website also `src/ui/model-note.js` | A model that should be ready before the job. In a chat, opening the panel loads only a saved copy. On the website the model line loads it on open, or on Choose if opening did not, and shows any download. Both skip slow connections and data saver. | The drawer shell does this for you: `prepareModel(type, tool)` in a chat, `preloadModel(report, signal, savedOnly)` for the model line. Underneath: `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
+| Warm model | `src/tools/warm.js`, `inference.js` and `warm` in the tool's row in `studio.js`; on the website also `src/ui/model-note.js` | A model that should be ready before the job. In a chat, opening the panel loads only a saved copy. On the website the model line loads it on open, or on Choose if opening did not, and shows any download. Both skip slow connections and data saver. | The drawer shell does this for you: `prepareModel(type, tool)` in a chat, `preloadModel(report, signal, savedOnly)` for the model line. Underneath: `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
 
 ### Controls and output
 
@@ -67,7 +67,7 @@ These carry the physical key feel. The two speech tools use most of them. Clean 
 
 - **Website model downloads.** Count the initial transfer in decimal MB, including required runtime files. At 1,000 MB or more, or when size is unknown, call `allowDownload(key)` before any user action can start the download. Use the same guard for smaller models so a model upgrade also respects the limit. The shared model line waits for a visible tool, skips slow connections and Data Saver, and remembers cancellation or deletion. Reuse any in-flight download when the person starts a job. Test a fresh visit, cancel, reload and first use.
 - **WASM tools.** `canOpen` in `src/tools/studio.js` refuses every file tool in a chat that blocks WebAssembly and links to the website. There is no list to update. A custom panel makes its own `canCompile()` check.
-- **Dispatch.** A file tool needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. Without one, every file ends in "Unsupported tool."
+- **Dispatch.** A file tool needs a row in `needs` in `src/tools/studio.js`. The comment above the table explains each field.
 - **Page load.** The server sends the tool's heading, an empty panel and its example result, so the page has its final shape before any script runs. If the panel is not about 191 px tall, give it a height next to `main:empty` in `src/ui/template.html`. `npm run qa -- page-load.spec.mjs` fails when something jumps.
 - **Samples.** Add the sample to `src/tools/examples.js`.
 - **Command menu.** A save button appears in the command menu only if its label matches the `SAVE` pattern in `src/ui/craft/actions.js`. Prefer an existing label such as `Save PNG`.
@@ -148,6 +148,28 @@ Use 44 × 44 CSS pixels as the default hit area for custom touch controls. A sma
 ## Where to start in the code
 
 1. **Keep both builds in view.** [The build script](../scripts/build-html.mjs) includes the base styles and theme in chat. The site adds the craft layer. Put shared color roles, spacing, key sizes and focus rules where both builds receive them. Preserve contrast in light and dark themes. Check the embedded size budget.
+
+   The build sets three flags and leaves out code that a build can never reach.
+
+   | Flag | Website | Chat panel | How to read it |
+   | --- | --- | --- | --- |
+   | `__SITE_BUILD__` | `true` | not defined | `typeof __SITE_BUILD__ !== "undefined"`. A plain `if (__SITE_BUILD__)` throws in unit tests. |
+   | `__DIRECTORY_BUILD__` | not defined | `true` in the panel for `/mcp/claude` | Import `directoryBuild` from [edition.js](../src/edition.js). |
+   | `__APP_BUILD__` | the build id | the build id | Check it with `typeof` first, for the same reason. |
+
+   Styles come in layers. When two rules are equally specific, the later layer wins.
+
+   | Layer, in load order | Files in `src/ui` | Used by |
+   | --- | --- | --- |
+   | Base | `template.html`, `drawer.css`, `studio.css`, `tape-keys.css` | Chat panels and tool pages |
+   | Site layout | `site-guides.css` | Tool pages |
+   | Theme | `apps`, `picker`, `transport` and `library` in `atelier/` | Chat panels and tool pages. `apps.css` sets the light and dark colors. |
+   | Site theme | `atelier/mark.css`, `atelier/guides.css` | Tool pages |
+   | Craft | `craft/`, `atelier/project.css` | Tool pages |
+
+   The video tools load two more sheets last: `src/tools/edit-video/editor.css` and `src/tools/reframe-video/reframe.css`.
+
+   Every other page the Worker builds has its own sheet in `atelier/`: `start.css` for Home, `directory.css` for `/tools`, and `pages.css`, `docs.css` and `privacy.css` for the rest. [site-assets.mjs](../scripts/site-assets.mjs) adds the shared parts. `/tools` and the rest start with a short sheet in their file in `src/worker/`. `/install` uses `public/install/install.css`, and the two local model pages in `public/` hold their own styles.
 2. **Extend the existing keys.** [Key behavior](../src/ui/tape-keys.js), [sounds](../src/ui/sfx.js) and [transport styles](../src/ui/atelier/transport.css) already carry much of the feel. Use the shared key roles for color and sound. Keep IDs for events and accessibility. Keep one owner for each sound.
 3. **Keep processing local to the tool.** [Text to Speech](../src/tools/voice.js) streams newly generated speech. [Speech to Text](../src/tools/transcribe.js) replays a source file. Clean Up Audio and Add Captions share seek and clock from [media controls](../src/tools/transport.js). Text to Speech keeps its own player. Speech to Text uses `reviewPlayer`. Reuse the shared one where the timelines agree. Keep each engine responsible for what is actually playable.
 4. **Use the existing save and clipboard helpers** in [controls](../src/tools/controls.js). The browser can block a download after the app requests it. Report only what the app can confirm. Reopen the file in testing and check its contents.

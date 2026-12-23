@@ -7,6 +7,7 @@
 - `mcp-smoke.mjs`, `mcp-client.mjs`, `directory-acceptance.mjs`, `search-smoke.mjs` and `agent-smoke.mjs` check a running Worker. `npm run check` starts one for them.
 - The folders of `<tool id>.json` files, such as `queries/`, hold search phrases for `find_tool`. `discovery-sets.mjs` lists them. Read [search measurement](../docs/search-measurement.md) before you change one.
 - `fixtures/` holds saved replies and made-up data. `local-package/` helps test the packed npm package. `agent-trials/` holds the tasks for agent trials.
+- `source-rules.test.mjs` is the linter. In three seconds it finds names that do not exist or are never used, imports across the wrong folders, code a worker cannot reach, and guides that point at something gone.
 - `helpers.mjs` reads files and shows differences. `build-output.mjs` reads the built pages.
 
 ## Run them
@@ -19,6 +20,7 @@
 
 - Add to an existing file when it fits. Run the code and check what it does. A test that only looks for words in a source file breaks on a rename and misses the bug.
 - Unit tests stay offline: no model downloads, no live site, no saved logins. Pass in a stand-in. `voice-harness.mjs` runs the Text to Speech panel on a stand-in page and worker.
+- Close what a test opens: servers, workers, child processes. A test file that is still running 20 seconds after its last test is stopped as a failure that names what is open (`scripts/test-end.mjs`).
 - Use made-up names and `example.com`. Make audio and pictures in code instead of committing them.
 - A browser test that runs only when a variable is set needs an entry in `GATES` in `scripts/qa/flows.mjs`. Every live tool needs one `@required` test on the website and one in chat.
 - Before a test runs against the live site (`E2E_PROD=1`), read [the audit rules](../AGENTS.md#keep-our-testing-out-of-adoption-metrics).

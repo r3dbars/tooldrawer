@@ -2,7 +2,7 @@
 // A match says the supplied receipts agree. It cannot prove who operated a panel.
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
-import {pathToFileURL} from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import {inspectWav} from "../voice-wav.mjs";
 
 const usage = "Use node scripts/voice/live.mjs DIRECTORY RELEASE_SHA APP_BUILD [--require-link]";
@@ -54,7 +54,8 @@ export function reviewLive({release, build, recipes, vendor, audio, requireLink 
     spoken_words:"review separately",opt_out_window:"review separately"};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("qa:voice:live", usage);
   try {
     const {dir, release, build, requireLink} = liveArgs(process.argv.slice(2));
     const read = name => readFileSync(join(dir,name));

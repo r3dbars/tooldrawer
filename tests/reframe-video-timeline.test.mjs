@@ -810,7 +810,7 @@ test("40 dense sections scroll with 44 px blocks", t => {
 });
 
 test("an uneven 69-section video has no block under 44 px", t => {
-  const { tl, track, open } = longTimeline(t);
+  const { track, open } = longTimeline(t);
   open(uneven(), 310);
   assert.equal(track.children.length, 69);
   assert.ok(widths(track).every(w => w >= 44));

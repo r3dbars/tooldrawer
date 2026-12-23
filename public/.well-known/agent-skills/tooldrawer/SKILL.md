@@ -33,7 +33,7 @@ Supported jobs
 - **Speech:** a WAV voiceover of an English script in a natural voice.
 - **Transcription:** text, SRT or VTT from an English recording.
 - **Image cutout:** a transparent PNG of a photo's subject. It keeps the photo's own pixels, where an image generator redraws them.
-- **Upscaling:** a small image enlarged up to 3×.
+- **Upscaling:** a small image enlarged up to 3×, or up to 4× on the web page.
 - **Noise cleanup:** a recording with background noise removed, or long pauses tightened.
 - **Video captions:** show the spoken words on the picture and save a new video. Use local `add_captions` when installed or offer the hosted panel.
 - **Vertical video:** a wide video cropped to a 9:16 MP4 (up to 1080x1920) that follows whoever is speaking, with the same length and sound.
@@ -57,7 +57,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Transcribe a recording | `npx -y tooldrawer transcribe ./recording.wav -o transcript.txt --json` | `transcribe_audio` | https://tooldrawer.app/transcribe |
 | Remove a photo background | `npx -y tooldrawer cutout ./photo.png -o cutout.png --json` | `cutout` | https://tooldrawer.app/cutout |
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
-| Enlarge a small image 3× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
+| Enlarge a small image 3× (4× in the browser) | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Burn captions into a video | `tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json` (0.10.0 or later) | `add_captions` | https://tooldrawer.app/add-captions |
 | Cut ums and long pauses from a video | `npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json` (needs 0.8.0 or later, see below) | `edit_video` | https://tooldrawer.app/edit-video |
@@ -85,7 +85,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 - Recordings: `npx -y tooldrawer batch ./recordings --steps clean-audio,transcribe -o transcripts --format srt --json`
 - Local MCP: `run_batch` with `{"inputs":["/full/path/photos"],"steps":["upscale","cutout"],"outputDir":"/full/path/finished"}`
 
-Steps use the CLI names, in order. `format` (`text`, `json`, `srt` or `vtt`) applies only when `transcribe` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
+Steps run in order and take CLI or MCP names. `format` (`text`, `json`, `srt` or `vtt`) applies only when `transcribe` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
 
 Without batch support, loop over the single-file command, give each input its own output path and record which ones fail.
 

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 const ORIGIN = "https://tooldrawer.app";
 const { default: worker } = await import("../src/worker/index.js");
+const { TOOLS_CATALOG } = await import("../src/worker/catalog.js");
 
 function post(body, { path = "/mcp", headers = {}, env = {} } = {}) {
   const init = { method: "POST", headers: { "content-type": "application/json", ...headers } };
@@ -43,6 +44,41 @@ test("requests need jsonrpc 2.0, a string method and a string or number id", asy
   for (const id of [0, 7, "a", ""]) {
     const res = await post({ jsonrpc: "2.0", id, method: "ping" });
     assert.deepEqual(await res.json(), { jsonrpc: "2.0", id, result: {} });
+  }
+});
+
+// The reply to a wrong argument is how an agent finds the right one. What it sent can be a
+// private path or sentence, so none of it comes back.
+test("a refused argument says what the call takes and repeats nothing", async () => {
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    const send = async (method, params) => (await post({ jsonrpc: "2.0", id: 1, method, params }, { path })).json();
+    const refused = async (name, args) => {
+      const { error } = await send("tools/call", { name, arguments: args });
+      assert.equal(error?.code, -32602, `${path} ${name}`);
+      assert.doesNotMatch(error.message, /canary/i, `${path} ${name}`);
+      return error.message;
+    };
+    const schemas = Object.fromEntries((await send("tools/list")).result.tools.map((tool) => [tool.name, tool.inputSchema]));
+    for (const [name, { properties, required = [] }] of Object.entries(schemas)) {
+      const needed = Object.fromEntries(required.map((key) => [key, "voice"]));
+      const message = await refused(name, { ...needed, canaryPath: "/private/canary.wav" });
+      const takes = Object.keys(properties);
+      if (takes.length) assert.equal(message, `${name} takes only these arguments: ${takes.join(", ")}.`);
+      else assert.match(message, new RegExp(`^${name} takes no arguments\\. It takes no file path: the user picks the file in its panel\\.`));
+      for (const key of required) assert.match(await refused(name, {}), new RegExp(`requires ${key}\\b`));
+    }
+    const missing = await refused("open_tool", {});
+    for (const id of ["home", ...TOOLS_CATALOG.map((tool) => tool.id)]) assert.ok(missing.includes(id), `${path} leaves out ${id}`);
+    assert.match(await refused("open_tool", { tool_id: "cutout", text: "canary" }), /takes only tool_id for cutout\. It takes no file path.*npx -y tooldrawer cutout /);
+    for (const [name, args] of [["read_aloud", { text: "Hello" }], ["open_tool", { tool_id: "voice" }]]) {
+      const message = await refused(name, { ...args, voice: "canary" });
+      for (const voice of schemas.read_aloud.properties.voice.enum) assert.ok(message.includes(voice), `${path} ${name} leaves out ${voice}`);
+    }
+    for (const [method, list] of [["skills/get", "skills/list"], ["resources/read", "resources/list"]]) {
+      const { error } = await send(method, { uri: "ui://canary" });
+      assert.match(error.message, new RegExp(`Call ${list} for `));
+      assert.doesNotMatch(error.message, /canary/);
+    }
   }
 });
 

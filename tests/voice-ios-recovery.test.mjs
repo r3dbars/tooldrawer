@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { SpeechQueue } from "../src/tools/voice-stream.mjs";
 import { diagnosticLog, onDiagnostic } from "../src/ui/metrics.js";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 
 const voice = { text: "Hello.", voice: "af_heart" };
 const errorsSince = n => diagnosticLog().slice(n).filter(e => e.event === "error");

@@ -50,6 +50,15 @@ test("removed outlines keep a visible keyboard focus", () => {
   assert.match(read("src/ui/craft/commands.css"), /#td-commands \.td-filter:focus-within \{\n  border-color: var\(--td-gold\);/);
 });
 
+test("the craft colors equal the theme colors they repeat", () => {
+  const value = (file, name) => read(file).match(new RegExp(name + ": (.+?);"))[1];
+  // --td-paper is not one of them: on a dark device it is a shade lighter than --card.
+  for (const [craft, theme] of [["--td-ink", "--text"], ["--td-quiet", "--mute"], ["--td-line", "--line"],
+    ["--td-soft", "--card-2"], ["--td-ring", "--soft"], ["--td-radius", "--control-radius"]])
+    assert.equal(value("src/ui/craft/tokens.css", craft), value("src/ui/atelier/apps.css", theme),
+      `Give ${craft} in craft/tokens.css the value of ${theme} in atelier/apps.css, or the other way around.`);
+});
+
 test("the Esc key in actions reaches a 44px target", () => {
   assert.match(read("src/ui/craft/commands.css"), /\.td-filter button::after \{\n  content: "";\n  position: absolute;\n  inset: -12px -6px;/);
 });

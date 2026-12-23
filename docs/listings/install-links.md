@@ -216,7 +216,7 @@ extensions:
     timeout: 300
 ```
 
-- App link: `goose://extension?url=https%3A%2F%2Ftooldrawer.app%2Fmcp&type=streamable_http&id=tooldrawer&name=ToolDrawer&description=Voiceovers%2C%20transcripts%2C%20cleaner%20audio%2C%20background%20removal%20and%20image%20upscaling.&timeout=300`
+- App link: `goose://extension?url=https%3A%2F%2Ftooldrawer.app%2Fmcp&type=streamable_http&id=tooldrawer&name=ToolDrawer&description=Voiceovers%2C%20transcripts%2C%20cleaner%20audio%2C%20background%20removal%2C%20image%20upscaling%20and%20video%20editing.&timeout=300`
 
 **Local** · checked against docs
 
@@ -233,7 +233,7 @@ extensions:
     timeout: 300
 ```
 
-- App link: `goose://extension?cmd=npx&arg=-y&arg=--ignore-scripts&arg=--fetch-retries%3D0&arg=tooldrawer%40latest&arg=mcp&id=tooldrawer-local&name=ToolDrawer%20local&description=Voiceovers%2C%20transcripts%2C%20cleaner%20audio%2C%20background%20removal%20and%20image%20upscaling.%20Works%20on%20local%20files.&timeout=300`
+- App link: `goose://extension?cmd=npx&arg=-y&arg=--ignore-scripts&arg=--fetch-retries%3D0&arg=tooldrawer%40latest&arg=mcp&id=tooldrawer-local&name=ToolDrawer%20local&description=Voiceovers%2C%20transcripts%2C%20cleaner%20audio%2C%20background%20removal%2C%20image%20upscaling%20and%20video%20editing.%20Works%20on%20local%20files.&timeout=300`
 
 ### LM Studio
 

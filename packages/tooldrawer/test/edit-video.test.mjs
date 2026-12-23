@@ -99,7 +99,8 @@ describe("edit video", () => {
     const { channel, headless, serviceWorkers, args } = seen.launch;
     assert.deepEqual({ channel, headless, serviceWorkers }, { channel: "chrome", headless: true, serviceWorkers: "block" });
     assert.ok(args.includes("--mute-audio"));
-    assert.ok(args.some((arg) => arg.startsWith("--host-resolver-rules=MAP * ~NOTFOUND")));
+    for (const lock of ["--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE [::1]"]) assert.ok(args.includes(lock), lock);
     const asked = async (url) => {
       let answer;
       await seen.route({ request: () => ({ url: () => url }), continue: async () => { answer = "sent"; }, abort: async () => { answer = "blocked"; } });

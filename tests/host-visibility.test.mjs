@@ -8,7 +8,7 @@ import {
 } from "../scripts/host-visibility.mjs";
 import { HOST_APPS } from "../src/telemetry/vocab.js";
 import { hostApp } from "../src/telemetry/host-app.js";
-import { clientFamily } from "../src/worker/observability.js";
+import { clientFamily } from "../src/telemetry/client.js";
 import { validQaRun } from "../src/telemetry/qa-run.js";
 
 const matrix = JSON.parse(readFileSync(DATA, "utf8"));

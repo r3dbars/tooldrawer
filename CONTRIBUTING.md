@@ -18,7 +18,7 @@ Issues and forks are public. Use made-up examples. Leave personal files, chat hi
 
 The public repo is a snapshot of the released app. It has one branch, `main`. Development happens separately. To propose a patch, [fork the public repo](https://github.com/r3dbars/tooldrawer/fork) and work on a branch in **your fork**. The maintainer can bring the change into development for a future snapshot. A merged development change and a live release are separate steps.
 
-For a typo, use GitHub’s pencil icon and preview the change. For code, install Node.js 24 or 26, npm, [Bun](https://bun.sh/) at the [pinned version](.bun-version) and Chrome. Replace YOUR-USERNAME with your GitHub name.
+For a typo, use GitHub’s pencil icon and preview the change. For code, install Node.js 24 or 26, npm, [Bun](https://bun.sh/) at the [pinned version](.bun-version) and Chrome. The checks run on macOS and Linux. On Windows, work inside WSL. Replace YOUR-USERNAME with your GitHub name.
 
 ```sh
 git clone https://github.com/YOUR-USERNAME/tooldrawer.git

@@ -15,8 +15,10 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { cpus, platform, release } from "node:os";
 import { fileURLToPath } from "node:url";
+import { guardArgs } from "../args.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+guardArgs(null, import.meta);
 const argv = process.argv.slice(2);
 const flag = name => argv.includes("--" + name);
 const opt = (name, fallback) => { const i = argv.indexOf("--" + name); return i < 0 ? fallback : argv[i + 1]; };

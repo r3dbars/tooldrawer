@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { verifyVoice, voiceArgs, voiceQuery } from "../scripts/analytics/voice.mjs";
 import { report } from "../scripts/agent-report.mjs";
 
@@ -296,7 +297,7 @@ test("strict control receipts refuse a control that arrived before its take star
 
 test("the command line refuses unknown flags and unreadable input instead of falling back", async () => {
   const { spawnSync } = await import("node:child_process");
-  const script = new URL("../scripts/analytics/voice.mjs", import.meta.url).pathname;
+  const script = fileURLToPath(new URL("../scripts/analytics/voice.mjs", import.meta.url));
   const window = WINDOWS.nova.slice(0,2), rows = windowRows("nova");
   const cli = (argv,input = JSON.stringify(rows)) => spawnSync(process.execPath,[script,...argv],{input,encoding:"utf8"});
   const ok = cli(["nova",SHA,...window]);

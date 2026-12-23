@@ -174,6 +174,7 @@ export const proof = {
   mutations: [
     { id: "status-field-dropped", describe: "A Worker built from the live tag whose /api/status omits manifest_sha, served locally",
       env: { PROOF_SITE: "local" }, serve: { edits: [{ file: "src/worker/status.js", find: "    manifest_sha: sha,\n", replace: "" }] } },
+    // This edits a checkout of the newest live tag. Change the path to src/worker/mcp.js once a release has that file.
     { id: "tool-description-changed", describe: "A Worker built from the live tag with find_tool's description reworded, served locally",
       env: { PROOF_SITE: "local" }, serve: { edits: [{ file: "src/worker/index.js", find: "Search ToolDrawer's tools by the result the user wants.", replace: "Search ToolDrawer's tools." }] } },
     { id: "bundle-changed", describe: "A Worker built from the live tag with one extra statement in the panel bundle, served locally",

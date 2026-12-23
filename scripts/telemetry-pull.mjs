@@ -18,12 +18,12 @@
 //   CLOUDFLARE_API_TOKEN      (Keychain cloudflare-api-token)      cf-mcp, cf-worker-timing
 //       [CLOUDFLARE_ACCOUNT_ID]                                    found from the token when unset
 //       [CLOUDFLARE_WORKER]                                        cf-worker-timing script, default tooldrawer
-// Exit codes: 0 pulled, 1 failed or incomplete, 2 credential not set.
+// Exit codes: 0 pulled, 1 failed or incomplete, 2 credential not set or refused.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "./args.mjs";
 import { client, HOST, PROJECT } from "./posthog-publish.mjs";
 import { exportQuery } from "./analytics/export.mjs";
 import { MAX_EVENTS } from "./analytics/handoffs.mjs";
@@ -56,6 +56,8 @@ const CF_LIMIT = 2000;
 export class PullError extends Error {
   constructor(message, code = 1) { super(message); this.code = code; }
 }
+// The exit code for a failed request: a key the service refuses counts as one that is not set.
+const exitCode = status => status === 401 || status === 403 ? 2 : 1;
 
 // Each dataset names the query builder its reader already pairs with. `lag` is how far the
 // window ends before now, so freshness is judged against the window, not the wall clock.
@@ -167,7 +169,7 @@ export async function hogql(api, sql, { retries = 2, sleep = sleeper } = {}) {
       res = await api("POST", "query/", { query: { kind: "HogQLQuery", query: sql }, refresh: "force_blocking" });
     } catch (err) {
       if ((err.status >= 500 || err.status === undefined) && attempt < retries) { await sleep(2000 * (attempt + 1)); continue; }
-      throw new PullError("PostHog query failed: " + err.message);
+      throw new PullError("PostHog query failed: " + err.message, exitCode(err.status));
     }
     if (res?.error) throw new PullError("PostHog query failed: " + String(res.error).slice(0, 200));
     if (!Array.isArray(res?.columns) || !Array.isArray(res?.results)) throw new PullError("PostHog returned no columns or results");
@@ -242,7 +244,7 @@ export function edgeWindows(since, now) {
 
 async function getJson(fetch, url, token, what) {
   const res = await fetch(url, { headers: { Authorization: "Bearer " + token } });
-  if (!res.ok) throw new PullError(`${what} ${res.status}`, res.status === 401 || res.status === 403 ? 2 : 1);
+  if (!res.ok) throw new PullError(`${what} ${res.status}`, exitCode(res.status));
   return { body: await res.json(), headers: res.headers };
 }
 
@@ -348,7 +350,7 @@ async function cloudflareSql({ fetch, token, account, query }) {
   const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`, {
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "text/plain" }, body: query,
   });
-  if (!res.ok) throw new PullError(`Cloudflare Analytics Engine ${res.status}`, res.status === 401 || res.status === 403 ? 2 : 1);
+  if (!res.ok) throw new PullError(`Cloudflare Analytics Engine ${res.status}`, exitCode(res.status));
   const body = await res.json();
   if (!Array.isArray(body?.meta) || !Array.isArray(body?.data)) throw new PullError("Cloudflare returned no meta or data");
   return body;
@@ -409,7 +411,7 @@ export async function pullWorkerTiming(opts = {}, { env = process.env, fetch = g
       method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
       body: JSON.stringify({ query: WORKER_GRAPHQL, variables: { account, script, from, to } }),
     });
-    if (!res.ok) throw new PullError(`Cloudflare GraphQL ${res.status}`, res.status === 401 || res.status === 403 ? 2 : 1);
+    if (!res.ok) throw new PullError(`Cloudflare GraphQL ${res.status}`, exitCode(res.status));
     const body = await res.json();
     if (Array.isArray(body?.errors) && body.errors.length) {
       const denied = body.errors.some(e => /auth|permission|access/i.test(String(e?.message)));
@@ -552,7 +554,6 @@ export function parseArgs(argv) {
     else if (a === "--days") o.days = Number(value());
     else if (a === "--since") o.since = value();
     else if (a === "--qa-run") o.qaRun = value();
-    else if (a === "--help" || a === "-h") o.help = true;
     else if (a.startsWith("--")) throw new PullError("Unknown option " + a);
     else if (o.dataset) throw new PullError("Give one dataset");
     else o.dataset = a;
@@ -565,7 +566,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log, error = deps.error ?? console.error;
   let o;
   try { o = parseArgs(argv); } catch (err) { error(err.message + "\n" + USAGE); return 1; }
-  if (o.help) { log(USAGE); return 0; }
   if (o.list) {
     for (const [name, d] of Object.entries(DATASETS)) log(`${name.padEnd(15)} ${d.source.padEnd(11)} ${d.reader}`);
     return 0;
@@ -582,6 +582,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("telemetry:pull", USAGE);
   main().then(code => { process.exitCode = code; });
 }

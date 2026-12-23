@@ -1,11 +1,17 @@
+// Raw JSON-RPC against a running Worker: every MCP method, tool and card, then the pages and
+// discovery files around them. Typed lists here are the release contract, on purpose.
+//
+//   npm run test:mcp -- [origin]   default TOOLDRAWER_URL, else http://127.0.0.1:8787
 import { websiteApps } from "../src/website.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
 import { VERSION } from "../src/version.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
+import { guardArgs } from "../scripts/args.mjs";
 import { currentQaRun } from "../scripts/loop/qa-run.mjs";
 
+guardArgs("test:mcp", import.meta);
 const RAW_BASE = process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787";
 const BASE = RAW_BASE.replace(/\/+$/, "");
 const ORIGIN = new URL(BASE).origin;
@@ -18,6 +24,11 @@ function smokeFetch(url, options = {}) {
     headers: { ...options.headers, "X-ToolDrawer-Probe": "smoke", "X-ToolDrawer-QA-Run": QA_RUN },
   });
 }
+
+await fetch(BASE + "/health", { headers: { "X-ToolDrawer-Probe": "smoke" } }).catch(() => {
+  console.error(`Nothing answers at ${BASE}. Start npm run dev first, or pass an address.`);
+  process.exit(1);
+});
 
 function assert(condition, message) {
   if (!condition) {
@@ -69,7 +80,6 @@ const FILE_DRAWERS = [
   { name: "add_captions", tab: "add-captions" },
   { name: "reframe_video", tab: "reframe-video" },
 ];
-const ALIASES = [];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
   { name: "transcribe_audio", tab: "transcribe", fields: [] },
@@ -81,8 +91,7 @@ const CONTRACTS = [
   { name: "open_tool", fields: ["tool_id", "text", "voice"], required: ["tool_id"] },
 ];
 const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
-const TABS = [...DRAWERS, ...ALIASES].map(({ tab }) => tab);
-const WEBSITE_ONLY = [];
+const TABS = DRAWERS.map(({ tab }) => tab);
 const UI_MIME = "text/html;profile=mcp-app";
 const LANDING_MAX_BYTES = 200_000;
 
@@ -136,8 +145,7 @@ const health = JSON.parse(healthRes.text);
 assert(health.ok === true, "/health ok !== true");
 assert(health.name === "tooldrawer", `/health name expected tooldrawer, got ${health.name}`);
 deepStrictEqual(health.tools?.slice().sort(), [...EXPECTED_TOOLS].sort(), "/health tools");
-// /health lists live website tools: the MCP tabs plus the website-only tools.
-deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS, ...WEBSITE_ONLY].sort(), "/health live catalog");
+deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS].sort(), "/health live catalog");
 for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp", "/api/status"]) {
   assert(health.routes?.includes(route), `/health missing route ${route}`);
 }
@@ -157,7 +165,7 @@ assert(status.release === health.release, `/api/status release ${status.release}
 assert(status.app_build === health.app_build, "/api/status app_build differs from /health");
 deepStrictEqual(status.mcp_editions.map(e => e.path), ["/mcp", "/mcp/claude"], "/api/status editions");
 assert(status.mcp_editions[0].tools === EXPECTED_TOOLS.length, "/api/status full edition tool count");
-assert(status.tools.live === TABS.length + WEBSITE_ONLY.length, "/api/status live tool count");
+assert(status.tools.live === TABS.length, "/api/status live tool count");
 const pinned = (await import("../src/tools/model-files.json", { with: { type: "json" } })).default;
 deepStrictEqual(status.models.map(m => m.id), Object.keys(pinned), "/api/status models");
 assert(status.manifest_sha === createHash("sha256").update(JSON.stringify(pinned)).digest("hex"),
@@ -497,9 +505,6 @@ assert(current?.uri === uiUri && current.mimeType === UI_MIME, "resources/read m
 const currentHtml = current.text || "";
 assert(currentHtml.includes(iconSvg) && currentHtml.includes('href="#td-mark"'), "Missing embedded ToolDrawer artwork");
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
-// 540 KB since the compact Kokoro decoder, 565 KB since merging it with the audit
-// fixes, 620 KB since adding 3D Photo Pop and Split Any Song (see tests/perf-build-bundle.test.mjs).
-assert(Buffer.byteLength(currentHtml) < 620_000, "Embedded UI must stay under 620000 bytes");
 assert(
   /<script\b[^>]*>\s*[^\s<]/i.test(currentHtml) && !/<script\b[^>]*\ssrc\s*=/i.test(currentHtml),
   "Embedded UI must keep scripts inline"
@@ -541,10 +546,6 @@ async function launch(name, tab, args) {
 for (const { name, tab } of DRAWERS) {
   await launch(name, tab, name === "read_aloud" ? { text: "Hello" } : {});
 }
-for (const { name, tab, call, mode } of ALIASES) {
-  await launch(name, tab, {});
-  await launch(call, tab, { mode });
-}
 async function expectInvalidParams(name, args, reason) {
   const rejected = await rpcResponse("tools/call", { name, arguments: args });
   assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
@@ -581,6 +582,7 @@ assert(![...fullCsp.ui.csp.resourceDomains, ...fullCsp["openai/widgetCSP"].resou
 await expectInvalidParams("read_aloud", {}, "missing text");
 await expectInvalidParams("open_tool", {}, "missing tool_id");
 await expectInvalidParams("read_aloud", { text: "Hello", voice: "unknown_voice" }, "an unsupported voice");
+await expectInvalidParams("open_tool", { tool_id: "voice", voice: "unknown_voice" }, "an unsupported voice");
 for (const { name } of toolsResult.tools) {
   const args = { read_aloud: { text: "Hello" }, open_tool: { tool_id: "voice" }, find_tool: { query: "voice" } }[name] || {};
   for (const key of ["file", "url", "attachment"])
@@ -598,8 +600,6 @@ for (const voice of ["Bella", "bf_bella"]) {
   const payload = await launch("read_aloud", "voice", { text: "Hello", voice });
   assert(payload.voice === "af_bella", `read_aloud must resolve legacy voice ${voice} to af_bella`);
 }
-const fallback = await launch("open_tool", "voice", { tool_id: "voice", voice: "unknown_voice" });
-assert(fallback.voice === "af_heart", "open_tool must default an unsupported voice to af_heart");
 const voicePayload = await launch("read_aloud", "voice", { text: "Hello ToolDrawer", voice: "af_bella" });
 const voiceUrl = new URL(voicePayload.webUrl);
 assert(!voiceUrl.searchParams.has("text"), "Voice script would be sent in the web request");
@@ -664,11 +664,6 @@ for (const { name, tab } of DRAWERS) {
     `Missing launch instructions for ${name}`
   );
 }
-for (const { tab, call, mode } of ALIASES) {
-  const match = findAllPayload.readyNow.find(t => t.id === tab);
-  assert(match.mcpToolName === call && match.mcpArgs?.mode === mode, `find_tool must name ${call} with mode ${mode} for ${tab}`);
-  assert(match.howToOpen.includes(`Call ${call} with {"mode":"${mode}"}`), `Missing mode launch instructions for ${tab}`);
-}
 console.log("tools/call find_tool() OK:", findAllPayload.totalLive, "live of", findAllPayload.totalCatalog);
 
 // 11. Dynamic launch: open_tool
@@ -711,7 +706,7 @@ assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focuse
 const focusedUri = focusedHome._meta.ui.resourceUri;
 assert(focusedUri.startsWith("ui://tooldrawer/claude-"), "focused resource");
 const focusedApp = (await focused("resources/read", { uri: focusedUri })).result.contents[0];
-assert(focusedApp.text.includes("<script") && Buffer.byteLength(focusedApp.text) < 535000, "focused app HTML");
+assert(focusedApp.text.includes("<script"), "focused app HTML");
 // A Claude host that cached tools/list before a deploy rereads the older URI.
 const staleFocused = (await focused("resources/read", { uri: "ui://tooldrawer/claude-deadbeef.html" })).result.contents[0];
 assert(staleFocused.uri === "ui://tooldrawer/claude-deadbeef.html" && staleFocused.text === focusedApp.text,

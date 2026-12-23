@@ -29,8 +29,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import os from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { readArgs, refuse } from "../args.mjs";
+import { fileURLToPath } from "node:url";
+import { isMain, readArgs, refuse } from "../args.mjs";
 import { SCORES_DIR, readScores } from "./contracts.mjs";
 import { budgetFor } from "./budgets.mjs";
 import { loopHome, storeDir } from "./history.mjs";
@@ -265,10 +265,7 @@ export function renderTargetBrief(c) {
     `| headroom | ${pct(c.margin)}${c.failing ? " (failing)" : ""} |`,
     "",
     ...(c.notes ? [c.notes, ""] : []),
-    "## Reproduce",
-    "",
-    "```sh", c.repro, "```",
-    "",
+    ...(c.repro ? ["## Reproduce", "", "```sh", c.repro, "```", ""] : []),
     "## Score",
     "",
     "```sh", c.score, "```",
@@ -289,7 +286,7 @@ export function renderTargetBrief(c) {
     "1. The runner records scores on the base commit and on your fix commit, then runs `npm run score -- compare <base> <head>`.",
     `2. Must improve: \`${c.metric}\` moves ${dir} past the run-to-run spread of its repeats and by at least ${+(MIN_TARGET_GAIN * 100).toFixed(2)}% of its base value (loop:fix --target). Budgets bound regressions on other keys, not this gain: a small, real move counts.`,
     "3. Must not regress: every other score key (check, tool, metric, host) holds or improves. A skipped score is not a pass.",
-    "4. The repro command above passes on your change, and so does `npm run check:fast`.",
+    c.repro ? "4. The repro command above passes on your change, and so does `npm run check:fast`." : "4. `npm run check:fast` passes on your change.",
     "5. Improve the tool itself. Changing queries, fixtures, references, thresholds or budgets to move the number is not a fix.",
     ...(c.guards ? [`6. Held out: ${c.guards === 1 ? "a guard check" : c.guards + " guard checks"} built from other cases and scored the same way, after you stop, must be no worse than on the base. You never see them. A change that only fits the cases above fails there.`] : []),
     "",
@@ -624,7 +621,7 @@ export function optionsFrom(flags) {
     port: flags.port, base: flags.base, model: flags.model, agentCmd: flags["agent-cmd"] && resolve(flags["agent-cmd"]) };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const flags = readArgs("loop:auto", USAGE, FLAGS);
   let o;
   try { o = optionsFrom(flags); } catch (error) { refuse(error.message, USAGE); }

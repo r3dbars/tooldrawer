@@ -2,14 +2,13 @@
 // The outcome holds fixed labels only: never the person's text, files, file
 // names, transcripts or error messages. Sending the result itself stays an
 // explicit Send to chat. Hosts without ui/update-model-context get nothing.
-import { classifyError, ERROR_CODES, ERROR_STAGES } from "../telemetry/vocab.js";
+import { classifyError, ERROR_CODES, ERROR_STAGES, RUN_MARK_STAGES } from "../telemetry/vocab.js";
 
 export const OUTCOME_STATUSES = ["ok", "failed", "cancelled"];
 export const MS_BANDS = ["under_1s", "1_5s", "5_30s", "30s_2m", "2_10m", "over_10m"];
 export const OUTPUT_KINDS = ["text", "audio", "image", "video", "file", "none"];
-// Where a failed run stopped: an error stage, or the shell's own split between
-// loading the input (`load`) and working on it (`work`).
-export const OUTCOME_STAGES = [...ERROR_STAGES, "load", "work"];
+// Where a failed run stopped: an error stage, or the last stage the run reached.
+export const OUTCOME_STAGES = [...ERROR_STAGES, ...RUN_MARK_STAGES];
 // The key the outcome uses in structuredContent and _meta.
 export const OUTCOME_KEY = "tooldrawer_run";
 export const OUTCOME_META = "tooldrawer/run-outcome";
@@ -21,7 +20,7 @@ const LABEL = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const CODES = new Set(ERROR_CODES);
 const STAGES = new Set(OUTCOME_STAGES);
 const KINDS = new Set(OUTPUT_KINDS);
-// run_finished actions (src/worker/observability.js) to the three statuses.
+// run_finished actions (src/worker/event-schema.js) to the three statuses.
 const STATUS = {
   __proto__: null,
   ready: "ok", step_complete: "ok", empty: "ok",

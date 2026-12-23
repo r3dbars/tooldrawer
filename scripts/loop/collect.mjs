@@ -17,10 +17,9 @@ import { execFileSync } from "node:child_process";
 import { benchScores } from "../bench/scores.mjs";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { guardArgs, isMain } from "../args.mjs";
 import { score, validateScore, appendScores, envLabels, LABEL, SCORES_DIR } from "./contracts.mjs";
-import { quality } from "../bench/scorecard.mjs";
 import { checkLatency, gate, MODES } from "../voice/gate.mjs";
 import { flowLabel, toolsFor } from "../qa/flows.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
@@ -37,7 +36,6 @@ const slug = (s, fallback) => {
   const v = String(s ?? "").toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
   return LABEL.test(v) ? v : fallback;
 };
-const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
 
 // Shared score builder for one report: fixes commit, time and host, optionally the environment
@@ -253,6 +251,7 @@ export function fromLocalPackage(report, { git } = {}) {
   if (!["pass", "fail"].includes(report.result)) bad("local-package report", "unfinished run (no result)");
   const env = report.environment;
   const s = builder({ git, at: time(report.finishedAt ?? report.startedAt, "local-package time"),
+    run_id: report.options?.["skip-models"] ? "quick" : "full",
     env: { os: env.platform, arch: env.arch, node: String(env.node ?? "").replace(/^v/, "") || null } });
   const out = [];
   for (const [i, p] of report.perf.entries()) {
@@ -472,9 +471,8 @@ export function main(argv, { log = console.log, error = console.error, tools } =
   try {
     ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
       all: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" }, dir: { type: "string" },
-      commit: { type: "string" }, help: { type: "boolean", short: "h" } } }));
+      commit: { type: "string" } } }));
   } catch (e) { error(e.message + "\n\n" + USAGE); return 2; }
-  if (values.help) { log(USAGE); return 0; }
   const [kind, ...paths] = positionals;
   if (values.all ? positionals.length : !kind) { error(USAGE); return 2; }
   if (values.commit && !/^[0-9a-f]{7,40}$/.test(values.commit)) { error("--commit needs a git sha"); return 2; }
@@ -506,7 +504,8 @@ export function main(argv, { log = console.log, error = console.error, tools } =
   return errors.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("score:collect", USAGE);
   const argv = process.argv.slice(2);
   // Browser QA scores name tools from the registry; load it only when QA reports are read.
   const tools = argv.includes("qa") || argv.includes("--all")

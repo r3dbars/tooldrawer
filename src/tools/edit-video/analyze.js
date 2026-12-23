@@ -47,7 +47,7 @@ export async function analyze(pcm, post, signal, { wordsOnly = false, preloadOnl
           if (preloadOnly) loads.note({ model: "speech", stage: "ready" });
           return resolve(data.result);
         }
-        if (data.message?.type === "words" && data.message.words?.length) loads.heard();
+        if (data.message?.type === "words" && data.message.words?.length) loads.firstResult();
         try {
           post(data.message);
         } catch (error) {

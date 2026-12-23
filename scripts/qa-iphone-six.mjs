@@ -18,7 +18,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "./args.mjs";
 import { sampleTrack, trimPadding } from "../src/tools/edit-video/sample.js";
 import { websiteApps } from "../src/website.js";
 import { currentQaRun } from "./loop/qa-run.mjs";
@@ -714,12 +715,12 @@ export const FLOWS = {
     await s.until(`!${$(".output", ".inert")}`, 10000);
     // Follow the other person in the first scene, as someone correcting the choice would.
     row.step = "pick a face";
-    await tapButton(s, "reframe-video", "Show framing");
+    await tapButton(s, "reframe-video", "Framing");
     const face = main + ' .rf-people [aria-label="Follow the person on the right"]';
     await s.until(`document.querySelector(${JSON.stringify(face)})`, 20000);
     await s.click(face);
-    row.picked = await s.js(`return ${$(".rf-note", ".textContent")} === "This scene now follows the person on the right."`);
-    await tapButton(s, "reframe-video", "Show framing");
+    row.picked = await s.js(`return ${$(".rf-note", ".textContent")} === "Section 1 now follows the person on the right."`);
+    await tapButton(s, "reframe-video", "Preview");
     row.step = "preview";
     const label = `document.querySelector(${JSON.stringify(play)})?.getAttribute("aria-label")`;
     await s.click(play);
@@ -763,7 +764,8 @@ export const FLOWS = {
   },
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   runTools().then(r => console.log(JSON.stringify(r, null, 2)), e => {
     console.error(String(e?.message || e).split("\n")[0]);
     process.exitCode = 1;

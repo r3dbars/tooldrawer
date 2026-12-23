@@ -15,7 +15,7 @@ const isTimeout = err => err?.code === "REQUEST_TIMEOUT" || err?.code === -32001
 
 export function watchPanel(app, api = {}, env = globalThis) {
   const { panelEvent, reportError, onDiagnostic, diagnosticSummary, hostApp, canCompile } = api;
-  // embedded.js passes host-input.js reportHostError, which adds the host
+  // embedded.js passes reportHostError (host-error.js), which adds the host
   // reason (host_timeout, host_unsupported) to the original error.
   const reportHost = api.reportHostError ?? ((err, data) => reportError?.("host", err, data));
   const safe = fn => (...args) => { try { return fn(...args); } catch {} };

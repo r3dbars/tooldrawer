@@ -18,7 +18,7 @@ flowchart TD
 ## Follow a voice memo
 
 1. **Find the tool.** The [website list](../src/website.js) gives Speech to Text its name. The [registry](../src/tools/registry.js) connects `transcribe` to `/transcribe` and the hosted call `transcribe_audio`. The [catalog](../src/worker/catalog.js) supplies the Worker with the tool definition.
-2. **Open the panel.** The [Worker](../src/worker/index.js) handles `tools/call`. Try `transcribe_audio` with `{}`. The reply tells the client which panel to show and includes a `webUrl`. No recording has changed hands. The [embedded app](../src/ui/embedded.js) handles the chat side.
+2. **Open the panel.** The [MCP server](../src/worker/mcp.js) handles `tools/call`. Try `transcribe_audio` with `{}`. The reply tells the client which panel to show and includes a `webUrl`. No recording has changed hands. The [embedded app](../src/ui/embedded.js) handles the chat side.
 3. **Choose the recording.** The [transcription panel](../src/tools/transcribe.js) accepts a file or microphone input. Trace long clips through [chunk handling](../src/tools/transcribe-chunks.js) and model execution through the [engine runtime](../src/tools/engine-runtime.js). The original stays available for replay.
 4. **Check the words.** Listen to the number or name you care about. Edit the transcript, copy it or download TXT. If you send text to chat, it can become part of the assistant’s context. Saving through a host can also give it the exported file.
 

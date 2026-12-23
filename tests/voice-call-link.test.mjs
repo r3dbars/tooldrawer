@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { verifyVoice, voiceArgs } from "../scripts/analytics/voice.mjs";
 
 const SHA = "e".repeat(40), FROM = "2026-12-14T23:00:00Z", TO = "2026-12-14T23:10:00Z";
@@ -193,7 +194,7 @@ test("--require-link is a strict, optional flag that the inspect recipe refuses"
   assert.throws(() => verify("nova", receipts("nova"), {link: "yes"}), /link must be true or false/);
 
   const { spawnSync } = await import("node:child_process");
-  const script = new URL("../scripts/analytics/voice.mjs", import.meta.url).pathname;
+  const script = fileURLToPath(new URL("../scripts/analytics/voice.mjs", import.meta.url));
   const cli = (argv, rows) => spawnSync(process.execPath, [script, ...argv], {input: JSON.stringify(rows), encoding: "utf8"});
   const pass = cli(["nova", ...window, "--require-link"], receipts("nova"));
   assert.equal(pass.status, 0, pass.stderr);

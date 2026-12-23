@@ -2,7 +2,7 @@
 // against it, on both hosted endpoints. Hosts such as the MCP SDK client reject a
 // result that does not match, so a drift here breaks real clients. The test runs
 // each result through the two validators the SDK ships (Ajv and cfworker) and
-// also checks that every returned field is documented in the schema.
+// also checks that the schema documents every returned field and no other.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -47,23 +47,18 @@ function cases(tool, liveIds) {
 for (const path of ["/mcp", "/mcp/claude"]) {
   test(`${path}: every tools/call result validates against its outputSchema`, { skip: !built && "run npm run build:ui first" }, async () => {
     const { TOOLS_CATALOG } = await import("../src/worker/catalog.js");
-    // The hosted endpoint omits some live website tools (src/edition.js hostedMcpOmits).
-    const { hostedMcpOmits } = await import("../src/edition.js");
-    const liveIds = TOOLS_CATALOG.filter((t) => t.status === "live" && !hostedMcpOmits.includes(t.id)).map((t) => t.id);
+    const liveIds = TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id);
     const { result } = await rpc(path, "tools/list");
     let checked = 0;
     for (const tool of result.tools) {
       const schema = tool.outputSchema;
       assert.equal(schema?.type, "object", `${tool.name} declares an object outputSchema`);
       const compiled = validators.map(([name, v]) => [name, v.getValidator(schema)]);
+      const unused = new Set(Object.keys(schema.properties));
       for (const args of cases(tool, liveIds)) {
         const reply = await rpc(path, "tools/call", { name: tool.name, arguments: args });
         const label = `${path} ${tool.name} ${JSON.stringify(args)}`;
-        if (reply.error) {
-          // Only open_tool may refuse here: the focused edition rejects tools it does not serve.
-          assert.ok(tool.name === "open_tool" && path === "/mcp/claude", `${label} failed: ${reply.error.message}`);
-          continue;
-        }
+        assert.ok(!reply.error, `${label} failed: ${reply.error?.message}`);
         const sc = reply.result.structuredContent;
         assert.ok(sc && typeof sc === "object" && !reply.result.isError, `${label} returns structuredContent`);
         for (const [name, check] of compiled) {
@@ -72,8 +67,10 @@ for (const path of ["/mcp", "/mcp/claude"]) {
         }
         const undocumented = Object.keys(sc).filter((key) => !Object.hasOwn(schema.properties, key));
         assert.deepEqual(undocumented, [], `${label} returns fields its outputSchema does not document`);
+        for (const key of Object.keys(sc)) unused.delete(key);
         checked++;
       }
+      assert.deepEqual([...unused], [], `${path} ${tool.name} documents fields that no result here returns. Remove them, or add a case that returns them`);
     }
     assert.ok(checked >= result.tools.length, `checked ${checked} results`);
   });

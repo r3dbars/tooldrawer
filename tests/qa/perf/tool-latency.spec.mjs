@@ -6,7 +6,7 @@
 // like a person finding a file.
 // Remote libraries and weights are replayed from dist/perf-net so network
 // speed does not mask local work. Results go to dist/perf-tools/<label>.json.
-import { test, expect, rpc, localMedia } from "../fixture.mjs";
+import { test, rpc, localMedia } from "../fixture.mjs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -54,33 +54,6 @@ async function replay(route) {
   return route.fulfill({ status: 200, headers, body: readFileSync(store + name + ".bin") });
 }
 
-// Follow-up actions that run the tool's model after the sample opens.
-const click = name => async panel => panel.getByRole("button", { name, exact: true }).first().click();
-const search = term => [async panel => {
-  await panel.locator(".wf-input").fill(term);
-  await panel.getByRole("button", { name: "Search", exact: true }).click();
-}, click("Related wording")];
-const steps = {
-  erase: [async (panel, page) => {
-    const box = await panel.locator("canvas.brush").boundingBox();
-    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, { steps: 6 });
-    await page.mouse.up();
-    await panel.getByRole("button", { name: "Erase", exact: true }).click();
-  }],
-  compare: [click("Compare versions")],
-  "client-check": [click("Check names")],
-  "fit-thread": [click("Find excerpts")],
-  cluster: [click("Group notes")],
-  "find-source": search("installation"),
-  "find-screenshot": search("lemon"),
-  "compare-estimates": [click("Related wording")],
-  grab: [click("Select here")],
-  handwriting: [click("Read line")],
-  whiteboard: [click("Straighten")],
-  "support-ticket": [click("Build report")],
-};
 // Time in the tool's own frame, from the button click to the next frame in
 // which the work is finished. Playwright's retrying assertions poll too coarsely.
 async function arm(frame) {
@@ -91,23 +64,14 @@ async function arm(frame) {
     }, { capture: true });
   });
 }
-async function settled(frame, id, output) {
-  const handle = await frame.waitForFunction(([id, output]) => {
+async function settled(frame, id) {
+  const handle = await frame.waitForFunction(id => {
     const panel = document.querySelector('[data-panel="' + id + '"]');
     const busy = !panel?.querySelector("progress")?.hidden;
-    if (busy || window.__clicked == null || (output && !panel.querySelector(".output")?.childElementCount)) return false;
+    if (busy || window.__clicked == null || !panel.querySelector(".output")?.childElementCount) return false;
     return performance.now() - window.__clicked;
-  }, [id, output], { polling: "raf", timeout: 300_000 });
+  }, id, { polling: "raf", timeout: 300_000 });
   return Math.round(await handle.jsonValue());
-}
-async function runSteps(id, panel, page, frame) {
-  const timed = [];
-  for (const step of steps[id] || []) {
-    await arm(frame);
-    await step(panel, page);
-    timed.push(await settled(frame, id, false));
-  }
-  return timed;
 }
 const median = list => list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : undefined;
 
@@ -238,12 +202,11 @@ test.describe("tool latency", () => {
       const runSample = async () => {
         await arm(frame());
         await sample.click();
-        return settled(frame(), id, true);
+        return settled(frame(), id);
       };
       row.open = await open();
       if (think) await page.waitForTimeout(think);
       row.result.push(await runSample());
-      if (steps[id]) row.steps = await runSteps(id, panel, page, frame());
       row.note = (await panel.locator(".readout .note").textContent()) || undefined;
       row.output = createHash("sha256").update(await panel.locator(".output").innerText()).digest("hex").slice(0, 16);
       const save = panel.getByRole("button", { name: /^Save/ }).first();
@@ -263,7 +226,6 @@ test.describe("tool latency", () => {
         await sample.waitFor();
         if (think) await page.waitForTimeout(think);
         row.warm.push(await runSample());
-        if (steps[id]) (row.warmSteps ??= []).push(await runSteps(id, panel, page, frame()));
         (row.warmOutputs ??= []).push(createHash("sha256").update(await panel.locator(".output").innerText()).digest("hex").slice(0, 16));
       }
       row.warmMedian = median(row.warm);
@@ -273,14 +235,12 @@ test.describe("tool latency", () => {
         row.reopen = await open();
         if (think) await page.waitForTimeout(think);
         row.return = await runSample();
-        if (steps[id]) row.returnSteps = await runSteps(id, panel, page, frame());
         row.returnOutput = createHash("sha256").update(await panel.locator(".output").innerText()).digest("hex").slice(0, 16);
         if (row.exportHash) {
           const file = await exported(() => save.click()).catch(() => null);
           row.returnExportHash = file && createHash("sha256").update(file.bytes).digest("hex").slice(0, 16);
         }
       }
-      if (row.warmSteps) row.warmStepsMedian = row.warmSteps[0].map((_, i) => median(row.warmSteps.map(s => s[i])));
       results[id] = row;
       console.log(id, JSON.stringify(row));
     });

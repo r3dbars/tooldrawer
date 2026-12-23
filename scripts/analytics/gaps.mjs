@@ -3,7 +3,9 @@
 // opt-in web search misses (td_action_taken with action "search_empty").
 // Output holds aggregate counts, shares and allowlisted categories from
 // intentCategories only: never uuids, distinct ids, tool ids, timestamps or raw text.
-import { pathToFileURL } from "node:url";
+//
+//   node scripts/analytics/gaps.mjs events.json
+import { guardArgs, isMain, refuse } from "../args.mjs";
 import { intentCategories } from "../../src/tools/intent-category.js";
 
 export const CATEGORIES = Object.freeze([...intentCategories]);
@@ -141,13 +143,10 @@ export function gaps(events) {
   return { rows, mcp, web, comparison };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const { readFile } = await import("node:fs/promises");
-  const file = process.argv[2];
-  if (!file) {
-    console.error("usage: node scripts/analytics/gaps.mjs events.json");
-    process.exit(2);
-  }
+  const file = process.argv[2] || refuse("Name the file of exported events.", import.meta);
   const data = JSON.parse(await readFile(file, "utf8"));
   console.log(JSON.stringify(gaps(Array.isArray(data) ? data : data.results), null, 2));
 }

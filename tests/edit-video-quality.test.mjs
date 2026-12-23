@@ -1,6 +1,6 @@
 // Edit Video's quality metrics (scripts/bench/tasks/edit-video-refs.mjs), checked offline with
 // made-up sound lengths. The benchmark that speaks the scripts and runs the models is
-// `npm run bench:models -- --run edit-video`; it needs Chrome and about 600 MB of downloads.
+// `npm run bench:models -- --run edit-video`; it needs Chrome and about 580 MB of downloads.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";

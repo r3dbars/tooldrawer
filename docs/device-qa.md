@@ -93,7 +93,7 @@ npm run proof -- --only iphone-files
 npm run proof -- --mutate-only --only iphone-files
 ```
 
-The proof starts its own `safaridriver -p 51964` and stops only that process. It marks reports as an audit probe the same way as the `iphone-six` proof. Each mutation corrupts the result inside the page while keeping its size, corners and levels, so only the comparison with the known answer can catch it. Speech to Text drops every second word, Background Remover moves the cutout 12% to the right, Clean Up Audio mixes −36 dBFS noise back in or muffles the speech through a 300 Hz low-pass, and Image Upscaler draws its result 3 px off or one row short. The receipt, the generated inputs and the saved files sit in `dist/proof/<stamp>/iphone-files/`, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-files.mjs`; `IPHONE_FILES_ONLY=cutout,upscale` runs a subset.
+The proof starts its own `safaridriver -p 51964` and stops only that process. It marks reports as an audit probe the same way as the `iphone-six` proof. Each mutation corrupts the result inside the page while keeping its size, corners and levels, so only the comparison with the known answer can catch it. Speech to Text drops every second word, Background Remover moves the cutout 12% to the right, Clean Up Audio mixes −36 dBFS noise back in or muffles the speech through a 300 Hz low-pass, and Image Upscaler draws its result one input pixel off or one row short. The receipt, the generated inputs and the saved files sit in `dist/proof/<stamp>/iphone-files/`, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-files.mjs`; `IPHONE_FILES_ONLY=cutout,upscale` runs a subset.
 
 ## A dropped voice download on a physical iPhone
 
@@ -139,7 +139,7 @@ Speech to Text runs Moonshine in plain JavaScript there (`src/tools/moonshine-js
 - [ ] **Text to Speech.** Play Draft check, switch mid-generation to Pitch and play again. Hear only Pitch. Pause, resume, save and replay the WAV in Files. Time tap to audible speech before and after reload.
 - [ ] **Layout.** Edit with keyboard open, rotate, background and return. Verify draft, playback, save and tool switcher remain accessible.
 - [ ] **Speech to Text.** Deny microphone access. Run the sample and compare opening words. Allow recording, capture synthetic speech, stop and verify microphone release.
-- [ ] **Model runtime.** Record the backend, cold or cached start and time to first audible word. Reload and confirm the cached run downloads nothing new. On a phone with WebGPU, choose **CPU · 35 MB** under Change voice → Advanced settings, repeat and compare. Turn on data saver and confirm nothing downloads before Play.
+- [ ] **Model runtime.** Record the backend, cold or cached start and time to first audible word. Reload and confirm the cached run downloads nothing new. Turn on data saver and confirm nothing downloads before Play.
 - [ ] **Clean Up Audio.** Run the sample. Switch between Original and Cleaned mid-sentence. Save the WAV, play it from Files and check that it is as long as the original.
 - [ ] **Background Remover.** Run the sample. Check the edges on White and on Dark. Save the transparent PNG and reopen it over another color.
 - [ ] **Image Upscaler.** Run the sample. Compare Original and Enhanced. Save the PNG and check it is four times as wide, or three times in a chat panel.

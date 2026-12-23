@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { plan, publish, contains, saveable } from "../scripts/posthog-publish.mjs";
 import * as people from "../scripts/people-dashboard.mjs";
 import { ADOPTION_FILTERS, ADOPTION_SQL } from "../scripts/posthog-scope.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 
 test("every definition has one name, a dashboard and a description PostHog accepts", () => {
   const { boards, insights } = plan();

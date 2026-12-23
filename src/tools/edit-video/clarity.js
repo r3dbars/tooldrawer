@@ -5,6 +5,7 @@
 // the device: clarity-graph.json holds the graph and says where each weight
 // goes. scripts/pack-clarity.mjs writes that file.
 import { cachedModel } from "../cached-model.js";
+import { download, fault } from "./download.js";
 import origin from "./clarity-origin.json" with { type: "json" };
 import graph from "./clarity-graph.json" with { type: "json" };
 
@@ -16,11 +17,7 @@ export const CLARITY_URL = `https://huggingface.co/${repo}/resolve/${revision}/$
 export const CLARITY_BYTES = file.bytes;
 
 const DOWNLOAD_SHARE = 0.9; // of the progress bar
-const STALLED_MS = 12000;
 const PAUSE_BYTES = 8 * 1024 * 1024;
-
-// Messages contain "download" and never a URL or file name (docs/model-delivery.md).
-const fault = (message, code, status) => Object.assign(Error(message), status ? { code, status } : { code });
 
 async function sha256(bytes) {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -39,7 +36,7 @@ export async function loadClarity(signal, progress, note) {
   report(0);
   const integrity = "sha256-" + btoa(String.fromCharCode(...file.sha256.match(/../g).map(x => parseInt(x, 16))));
   const weights = await cachedModel(CLARITY_URL, integrity, file.bytes, signal,
-    () => download(signal, fraction => report(fraction * DOWNLOAD_SHARE)), CLARITY_CACHE, note);
+    () => download(CLARITY_URL, file, signal, fraction => report(fraction * DOWNLOAD_SHARE)), CLARITY_CACHE, note);
   report(DOWNLOAD_SHARE);
   const model = await rebuildClarity(weights, graph, signal,
     fraction => report(DOWNLOAD_SHARE + fraction * (0.99 - DOWNLOAD_SHARE)));
@@ -47,62 +44,6 @@ export async function loadClarity(signal, progress, note) {
   signal?.throwIfAborted();
   report(1);
   return model;
-}
-
-// One more try for a lost connection, a busy host or damaged bytes.
-async function download(signal, report) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await transfer(signal, report, attempt);
-    } catch (error) {
-      signal?.throwIfAborted();
-      if (attempt || error.status < 500) throw error;
-      await new Promise(resolve => setTimeout(resolve, 500));
-      signal?.throwIfAborted();
-    }
-  }
-}
-
-async function transfer(signal, report, attempt) {
-  const controller = new AbortController();
-  const cancel = () => controller.abort(signal.reason);
-  signal?.addEventListener("abort", cancel, { once: true });
-  let timer;
-  const waiting = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => controller.abort(fault("Model download timed out", "timeout")), STALLED_MS);
-  };
-  try {
-    waiting();
-    const response = await fetch(CLARITY_URL, {
-      credentials: "omit", referrerPolicy: "no-referrer", signal: controller.signal,
-      cache: attempt ? "reload" : "default",
-    });
-    if (!response.ok || !response.body) {
-      throw fault("Model download failed with HTTP " + response.status, "fetch_failed", response.status);
-    }
-    const reader = response.body.getReader(), bytes = new Uint8Array(file.bytes);
-    let used = 0;
-    for (;;) {
-      waiting();
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (used + value.length > bytes.length) throw fault("Unexpected model download size", "size_mismatch");
-      bytes.set(value, used);
-      used += value.length;
-      report(used / bytes.length);
-    }
-    clearTimeout(timer);
-    if (used !== bytes.length) throw fault("Incomplete model download", "truncated");
-    if (await sha256(bytes) !== file.sha256) throw fault("Corrupt model download: checksum mismatch", "hash_mismatch");
-    return bytes;
-  } catch (error) {
-    controller.abort(error); // Stops a body nobody will read. No effect once finished.
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", cancel);
-  }
 }
 
 let floats; // The 32-bit pattern of every 16-bit float.

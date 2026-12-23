@@ -15,13 +15,14 @@
 //
 // Heavy: it starts a local Worker and Chrome. Run it in a heavy-job slot with your own QA_PORT.
 // Exits 0 when every pair matches, 1 when any pair differs or a surface failed, 2 on bad arguments
-// or when they select no case.
+// or when they leave no case with two surfaces.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { guardArgs, isMain } from "../args.mjs";
 import { surfaceMatrix, hostedSurfaces, surfacesOf } from "./inventory.mjs";
 import { PARITY_CASES, VARIANTS } from "./cases.mjs";
 import { buildInputs } from "./inputs.mjs";
@@ -42,9 +43,9 @@ export async function plan({ tools, surfaces, variants = Object.keys(VARIANTS) }
   for (const row of matrix) for (const variant of variants) {
     const c = VARIANTS[variant][row.tool];
     if (!c || (tools && !tools.includes(row.tool))) continue;
-    // A pageOnly case leaves out surfaces its tool has.
     const on = surfacesOf(row).filter(s => c.surfaces.includes(s) && (!surfaces || surfaces.includes(s)));
-    if (on.length) cases.push({ ...c, surfaces: on });
+    // One surface alone has nothing to agree with.
+    if (on.length > 1) cases.push({ ...c, surfaces: on });
   }
   const mcp = Object.fromEntries(matrix.filter(r => r.surfaces.panel || r.surfaces.directory).map(r => [r.tool, r.surfaces.panel ?? r.surfaces.directory]));
   return { cases, mcp };
@@ -81,7 +82,7 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
   const dir = join(ROOT, "dist", "parity-" + port);
   const p = await plan({ tools, surfaces, variants });
   // A run of nothing must not read as every pair matching.
-  if (!p.cases.length) { log("No cases selected. Change --tools, --surfaces or --variants.\n"); return 2; }
+  if (!p.cases.length) { log("No case has two surfaces to compare. Change --tools, --surfaces or --variants.\n"); return 2; }
   const again = opts["compare-only"];
   if (again && !existsSync(join(dir, "out"))) { log(`No kept results in ${dir}. Run with --keep first.\n`); return 2; }
   // A final assertion can fail after a surface has saved its file.
@@ -181,4 +182,7 @@ async function runSurfaces(p, { dir, port, tools, run_id, log }) {
   return failed;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(await main());
+if (isMain(import.meta)) {
+  guardArgs("parity", import.meta);
+  process.exit(await main());
+}

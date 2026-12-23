@@ -7,7 +7,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 const env = { MCP_POSTHOG: "on", POSTHOG_PROJECT_TOKEN: "phc_test", POSTHOG_REGION: "us" };
 const tools = [
   { name: "read_aloud", description: "Voice", inputSchema: { required: ["text"], properties: { text: {}, voice: {} } } },
-  { name: "transcribe_audio", description: "Transcribe", inputSchema: { properties: { youtube_url: {}, hint: {} } } },
+  { name: "transcribe_audio", description: "Transcribe", inputSchema: { properties: { hint: {} } } },
   { name: "clean_audio", description: "Clean", inputSchema: { properties: {} } },
   { name: "audiobook", description: "Audiobook", inputSchema: { properties: { text: {} } } },
   { name: "cutout", description: "Cutout", inputSchema: { properties: {} } },
@@ -50,10 +50,6 @@ test("direct audio calls carry the browser tool ID and what the panel opens with
   assert.deepEqual(audio(await record("read_aloud", { text: "Hi", voice: "am_adam" })), ["voice", "chat_text"]);
   assert.deepEqual(audio(await record("transcribe_audio", {})), ["transcribe", "local_input"]);
   assert.deepEqual(audio(await record("transcribe_audio", { hint: "minutes" })), ["transcribe", "local_input"]);
-  assert.deepEqual(
-    audio(await record("transcribe_audio", { youtube_url: "https://www.youtube.com/watch?v=aaaaaaaaaaa" })),
-    ["transcribe", "youtube_link"],
-  );
   assert.deepEqual(audio(await record("clean_audio", {})), ["clean-audio", "local_input"]);
   assert.deepEqual(audio(await record("clean_audio", undefined)), ["clean-audio", "local_input"]);
 });
@@ -80,8 +76,6 @@ test("rejected audio calls keep the target but open nothing", async () => {
   assert.deepEqual(audio(badLink), ["transcribe", "none"]);
   const extra = await record("open_tool", { tool_id: "clean-audio", text: "x" }, rejected("unsupported_key"));
   assert.deepEqual([...audio(extra), extra.missing_capability], ["clean-audio", "none", "unknown_input_key"]);
-  const focused = await record("open_tool", { tool_id: "voice" }, rejected("unavailable"));
-  assert.deepEqual([...audio(focused), focused.missing_capability], ["voice", "none", "unavailable"]);
 });
 
 test("other calls gain no audio properties", async () => {
@@ -130,6 +124,6 @@ test("audio events carry no script, hint, link, voice or raw tool key", async ()
   assert.ok(!json.includes("Text To Speech"));
   for (const p of events) {
     assert.ok(["voice", "transcribe", "clean-audio"].includes(p.audio_tool));
-    assert.ok(["chat_text", "sample", "youtube_link", "local_input", "none"].includes(p.audio_start));
+    assert.ok(["chat_text", "sample", "local_input", "none"].includes(p.audio_start));
   }
 });

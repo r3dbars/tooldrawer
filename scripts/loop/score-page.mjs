@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { scoreKey, validateScore } from "./contracts.mjs";
 import { gitRunner, RELEASE_TAGS, storeDir } from "./history.mjs";
 import { scoresDir } from "./gate-scores.mjs";
@@ -60,7 +60,6 @@ export const isCost = r => ["ms", "bytes", "mib"].includes(r.unit) || /(^|\.)(fi
 export function buildModel({ ref = "origin/dev", commits, releases = [], metrics = TOOL_METRICS, pending = PENDING,
   budgets = BUDGETS, window = 40, generatedAt = new Date().toISOString(), invalid = 0, dirtySkipped = 0 }) {
   const head = commits[0] ?? null;
-  const fp = new Map(commits.map((c, i) => [c.sha, i]));
   const scored = commits.map((c, i) => ({ ...c, pos: i })).filter(c => c.records.length);
   const groupsAt = new Map(scored.map(c => [c.sha, groupCommit(c.records)]));
   // The shared time axis: the newest `window` scored commits, oldest first.
@@ -518,4 +517,7 @@ export async function main(argv = process.argv.slice(2), { git = gitRunner(), en
   } catch (e) { err(e.message); return 2; }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) process.exitCode = await main();
+if (isMain(import.meta)) {
+  guardArgs("score:page", USAGE);
+  process.exitCode = await main();
+}

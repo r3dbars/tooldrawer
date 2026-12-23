@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import worker from "../src/worker/index.js";
 import { health, diagnostics, ttfv, MODEL_FUNNEL, MCP_ARG_KEYS } from "../scripts/app-health.mjs";
 import { QA_WINDOWS, outsideQa } from "../scripts/analytics/voice-dashboard.mjs";
 import { example, report } from "../scripts/agent-report.mjs";
@@ -12,7 +12,7 @@ import { reconcileSentry, sentryExpected } from "../scripts/analytics/sentry-rec
 import { handoffs } from "../scripts/analytics/handoffs.mjs";
 import { voiceSummary } from "../scripts/analytics/voice.mjs";
 import { voiceOutcomes } from "../scripts/analytics/voice-outcomes.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { MODEL_STAGES, PANEL_ACTIONS, PANEL_MODES } from "../src/telemetry/vocab.js";
 
 const sql = name => diagnostics.find(t => t.name.includes(name)).query.source.query;
@@ -73,18 +73,13 @@ test("fallback, handshake and control insights use only known actions and modes"
   assert.match(controls, /ORDER BY app_tool, uses DESC/);
 });
 
-test("MCP error insight bands every declared argument and latency reports p95 by tool", () => {
-  // Drift check: the declared argument keys in the worker's tool schemas.
-  const src = readFileSync("src/worker/index.js", "utf8");
-  const declared = new Set();
-  for (const m of src.matchAll(/properties:\s*\{([\s\S]*?)\n\s{6}\}/g))
-    for (const k of m[1].matchAll(/^\s{8}([a-z_]+):/gm)) declared.add(k[1]);
-  if (/properties: textDescription \? \{ text:/.test(src)) declared.add("text");
-  // One-line schemas.
-  for (const m of src.matchAll(/properties: \{ ([a-z_]+): \{ type:/g)) declared.add(m[1]);
-  // No hosted call declares youtube_url since YouTube Transcript left /mcp
-  // (src/edition.js hostedMcpOmits), but cached tool lists still send it and get
-  // an error, so the error insight keeps its band.
+test("MCP error insight bands every declared argument and latency reports p95 by tool", async () => {
+  // Drift check: the argument names the server declares.
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const { result } = await (await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST", body }), {}, {})).json();
+  const declared = new Set(result.tools.flatMap(tool => Object.keys(tool.inputSchema.properties)));
+  // YouTube Transcript is gone, but cached tool lists still send youtube_url and
+  // get an error, so the error insight keeps its band.
   for (const retired of ["youtube_url"]) declared.add(retired);
   assert.deepEqual([...declared].sort(), [...MCP_ARG_KEYS].sort());
   const errors = sql("Call errors");

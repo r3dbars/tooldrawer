@@ -2,7 +2,7 @@
 // credentials, use the network or write to a project. Validate each TrendsQuery with
 // query-trends and the SQL insight with the connector's SQL query before saving.
 // scripts/analytics/voice.mjs remains the source for per-run release checks.
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { QA_WINDOWS, qaWindow, adoptionFilters, adoptionSql, park } from "../posthog-scope.mjs";
 
 // The QA windows and test-traffic exclusions live in scripts/posthog-scope.mjs. They are
@@ -159,7 +159,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   try {
     const args = process.argv.slice(2);
     const qaWindows = [];

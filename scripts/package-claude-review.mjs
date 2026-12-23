@@ -13,7 +13,9 @@ import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "n
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 import { directoryIds } from "../src/edition.js";
+import { guardArgs } from "./args.mjs";
 
+guardArgs("package:claude-review", import.meta);
 const DEFAULT_SHOTS = ["voice", "transcribe", "clean-audio", "cutout", "edit-video"];
 const dir = "dist/claude-review";
 const prompts = readFileSync("plugin/claude-review/prompts.md", "utf8");

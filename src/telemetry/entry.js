@@ -1,7 +1,7 @@
 // How a website visit arrived, as two fixed labels on the visit's first
 // page_viewed. Runs in the browser only. The referrer and the page address are
 // read here and reduced to labels; no host name, path, query or link leaves
-// the page. The collector also checks both labels (src/worker/observability.js).
+// the page. The collector also checks both labels (src/worker/event-schema.js).
 import { REF_CATS, VIA_LABELS } from "./vocab.js";
 
 const VIA_SET = new Set(VIA_LABELS);

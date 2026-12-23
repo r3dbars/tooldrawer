@@ -11,8 +11,7 @@
 // hosted call name, or null when none of the tools can do the job.
 // See docs/search-measurement.md.
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "../scripts/args.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools } from "../src/worker/find-tool-search.js";
 import { rankTools } from "../src/tools/intent.js";
@@ -25,7 +24,7 @@ const idOf = Object.fromEntries(LOCAL_TOOLS.map((t) => [t.cliName, t.cliName ===
 
 // Each returns the tool ids put forward for a request, best first, and whether
 // the answer says no tool fits. The website and the chat panel share one ranker
-// that always lists all five tools: it moves the likely ones up and adds a note
+// that always lists every tool: it moves the likely ones up and adds a note
 // when none does the job or none is a clear match.
 const listed = (ids) => ({ ids, refused: !ids.length });
 export const SURFACES = {
@@ -69,10 +68,8 @@ export function formatScore({ doable, top1, top3, refused, impossible, wrongOffe
   return `top-1 ${of(top1, doable)}  top-3 ${of(top3, doable)}  refused ${of(refused, doable)}  wrong offers ${of(wrongOffer, impossible)}`;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { values } = await import("node:util").then(({ parseArgs }) => parseArgs({
-    options: { set: { type: "string", default: "fresh" }, verbose: { type: "string" } },
-  }));
+if (isMain(import.meta)) {
+  const values = readArgs(null, import.meta, { set: { type: "string", default: "fresh" }, verbose: { type: "string" } });
   const queries = loadSet(values.set);
   // Other languages are scored apart: search reads English.
   for (const [label, rows] of [["English", queries.filter((r) => r.kind !== "lang")], ["Other languages", queries.filter((r) => r.kind === "lang")]]) {

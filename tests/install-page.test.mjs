@@ -220,7 +220,15 @@ test("the footer says where ToolDrawer is listed, after setup", () => {
 
 test("the page says what ToolDrawer is to search engines and link previews", () => {
   assert.match(html, /<title>Free MCP server for text to speech and transcription \| ToolDrawer<\/title>/);
-  assert.ok(html.indexOf(`<p class="lede">${INSTALL_LEDE}</p>`) < html.indexOf('role="tablist"'), "the answer comes before the setup");
+  const jobs = {
+    voice: "text to speech", transcribe: "transcription", "clean-audio": "audio cleanup", cutout: "background removal", upscale: "image upscaling",
+    "add-captions": "captions", "edit-video": "video editing", "reframe-video": "video reframing",
+  };
+  assert.deepEqual(Object.keys(jobs).sort(), Object.keys(websiteApps).sort());
+  for (const [id, job] of Object.entries(jobs)) assert.ok(INSTALL_LEDE.includes(job), `the opening line leaves out ${id}`);
+  const lede = html.indexOf(`<p class="lede">${INSTALL_LEDE}</p>`);
+  assert.ok(lede > 0, "public/install.html and INSTALL_LEDE say the same");
+  assert.ok(lede < html.indexOf('role="tablist"'), "the answer comes before the setup");
   const meta = (key) => decode(html.match(new RegExp(`<meta (?:name|property)="${key}" content="([^"]+)">`))?.[1] ?? "");
   assert.equal(meta("og:url"), "https://tooldrawer.app/install");
   assert.equal(meta("og:type"), "website");
@@ -249,6 +257,18 @@ test("Cursor and VS Code get one button, and every local setup warns about the f
     assert.ok(section.includes(FIRST_DOWNLOAD), id);
   }
   assert.ok(SETUP_PROMPT.includes(FIRST_DOWNLOAD));
+});
+
+test("when its file cannot be read, /install says where the same steps are and the fault is reported once", async () => {
+  for (const fetch of [async () => new Response(null, { status: 500 }), async () => { throw new Error("synthetic storage failure"); }]) {
+    const points = [];
+    const env = { ASSETS: { fetch }, MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (point) => points.push(point) } };
+    const res = await worker.fetch(new Request("https://tooldrawer.app/install"), env, { waitUntil() {} });
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.match(await res.text(), / https:\/\/tooldrawer\.app\/install\.md$/);
+    assert.equal(points.filter((point) => point.blobs[0] === "server_error").length, 1);
+  }
 });
 
 test("/install.md gives agents the same setup, and /install serves it when Markdown is asked for", async () => {

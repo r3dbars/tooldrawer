@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 
 // metrics.js sends a batch 450 ms after its first event. Drop what a finished
 // test left waiting, or it can land in the next test's page.

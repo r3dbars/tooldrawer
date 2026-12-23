@@ -3,6 +3,7 @@ import { link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/p
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { BATCH } from "../src/catalog.mjs";
 import { planBatch } from "../src/core/batch-plan.mjs";
 
 describe("batch plan", () => {
@@ -31,18 +32,6 @@ describe("batch plan", () => {
     assert.deepEqual(result.map((item) => path.basename(item.inputPath)), ["a.wav", "b.WAV"]);
     assert.deepEqual(Object.keys(result[0].steps[0]), ["tool", "outputPath"]);
     assert.deepEqual((await readdir(dir)).sort(), ["media"]);
-  });
-
-  it("gives every tool its own file type", async () => {
-    const files = { wav: await add("a.wav"), mp4: await add("a.mp4"), png: await add("a.png"), txt: await add("a.txt") };
-    for (const [tool, input, ext] of [
-      ["speak", "txt", ".wav"], ["transcribe", "wav", ".txt"], ["clean-audio", "wav", ".wav"],
-      ["cutout", "png", ".png"], ["upscale", "png", ".png"], ["edit-video", "mp4", ".mp4"],
-    ]) {
-      const [item] = await plan({ inputs: [files[input]], steps: [tool] });
-      assert.equal(path.extname(last(item)), ext, tool);
-      assert.equal(path.dirname(last(item)), outputDir);
-    }
   });
 
   it("applies format to the last transcript and keeps earlier ones as text", async () => {
@@ -98,6 +87,20 @@ describe("batch plan", () => {
     await refuses({ ...scripts, keepPauses: true }, /edit-video/);
     await refuses({ ...videos, voice: "Emma" }, /speak/);
     await refuses({ ...scripts, solidBackground: true }, /cutout/);
+  });
+
+  it("never reuses a result made with another setting", async () => {
+    const samples = {
+      voice: ["a.txt", "speak", "Emma"], width: ["a.png", "upscale", 720], keepPauses: ["a.mp4", "edit-video", true],
+      solidBackground: ["a.png", "cutout", true], format: ["a.wav", "transcribe", "srt"],
+    };
+    const settings = Object.keys(BATCH.jsonSchema.input.properties).filter((name) => !["inputs", "steps", "outputDir", "offline"].includes(name));
+    assert.deepEqual(Object.keys(samples).sort(), settings.sort(), "Add a new setting to SETTINGS in core/batch-plan.mjs, and here.");
+    for (const [name, [file, tool, value]] of Object.entries(samples)) {
+      const job = { inputs: [await add(file)], steps: [tool] };
+      assert.notEqual(last((await plan({ ...job, [name]: value }))[0]), last((await plan(job))[0]), name);
+    }
+    await refuses({ inputs: [await add("a.txt")], steps: ["speak"], pitch: 2 }, /Unknown setting: pitch/);
   });
 
   it("keeps long names within file system limits", async () => {

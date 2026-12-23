@@ -2,7 +2,7 @@
 // Reads only the array it is given and returns aggregate counts per allowlisted
 // tool and check: never uuids, distinct ids, timestamps or free-form strings.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { eventTime, DEDUPED_UUIDS } from "./journeys.mjs";
 
 export const LIVE_TOOLS = Object.freeze(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id));

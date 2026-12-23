@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 
 test("explicit retries, restored takes and opt-out keep the right run and visit", async t => {
   const storage = () => {

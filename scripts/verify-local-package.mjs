@@ -38,7 +38,6 @@
 //   --work-dir <dir>          Scratch directory (default: a new temp directory)
 //   --keep                    Keep the scratch directory (it is kept on failure)
 //   --report <file>           JSON report path (default: dist/local-package/report-<os>-<arch>.json)
-//   -h, --help                Show this help
 //
 // Exit codes: 0 all checks passed, 1 a check failed, 2 bad arguments.
 // No publishing, no secrets: the only network use is `npm install` and the
@@ -49,7 +48,6 @@ import { appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writ
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   DEFAULT_BUDGETS,
@@ -67,6 +65,7 @@ import {
   versionProblems,
 } from "../tests/local-package/checks.mjs";
 import { FIXTURES, REQUIRED_TOOLS } from "../tests/local-package/fixtures.mjs";
+import { readArgs, refuse } from "./args.mjs";
 import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -84,45 +83,24 @@ const MAX_RECEIPT_CHARS = 4000;
 
 // ------------------------------------------------------------------ options
 
-function usage() {
-  const source = process.argv[1] ? String(process.argv[1]) : "";
-  return `Usage: node ${path.relative(process.cwd(), source) || "scripts/verify-local-package.mjs"} [options]\n` +
-    "See the header of scripts/verify-local-package.mjs for every option.";
-}
-
-let options;
-try {
-  ({ values: options } = parseArgs({
-    options: {
-      tarball: { type: "string" },
-      "package-dir": { type: "string" },
-      release: { type: "boolean", default: false },
-      "skip-models": { type: "boolean", default: false },
-      perf: { type: "string", default: "fail" },
-      "perf-scale": { type: "string" },
-      "allow-host": { type: "string", multiple: true, default: [] },
-      "allow-missing-fixtures": { type: "boolean", default: false },
-      "allow-unsupported-video": { type: "boolean", default: false },
-      "npm-cache": { type: "string" },
-      "work-dir": { type: "string" },
-      keep: { type: "boolean", default: false },
-      report: { type: "string" },
-      help: { type: "boolean", short: "h", default: false },
-    },
-  }));
-} catch (error) {
-  console.error(`${error.message}\n${usage()}`);
-  process.exit(2);
-}
-if (options.help) {
-  console.log(usage());
-  process.exit(0);
-}
+const options = readArgs("verify:local-package", import.meta, {
+  tarball: { type: "string" },
+  "package-dir": { type: "string" },
+  release: { type: "boolean", default: false },
+  "skip-models": { type: "boolean", default: false },
+  perf: { type: "string", default: "fail" },
+  "perf-scale": { type: "string" },
+  "allow-host": { type: "string", multiple: true, default: [] },
+  "allow-missing-fixtures": { type: "boolean", default: false },
+  "allow-unsupported-video": { type: "boolean", default: false },
+  "npm-cache": { type: "string" },
+  "work-dir": { type: "string" },
+  keep: { type: "boolean", default: false },
+  report: { type: "string" },
+});
 const perfScale = Number(options["perf-scale"] ?? process.env.TD_VERIFY_PERF_SCALE ?? 1);
-if (!["fail", "warn"].includes(options.perf) || !(perfScale > 0)) {
-  console.error(`--perf must be fail or warn, and --perf-scale a positive number.\n${usage()}`);
-  process.exit(2);
-}
+if (!["fail", "warn"].includes(options.perf) || !(perfScale > 0))
+  refuse("--perf must be fail or warn, and --perf-scale a positive number.", import.meta);
 const allowedHosts = new Set([...MODEL_HOSTS, ...options["allow-host"]]);
 const packageDir = path.resolve(options["package-dir"] ?? path.join(REPO_ROOT, "packages/tooldrawer"));
 
@@ -845,6 +823,7 @@ async function main() {
       const names = tools.map((tool) => tool.name).sort();
       const expected = mcpNames(catalog);
       if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`MCP lists ${names.join(", ")}; expected ${expected.join(", ")}.`);
+      const contracts = (await cli(["schema"])).json.tools;
       const problems = [];
       for (const tool of tools) {
         if (!tool.description) problems.push(`${tool.name}: no description`);
@@ -853,8 +832,7 @@ async function main() {
           if (required !== "inputs,outputDir,steps") problems.push(`${tool.name}: required ${required}`);
           continue;
         }
-        const { jsonSchema, mcpEmptyInput } = catalog.find((item) => item.mcpName === tool.name);
-        const entry = jsonSchema.input;
+        const { input: entry, mcpEmptyInput } = contracts.find((item) => item.mcpName === tool.name);
         const keys = (schema) => Object.keys(schema.properties ?? {}).sort().join(",");
         if (keys(tool.inputSchema) !== keys(entry)) problems.push(`${tool.name}: properties ${keys(tool.inputSchema)} vs catalog ${keys(entry)}`);
         const req = (schema) => [...(schema.required ?? [])].sort().join(",");

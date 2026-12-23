@@ -1,130 +1,10 @@
-// Reading and saving in Edit Video, on real MP4 files with stand-in codecs. Every
-// picture carries its frame number and every sound sample its own position, so a
-// saved file shows exactly which moments it kept and when they play.
+// Reading and saving in Edit Video, on the numbered videos of numbered-video.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  AudioSample, BlobSource, BufferTarget, CustomAudioDecoder, CustomAudioEncoder, CustomVideoDecoder, CustomVideoEncoder, EncodedAudioPacketSource,
-  EncodedPacket, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, VideoSample,
-  registerDecoder, registerEncoder,
-} from "mediabunny";
+import { VideoSample } from "mediabunny";
 import { clearSaved, exportVideo, lookTimes, openVideo, planReads, protectScenes, sceneChanges, speech } from "../src/tools/edit-video/media.js";
+import { FPS, RATE, fake, privateStorage, read, resetFake, settle, video } from "./numbered-video.mjs";
 
-const RATE = 48000, FPS = 25, BLOCK = 1024, SCALE = 2 ** 23;
-const VIDEO = { codec: "avc1.42c00a", codedWidth: 32, codedHeight: 32, description: Uint8Array.from(Buffer.from("0142c00affe100156742c00ad9096c0440000003004000000c83c4899201000568cb83cb20", "hex")) };
-const AUDIO = { codec: "mp4a.40.2", numberOfChannels: 2, sampleRate: RATE, description: Uint8Array.of(0x11, 0x90) };
-const nal = (id, key, pad = 0) => {
-  const data = new Uint8Array(8 + pad).fill(128);
-  new DataView(data.buffer).setUint32(0, 4 + pad);
-  data.set([key ? 0x65 : 0x41, id >> 8, id & 255], 4);
-  return data;
-};
-const idOf = data => data[5] * 256 + data[6];
-
-// What the fakes should do in the current test.
-let mode = {}, open = 0;
-const track = sample => {
-  open++;
-  const close = sample.close.bind(sample);
-  let closed = false;
-  sample.close = () => {
-    if (!closed) open--;
-    closed = true;
-    close();
-  };
-  return sample;
-};
-registerDecoder(class extends CustomVideoDecoder {
-  static supports(codec) { return codec === "avc" && !mode.noPicture; }
-  init() {}
-  decode(packet) {
-    const id = idOf(packet.data), pixels = new Uint8Array(32 * 32 * 4);
-    if (id === mode.breakAt) throw new Error("broken picture");
-    for (let i = 0; i < pixels.length; i += 4) pixels.set([id >> 8, id & 255, 0, 255], i);
-    this.onSample(track(new VideoSample(pixels, { format: "RGBA", codedWidth: 32, codedHeight: 32, timestamp: packet.timestamp, duration: packet.duration })));
-  }
-  flush() {}
-  close() {}
-});
-registerDecoder(class extends CustomAudioDecoder {
-  static supports(codec) { return codec === "aac"; }
-  init() {}
-  // Like a real browser, follows its own count instead of the packet times.
-  decode(packet) {
-    this.at ??= packet.timestamp;
-    const data = new Float32Array(packet.data.slice().buffer);
-    this.onSample(track(new AudioSample({ data, format: "f32-planar", numberOfChannels: 2, sampleRate: RATE, timestamp: this.at })));
-    this.at += BLOCK / RATE;
-  }
-  flush() { this.at = undefined; }
-  close() {}
-});
-registerEncoder(class extends CustomVideoEncoder {
-  static supports(codec, config) { return codec === "avc" && config.bitrate < 5e6; }
-  init() {}
-  async encode(sample, { keyFrame }) {
-    if (mode.onFrame) await mode.onFrame(sample);
-    const pixels = new Uint8Array(sample.allocationSize({ format: "RGBA" }));
-    await sample.copyTo(pixels, { format: "RGBA" });
-    this.onPacket(new EncodedPacket(nal(pixels[0] * 256 + pixels[1], keyFrame), keyFrame ? "key" : "delta", sample.timestamp, sample.duration), { decoderConfig: VIDEO });
-  }
-  flush() {}
-  close() {}
-});
-registerEncoder(class extends CustomAudioEncoder {
-  static supports(codec, config) { return codec === "aac" && config.sampleRate === RATE; }
-  init() { this.left = []; this.right = []; this.sent = 0; }
-  encode(sample) {
-    for (const [c, list] of [this.left, this.right].entries()) {
-      const plane = new Float32Array(sample.numberOfFrames);
-      sample.copyTo(plane, { planeIndex: c, format: "f32-planar" });
-      for (const v of plane) list.push(v);
-    }
-    while (this.left.length >= BLOCK) this.send();
-  }
-  send() {
-    const data = new Float32Array(2 * BLOCK);
-    data.set(this.left.splice(0, BLOCK));
-    data.set(this.right.splice(0, BLOCK), BLOCK);
-    this.onPacket(new EncodedPacket(new Uint8Array(data.buffer), "key", this.sent / RATE, BLOCK / RATE), { decoderConfig: AUDIO });
-    this.sent += BLOCK;
-  }
-  flush() { if (this.left.length) this.send(); }
-  close() {}
-});
-
-// `skip(n)` is extra silence, in samples, that the file's clock has gained by packet n.
-async function video({ seconds = 8, frames = Math.round(seconds * FPS), skip = () => 0, frameTime = i => i / FPS, sound = true, picture = true, pad = 0 } = {}) {
-  const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
-  const pictures = new EncodedVideoPacketSource("avc"), sounds = new EncodedAudioPacketSource("aac");
-  if (picture) output.addVideoTrack(pictures);
-  if (sound) output.addAudioTrack(sounds);
-  await output.start();
-  if (picture) for (let i = 0; i < frames; i++) await pictures.add(new EncodedPacket(nal(i, i % FPS === 0, pad), i % FPS ? "delta" : "key", frameTime(i), frameTime(i + 1) - frameTime(i)), { decoderConfig: VIDEO });
-  if (sound) for (let n = 0; (n * BLOCK + skip(n)) / RATE < seconds; n++) {
-    const from = n * BLOCK + skip(n), data = new Float32Array(2 * BLOCK);
-    for (let i = 0; i < BLOCK; i++) data[BLOCK + i] = -(data[i] = (from + i + 1) / SCALE);
-    await sounds.add(new EncodedPacket(new Uint8Array(data.buffer), "key", from / RATE, BLOCK / RATE), { decoderConfig: AUDIO });
-  }
-  await output.finalize();
-  return new Blob([output.target.buffer], { type: "video/mp4" });
-}
-
-// The saved file: which source frame shows from when, and the source position
-// (in samples) of the sound at any moment.
-async function read(blob) {
-  const input = new Input({ source: new BlobSource(blob), formats: [MP4] });
-  const [picture, sound] = [await input.getPrimaryVideoTrack(), await input.getPrimaryAudioTrack()];
-  const frames = [], heard = [];
-  for await (const packet of new EncodedPacketSink(picture).packets()) frames.push({ id: idOf(packet.data), at: packet.timestamp, end: packet.timestamp + packet.duration });
-  for await (const packet of new EncodedPacketSink(sound).packets()) {
-    assert.ok(Math.abs(packet.timestamp * RATE - heard.length) < 1, "sound packets follow each other");
-    for (const v of new Float32Array(packet.data.slice().buffer).subarray(0, BLOCK)) heard.push(v);
-  }
-  const lengths = [await picture.computeDuration(), await sound.computeDuration()];
-  input.dispose();
-  return { frames, lengths, soundAt: t => Math.round(heard[Math.round(t * RATE)] * SCALE) - 1, frameAt: t => frames.findLast(f => f.at <= t + 1e-6).id };
-}
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what}: ${actual} is not within ${slack} of ${expected}`);
 const save = async (file, kept, options) => {
   const result = await exportVideo(file, kept, options);
@@ -144,8 +24,7 @@ function inStep({ frames, lengths, soundAt, frameAt }, kept, { fps = FPS } = {})
   assert.equal(frames[0].at, 0);
   frames.slice(1).forEach((frame, i) => near(frame.at, frames[i].end, 1e-3, "frames leave no gap"));
 }
-test.beforeEach(() => { mode = {}; });
-const settle = () => new Promise(done => setTimeout(done, 20));
+test.beforeEach(resetFake);
 
 test("a saved video holds exactly the kept moments, with sound and picture in step", async () => {
   const kept = [[0, 1.234], [1.301, 2.718], [2.9, 3.1], [6.02, 8]], seen = [];
@@ -157,7 +36,7 @@ test("a saved video holds exactly the kept moments, with sound and picture in st
   assert.deepEqual(seen, seen.slice().sort((a, b) => a - b));
   assert.equal(seen.at(-1), 1);
   await settle();
-  assert.equal(open, 0, "every decoded frame was released");
+  assert.equal(fake.open, 0, "every decoded frame was released");
 });
 
 test("a hundred cuts do not add up to drift", async () => {
@@ -225,22 +104,23 @@ test("ranges are tidied, and an empty edit is refused in plain words", async () 
 test("cancelling stops at once, rejects with the reason and releases every frame", async () => {
   const file = await video(), controller = new AbortController(), reason = new Error("Changed my mind");
   let frames = 0;
-  mode.onFrame = () => { if (++frames === 10) controller.abort(reason); };
+  fake.onFrame = () => { if (++frames === 10) controller.abort(reason); };
   await assert.rejects(exportVideo(file, [[0, 8]], { signal: controller.signal }), error => error === reason);
   await settle();
   assert.ok(frames < 20, frames + " frames were encoded");
-  assert.equal(open, 0);
+  assert.equal(fake.open, 0);
   await assert.rejects(exportVideo(file, [[0, 8]], { signal: controller.signal }), error => error === reason);
 });
 
 test("a broken picture or encoder fails the save and leaves nothing open", async () => {
   const file = await video();
-  mode.breakAt = 60;
+  fake.breakAt = 60;
   await assert.rejects(exportVideo(file, [[0, 8]]), /broken picture/);
-  mode = { onFrame() { throw new Error("encoder gone"); } };
+  resetFake();
+  fake.onFrame = () => { throw new Error("encoder gone"); };
   await assert.rejects(exportVideo(file, [[0, 8]]), /encoder gone/);
   await settle();
-  assert.equal(open, 0);
+  assert.equal(fake.open, 0);
 });
 
 test("files that cannot be edited say why", async () => {
@@ -249,66 +129,18 @@ test("files that cannot be edited say why", async () => {
   await assert.rejects(openVideo(await video({ picture: false })), { plain: true, message: /no picture/ });
   const file = await video({ seconds: 1 });
   // Known on opening, before anyone waits for the analysis.
-  mode = { noPicture: true };
+  resetFake();
+  fake.noPicture = true;
   await assert.rejects(openVideo(file), { plain: true, code: "unsupported_format" });
-  mode = {};
+  resetFake();
   // About 6 Mbit/s, which the stand-in encoder refuses.
   await assert.rejects(openVideo(await video({ seconds: 1, pad: 30000 })), { plain: true, code: "not_supported" });
   await settle();
-  assert.equal(open, 0);
+  assert.equal(fake.open, 0);
 });
 
-// A small stand-in for the browser's private storage and its locks.
-function storage() {
-  const files = new Map(), locks = new Map();
-  const missing = () => Object.assign(new Error("missing"), { name: "NotFoundError" });
-  const handle = name => ({
-    getFile: async () => Object.assign(new Blob([files.get(name)]), { lastModified: Date.now() }),
-    async createWritable() {
-      let data = new Uint8Array(0);
-      return {
-        async write({ data: part, position }) {
-          if (files.full) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
-          if (position + part.length > data.length) {
-            const more = new Uint8Array(position + part.length);
-            more.set(data);
-            data = more;
-          }
-          data.set(part, position);
-        },
-        async close() { files.set(name, data); },
-        async abort() {},
-      };
-    },
-  });
-  const place = {
-    async getFileHandle(name) {
-      files.set(name, new Uint8Array(0));
-      return handle(name);
-    },
-    async removeEntry(name) { if (!files.delete(name)) throw missing(); },
-    async* entries() { for (const name of [...files.keys()]) yield [name, handle(name)]; },
-  };
-  return {
-    files,
-    navigator: {
-      storage: { getDirectory: async () => ({ getDirectoryHandle: async () => place }) },
-      locks: {
-        async request(name, run) {
-          locks.set(name, true);
-          await run();
-          locks.delete(name);
-        },
-        query: async () => ({ held: [...locks.keys()].map(name => ({ name })) }),
-      },
-    },
-  };
-}
 test("the stored copy is removed when it is no longer wanted, or was left behind", async t => {
-  const { files, navigator } = storage(), real = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  Object.defineProperty(globalThis, "navigator", { value: navigator, configurable: true });
-  t.after(() => Object.defineProperty(globalThis, "navigator", real));
-  const file = await video({ seconds: 2 });
+  const files = privateStorage(t), file = await video({ seconds: 2 });
   files.set("from-a-crashed-tab", new Uint8Array(9));
 
   const first = await save(file, [[0, 1]]);
@@ -322,10 +154,10 @@ test("the stored copy is removed when it is no longer wanted, or was left behind
   assert.equal(files.size, 0);
 
   const controller = new AbortController();
-  mode.onFrame = () => controller.abort();
+  fake.onFrame = () => controller.abort();
   await assert.rejects(exportVideo(file, [[0, 2]], { signal: controller.signal }), { name: "AbortError" });
   assert.equal(files.size, 0, "a cancelled export leaves nothing behind");
-  mode = {};
+  resetFake();
   files.full = true;
   await assert.rejects(exportVideo(file, [[0, 2]]), { plain: true, code: "quota_exceeded" });
   assert.equal(files.size, 0, "nor does a full disk");
@@ -370,17 +202,18 @@ test("pauses with a picture change wait for a person, and so does anything uncle
   await protectScenes(file, pieces, new AbortController().signal);
   assert.deepEqual(pieces.map(piece => piece.manual), [undefined, undefined, false, true, false]);
 
-  mode.breakAt = 30;
+  fake.breakAt = 30;
   await protectScenes(file, pieces);
   assert.deepEqual(pieces.map(piece => piece.manual), [undefined, undefined, true, true, false]);
-  mode = { noPicture: true };
+  resetFake();
+  fake.noPicture = true;
   await protectScenes(file, pieces);
   assert.ok(pieces.filter(piece => piece.pause).slice(1).every(piece => piece.manual));
-  mode = {};
+  resetFake();
   delete globalThis.OffscreenCanvas;
   await protectScenes(file, pieces);
   assert.ok(pieces.at(-1).manual, "no way to look");
   await assert.rejects(protectScenes(file, pieces, AbortSignal.abort()), { name: "AbortError" });
   await settle();
-  assert.equal(open, 0);
+  assert.equal(fake.open, 0);
 });

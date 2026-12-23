@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { lumaDiff } from "../src/tools/photo-detail.js";
 import { imageSize } from "../src/tools/local-vision.js";
 import { upscale } from "../src/tools/photos.js";
+import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "../src/tools/limits.js";
 
 function pngHeader(width, height) {
   const b = new Uint8Array(33);
@@ -60,6 +61,16 @@ test("upscale rejects oversized PNG with actual dimensions in the message", asyn
     assert.equal(err.code, "too_large");
     return true;
   });
+});
+
+test("upscale takes a photo at every limit and refuses one just past any of them", async () => {
+  const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal };
+  const open = (width, height, size = 1000) => upscale(ctx, { size, type: "image/png", name: "photo.png", slice: () => new Blob([pngHeader(width, height)]) });
+  const side = MAX_UPSCALE_SIDE, rows = Math.floor(MAX_UPSCALE_PIXELS / side), size = MAX_UPSCALE_MB * 1e6;
+  // There is no page here, so a photo that passes the checks stops at decoding.
+  await assert.rejects(open(side, rows, size), { name: "ReferenceError" });
+  for (const past of [[side + 1, 10], [10, side + 1], [side, rows + 1], [10, 10, size + 1]])
+    await assert.rejects(open(...past), { code: "too_large" }, past.join(" × "));
 });
 
 test("precheck reads JPEG SOF past 256 KB metadata and rejects oversized photos before decode", async () => {

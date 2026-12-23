@@ -33,8 +33,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { guardArgs, isMain } from "../args.mjs";
 import { BETTER, LABEL, gitState } from "./contracts.mjs";
 import { budgetFor, budgetTolerance, BUDGETS, moveSize } from "./budgets.mjs";
 import { loadScores } from "./history.mjs";
@@ -420,10 +421,9 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
   try {
     ({ values } = parseArgs({ args: argv, options: {
       measure: { type: "boolean" }, guards: { type: "boolean" }, only: { type: "string" }, cheap: { type: "boolean" }, repeat: { type: "string" },
-      commit: { type: "string" }, base: { type: "string" }, json: { type: "boolean" }, "no-save": { type: "boolean" }, help: { type: "boolean" },
+      commit: { type: "string" }, base: { type: "string" }, json: { type: "boolean" }, "no-save": { type: "boolean" },
     } }));
   } catch (e) { err(e.message + "\n" + USAGE); return 2; }
-  if (values.help) { out(USAGE); return 0; }
   validateTargets();
   let targets = TARGETS;
   if (values.only) {
@@ -477,6 +477,7 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
   return measured && Object.keys(measured.errors).length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("loop:targets", USAGE);
   process.exitCode = await main();
 }

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { CLIENTS } from "../src/telemetry/client.js";
+import { TICKET_RE } from "../src/telemetry/ticket-shape.js";
 import { issueTicket, verifyTicket } from "../src/worker/panel-ticket.js";
 import { collect } from "../src/worker/observability.js";
 
@@ -20,6 +22,16 @@ test("panel tickets expire, tolerate brief edge clock skew, and cannot move betw
   assert.equal(await verifyTicket(key,ticket,now+1800000),false);
   assert.equal(await verifyTicket(randomUUID(),ticket,now),false);
   assert.equal(await verifyTicket(key,ticket.replace(/^./,"9"),now),false);
+});
+
+// The card drops a ticket of another shape, and with it every report it would send.
+test("every client gets a ticket that the card accepts", async () => {
+  const key = randomUUID();
+  for (const client of [undefined, ...CLIENTS]) for (const probe of [{}, {audit:true}, {audit:true, parts:true, run:"a1b2c3d4e5"}, {audit:true, early:true}]) {
+    const ticket = await issueTicket(key, Date.now(), client, probe), name = `${client} ${JSON.stringify(probe)}`;
+    assert.match(ticket, TICKET_RE, name);
+    assert.equal((await verifyTicket(key, ticket)).family, client ?? (probe.audit ? "other" : undefined), name);
+  }
 });
 
 test("only signed panel batches reach the separate collector", async () => {
@@ -190,10 +202,6 @@ test("an audit ticket signs its QA run, and a run never rides on a real ticket",
     const t = await issueTicket(key, now, "claude", {audit:true, run:bad});
     assert.deepEqual(await verifyTicket(key, t, now), {family:"claude", audit:true}, bad);
   }
-  // The page accepts the longer ticket shape too.
-  const src = (await import("node:fs")).readFileSync(new URL("../src/ui/metrics.js", import.meta.url), "utf8");
-  const shape = new RegExp(/acceptPanelTicket\(value\) \{\n\s+if \(typeof value !== "string" \|\| !(\/.+\/)\.test/.exec(src)[1].slice(1, -1));
-  assert.ok(shape.test(parts) && shape.test(real));
 });
 
 test("a native QA connector URL names its run on the tool call and on card reports", async t => {
@@ -211,6 +219,8 @@ test("a native QA connector URL names its run on the tool call and on card repor
   for (const [query, headers, expected] of [
     ["?td_probe=audit&td_qa_run=" + run, {}, run],
     ["", {"X-ToolDrawer-Probe":"audit", "X-ToolDrawer-QA-Run":run}, run],
+    // The first valid run wins, so a malformed header does not hide the one in the address.
+    ["?td_probe=audit&td_qa_run=" + run, {"X-ToolDrawer-QA-Run":"Not-A-Run"}, run],
     // Never on real traffic, and never in a loose format.
     ["?td_qa_run=" + run, {}, undefined],
     ["", {"X-ToolDrawer-QA-Run":run}, undefined],

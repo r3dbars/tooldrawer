@@ -211,7 +211,7 @@ export function reframeModel(model, options = {}) {
     if (saved) return done(saved, true);
     if (offline) {
       throw coded(networkError("Reframe Video's models are not on this computer yet, and offline mode is on.",
-        "Run it once with offline mode off. To keep the whole picture without any model, use --mode fit.", { model: model.name }), "offline");
+        "While online, run `tooldrawer cache prepare reframe-video`, then try again offline. To keep the whole picture without any model, use --mode fit.", { model: model.name }), "offline");
     }
     const dir = reframeCacheDir();
     let entered = false;

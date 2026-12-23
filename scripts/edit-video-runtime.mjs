@@ -13,10 +13,11 @@
 // real transcripts, then copy the hash the error prints.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { isMain, readArgs } from "./args.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CACHE = path.join(ROOT, "node_modules/.cache/edit-video-runtime");
@@ -143,7 +144,8 @@ export async function buildRuntime(out = OUT) {
   return files;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   try {
     const files = await buildRuntime();
     console.log("Video runtime: " + FILES.map(name => `${name} ${(files[name].length / 1024).toFixed(0)} KB`).join(", "));

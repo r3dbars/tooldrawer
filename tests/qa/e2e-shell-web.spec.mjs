@@ -1,6 +1,6 @@
 import { intercepted } from "./capture-metrics.mjs";
 import { test, expect } from "./fixture.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { liveTools } from "./live-tools.mjs";
 

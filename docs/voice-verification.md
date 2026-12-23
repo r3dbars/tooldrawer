@@ -14,7 +14,7 @@ npm run qa:voice -- --bench
 npm run qa:voice:gate -- dist/qa/voice-{quick,sweep,bench}.json
 ```
 
-Use the [browser QA setup](browser-qa.md) with Chrome, from the repository root. The optional model cache removes internet transfer from the weight path. Keep the machine idle for the benchmark.
+Use the [browser QA setup](browser-qa.md) with Chrome, from the repository root. Run `npm run models -- --cache` once first: some tests of the sweep need the saved models, and a skipped test fails it. Keep the machine idle for the benchmark.
 
 The quick command checks blocked → recovered, both consent orders and draft edits through the real local Worker to a simulated host and in-memory vendor sink, early stream pause and feedback. The sweep covers the Voice browser cases, including storage failure, denied playback, worker fallback, preview voices, sentence reuse, mobile layouts, cancellation and WAV contents. [titles.mjs](../scripts/voice/titles.mjs) lists the ones that must pass. The benchmark is deliberately separate. Chrome runs muted. PCM and clock checks are objective evidence of signal and scheduling. Listen to a controlled output separately.
 

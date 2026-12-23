@@ -2,9 +2,10 @@
 // Pin model files in src/tools/model-files.json, or check every pinned entry offline.
 // Never uploads anything. See docs/model-delivery.md for the rules this follows.
 //
-//   node scripts/add-model.mjs <repo> --revision <40-hex commit> --files <path,path,...>
+//   node scripts/add-model.mjs <owner/repo> --revision <40-hex commit> --files <path,path,...>
 //        [--from <local dir>] [--key <manifest key>] [--update] [--dry-run]
 //   node scripts/add-model.mjs --npm <package@exact version> --files <path,...> --key <manifest key>
+//        [--from <local dir>] [--update] [--dry-run]
 //        (a runtime module the app loads from jsDelivr, mirrored the same way)
 //   node scripts/add-model.mjs --check
 //
@@ -19,6 +20,7 @@ import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { createGunzip, createGzip } from "node:zlib";
+import { guardArgs, isMain, usageText } from "./args.mjs";
 import { MODEL_IDS } from "../src/telemetry/vocab.js";
 import { syncSharedFiles } from "./sync-cli-shared.mjs";
 
@@ -185,7 +187,6 @@ function parseArgs(argv) {
     if (arg === "--update") opts.update = true;
     else if (arg === "--dry-run") opts.dryRun = true;
     else if (arg === "--check") opts.check = true;
-    else if (arg === "-h" || arg === "--help") opts.help = true;
     else if (flags[arg]) {
       const value = argv[++i];
       if (value === undefined || value.startsWith("--")) throw new UsageError(`${arg} needs a value`);
@@ -196,13 +197,6 @@ function parseArgs(argv) {
   }
   return opts;
 }
-
-const USAGE = `Usage:
-  node scripts/add-model.mjs <owner/repo> --revision <40-hex commit> --files <path,path,...>
-       [--from <local dir>] [--key <manifest key>] [--update] [--dry-run]
-  node scripts/add-model.mjs --npm <package@exact version> --files <path,...> --key <manifest key>
-       [--from <local dir>] [--update] [--dry-run]
-  node scripts/add-model.mjs --check`;
 
 async function fetchFile(url, dest) {
   const response = await fetch(url, { redirect: "follow" });
@@ -236,17 +230,17 @@ async function runCheck(opts, log) {
 
 async function runAdd(opts, log) {
   if (opts.npm) {
-    if (opts.repo || opts.revision) throw new UsageError("--npm replaces the repo and --revision.\n" + USAGE);
+    if (opts.repo || opts.revision) throw new UsageError("--npm replaces the repo and --revision.");
     if (!NPM_PIN.test(opts.npm)) throw new UsageError(`--npm must name an exact version, like pkg@1.2.3, not "${opts.npm}". Tags and ranges move.`);
-    if (!opts.key) throw new UsageError("--npm needs --key <manifest key>.\n" + USAGE);
+    if (!opts.key) throw new UsageError("--npm needs --key <manifest key>.");
   } else {
-    if (!opts.repo || !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new UsageError("Give the Hugging Face repo as owner/name.\n" + USAGE);
-    if (!opts.revision) throw new UsageError("--revision is required.\n" + USAGE);
+    if (!opts.repo || !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new UsageError("Give the Hugging Face repo as owner/name.");
+    if (!opts.revision) throw new UsageError("--revision is required.");
     if (!COMMIT.test(opts.revision)) {
       throw new UsageError(`--revision must be a 40-character commit hash, not "${opts.revision}". Branch and tag names move; find the commit on the repo's "Files" page.`);
     }
   }
-  if (!opts.files.length) throw new UsageError("--files is required.\n" + USAGE);
+  if (!opts.files.length) throw new UsageError("--files is required.");
   for (const name of opts.files) {
     if (name.startsWith("/") || name.split("/").includes("..")) throw new UsageError(`Bad file path "${name}": use the path inside the repo.`);
   }
@@ -334,14 +328,14 @@ function printNextSteps(key, uploads, log) {
 export async function main(argv = process.argv.slice(2), log = console) {
   try {
     const opts = parseArgs(argv);
-    if (opts.help) { log.log(USAGE); return 0; }
     return opts.check ? await runCheck(opts, log) : await runAdd(opts, log);
   } catch (error) {
-    log.error(error instanceof UsageError ? error.message : "Error: " + (error?.message ?? error));
+    log.error(error instanceof UsageError ? `${usageText(import.meta)}\n\n${error.message}` : "Error: " + (error?.message ?? error));
     return error instanceof UsageError ? 2 : 1;
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
+  guardArgs("add-model", import.meta);
   process.exitCode = await main();
 }

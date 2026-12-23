@@ -35,7 +35,7 @@ Start with [model delivery](model-delivery.md). Use the manifest and shared load
 
 The [model check](../scripts/models.mjs) confirms every mirrored object. `npm run models -- --verify` checks sizes and headers. `npm run models` downloads and checks every hash. Add `--cache` to keep copies in `dist/qa-models` for QA.
 
-**Files to touch.** `src/tools/model-files.json`. Add the model family to `MODEL_IDS` in [src/telemetry/vocab.js](../src/telemetry/vocab.js) if none fits. A comment there says to keep it in step with the lock file. Run `node scripts/sync-cli-shared.mjs` so the CLI copy matches.
+**Files to touch.** `src/tools/model-files.json`. Add the model family to `MODEL_IDS` in [src/telemetry/vocab.js](../src/telemetry/vocab.js) if none fits. Run `node scripts/sync-cli-shared.mjs` so the CLI copy matches.
 
 **How to check it.** `npm run models -- --verify` passes. `node scripts/sync-cli-shared.mjs --check` passes. [tests/delivery.test.mjs](../tests/delivery.test.mjs) and [tests/cached-model.test.mjs](../tests/cached-model.test.mjs) pass.
 
@@ -84,7 +84,7 @@ ToolDrawer Pro is the paid tier. It runs large open-weight models on GPUs we ren
 Read the [component guide](component-guide.md) and [design philosophy](app-design.md). Start on a clean branch. Preview the files the generator would touch.
 
 ```sh
-npm run new-tool -- demo-tool --kind drawer --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
+npm run new-tool -- demo-tool --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
 ```
 
 Replace the example with your tool and remove `--dry-run` when ready. Review the diff. Fill in the placeholders and replace the generated search phrases with realistic requests.
@@ -94,6 +94,12 @@ Trace [the declaration](../src/tools/drawers.js), [shared panel](../src/tools/st
 ### 7. Wire web, MCP tool, chat panel and CLI
 
 Check [website placement](../src/website.js), the [registry](../src/tools/registry.js) and the [hosted contract](mcp-tools.md). Verify what a client gets when it cannot display the panel. For local files, follow the [package instructions](agent-cli.md#maintaining-the-package). Add the command, local MCP schema and examples together. Update the [tool table](../README.md#tool-reference).
+
+Some guides say how many tools and calls there are, and no test counts them. This lists the lines to read:
+
+```sh
+git grep -niwE "(seven|eight|ten) ([a-z-]+ ){0,2}(tools|calls|panels)" -- "*.md"
+```
 
 Describe input types, output formats and failure cases so an agent can choose the tool and use its result without opening a panel. For saved files, keep the default response small and make content retrieval explicit. Preserve existing callers when migrating older responses. Prove [agent execution and handoff](tool-quality.md#agent-execution-and-handoff) separately from the panel checks.
 
@@ -109,8 +115,8 @@ Use the [quality checklist](tool-quality.md). Add a [sample and export check](sa
 
 - [ ] Only on the owner's explicit request (see AGENTS.md).
 
-**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` checks that npm has the `tooldrawer` package version, runs `scripts/models.mjs --verify` and `npm run check`, refuses when the candidate's stored scores are worse than the last release's or a required check is missing ([release gate](agent-loop.md#release-gate)), then prints the exact publish command. The publish step deploys, checks `/health` for the commit, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site, and only then pushes `main` and tags `live-*`. If the deploy or a check fails, `main` and the tags stay put, the script prints the `wrangler rollback` command, and the same publish command can be retried. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
+**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` refuses at once when a required score is missing, or when npm does not have this version of `tooldrawer` with exactly these files. Then it runs `scripts/models.mjs --verify`, packs, installs and tries this checkout's package and runs `npm run check`. Last it compares the stored scores with the last release's ([release gate](agent-loop.md#release-gate)) and prints the exact publish command. The publish step deploys, checks `/health` for the commit, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site, and only then pushes `main` and tags `live-*`. If the deploy or a check fails, `main` and the tags stay put, the script prints the `wrangler rollback` command, and the same publish command can be retried. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
 
-**Files to touch.** None. Upload new mirror objects before the release, or `--verify` fails.
+**Files to touch.** The version in `package.json`, `packages/tooldrawer/package.json` and `server.json` (twice), because a new tool changes files that ship in the npm package. Raise it before `npm run score:candidate`: scores belong to one commit. Then publish the package with the owner's OK ([versions and publishing](agent-cli.md#versions-and-publishing)). Upload new mirror objects before the release, or `--verify` fails.
 
 **How to check it.** Open the public `/<id>` page. Run the sample. Reopen the saved file. Report the tag and the untested gaps.

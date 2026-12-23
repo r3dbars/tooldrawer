@@ -22,18 +22,17 @@ import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { readArgs } from "./args.mjs";
 import { HOSTED_MCP_URL, LOCAL_NAME, LOCAL_PREFETCH, REMOTE_NAME } from "../src/connectors.js";
 import { clientSetup } from "../src/client-setup.js";
-import { hostedMcpOmits } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 
-const { values: options } = parseArgs({ options: { json: { type: "boolean" }, keep: { type: "boolean" } } });
+const options = readArgs(null, import.meta, { json: { type: "boolean" }, keep: { type: "boolean" } });
 const AUDIT_URL = HOSTED_MCP_URL + "?td_probe=audit";
 const audited = (text) => text.replaceAll(HOSTED_MCP_URL, AUDIT_URL);
 const hostedCalls = () => [...new Set([
-  ...TOOLS_CATALOG.filter((tool) => tool.status === "live" && !hostedMcpOmits.includes(tool.id)).map((tool) => tool.mcpToolName),
+  ...TOOLS_CATALOG.filter((tool) => tool.status === "live").map((tool) => tool.mcpToolName),
   "find_tool", "open_tool",
 ])];
 

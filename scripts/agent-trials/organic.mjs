@@ -1,12 +1,18 @@
+// Asks one agent every request in tests/organic-100.json with no mention of ToolDrawer, one real agent
+// session each. Start it again with the same run name to finish a stopped run.
+//
+//   node scripts/agent-trials/organic.mjs <codex|codex-web|claude|cursor|opencode> <run-name> [sessions at once, 1-6]
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, appendFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { guardArgs, refuse } from '../args.mjs';
 import { ROOT, RUN_NAME } from './adapters/common.mjs';
 
+guardArgs(null, import.meta);
 const [agent, run, parallel = '2'] = process.argv.slice(2);
 if (!['codex','codex-web','claude','cursor','opencode'].includes(agent) || !RUN_NAME.test(run || '') || !/^[1-6]$/.test(parallel))
-  throw Error('Usage: node scripts/agent-trials/organic.mjs <codex|codex-web|claude|cursor|opencode> <run-name> [1-6]');
+  refuse('Name an agent and the run, then a number from 1 to 6.', import.meta);
 const adapter = await import('./adapters/' + agent.split('-')[0] + '.mjs');
 const tasks = JSON.parse(readFileSync(join(ROOT,'tests/organic-100.json')));
 const folder = join(ROOT,'dist/organic',run);

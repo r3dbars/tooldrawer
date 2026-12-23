@@ -5,10 +5,10 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
+import { CLI, FACTS, loadSharp } from "./fixtures.mjs";
+import { readWav } from "./wav.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../..");
-import { CLI, FACTS, loadSharp, spanBox } from "./fixtures.mjs";
-import { readWav } from "./wav.mjs";
 
 // ---- text helpers (pure) ----
 
@@ -45,31 +45,17 @@ export function wer(ref, hyp) {
   return prev[h.length] / r.length;
 }
 
-export const PII = {
-  email: /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
-  phone: /\b\d{3}[-. ]\d{3}[-. ]\d{4}\b/,
-  ssn: /\b\d{3}-\d{2}-\d{4}\b/,
-  card: /\b(?:\d{4}[ -]?){3}\d{4}\b/,
-};
-
-// Pure check on text: all/any phrases present, absent phrases missing, PII kinds gone.
-export function textCheck(text, { all = [], any = [], absent = [], none = [], noTimestamps } = {}) {
-  const low = String(text).toLowerCase();
-  const missing = all.filter(s => !low.includes(s.toLowerCase()));
-  const anyOk = !any.length || any.some(s => low.includes(s.toLowerCase()));
-  const present = absent.filter(s => low.includes(s.toLowerCase()));
-  const leaked = none.filter(k => PII[k].test(text));
-  const stamps = noTimestamps && /\b\d{1,2}:\d{2}\b/.test(text);
-  return { passed: !missing.length && anyOk && !present.length && !leaked.length && !stamps, detail: { missing: missing.length, any_ok: anyOk, absent_found: present.length, leaked, timestamps: Boolean(stamps) } };
+export function phraseCheck(text, phrases) {
+  const low = String(text).toLowerCase(), missing = phrases.filter(s => !low.includes(s.toLowerCase())).length;
+  return { passed: !missing, detail: { missing } };
 }
 
-export function subtitleCheck(text, { format, minCues = 1, words: want = [], ref, minRecall = 0.7 }) {
+export function subtitleCheck(text, { format, minCues = 1, ref, minRecall = 0.7 }) {
   const cues = (String(text).match(/-->/g) || []).length;
   const fmtOk = format === "vtt" ? /^\uFEFF?WEBVTT/.test(text) && /\d{2}:\d{2}[.:]\d{2}/.test(text)
     : /\d{2}:\d{2}:\d{2},\d{3}\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}/.test(text);
-  const t = textCheck(text, { all: want });
   const recall = ref ? wordRecall(ref, text) : 1;
-  return { passed: fmtOk && cues >= minCues && t.passed && recall >= minRecall, detail: { format_ok: fmtOk, cues, recall: +recall.toFixed(3) } };
+  return { passed: fmtOk && cues >= minCues && recall >= minRecall, detail: { format_ok: fmtOk, cues, recall: +recall.toFixed(3) } };
 }
 
 const clock = (h, m, s, ms) => h * 3600 + m * 60 + +s + ms / 1000;
@@ -175,14 +161,6 @@ async function imageStats(sharp, path, source) {
   return { opaque, changed, format: meta.format, width: info.width, height: info.height, hasAlpha: Boolean(meta.hasAlpha), clear: clear / n, solid: solid / n, white: white / n, corners };
 }
 
-async function lineLuma(sharp, path, box, size) {
-  let img = sharp(path, { failOn: "none" }).flatten({ background: "#ffffff" });
-  const meta = await sharp(path, { failOn: "none" }).metadata();
-  if (size && (meta.width !== size.width || meta.height !== size.height)) img = img.resize(size.width, size.height, { fit: "fill" });
-  const buf = await img.greyscale().extract(box).raw().toBuffer();
-  return buf.reduce((s, v) => s + v, 0) / buf.length;
-}
-
 function noiseFloorDb(wav) {
   const frame = Math.round(wav.sampleRate * 0.05), levels = [];
   for (let i = 0; i + frame <= wav.samples.length; i += frame) {
@@ -199,7 +177,7 @@ export async function runCheck(task, { work, before, answer, fixtures, cacheDir 
   const c = task.check;
   const env = { TOOLDRAWER_CACHE_DIR: cacheDir };
   const ref = c.ref && (FACTS.speech[c.ref] || FACTS[c.ref]?.text);
-  if (c.type === "answer") return textCheck(answer, c);
+  if (c.type === "answer") return phraseCheck(answer, c.all);
   if (c.type === "transcript" && c.source === "answer") {
     const recall = wordRecall(ref, answer);
     const stamps = !c.timestamps || /\b\d{1,2}:\d{2}/.test(answer);
@@ -207,7 +185,7 @@ export async function runCheck(task, { work, before, answer, fixtures, cacheDir 
   }
   const files = candidates(work, before, c);
   if (!files.length) return { passed: false, detail: { reason: "no_output_file" } };
-  const sharp = ["cutout", "upscale", "redact-image", "image"].includes(c.type) ? loadSharp() : null;
+  const sharp = ["cutout", "upscale"].includes(c.type) ? loadSharp() : null;
   let last = { passed: false, detail: { reason: "no_file_passed" } };
   for (const f of files) {
     const path = join(work, f);
@@ -227,7 +205,6 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     return { passed: recall >= c.minRecall, detail: { recall: +recall.toFixed(3) } };
   }
   if (c.type === "subtitles") return subtitleCheck(readFileSync(path, "utf8"), { ...c, ref });
-  if (c.type === "text-file") return textCheck(readFileSync(path, "utf8"), c);
   if (c.type === "wav") {
     // Judges the reading itself: a real audio file of the right length that the local
     // transcriber hears back as the script. Any sample rate or voice passes; the sample rate is
@@ -302,27 +279,6 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     const scale = s.width / src.width;
     const ok = (c.minScale == null || scale >= c.minScale) && (c.width == null || Math.abs(s.width - c.width) <= 2) && (!c.alpha || (s.hasAlpha && s.clear > 0.05));
     return { passed: ok, detail: { width: s.width, height: s.height, scale: +scale.toFixed(2), clear: +s.clear.toFixed(3) } };
-  }
-  if (c.type === "image") {
-    const meta = await sharp(path).metadata();
-    let info = null;
-    if (c.noGps || c.noCamera) info = cliJson(["image-info", path], env);
-    const gps = info ? (info.exifDetails || []).includes("gps") || info.hasGps : null;
-    const camera = info ? (info.exifDetails || []).includes("camera") : null;
-    const ok = meta.format === c.format && (c.width == null || Math.abs(meta.width - c.width) <= 2) && (!c.noGps || gps === false) && (!c.noCamera || camera === false);
-    return { passed: ok, detail: { format: meta.format, width: meta.width, gps, camera } };
-  }
-  if (c.type === "redact-image") {
-    const lines = FACTS[c.fixture].lines, src = join(fixtures, c.fixture), meta = await sharp(src).metadata();
-    const size = { width: meta.width, height: meta.height };
-    const read = async spans => Promise.all(spans.map(async span => {
-      const box = await spanBox(sharp, lines, span);
-      return { before: await lineLuma(sharp, src, box), after: await lineLuma(sharp, path, box, size) };
-    }));
-    const masked = await read(c.masked), kept = await read(c.kept);
-    const maskOk = masked.every(m => m.after < 60 && m.before - m.after > 60);
-    const keptOk = kept.every(k => Math.abs(k.before - k.after) < 30);
-    return { passed: maskOk && keptOk, detail: { masked_luma: masked.map(m => Math.round(m.after)), kept_luma: kept.map(k => Math.round(k.after)) } };
   }
   throw Error("unknown check " + c.type);
 }

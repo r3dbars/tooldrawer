@@ -1,6 +1,6 @@
 import { capture } from "./capture-metrics.mjs";
 import { test, expect } from "./fixture.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 // A "Helpful?" prompt belongs to exactly one take in one reporting visit.
 // A deterministic local worker stands in for the model so each take is fast and

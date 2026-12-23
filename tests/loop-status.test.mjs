@@ -175,7 +175,7 @@ test("loop health: last runs, slots, stale locks, orphan worktrees and stalled r
   assert.deepEqual(s.slots.map(x => x.stale ?? false), [true, false, false]);
   assert.equal(s.locks[0].name, "auto.lock");
   assert.equal(s.locks[0].stale, true);
-  assert.deepEqual(s.issues, ["slot-1 is stale: its owner has been gone 45 min", "auto.lock is stale: its owner has been gone 50 min"]);
+  assert.deepEqual(s.issues, ["slot-1 is stale: taken 45 min ago, and its owner is gone", "auto.lock is stale: taken 50 min ago, and its owner is gone"]);
 });
 
 test("git's prunable worktrees under the loop home are reported", () => {

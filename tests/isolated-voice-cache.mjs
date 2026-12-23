@@ -1,5 +1,7 @@
-// Run after npm run build:ui and npm run models -- --cache. No Playwright
-// routing: count asset bytes at the server so HTTP cache hits cost zero.
+// Counts the bytes a new Text to Speech card downloads after an earlier one, in Chrome and WebKit.
+// No Playwright routing: count asset bytes at the server so HTTP cache hits cost zero.
+//
+//   node tests/isolated-voice-cache.mjs   after npm run build:ui and npm run models -- --cache
 import { execFileSync } from "node:child_process";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import assert from "node:assert/strict";
@@ -14,7 +16,9 @@ import { chromium, webkit } from "playwright";
 import * as generated from "../src/worker/html.generated.js";
 import { withBuildFiles } from "./build-output.mjs";
 import lock from "../src/tools/model-files.json" with { type: "json" };
+import { readArgs } from "../scripts/args.mjs";
 
+readArgs(null, import.meta);
 const { CHUNKS } = withBuildFiles(generated);
 const files = lock["Kokoro-82M-v1.0-ONNX"].files;
 const script = Object.keys(CHUNKS).find(k => /^\/kokoro-local-\w+\.js$/.test(k));

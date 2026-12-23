@@ -7,15 +7,15 @@
 // Coverage comes mostly from a static scan: a test covers a file when it imports it or names
 // its path in a string, directly or through other files. The scan is cached in dist/check-fast.
 // CHECKS below adds the coverage an import scan cannot see. See docs/agent-loop.md.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { once } from "node:events";
 import { tmpdir } from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as yieldNow } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
+import { guardArgs, isMain } from "./args.mjs";
+import { withLocalWorker } from "./local-worker.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
@@ -37,8 +37,6 @@ const posix = path.posix;
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const OUT_DIR = "dist/check-fast";
 const CACHE_VERSION = 1;
-// The wrangler pinned in package.json, never a global one.
-const WRANGLER = path.join(ROOT, "node_modules/.bin/wrangler");
 const SCAN = /\.(mjs|cjs|js|ts)$/;
 const MAX_SCAN_BYTES = 2_000_000;
 
@@ -48,10 +46,11 @@ export const isUnitTest = f => UNIT_TESTS.some(r => r.test(f));
 // The CLI package's own tests. The package-tests check runs them all; --direct picks from them.
 const PACKAGE = "packages/tooldrawer/";
 const isPackageTest = f => /^packages\/tooldrawer\/test\/[^/]+\.test\.mjs$/.test(f);
-// No unit test takes near five minutes, so a hang ends as a failure that names the test. test-end.mjs
-// then ends the file. package.json has the same flags.
+// No unit test takes near five minutes, so a wait that never ends fails and names the test. A loop that never
+// gives control back does not end: the reporter names its file every minute. package.json has the same flags.
 export const TEST_FLAGS = ["--test", "--test-timeout=300000"];
-export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs"];
+// These hold for the whole repo, so the scan ties no single change to them.
+export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs", "tests/source-rules.test.mjs", "tests/tool-facts.test.mjs"];
 // Changes the map cannot judge: dependencies, the build itself. Run every unit test.
 export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", ".bun-version"];
 // Generated outputs and the inputs that produce them. The scan follows these like imports, and
@@ -108,7 +107,7 @@ export const CHECKS = [
 
 // ---- Static scan ---------------------------------------------------------------------------
 
-function walk(node, visit) {
+export function walk(node, visit) {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) { for (const n of node) walk(n, visit); return; }
   if (typeof node.type === "string") visit(node);
@@ -179,7 +178,7 @@ export function resolveRef(ref, from, index, { isImport = false } = {}) {
   const fromDir = posix.dirname(from);
   const relative = ref.startsWith("./") || ref.startsWith("../");
   if (isImport && !relative) return null; // a package, not a repo file
-  const candidates = relative ? [posix.join(fromDir, ref)] : (ref.includes("/") || /\.[A-Za-z0-9]+$/.test(ref) || ref === "LICENSE")
+  const candidates = relative ? [posix.join(fromDir, ref)] : (ref.includes("/") || /\.[A-Za-z0-9]+$/.test(ref) || index.files.has(ref))
     ? [posix.normalize(ref), posix.join(fromDir, ref)] : [];
   for (const raw of candidates) {
     const c = raw.replace(/\/+$/, "");
@@ -255,8 +254,9 @@ function directRefs(graph, file) {
 }
 
 // Decide what to run. Returns { mode, reasons, tests: [{file, why, hops}], checks: [{id, why}], build,
-// uncovered, browser }. `browser` lists the tools whose panel the change reaches.
-export function plan({ changed, graph, unitTests, all = false, direct = false, checks = CHECKS }) {
+// uncovered, browser }. `browser` lists the tools whose panel the change reaches. `stale` says why the
+// UI build on disk is old whatever changed (staleBuild).
+export function plan({ changed, graph, unitTests, all = false, direct = false, stale = null, checks = CHECKS }) {
   const reasons = [];
   const tests = new Map();
   const chosen = new Map();
@@ -295,12 +295,13 @@ export function plan({ changed, graph, unitTests, all = false, direct = false, c
 
   const generated = Object.keys(GENERATED).filter(g => hit.has(g));
   const nearest = generated.sort((a, b) => hit.get(a).hops - hit.get(b).hops)[0];
+  const old = nearest ? `${hit.get(nearest).changed} feeds ${nearest}` : stale;
   // --direct builds only for a test that would read the old build.
-  const readsBuild = direct && nearest && affected(graph, generated);
+  const readsBuild = direct && old && affected(graph, Object.keys(GENERATED));
   const build = everything ? { needed: true, why: mode === "all" ? "--all" : "full fallback" }
-    : !nearest ? { needed: false, why: "no change reaches the UI build" }
+    : !old ? { needed: false, why: "no change reaches the UI build" }
     : readsBuild && ![...tests.keys()].some(t => readsBuild.has(t)) ? { needed: false, why: "no selected test reads the UI build" }
-    : { needed: true, why: `${hit.get(nearest).changed} feeds ${nearest}` };
+    : { needed: true, why: old };
 
   // A style or template change reaches the page without passing through a panel module.
   const panels = Object.keys(PANELS).filter(id => hit.has(PANELS[id]));
@@ -416,6 +417,20 @@ export function loadGraph(files, { cacheFile = path.join(ROOT, OUT_DIR, "graph.j
   return { graph, scanned, cached: Object.keys(next).length - scanned };
 }
 
+// Git ignores the UI build, so a pull or a branch switch leaves the old one behind. Says which file is
+// newer than it, or null. A build that is only made again costs seconds, so file times are enough here.
+export function staleBuild(graph, time = f => statSync(path.join(ROOT, f), { throwIfNoEntry: false })?.mtimeMs) {
+  const built = time("src/worker/html.generated.js");
+  if (!built) return "there is no UI build yet";
+  const inputs = new Set(Object.keys(GENERATED));
+  for (const f of inputs) {
+    for (const to of graph.edges.get(f) ?? []) inputs.add(to);
+    for (const [from, dir, listOnly] of graph.dirEdges) if (from === f && !listOnly) for (const to of graph.files) if (to.startsWith(dir + "/")) inputs.add(to);
+  }
+  const newer = [...inputs].find(f => !(f in GENERATED) && time(f) > built);
+  return newer ? `${newer} is newer than the UI build` : null;
+}
+
 // ---- Running -------------------------------------------------------------------------------
 
 // With --json, stdout carries only the JSON summary; child output goes to stderr.
@@ -431,6 +446,7 @@ export function runUnitTests(files, { cwd, stdio } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "check-fast-")), out = path.join(dir, "results.json");
   try {
     const ok = runStep(process.execPath, [...TEST_FLAGS, "--import=" + new URL("test-end.mjs", import.meta.url),
+      "--test-global-setup=" + path.join(ROOT, "scripts/test-temp.mjs"),
       "--test-reporter=" + path.join(ROOT, "scripts/test-reporter.mjs"), "--test-reporter-destination=stdout",
       "--test-reporter=" + path.join(ROOT, "scripts/test-results.mjs"), "--test-reporter-destination=" + out,
       ...files.map(f => path.resolve(ROOT, f))], { cwd, stdio });
@@ -442,43 +458,17 @@ export function runUnitTests(files, { cwd, stdio } = {}) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-async function withLocalWorker(fn) {
-  const socket = createServer().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const port = String(socket.address().port);
-  socket.close();
-  await once(socket, "close");
-  const server = spawn(WRANGLER, [
-    "dev", "tests/runtime-worker.js", "--local", "--ip", "127.0.0.1", "--port", port,
-    "--inspector-port", "0", "--local-upstream", "127.0.0.1:" + port,
-    "--persist-to", OUT_DIR + "/worker", "--show-interactive-dev-session=false",
-  ], { cwd: ROOT, stdio: ["ignore", "ignore", 2], detached: true });
-  const stop = () => { try { process.kill(-server.pid, "SIGTERM"); } catch (err) { if (err.code !== "ESRCH") throw err; } };
-  process.once("exit", stop);
-  try {
-    const base = "http://127.0.0.1:" + port;
-    const deadline = Date.now() + 30000;
-    while (true) {
-      if (server.exitCode !== null || Date.now() > deadline) throw Error("Local Worker failed to start");
-      const response = await fetch(base + "/health", { signal: AbortSignal.timeout(1500) }).catch(() => null);
-      if (response?.ok && (await response.json()).name === "tooldrawer") break;
-      await delay(200);
-    }
-    return await fn(base);
-  } finally {
-    process.off("exit", stop);
-    stop();
-  }
-}
-
 export async function execute(p, { log = console.log, quiet = false } = {}) {
   childStdio = quiet ? ["ignore", 2, 2] : "inherit";
   const steps = [];
   const record = (name, ok, ms) => { steps.push({ name, ok, ms }); log(`${ok ? "✔" : "✖"} ${name} (${(ms / 1000).toFixed(1)}s)`); };
-  const timed = async (name, fn) => { const t = Date.now(); const ok = await fn(); record(name, ok, Date.now() - t); return ok; };
+  const timed = async (name, fn) => {
+    const t = Date.now(), ok = await fn();
+    await yieldNow(); // A step blocks this process, so a signal sent meanwhile is handled only now.
+    record(name, ok, Date.now() - t);
+  };
 
-  const generatedMissing = !existsSync(path.join(ROOT, "src/worker/html.generated.js"));
-  if (p.build.needed || generatedMissing) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
+  if (p.build.needed) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
 
   const skipped = [];
   const files = p.tests.map(t => t.file);
@@ -509,7 +499,8 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
   if (remote.length) {
     const t = Date.now();
     try {
-      await withLocalWorker(async base => {
+      await withLocalWorker(OUT_DIR + "/worker", async ({ base, ready }) => {
+        await ready();
         // Same probe as npm run check: the Worker runtime builds both telemetry requests.
         await timed("worker-delivery", async () => {
           const r = await fetch(base + "/__test_delivery").catch(() => null);
@@ -570,7 +561,7 @@ export function gaps(p, skipped = []) {
 }
 
 export function parseArgs(argv) {
-  const opts = { dryRun: false, all: false, direct: false, json: false, files: null, base: null, scores: true, help: false };
+  const opts = { dryRun: false, all: false, direct: false, json: false, files: null, base: null, scores: true };
   const value = (name, v) => { if (!v || v.startsWith("--")) throw new UsageError(`${name} needs a value.\n\n${USAGE}`); return v; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -579,7 +570,6 @@ export function parseArgs(argv) {
     else if (a === "--direct") opts.direct = true;
     else if (a === "--json") opts.json = true;
     else if (a === "--no-scores") opts.scores = false;
-    else if (a === "--help" || a === "-h") opts.help = true;
     else if (a === "--files") opts.files = value(a, argv[++i]);
     else if (a.startsWith("--files=")) opts.files = value("--files", a.slice(8));
     else if (a === "--base") opts.base = value(a, argv[++i]);
@@ -593,12 +583,11 @@ export function parseArgs(argv) {
 async function main() {
   const started = Date.now();
   const opts = parseArgs(process.argv.slice(2));
-  if (opts.help) { console.log(USAGE); return; }
   const info = opts.files ? { files: opts.files, base: null, against: null } : changedFiles(opts.base);
   const files = repoFiles();
   const { graph, scanned, cached } = loadGraph(files);
   const unitTests = files.filter(isUnitTest).sort();
-  const p = sealPlan(plan({ changed: info.files, graph, unitTests, all: opts.all, direct: opts.direct }), sealedFrom(),
+  const p = sealPlan(plan({ changed: info.files, graph, unitTests, all: opts.all, direct: opts.direct, stale: staleBuild(graph) }), sealedFrom(),
     { graph, files, source: f => readFileSync(path.join(ROOT, f), "utf8") });
   if (!opts.files && !info.base) p.reasons.push(`no ${BASE_REFS.join(", ")} ref found: only working-tree changes are mapped`);
   if (!info.files.length) p.reasons.push(info.against ? `nothing changed against ${info.against}` : "no changed files");
@@ -624,6 +613,7 @@ async function main() {
   process.exitCode = failed.length ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
+  guardArgs("check:fast", USAGE);
   main().catch(err => { console.error(err instanceof UsageError ? err.message : err.stack || String(err)); process.exit(2); });
 }

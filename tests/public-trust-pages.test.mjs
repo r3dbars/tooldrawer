@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
 import { renderDocsPage, renderSupportPage, renderPrivacyPage, renderTermsPage, GLAMA_LISTING_URL } from "../src/worker/pages.js";
-import { VIDEO_ASSETS, VIDEO_CACHE } from "../src/tools/edit-video/assets.js";
+import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import { AGENT_COMMANDS, CLI_COMMANDS, HOSTED_MCP_URL, INSTALL_PATH } from "../src/connectors.js";
 
@@ -101,9 +101,6 @@ test("privacy names every host Edit Video downloads from, its notices and a way 
     assert.ok(downloads.includes(`<code>${host}</code>`), host);
   assert.match(downloads, /text, audio or video is sent to them/);
   for (const file of ["edit-video", "clarity"]) assert.ok(downloads.includes(`href="/licenses/${file}.txt"`), file);
-  // The page says Clear Cache deletes saved models.
-  const owned = readFileSync(new URL("../src/ui/app.js", import.meta.url), "utf8").match(/const ownedCaches = new Set\((\[.*?\])\)/)[1];
-  assert.ok(JSON.parse(owned).includes(VIDEO_CACHE), "Clear Cache must delete the Edit Video models");
 });
 
 test("support gives contact and steps for connectors, downloads, iPhone and coding agents", () => {

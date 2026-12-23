@@ -1,7 +1,7 @@
 import { capture } from "./capture-metrics.mjs";
 import { test, expect } from "@playwright/test";
 import { rpc, localMedia, wav, download } from "./fixture.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 const canary = "this-must-stay-local-4378";
 function verify(events, surface) {
@@ -268,7 +268,7 @@ test("@telemetry @voice one capability snapshot per page, and Voice says where i
   await expect.poll(() => events.some(e => e.event === "capability" && e.action === "backend"), { timeout: 120000 }).toBe(true);
   const snapshots = events.filter(e => e.event === "capability" && e.action === "snapshot");
   expect(snapshots).toHaveLength(1);
-  expect(snapshots[0]).toMatchObject({ wasm_simd: true, rec_audio: true, rec_webm: true, canvas_stream: true });
+  expect(snapshots[0]).toMatchObject({ wasm_simd: true, rec_audio: true });
   expect(["lt1g", "1g", "10g", "100g", undefined]).toContain(snapshots[0].storage_band);
   const [choice] = events.filter(e => e.event === "capability" && e.action === "backend");
   expect(choice).toMatchObject({ tool: "voice", model_id: "kokoro" });

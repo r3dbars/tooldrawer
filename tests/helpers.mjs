@@ -1,6 +1,7 @@
 // Shared helpers for unit tests. Not a test file itself, so `npm test`
 // (tests/*.test.mjs) does not run it directly.
 import { readFileSync } from "node:fs";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 export const REPO = new URL("../", import.meta.url);
 
@@ -57,6 +58,107 @@ export function lineDiff(before, after) {
     }
   }
   return out.join("\n");
+}
+
+/**
+ * Runs the work on a mock clock. Resolves to its outcome and the milliseconds it
+ * took. `each`, if given, gets the time before every step.
+ */
+export async function clock(t, work, each) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hashes = t.mock.method(crypto.subtle, "digest");
+  let outcome, waited = 0, checked = 0;
+  try {
+    work().then(value => { outcome = { value }; }, error => { outcome = { error }; });
+    for (; waited <= 120000; waited += 100) {
+      // Only network waits advance the clock. A real digest can take any
+      // number of event loop turns, and its result can start another digest.
+      await nextTurn();
+      while (checked < hashes.mock.callCount()) {
+        await hashes.mock.calls[checked++].result;
+        await nextTurn();
+      }
+      if (outcome) break;
+      each?.(waited);
+      t.mock.timers.tick(100);
+    }
+  } finally {
+    hashes.mock.restore();
+    t.mock.timers.reset();
+  }
+  if (!outcome) throw Error("still waiting");
+  return { ...outcome, waited };
+}
+
+// A canvas context that takes any call.
+const picture = new Proxy({}, { get: (_, name) => () => name === "measureText" ? { width: 1 } : undefined, set: () => true });
+
+/**
+ * Enough of a page element to open a real panel without a browser: markup, text,
+ * clicks, dialogs, and selectors made of tags, #ids and .classes.
+ */
+export class Element extends EventTarget {
+  nodes = []; attributes = {}; dataset = {}; className = ""; value = ""; hidden = false; clicks = 0;
+  style = { setProperty() {}, removeProperty() {} };
+  classList = {
+    add: (...names) => { this.className = [...this.classes(), ...names].join(" "); },
+    remove: (...names) => { this.className = this.classes().filter(name => !names.includes(name)).join(" "); },
+    toggle: (name, on = !this.classes().includes(name)) => this.classList[on ? "add" : "remove"](name),
+  };
+  constructor(tag) { super(); this.tag = tag; }
+  set innerHTML(html) {
+    const open = [this];
+    for (const [, end, tag, attributes, text] of html.matchAll(/<(\/?)(\w+)([^>]*)>|([^<]+)/g)) {
+      if (text?.trim()) open.at(-1).append(text);
+      if (end) open.pop();
+      if (!tag || end) continue;
+      const node = new Element(tag);
+      for (const [, name, value = ""] of attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) node.setAttribute(name, value);
+      open.at(-1).append(node);
+      if (tag !== "input" && !attributes.endsWith("/")) open.push(node);
+    }
+  }
+  get children() { return this.nodes.filter(n => n instanceof Element); }
+  get childElementCount() { return this.children.length; }
+  get firstChild() { return this.nodes[0] ?? null; }
+  get textContent() { return this.nodes.map(n => n.textContent ?? n).join(""); }
+  set textContent(text) { this.nodes = text === "" ? [] : [String(text)]; }
+  append(...nodes) {
+    for (const node of nodes) {
+      node.parent?.nodes.splice(node.parent.nodes.indexOf(node), 1);
+      if (node instanceof Element) node.parent = this;
+      this.nodes.push(node);
+    }
+  }
+  replaceChildren(...nodes) { this.nodes = []; this.append(...nodes); }
+  insertBefore(node) { this.append(node); }
+  before(node) { this.parent.append(node); }
+  after(node) { this.parent.append(node); }
+  insertAdjacentHTML() {}
+  remove() { this.parent?.nodes.splice(this.parent.nodes.indexOf(this), 1); }
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+    if (name === "class") this.className = value;
+    if (name === "hidden") this.hidden = true;
+  }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  hasAttribute(name) { return name in this.attributes; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  classes() { return this.className.split(" ").filter(Boolean); }
+  is(name) { return name[0] === "#" ? this.attributes.id === name.slice(1) : name[0] === "." ? this.classes().includes(name.slice(1)) : this.tag === name; }
+  all() { return this.children.flatMap(n => [n, ...n.all()]); }
+  querySelectorAll(query) {
+    const found = query.split(",").flatMap(selector => selector.trim().split(" ").reduce((from, name) => from.flatMap(n => n.all().filter(n => n.is(name))), [this]));
+    return this.all().filter(n => found.includes(n));
+  }
+  querySelector(query) { return this.querySelectorAll(query)[0] ?? null; }
+  getContext() { return picture; }
+  focus() {}
+  load() {}
+  pause() {}
+  click() { this.clicks++; const event = new Event("click"); this.onclick?.(event); this.dispatchEvent(event); }
+  showModal() { this.open = true; }
+  close(value) { this.open = false; this.returnValue = value; this.dispatchEvent(new Event("close")); }
 }
 
 /** Named text records as "### <name>\n<text>" blocks, as MCP_SNAPSHOT_DUMP writes them. */

@@ -357,7 +357,8 @@ test("seed: the plan and what the commit's own scripts support", () => {
 test("candidate runs the required browser set by itself when only that is missing", async () => {
   const c = checkout({ records: [...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.parity(HEAD)] });
   const result = await candidate(c.opts({ metrics: {}, port: 9401, run(cmd, args, { env }) {
-    assert.deepEqual([cmd, args, env], ["node", ["scripts/qa/required.mjs"], { QA_PORT: "9401" }]);
+    // Saved models would hide a download that no longer works.
+    assert.deepEqual([cmd, args, env], ["node", ["scripts/qa/required.mjs"], { QA_PORT: "9401", QA_MODEL_CACHE: "0" }]);
     c.records.push(...have["qa-required"](HEAD));
     return 0;
   } }));

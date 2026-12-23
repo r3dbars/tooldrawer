@@ -89,7 +89,7 @@ test("failures, recovery and unknowns stay separate, and a cancellation is not a
   v.emit("td_run_finished", "cancelled", { run: e });
   v.emit("td_run_finished", "ready", { run: randomUUID() }); // Ending without a start.
   v.emit("td_playback", "started", {}); // No run binding.
-  v.emit("td_issue", "worker", {});
+  v.emit("td_issue", "promise", {});
   v.emit("td_artifact", "restored", { run: b });
   const other = visit({ client: "not-a-family" });
   other.emit("td_run_started", "script", { run: randomUUID() });
@@ -119,7 +119,7 @@ test("failures, recovery and unknowns stay separate, and a cancellation is not a
   assert.equal(r.unknown.unbound.playback, 1);
   assert.equal(r.unknown.unknown_segment, 1);
   assert.equal(row(r, "panel", "unknown").attempts, 1);
-  assert.equal(r.issues.worker, 1);
+  assert.equal(r.issues.promise, 1);
   assert.equal(r.restored, 1);
   assert.equal(r.totals.attempts, 8);
   // A late reference moves the open start out of grace; recompute rather than mutate.

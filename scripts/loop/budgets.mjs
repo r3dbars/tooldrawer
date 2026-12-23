@@ -11,8 +11,8 @@
 // Limits the head value must meet on its own, even when the base failed them too:
 //   limits [{ op: ">=" | "<=" | ">" | "<", value }]
 // gate   where the number comes from: "swap" for the proposed swap gates in
-//        docs/model-benchmarks.md, "drift" for a guard set here, "noise" for a tolerance derived
-//        from measured repeats, "default" for a fallback.
+//        docs/model-benchmarks.md; "drift" for a guard set here; "noise" for a tolerance derived
+//        from measured repeats; "default" for a fallback.
 // scope  "swap" limits an entry to `scorecard.mjs --budgets` (a candidate against the shipped
 //        adapter in one run); omitted applies everywhere. `score compare` skips swap-scoped entries.
 // measured  the noise behind a non-zero "drift" or "noise" tolerance, from `npm run score -- noise

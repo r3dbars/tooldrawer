@@ -1,6 +1,8 @@
 // Offline definitions for the live PostHog dashboards. Aggregate labels only.
+//
+//   node scripts/app-health.mjs   prints them as JSON. scripts/posthog-publish.mjs saves them.
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { pathToFileURL } from "node:url";
+import { isMain, readArgs } from "./args.mjs";
 import { ADOPTION_SQL, PARKED_DETAILED, park } from "./posthog-scope.mjs";
 const scope = `timestamp >= now() - INTERVAL 30 DAY AND ${ADOPTION_SQL}`;
 const tools = TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id);
@@ -69,7 +71,7 @@ export const MODEL_FUNNEL = ["start","fetch_done","verify_done","decode_done","s
 const stageColumns = MODEL_FUNNEL.map(s => `countIf(properties.action='${s}') AS ${s}_reports,
       round(quantileIf(0.5)(toFloat(properties.ms), properties.action='${s}')) AS ${s}_p50_ms,
       round(quantileIf(0.95)(toFloat(properties.ms), properties.action='${s}')) AS ${s}_p95_ms`).join(",\n      ");
-// Declared MCP argument keys (src/worker/index.js inputSchema). A call's band is its largest argument.
+// Declared MCP argument keys (src/worker/mcp.js inputSchema). A call's band is its largest argument.
 export const MCP_ARG_KEYS = ["text","voice","youtube_url","query","tool_id"];
 const BANDS = ["0","1-100","101-1000","1001-10000",">10000"];
 const bandList = "[" + BANDS.map(b => `'${b}'`).join(",") + "]";
@@ -195,4 +197,7 @@ export const ttfv = [
     FROM events WHERE ${within(30)} AND ${streamedVoice}
     GROUP BY 1,2 ORDER BY host, indexOf(['${GAP_MS_BANDS.join("','")}'], longest_gap)`),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify([...health, ...diagnostics, ...ttfv]));
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
+  console.log(JSON.stringify([...health, ...diagnostics, ...ttfv]));
+}

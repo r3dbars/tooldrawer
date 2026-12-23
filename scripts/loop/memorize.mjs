@@ -25,8 +25,9 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isMain } from "../args.mjs";
 import { HARD_SPEECH, speechText } from "../bench/references.mjs";
 import { TARGETS } from "./targets.mjs";
 
@@ -213,4 +214,4 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
   } catch (e) { err("memorize: " + e.message); return EXIT.error; }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main();
+if (isMain(import.meta)) process.exitCode = await main();

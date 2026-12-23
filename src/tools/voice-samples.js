@@ -1,4 +1,5 @@
 import { assetBase } from "./asset-base.js";
+import { sampleBucket } from "./model-storage.js";
 import { packVoice } from "./voice-pcm.js";
 import { reportError } from "../ui/metrics.js";
 
@@ -32,7 +33,7 @@ export async function recordedSpeech(voice, script, count, controller) {
     return response;
   }
   try {
-    try { cache = await caches.open("tooldrawer-sample-v1"); } catch (error) {
+    try { cache = await caches.open(sampleBucket); } catch (error) {
       // Sandboxed frames often have no Cache Storage. Report it once.
       if (!cacheFailed) report("storage", error, "voice_sample_cache");
       cacheFailed = true;

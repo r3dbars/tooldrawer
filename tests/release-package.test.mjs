@@ -105,6 +105,25 @@ for (const [name, options] of [
   assert.ok(!steps.some(step => step.startsWith("git")), steps.join());
 });
 
+test("a tag that cannot be pushed says that the release is done, and its scores are kept", async () => {
+  const { io } = fakeRelease(), run = io.run, recorded = [];
+  io.run = (...args) => { run(...args); if (args[3]?.startsWith("refs/tags/")) throw Error("no network"); };
+  io.recordPublished = commit => recorded.push(commit);
+  await assert.rejects(publishRelease(sha, tag, io), /no network\nThe release itself is done.*\n  git push origin refs\/tags\/live-20260101-aaaaaaa/s);
+  assert.deepEqual(recorded, [sha]);
+});
+
+test("a release stopped while it waits for the site names the rollback", async t => {
+  const { steps, io } = fakeRelease({ release: "old" }), said = [];
+  t.mock.method(console, "error", line => said.push(line));
+  t.mock.method(process, "exit", code => { throw Error("exit " + code); });
+  io.delay = async () => { process.emit("SIGINT", "SIGINT"); };
+  await assert.rejects(publishRelease(sha, tag, io), /exit 1/);
+  assert.match(said.join(), /Stopped by SIGINT\..*wrangler rollback/s);
+  assert.deepEqual(steps, ["npm view", "wrangler deploy"]);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.removeAllListeners(signal);
+});
+
 test("release deploys nothing when remote main moved since the check", async () => {
   const { steps, io } = fakeRelease();
   const git = io.git;

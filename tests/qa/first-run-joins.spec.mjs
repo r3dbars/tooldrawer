@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { test, expect, rpc, localMedia } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
-import { stripUnsafeFields, validEvent } from "../../src/worker/observability.js";
+import { stripUnsafeFields, validEvent } from "../../src/worker/event-schema.js";
 import { CALL_LINKS } from "../../src/telemetry/vocab.js";
 
 // Real Chrome, real page and card builds: every run's visit has a device

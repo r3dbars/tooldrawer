@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // Every stage this package can report. `run` is the command's own work when no
 // narrower step is under way.
 export const LOCAL_STAGES = Object.freeze([
-  "model_fetch", "model_session", "model_infer", "input_read", "output", "network", "run",
+  "model_fetch", "model_session", "model_infer", "input_read", "output", "run",
 ]);
 
 // { holder, stage }: the command's holder and the step the code runs inside.
