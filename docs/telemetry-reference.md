@@ -412,7 +412,7 @@ One timeline per cold model load. See [Model loading](#model-loading) for each e
 | --- | --- |
 | action | `start`, `fetch_start`, `fetch_done`, `cache_hit`, `cache_miss`, `verify_done`, `decode_done`, `session_created`, `first_infer`, `ready`, `failed`, `fallback`, `cancelled` |
 | `model_id` | A family in `MODEL_IDS` ([vocab.js](../src/telemetry/vocab.js)), such as `kokoro`, `kitten`, `phonon`, `moonshine`, `denoise`, `segment`, `upscale`, `cohere` or `dfine`. `other` for anything else |
-| `backend` | `javascript`, `webgpu`, `wasm`, `webgl`, `other`; `none` only on a run that computed nothing (a cached or recorded take, or a run with no model load whose tool has no backend yet) |
+| `backend` | `javascript`, `webgpu`, `wasm`, `other`; `none` only on a run that computed nothing (a cached or recorded take, or a run with no model load whose tool has no backend yet) |
 | `load` | A random UUID for this one load. Every stage of the load carries it, including a `fallback` that retries on another backend. |
 | `model_rev`, `model_variant`, `runtime` | Which pinned file, weight variant and library version the load used. See [Which model and runtime ran](#which-model-and-runtime-ran). |
 | `ms` | Time since the previous mark. Worker-measured when the worker sent it. |
@@ -477,7 +477,7 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 | --- | --- |
 | action, `ttfv_stage` | `first_words`, `first_audio`, `first_preview`, `first_result`, `export_ready`, `other` |
 | `ttfv_ms` | Input to value, page clock, 0 to 86,400,000 |
-| `input_kind` | `file`, `drop`, `text`, `sample`, `prefill`, `mic`, `tab`, `link`, `paste`, `other` |
+| `input_kind` | `file`, `drop`, `text`, `sample`, `prefill`, `mic`, `paste`, `other` |
 | `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input, or the input waited for one already running; omitted when unknown |
 | `cache`, `transfer` | From a model load after the input. Omitted on warm values. |
 | `model_id`, `backend`, `run` | When known |
@@ -488,7 +488,7 @@ A run with `run_started` and no `run_finished` used to be only "unknown". A tab 
 
 | Event | When | Action | Fields |
 | --- | --- | --- | --- |
-| `td_run_hidden` | The page turned hidden while the run was active. Sent at once with `keepalive`, because a hidden page may be frozen or killed. | Last stage: `work`, `load`, `read`, `decode`, `infer`, `output` | `run`, `ms` since the run started, `model_id`, `backend`, `heap_pct` where the browser has `performance.memory` |
+| `td_run_hidden` | The page turned hidden while the run was active. Sent at once with `keepalive`, because a hidden page may be frozen or killed. | Last stage: `work`, `load`, `infer`, `output` | `run`, `ms` since the run started, `model_id`, `backend`, `heap_pct` where the browser has `performance.memory` |
 | `td_run_closed` | `pagehide` while the run was active: the person closed the tab, reloaded or left. In a chat card, also when the host app tells the card it is closing, sent at once with `keepalive`, because the host may remove the frame without `pagehide`. | Last stage | As above, plus `hidden` (was it hidden first) |
 | `td_run_interrupted` | The next website load in the same tab and visit found a run with neither `run_finished` nor `pagehide`: the page died. | How this page loaded: `reload`, `navigate`, `back_forward`, `other` | `run` (the lost run's ID), `stage`, `elapsed_band` (`under_10s`, `under_1m`, `under_5m`, `under_30m`, `over_30m` since it started), `hidden`, `model_id`, `backend`, `heap_pct` last seen |
 
@@ -519,7 +519,7 @@ What the device can do, and where each tool ran its model. [capabilities.js](../
 | --- | --- | --- |
 | `snapshot` | Once per page as soon as its probes finish after the first tool open that was reported, and always just before the first `run_started` of a visit that has none yet (`beforeFirstRun` in [metrics.js](../src/ui/metrics.js)), so every run's visit has one. A storage probe that has not settled in a second is left out. Nothing is probed while reporting is off. | `wasm_simd`, `wasm_threads` (`WebAssembly.validate` of a tiny module each, never compiled or run), `sab` (SharedArrayBuffer exists; `isolated` is already on every event), `storage_band`, `persisted`, `rec_audio` |
 | `adapter` | Once per page, only when a tool asks for a WebGPU adapter. The request is shared through `requestAdapterOnce`, so the page asks once. | `gpu_adapter`; with an adapter `gpu_vendor`, `gpu_fallback` (software adapter), `gpu_f16` (`shader-f16`), `gpu_subgroups` (`subgroups`), `gpu_buf` (`maxBufferSize`), `gpu_bind` (`maxStorageBufferBindingSize`); without one `gpu_probe`: `null`, `timeout` (1.5 s) or `error`. `tool` and `model_id` name the first caller. |
-| `backend` | Where a tool chose to run a model: once per tool, model and backend per page. A GPU run that falls back to the CPU sends a second record. | `model_id`, `backend`, `gpu_vendor`, and `cpu_reason` whenever the backend is not `webgpu` or `webgl` |
+| `backend` | Where a tool chose to run a model: once per tool, model and backend per page. A GPU run that falls back to the CPU sends a second record. | `model_id`, `backend`, `gpu_vendor`, and `cpu_reason` whenever the backend is not `webgpu` |
 
 Values:
 
@@ -580,7 +580,7 @@ An unknown stage becomes `ui`. For model failures the engine picks the stage fro
 | Integrity and parsing | `hash_mismatch`, `size_mismatch`, `truncated`, `bad_format`, `decompress_failed`, `parse_failed` |
 | Storage | `quota_exceeded`, `cache_unavailable`, `opfs_unavailable`, `idb_failed`, `storage_blocked` |
 | Compute | `wasm_compile`, `wasm_memory`, `wasm_unsupported`, `simd_unsupported`, `threads_unsupported`, `webgpu_unavailable`, `webgpu_no_adapter`, `webgpu_device_lost`, `webgpu_oom`, `webgpu_validation`, `webgl_unavailable`, `webgl_context_lost`, `shader_compile`, `out_of_memory`, `worker_failed`, `worker_crashed`, `session_failed`, `inference_failed` |
-| Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `seek_failed`, `media_failed` |
+| Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `media_failed` |
 | Host | `host_timeout`, `host_refused`, `host_unsupported`, `sandbox_blocked`, `download_blocked` |
 | Generic | `cancelled`, `busy`, `empty_input`, `too_large`, `permission_denied`, `security_error`, `not_supported`, `invalid_state`, `unknown` |
 | Local package | `invalid_input` |
@@ -623,7 +623,7 @@ Delivery serializes into workers, so it cannot import `mirrorReason`. Its own `h
 | Group | Names |
 | --- | --- |
 | JavaScript | `Error`, `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError`, `URIError`, `AggregateError`, `InternalError` |
-| DOMException | `AbortError`, `TimeoutError`, `NetworkError`, `NotAllowedError`, `NotFoundError`, `NotReadableError`, `NotSupportedError`, `InvalidStateError`, `QuotaExceededError`, `SecurityError`, `DataError`, `EncodingError`, `OperationError`, `UnknownError`, `OverconstrainedError`, `DataCloneError`, `InvalidAccessError`, `TransactionInactiveError`, `ConstraintError`, `VersionError`, `ReadOnlyError`, `InvalidCharacterError`, `SyntaxErr` |
+| DOMException | `AbortError`, `TimeoutError`, `NetworkError`, `NotAllowedError`, `NotFoundError`, `NotReadableError`, `NotSupportedError`, `InvalidStateError`, `QuotaExceededError`, `SecurityError`, `DataError`, `EncodingError`, `OperationError`, `UnknownError`, `OverconstrainedError`, `DataCloneError`, `InvalidAccessError`, `TransactionInactiveError`, `ConstraintError`, `VersionError`, `ReadOnlyError`, `InvalidCharacterError` |
 | WebAssembly | `CompileError`, `LinkError`, `RuntimeError` |
 | WebGPU | `GPUValidationError`, `GPUOutOfMemoryError`, `GPUInternalError`, `GPUPipelineError` |
 | ToolDrawer and SDK | `VoiceFrameTimeout`, `VoiceLoadError`, `SdkError`, `ProtocolError`, `FrameDenied`, `VoiceHandshakeError`, `VoiceSynthesisError` |
@@ -720,7 +720,7 @@ Three fixed labels say exactly what ran. The collector accepts only the listed v
 | Field | Values | Source |
 | --- | --- | --- |
 | `model_rev` | `<repo slug>-<first 7 hex of the pinned revision>`, such as `kokoro-82m-v1-0-onnx-1939ad2`. A file pinned by digest alone uses its SHA-256. RNNoise, whose weights are compiled into its package, uses the package version (`rnnoise-weights-2025-1-5`). | Generated into [model-labels.js](../src/telemetry/model-labels.js): `MODEL_REVS` from [model-files.json](../src/tools/model-files.json), `SOURCE_REVS` from the pins in source (`owner/repo/resolve/<commit>/` or a `"owner/repo", "<commit>"` pair) |
-| `model_variant` | `fp32`, `fp16`, `q8`, `q4`, `q4f16`, `compact`, `mixed`, `bundled`, `other` | The weight file the session loaded. `compact` means a decoded compact download (`compact: used`). `mixed`: one session loads files of two precisions. `bundled`: the weights ship inside the runtime package, so there is no file to choose (RNNoise). |
+| `model_variant` | `fp32`, `fp16`, `q8`, `q4`, `compact`, `bundled`, `other` | The weight file the session loaded. `compact` means a decoded compact download (`compact: used`). `bundled`: the weights ship inside the runtime package, so there is no file to choose (RNNoise). |
 | `runtime` | `<library>-<version>`, such as `ort-1-23-2`, `transformers-4-3-2`, `kokoro-js-1-2-1`, `rnnoise-2025-1-5`; `tooldrawer-js` for the in-repo JavaScript Kokoro and Moonshine engines, whose version is `app_build` | Generated from the `package@version` pins in `src` |
 
 `node scripts/model-labels.mjs` regenerates the labels. `npm run add-model` runs it after changing the manifest. [telemetry-model-identity.test.mjs](../tests/telemetry-model-identity.test.mjs) fails when the file is stale, or when a `modelLabels(file, variant, library)` call names a file or library that is not pinned. A version bump without regenerating fails the test instead of sending unknown labels.
@@ -1118,7 +1118,7 @@ Required for each website or simulated card run:
 | `ttfv` | A `td_ttfv` for the tool with `ttfv_ms`, `ttfv_stage` and `input_kind` |
 | `model_load` | At least one load reaches `ready`. Every load ID has a start and an ending stage for this tool. |
 | `load`, `backend`, `model_rev`, `model_variant`, `runtime` | On every `td_model_load` event of the page; `other` counts as missing |
-| `run_backend` | Every `run_finished` of the tool names its `backend`, cold or on a prepared worker: `javascript`, `webgpu`, `wasm` or `webgl`, or `none` for a run that computed nothing. `other` or no backend counts as missing |
+| `run_backend` | Every `run_finished` of the tool names its `backend`, cold or on a prepared worker: `javascript`, `webgpu` or `wasm`, or `none` for a run that computed nothing. `other` or no backend counts as missing |
 
 The run outcome is the `run_finished` action, set by `begin()` in [metrics.js](../src/ui/metrics.js): `ready`, `step_complete`, `empty`, `cancelled`, `failed`, `timeout` or `blocked`. `problem` maps the error's name to a fixed label, and drawers add the last `stage` on a failure. A coverage run uses the tool's own sample, so it must succeed.
 
