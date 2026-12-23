@@ -2,6 +2,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { readArgs, refuse } from "../args.mjs";
 import { requiredTitles } from "./titles.mjs";
 
 export function percentiles(values) {
@@ -48,8 +49,16 @@ export function verifySuite(data, mode) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const quick = process.argv.includes("--quick"), bench = process.argv.includes("--bench");
-  if (quick && bench) throw Error("Run the benchmark separately from the quick checks");
+  const usage = `Usage: npm run qa:voice -- [--quick | --bench]
+
+Runs the Text to Speech browser tests, several minutes, and writes a receipt to dist/qa/voice-sweep.json.
+
+  --quick    Only the core tests, receipt voice-quick.json
+  --bench    Only the speed benchmark, receipt voice-bench.json
+
+Set QA_PORT to a free port when another browser run is going. Receipts then go to dist/qa-<port>.`;
+  const { quick, bench } = readArgs("qa:voice", usage, { quick: { type: "boolean" }, bench: { type: "boolean" } });
+  if (quick && bench) refuse("Run the benchmark separately from the quick checks.", usage);
   const env = {...process.env, QA_MODEL_CACHE:existsSync("dist/qa-models")?"1":"0", QA_VOICE_LOOP:bench?"1":"0"};
   const mode = quick?"quick":bench?"bench":"sweep";
   const git = (...args)=>execFileSync("git",args,{encoding:"utf8"}).trim();

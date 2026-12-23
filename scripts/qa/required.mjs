@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readArgs } from "../args.mjs";
 import { score } from "../loop/contracts.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
 import { ROOT, flowsFromReport, specsIn, toolIndexFrom } from "./flows.mjs";
@@ -57,4 +58,11 @@ export async function main({ run = defaultRun, write = writeGateScores, log = co
   return status === 0 && rows.every(r => r.ok) ? 0 : 1;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  readArgs("qa:required", `Usage: npm run qa:required
+
+Runs the browser tests tagged ${TAG}, several minutes: each tool does one real job on the website and one in a
+chat panel. Prints a line for each and writes the qa-required scores a release needs.
+Set QA_PORT to a free port when another browser run is going.`);
+  process.exitCode = await main();
+}

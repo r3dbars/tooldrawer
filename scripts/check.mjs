@@ -7,6 +7,7 @@ import { once } from "node:events";
 import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { readArgs } from "./args.mjs";
 import { gitState } from "./loop/contracts.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { saveCommit, stepRunner, writeGateScores } from "./loop/gate-scores.mjs";
@@ -112,6 +113,10 @@ export async function runCheck({ cwd = process.cwd(), git = gitState(cwd), write
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+  readArgs("check", `Usage: npm run check
+
+The full gate, several minutes: ${STEPS.join(", ")}.
+Deploys nothing. Scores go to dist/scores and the score store. While editing, use npm run check:fast.`);
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
   try { await runCheck(); } catch (error) {
     console.error(error.message);

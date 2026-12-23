@@ -1,0 +1,76 @@
+// --help is the first thing an agent types at a new command, so it must be free on every one. Each
+// `node <file>` entry in package.json runs with --help while Node refuses writes and child processes
+// and a preload refuses the network. An attempt fails the test, also when the command hides the
+// error, whatever its exit code.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const { scripts } = JSON.parse(readFileSync(root + "package.json", "utf8"));
+const fileOf = name => scripts[name].match(/^node ((?:scripts|tests)\/\S+\.mjs)$/)?.[1];
+
+const PRELOAD = "data:text/javascript," + encodeURIComponent(`
+import cp from "node:child_process";
+import net from "node:net";
+import { subscribe } from "node:diagnostics_channel";
+import { syncBuiltinESMExports } from "node:module";
+const tried = what => console.error("TRIED " + what);
+for (const kind of ["fs", "child", "worker"]) subscribe("node:permission-model:" + kind, m => tried(m.permission + " " + m.resource));
+net.Socket.prototype.connect = () => { tried("the network"); throw Error("refused"); };
+// Many commands read the commit while they load. That is free, so it must not end them early.
+const { execFileSync } = cp;
+cp.execFileSync = (file, args, ...rest) => file === "git" && args[0] === "rev-parse" ? "" : execFileSync(file, args, ...rest);
+syncBuiltinESMExports();
+`);
+
+// How node <args> ended and what it tried to do.
+const run = (args, env) => new Promise(done => execFile(process.execPath,
+  ["--permission", "--allow-fs-read=*", "--allow-addons", "--import", PRELOAD, ...args],
+  { cwd: root, env: { ...process.env, ...env }, timeout: 60000 },
+  (error, stdout, stderr) => done({ code: error ? error.code : 0, stdout, stderr: stderr.trim(),
+    tried: error?.killed ? ["more than a minute"] : stderr.match(/(?<=^TRIED ).*/gm) ?? [] })));
+
+// Six at a time.
+async function each(list, check) {
+  const queue = [...list];
+  await Promise.all(Array.from({ length: 6 }, async () => { while (queue.length) await check(queue.shift()); }));
+}
+
+test("--help on every command writes nothing, starts nothing and calls nobody", async () => {
+  const hides = `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
+    try { writeFileSync("x", "") } catch {} try { spawn("git", ["push"]) } catch {} await fetch("https://example.com/").catch(() => {});`;
+  assert.deepEqual((await run(["--input-type=module", "-e", hides])).tried, ["FileSystemWrite x", "ChildProcess git", "the network"], "hidden errors are seen");
+
+  // qa hands its flags to Playwright, which prints its own help.
+  const names = Object.keys(scripts).filter(name => fileOf(name) && name !== "qa"), work = {};
+  assert.ok(names.length > 50);
+  await each(names, async name => {
+    const { tried } = await run([fileOf(name), "--help"]);
+    if (tried.length) work[name] = tried;
+  });
+  assert.deepEqual(work, {}, "Read the flags with scripts/args.mjs before any work.");
+});
+
+// Typed bare, these start agents, browsers, builds or large downloads, or say what they would start.
+const REAL_WORK = ["agents:isolation", "agents:trial", "build:video-cli", "check", "faults", "loop:auto", "models",
+  "package:plugin", "qa:required", "qa:voice", "qa:voice:loop"];
+
+test("commands that start real work print their usage and refuse a typo or a stray word", () => each(REAL_WORK, async name => {
+  const help = await run([fileOf(name), "--help"]);
+  assert.deepEqual([help.code, help.stdout.split("\n")[0].startsWith("Usage: npm run " + name)], [0, true], name);
+  for (const [arg, reason] of [["--quik", /Unknown option '--quik'$/], ["quick", /Unexpected argument 'quick'[^\n]*$/]]) {
+    const { code, stdout, stderr, tried } = await run([fileOf(name), arg]);
+    assert.deepEqual([code, stdout, tried], [2, "", []], name + " " + arg);
+    assert.match(stderr, reason);
+  }
+}));
+
+test("a flag that npm kept for itself is named, but only for the command npm started", async () => {
+  const kept = await run([fileOf("models")], { npm_lifecycle_event: "models", npm_config_verify: "true" });
+  assert.deepEqual([kept.code, kept.tried, kept.stderr.split("\n").at(-1)],
+    [2, [], "npm kept --verify for itself. Put -- before it: npm run models -- --verify"]);
+  assert.equal((await run([fileOf("models"), "--help"], { npm_lifecycle_event: "release", npm_config_verify: "true" })).code, 0);
+});
