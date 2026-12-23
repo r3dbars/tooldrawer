@@ -15,7 +15,7 @@ import { diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, startingTools, toolById, loadTool } from "../tools/registry.js";
 import { browserLink } from "../tools/controls.js";
-import { compactBucket, videoBucket, reframeBucket } from "../tools/model-storage.js";
+import { ownedBuckets } from "../tools/model-storage.js";
 import { tick } from "./sfx.js";
 import { renderChunkRecovery } from "./chunk-recovery.js";
 import { site, toolIcon, createDrawer } from "./drawer.js";
@@ -484,8 +484,6 @@ export const { openDrawer, closeDrawer, setupDrawer, renderDrawerList } = create
   },
 });
 
-const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", compactBucket, videoBucket, reframeBucket]);
-
 // Shared by the web header button and the library's Device & privacy button,
 // so the app.clear_cache control is counted here once for either.
 export async function clearDownloads(button) {
@@ -503,7 +501,7 @@ export async function clearDownloads(button) {
   try {
     let denied = false;
     const deletion = (async () => {
-      const names = (await caches.keys()).filter(name => ownedCaches.has(name));
+      const names = (await caches.keys()).filter(name => ownedBuckets.includes(name));
       await Promise.all(names.map(name => caches.delete(name)));
     })().catch(err => { denied = true; reportError("storage", err, { err_site: "clear_caches" }); });
     for (const tool of state.mountedTools.values()) {

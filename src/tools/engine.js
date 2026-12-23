@@ -1,6 +1,7 @@
 import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
 import { hostChoice } from "./host-choice.js";
+import { modelBucket } from "./model-storage.js";
 import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason, mirrorReason } from "../telemetry/vocab.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { cpuPolicyReason, gpuVendor, noteBackend, relayedAdapter, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
@@ -11,7 +12,6 @@ const KOKORO = "Kokoro-82M-v1.0-ONNX";
 const MAIN = "/resolve/main/";
 const SMALL = "onnx/model_quantized.onnx";
 const FULL = "onnx/model.onnx";
-const CACHE = "transformers-cache";
 const MOBILE = /Android|iPhone|iPad|iPod/;
 const QUOTA = "QuotaExceededError";
 const connMsg = s => s + " Check your connection and try again.";
@@ -150,7 +150,7 @@ export function recordVoiceSpeed(mode, milliseconds, seconds) {
 export async function onlySmallVoiceCached(preferSmallOnMiss = false) {
   try {
     const root = HF + KOKORO + MAIN, full = root + FULL, smallUrl = root + SMALL;
-    const list = await (await caches.open(CACHE)).keys();
+    const list = await (await caches.open(modelBucket)).keys();
     let small = false;
     for (let i = 0; i < list.length; i++) {
       const url = list[i].url;
@@ -613,7 +613,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       const revision = generation;
       try {
         const [gpu, cache, { models }] = await Promise.all([
-          useGPU ?? canAccelerate(), caches.open(CACHE), import("./model-manifest.js"),
+          useGPU ?? canAccelerate(), caches.open(modelBucket), import("./model-manifest.js"),
         ]);
         const keys = new Set();
         for (const { url } of await cache.keys()) keys.add(url);

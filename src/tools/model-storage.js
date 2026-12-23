@@ -47,10 +47,16 @@ export function allowDownload(key) {
   return true;
 }
 
+// Every Cache Storage bucket this app fills; Clear downloads empties them all.
+// A function sent to a worker spells the name out: tests/shell.test.mjs finds those.
+export const modelBucket = "transformers-cache"; // named by the model library
+export const voiceBucket = "kokoro-voices";
+export const sampleBucket = "tooldrawer-sample-v1";
 export const compactBucket = "tooldrawer-compact-v1";
 // Both video tools share the speech model in this bucket.
 export const videoBucket = "td-edit-video-v1";
 // The same for Reframe Video. src/tools/reframe-video/assets.js fills it.
 export const reframeBucket = "td-reframe-video-v1";
+export const ownedBuckets = [modelBucket, voiceBucket, sampleBucket, compactBucket, videoBucket, reframeBucket];
 export const noisePath = "/models/rnnoise/";
 export const noiseKey = hash => location.origin + noisePath + hash;

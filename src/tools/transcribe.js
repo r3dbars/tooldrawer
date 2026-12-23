@@ -1,4 +1,4 @@
-import { allowDownload } from "./model-storage.js";
+import { allowDownload, sampleBucket } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon, revealSendError } from "../ui/components/controls.js";
 import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
@@ -572,7 +572,7 @@ export function createTranscribeTool({
       const sampleUrl = SAMPLES[filename]?.url;
       if (!source) {
         try {
-          sampleCache = await caches.open("tooldrawer-sample-v1");
+          sampleCache = await caches.open(sampleBucket);
           source = await sampleCache.match(sampleUrl);
         } catch (err) {
           // Storage is optional.

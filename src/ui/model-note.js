@@ -2,7 +2,7 @@ import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
-import { automatic, deferModel, downloadMB, slow, compactBucket, noiseKey, noisePath, reframeBucket, videoBucket } from "../tools/model-storage.js";
+import { automatic, deferModel, downloadMB, slow, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket } from "../tools/model-storage.js";
 
 // Typical model transfers. The upscaler includes the local browser runtime.
 const models = {
@@ -85,8 +85,8 @@ async function stored(model, remove = false) {
   if (model === models["add-captions"]) return storedVideo(videoBucket, remove, true);
   if (model === models["edit-video"]) return storedVideo(videoBucket, remove);
   if (model === models["reframe-video"]) return storedVideo(reframeBucket, remove);
-  const buckets = [model.compact ? compactBucket : "transformers-cache"];
-  if (model === models.kokoro) buckets.push("kokoro-voices");
+  const buckets = [model.compact ? compactBucket : modelBucket];
+  if (model === models.kokoro) buckets.push(voiceBucket);
   let prefix = "https://huggingface.co/" + model.repo + "/resolve/";
   let exact;
   if (model === models.upscale) {
