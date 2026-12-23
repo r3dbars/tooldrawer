@@ -21,7 +21,7 @@ const clear = id => clearTimeout(id);
 const later = (fn, ms) => setTimeout(fn, ms);
 const noop = () => {};
 
-// ---- Telemetry. Best effort: never throws, never waits, never changes a decision. ----
+// ---- Telemetry. Best effort: never throws, never waits. ----
 // Fixed codes for which "check your connection" is the truthful advice.
 const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "connection_reset", "dns_failed",
   "tls_failed", "http_408", "http_429", "http_500", "http_502", "http_503", "http_504", "http_5xx"]);
@@ -30,7 +30,8 @@ const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshak
 // Callers skip an error the engine already reported (voice.js, transcribe.js, studio.js).
 const REPORTED = Symbol.for("td.reported");
 const markReported = e => safe(() => { if (e && typeof e === "object") e[REPORTED] = true; });
-// Where a failure happened, from its fixed code. The first match wins.
+// Where a failure happened, from its fixed code. The first match wins. It also
+// decides the second try: retriesDownload() needs a dropped download at model_fetch.
 const STAGE_BY_CODE = [
   [/^(quota_exceeded|cache_unavailable|opfs_unavailable|idb_failed|storage_blocked)$/, "model_cache"],
   [/^(hash_mismatch|size_mismatch)$/, "model_verify"],

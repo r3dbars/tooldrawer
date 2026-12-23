@@ -80,6 +80,19 @@ test("a network error retries the same download once and never starts a CPU down
   assert.equal(engine.backend, "WebGPU");
 });
 
+// STAGE_BY_CODE decides the second try. The last cause reaches it as Phonon sends it.
+for (const [cause, failure] of Object.entries({
+  "a lost connection": { error: "Failed to fetch", errorName: "TypeError", errorStage: "model_fetch" },
+  "a reset connection": { error: "The network connection was lost.", errorName: "TypeError", errorStage: "model_fetch" },
+  "a file that ends early": { error: "Incomplete model download", errorCode: "truncated", errorStage: "model_verify" },
+})) {
+  test("a first download stopped by " + cause + " starts a second worker", async t => {
+    const { workers } = harness(t, w => w.reply(workers.length === 1 ? failure : { result: "ok" }));
+    assert.equal(await createEngine("voice").run(voice), "ok");
+    assert.equal(workers.length, 2);
+  });
+}
+
 // iPhone WebKit words a dropped download after the network error, such as
 // "cancelled". It is still a TypeError, so it is a download failure, not a model
 // that stopped, and one more try of the same file usually works.
