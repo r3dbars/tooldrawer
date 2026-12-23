@@ -129,11 +129,22 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
 }
 
 // Counts and paths only. The manifest on disk has one entry per file.
-function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure }) {
+function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, outputIndex }, indexes) {
   const structured = sanitizeResult({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure });
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
-    content.push({ type: "resource_link", uri: pathToFileURL(resolve(manifestPath)).href, name: basename(manifestPath), mimeType: "application/json" });
+    const uri = pathToFileURL(resolve(manifestPath)).href;
+    // Only this session can read its last four result lists. A later run in
+    // the same directory always replaces the previous snapshot.
+    indexes.delete(uri);
+    if (outputIndex) {
+      if (indexes.size >= 4) indexes.delete(indexes.keys().next().value);
+      indexes.set(uri, outputIndex);
+    }
+    const description = outputIndex
+      ? "Read this resource for saved output paths, sizes and hashes. The full manifest is on disk."
+      : "This result list is too large for MCP. Read the manifest on disk.";
+    content.push({ type: "resource_link", uri, name: basename(manifestPath), mimeType: "application/json", description });
   }
   // Some files done is a result with ok: false. None done is a failed call.
   return { structuredContent: structured, content, ...(failed > 0 && !succeeded && !skipped && { isError: true }) };
@@ -265,9 +276,14 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
   server.server.setRequestHandler(ListResourcesRequestSchema, () => ({
     resources: skillList.skills.map(({uri, frontmatter}) => ({uri, ...frontmatter, mimeType: "text/markdown"})),
   }));
-  server.server.setRequestHandler(ReadResourceRequestSchema, ({params}) => ({
-    contents: [readSkill(params.uri).content],
-  }));
+  const batchIndexes = new Map();
+  server.server.setRequestHandler(ReadResourceRequestSchema, ({ params: { uri } }) => {
+    // Never open a user-supplied path, including a previously returned one.
+    if (batchIndexes.has(uri)) return { contents: [{ uri, mimeType: "application/json", text: batchIndexes.get(uri) }] };
+    if (uri.startsWith("file:")) throw new McpError(ErrorCode.InvalidParams,
+      "Use a local file reader for this path. Only recent batch output lists are available in this session.");
+    return { contents: [readSkill(uri).content] };
+  });
   const defaultSpeechDir = resolve(
     speechDir || process.env.TD_SPEECH_DIR || join(homedir(), "Downloads", "ToolDrawer"),
   );
@@ -328,7 +344,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
       description:
         "Turn English text into a 24 kHz mono WAV voiceover on this computer with a preset Kokoro voice. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "For narration or read-aloud audio from a script. To revise a take in this session, pass its takeId and only the fields that change. " +
+        "Use it for narration or read-aloud audio. To revise a take in this session, pass its takeId and only the fields that change. " +
         "Not for other languages, voice cloning or imitation, or transcribing audio (use transcribe). " +
         "Downloads a ~35 MB model once, then runs offline. Text is never uploaded. " +
         "Writes to outputPath or the speech directory. Replacing a file requires overwrite=true. Returns path, takeId, durationSec and a warning if words were skipped or spelled out. For subtitles pass path to transcribe. For TXT files use run_batch with a speak step.",
@@ -838,7 +854,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
         "Use it for 100 recordings or to edit videos and then transcribe the edits for subtitles. " +
         "Not for different settings per file. SRT and VTT match the preceding media filename. For a single task use transcribe or edit_video. " +
         "Models download once and files stay on this computer. Supply existing file or folder paths. Retry a timeout once with the same outputDir, then use tooldrawer batch in a terminal if stalled. " +
-        "Returns counts and manifestPath. Skipped files count as successes. Check omitted for excluded entries. If ok is false, check firstFailure and fix the problems in the manifest before retrying.",
+        "Returns counts and manifestPath. Read the linked resource for output paths. Skips count as successes. Check omitted for excluded entries and firstFailure before retrying.",
       inputSchema: z.strictObject({
         inputs: z
           .array(z.string().trim().min(1))
@@ -847,16 +863,16 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
         steps: z
           .array(z.enum(BATCH_STEPS))
           .min(1)
-          .describe('Steps to run on each file, in order, e.g. ["edit-video", "transcribe"]. Each must accept what the step before it saves. speak reads .txt files.'),
+          .describe('Steps to run on each file in order, such as ["edit-video", "transcribe"]. Each must accept what the step before it saves. speak reads .txt files.'),
         outputDir: z
           .string()
           .trim()
           .min(1)
-          .describe("Folder for the results and the manifest, e.g. /recordings/transcripts. It cannot be an input folder. Use the same one to resume."),
-        voice: z.string().trim().min(1).optional().describe("Preset for all speak steps, e.g. Emma (British)."),
+          .describe("Folder path for the results and manifest, such as /recordings/transcripts. It cannot be an input folder. Use the same one to resume."),
+        voice: z.string().trim().min(1).optional().describe("Preset for all speak steps, such as Emma (British). Default af_heart."),
         width: z.number().int().min(1).max(3072).optional().describe("Width for upscale in pixels, up to 3× input."),
-        keepPauses: z.boolean().optional().describe("In edit-video remove fillers only."),
-        solidBackground: z.boolean().optional().describe("In cutout remove a uniform outer background around a graphic, keeping enclosed details."),
+        keepPauses: z.boolean().optional().describe("Set true to remove only fillers in edit-video. By default it also shortens long pauses."),
+        solidBackground: z.boolean().optional().describe("Set true for graphics on a uniform background to keep enclosed details. Default false uses the cutout model."),
         format: z
           .enum(["text", "srt", "vtt", "json"])
           .optional()
@@ -869,7 +885,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("batch", (args, { signal, onProgress }) =>
-      enqueueInference(async () => batchReply(await jobs.run("batch", args, { signal, onProgress })), signal)),
+      enqueueInference(async () => batchReply(await jobs.run("batch", { ...args, includeOutputIndex: true }, { signal, onProgress }), batchIndexes), signal)),
   );
 
   return server;

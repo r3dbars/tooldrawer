@@ -263,12 +263,13 @@ function outputFacts(reply, step) {
  * kept, everything else runs. One bad file never stops the others. A stop
  * through `signal` saves the progress so far and throws the signal's reason.
  *
- * Returns counts and the manifest path only. Each file's outputs and errors are
- * in the manifest, so the reply stays small for any number of files. `skipped`
- * counts the successes that needed no work this time.
+ * Returns counts and the manifest path. The MCP worker can also request the
+ * verified output list for a separate resource, never the full manifest.
+ * `skipped` counts the successes that needed no work this time.
  */
 export async function runBatch({
   inputs, steps, outputDir, format, voice, width, keepPauses, solidBackground, offline = false, signal, onProgress, execute,
+  includeOutputIndex = false,
 } = {}) {
   signal?.throwIfAborted();
   if (typeof outputDir !== "string" || !outputDir.trim()) {
@@ -498,7 +499,15 @@ export async function runBatch({
       file: basename(problem.inputPath), path: problem.inputPath, step: problem.error.step, code: problem.error.code,
     };
     if (problem) noteFirstFailure(firstError);
-    return { ...count(), manifestPath, outputDir: root, ...(firstFailure && { firstFailure }) };
+    const result = { ...count(), manifestPath, outputDir: root, ...(firstFailure && { firstFailure }) };
+    if (includeOutputIndex) {
+      // Use only facts established by this run. Do not relay input names,
+      // error messages, checkpoint data or any later edits to the manifest.
+      const outputs = items.flatMap(item => item.outputs.map(({ tool, path, bytes, sha256 }) => ({ tool, path, bytes, sha256 })));
+      const index = JSON.stringify({ outputs });
+      if (Buffer.byteLength(index) <= 1024 * 1024) result.outputIndex = index;
+    }
+    return result;
   } finally {
     if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {});
     await lock.release();

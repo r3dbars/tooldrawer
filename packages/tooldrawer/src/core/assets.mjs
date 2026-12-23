@@ -97,11 +97,10 @@ async function keepModel(dir, digest, bytes) {
 }
 
 export function getFallbackCacheDirs() {
-  const candidates = [];
   const qaDir = process.env.QA_MODEL_DIR?.trim();
-  if (qaDir) candidates.push(resolve(qaDir));
-  candidates.push(resolve(REPO_QA_MODELS_DIR));
-  candidates.push(resolve(process.cwd(), "dist/qa-models"));
+  // An explicit QA directory replaces the automatic fallbacks. Otherwise
+  // an intentionally empty cache can pick up a previous browser run's files.
+  const candidates = qaDir ? [resolve(qaDir)] : [resolve(REPO_QA_MODELS_DIR), resolve(process.cwd(), "dist/qa-models")];
 
   const seen = new Set();
   const existing = [];

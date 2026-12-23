@@ -1,9 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode } from "../src/core/reasons.mjs";
+import { getFallbackCacheDirs } from "../src/core/assets.mjs";
+
+test("an explicit QA cache isolates cold starts from a warm checkout", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "td-qa-fallback-"));
+  const cwd = process.cwd(), previous = process.env.QA_MODEL_DIR;
+  t.after(() => {
+    process.chdir(cwd);
+    if (previous === undefined) delete process.env.QA_MODEL_DIR;
+    else process.env.QA_MODEL_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.chdir(dir);
+  const automatic = join(process.cwd(), "dist", "qa-models");
+  mkdirSync(automatic, { recursive: true });
+  delete process.env.QA_MODEL_DIR;
+  assert.ok(getFallbackCacheDirs().includes(automatic));
+  process.env.QA_MODEL_DIR = join(dir, "empty");
+  assert.deepEqual(getFallbackCacheDirs(), []);
+  mkdirSync(process.env.QA_MODEL_DIR);
+  assert.deepEqual(getFallbackCacheDirs(), [process.env.QA_MODEL_DIR]);
+});
 
 // A cache folder that is really a file must fail with a fixed code, not "unknown", so a run
 // report can say the cache, not the network, was the problem.

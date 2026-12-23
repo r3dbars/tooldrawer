@@ -100,6 +100,27 @@ describe("MCP calls", () => {
     // skipped counts the successes that needed no work this time, so it is part of succeeded.
     const counts = ({ structuredContent: s }) => [s.total, s.succeeded, s.failed, s.skipped];
 
+    it("serves the batch output list to this MCP session without reading files back from disk", async () => {
+      const { inputs, outputDir, args } = await job({ "first.wav": noiseWav(0.15), "second.wav": noiseWav(0.15, 2) });
+      const reply = await call("run_batch", args);
+      const { uri } = reply.content.find(part => part.type === "resource_link");
+      const { manifestPath } = reply.structuredContent;
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      assert.equal(uri, pathToFileURL(manifestPath).href);
+      await writeFile(manifestPath, "private replacement");
+      const resource = await client.readResource({ uri });
+      assert.equal(resource.contents[0].mimeType, "application/json");
+      const { outputs } = JSON.parse(resource.contents[0].text);
+      assert.deepEqual(outputs, manifest.items.flatMap(row => row.outputs.map(({ tool, path, bytes, sha256 }) => ({ tool, path, bytes, sha256 }))));
+      assert.equal(outputs.length, 2);
+      assert.deepEqual(outputs.map(o => path.basename(o.path)).sort(), await wavs(outputDir));
+      assert.ok(!resource.contents[0].text.includes("private replacement"));
+      assert.ok(!resource.contents[0].text.includes(JSON.stringify(path.join(inputs, "first.wav"))));
+      await assert.rejects(client.readResource({ uri: pathToFileURL(path.join(inputs, "first.wav")).href }), /local file/i);
+      await reconnect();
+      await assert.rejects(client.readResource({ uri }), /local file/i);
+    });
+
     it("refuses a plan it cannot run before writing anything", async () => {
       const { inputs, outputDir, args } = await job({ "a.wav": noiseWav(0.2) });
       for (const [change, message] of [
