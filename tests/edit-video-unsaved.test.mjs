@@ -298,4 +298,6 @@ test("the command menu offers Save video only while it can be pressed", t => {
     querySelectorAll: query => query.includes(".td-keys") ? keys : [] }).map(({ name }) => name);
   assert.deepEqual(menu(key("Save video"), key("Delete"), key("Remove fillers")), ["Save video"]);
   assert.deepEqual(menu(key("Save video", true)), []);
+  // Background Remover names its second save button after the color a person picked.
+  for (const color of ["white", "dark"]) assert.deepEqual(menu(key(`Save with ${color} background`)), [`Save with ${color} background`]);
 });
