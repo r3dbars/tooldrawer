@@ -76,6 +76,25 @@ const compare = (page, a, b) => page.evaluate(async files => {
 const loadsIn = events => events.filter(e => e.event === "model_load" && e.model_id === "upscale");
 const cpuOnly = page => page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
 
+test("@upscale a silent CPU runtime host still yields a saved 4× website image", async ({ page }) => {
+  test.setTimeout(180_000);
+  await cpuOnly(page);
+  const events = await reports(page);
+  const asked = [];
+  await page.route(/^https:\/\/(cdn|fastly)\.jsdelivr\.net\/npm\/onnxruntime-web@[^/]+\/dist\/ort-wasm-simd-threaded\.wasm$/, route => {
+    const host = new URL(route.request().url()).hostname;
+    asked.push(host);
+    if (host === "fastly.jsdelivr.net") return route.fallback();
+    // Leave the primary request open until the worker switches hosts.
+  });
+  await page.goto("/upscale");
+  const png = Buffer.from(await enlarge(page), "base64");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([2400, 1680]);
+  expect(asked).toContain("cdn.jsdelivr.net");
+  expect(asked).toContain("fastly.jsdelivr.net");
+  await expect.poll(() => events.find(e => e.event === "run_finished")?.backend).toBe("wasm");
+});
+
 test("@upscale the GPU and the CPU save the same picture", async ({ page, context }) => {
   test.setTimeout(240_000);
   const events = await reports(page);
