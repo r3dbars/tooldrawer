@@ -178,7 +178,7 @@ const terms = {
     [cutFootage, -14],
   ],
   "add-captions": [
-    [String.raw`(?:burn\w*|hard ?cod\w*|embed\w*|overlay|add|animated|permanent|karaoke|word by word) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)|captioned (?:copy|video)|caption (?:my|this|the|a) (?:\w+ ){0,3}video`, 20],
+    [String.raw`(?:burn\w*|hard ?cod\w*|embed\w*|overlay|add|animated|permanent|karaoke|word by word) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)|captioned copy|(?<!(?:my|this|the|our) )captioned video|caption (?:my|this|the|a) (?:\w+ ){0,3}video`, 20],
     [String.raw`srt|vtt|txt|extract|retime`, -30],
   ],
   "edit-video": [
