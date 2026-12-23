@@ -1502,7 +1502,8 @@ async function executeCli(args, io) {
           });
         };
         const made = sanitizeJson(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
-        if (made.warning && !jsonMode) writeErr(made.warning, quiet);
+        // --quiet hides progress. A missing file is not progress.
+        if (made.warning && !jsonMode) writeErr(made.warning);
 
         if (jsonMode) {
           if (made.path) writeSaved("reframe-video", made, values.full);

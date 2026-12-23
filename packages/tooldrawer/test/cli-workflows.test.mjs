@@ -105,6 +105,17 @@ describe("saved results", () => {
   it("still prints the transcript to people", async () => {
     assert.equal((await run(["transcribe", "memo.wav", "-q"])).stdout.trim(), LONG.trim());
   });
+
+  it("says that the --analysis-out file is missing, also with --quiet", async (t) => {
+    const made = { ...RESULTS["reframe-video"], path: "/out/b.mp4", warning: "The analysis file was not saved." };
+    t.mock.method(globalThis, "standIn", () => made);
+    for (const quiet of [[], ["--quiet"]]) {
+      const { code, stdout, stderr } = await run([...saved["reframe-video"], ...quiet]);
+      assert.deepEqual([code, stdout.split("\n")[0], stderr], [0, made.path, `${made.warning}\n`]);
+    }
+    const { body, stderr } = await json([...saved["reframe-video"], "--json"]);
+    assert.deepEqual([body.warning, stderr], [made.warning, ""]);
+  });
 });
 
 describe("list and schema", () => {
