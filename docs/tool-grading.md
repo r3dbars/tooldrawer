@@ -69,8 +69,6 @@ All numbers are out of 5. "Rules" is `npm run tools:grade`; "judge" is `--judge`
 
 Per tool, against the directory: the rules are off by 0.26 on average and the judge by 0.45. Both correlate with it about equally (0.49 and 0.48): single LLM grades are noisy. Re-judging 15 unchanged tools moved them by 0.12 on average and up to 0.3. All three put `erase` at or near the bottom. The judge is the strictest of the three, so a pass on the judge is the harder bar.
 
-Remaining disagreements, all about tools from that earlier catalog: the directory flagged `erase`, `bleep` and `clip_proof` for describing a change while `readOnlyHint` is true. The rules flag `erase` and `bleep` and also `private_copy`, `redact`, `edit_audio` and `clip`, but not `clip_proof` ("Save"), since saving makes a new file. The judge flagged none. The rules are also stricter on disambiguation, because they require a pointer on both sides of every near pair, and more lenient on new text that satisfies their patterns: after rewording they score 5.0 where the judge scores 4.5. That is why the judge run is part of the evidence for any large rewording.
-
 ## Why the call sentence reads this way
 
 The judge kept scoring tools 4 on purpose, with one reason in different words: the tool's job is to transcribe or compare, but the call only opens a panel. So six wordings of the sentence that follows the purpose were each judged three times on the same six tools of an earlier catalog.
