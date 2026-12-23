@@ -138,7 +138,19 @@ jobs:
           fi
 
       - name: Publish the exact archive with npm trusted publishing
-        run: npm publish ./tooldrawer.tgz --ignore-scripts --provenance --access public --tag "$DIST_TAG"
+        run: |
+          set -eu
+          test -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && test -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" || {
+            echo "::error::GitHub did not grant the publish job an OIDC identity."
+            exit 1
+          }
+          # npm can reduce a failed OIDC exchange to ENEEDAUTH. Report only
+          # the exchange status and npm's diagnostic, never the full debug log.
+          if ! npm publish ./tooldrawer.tgz --ignore-scripts --provenance --access public --tag "$DIST_TAG" --logs-dir="$RUNNER_TEMP/npm-publish" --loglevel=warn; then
+            sed -nE 's|^.*http fetch POST ([0-9]{3}) https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/.*|npm OIDC exchange HTTP \1|p; s/^.*verbose oidc (.*)$/npm OIDC: \1/p' "$RUNNER_TEMP"/npm-publish/*-debug-*.log |
+              sed -E 's/[[:alnum:]_+./=-]{40,}/[redacted]/g'
+            exit 1
+          fi
 
       - name: Verify the public tag and integrity
         run: |
