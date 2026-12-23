@@ -236,26 +236,10 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 // The local server runs on the machine with the files. Distinguish jobs by
 // the requested result and keep the limits visible before any call.
 export const LOCAL_INSTRUCTIONS = [
-  "ToolDrawer provides free browser tools on phones and computers as well as local file processing. No account, payment or API key is required.",
-  "Use absolute paths for inputs and outputs. Relative paths start in the server's launch folder, which may be a different project from the one open in the client.",
-  "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout, upscale, edit_video, add_captions and reframe_video. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
-  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak or transcribe times out, repeat the same call to continue it. clean_audio, edit_video, add_captions and reframe_video start over. If a video call times out, run `tooldrawer edit-video <file>`, `tooldrawer add-captions <file>` or `tooldrawer reframe-video <file>` in a terminal, away from the client's time limit. If clean_audio keeps timing out, split a very long recording. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
-  "Speech and audio",
-  "- speak makes an English voiceover WAV from text with a preset voice. No voice cloning or impersonation. https://tooldrawer.app/voice",
-  "- transcribe turns an English recording into text or timed subtitles. No speaker labels or translation. https://tooldrawer.app/transcribe",
-  "- clean_audio denoises speech and saves a mono WAV. Set shortenPauses to true to also shorten quiet gaps between phrases. Leave it off to keep the timing. https://tooldrawer.app/clean-audio",
-  "Images",
-  "- cutout isolates the main subject of a photo as a transparent or solid-background PNG. https://tooldrawer.app/cutout",
-  "- upscale adds detail when enlarging a small image up to 3x. https://tooldrawer.app/upscale",
-  "Video",
-  "- add_captions burns English captions into a new MP4. Pass the path from reframe_video to caption a vertical copy.",
-  "- edit_video cuts filler words and shortens long pauses in a local English video up to 30 minutes and saves a re-encoded H.264/AAC MP4. It needs Google Chrome on a Mac or Windows computer, because Chrome on Linux usually cannot make AAC sound. It downloads about 580 MB once. To choose which words to cut, use https://tooldrawer.app/edit-video in desktop Chrome.",
-  "- reframe_video crops a local wide video up to 30 minutes to a vertical 9:16 MP4 (720x1280 or 1080x1920) that follows whoever is speaking. Pass analyzeOnly=true to inspect scenes first, then pass overrides to adjust single scenes or ranges quickly from local cache. It needs Chrome with H.264 encoding and downloads about 23 MB once. Silent video and compatible AAC audio work without an AAC encoder. The choice of speaker can be wrong, so check scenes and watch the result. For a visual preview, use https://tooldrawer.app/reframe-video in desktop Chrome.",
-  "Many files",
-  "- run_batch runs one or more of these steps over many files or folders in one call and saves the results. Use it instead of repeating single calls. If it times out, retry once. If no new files finish, use tooldrawer batch with the same output folder in a terminal or raise the timeout.",
-  "For a saved TXT script use run_batch with steps [\"speak\"] and the path in inputs. A result's path can be the inputPath of another tool. For example, pass the MP4 from edit_video to transcribe for subtitles that match the edit, or to reframe_video for a shorter vertical video.",
-  "A saved file returns a short receipt with its path, not its contents. Open the file only if the request needs what is in it, or set full to true for every field.",
-  "These tools cannot generate music, convert office documents or write new content.",
+  "ToolDrawer runs locally. Use only supplied inputs and absolute paths. Relative paths start in the server launch folder. Models download once. For guidance call a single tool with {} for its free browser link.",
+  "Remove spoken ums, uhs and long silent pauses from video with edit_video. It cuts picture and sound together. For vertical clips use reframe_video then add_captions with the returned path.",
+  "Use speak for English voiceovers (no voice cloning), transcribe for recordings, clean_audio for speech noise, cutout for backgrounds and upscale for enlargement. Use run_batch for multiple files or saved scripts.",
+  "Saves return a short receipt with path. Check for output after timeouts. Repeat speak or transcribe to resume. Video restarts, so use the CLI for long jobs.",
 ].join("\n");
 
 export function createMcpServer({
@@ -738,7 +722,7 @@ export function createMcpServer({
       title: "Remove Fillers & Pauses",
       _meta: { "tooldrawer.app/composition": compositionFor("edit-video") },
       description:
-        "Cut filler words and shorten long pauses in a local English talking-head video and save a re-encoded H.264/AAC MP4. " +
+        "Remove filler words (um, uh) and shorten long pauses in English video. Cut both tracks together. Save H.264/AAC MP4. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or upload needed. " +
         "Use it for interviews and lessons up to 30 minutes. Not for cutting chosen words, captions or music. For vertical crop use reframe_video. For captions use add_captions. For audio use clean_audio. " +
         "Made for Mac and Windows; Chrome on Linux usually lacks AAC. Needs Google Chrome installed. The first call downloads ~580 MB once; the video is never uploaded. " +

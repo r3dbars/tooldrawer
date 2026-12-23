@@ -113,6 +113,10 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     const guide = await read(file);
     assert.match(guide, /^---\nname: tooldrawer\n/);
     assert.ok(Buffer.byteLength(guide) < 1000, "keep the installed guide under 1 KB");
+    // Agents choose skills from the front matter before seeing command examples.
+    const description = guide.match(/^description: (.+)$/m)?.[1] ?? "";
+    assert.match(description, /tooldrawer edit-video.*filler words.*pauses.*video/i);
+    assert.match(description, /captions.*transcription.*voiceovers/i);
     assert.match(guide, /--offline.*--json/);
     assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
     for (const tool of LOCAL_TOOLS) assert.ok(guide.includes("tooldrawer " + tool.cliName + " "));

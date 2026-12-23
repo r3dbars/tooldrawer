@@ -8,20 +8,18 @@ import { atomicWriteFile, writeOutputFile } from "./core/io.mjs";
 
 const body = `---
 name: tooldrawer
-description: ToolDrawer CLI syntax for speech, transcripts, audio cleanup, cutouts, upscaling, video edits and captions. Read before --help.
+description: Local offline media CLI. Use tooldrawer edit-video to remove um/uh filler words and shorten silent pauses with synced audio and video. Also use for vertical video, captions, WAV transcription, text to speech, voiceovers, denoising, background removal and upscaling.
 ---
-Run directly. Check help only for unlisted options or errors. Add --offline for cached models, --json for receipts. Verify output and return its path.
+Use the installed CLI. Add --offline for cached models, --json for receipts. Verify the result.
 
     tooldrawer speak "Hello" -o out.wav   # mono 24 kHz PCM
     tooldrawer transcribe in.wav -o in.txt
     tooldrawer clean-audio in.wav -o clean.wav
     tooldrawer cutout in.jpg -o cut.png
     tooldrawer upscale in.jpg -o big.png
-    tooldrawer edit-video in.mp4 -o cut.mp4   # fillers + long pauses
+    tooldrawer edit-video in.mp4 -o cut.mp4   # cuts audio and video together
     tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4   # 720x1280
     tooldrawer add-captions tall.mp4 -o out.mp4   # gold word highlights
-
-MCP tooldrawer-local uses underscores for hyphens and run_batch for folders.
 `;
 const managed = text => text + "<!-- tooldrawer-install " + createHash("sha256").update(text).digest("hex") + " -->\n";
 const content = managed(body);
