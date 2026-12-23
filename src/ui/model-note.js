@@ -66,7 +66,7 @@ async function storedVideo(bucket, remove, speechOnly = false) {
   if (!saved.size) return { ready: false, any: false };
   // Only the website shows this line. The check keeps the list out of chat documents.
   // Without the list, saved files can still be removed.
-  const files = typeof __SITE_BUILD__ !== "undefined" && __SITE_BUILD__ &&
+  const files = typeof __SITE_BUILD__ !== "undefined" &&
     await (bucket === reframeBucket ? import("../tools/reframe-video/assets.js").then(m => m.REFRAME_ASSETS)
       : import("../tools/edit-video/assets.js").then(m => m.VIDEO_ASSETS)).catch(() => null);
   const required = speechOnly ? files?.filter(f => f.path.startsWith("nano/")) : files;

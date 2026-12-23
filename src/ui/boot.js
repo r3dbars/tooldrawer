@@ -236,7 +236,7 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
       if (e.target instanceof HTMLImageElement) e.target.hidden = true;
     }, true);
   }
-  const tabHint = embedded && (new URLSearchParams(location.search).get("tab") || (typeof globalThis.__TD_TAB__ === "string" && globalThis.__TD_TAB__));
+  const tabHint = embedded && new URLSearchParams(location.search).get("tab");
   const hinted = tabHint && toolById(tabHint);
   const route = embedded ? { id: hinted ? hinted.id : TOOL_REGISTRY[0].id } : initialTab();
   state.activeTab = route.id;

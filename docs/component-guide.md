@@ -148,6 +148,26 @@ Use 44 × 44 CSS pixels as the default hit area for custom touch controls. A sma
 ## Where to start in the code
 
 1. **Keep both builds in view.** [The build script](../scripts/build-html.mjs) includes the base styles and theme in chat. The site adds the craft layer. Put shared color roles, spacing, key sizes and focus rules where both builds receive them. Preserve contrast in light and dark themes. Check the embedded size budget.
+
+   The build sets three flags and leaves out code that a build can never reach.
+
+   | Flag | Website | Chat panel | How to read it |
+   | --- | --- | --- | --- |
+   | `__SITE_BUILD__` | `true` | not defined | `typeof __SITE_BUILD__ !== "undefined"`. A plain `if (__SITE_BUILD__)` throws in unit tests. |
+   | `__DIRECTORY_BUILD__` | not defined | `true` in the panel for `/mcp/claude` | Import `directoryBuild` from [edition.js](../src/edition.js). |
+   | `__APP_BUILD__` | the build id | the build id | Check it with `typeof` first, for the same reason. |
+
+   Styles come in layers. When two rules are equally specific, the later layer wins.
+
+   | Layer, in load order | Files in `src/ui` | Used by |
+   | --- | --- | --- |
+   | Base | `template.html`, `drawer.css`, `studio.css`, `tape-keys.css` | Chat panels and tool pages |
+   | Site layout | `site-guides.css` | Tool pages |
+   | Theme | `apps`, `picker`, `transport` and `library` in `atelier/` | Chat panels and tool pages. `apps.css` sets the light and dark colors. |
+   | Site theme | `atelier/guides.css` | Tool pages |
+   | Craft | `craft/`, `atelier/project.css` | Tool pages |
+
+   Every other page has its own sheet in `atelier/`: `start.css` for Home, `directory.css` for `/tools`, and `pages.css`, `docs.css` and `privacy.css` for the rest. [site-assets.mjs](../scripts/site-assets.mjs) adds the shared parts. `/tools` and the rest start with a short sheet in their file in `src/worker/`.
 2. **Extend the existing keys.** [Key behavior](../src/ui/tape-keys.js), [sounds](../src/ui/sfx.js) and [transport styles](../src/ui/atelier/transport.css) already carry much of the feel. Use the shared key roles for color and sound. Keep IDs for events and accessibility. Keep one owner for each sound.
 3. **Keep processing local to the tool.** [Text to Speech](../src/tools/voice.js) streams newly generated speech. [Speech to Text](../src/tools/transcribe.js) replays a source file. Clean Up Audio and Add Captions share seek and clock from [media controls](../src/tools/transport.js). Text to Speech keeps its own player. Speech to Text uses `reviewPlayer`. Reuse the shared one where the timelines agree. Keep each engine responsible for what is actually playable.
 4. **Use the existing save and clipboard helpers** in [controls](../src/tools/controls.js). The browser can block a download after the app requests it. Report only what the app can confirm. Reopen the file in testing and check its contents.
