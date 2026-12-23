@@ -152,18 +152,26 @@ jobs:
             exit 1
           fi
 
+  # npm may still be scanning the upload. A retry of this job cannot publish.
+  confirm:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 20
+    steps:
       - name: Verify the public tag and integrity
         run: |
           set -eu
-          for i in {1..24}; do
-            if curl -fsS "https://registry.npmjs.org/tooldrawer?check=$GITHUB_RUN_ID-$i" |
+          until_time=$((SECONDS + 900))
+          while (( SECONDS < until_time )); do
+            if curl -fsS --max-time 15 "https://registry.npmjs.org/tooldrawer?check=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$SECONDS" |
               jq -e --arg v "$VERSION" --arg tag "$DIST_TAG" --arg hash "$EXPECTED" '
                 ."dist-tags"[$tag] == $v and .versions[$v].dist.integrity == $hash and
                 .versions[$v].mcpName == "io.github.r3dbars/tooldrawer"'; then
               echo "Verified tooldrawer@$VERSION ($DIST_TAG) on npm."
               exit 0
             fi
-            sleep 5
+            sleep 10
           done
-          echo "::error::Publication unconfirmed. Inspect the registry before retrying."
+          echo "::error::Publication unconfirmed. Check npm and retry only the confirm job."
           exit 1
