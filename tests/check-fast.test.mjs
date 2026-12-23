@@ -1,7 +1,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,6 +9,7 @@ import {
   parseArgs, isUnitTest, loadGraph, repoFiles, ALWAYS_TESTS, CHECKS, FULL_TRIGGERS, PANELS, ROOT, TEST_FLAGS,
 } from "../scripts/check-fast.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
+import { globalSetup, globalTeardown } from "../scripts/test-temp.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
@@ -298,6 +299,22 @@ test("a run removes the folders its tests leave in the temp folder, whether it p
     }
   } finally {
     if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a temp folder that cannot be removed is named, and fails no run", { skip: process.getuid?.() === 0 && "root can remove any folder. Run this as another user" }, t => {
+  const saved = process.env.TMPDIR, said = t.mock.method(console, "error", () => {});
+  globalSetup();
+  const dir = process.env.TMPDIR, locked = join(dir, "locked");
+  if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
+  try {
+    mkdirSync(join(locked, "in"), { recursive: true });
+    chmodSync(locked, 0o500);
+    globalTeardown();
+    assert.deepEqual(said.mock.calls.map(call => call.arguments[0].includes(`Delete it by hand: ${dir}`)), [true]);
+  } finally {
+    chmodSync(locked, 0o700);
     rmSync(dir, { recursive: true, force: true });
   }
 });
