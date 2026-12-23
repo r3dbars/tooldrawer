@@ -389,6 +389,8 @@ const COMMAND_HELP = {
     "The choice of speaker can be wrong. Inspect scenes with --analyze-only, adjust scenes",
     "or time ranges with --overrides (reusing the automatic local analysis cache), or open",
     "https://tooldrawer.app/reframe-video in desktop Chrome for a visual preview.",
+    "If the check of who is speaking cannot finish, the video is still saved. A warning says",
+    "so, --json has speakerChecked: false, and the next run checks again.",
     "A 720p source saves at 720x1280, and 1080p or larger at 1080x1920, unless --size is set.",
     "",
     "Options:",
@@ -571,10 +573,11 @@ async function executeCli(args, io) {
   // A saved result answers --json with a short receipt, so the file's contents
   // stay out of an agent's context until it asks for them with --full.
   // Nothing saved means the reply is the only copy, so it is always complete.
-  const writeSaved = (cliName, result, full) => {
+  // `more` holds fields the short receipt leaves out but nobody should miss.
+  const writeSaved = (cliName, result, full, more) => {
     const path = result.path ?? result.outputPath;
     const body = path && !full ? receiptFor(cliName, result) : { ...sanitizeJson(result), path, outputPath: path };
-    writeOut(JSON.stringify({ ok: true, ...body, ...deliveryFields() }));
+    writeOut(JSON.stringify({ ok: true, ...body, ...more, ...deliveryFields() }));
   };
 
   const first = args[0];
@@ -1483,8 +1486,8 @@ async function executeCli(args, io) {
         }
 
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+        const { reframeVideo, resultNotice } = await import("./tools/reframe-video.mjs");
         const reframe = async (cancelled) => {
-          const { reframeVideo } = await import("./tools/reframe-video.mjs");
           return reframeVideo({
             inputPath: positionals[0],
             outputPath: values.out,
@@ -1503,10 +1506,14 @@ async function executeCli(args, io) {
           });
         };
         const made = sanitizeJson(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
+        // The video is finished but may follow the wrong person or stand still for a while.
+        // --quiet hides progress, not this.
+        const notice = resultNotice(made, { supplied: Boolean(values["analysis-in"]) });
+        if (notice.warning) writeErr(`Warning: ${notice.warning}`);
 
         if (jsonMode) {
-          if (made.path) writeSaved("reframe-video", made, values.full);
-          else writeOut(JSON.stringify({ ok: true, ...made, ...deliveryFields() }));
+          if (made.path) writeSaved("reframe-video", made, values.full, notice);
+          else writeOut(JSON.stringify({ ok: true, ...made, ...notice, ...deliveryFields() }));
         } else if (made.analyzedOnly) {
           const formatScene = (s) => {
             const who = s.speaker ? `speaker:${s.speaker}` : "";

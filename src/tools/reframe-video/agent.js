@@ -33,6 +33,30 @@ const compact = ({ out, segments }) => ({
   out, segments: segments.map(({ start, end, layout, targets, why }) => ({ start, end, layout, targets, why })),
 });
 
+// Rounds an analysis to what a saved copy keeps: a millionth of a second, a tenth of
+// a pixel and a ten-thousandth of a score. A fresh run plans from these numbers too,
+// so the same video framed again from the cache gives exactly the same cuts. The page
+// owns the only copy, so it changes in place.
+const TIME = 1e6, PLACE = 10, SCORE = 1e4;
+const round = (value, unit) => Number.isFinite(value) ? Math.round(value * unit) / unit + 0 : null; // + 0 turns -0 into 0.
+export function settle(analysis) {
+  const { audio } = analysis;
+  if (audio) {
+    delete audio.rms; // Nothing reads it.
+    if (audio.vad) audio.vad = Array.from(audio.vad, value => round(value, SCORE));
+  }
+  for (const { frames } of analysis.tracks) for (const frame of frames) {
+    frame.t = round(frame.t, TIME);
+    for (const place of [frame.faceBox, frame.personBox, ...frame.eyes ?? []]) {
+      for (const key in place) if (typeof place[key] === "number") place[key] = round(place[key], PLACE);
+    }
+    if (frame.asdScore != null) frame.asdScore = round(frame.asdScore, SCORE);
+  }
+  // Without sound there was nothing to check, which is not the same as a check that failed.
+  if (analysis.hasAudio === false) analysis.speakerChecked = null;
+  return analysis;
+}
+
 function analysisMatchesVideo(raw, opened) {
   if (!raw || typeof raw !== "object") return false;
   if (raw.width !== opened.width || raw.height !== opened.height) return false;
@@ -42,7 +66,8 @@ function analysisMatchesVideo(raw, opened) {
 }
 
 // To cancel, close the page. progress receives a rising fraction, and 1 only
-// once the result is ready.
+// once the result is ready. gpu: the runtime for the graphics card is next door.
+// analyzeVideo() uses it only with a real card, and goes on without one if it fails.
 export async function run(file, {
   mode = "auto",
   size,
@@ -52,11 +77,13 @@ export async function run(file, {
   analysis: precomputed,
   analysisUrl,
   analysisStrict = true,
+  gpu = false,
 } = {}, progress = () => {}) {
   if (!MODES.includes(mode)) throw plain("Choose auto, split or fit.", "invalid_input");
   if (!SIZES.includes(size)) throw plain("Choose a width of 720 or 1080.", "invalid_input");
   if (typeof autoSplit !== "boolean") throw plain("autoSplit must be true or false.", "invalid_input");
   if (typeof analyzeOnly !== "boolean") throw plain("analyzeOnly must be true or false.", "invalid_input");
+  if (typeof gpu !== "boolean") throw plain("gpu must be true or false.", "invalid_input");
   const cleanOverrides = validateOverrides(overrides);
 
   let told = -1;
@@ -102,14 +129,26 @@ export async function run(file, {
     }
 
     if (!rawAnalysis) {
+      const workerUrl = new URL("./reframe-worker.js", import.meta.url).href;
       rawAnalysis = await analyzeVideo(file, (stage, fraction) => {
         const at = typeof stage === "object" ? stage?.fraction : fraction;
         if (Number.isFinite(at)) looking(at);
-      }, undefined, { workerUrl: new URL("./reframe-worker.js", import.meta.url).href })
+      }, undefined, { workerUrl, gpu })
+        .catch(error => {
+          // The models come from this computer, so silence is a hang and not a bad connection.
+          const hung = error?.code === "stalled" && error.stage !== "model_fetch";
+          throw hung ? plain("The analysis stopped moving. Close other apps and try again.", "worker_crashed", error) : error;
+        })
         .catch(orElse("Could not finish finding the people in this video. Try again.", "worker_failed"));
+      settle(rawAnalysis);
       freshAnalysis = true;
     }
   }
+
+  // Only said when it went wrong. `speakerCheckedTo` is how far the check got, in seconds.
+  const { speakerChecked, speakerCheckedTo, hasAudio } = rawAnalysis;
+  const doubt = speakerChecked === false && hasAudio !== false
+    ? { speakerChecked, ...(speakerCheckedTo > 0 && { speakerCheckedTo }) } : {};
 
   const targetW = size ?? opened.format?.width ?? (Math.min(opened.width, opened.height) >= 1000 ? 1080 : 720);
   const { plan, scenes, summary } = planForAgent(rawAnalysis, {
@@ -130,6 +169,7 @@ export async function run(file, {
       speakerCuts: summary.speakerCuts,
       layout: summary.layout,
       wholePictureScenes: summary.wholePictureScenes,
+      ...doubt,
       scenes,
       plan: compact(plan),
       analysis: freshAnalysis ? rawAnalysis : null,
@@ -142,6 +182,9 @@ export async function run(file, {
     onProgress: step(freshAnalysis ? ANALYZED : OPENED, SAVED),
   }).catch(orElse("Could not save the new video. Try again.", "encode_failed"));
   if (!exported.mp4) throw plain("This browser cannot save an MP4 video.", "not_supported");
+  // Seconds where the original is too damaged to read, so its last good picture stays on
+  // screen. The panel says so, and an agent has to hear it too.
+  const { frozenSeconds } = exported;
 
   progress(1);
   return {
@@ -151,10 +194,12 @@ export async function run(file, {
     originalWidth: opened.width,
     originalHeight: opened.height,
     durationSec: exported.length,
+    ...(frozenSeconds > 0 && { frozenSeconds }),
     shots: summary.shots,
     speakerCuts: summary.speakerCuts,
     layout: summary.layout,
     wholePictureScenes: summary.wholePictureScenes,
+    ...doubt,
     scenes,
     plan: compact(plan),
     analysis: freshAnalysis ? rawAnalysis : null,

@@ -20,6 +20,7 @@ import {
   parseWav,
   readTarGz,
   syntheticVoice,
+  MAX_TARBALL_BYTES,
   tarballProblems,
   unexpectedHosts,
   versionProblems,
@@ -74,6 +75,9 @@ describe("tarball checks", () => {
     const entries = readTarGz(tarGz(GOOD_PACKAGE));
     assert.deepEqual(entries.map((entry) => entry.path).sort(), Object.keys(GOOD_PACKAGE).sort());
     assert.deepEqual(tarballProblems(entries), []);
+    // Files can each be small enough and still add up to a slow install.
+    assert.deepEqual(tarballProblems(entries, { packedBytes: MAX_TARBALL_BYTES }), []);
+    assert.deepEqual(tarballProblems(entries, { packedBytes: MAX_TARBALL_BYTES + 1 }), ["The tarball is 15728641 bytes, over the 15728640-byte limit."]);
   });
 
   it("flags tests, secrets, weights, missing imports and a broken bin", () => {
@@ -130,6 +134,7 @@ describe("video runtime in the tarball", () => {
     "package/src/tools/edit-video.mjs": "export const editVideo = 1;\n",
     ...Object.fromEntries(VIDEO_RUNTIME_FILES.map((name) => [runtime + name, "export {};\n"])),
     [runtime + "ort-wasm-simd-threaded.wasm"]: "\0asm" + "x".repeat(2 * 1024 * 1024),
+    [runtime + "ort-wasm-simd-threaded.jspi.wasm"]: "\0asm" + "x".repeat(2 * 1024 * 1024),
     [runtime + "edit-video.txt"]: "Transformers.js (Apache-2.0)\nONNX Runtime (MIT)\nMediabunny (MPL-2.0)\nPermission is hereby granted, free of charge\n",
     [runtime + "apache.txt"]: "Apache License\n   Version 2.0, January 2004\n",
     [runtime + "mediabunny.txt"]: "Mozilla Public License Version 2.0\n",

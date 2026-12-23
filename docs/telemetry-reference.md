@@ -584,7 +584,7 @@ An unknown stage becomes `ui`. For model failures the engine picks the stage fro
 | Integrity and parsing | `hash_mismatch`, `size_mismatch`, `truncated`, `bad_format`, `decompress_failed`, `parse_failed` |
 | Storage | `quota_exceeded`, `cache_unavailable`, `opfs_unavailable`, `idb_failed`, `storage_blocked` |
 | Compute | `wasm_compile`, `wasm_memory`, `wasm_unsupported`, `simd_unsupported`, `threads_unsupported`, `webgpu_unavailable`, `webgpu_no_adapter`, `webgpu_device_lost`, `webgpu_oom`, `webgpu_validation`, `webgl_unavailable`, `webgl_context_lost`, `shader_compile`, `out_of_memory`, `worker_failed`, `worker_crashed`, `session_failed`, `inference_failed` |
-| Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `seek_failed`, `media_failed` |
+| Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `seek_failed`, `media_failed`, `canvas_lost` (the browser dropped a 2D canvas, as when its graphics process crashes) |
 | Host | `host_timeout`, `host_refused`, `host_unsupported`, `sandbox_blocked`, `download_blocked` |
 | Captions | `lookup_blocked`, `video_unavailable` |
 | Generic | `cancelled`, `busy`, `empty_input`, `too_large`, `permission_denied`, `security_error`, `not_supported`, `invalid_state`, `unknown` |
@@ -787,6 +787,10 @@ Related errors outside the timeline:
 * Cancels and skipped uncached downloads are never errors.
 * Remove Fillers & Pauses: its worker posts fixed notes and the page reports them ([loads.js](../src/tools/edit-video/loads.js)). The transcriber has the full timeline. Each sound check has only `start` and `ready` (with `cache`), when its session is made, and a run keeps the transcriber as its model and load. A sound check that cannot download adds `start` and `failed`. Browser storage failures are sent once per kind per job. Failures to read the video are `input_decode` or `input_read`, and failures to save it are `export`.
 * Reframe Video: the same arrangement ([loads.js](../src/tools/reframe-video/loads.js)). D-FINE Nano has the main timeline because it is most of the download, and the other models are helpers. If the speaker check fails, the job goes on without it and the error has `fallback: true`.
+  * Two workers can load the same model. That is one load, and each stage is sent once.
+  * Each load has the backend its model ran on. Only D-FINE Nano and LR-ASD can say `webgpu`. When one leaves the GPU, its error has `backend: webgpu` and `fallback: true`: `model_session` while it was loading, `model_infer` after that. If it was still loading, a `fallback` with a [GPU reason](#fallback-reasons) comes first and the load goes on as `wasm`.
+  * A failed job starts again once, in one worker on the CPU. The first try's error has `fallback: true`, its unfinished loads end as `cancelled`, and the second try has loads of its own. If the cause was a lost GPU, which the model has already reported as `webgpu_device_lost`, it is not sent again.
+  * A lost canvas is `input_decode` with `canvas_lost`, because it spoils the pictures and not a model.
 
 Known gaps:
 

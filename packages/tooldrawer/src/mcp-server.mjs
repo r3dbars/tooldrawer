@@ -90,11 +90,12 @@ function mimeForTranscriptFormat(format) {
 
 // A saved file is answered with a short receipt, so an agent never has to read a
 // transcript to keep one. Nothing saved, or full: true, returns the whole result.
-async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize } = {}) {
+// `more` holds fields the short receipt leaves out but nobody should miss.
+async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more } = {}) {
   const whole = sanitizeResult(rawResult);
   if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
   const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
-  const structured = rawPath && !full ? receiptFor(cliName, whole) : whole;
+  const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
 
   const content = [{ type: "text", text: JSON.stringify(structured) }];
 
@@ -239,13 +240,13 @@ export const LOCAL_INSTRUCTIONS = [
   "These tools cannot generate music, convert office documents or write new content.",
 ].join("\n");
 
-export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, repeatMs } = {}) {
+export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, repeatMs, jobs = createJobs({ idleMs, repeatMs }) } = {}) {
   const server = new McpServer({ name: "tooldrawer", version }, {
     instructions: LOCAL_INSTRUCTIONS,
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
-  // Models live in a child process that ends when it has been idle for a while.
-  const jobs = createJobs({ idleMs, repeatMs });
+  // Models live in a child process that ends when it has been idle for a while. Tests
+  // pass their own `jobs`.
   server.server.onclose = jobs.stop;
   // The SDK answers an unknown name with this message and nothing else.
   const createToolError = server.createToolError.bind(server);
@@ -823,7 +824,8 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
       }
       return await enqueueInference(async () => {
         const result = await jobs.run("reframe-video", args, { signal, onProgress });
-        return await toolReply("reframe-video", result, "video/mp4", { full });
+        const { resultNotice } = await import("./tools/reframe-video.mjs");
+        return await toolReply("reframe-video", result, "video/mp4", { full, more: resultNotice(result) });
       }, signal);
     }),
   );

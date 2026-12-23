@@ -8,7 +8,7 @@ Related docs: [model delivery](model-delivery.md) (hosts, hashes, gzip, caches),
 
 ## What runs where (Exists)
 
-Kokoro speech, Background Remover and the website's Image Upscaler can use the GPU through WebGPU. Every other model runs on the CPU through WebAssembly (WASM).
+Kokoro speech, Background Remover, the website's Image Upscaler and two of Reframe Video's five models can use the GPU through WebGPU. Every other model runs on the CPU through WebAssembly (WASM).
 
 | Model / tool | Code | Runtime | Backend | Weights |
 | --- | --- | --- | --- | --- |
@@ -22,10 +22,12 @@ Kokoro speech, Background Remover and the website's Image Upscaler can use the G
 | Background Remover, CPU | `src/tools/inference.js` | Transformers 4.3.2 | `wasm`, `q8`, up to 4 threads | `ormbg-ONNX`, 44 MB |
 | Image Upscaler, GPU (website) | `src/tools/upscale-gpu.js` | the Background Remover GPU row's build (`ort-1-31-0-dev-20260914`) | `webgpu`, `fp32` | the CPU row's file |
 | Image Upscaler, CPU | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, up to 4 threads on computers, 1 on phones | website: `realesr-general-x4v3.onnx`, 4.9 MB ([hosts](model-delivery.md#summary)); chat panels: a 240 KB 3x model from its pinned Hugging Face revision. SHA-256 checked on download and on every read from Cache Storage |
+| Reframe Video, GPU: D-FINE Nano and the reader (`front`) of LR-ASD | `src/tools/reframe-video/accelerate.js`, `worker.js` | onnxruntime-web 1.31.1, JSPI build, served by ToolDrawer | `webgpu`, `fp32` | the CPU row's files |
+| Reframe Video, CPU: the same two when there is no GPU, and always LeanScene, YuNet, Silero VAD and the scorer (`back`) of LR-ASD | `src/tools/reframe-video/worker.js` | onnxruntime-web 1.31.1, served by ToolDrawer | `wasm`, up to 4 threads on computers, 2 on phones and tablets | [five models, 23 MB](reframe-video.md#model-files), pinned in `src/tools/reframe-video/origins.json` |
 | Audio Enhancer | `src/tools/sound.js`, `denoise-simd.js` | `@shiguredo/rnnoise-wasm` 2025.1.5 | `wasm` on the page, one function in SIMD | inside the package, pinned as `rnnoise` in `model-files.json` |
 | CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU, 4 threads (up to 8 on a Mac) | Q8, from `models.tooldrawer.app`. On a Mac its convolutions run in float ([how](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path)) |
 
-Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js`, `inference.js`, `cutout-gpu.js`, `upscale-gpu.js` and `compact-worker.js` retry the library import once on `fastly.jsdelivr.net` and move the WASM paths with it. A network that blocks all of `jsdelivr.net` blocks both. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
+Libraries load from `cdn.jsdelivr.net`, except the ones the two video tools use, which ToolDrawer serves itself. `engine-runtime.js`, `inference.js`, `cutout-gpu.js`, `upscale-gpu.js` and `compact-worker.js` retry the library import once on `fastly.jsdelivr.net` and move the WASM paths with it. A network that blocks all of `jsdelivr.net` blocks both. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
 
 ## How the voice picks GPU or CPU (Exists)
 
@@ -84,6 +86,33 @@ The GPU mask is close to the CPU mask, not identical. Compare pictures, not hash
 - **Self-check.** Before any photo, the worker enlarges a drawn pattern and compares 64 values with stored CPU answers. More than 1 level off on average fails the load (`webgpu_validation`). Work out the stored answers again if the model or the GPU tile size changes.
 
 **Tested and untested.** On an Apple M5 Max: desktop Chrome, the Mac's own WebKit in a plain window (not Safari itself) and Playwright's WebKit. In WebKit a warm 1000 × 600 photo took 0.9 seconds on the GPU and 11 to 15 on the CPU. There is no recorded run on Windows or on a slow built-in GPU.
+
+## How Reframe Video picks GPU or CPU (Exists)
+
+`allowWebGpu()` in `src/tools/reframe-video/analyze.js` decides on the page. `findCard()` in `accelerate.js` then looks for a hardware adapter in the worker. The GPU is for Chrome, or a browser built on it, on a Mac or Windows computer. The CPU does all the work when any of these is true:
+
+- The device is a phone or tablet. An iPad that calls itself a Mac counts, and so does a Windows tablet whose main pointer is a finger.
+- The browser is Safari or Firefox, or the system is Linux or ChromeOS.
+- The panel runs in a chat, in any other frame or in an Electron app.
+- Data saver is on, the connection reports 3g or slower, or `navigator.deviceMemory` is below 8.
+- WebAssembly cannot wait for the GPU by itself (JSPI). The build that works without it is over Cloudflare's 25 MiB limit for one file.
+- No adapter answers in 1.5 s, or the adapter is a software one. Windows' own stand-in may report only `microsoft` as its maker, so that counts as software.
+
+The local command follows the same rules, except the one about frames and Electron.
+
+**Two models only.** LeanScene, YuNet and the scorer of LR-ASD were no faster on the GPU over a whole video. **Never run Silero VAD on the GPU with this runtime.** It gave ordinary-looking numbers, no error and 232 wrong voice decisions out of 500.
+
+**Self-check.** Each of the two models first runs a drawn input whose CPU answers are stored in `accelerate.js`. If any value is off by 0.002 or more, the load fails (`webgpu_validation`). Work out the stored answers again if a model or its input size changes. The same run compiles the shaders.
+
+**CPU fallback.** Each run collects its own GPU errors. After the first one, the CPU repeats that input and does the rest of the video. A device or canvas lost while the pictures are still being read starts the whole job again, once, in one worker on the CPU. One crash can take both, and then nothing read around that moment is trusted. A result that is still in doubt after the restart is marked `doubtful`, and the local command does not keep it for the next run.
+
+**Two workers.** `helpersFor()` adds a second worker on computers with at least 8 processor threads, or 4 where the page is not isolated. That worker runs D-FINE and Silero while the first finds the shots and faces. Then it runs LR-ASD, or half of it when both are on the CPU. Phones, tablets and computers with little memory use one. Only one worker holds the GPU, because two runs at once can stop the runtime.
+
+**Runtime size.** Both workers load the same build, so a computer downloads one: 17.9 MB for the GPU (4.4 MB with gzip) or 14.8 MB for the CPU (3.8 MB). The GPU build also runs the CPU models, with the same numbers.
+
+**Same framing, almost.** The GPU looks for bodies in every second picture. The CPU does so only when a face alone does not settle the framing. In a five-minute interview both chose the same cuts, layouts and people. The frame differed by 5% of its width or more in 4 of 69 sections, and by 11% at most. [Speed on both](model-benchmarks.md#reframe-video-on-the-gpu)
+
+**Untested.** The recorded runs are Chrome on an Apple M5 Max. There is no recorded run on a Windows computer, on a slow built-in GPU or on a physical phone or tablet.
 
 ## The denoiser's SIMD layer (Exists)
 
@@ -159,7 +188,7 @@ Start with the [new tool playbook](new-tool-playbook.md). Then:
 
 ## Test it
 
-- Unit: `npm test`. Engine choice and fallbacks are covered in `tests/engine.test.mjs` (GPU retry, small model on Android, iPadOS, low memory and data saver, iPhone opt-in). Frame and relay: `tests/telemetry-voice-frame-relay.test.mjs`. Pure-JS Kokoro: `tests/kokoro-js.test.mjs`, `tests/perf-kokoro-*.test.mjs`. Delivery: `tests/delivery.test.mjs`. GPU cutout: `tests/cutout-gpu.test.mjs`. SIMD denoiser: `tests/denoise-simd.test.mjs`. Loading before a file: `tests/early-load.test.mjs`.
+- Unit: `npm test`. Engine choice and fallbacks are covered in `tests/engine.test.mjs` (GPU retry, small model on Android, iPadOS, low memory and data saver, iPhone opt-in). Frame and relay: `tests/telemetry-voice-frame-relay.test.mjs`. Pure-JS Kokoro: `tests/kokoro-js.test.mjs`, `tests/perf-kokoro-*.test.mjs`. Delivery: `tests/delivery.test.mjs`. GPU cutout: `tests/cutout-gpu.test.mjs`. Reframe Video on the GPU, its self-check and its restart: `tests/reframe-video-vision.test.mjs` and `tests/reframe-video-assets.test.mjs`. SIMD denoiser: `tests/denoise-simd.test.mjs`. Loading before a file: `tests/early-load.test.mjs`.
 - Browser: `npm run qa -- --grep "@voice|@embedded"`. Real GPU speech: `QA_WEBGPU=1 npm run qa:lab` on a machine with a display. It rejects software adapters. The photo tools on the GPU and their fallbacks: `npm run qa -- cutout-gpu.spec.mjs upscale-gpu.spec.mjs`, which skip without a hardware adapter. Loading before a file and speech before Play: `early-load.spec.mjs` and `voice-lookahead.spec.mjs`. See [browser QA](browser-qa.md).
 - Benchmark: `npm run bench:models -- --run voice` (Chrome; downloads models). For waiting times in the real app, use `scripts/bench/web-latency.mjs`. See [model scorecard](model-benchmarks.md).
 - Phones and real clients: [device QA](device-qa.md).

@@ -72,8 +72,6 @@ import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PRELOAD = fileURLToPath(new URL("../tests/local-package/no-network.mjs", import.meta.url));
 const MODEL_HOSTS = ["models.tooldrawer.app"];
-// 3.6 MB with the bundled MCP SDK and zod, plus 4.4 MB for the video tools' runtime.
-const MAX_TARBALL_BYTES = 8.5 * 1024 * 1024;
 // Publishers of the video tools' models, and where each may redirect a download.
 const VIDEO_HOSTS = new Map([["huggingface.co", ".hf.co"], ["files.pythonhosted.org", null]]);
 const IS_WINDOWS = process.platform === "win32";
@@ -339,8 +337,7 @@ async function main() {
   });
 
   await check("pack", "tarball contents", () => {
-    const problems = tarballProblems(entries);
-    if (tarBytes.length > MAX_TARBALL_BYTES) problems.push(`Tarball is ${tarBytes.length} bytes, over ${MAX_TARBALL_BYTES}.`);
+    const problems = tarballProblems(entries, { packedBytes: tarBytes.length });
     if (problems.length) throw new Error(problems.join("\n"));
     return { files: report.package.fileCount, bytes: tarBytes.length };
   });

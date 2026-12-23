@@ -39,9 +39,11 @@ export async function editVideo({ signal, onProgress = () => {}, ...options }) {
   }
   if (name === "slow.mp4") {
     onProgress({ stage: "transcribe", message: "Finding words", progress: 0.1 });
-    await writeFile(inputPath + ".started", "");
     const alive = setInterval(() => {}, 1000);
-    await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    // Listen first: the cancel can come the moment the file is there.
+    const stopped = new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    await writeFile(inputPath + ".started", "");
+    await stopped;
     clearInterval(alive);
     await new Promise((resolve) => setTimeout(resolve, 200));
     await writeFile(inputPath + ".cleaned", "");

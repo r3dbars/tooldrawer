@@ -58,7 +58,8 @@ export function createEdits(source, saved) {
     return show(from.pop());
   }
   const at = t => plan.segments.findLast(s => s.start <= t + K.EPS) ?? plan.segments[0];
-  const over = (seg, patch, base = state) => ({ ...base, overrides: paint(base.overrides, seg.start, seg.end, patch) });
+  // A flash that joined the section shows another picture, so a choice made here stops before it.
+  const over = (seg, patch, base = state) => ({ ...base, overrides: paint(base.overrides, seg.start, seg.own ?? seg.end, patch) });
 
   // Where one panel can be moved: `to(dx)` gives the state with its crop dx crop widths further right.
   function handle(t, panel) {

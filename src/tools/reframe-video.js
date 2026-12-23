@@ -17,7 +17,8 @@ import { watchLoads } from "./reframe-video/loads.js";
 
 // How far one press moves the frame, as a share of its width.
 const STEP = 0.1;
-const SAMPLE_NOTE = "This sample's scenes were found ahead of time. Your own video is checked on this device.";
+// Short enough for two lines at 320 px, so the controls below do not move after it.
+const SAMPLE_NOTE = "This sample is already checked. Your own video is checked on this device.";
 const REPORTED = Symbol.for("td.reported");
 // Reports a failure at its own stage and passes it on. The mark stops the
 // drawer, which shows the message, from reporting it again.
@@ -31,6 +32,41 @@ const failedAt = (stage, site, signal) => error => {
 };
 const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
 
+/** "Saving your video…" and "about 2 min left" as one line. */
+export const withTime = (label, left) => left ? label.replace(/(?:…|\.\.\.)?$/, ", " + left) : label;
+
+/**
+ * Keeps the screen on during a long job. A screen that locks puts the page to sleep and
+ * the job with it. The browser lets go whenever the page is hidden, so this asks again
+ * when it comes back. A refusal changes nothing: chat panels and low batteries refuse.
+ * Call the result when the job ends. Any of `signals` ends it too.
+ */
+export function keepAwake(signals = [], { nav = globalThis.navigator, doc = globalThis.document } = {}) {
+  const life = new AbortController();
+  let lock = null;
+  const drop = one => { one?.release().catch(() => {}); };
+  const rest = () => {
+    life.abort();
+    drop(lock);
+    lock = null;
+  };
+  const ask = async () => {
+    if (life.signal.aborted || lock || doc?.visibilityState !== "visible") return;
+    try {
+      const got = await nav.wakeLock?.request("screen");
+      // The job ended, or a second request was quicker.
+      if (!got || life.signal.aborted || lock) return drop(got);
+      lock = got;
+      got.addEventListener("release", () => { if (lock === got) lock = null; });
+    } catch { /* Not allowed here. */ }
+  };
+  if (signals.some(signal => signal.aborted)) return rest;
+  for (const signal of signals) signal.addEventListener("abort", rest, { once: true, signal: life.signal });
+  doc?.addEventListener("visibilitychange", ask, { signal: life.signal });
+  ask();
+  return rest;
+}
+
 export async function runReframe(ctx, files) {
   const file = files[0], { signal } = ctx, known = file._reframeAnalysis;
   ctx.status("Opening your video…");
@@ -40,14 +76,13 @@ export async function runReframe(ctx, files) {
   // so nobody waits for a video that could never be saved.
   const opened = await media.openVideo(file).catch(failedAt("input_decode", { err_site: "video_read" }, signal));
   let keep = false;
+  const rest = known ? () => {} : keepAwake([signal]);
   try {
     signal.throwIfAborted();
     const upright = previewUpright(media, opened, file, signal);
-    const analysis = known ?? await (await import("./reframe-video/analyze.js")).analyzeVideo(file, (stage, fraction, transfer) => {
+    const analysis = known ?? await (await import("./reframe-video/analyze.js")).analyzeVideo(file, (stage, fraction, transfer, left) => {
       // A late message from cancelled work must not touch the page.
-      if (signal.aborted) return;
-      if (typeof stage === "string") ctx.status(stage, fraction, transfer);
-      else if (stage?.label) ctx.status(stage.label, stage.fraction, stage.transfer);
+      if (!signal.aborted) ctx.status(withTime(stage, left), fraction, transfer);
     }, signal, { loads: watchLoads() });
     signal.throwIfAborted();
     const right = await upright;
@@ -57,8 +92,10 @@ export async function runReframe(ctx, files) {
       keep = true;
       ctx.cleanup(() => opened.input.dispose());
     }
-    ctx.show(reframeEditor(ctx, { file, media, analysis, length: opened.length, format: opened.format, sample: !!known, stills: sink && (t => sink.getSample(t)) }));
+    const { start, length, format } = opened;
+    ctx.show(reframeEditor(ctx, { file, media, analysis, start, length, format, sample: !!known, stills: sink && (t => sink.getSample(t + start)) }));
   } finally {
+    rest();
     if (!keep) opened.input.dispose();
   }
 }
@@ -79,7 +116,7 @@ async function previewUpright(media, opened, file, signal) {
       spare.load();
     });
     // Phones may hold back a video nobody pressed. The preview reports its own errors.
-    return !ready || await media.checkPreviewOrientation(opened.video, spare);
+    return !ready || await media.checkPreviewOrientation(opened.video, spare, opened);
   } catch {
     return true;
   } finally {
@@ -141,6 +178,29 @@ export function sectionFaces(analysis, segment, t, heard = true, playing = false
   });
 }
 
+// Someone in the background, under SMALL of the largest face or in view for less than
+// PRESENT of the section, gets no button. A tap on their face in the picture still works.
+const PEOPLE = 5, SMALL = 1 / 3, PRESENT = 0.25, rosters = new WeakMap();
+/** Who gets a button in this section, left to right. The same people from its first frame to its last. */
+export function sectionPeople(analysis, segment) {
+  if (rosters.has(segment)) return rosters.get(segment);
+  const { start, targets, end: last, own = last } = segment, n = Math.min(24, Math.max(4, Math.ceil((own - start) * 2))), seen = new Map();
+  for (let i = 0; i < n; i++) for (const { trackId, box } of facesAt(analysis, start + (i + 0.5) * (own - start) / n)) {
+    const p = seen.get(trackId) ?? { trackId, n: 0, w: 0, x: 0 };
+    p.n++; p.w += box.w; p.x += box.x + box.w / 2;
+    seen.set(trackId, p);
+  }
+  const all = [...seen.values()].map(p => ({ trackId: p.trackId, share: p.n / n, w: p.w / p.n, x: p.x / p.n, followed: targets.includes(p.trackId) }));
+  const largest = Math.max(0, ...all.map(p => p.w));
+  const list = all.filter(p => p.followed || p.share >= PRESENT && p.w >= SMALL * largest)
+    .sort((a, b) => b.followed - a.followed || b.w - a.w).slice(0, PEOPLE).sort((a, b) => a.x - b.x).map(p => p.trackId);
+  rosters.set(segment, list);
+  return list;
+}
+
+/** Said after a save, when part of the original was too damaged to read. */
+export const frozenText = seconds => seconds > 0 ? ` About ${Math.max(0.1, Number(seconds.toFixed(1)))} s of damaged video was held still.` : "";
+
 /** What a section does, to finish "Section N now …". `faces` is facesAt() for a moment in it. */
 export function sceneText({ layout, targets, why }, faces = []) {
   if (layout === "split") return "shows two people, one above the other";
@@ -174,11 +234,12 @@ export function layoutText(layout, segments, who = "speaker") {
 }
 
 /** The first thing said about a finished analysis, when something limits it. */
-export function openingText({ hasSound, hasAudio, speakerChecked }, { faces, leads, pairs, sample }) {
+export function openingText({ hasSound, hasAudio, speakerChecked, speakerCheckedTo }, { faces, leads, pairs, sample }) {
   if (sample) return SAMPLE_NOTE;
   if (!faces) return leads ? "No faces found, so sections follow their main object where there is one." : "No faces found, so the whole picture is shown.";
   if (hasSound === false) return "This video has no sound, so each section follows the largest face.";
   if (hasAudio === false) return "This browser can't hear this video, so each section follows the largest face. The sound is kept.";
+  if (pairs && speakerChecked === false && speakerCheckedTo > 0) return `Couldn't tell who is speaking after ${formatTime(speakerCheckedTo)}. Sections after that follow the largest face. Pick a person below or tap their face to change it.`;
   if (pairs && speakerChecked === false) return "Couldn't tell who is speaking. Each section follows the largest face. Pick a person below or tap their face to change it.";
   return "";
 }
@@ -186,10 +247,11 @@ export function openingText({ hasSound, hasAudio, speakerChecked }, { faces, lea
 const PLAY = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M6 5a2 2 0 0 1 3-1.73l12 7a2 2 0 0 1 0 3.46l-12 7A2 2 0 0 1 6 19Z"/><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>';
 
 /**
- * `format` is openVideo's: { mp4, width, height }. `stills(seconds)` gives decoded
- * pictures when the browser cannot play this file the right way round.
+ * `start`, `length` and `format` are openVideo's: { mp4, width, height } for the last.
+ * `stills(seconds)` gives decoded pictures when the browser cannot play this file the
+ * right way round.
  */
-export function reframeEditor(ctx, { file, media, analysis, length, format, sample = false, stills = null }) {
+export function reframeEditor(ctx, { file, media, analysis, start = 0, length, format, sample = false, stills = null }) {
   const edits = createEdits(analysis), life = new AbortController();
   // What each shot allows, read from the planner so the buttons and the plan agree.
   const shotsWith = (mode, test) => new Set(planVideo(analysis, { mode, overrides: [] }).segments.filter(test).map(s => s.shot));
@@ -231,7 +293,7 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
     return sceneText(segment, now.some(face => face.trackId === segment.targets[0]) ? now : facesAt(analysis, (segment.start + segment.end) / 2));
   };
   const player = createReframePlayer({
-    video, output, guide, faceButtonsHost: people,
+    video, output, guide, faceButtonsHost: people, start, total: length,
     planAt: t => cameraAt(edits.plan, t),
     facesAt: t => facesAt(analysis, t),
     activePanel: () => panel,
@@ -264,7 +326,7 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
     },
     onPickFace: pick,
     onDragStart(t, view) {
-      if (!edits.startDrag(t, view)) return false;
+      if (tooShort(t) || !edits.startDrag(t, view)) return false;
       if (panel !== view) {
         panel = view;
         refresh();
@@ -329,7 +391,15 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
     mark(name);
     say(text);
   }
+  // A flash that joined this section is on screen, and it keeps its own framing.
+  function tooShort(t) {
+    const { segment, shown } = cameraAt(edits.plan, t);
+    if (shown === segment) return false;
+    say("This cut is too short to frame on its own.");
+    return true;
+  }
   function pick(trackId, t) {
+    if (tooShort(t)) return;
     const changed = edits.pickFace(t, trackId);
     if (changed) apply();
     const segment = edits.at(t), text = textAt(segment, t), n = sectionNumber(segment);
@@ -383,6 +453,7 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
   }
   const movable = () => !!here().views[panel]?.offsetRange;
   function nudge(step) {
+    if (tooShort(player.time)) return;
     if (!movable()) return say("The whole picture is already in view, so there is nothing to move.");
     const side = step < 0 ? "left" : "right";
     if (edits.nudge(player.time, step, panel)) {
@@ -481,7 +552,8 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
   }
   function updateChips(segment, t, playing) {
     if (segment.layout !== "single") return false;
-    const list = sectionFaces(analysis, segment, t, audioHeard, playing);
+    const speaking = new Set(sectionFaces(analysis, segment, t, audioHeard, playing).filter(face => face.speaking).map(face => face.trackId));
+    const list = sectionPeople(analysis, segment).map(trackId => ({ trackId, speaking: speaking.has(trackId) }));
     if (list.length < 2) {
       for (const item of chipNodes) item.node.hidden = true;
       return false;
@@ -615,11 +687,14 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
 
   // ---- Saving ----
   // The last finished file, so saving the same framing again is instant.
-  let made = null, saved = "", savingNow = false;
+  let made = null, saved = "", savingNow = false, work = null, waiting = false;
   const files = finishedFiles(media.clearSaved);
-  keep.addEventListener("click", async () => {
-    if (savingNow) return;
+  keep.addEventListener("click", async function press() {
+    // Cancel gives the keys back before the stopped save has wound down. A press in
+    // between counts, and starts when it has.
+    if (savingNow) return void (waiting = !!work?.aborted);
     savingNow = true;
+    work = null;
     try {
       player.pause();
       mark("save");
@@ -628,20 +703,22 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
         files.drop(made);
         made = null;
         const { plan } = edits;
-        let result, work, broke = false, failMsg = "";
+        let result, broke = false, failMsg = "";
         await ctx.run(async job => {
           work = job.signal;
           job.status("Saving your video…", 0);
+          const { createWork } = await import("./reframe-video/analyze.js");
+          const rest = keepAwake([job.signal, life.signal]), pace = createWork();
           result = await media.exportReframed(file, t => cameraAt(plan, t), {
             size: format.width,
             movesFn: (from, to) => planMoves(plan, from, to),
             signal: job.signal,
-            onProgress(fraction) { if (!job.signal.aborted) job.status("Saving your video…", fraction); },
+            onProgress(fraction) { if (!job.signal.aborted) job.status(withTime("Saving your video…", pace.update(fraction).left), fraction); },
           }).catch(error => {
             broke = !job.signal.aborted;
             if (broke && error?.plain && error.message) failMsg = error.message;
             return failedAt("export", { err_site: "video_save" }, job.signal)(error);
-          });
+          }).finally(rest);
           job.signal.throwIfAborted();
         });
         // Cancel can land after the file is finished. Nobody will download it.
@@ -660,7 +737,7 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
           }
           return;
         }
-        made = { version: wanted, blob: result.blob, scratch: result.scratch, length: result.length, name: outputName(file.name, "vertical." + (result.mp4 ? "mp4" : "webm")) };
+        made = { version: wanted, blob: result.blob, scratch: result.scratch, length: result.length, frozen: result.frozenSeconds, name: outputName(file.name, "vertical." + (result.mp4 ? "mp4" : "webm")) };
       }
       const { blob, name } = made;
       try {
@@ -669,13 +746,15 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
         const ok = await saving;
         if (life.signal.aborted) return;
         if (ok) saved = wanted;
-        say(ok ? `${name} is ${formatTime(made.length ?? length)} long.` : "Not saved yet. Press Save video to try again.");
+        say(ok ? `${name} is ${formatTime(made.length ?? length)} long.${frozenText(made.frozen)}` : "Not saved yet. Press Save video to try again.");
       } catch {
         // save() has already reported why.
         if (!life.signal.aborted) say("The download was blocked. Press Save video to try again.");
       }
     } finally {
       savingNow = false;
+      if (waiting && !life.signal.aborted) press();
+      waiting = false;
     }
   });
   // Finding the scenes can take minutes, so the result counts as work before the

@@ -3,6 +3,7 @@
 // file uses. "Show framing" paints the wide picture with the crop drawn on it.
 import { button } from "../controls.js";
 import { createScratch, guideTransform, paintFrame, paintGuide } from "./compositor.js";
+import { previewLead } from "./support.js";
 
 // Firefox reports currentTime as a frame's time, and WebKit has been seen far
 // off after an edit list, so a frame's own time is only believed within TRUST.
@@ -38,21 +39,29 @@ export function faceAt(faces, x, y, least = TAP) {
  * planAt(t) is cameraAt for the current plan and facesAt(t) lists faces left to right.
  * `faceButtonsHost` lies exactly over `guide`. onDragStart(t, panel) may return false to
  * refuse. onDrag(shift) is how far the gold box moved, in box widths, right positive.
+ * `start` and `total` are the start and length from openVideo(). Every time that goes in
+ * or out here counts from `start`, like the plan and the saved file.
  */
-export function createReframePlayer({ video, output, guide, faceButtonsHost, planAt, facesAt, activePanel = () => 0, onTime = () => {}, onState = () => {},
+export function createReframePlayer({ video, output, guide, faceButtonsHost, planAt, facesAt, start = 0, total = 0, activePanel = () => 0, onTime = () => {}, onState = () => {},
   onError = () => {}, onPickFace = () => {}, onSelectPanel = () => {}, onDragStart = () => {}, onDrag = () => {}, onDragEnd = () => {} }) {
-  const life = new AbortController(), scratch = createScratch(), buttons = [];
+  const life = new AbortController(), buttons = [];
+  let scratch = createScratch();
   const main = output.getContext("2d", { alpha: false }), wide = guide.getContext("2d", { alpha: false });
   const byFrame = typeof video.requestVideoFrameCallback === "function";
   // `want` is the newest seek while an older one is still on its way.
   let wanted = false, failed = false, want = null, frame = 0, painted = -1, turn = 0, shown = [], drag = null, moved = false;
+  // For a file that starts late: `first` is the earliest its clock goes, and `early` a
+  // seek that waits for that. `again`: the file was loaded a second time.
+  let early = null, first = null, again = false;
   let hoveredIdx = -1, focusedIdx = -1, hoverSource = null;
   // Set when the browser would play this file the wrong way round. Then every
   // picture comes from the decoder, one at a time, and playing is off.
   let stills = null, still = null, at = 0, asking = false;
   const on = (node, type, act, options) => node.addEventListener(type, act, { signal: life.signal, ...options });
-  const time = () => stills ? at : want ?? video.currentTime;
-  const length = () => Number.isFinite(video.duration) ? video.duration : 0;
+  const lead = () => previewLead({ first: first ?? 0, duration: video.duration }, start, total);
+  const clock = () => Math.max(0, video.currentTime - lead());
+  const time = () => stills ? at : want ?? early ?? clock();
+  const length = () => !Number.isFinite(video.duration) ? 0 : start ? total : video.duration;
   const hoveredTrack = () => {
     const idx = hoverSource === "focus" ? (focusedIdx >= 0 ? focusedIdx : hoveredIdx) : (hoveredIdx >= 0 ? hoveredIdx : focusedIdx);
     return idx >= 0 && idx < shown.length ? shown[idx].trackId : null;
@@ -81,7 +90,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
       shown = facesAt(t);
       if (hoveredIdx >= shown.length) hoveredIdx = -1;
       if (focusedIdx >= shown.length) focusedIdx = -1;
-      const { targets = [] } = cam.segment ?? {};
+      const { targets = [] } = cam.shown ?? cam.segment ?? {};
       paintGuide(wide, source, cam, shown, guide.width, guide.height, {
         selectedTrackIds: targets,
         activePanel: activePanel(),
@@ -145,7 +154,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
   function redraw() {
     if (stills) return void ask();
     painted = video.currentTime;
-    paint(video.currentTime);
+    paint(clock());
   }
 
   // ---- The clock ----
@@ -158,7 +167,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
     next();
     if (stills) return;
     painted = video.currentTime;
-    paint(frameTime(mediaTime, video.currentTime, wanted));
+    paint(Math.max(0, frameTime(mediaTime, video.currentTime, wanted) - lead()));
     tell();
   }
   function tick() {
@@ -181,7 +190,12 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
     if (stills) at = to;
     // Only the newest target matters while a slider is moving.
     else if (video.seeking) want = to;
-    else video.currentTime = to;
+    // The last seek can land before its event does. Its waiting target is old now.
+    else {
+      want = null;
+      early = start && (first === null || !video.readyState) ? to : null;
+      if (early === null) video.currentTime = to + lead();
+    }
     if (stills) ask();
     tell();
   }
@@ -208,16 +222,27 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
   }
 
   on(video, "seeked", () => {
+    if (start && first === null) {
+      first = video.currentTime;
+      want ??= early;
+      early = null;
+    }
     if (want !== null) {
       const to = want;
       want = null;
-      if (Math.abs(to - video.currentTime) > 1e-3) {
-        video.currentTime = to;
+      if (Math.abs(to - clock()) > 1e-3) {
+        video.currentTime = to + lead();
         return;
       }
     }
     redraw();
     tell();
+  });
+  // Where a seek to the very beginning lands tells how this browser counts a file that
+  // starts late.
+  on(video, "loadedmetadata", () => {
+    if (start && first === null) video.currentTime = 0.001;
+    else if (early !== null) seek(early);
   });
   on(video, "loadeddata", () => { redraw(); tell(); });
   on(video, "durationchange", tell);
@@ -226,10 +251,37 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
   on(video, "pause", () => { if (wanted && !video.ended && video.paused) stopped(); });
   on(video, "error", () => {
     if (!video.getAttribute("src") || failed || stills) return;
+    // A crash of the browser's graphics process takes the decoder along, and the file is
+    // fine. So a picture that could not be decoded gets one new start, at the same place.
+    if (video.error?.code === 3 && !again) return reload();
     failed = true;
     if (wanted) stopped();
     onError(video.error);
   });
+  function reload() {
+    const to = time(), mine = ++turn; // The play() under way fails now, which is no news.
+    again = true;
+    want = null;
+    video.load();
+    if (byFrame) { video.cancelVideoFrameCallback?.(frame); next(); }
+    seek(to);
+    if (wanted) Promise.resolve(video.play()).catch(() => { if (mine === turn && wanted) stopped(); });
+  }
+  // The same crash empties the canvases. They come back blank, and so does the picture
+  // the <video> or `still` was holding, so ask for that one again.
+  function refill() {
+    scratch = createScratch();
+    if (stills) {
+      still?.close();
+      still = null;
+      return void ask();
+    }
+    redraw();
+    // Browsers skip a seek to the time they already show, so go one millisecond on.
+    const t = time();
+    if (!wanted && video.readyState) seek(t + 0.003 < length() ? t + 0.001 : t - 0.001);
+  }
+  for (const canvas of [output, guide]) on(canvas, "contextrestored", refill);
   on(document, "visibilitychange", () => { if (!document.hidden) redraw(); });
   const watch = typeof ResizeObserver === "function" ? new ResizeObserver(() => redraw()) : null;
   watch?.observe(output);
@@ -309,8 +361,8 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
     get time() { return time(); },
     get duration() { return length(); },
     load(url) {
-      wanted = failed = false;
-      want = null;
+      wanted = failed = again = false;
+      want = early = first = null;
       if (url) video.src = url;
       else video.removeAttribute("src");
       video.load();
@@ -342,7 +394,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
     /** Paint decoded pictures from getSample(seconds) instead of the <video>. */
     stills(getSample) {
       stopped();
-      at = video.currentTime;
+      at = clock();
       stills = getSample;
       ask();
     },

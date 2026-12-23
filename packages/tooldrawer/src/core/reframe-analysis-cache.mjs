@@ -2,22 +2,35 @@
 // --analysis-in / --analysis-out file helpers.
 //
 // Cache files live under <cacheDir>/reframe-analysis/<sha256>.json.gz (0700 dir,
-// 0600 atomic files). They store only shot timestamps, bounding-box tracks and
-// float VAD/ASD arrays — zero video frames, audio PCM, filenames or paths.
+// 0600 atomic files). They store only numbers: when each shot starts and ends, boxes
+// around faces, bodies and things, where the eyes are, and how sure the models were
+// that someone speaks. No pictures, sound, file names or paths.
 import { chmod, lstat, mkdir, open, readdir, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { REFRAME_ANALYSIS_FOLDER, getCacheDir } from "./assets.mjs";
 import { inputError } from "./errors.mjs";
 import { atomicWriteFile, ensureReadableFile, sha256, writeOutputFile } from "./io.mjs";
 import { reframeModels } from "./reframe-assets.mjs";
 
-export const ANALYZER_VERSION = "reframe-analysis-v1";
+// v2: the packed form, and nothing whose speaker check failed. v3: times count from the
+// first picture or sound, and nothing seen while the graphics were failing. The version
+// is part of the key, so older entries are never read again and age out.
+export const ANALYZER_VERSION = "reframe-analysis-v3";
 export const DEFAULT_MAX_ENTRY_BYTES = 16 * 2 ** 20;
 export const DEFAULT_MAX_ENTRIES = 20;
 export const DEFAULT_MAX_TOTAL_BYTES = 64 * 2 ** 20;
 export const DEFAULT_TTL_MS = 7 * 86_400_000;
 
+// A damaged or hostile file must not fill the memory. Six faces for half an hour
+// are 95 MB as plain JSON.
+export const MAX_JSON_BYTES = 256 * 2 ** 20;
+// Half an hour at 25 a second is 45,000 frames for each person. Cap both one
+// track and the whole analysis so a crafted multi-track file cannot fill memory.
+const MAX_FRAMES = 200_000;
+const MAX_TRACKS = 5_000;
+const MAX_TOTAL_FRAMES = 500_000;
 const FINGERPRINT_BYTES = 65_536;
 const UNWRITABLE_CODES = new Set(["EACCES", "EPERM", "EROFS", "ENOSPC", "EDQUOT", "ENOTDIR"]);
 
@@ -31,10 +44,110 @@ export function validateAnalysisObject(analysis) {
   if (!analysis || typeof analysis !== "object" || Array.isArray(analysis)) return false;
   if (!Number.isFinite(analysis.width) || analysis.width <= 0) return false;
   if (!Number.isFinite(analysis.height) || analysis.height <= 0) return false;
-  if (!Array.isArray(analysis.shots) || !Array.isArray(analysis.tracks)) return false;
+  if (!Array.isArray(analysis.shots) || !Array.isArray(analysis.tracks) || analysis.tracks.length > MAX_TRACKS) return false;
   const duration = analysis.duration ?? analysis.length ?? analysis.shots.at(-1)?.end;
   if (!Number.isFinite(duration) || duration <= 0) return false;
-  return true;
+  let total = 0;
+  return analysis.shots.every((shot) => Number.isFinite(shot?.start) && Number.isFinite(shot.end) && shot.start < shot.end)
+    && analysis.tracks.every((track) => Array.isArray(track?.frames) && (total += track.frames.length) <= MAX_TOTAL_FRAMES);
+}
+
+// Neither kept nor used again.
+const unfit = (analysis) => analysis?.speakerChecked === false || Boolean(analysis?.doubtful);
+
+/** Two people shared the picture, there was sound, and nobody found out who spoke. */
+export const speakerCheckFailed = (analysis) => analysis?.speakerChecked === false && analysis.hasAudio !== false;
+
+// ---- The packed form ----
+// Half an hour of two people is 32 MB of plain JSON, nearly all of it the same few
+// numbers for every tracked frame. Here each of those numbers is a column of whole
+// steps from the value before. The page rounds what it saves (settle() in the
+// website's src/tools/reframe-video/agent.js), which keeps the steps short.
+// Nothing is rounded here: what does not fit is kept as it is.
+const UNITS = [1, 10, 100, 1e3, 1e4, 1e5, 1e6];
+
+// [unit, step, step, ...], or [0, value, value, ...] when no unit is exact.
+function packColumn(values) {
+  for (const unit of UNITS) {
+    let last = 0;
+    const column = [unit];
+    for (const value of values) {
+      if (value === null) { column.push(null); continue; }
+      const now = Math.round(value * unit);
+      if (now / unit !== value) break;
+      column.push(now - last);
+      last = now;
+    }
+    if (column.length > values.length) return column;
+  }
+  return [0, ...values];
+}
+
+function unpackColumn([unit, ...steps]) {
+  if (unit === 0) return steps;
+  if (!UNITS.includes(unit)) throw new RangeError("Damaged analysis");
+  let last = 0;
+  return steps.map((step) => step === null ? null : (last += step) / unit);
+}
+
+// What one frame can hold, as a row of numbers and back.
+const SHAPES = {
+  number: { size: 1, read: (value) => [value], make: ([value]) => value },
+  box: { size: 4, read: ({ x, y, w, h }) => [x, y, w, h], make: ([x, y, w, h]) => ({ x, y, w, h }) },
+  points: { size: 4, read: ([a, b]) => [a.x, a.y, b.x, b.y], make: ([ax, ay, bx, by]) => [{ x: ax, y: ay }, { x: bx, y: by }] },
+};
+const shapeOf = (value) => Array.isArray(value) ? "points" : typeof value === "object" ? "box" : "number";
+
+function unpackFrames({ count, fields }) {
+  if (!Number.isSafeInteger(count) || count < 0 || count > MAX_FRAMES || !fields.length) throw new RangeError("Damaged analysis");
+  const frames = Array.from({ length: count }, () => ({}));
+  for (const [key, shape, ...columns] of fields) {
+    const { size, make } = SHAPES[shape], rows = columns.map(unpackColumn);
+    if (rows.length !== size || rows.some((row) => row.length !== count)) throw new RangeError("Damaged analysis");
+    frames.forEach((frame, i) => { frame[key] = rows[0][i] === null ? null : make(rows.map((row) => row[i])); });
+  }
+  return frames;
+}
+
+function packFrames(frames) {
+  try {
+    const fields = Object.keys(frames[0]).map((key) => {
+      const shape = shapeOf(frames.find((frame) => frame[key] !== null)?.[key] ?? 0), { size, read } = SHAPES[shape];
+      const rows = frames.map((frame) => frame[key] === null ? Array(size).fill(null) : read(frame[key]));
+      return [key, shape, ...Array.from({ length: size }, (_, i) => packColumn(rows.map((row) => row[i])))];
+    });
+    const packed = { count: frames.length, fields };
+    if (isDeepStrictEqual(unpackFrames(packed), frames)) return packed;
+  } catch { /* A shape this version does not know. */ }
+  return frames;
+}
+
+/** A plain analysis in its packed form. Unpacking gives back exactly the same one. */
+export function packAnalysis(analysis) {
+  if (analysis.packed) return analysis;
+  const { audio, tracks } = analysis;
+  return {
+    ...analysis, packed: 1,
+    ...(Array.isArray(audio?.vad) && { audio: { ...audio, vad: packColumn(audio.vad) } }),
+    tracks: tracks.map((track) => ({ ...track, frames: packFrames(track.frames) })),
+  };
+}
+
+/** The plain analysis again. A plain one passes through. Throws on a damaged file. */
+export function unpackAnalysis(saved) {
+  if (saved?.packed !== 1) return saved;
+  const { packed, ...analysis } = saved, { audio, tracks } = analysis;
+  if (!Array.isArray(tracks) || tracks.length > MAX_TRACKS) throw new RangeError("Damaged analysis");
+  let total = 0;
+  for (const track of tracks) {
+    const count = Array.isArray(track?.frames) ? track.frames.length : track?.frames?.count;
+    if (!Number.isSafeInteger(count) || count < 0 || count > MAX_FRAMES || (total += count) > MAX_TOTAL_FRAMES) throw new RangeError("Damaged analysis");
+  }
+  return {
+    ...analysis,
+    ...(Array.isArray(audio?.vad) && { audio: { ...audio, vad: unpackColumn(audio.vad) } }),
+    tracks: tracks.map((track) => ({ ...track, frames: Array.isArray(track.frames) ? track.frames : unpackFrames(track.frames) })),
+  };
 }
 
 /**
@@ -70,20 +183,26 @@ export async function computeAnalysisKey(absInput, origins) {
   return { key, modelPinHash, analyzerVersion: ANALYZER_VERSION };
 }
 
-/** Encode a validated analysis object into a gzipped cache envelope Buffer. */
+/**
+ * Encode a validated analysis object into a gzipped cache envelope Buffer.
+ * `null` when the check of who is speaking did not finish, or when the graphics failed
+ * during the analysis (`doubtful`). That analysis is good enough for the video at hand,
+ * but saved it would spoil every later run.
+ */
 export function encodeCacheEnvelope(analysis, { modelPinHash, analyzerVersion = ANALYZER_VERSION, createdAt = Date.now() }) {
-  const envelope = { v: 1, analyzerVersion, modelPinHash, createdAt, analysis };
+  if (unfit(analysis)) return null;
+  const envelope = { v: 1, analyzerVersion, modelPinHash, createdAt, analysis: packAnalysis(analysis) };
   return gzipSync(Buffer.from(JSON.stringify(envelope), "utf8"));
 }
 
 /**
  * Read and validate a cached analysis entry. Returns the analysis object on hit,
- * or `null` on miss/expiry/corruption (corrupt or expired files are deleted).
+ * or `null` on miss/expiry/corruption (corrupt, oversized or expired files are deleted).
  */
 export async function readCachedAnalysis(key, { expectedPinHash, ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}) {
   if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return null;
   const filePath = join(reframeAnalysisCacheDir(), `${key}.json.gz`);
-  const drop = () => unlink(filePath).catch(() => {});
+  const drop = () => dropCachedAnalysis(key);
 
   let info;
   try {
@@ -93,21 +212,24 @@ export async function readCachedAnalysis(key, { expectedPinHash, ttlMs = DEFAULT
     return null;
   }
 
-  if (now - info.mtimeMs > ttlMs) {
+  // Nothing this large was written here, so do not load it to find out.
+  if (now - info.mtimeMs > ttlMs || info.size > DEFAULT_MAX_ENTRY_BYTES) {
     await drop();
     return null;
   }
 
   try {
     const gzBytes = await readFile(filePath);
-    const jsonBytes = isGzip(gzBytes) ? gunzipSync(gzBytes) : gzBytes;
+    const jsonBytes = isGzip(gzBytes) ? gunzipSync(gzBytes, { maxOutputLength: MAX_JSON_BYTES }) : gzBytes;
     const envelope = JSON.parse(jsonBytes.toString("utf8"));
+    if (envelope?.analysis) envelope.analysis = unpackAnalysis(envelope.analysis);
     const valid = envelope &&
       typeof envelope === "object" &&
       envelope.v === 1 &&
       envelope.analyzerVersion === ANALYZER_VERSION &&
       (!expectedPinHash || envelope.modelPinHash === expectedPinHash) &&
-      validateAnalysisObject(envelope.analysis);
+      validateAnalysisObject(envelope.analysis) &&
+      !unfit(envelope.analysis);
     if (!valid) {
       await drop();
       return null;
@@ -121,10 +243,16 @@ export async function readCachedAnalysis(key, { expectedPinHash, ttlMs = DEFAULT
   }
 }
 
+/** Delete one entry, for a caller that found it unusable after all. */
+export async function dropCachedAnalysis(key) {
+  if (/^[0-9a-f]{64}$/.test(key)) await unlink(join(reframeAnalysisCacheDir(), `${key}.json.gz`)).catch(() => {});
+}
+
 /**
  * Atomically write a gzipped envelope to `<cacheDir>/reframe-analysis/<key>.json.gz`
  * (`0700` dir, `0600` file) and enforce TTL + LRU entry/byte caps. Silently skips
- * entries over `maxEntryBytes` or unwritable/full caches.
+ * entries over `maxEntryBytes`, unwritable/full caches, and the `null` that
+ * encodeCacheEnvelope gives for an unfinished analysis.
  */
 export async function writeCachedAnalysis(key, gzBytes, {
   maxEntryBytes = DEFAULT_MAX_ENTRY_BYTES,
@@ -133,7 +261,7 @@ export async function writeCachedAnalysis(key, gzBytes, {
   ttlMs = DEFAULT_TTL_MS,
   now = Date.now(),
 } = {}) {
-  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return false;
+  if (!gzBytes || typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return false;
   const bytes = Buffer.isBuffer(gzBytes) ? gzBytes : Buffer.from(gzBytes);
   if (bytes.length > maxEntryBytes) return false;
 
@@ -200,22 +328,24 @@ export async function readExternalAnalysis(filePath) {
   }
   let parsed;
   try {
-    const jsonText = (isGzip(raw) ? gunzipSync(raw) : raw).toString("utf8");
+    const jsonText = (isGzip(raw) ? gunzipSync(raw, { maxOutputLength: MAX_JSON_BYTES }) : raw).toString("utf8");
     parsed = JSON.parse(jsonText);
+    // A copy of a cache entry works too.
+    if (parsed?.v === 1 && parsed.analysis) parsed = parsed.analysis;
+    parsed = unpackAnalysis(parsed);
   } catch {
     throw inputError(
       `Analysis file is not valid JSON: ${filePath}`,
       "Pass a JSON file written by `tooldrawer reframe-video --analysis-out`.",
     );
   }
-  const analysis = parsed && typeof parsed === "object" && parsed.v === 1 && parsed.analysis ? parsed.analysis : parsed;
-  if (!validateAnalysisObject(analysis)) {
+  if (!validateAnalysisObject(parsed)) {
     throw inputError(
       `Analysis file is missing required fields: ${filePath}`,
       "Pass a JSON file written by `tooldrawer reframe-video --analysis-out`.",
     );
   }
-  return { path: absPath, analysis };
+  return { path: absPath, analysis: parsed };
 }
 
 /** Write an analysis JSON file for CLI `--analysis-out` with standard overwrite/input guards. */
