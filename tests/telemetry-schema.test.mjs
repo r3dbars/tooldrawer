@@ -189,7 +189,7 @@ test("collector forwards new events, strips unsafe err_msg and sends errors to S
   assert.ok(items.some((i) => i.message.includes("run_finished")));
 });
 
-test("untrusted forward JSON-escapes err_msg and builds the same Sentry error", async () => {
+test("an err_msg with quotes, backslashes and newlines reaches both sinks intact", async () => {
   const calls = [];
   const send = async (url, init) => { calls.push({ url, body: init.body }); return new Response(); };
   const odd = errorEvent({ err_msg: 'quote " back \\ line\n' });

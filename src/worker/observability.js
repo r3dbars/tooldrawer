@@ -575,75 +575,11 @@ const sentryUserRe = /^[a-f0-9]{16,64}$/;
 const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;
 const sentryPathRe = /^\/\d+$/;
 
-const HEX = new Uint8Array(128);
-for (let c = 48; c <= 57; c++) HEX[c] = 1;
-for (let c = 97; c <= 102; c++) HEX[c] = 1;
+// The type comes first: test() would read [uuid] as uuid.
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const isUuidV4 = (s) => typeof s === "string" && UUID_V4.test(s);
+const isAppBuild = (s) => typeof s === "string" && /^[0-9a-f]{12}$/.test(s);
 
-function isUuidV4(s) {
-  if (typeof s !== "string" || s.length !== 36) return false;
-  if (
-    s.charCodeAt(8) !== 45 ||
-    s.charCodeAt(13) !== 45 ||
-    s.charCodeAt(18) !== 45 ||
-    s.charCodeAt(23) !== 45 ||
-    s.charCodeAt(14) !== 52
-  )
-    return false;
-  const v = s.charCodeAt(19);
-  if (v !== 56 && v !== 57 && v !== 97 && v !== 98) return false;
-  return (
-    (HEX[s.charCodeAt(0)] &
-      HEX[s.charCodeAt(1)] &
-      HEX[s.charCodeAt(2)] &
-      HEX[s.charCodeAt(3)] &
-      HEX[s.charCodeAt(4)] &
-      HEX[s.charCodeAt(5)] &
-      HEX[s.charCodeAt(6)] &
-      HEX[s.charCodeAt(7)] &
-      HEX[s.charCodeAt(9)] &
-      HEX[s.charCodeAt(10)] &
-      HEX[s.charCodeAt(11)] &
-      HEX[s.charCodeAt(12)] &
-      HEX[s.charCodeAt(15)] &
-      HEX[s.charCodeAt(16)] &
-      HEX[s.charCodeAt(17)] &
-      HEX[s.charCodeAt(20)] &
-      HEX[s.charCodeAt(21)] &
-      HEX[s.charCodeAt(22)] &
-      HEX[s.charCodeAt(24)] &
-      HEX[s.charCodeAt(25)] &
-      HEX[s.charCodeAt(26)] &
-      HEX[s.charCodeAt(27)] &
-      HEX[s.charCodeAt(28)] &
-      HEX[s.charCodeAt(29)] &
-      HEX[s.charCodeAt(30)] &
-      HEX[s.charCodeAt(31)] &
-      HEX[s.charCodeAt(32)] &
-      HEX[s.charCodeAt(33)] &
-      HEX[s.charCodeAt(34)] &
-      HEX[s.charCodeAt(35)]) === 1
-  );
-}
-
-function isAppBuild(s) {
-  if (typeof s !== "string" || s.length !== 12) return false;
-  return (
-    (HEX[s.charCodeAt(0)] &
-      HEX[s.charCodeAt(1)] &
-      HEX[s.charCodeAt(2)] &
-      HEX[s.charCodeAt(3)] &
-      HEX[s.charCodeAt(4)] &
-      HEX[s.charCodeAt(5)] &
-      HEX[s.charCodeAt(6)] &
-      HEX[s.charCodeAt(7)] &
-      HEX[s.charCodeAt(8)] &
-      HEX[s.charCodeAt(9)] &
-      HEX[s.charCodeAt(10)] &
-      HEX[s.charCodeAt(11)]) === 1
-  );
-}
-
-const RESOLVED = Promise.resolve();
 const POSTHOG_US_URL = "https://us.i.posthog.com/batch/";
 const POSTHOG_EU_URL = "https://eu.i.posthog.com/batch/";
 const NO_STORE_HEADERS = new Headers({ "Cache-Control": "no-store", Vary: "Origin" });
@@ -666,20 +602,15 @@ const RULE_BINARY = -4;
 const RULE_ERR_MSG = -5;
 
 const fieldRules = new Map();
-// Signed, collector-only fields need a serializer entry but must not be
-// accepted as fields submitted by the browser.
-const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":'], ["qa_run", '"qa_run":']]);
+// mcp_family and qa_run have no rule: the collector sets them, a page may not.
 for (const [key, list] of Object.entries(options)) {
   fieldRules.set(key, new Set(list));
-  keyJsonPrefix.set(key, '"' + key + '":');
 }
 for (const [key, max] of Object.entries(numeric)) {
   fieldRules.set(key, max);
-  keyJsonPrefix.set(key, '"' + key + '":');
 }
 for (const key of binary) {
   fieldRules.set(key, RULE_BINARY);
-  keyJsonPrefix.set(key, '"' + key + '":');
 }
 fieldRules.set("app_build", RULE_APP_BUILD);
 fieldRules.set("view_id", RULE_UUID);
@@ -689,7 +620,6 @@ fieldRules.set("retry_of", RULE_UUID);
 fieldRules.set("call_id", RULE_CALL_ID);
 // A random ID for one model load, shared by its stages and the tool's runs.
 fieldRules.set("load", RULE_UUID);
-keyJsonPrefix.set("load", '"load":');
 // A scrubbed developer error message. Only on detailed `error` events.
 fieldRules.set("err_msg", RULE_ERR_MSG);
 // Validated upfront before the own-key loop:
@@ -700,19 +630,6 @@ fieldRules.set("surface", RULE_SKIP);
 fieldRules.set("edition", RULE_SKIP);
 fieldRules.set("visit", RULE_SKIP);
 fieldRules.set("id", RULE_SKIP);
-
-for (const key of ["app_build", "view_id", "run", "workflow", "retry_of", "call_id", "err_msg", "action", "tool", "surface", "edition"]) {
-  keyJsonPrefix.set(key, '"' + key + '":');
-}
-
-const posthogSuffixKeys = new Set([
-  "release",
-  "audit_release",
-  "schema",
-  "distinct_id",
-  "$process_person_profile",
-  "$geoip_disable",
-]);
 
 export const eventSchema = {actions, options, binary, numeric};
 
@@ -848,29 +765,21 @@ function parseSentryDsn(raw) {
     return;
   cached = {
     endpoint: dsn.origin + "/api" + dsn.pathname + "/envelope/",
-    hrefJson: JSON.stringify(dsn.href),
+    href: dsn.href,
   };
   if (sentryDsnCache.size >= 8) sentryDsnCache.clear();
   sentryDsnCache.set(raw, cached);
   return cached;
 }
 
-function stripHyphens(id) {
-  if (
-    id.length === 36 &&
-    id.indexOf("-") === 8 &&
-    id.indexOf("-", 9) === 13 &&
-    id.indexOf("-", 14) === 18 &&
-    id.indexOf("-", 19) === 23 &&
-    id.indexOf("-", 24) === -1
-  ) {
-    return id.slice(0, 8) + id.slice(9, 13) + id.slice(14, 18) + id.slice(19, 23) + id.slice(24);
-  }
-  return id.replaceAll("-", "");
+// An envelope is three lines of JSON: a header, the item's type and the event.
+function sentryEnvelope(dsn, item) {
+  const lines = [{ event_id: item.event_id, dsn: dsn.href }, { type: "event" }, item];
+  return lines.map((line) => JSON.stringify(line) + "\n").join("");
 }
 
-function buildSentryBodyUntrusted(dsn, e, environment, release) {
-  const event_id = stripHyphens(e.id);
+function buildSentryBody(dsn, e, environment, release) {
+  const event_id = e.id.replaceAll("-", "");
   const fingerprint = [e.surface, e.tool, e.event, e.action, e.stage || "none", e.problem || "none"];
   const item = {
     event_id,
@@ -892,15 +801,7 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
       qa_run: e.qa_run,
     },
   };
-  return (
-    '{"event_id":' +
-    JSON.stringify(event_id) +
-    ',"dsn":' +
-    dsn.hrefJson +
-    '}\n{"type":"event"}\n' +
-    JSON.stringify(item) +
-    "\n"
-  );
+  return sentryEnvelope(dsn, item);
 }
 
 // os_major and major (browser major version) slice an issue by system and browser release; a
@@ -911,7 +812,7 @@ const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "err_site", 
 // A `td_error` event grouped by tool, stage and reason. The scrubbed message
 // goes in `extra`, never in a tag, the message or the fingerprint.
 function buildSentryErrorBody(dsn, e, environment, release) {
-  const event_id = stripHyphens(e.id);
+  const event_id = e.id.replaceAll("-", "");
   const stage = typeof e.action === "string" ? e.action : "none";
   const code = typeof e.err_code === "string" ? e.err_code : "unknown";
   const tags = { stage };
@@ -932,15 +833,7 @@ function buildSentryErrorBody(dsn, e, environment, release) {
     tags,
   };
   if (typeof e.err_msg === "string" && e.basic !== true) item.extra = { err_msg: e.err_msg };
-  return (
-    '{"event_id":' +
-    JSON.stringify(event_id) +
-    ',"dsn":' +
-    dsn.hrefJson +
-    '}\n{"type":"event"}\n' +
-    JSON.stringify(item) +
-    "\n"
-  );
+  return sentryEnvelope(dsn, item);
 }
 
 // Which accepted events become Sentry issues. Model load failures are
@@ -996,145 +889,59 @@ async function sendTelemetry(service, url, body, send) {
   }
 }
 
-export function deliverPostHogRaw(env, body, send = fetch) {
-  if (env.PROBE === "smoke") return RESOLVED;
+export async function deliverPostHogRaw(env, body, send = fetch) {
+  if (env.PROBE === "smoke") return;
   const region = env.POSTHOG_REGION;
-  if (!env.POSTHOG_PROJECT_TOKEN || (region !== "us" && region !== "eu")) return RESOLVED;
+  if (!env.POSTHOG_PROJECT_TOKEN || (region !== "us" && region !== "eu")) return;
   return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
 }
 
-function serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease) {
-  const n = events.length;
-  const batch = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const e = events[i];
-    const props = {};
-    const keys = Object.keys(e);
-    for (let j = 0; j < keys.length; j++) {
-      const k = keys[j];
-      if (k !== "event" && k !== "id" && k !== "visit") props[k] = e[k];
-    }
-    props.release = phRelease;
-    if (isAudit) props.audit_release = auditRelease;
-    props.schema = 1;
-    props.distinct_id = e.visit;
-    props.$process_person_profile = false;
-    props.$geoip_disable = true;
-    batch[i] = { event: "td_" + e.event, uuid: e.id, properties: props };
-  }
-  return JSON.stringify({ api_key: token, batch });
-}
-
-function serializeUntrustedBatch(token, events, phRelease, isAudit, auditRelease) {
-  const suffixHead =
-    '"release":' +
-    JSON.stringify(phRelease) +
-    (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
-    ',"schema":1,"distinct_id":';
-  const suffixTail = ',"$process_person_profile":false,"$geoip_disable":true}}';
-  let out = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i];
-    if (!e || typeof e !== "object") {
-      return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
-    }
-    const ev = "td_" + e.event;
-    out += (i ? ',{"event":' : '{"event":') + JSON.stringify(ev);
-    if (e.id !== undefined) out += ',"uuid":' + JSON.stringify(e.id);
-    out += ',"properties":{';
-    const keys = Object.keys(e);
-    let sep = false;
-    for (let j = 0; j < keys.length; j++) {
-      const k = keys[j];
-      if (k === "event" || k === "id" || k === "visit") continue;
-      if (posthogSuffixKeys.has(k)) {
-        return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
-      }
-      const v = e[k];
-      if (v === undefined) continue;
-      const t = typeof v;
-      if (t === "function" || t === "symbol" || t === "bigint") {
-        return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
-      }
-      if (sep) out += ",";
-      sep = true;
-      const kp = keyJsonPrefix.get(k);
-      const keyPart = kp !== undefined ? kp : JSON.stringify(k) + ":";
-      if (t === "string") {
-        out += keyPart + JSON.stringify(v);
-      } else if (t === "number") {
-        out += keyPart + (Number.isFinite(v) ? v : "null");
-      } else if (t === "boolean") {
-        out += keyPart + (v ? "true" : "false");
-      } else {
-        out += keyPart + JSON.stringify(v);
-      }
-    }
-    const visitJson = e.visit === undefined ? undefined : JSON.stringify(e.visit);
-    if (visitJson === undefined) {
-      out +=
-        (sep ? "," : "") +
-        '"release":' +
-        JSON.stringify(phRelease) +
-        (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
-        ',"schema":1,"$process_person_profile":false,"$geoip_disable":true}}';
-    } else {
-      out += (sep ? "," : "") + suffixHead + visitJson + suffixTail;
-    }
-  }
-  return out + "]}";
-}
-
-export function forward(env, events, send = fetch) {
-  if (env.PROBE === "smoke") return RESOLVED;
-  const token = env.POSTHOG_PROJECT_TOKEN;
-  const region = env.POSTHOG_REGION;
-  const canPostHog = Boolean(token && (region === "us" || region === "eu"));
-  const canSentry = Boolean(env.SENTRY_DSN);
-  if (!canPostHog && !canSentry) return RESOLVED;
-
+// How an event becomes a PostHog record: its own fields, then the release and the settings
+// every record shares. An audit probe is sent as release "local", with the tested release
+// beside it, so it never counts as use.
+export function postHogRecord(env, event, uuid, distinct_id, fields) {
   const isAudit = env.PROBE === "audit";
-  const auditRelease = env.RELEASE_SHA;
-  const release = auditRelease || "local";
-  let phJob = null;
-  if (canPostHog) {
-    try {
-      const body = serializeUntrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
-      phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
-    } catch {
-      deliveryFailed("posthog", "build");
-    }
-  }
+  return {
+    event,
+    uuid,
+    properties: {
+      ...fields,
+      release: isAudit ? "local" : env.RELEASE_SHA || "local",
+      audit_release: isAudit ? env.RELEASE_SHA : undefined,
+      schema: 1,
+      distinct_id,
+      $process_person_profile: false,
+      $geoip_disable: true,
+    },
+  };
+}
+export const postHogBody = (env, batch) => JSON.stringify({ api_key: env.POSTHOG_PROJECT_TOKEN, batch });
 
-  let jobs = null;
-  if (canSentry) {
-    let dsn;
-    let dsnResolved = false;
-    const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
-    for (let i = 0; i < events.length; i++) {
-      const e = events[i];
-      if (sentryWorthy(e)) {
-        try {
-          if (!dsnResolved) {
-            dsn = parseSentryDsn(env.SENTRY_DSN);
-            dsnResolved = true;
-          }
-          if (!dsn) throw Error();
-          const body =
-            e.event === "error"
-              ? buildSentryErrorBody(dsn, e, sentryEnv, release)
-              : buildSentryBodyUntrusted(dsn, e, sentryEnv, release);
-          if (!jobs) jobs = phJob ? [phJob] : [];
-          jobs.push(sendTelemetry("sentry", dsn.endpoint, body, send));
-        } catch {
-          deliveryFailed("sentry", "build");
-        }
+// Accepted reports go to PostHog, and the failures among them to Sentry too.
+export async function forward(env, events, send = fetch) {
+  if (env.PROBE === "smoke") return;
+  const jobs = [];
+  try {
+    const batch = events.map(({ event, id, visit, ...fields }) => postHogRecord(env, "td_" + event, id, visit, fields));
+    jobs.push(deliverPostHogRaw(env, postHogBody(env, batch), send));
+  } catch {
+    deliveryFailed("posthog", "build");
+  }
+  if (env.SENTRY_DSN) {
+    const environment = env.PROBE === "audit" ? "audit" : env.RELEASE_SHA ? "production" : "development";
+    const release = env.RELEASE_SHA || "local";
+    for (const e of events.filter(sentryWorthy)) {
+      try {
+        const dsn = parseSentryDsn(env.SENTRY_DSN);
+        if (!dsn) throw Error();
+        const build = e.event === "error" ? buildSentryErrorBody : buildSentryBody;
+        jobs.push(sendTelemetry("sentry", dsn.endpoint, build(dsn, e, environment, release), send));
+      } catch {
+        deliveryFailed("sentry", "build");
       }
     }
   }
-
-  if (jobs) return Promise.all(jobs).then(() => undefined);
-  return phJob || RESOLVED;
+  await Promise.all(jobs);
 }
 
 function sameOrigin(url, origin) {
@@ -1261,30 +1068,9 @@ function throttle(t, key, now) {
 const serverPostHogThrottle = makeThrottle();
 const serverSentryThrottle = makeThrottle();
 
-function phRelease(env) {
-  const isAudit = env.PROBE === "audit";
-  const props = { release: isAudit ? "local" : env.RELEASE_SHA || "local" };
-  if (isAudit && env.RELEASE_SHA !== undefined) props.audit_release = env.RELEASE_SHA;
-  if (auditRun(env)) props.qa_run = auditRun(env);
-  return props;
-}
-
 function serverPostHogBody(env, event, props) {
-  return JSON.stringify({
-    api_key: env.POSTHOG_PROJECT_TOKEN,
-    batch: [{
-      event,
-      uuid: crypto.randomUUID(),
-      properties: {
-        ...props,
-        ...phRelease(env),
-        schema: 1,
-        distinct_id: "tooldrawer-worker",
-        $process_person_profile: false,
-        $geoip_disable: true,
-      },
-    }],
-  });
+  const fields = { ...props, qa_run: auditRun(env) };
+  return postHogBody(env, [postHogRecord(env, event, crypto.randomUUID(), "tooldrawer-worker", fields)]);
 }
 
 function serverPostHogOn(env) {
@@ -1306,7 +1092,7 @@ function serverSentryBody(env, message, level, fingerprint, tags, extra) {
   if (!dsn) return;
   const isAudit = env.PROBE === "audit";
   const qa_run = auditRun(env);
-  const event_id = stripHyphens(crypto.randomUUID());
+  const event_id = crypto.randomUUID().replaceAll("-", "");
   const item = {
     event_id,
     platform: "javascript",
@@ -1320,7 +1106,7 @@ function serverSentryBody(env, message, level, fingerprint, tags, extra) {
     tags: { runtime: "worker", ...tags, ...(qa_run && { qa_run }) },
     extra,
   };
-  return '{"event_id":"' + event_id + '","dsn":' + dsn.hrefJson + '}\n{"type":"event"}\n' + JSON.stringify(item) + "\n";
+  return sentryEnvelope(dsn, item);
 }
 
 function sendServerSentry(env, ctx, body) {

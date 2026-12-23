@@ -477,7 +477,7 @@ test("canary keys and values on every event type and action reach no sink", asyn
       for (const list of [plain, dirty])
         for (let i = 0; i < list.length; i += 8) await post(env, surface, list.slice(i, i + 8), ticket);
       valid += plain.length;
-      // The untrusted serializer gets only what the collector would accept.
+      // The same events straight through the sender: only what the collector would accept.
       const kept = dirty.map((e) => stripUnsafeFields({ ...e })).filter(validEvent);
       if (kept.length) {
         sentForward += kept.length;
@@ -486,7 +486,7 @@ test("canary keys and values on every event type and action reach no sink", asyn
       entry(`event type × action (${surface}, ${basic ? "basic" : "detailed"})`, dirty.length);
     }
   }
-  t.diagnostic(`${valid} valid base events (every event type and action), each sent again with canary keys and values; ${sentForward} kept events through the untrusted serializer`);
+  t.diagnostic(`${valid} valid base events (every event type and action), each sent again with canary keys and values; ${sentForward} kept events straight through the sender`);
   audit(s, "event types");
 });
 

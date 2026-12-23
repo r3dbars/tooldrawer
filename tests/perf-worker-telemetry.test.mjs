@@ -131,6 +131,9 @@ test("validEvent enforces UUIDv4, app_build, prototype safety, undefined own key
     { ...BASE_EVENT, id: "11111111-1111-4111-8111-11111111111\u00b0" }, // charCode 176 (48+128)
     { ...BASE_EVENT, id: "11111111-1111-4111-8111-11111111111\u0100" }, // > 127
     { ...BASE_EVENT, visit: U1 + "0" }, // length 37
+    { ...BASE_EVENT, id: [U2] }, // a pattern alone reads [id] as id
+    { ...BASE_EVENT, run: [U3] },
+    { ...BASE_EVENT, app_build: ["0123456789af"] },
     { ...BASE_EVENT, app_build: "0123456789AF" }, // uppercase
     { ...BASE_EVENT, app_build: "0123456789a" }, // length 11
     { ...BASE_EVENT, app_build: "0123456789a\u00b0" }, // charCode 176
@@ -231,7 +234,7 @@ test("collect handles APP_METRICS off, origin variations, PANEL_ORIGINS updates,
   assert.equal(rEmpty.status, 400);
 });
 
-test("forward untrusted serialization handles escaping, suffix key overrides, audit without SHA, and multiple DSNs", async () => {
+test("forward handles escaping, a field named like a shared one, audit without SHA, and multiple DSNs", async () => {
   const calls = [];
   const send = async (url, init) => {
     calls.push({ url, body: init.body });
