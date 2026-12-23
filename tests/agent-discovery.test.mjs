@@ -124,6 +124,10 @@ test("MCP surfaces list the promised number of tools", { skip: !generated && "ru
 
 test("llms.txt names every live tool, its call and the install commands", { skip: !generated && "run npm run build:ui first" }, async () => {
   const text = await (await get("/llms.txt")).text();
+  // A reader that treats bullets as link records must reach all eight guides.
+  for (const line of text.split("\n").filter(line => line.startsWith("- "))) {
+    assert.match(line, /^- \[.+?\]\(https?:\/\/[^)]+\)/);
+  }
   assert.ok(text.includes(`MCP endpoint (Streamable HTTP): ${HOSTED_MCP_URL}`));
   for (const tool of LIVE) {
     assert.ok(text.includes(`${ORIGIN}${tool.path}.md`), `llms.txt links ${tool.path}.md`);
