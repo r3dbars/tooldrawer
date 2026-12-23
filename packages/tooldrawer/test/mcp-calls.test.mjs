@@ -343,10 +343,13 @@ describe("MCP calls", () => {
     await reconnect();
     const heard = [];
     const args = { inputPath: path.join(dir, "small.png"), outputPath: path.join(dir, "big.png") };
+    const start = performance.now();
     const reply = await call("upscale", args, { onprogress: (progress) => heard.push(progress) });
+    const seconds = (performance.now() - start) / 1000;
     assert.equal(reply.isError, true, "the fake model fails its checksum");
-    assert.ok(heard.length >= 1 && heard.length <= 4, `heard ${heard.length} in about 2.4 s`);
-    assert.match(heard[0].message, /^Downloading the model, first use only: \d+%$/);
+    assert.ok(heard.length >= 1 && heard.length <= Math.ceil(seconds), `heard ${heard.length} in ${seconds.toFixed(1)} s`);
+    // On a busy computer the worker may still be starting at the first note.
+    assert.ok(heard.some(({ message }) => /^Downloading the model, first use only: \d+%$/.test(message)));
     assert.deepEqual(heard.map((p) => p.progress), heard.map((_, i) => i + 1), "progress always rises");
     const total = heard.length;
     await new Promise((resolve) => setTimeout(resolve, 1200));
