@@ -468,6 +468,7 @@ const COMMAND_HELP = {
     "and asks first, saves a backup of a file it edits, and keeps your other servers.",
     "",
     "Clients: claude-code, codex, gemini, cursor, vscode, claude-desktop",
+    "You can also use the names VS Code, Gemini CLI and Codex CLI.",
     "",
     "Options:",
     "  --dry-run     Show the changes and make none",
