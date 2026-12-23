@@ -251,6 +251,7 @@ export function fromLocalPackage(report, { git } = {}) {
   if (!["pass", "fail"].includes(report.result)) bad("local-package report", "unfinished run (no result)");
   const env = report.environment;
   const s = builder({ git, at: time(report.finishedAt ?? report.startedAt, "local-package time"),
+    run_id: report.options?.["skip-models"] ? "quick" : "full",
     env: { os: env.platform, arch: env.arch, node: String(env.node ?? "").replace(/^v/, "") || null } });
   const out = [];
   for (const [i, p] of report.perf.entries()) {

@@ -139,6 +139,9 @@ test("a full package run that failed holds the release until a newer one passes"
   assert.equal(bad.refused, "regressed");
   assert.match(bad.lines.join("\n"), /local-package.*checks_failed.* -> 2 .*full package run.*npm run verify:local-package/);
   assert.equal(verdict(packageRun(HEAD, 1, { full: true, failed: 2 }), packageRun(HEAD, 2, { full: true })).ok, true);
+  // A run that failed while it downloaded a model has no cache.prepare key. Its run_id still says full.
+  const early = [...packageRun(HEAD, 1, { failed: 1 })].map(r => ({ ...r, run_id: "full" }));
+  assert.equal(verdict(early).refused, "regressed", "failed before the first model was ready");
 });
 
 test("a later failed run at the last release does not lower the bar", () => {
