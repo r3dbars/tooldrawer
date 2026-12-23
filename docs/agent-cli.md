@@ -174,7 +174,7 @@ node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
 
 ### Running in Docker
 
-The root `Dockerfile` builds the stdio server from `packages/tooldrawer` on `node:24-slim`. MCP directories such as Glama build it to inspect the server. It installs production dependencies with `--ignore-scripts`, holds no model weights and fetches none while building or starting, so `initialize` and `tools/list` answer offline. Models download on first use into `/home/node/.cache/tooldrawer`. ffmpeg is not included.
+The root `Dockerfile` builds the stdio server from `packages/tooldrawer` on `node:24-slim`. MCP directories such as Glama build it to inspect the server. It installs production dependencies with `--ignore-scripts`, holds no model weights and fetches none while building or starting, so `initialize` and `tools/list` answer offline. Models download on first use into `/home/node/.cache/tooldrawer`. ffmpeg is not included. Chrome is not either, so `edit_video` and `reframe_video` appear in the tool list but cannot run in the image.
 
 ```sh
 docker build -t tooldrawer .
