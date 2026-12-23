@@ -75,6 +75,9 @@ const unsupported = {
   "add spanish captions to my english video": ["translate", []],
   "remove the existing captions from this video": ["remove-captions", []],
   "remove hardcoded subtitles from this clip": ["remove-captions", []],
+  "remove the logo and captions from my video": ["remove-captions", []],
+  "turn off the captions": ["remove-captions", []],
+  "burned in subtitle remover": ["remove-captions", []],
   "write a caption for my instagram photo": ["photo-caption", []],
   "add captions to a photo": ["photo-caption", []],
   "caption a screenshot": ["photo-caption", []],
@@ -296,7 +299,7 @@ test("words on the picture, a text file, a cut and a cleanup are different jobs"
       "people scroll past with the sound off, can the words appear on my clip", "closed captions baked into the picture",
       "highlight each word in the video as it is spoken", "subtitle my interview footage",
       "generate captions and put them on my clip", "put subtitles on screen instead of making a text file",
-      "I need captions before I post this",
+      "I need captions before I post this", "remove the noise and add captions to my video",
     ],
     transcribe: [
       "make an srt from my video", "write down what he says on this video", "convert my vertical video to text",

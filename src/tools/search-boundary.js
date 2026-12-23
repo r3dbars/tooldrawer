@@ -108,7 +108,9 @@ const boundaryRules = [
   {
     id: "remove-captions",
     message: "ToolDrawer can't remove captions already in a video.",
-    test: (q) => /\b(?:remove|erase|strip|delete) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)\b/.test(q) && boundaryClip.test(q),
+    // A word for another job ends the match: "remove ums and add captions".
+    test: (q) => /\b(?:remove|erase|strip|delete|hide|disable|turn off|get rid of) (?:(?!(?:add|and(?! captions| subtitles| subs)|then|from|ums?|fillers?|words?|pauses?|silences?|stutters?|noise|background)\b)\w+ ){0,3}(?:captions?|subtitles?|subs)\b/.test(q) ||
+      /\b(?:captions?|subtitles?|subs) (?:remov(?:er|al)\b|off $)/.test(q),
   },
   {
     id: "photo-caption",
