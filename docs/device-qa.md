@@ -93,7 +93,7 @@ npm run proof -- --only iphone-files
 npm run proof -- --mutate-only --only iphone-files
 ```
 
-The proof starts its own `safaridriver -p 51964` and stops only that process. It marks reports as an audit probe the same way as the `iphone-six` proof. Each mutation corrupts the result inside the page while keeping its size, corners and levels, so only the comparison with the known answer can catch it. Speech to Text drops every second word, Background Remover moves the cutout 12% to the right, Clean Up Audio mixes −36 dBFS noise back in or muffles the speech through a 300 Hz low-pass, and Image Upscaler draws its result 4 px off or one row short. The receipt, the generated inputs and the saved files sit in `dist/proof/<stamp>/iphone-files/`, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-files.mjs`; `IPHONE_FILES_ONLY=cutout,upscale` runs a subset.
+The proof starts its own `safaridriver -p 51964` and stops only that process. It marks reports as an audit probe the same way as the `iphone-six` proof. Each mutation corrupts the result inside the page while keeping its size, corners and levels, so only the comparison with the known answer can catch it. Speech to Text drops every second word, Background Remover moves the cutout 12% to the right, Clean Up Audio mixes −36 dBFS noise back in or muffles the speech through a 300 Hz low-pass, and Image Upscaler draws its result one input pixel off or one row short. The receipt, the generated inputs and the saved files sit in `dist/proof/<stamp>/iphone-files/`, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-files.mjs`; `IPHONE_FILES_ONLY=cutout,upscale` runs a subset.
 
 ## A dropped voice download on a physical iPhone
 

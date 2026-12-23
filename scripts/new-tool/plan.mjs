@@ -55,7 +55,6 @@ export function plan(o) {
       pick: ${q(pick)},
       formats: ${q(formats)},
     }),
-    size: DOWNLOAD_SIZE[${q(o.id)}],
   },
 `, "declaration");
   // A video tool gets the codec check now. Only its author knows where it keeps a finished video.

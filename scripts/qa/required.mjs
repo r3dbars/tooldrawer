@@ -46,7 +46,7 @@ export async function main({ run = defaultRun, write = writeGateScores, log = co
   registry ??= (await import("../../src/tools/registry.js")).TOOL_REGISTRY;
   // A run that dies before it reports must not be judged on the last run's results.
   rmSync(results, { force: true });
-  if (process.env.QA_MODEL_CACHE !== "1") log("This run downloads about 2.3 GB of models. To use saved ones, run `npm run models -- --cache` once and set QA_MODEL_CACHE=1.");
+  if (process.env.QA_MODEL_CACHE !== "1") log("This run downloads about 2.3 GB of models, as the run before a release must. While you work, run `npm run models -- --cache` once and set QA_MODEL_CACHE=1 to use saved ones.");
   const started = clock(), status = run();
   let report = { suites: [] };
   try { report = JSON.parse(readFileSync(results, "utf8")); } catch {}
@@ -64,7 +64,8 @@ if (isMain(import.meta)) {
 
 Runs the browser tests tagged ${TAG}, several minutes: each tool does one real job on the website and one in a
 chat panel. Prints a line for each and writes the qa-required scores a release needs.
-Set QA_PORT to a free port when another browser run is going. Each run downloads about 2.3 GB of models. To
-use saved ones, run npm run models -- --cache once and set QA_MODEL_CACHE=1.`);
+Set QA_PORT to a free port when another browser run is going. Each run downloads about 2.3 GB of models, and
+the run before a release must. While you work, run npm run models -- --cache once and set QA_MODEL_CACHE=1 to
+use saved ones.`);
   process.exitCode = await main();
 }

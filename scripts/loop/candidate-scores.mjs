@@ -29,7 +29,9 @@ const STEPS = [
   { id: "discovery-holdout", covers: c => c.id === "discovery-holdout", cmd: "node", args: () => ["tests/discovery-bench.mjs", "--check", "--holdout"] },
   { id: "local-package", covers: c => c.check === "local-package", cmd: "node",
     args: () => ["scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn"], needs: ["package"] },
-  { id: "qa-required", covers: c => c.check === "qa-required", cmd: "node", args: () => ["scripts/qa/required.mjs"], port: true, needs: ["wrangler"] },
+  // Never with saved models: this is the step that shows each tool can still download its own.
+  { id: "qa-required", covers: c => c.check === "qa-required", cmd: "node", args: () => ["scripts/qa/required.mjs"], port: true, needs: ["wrangler"],
+    env: { QA_MODEL_CACHE: "0" } },
   { id: "parity", covers: c => c.check === "parity", cmd: "node",
     args: (_, port) => ["scripts/parity/run.mjs", "--port", String(port)], port: true, needs: ["package", "wrangler"] },
   // One bench run for every missing task: one server, and its records are written once at the end.
@@ -41,7 +43,7 @@ const STEPS = [
 export function candidatePlan(missing, { port } = {}) {
   return STEPS.filter(s => missing.some(s.covers)).map(s => ({
     id: s.id, cmd: s.cmd, args: s.args(missing, port), checks: missing.filter(s.covers).map(c => c.id), needs: s.needs ?? [],
-    env: s.port ? { QA_PORT: String(port) } : {},
+    env: { ...(s.port && { QA_PORT: String(port) }), ...s.env },
   }));
 }
 
