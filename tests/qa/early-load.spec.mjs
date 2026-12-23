@@ -180,7 +180,10 @@ for (const [name, tool] of Object.entries(TOOLS)) {
         if (await result.isVisible()) break;
         const before = host.sent.length;
         await retry.click();
-        await expect.poll(() => host.sent.length, { timeout: 30_000 }).toBeGreaterThan(before);
+        // The preload can already have started the backup. Retry may join it
+        // and finish the job without asking for a fourth copy of the model.
+        await expect.poll(async () => host.sent.length > before || await result.isVisible(),
+          { timeout: 30_000 }).toBe(true);
       }
       await tool.done(page);
       await expect(result).toBeEnabled();
