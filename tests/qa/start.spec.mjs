@@ -40,6 +40,12 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await expect(page.locator("#justin .letter")).toContainText("the little apps I wish came with these models");
     await expect(page.locator("#justin .links a")).toHaveCount(3);
     await expect(page.locator("#justin .him img")).toHaveAttribute("alt", /Justin/);
+    await expect(page.locator("#justin h2")).toHaveText("Hi, I’m Justin.");
+    await page.locator("#justin").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
+    await page.locator("#justin .him img").evaluate(img => img.decode());
+    await page.locator("#justin .question").click();
+    await expect(page.locator("#justin h2")).toBeVisible();
+    expect(await page.locator("#justin .letter").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     for (const id of ["chatgpt", "claude", "code"]) {
       await page.goto("/#add-" + id);
       const button = page.locator("#add-" + id + " > .front");
@@ -50,6 +56,20 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     }
   });
 }
+
+test("@site founder mascot responds to a wave, a double click and keyboard fan control", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ready(page, "/#justin");
+  await expect(page.locator("#mascot.ready")).toBeInViewport();
+  const wave = page.getByRole("button", { name: "Wave to Justin" });
+  const response = page.locator("#justin .response");
+  await wave.click();
+  await expect(response).toHaveText("Hey, thanks for stopping by!");
+  await wave.dblclick();
+  await expect(response).toHaveText("Right back at you!");
+  await page.getByRole("button", { name: "Spin the graphics card fans" }).press("Enter");
+  await expect(response).toHaveText("Fans at full speed!");
+});
 
 test("@site first visit can be skipped and the opening can be replayed", async ({ page }) => {
   await ready(page, "/");

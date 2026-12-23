@@ -1,4 +1,5 @@
 // Starts the stage, hands each chapter its place on the page, and runs the header and the first visit.
+import { mountMascot } from './chapters/justin/mascot.js';
 import { createStage } from './engine/stage.js';
 import { createSound } from './engine/sound.js';
 import { clamp } from './engine/ease.js';
@@ -29,6 +30,8 @@ const restore = () => {
 
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)], root = document.documentElement;
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches, sound = createSound(); sound.add('intro', introScore()); sound.add('show', showScore());
+// The portrait also works when the browser cannot start WebGL.
+mountMascot($('#justin'), sound);
 let S = null; try { S = createStage({ back: $('#stage'), front: $('#over'), still }); } catch (e) { console.warn('No 3D here, showing the plain page.', e); root.classList.add('flat'); }
 
 // Says something to people who listen to the page instead of looking at it.
@@ -94,8 +97,15 @@ const wait = () => { clearTimeout(auto); auto = setTimeout(() => (document.hidde
 const first = () => {
   if (!I || still || I.on) return; scrollTo({ top: 0, behavior: 'instant' }); root.classList.add('intro', 'lock'); root.classList.remove('playing', 'hush'); hint.innerHTML = invite; appear(hint, { delay: 300 });
   before = sound.on; sound.set(true);
-  // When the name stands, the page writes itself in: the sentence, the jobs, the buttons.
-  I.begin({ land: () => { root.classList.remove('intro', 'playing', 'hush', 'lock'); ['.pitch h1', '.pitch p', '.pitch .row'].forEach((q, i) => appear($(q), { delay: 150 + i * 160, ms: 460 })); }, end: () => { root.classList.remove('lock'); seen.set(); } });
+  I.begin({
+    land: () => {
+      // Links work from this frame. Someone can leave before the film's last frame.
+      seen.set();
+      root.classList.remove('intro', 'playing', 'hush', 'lock');
+      ['.pitch h1', '.pitch p', '.pitch .row'].forEach((q, i) => appear($(q), { delay: 150 + i * 160, ms: 460 }));
+    },
+    end: () => root.classList.remove('lock'),
+  });
   wait(); $('#enter').focus({ preventScroll: true });
 };
 const begin = async loud => {

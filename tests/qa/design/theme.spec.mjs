@@ -61,16 +61,17 @@ async function expectContrast(locator, minimum) {
   expect(contrast, String(locator)).toBeGreaterThanOrEqual(minimum);
 }
 
-test("@design Add to AI stays readable on the dark website, with increased contrast and in either device theme", async ({ page }) => {
-  // Plain text in the homepage header, a gold label on a quiet key beside a tool.
-  for (const [url, selector, ink, face] of [
-    ["/", 'header a.add[href="#add-to-ai"]', "rgb(245, 244, 241)", "rgba(0, 0, 0, 0)"],
-    ["/voice", "#topbar .add-btn", "rgb(243, 196, 67)", "rgb(41, 41, 44)"],
+test("@design AI setup stays readable on the dark website, with increased contrast and in either device theme", async ({ page }) => {
+  for (const [url, selector, label, ink, face] of [
+    // The header link appears once its counterpart on the first screen scrolls away.
+    ["/", '#open a[href="#ask"]', "Use it in ChatGPT or Claude", "rgb(247, 247, 248)", "rgb(25, 26, 32)"],
+    ["/#tools", 'header a[href="#ask"]', "Use it in ChatGPT or Claude", "rgb(185, 187, 198)", "rgba(0, 0, 0, 0)"],
+    ["/voice", "#topbar .add-btn", "Add to AI", "rgb(243, 196, 67)", "rgb(41, 41, 44)"],
   ]) {
     await page.emulateMedia({ colorScheme: "light", contrast: "no-preference" });
     await page.goto(url);
     const button = page.locator(selector);
-    await expect(button).toHaveText("Add to AI");
+    await expect(button).toHaveText(label, { useInnerText: true });
     await expect(button).toHaveCSS("color", ink);
     await expect(button).toHaveCSS("background-color", face);
     await expectContrast(button, 4.5);

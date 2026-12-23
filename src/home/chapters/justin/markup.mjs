@@ -1,4 +1,4 @@
-// The person who built the drawer. The chat box asks one more question, and he pops up out of it to answer.
+// The portrait introduces Justin. Keep the full note and contact links as live text.
 import { icon } from '../../parts/bits.mjs';
 
 // His own words, from the note on the current site, cut only between sentences. Please don't edit them without him.
@@ -12,13 +12,19 @@ const LETTER = [
 const bind = text => text.replace(/\b(I|a) /g, '$1~').replaceAll('~', '\u00a0');
 const LINKS = [['mailto:hello@tooldrawer.app', 'Write to Justin'], ['https://x.com/betkerbuilds', 'X @betkerbuilds'], ['https://github.com/r3dbars', 'GitHub @r3dbars']];
 
-export default `<section class="ch justin" id="justin" style="--hold:1"><div class="pin">
-<i class="place" aria-hidden="true"></i>
-<div class="box print"><p>So who made this?<i class="caret" aria-hidden="true"></i></p><button class="send" aria-label="Send" data-live>${icon.up}</button></div>
-<div class="hole"><div class="him"><img src="asset:justin.webp" width="124" height="154" alt="Pixel art of Justin. He looks out of a drawer, smiles and waves. He has orange hair and a blue hoodie, and holds a graphics card."><i class="fans"></i><i class="face"></i><i class="eyes"></i><i class="card"></i><i class="arm"></i></div><button class="poke" aria-label="Poke Justin" data-live></button></div>
-<div class="says"><div class="paper">
-<div class="hello"><h2>Hi, I’m Justin.</h2></div>
+export default `<section class="ch justin" id="justin" aria-labelledby="justin-title">
+<button class="question" type="button" data-live aria-label="So who made this? Say hello to Justin">So who made this?<span>${icon.up}</span></button>
+<div class="story">
+<div class="him">
+  <div id="mascot">
+<img src="asset:portrait.png" width="832" height="832" alt="Justin in a blue hoodie holding a graphics card.">
+<canvas width="240" height="222" aria-hidden="true"></canvas>
+<button class="hello-hit" type="button" aria-label="Wave to Justin"></button>
+<button class="fans-hit" type="button" aria-label="Spin the graphics card fans"></button></div>
+<h2 id="justin-title">Hi, I’m <span>Justin.</span></h2>
+<p class="hint" aria-hidden="true">Tap me or the fans</p>
+<span class="sr response" aria-live="polite"></span></div>
 <div class="letter">${LETTER.map(p => `<p>${bind(p)}</p>`).join('\n')}
 <p class="gloss">Hugging Face is a website where people share AI models.</p>
 <p class="links">${LINKS.map(([href, text]) => `<a href="${href}">${text}</a>`).join('\n')}</p></div>
-</div></div></div></section>`;
+</div></section>`;

@@ -60,9 +60,15 @@ test("@e2e @mcp detached resource: Add to AI opens the site's setup section", as
   const add = page.locator("[data-open-add]:visible").first();
   await expect(add).not.toHaveAttribute("aria-haspopup", /.+/); // the in-page dialog is not offered here
   await add.click();
-  await page.waitForURL(baseURL + "/#add-to-ai");
-  await expect(page.locator("#add-to-ai")).toBeInViewport();
-  await expect(page.locator('a[href="/install#claude"]')).toBeVisible();
+  await expect(page).toHaveURL(baseURL + "/#add");
+  const setup = page.locator("#add");
+  await expect(setup).toBeInViewport();
+  await setup.getByRole("button", { name: "Add to Claude" }).click();
+  const link = setup.getByRole("link", { name: /Connect Claude/ });
+  await expect(link).toBeInViewport();
+  const form = new URL(await link.getAttribute("href"));
+  expect(form.origin).toBe("https://claude.ai");
+  expect(form.searchParams.get("connectorUrl")).toBe("https://tooldrawer.app/mcp");
   await expect.poll(() => controls(events, "app.add_open").length).toBe(1);
   expect(controls(events, "extras.add_open")).toEqual([]);
   clean(events);

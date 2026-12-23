@@ -53,12 +53,17 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
     ]) {
       test(`${label} is readable from the landing footer and links home`, async ({ page }) => {
         await page.goto("/");
+        await page.locator("#skip").click();
+        await expect(page.locator("#gate")).toBeHidden();
         await follow(page, page.locator("footer").getByRole("link", { name: label, exact: true }), path);
         await expect(page).toHaveTitle(/Help, Privacy and Terms/);
         await expect(page.locator("#" + label.toLowerCase())).toBeInViewport();
         await checkReadingLayout(page);
         await follow(page, page.getByRole("link", { name: "ToolDrawer home" }), "/");
-        await expect(page.getByRole("link", {name:"Browse all tools"})).toBeVisible();
+        await page.getByRole("button", { name: "Open the tool drawer" }).click();
+        const drawer = page.getByRole("navigation", { name: "The eight tools" });
+        await expect(drawer.getByRole("link")).toHaveCount(8);
+        await expect(drawer.getByRole("link", { name: "Text to Speech" })).toBeVisible();
       });
     }
 

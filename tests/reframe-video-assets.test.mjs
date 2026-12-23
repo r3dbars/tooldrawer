@@ -77,7 +77,7 @@ function fixture(t, reply) {
 
 // Runs the work on a mock clock. Resolves to its outcome and the time it took.
 async function clock(t, work) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
   let outcome, waited = 0;
   work().then(value => { outcome = { value }; }, error => { outcome = { error }; });
   for (; waited <= 120000; waited += 100) {
@@ -294,33 +294,45 @@ function globals(t, values) {
 
 test("a busy host gets four more tries, and a refusal none", async t => {
   pin(t, ...DFINE, small);
-  let reply;
-  const { stores, requests } = fixture(t, n => reply(n)), run = async next => {
+  // Record each attempt. After the last response, Web Crypto finishes on a
+  // real worker thread while our mock clock can advance by several seconds.
+  let reply, attempts;
+  const { stores, requests } = fixture(t, n => {
+    attempts.push(Date.now());
+    return reply(n);
+  });
+  const run = async next => {
     reply = next;
+    attempts = [];
     requests.length = 0;
-    return { ...await clock(t, () => fetchReframeAsset("dfine-nano.onnx")), tries: requests.length };
+    return { ...await clock(t, () => fetchReframeAsset("dfine-nano.onnx")), attempts };
   };
   for (const status of [408, 425, 429]) {
     const busy = await run(n => n < 3 ? new Response("later", { status }) : new Response(small));
     assert.deepEqual(busy.value, small);
-    assert.equal(busy.tries, 3);
-    assert.ok(busy.waited >= 2500 && busy.waited < 4000, String(busy.waited));
+    assert.deepEqual(busy.attempts, [0, 500, 2500]);
     stores.get(REFRAME_CACHE).clear();
   }
   const never = await run(() => new Response("later", { status: 429 }));
   failure("fetch_failed", 429)(never.error);
-  assert.equal(never.tries, 5);
-  assert.ok(never.waited >= 17500 && never.waited < 20000, String(never.waited));
-  for (const status of [401, 403, 404, 410]) assert.equal((await run(() => new Response("no", { status }))).tries, 1, String(status));
+  assert.deepEqual(never.attempts, [0, 500, 2500, 7500, 17500]);
+  for (const status of [401, 403, 404, 410]) {
+    const refused = await run(() => new Response("no", { status }));
+    failure("fetch_failed", status)(refused.error);
+    assert.deepEqual(refused.attempts, [0], String(status));
+  }
 });
 
 test("a download that lost the network waits a minute for it, once for each stretch that arrives", async t => {
   pin(t, ...DFINE, small);
   const nav = { onLine: true };
   globals(t, { navigator: nav });
-  let up = false, first = true;
+  let up = false, first = true, resumedAt;
   const { requests } = fixture(t, () => {
-    if (up) return new Response(small);
+    if (up) {
+      resumedAt = Date.now();
+      return new Response(small);
+    }
     nav.onLine = false;
     if (!first) throw new TypeError("network");
     first = false;
@@ -331,7 +343,7 @@ test("a download that lost the network waits a minute for it, once for each stre
     return fetchReframeAsset("dfine-nano.onnx", undefined, f => steps.push(f));
   });
   assert.deepEqual(back.value, small);
-  assert.ok(back.waited >= 50000 && back.waited < 53000, String(back.waited));
+  assert.ok(resumedAt >= 50000 && resumedAt < 53000, String(resumedAt));
   assert.deepEqual(steps, [...new Set(steps)].sort((a, b) => a - b), "the bar never goes back");
   assert.equal(requests.length, 6);
 
