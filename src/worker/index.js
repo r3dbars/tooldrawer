@@ -56,7 +56,6 @@ const SERVER_INFO = {
 const VIDEO_CONNECT_DOMAIN = "https://files.pythonhosted.org";
 const CSP_CONFIG = {
   connectDomains: [
-    "https://storage.googleapis.com",
     "https://models.tooldrawer.app",
     "https://huggingface.co",
     "https://*.huggingface.co",
@@ -67,7 +66,6 @@ const CSP_CONFIG = {
     VIDEO_CONNECT_DOMAIN,
   ],
   resourceDomains: [
-    "https://storage.googleapis.com",
     "https://models.tooldrawer.app",
     "https://cdn.jsdelivr.net",
     "https://fastly.jsdelivr.net",
@@ -76,18 +74,6 @@ const CSP_CONFIG = {
     "https://*.hf.co",
     "https://*.xethub.hf.co",
   ],
-};
-
-// Neither endpoint lists YouTube thumbnails (i.ytimg.com): no hosted panel shows
-// YouTube Transcript (src/edition.js hostedMcpOmits).
-// The focused Claude edition loads runtimes from jsDelivr and models from
-// models.tooldrawer.app with a pinned Hugging Face fallback. Edit Video's models
-// come from Hugging Face and PyPI. It does not need MediaPipe's Google Cloud
-// Storage models.
-const FOCUSED_DROPPED_DOMAINS = new Set(["https://storage.googleapis.com"]);
-const FOCUSED_CSP_CONFIG = {
-  connectDomains: CSP_CONFIG.connectDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
-  resourceDomains: CSP_CONFIG.resourceDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
 };
 
 const TOOL_ANNOTATIONS = {
@@ -953,13 +939,12 @@ async function buildUiMeta(origin, pathname, host, search = "") {
   // Claude hashes the exact registered connector URL (including query params
   // such as ?td_probe=audit&td_qa_run=...) to compute and validate ui.domain.
   const mcpUrl = origin + pathname + (host === "claude" ? search : "");
-  const csp = pathname === "/mcp/claude" ? FOCUSED_CSP_CONFIG : CSP_CONFIG;
   const meta = {
     prefersBorder: true,
     csp: {
       ...(pathname === "/mcp" && { frameDomains: ["https://tooldrawer.app"] }),
-      connectDomains: [...new Set([...csp.connectDomains, "https://tooldrawer.app", origin])],
-      resourceDomains: [...new Set([...csp.resourceDomains, "https://tooldrawer.app", origin])],
+      connectDomains: [...new Set([...CSP_CONFIG.connectDomains, "https://tooldrawer.app", origin])],
+      resourceDomains: [...new Set([...CSP_CONFIG.resourceDomains, "https://tooldrawer.app", origin])],
     },
     permissions: {
       microphone: {},
@@ -1858,11 +1843,9 @@ function reportingEnv(request, env) {
 
 const worker = {
   // Record a bounded category for an exception on any route, then let it
-  // propagate exactly as before. A returned 5xx is recorded too, except on
-  // YouTube, which reports its own unexpected failures and treats a blocked
-  // lookup as a known outcome. MCP call failures already recorded by the RPC
-  // metrics or mcp-analytics are not counted twice. Reporting never changes
-  // the response.
+  // propagate exactly as before. A returned 5xx is recorded too. MCP call
+  // failures already recorded by the RPC metrics or mcp-analytics are not
+  // counted twice. Reporting never changes the response.
   async fetch(request, env, ctx) {
     let response;
     try {
@@ -1880,7 +1863,7 @@ const worker = {
     try {
       if (response.status >= 500) {
         const kind = serverRoute(new URL(request.url).pathname);
-        if (kind !== "youtube") observeServerResponse(reportingEnv(request, env), ctx, kind, response.status);
+        observeServerResponse(reportingEnv(request, env), ctx, kind, response.status);
       }
       if (pipelineCountsPending()) flushPipelineCounts(reportingEnv(request, env), ctx);
       if (upstreamWaitsPending()) flushUpstreamTiming(reportingEnv(request, env));
