@@ -1,6 +1,6 @@
 import { capture } from "./capture-metrics.mjs";
 import { test, expect, download, wav } from "./fixture.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 // Deterministic full underrun. A mocked inference worker holds chosen sentences
 // until the test releases them; everything else is real: SpeechQueue, the

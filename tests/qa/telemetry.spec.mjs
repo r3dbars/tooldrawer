@@ -1,7 +1,7 @@
 import { capture } from "./capture-metrics.mjs";
 import { test, expect } from "@playwright/test";
 import { rpc, localMedia, wav, download } from "./fixture.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 const canary = "this-must-stay-local-4378";
 function verify(events, surface) {

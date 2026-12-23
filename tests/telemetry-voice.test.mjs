@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import voiceControls from "../src/telemetry/controls/voice.js";
 import { CONTROL_SET } from "../src/telemetry/controls/index.js";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { ERROR_STAGES, editShape, errorFields } from "../src/telemetry/vocab.js";
 import { voiceFailStage } from "../src/tools/voice.js";
 import { modelError } from "../src/tools/engine.js";

@@ -9,7 +9,7 @@ import {
   classifyError, ERROR_CODES,
 } from "../src/telemetry/vocab.js";
 import { BASIC_DATA, BASIC_FIELD_SET } from "../src/telemetry/basic.js";
-import { eventSchema, validEvent, stripUnsafeFields } from "../src/worker/observability.js";
+import { eventSchema, validEvent, stripUnsafeFields } from "../src/worker/event-schema.js";
 import { validLocalEvent } from "../src/worker/local-events.js";
 import { createEngine } from "../src/tools/engine.js";
 import { infer, fallbackFields } from "../src/tools/inference.js";

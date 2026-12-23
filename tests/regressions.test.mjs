@@ -175,7 +175,7 @@ import { COHORT_KEYS, LABEL } from "../scripts/loop/contracts.mjs";
 import { COHORT_DIMENSIONS, COHORT_SPECS } from "../scripts/analytics/regressions.mjs";
 import { columns } from "../scripts/analytics/export.mjs";
 import { BASIC_FIELD_SET } from "../src/telemetry/basic.js";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 
 const iphone = { host_app: "claude_ios", platform: "ios", device_class: "iphone", os_major: 18, browser: "safari", client: "claude" };
 const laptop = { host_app: "browser", platform: "mac", device_class: "computer", os_major: 15, browser: "chrome" };

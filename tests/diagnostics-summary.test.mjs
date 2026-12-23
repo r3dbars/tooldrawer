@@ -5,7 +5,7 @@ import {
 } from "../scripts/analytics/diagnostics-summary.mjs";
 import { exportQuery, exportScope } from "../scripts/analytics/export.mjs";
 import { report, example as reportExample } from "../scripts/agent-report.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { BASIC_FIELD_SET } from "../src/telemetry/basic.js";
 import { COHORT_KEYS } from "../scripts/loop/contracts.mjs";
 

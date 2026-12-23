@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
 import { MODEL_IDS, MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { LABELS_OF as INFER_LABELS } from "../src/tools/inference.js";
 import { LABELS_OF as VIDEO_LABELS, MODEL_OF as VIDEO_MODELS } from "../src/tools/edit-video/loads.js";
 import { LABELS_OF as REFRAME_LABELS, MODEL_OF as REFRAME_MODELS } from "../src/tools/reframe-video/loads.js";

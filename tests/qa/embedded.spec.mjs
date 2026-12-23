@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import models from "../../src/tools/model-files.json" with { type: "json" };
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { devices } from "@playwright/test";
 import { canvasLook, checkReframed, chooseRight, reframeReady, savedVideo, who, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
 import { routeVideoRuntime } from "./helpers/video.mjs";

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { reconcileSentry, sentryExpected } from "../scripts/analytics/sentry-receipts.mjs";
 import { normalizeProperties } from "../scripts/analytics/export.mjs";
-import { eventSchema, forward } from "../src/worker/observability.js";
+import { forward } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 
 const dsn = "https://" + "a".repeat(32) + "@o1.ingest.us.sentry.io/1";
 

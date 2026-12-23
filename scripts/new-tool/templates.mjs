@@ -36,7 +36,7 @@ export async function run(ctx, files) {
   const lines = ["Placeholder result for " + ctx.tool.name + ".", "Input: " + (file.type || "unknown type") + ", " + file.size + " bytes"];
   if (files.length > 1) lines.push("Files: " + files.length);
   if (text) lines.push("", text);
-  // ${marker(o.id)}: report a real quality check (rename "${o.snake}_results" in src/worker/observability.js too).
+  // ${marker(o.id)}: report a real quality check (rename "${o.snake}_results" in src/worker/event-schema.js too).
   ctx.measure?.("${o.snake}_results", 1, 0);
   ${o.kind === "workflow" ? WORKFLOW_SHOW : DRAWER_SHOW}
 }

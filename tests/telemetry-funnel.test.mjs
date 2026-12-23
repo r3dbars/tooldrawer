@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { COLUMNS, HOSTS, LABEL, demoRows, funnelQuery, funnelRows, parseArgs, render, summarize } from "../scripts/analytics/funnel.mjs";
 import { validLocalEvent, RETURN_BANDS } from "../src/worker/local-events.js";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 
 const local = { tool: "speak", version: "0.5.2", surface: "stdio", agent: "codex", os: "linux",
   hits: 0, attempts: 0, bytes: 0, download_ms: 0, ok: true, ms: 40 };

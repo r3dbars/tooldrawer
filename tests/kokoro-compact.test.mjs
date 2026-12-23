@@ -219,7 +219,7 @@ test("built chat and speech-frame bundles keep the decoder source self-contained
 });
 
 test("reports name a reused cached original Kokoro file", async () => {
-  const { eventSchema } = await import("../src/worker/observability.js");
+  const { eventSchema } = await import("../src/worker/event-schema.js");
   assert.ok(eventSchema.options.compact.includes("cached"));
   const runtime = readFileSync(new URL("../src/tools/engine-runtime.js", import.meta.url), "utf8");
   assert.match(runtime, /stats\.compact = "cached"/);
@@ -239,7 +239,7 @@ test("the model ready report carries the compact outcome", () => {
 
 test("one list of compact outcomes serves the page and the collector", async () => {
   const { COMPACT_OUTCOMES } = await import("../src/telemetry/vocab.js");
-  const { eventSchema } = await import("../src/worker/observability.js");
+  const { eventSchema } = await import("../src/worker/event-schema.js");
   assert.equal(eventSchema.options.compact, COMPACT_OUTCOMES);
   // Every reason delivery and the runtime can set is on the list.
   const delivery = readFileSync(new URL("../src/tools/delivery.js", import.meta.url), "utf8");

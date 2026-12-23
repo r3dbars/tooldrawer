@@ -3,7 +3,7 @@
 // short: fixed labels, coarse device bands, outcomes and timings. Never text,
 // names, filenames, URLs, queries, button or control names, voice choices,
 // error messages or the chat app's own request IDs. src/ui/metrics.js sends only these
-// events and fields with basic: true, and src/worker/observability.js enforces
+// events and fields with basic: true, and src/worker/event-schema.js enforces
 // the same contract on its own, whatever a client sends.
 
 // Event names allowed with basic: true. `host` only with BASIC_HOST_ACTIONS.
@@ -69,7 +69,7 @@ export const BASIC_DATA = Object.freeze([
 // `$mcp_tool_call`). A random UUID with no content, no account and no person
 // in it. Only on a card's run_started and run_finished, only in UUID form, and
 // held in memory for that card. metrics.js and the collector each check this
-// themselves; see stripUnsafeFields in src/worker/observability.js.
+// themselves; see stripUnsafeFields in src/worker/event-schema.js.
 // `call_link` says, as one fixed label from CALL_LINKS (src/telemetry/vocab.js),
 // whether a card's run carries that ID or why not. Only on a card's run_started.
 export const BASIC_LINK = Object.freeze(["call_id", "call_link"]);

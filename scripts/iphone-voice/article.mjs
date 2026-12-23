@@ -1,5 +1,6 @@
 // Disposable, single-tool MCP fixture. Only the fixed article and built player are served.
-import { collect, validEvent } from "../../src/worker/observability.js";
+import { collect } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { issueTicket } from "../../src/worker/panel-ticket.js";
 import { inlineCard } from "./inline-card.mjs";
 import { createServer } from "node:http";

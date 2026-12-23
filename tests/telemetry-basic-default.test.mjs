@@ -4,7 +4,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { collect, eventSchema, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { collect } from "../src/worker/observability.js";
+import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_EVENTS, BASIC_HOST_ACTIONS, BASIC_LINK, BASIC_LINK_EVENTS,

@@ -12,7 +12,7 @@ import { reconcileSentry, sentryExpected } from "../scripts/analytics/sentry-rec
 import { handoffs } from "../scripts/analytics/handoffs.mjs";
 import { voiceSummary } from "../scripts/analytics/voice.mjs";
 import { voiceOutcomes } from "../scripts/analytics/voice-outcomes.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { MODEL_STAGES, PANEL_ACTIONS, PANEL_MODES } from "../src/telemetry/vocab.js";
 
 const sql = name => diagnostics.find(t => t.name.includes(name)).query.source.query;

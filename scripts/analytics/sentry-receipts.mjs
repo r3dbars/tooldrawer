@@ -9,7 +9,7 @@
 // td_model_load, td_panel and td_control never reach Sentry: a failed model load is reported once,
 // by the td_error the client sends with it.
 
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const eventId = /^[a-f0-9]{32}$/;

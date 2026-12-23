@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { basicEvent } from "../src/telemetry/basic.js";
 import controls from "../src/telemetry/controls/edit_video.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";

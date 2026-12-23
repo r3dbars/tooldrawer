@@ -12,7 +12,7 @@ import { appendFile, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { test, expect, wav, download, rpc, localMedia } from "./fixture.mjs";
 import { intercepted, ticketOf, withoutAuditMark } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 import { COMPACT_OUTCOMES } from "../../src/telemetry/vocab.js";

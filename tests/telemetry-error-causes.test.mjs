@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { BACKENDS, ERROR_CODES, ERROR_SITES, ERROR_SITE_CODES, classifyError, errorFields, mediaErrorCode } from "../src/telemetry/vocab.js";
 import { BASIC_DATA } from "../src/telemetry/basic.js";
 

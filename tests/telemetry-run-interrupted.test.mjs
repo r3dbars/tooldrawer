@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { RUN_MARKER_KEY, elapsedBand, navType, runMarkers } from "../src/ui/run-marker.js";
-import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { BASIC_EVENTS, BASIC_FIELD_SET, BASIC_OFF_KEY } from "../src/telemetry/basic.js";
 import { ELAPSED_BANDS, NAV_TYPES, RUN_MARK_STAGES } from "../src/telemetry/vocab.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";

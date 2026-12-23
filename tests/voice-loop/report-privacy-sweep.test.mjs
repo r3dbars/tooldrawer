@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { report } from "../../scripts/agent-report.mjs";
 import { columns } from "../../scripts/analytics/export.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { isDiagnostic } from "../../scripts/analytics/diagnostic-events.mjs";
 
 // Synthetic private text for a fictional person. Any trace of it in the report is a leak.

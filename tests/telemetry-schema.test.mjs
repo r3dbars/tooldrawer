@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { collect, eventSchema, forward, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { collect, forward } from "../src/worker/observability.js";
+import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { CONTROLS, CONTROL_SET, INVALID_CONTROLS, CONTROL_AREAS } from "../src/telemetry/controls/index.js";
 import {

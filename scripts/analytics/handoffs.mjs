@@ -1,5 +1,6 @@
 import { TOOL_IDS, eventTime, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
-import { eventSchema, MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
+import { MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 import { CALL_LINKS } from "../../src/telemetry/vocab.js";
 

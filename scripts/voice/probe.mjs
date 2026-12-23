@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { reconcileSentry } from "../analytics/sentry-receipts.mjs";
 import { connectorRows } from "../analytics/export.mjs";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";

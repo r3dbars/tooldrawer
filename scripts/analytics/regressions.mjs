@@ -1,5 +1,5 @@
 import { METHODS, TOOL_IDS, DEDUPED_UUIDS } from "./journeys.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { isTestTraffic } from "../posthog-scope.mjs";
 import { COHORT_KEYS, LABEL } from "../loop/contracts.mjs";
 // Offline comparison of two windows of exported PostHog events. Reads no

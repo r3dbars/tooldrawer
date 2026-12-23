@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { exportScope, connectorRows, loadJoin, loadLabelSql, LOAD_LABELS } from "./export.mjs";
 import { quantile, lowerBound } from "./regressions.mjs";
 import { TOOL_IDS } from "./journeys.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { validateFinding, VERSION } from "../loop/contracts.mjs";
 import { LOCAL_EVENT_LABELS } from "../../src/worker/local-events.js";
 import { DELIVERY_FAILURE_KINDS } from "../../src/worker/observability.js";

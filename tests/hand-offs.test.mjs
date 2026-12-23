@@ -268,7 +268,7 @@ test("drops a link whose run was not clearly the visit's first", () => {
 });
 
 test("the collector accepts host/linked only from a panel Voice run with both ids", async () => {
-  const { validEvent } = await import("../src/worker/observability.js");
+  const { validEvent } = await import("../src/worker/event-schema.js");
   const linked = { event: "host", action: "linked", tool: "voice", surface: "panel", edition: "full",
     visit: id(), id: id(), call_id: id(), run: id() };
   // As received: JSON drops keys left undefined.

@@ -1,6 +1,6 @@
 import { intercepted } from "./capture-metrics.mjs";
 import { test, expect, fits } from "./fixture.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { SITE_TOOL_CHUNKS } from "../../src/worker/html.generated.js";
 
 // Regressions for SSR tool title/header rendering and deploy chunk-mismatch

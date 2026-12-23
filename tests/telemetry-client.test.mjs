@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { hostApp, osMajor, isWebview } from "../src/telemetry/host-app.js";
 import { formatEntry } from "../src/ui/diagnostics-view.js";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";

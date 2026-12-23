@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { validLocalEvent } from "../src/worker/local-events.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";

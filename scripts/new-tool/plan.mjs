@@ -98,7 +98,7 @@ export function plan(o) {
     add("src/worker/index.js", "after", "\"Optional text already in chat for ", `${o.title}, `, "open_tool text description");
   }
 
-  add("src/worker/observability.js", "after", "  check: [\n", `    ${q(o.snake + "_results")},\n`, "quality check name");
+  add("src/worker/event-schema.js", "after", "  check: [\n", `    ${q(o.snake + "_results")},\n`, "quality check name");
   files.push({ file: `scripts/bench/references/${o.id}.json`, content: t.referenceStub(o), why: "quality metric reference stub" });
   add("scripts/bench/tool-metrics.mjs", "after", "export const TOOL_METRICS = {\n",
     `  // ${todo}: build the reference fixture, add a bench task to GROUPS in scripts/bench/tool-metrics.mjs, then set tasks and thresholds.

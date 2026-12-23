@@ -9,7 +9,7 @@ import {
   probeCapabilities, noteCapabilities, noteBackend, resetCapabilities, gpuVendor,
 } from "../src/telemetry/capabilities.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
-import { stripUnsafeFields, validEvent, eventSchema } from "../src/worker/observability.js";
+import { stripUnsafeFields, validEvent, eventSchema } from "../src/worker/event-schema.js";
 import { BASIC_FIELD_SET } from "../src/telemetry/basic.js";
 import { CPU_REASONS, GPU_LIMIT_BANDS, STORAGE_BANDS } from "../src/telemetry/vocab.js";
 

@@ -4,14 +4,13 @@ import {
   clientFamily,
   collect,
   editionFromUrl,
-  eventSchema,
   forward,
   observeDiscovery,
   observeRpc,
   rpcSummary,
   tagReply,
-  validEvent,
 } from "../src/worker/observability.js";
+import { eventSchema, validEvent } from "../src/worker/event-schema.js";
 import { mcpAnalytics } from "../src/worker/mcp-analytics.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 

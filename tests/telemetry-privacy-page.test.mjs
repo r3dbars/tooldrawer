@@ -1,6 +1,6 @@
 // The privacy page says exactly what basic diagnostics send. The lists come
 // from the code: every basic event and field in src/telemetry/basic.js, the
-// collector schema that enforces them (src/worker/observability.js) and the
+// collector schema that enforces them (src/worker/event-schema.js) and the
 // run outcomes it accepts. A field sent but not described fails here, and so
 // does a description of something basic diagnostics do not send. The same
 // holds for the Basic events and Basic fields lists in docs/telemetry.md.
@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_ENTRY, BASIC_ENVELOPE, BASIC_EVENTS, BASIC_FIELDS, BASIC_HOST_ACTIONS, BASIC_LINK } from "../src/telemetry/basic.js";
-import { eventSchema, schemaFields } from "../src/worker/observability.js";
+import { eventSchema, schemaFields } from "../src/worker/event-schema.js";
 
 const source = readFileSync(new URL("../src/worker/pages.js", import.meta.url), "utf8");
 const start = source.indexOf('<h3 id="usage">');

@@ -2,7 +2,7 @@
 // Fetch one more row than the scorer accepts so a full window can't be silently cut.
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { MAX_EVENTS } from "./handoffs.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 
 // Model labels that td_model_load carries and other events reach through their `load` ID. Runs,

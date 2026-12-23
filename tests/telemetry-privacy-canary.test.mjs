@@ -23,7 +23,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
-import { audioControls, eventSchema, forward, observeServerError, schemaFields, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { forward, observeServerError } from "../src/worker/observability.js";
+import { audioControls, eventSchema, schemaFields, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { ERROR_NAMES, ERROR_STAGES, FALLBACK_REASONS, isScrubbedMessage, scrubMessage } from "../src/telemetry/vocab.js";
@@ -345,7 +346,7 @@ test("every field the collector accepts has a canary classification", (t) => {
   const kinds = Object.entries(KINDS);
   const allowed = new Set(["enum", "number", "flag", "id", "scrubbed", "envelope"]);
   for (const [key, kind] of kinds)
-    assert.ok(allowed.has(kind), `collector field ${key} is ${kind}. Give it a rule of a known kind (bounded enum, number, flag or id) in src/worker/observability.js; free text is never a field.`);
+    assert.ok(allowed.has(kind), `collector field ${key} is ${kind}. Give it a rule of a known kind (bounded enum, number, flag or id) in src/worker/event-schema.js; free text is never a field.`);
   // Bounded enums hold fixed labels only. Error constructor names are the one capitalized list.
   for (const [key, list] of Object.entries(eventSchema.options))
     for (const v of list)

@@ -3,7 +3,7 @@
 // grouped by allowlisted tool (voice/transcribe), backend, warm, and cache.
 // Never emits uuids, distinct ids, timestamps, or raw strings. Missing values stay null.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { eventTime, qselect, DEDUPED_UUIDS } from "./journeys.mjs";
 
 const LIVE_TOOLS = new Set(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id));

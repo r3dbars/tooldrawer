@@ -1,6 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 import { capture } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 async function detailed(page, path) {
   await page.setViewportSize({ width: 1280, height: 860 });

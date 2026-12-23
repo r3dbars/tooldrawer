@@ -9,7 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-import { eventSchema, validEvent } from "../../src/worker/observability.js";
+import { eventSchema, validEvent } from "../../src/worker/event-schema.js";
 import { appendScores, gitState, score } from "../loop/contracts.mjs";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 

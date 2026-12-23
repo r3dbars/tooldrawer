@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { audioControls, eventSchema, collect, forward, observeRpc, tagReply, validEvent, MCP_METHODS, methodLabel, rpcSummary } from "../src/worker/observability.js";
+import { collect, forward, observeRpc, tagReply, MCP_METHODS, methodLabel, rpcSummary } from "../src/worker/observability.js";
+import { audioControls, eventSchema, validEvent } from "../src/worker/event-schema.js";
 
 const site = "https://tooldrawer.app";
 const request = (events, origin = site, method = "POST") =>

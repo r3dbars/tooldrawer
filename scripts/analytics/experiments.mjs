@@ -8,7 +8,7 @@
 // start per run. Rates divide by assigned runs or visits. Output holds
 // aggregate counts, rates and latency quantiles only: never identifiers, raw
 // strings or winner claims.
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { eventTime, qselect, DEDUPED_UUIDS } from "./journeys.mjs";
 
 export const EXPERIMENT = "voice_startup";

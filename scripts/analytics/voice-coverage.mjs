@@ -6,7 +6,7 @@
 // counters describe started runs only. app_build is the build-time panel version; "unknown"
 // or a malformed value counts as missing. Output holds counts and fixed labels only: no
 // visit, run or event ids, builds, timestamps or free text.
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { eventTime, DEDUPED_UUIDS } from "./journeys.mjs";
 
 const RUN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;

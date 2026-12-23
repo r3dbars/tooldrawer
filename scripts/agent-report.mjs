@@ -16,7 +16,7 @@ import { gaps } from "./analytics/gaps.mjs";
 import { performanceReport } from "./analytics/performance.mjs";
 import { quality } from "./analytics/quality.mjs";
 import { navigation } from "./analytics/navigation.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { isDiagnostic } from "./analytics/diagnostic-events.mjs";
 import { diagnosticsSummary } from "./analytics/diagnostics-summary.mjs";
 import { isTestRow, isTestTraffic } from "./posthog-scope.mjs";
