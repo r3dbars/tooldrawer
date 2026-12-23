@@ -1070,8 +1070,8 @@ function invalidRequest() {
   return jsonRpcError(null, -32600, "Invalid Request");
 }
 
-// A read_aloud or audiobook draft rides in one tools/call. Model output limits
-// keep a real draft far below this, even with every character escaped.
+// A read_aloud draft rides in one tools/call. Model output limits keep a real
+// draft far below this, even with every character escaped.
 const MCP_MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MCP_MAX_BATCH = 50;
 const MCP_TOO_LARGE_INIT = Object.freeze({
