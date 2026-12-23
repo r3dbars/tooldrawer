@@ -17,7 +17,7 @@ import { compositionFor } from "./core/composition.mjs";
 import { receiptFor } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
-import { retiredCommand, suggestCommand } from "./suggest.mjs";
+import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
@@ -201,6 +201,8 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
 
 // Agents carry names over from the hosted connector and from older releases.
 function unknownToolError(name) {
+  const page = websiteOnly(name);
+  if (page) return inputError(`"${name}" runs in the browser, not on this server.`, `Give the person this link: ${page}.`);
   const retired = retiredCommand(name);
   const match = !retired && findTool(suggestCommand(name, { toolsOnly: true }));
   return inputError(retired ?? `This server has no tool named "${name}".`, match ? `Call ${match.mcpName}.`

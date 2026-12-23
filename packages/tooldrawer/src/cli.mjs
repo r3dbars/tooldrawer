@@ -9,7 +9,7 @@ import { compositionFor } from "./core/composition.mjs";
 import { receiptFor } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
-import { retiredCommand, suggestCommand } from "./suggest.mjs";
+import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
 
 const TOOL_NAMES = LOCAL_TOOLS.map((tool) => tool.cliName).join(", ");
@@ -22,12 +22,19 @@ const COMMAND_ALIASES = new Map([
 const REMOVE_SERVER = `To disconnect an app, remove ${LOCAL_NAME} from its MCP settings and restart it.`;
 const REMOVE_GLOBAL = "If you installed the CLI globally with npm, run `npm uninstall -g tooldrawer`.";
 
+// A name this package once had, or that only the website has.
+function movedError(name) {
+  const retired = retiredCommand(name), page = websiteOnly(name);
+  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
+  if (page) return inputError(`"${name}" runs in the browser, not from a terminal.`, `Open ${page}.`);
+}
+
 function unknownCommandError(name) {
   if (name.toLowerCase() === "uninstall") {
     return inputError("ToolDrawer has no uninstall command. Nothing changed.", `${REMOVE_SERVER} ${REMOVE_GLOBAL}`);
   }
-  const retired = retiredCommand(name);
-  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
+  const moved = movedError(name);
+  if (moved) return moved;
   const suggestion = suggestCommand(name);
   return inputError(
     `Unknown command "${name}".`,
@@ -39,8 +46,8 @@ function unknownCommandError(name) {
 }
 
 function unknownToolError(name, valid = TOOL_NAMES) {
-  const retired = retiredCommand(name);
-  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
+  const moved = movedError(name);
+  if (moved) return moved;
   const suggestion = suggestCommand(name, { toolsOnly: true });
   return inputError(
     `Unknown tool "${name}".`,

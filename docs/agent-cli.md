@@ -252,7 +252,7 @@ Commands that use model files add two fields to their `--json` result, including
 
 `origin` is the pinned file on Hugging Face, tried last when the mirror fails. When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Clean Up Audio uses no separate model file.
 
-An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`. The names come from `src/tools/tool-names.js`, which the hosted server uses too.
+An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`. The names come from `src/tools/tool-names.js`, which the hosted server uses too. Add Captions runs only in the browser, so its names answer with a link to its page.
 
 Use `--offline` to prevent a model download. Clean Up Audio uses a bundled runtime. Install the package and prepare the cache before disconnecting. The `npx` launcher itself may need the network.
 

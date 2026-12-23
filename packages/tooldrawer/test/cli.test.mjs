@@ -370,6 +370,17 @@ describe("tooldrawer CLI contract", () => {
     }
   });
 
+  it("gives the page of a tool that only the website has", async () => {
+    for (const typed of ["add-captions", "add_captions", "auto captions"]) {
+      for (const args of [[typed], ["help", typed], ["schema", typed]]) {
+        const { error } = assertValidJsonError(await runCli([...args, "--json"]), args.join(" "));
+        assert.equal(error.exitCode, 2);
+        assert.equal(error.message, `"${typed}" runs in the browser, not from a terminal.`);
+        assert.equal(error.hint, "Open https://tooldrawer.app/add-captions.");
+      }
+    }
+  });
+
   it("names the required version on an unsupported Node instead of a syntax error", async () => {
     const old = "data:text/javascript," + encodeURIComponent('Object.defineProperty(process, "versions", { value: { ...process.versions, node: "20.11.1" } });');
     const env = { NODE_OPTIONS: `--import=${old}` };
