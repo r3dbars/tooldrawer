@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { copyFile, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, normalize } from "node:path";
+import { delimiter, dirname, join, normalize, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { LOCAL_TOOLS } from "./catalog.mjs";
@@ -22,16 +22,21 @@ const WINDOWS = process.platform === "win32";
 const START_TIMEOUT_MS = 180_000; // npx may download the package first
 const inHome = (...parts) => join(homedir(), ...parts);
 
-// Clients this command can set up. `saved` is where a client with its own add
-// command keeps its servers. An older entry is updated there, since `claude mcp
-// add` refuses one and `codex mcp add` and `gemini mcp add` drop its environment.
-// `folder` exists once the app has run.
+// Clients this command can set up. `saved` is where a client keeps its servers
+// when it has its own add command or a variable that moves its settings. An older
+// entry is updated there, since `claude mcp add` refuses one and `codex mcp add`
+// and `gemini mcp add` drop its environment. `folder` exists once the app has run.
+// COPILOT_HOME replaces ~/.copilot. GEMINI_CLI_HOME replaces the home folder, so
+// .gemini is still inside it.
 const CLIENTS = {
   "claude-code": { saved: () => join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json") },
   codex: { saved: () => join(process.env.CODEX_HOME || inHome(".codex"), "config.toml") },
-  gemini: { saved: () => inHome(".gemini", "settings.json") },
+  gemini: { saved: () => join(resolve(process.env.GEMINI_CLI_HOME || homedir()), ".gemini", "settings.json") },
   cursor: { folder: () => inHome(".cursor") },
-  vscode: { folder: () => inHome(".vscode") },
+  vscode: {
+    folder: () => inHome(".vscode"),
+    saved: () => process.env.COPILOT_HOME ? join(resolve(process.env.COPILOT_HOME), "mcp-config.json") : settingsFile("vscode"),
+  },
   "claude-desktop": { folder: () => dirname(settingsFile("claude-desktop")) },
 };
 export const INSTALL_CLIENTS = Object.keys(CLIENTS);
@@ -63,6 +68,7 @@ async function readOrNull(file) {
 const OURS = { command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args] };
 // Keep what the person added, such as env. An entry that starts no command is another kind of server.
 const updated = (old, ours) => ({ ...(typeof old?.command === "string" ? old : {}), ...ours });
+const isToolList = (value) => Array.isArray(value) && value.every((name) => typeof name === "string");
 const withoutComments = (text) => text.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, "$1");
 
 const TOML_STRING = `"(?:[^"\\\\\n]|\\\\.)*"|'[^'\n]*'`;
@@ -102,12 +108,12 @@ async function planClient(id) {
   const add = { ...plan, status: "planned", command: local.command };
   const config = local.config ?? { mcpServers: { [LOCAL_NAME]: OURS } };
   const [[key, servers]] = Object.entries(config);
-  const ours = servers[LOCAL_NAME];
+  const ours = { ...servers[LOCAL_NAME] };
   // Follow a link, so a settings file kept in a dotfiles folder stays one.
   const saved = CLIENTS[id].saved?.() ?? settingsFile(id);
   const file = await realpath(saved).catch(() => saved);
   const refuse = (why, entry = JSON.stringify(config)) => ({
-    ...plan, file, status: "failed", message: `${why} Nothing was changed. Add this yourself: ${entry}`,
+    ...plan, file, status: "failed", message: `${why} Nothing was changed.${entry ? " Add this yourself: " + entry : ""}`,
   });
   let before;
   try {
@@ -134,14 +140,25 @@ async function planClient(id) {
       settings = JSON.parse(withoutComments(text));
     } catch {
       if (local.command && !text.includes(`"${LOCAL_NAME}"`)) return add;
+      // The entry may be in there with a shorter tools list, so never suggest replacing that.
+      if (ours.tools && text.includes(`"${LOCAL_NAME}"`)) {
+        return refuse(`${file} is not plain JSON. Fix the JSON and try again. If you already have a "tools" list there, keep yours.`, null);
+      }
       return refuse(`${file} is not plain JSON.`);
     }
   }
   const old = settings?.[key]?.[LOCAL_NAME];
   if (local.command && old === undefined) return add;
+  // Which tools an app may use is the person's choice. Keep their list, even an empty one.
+  if (ours.tools && old?.tools !== undefined) {
+    if (!isToolList(old.tools)) {
+      return refuse(`The tools setting for ${LOCAL_NAME} in ${file} is not a list of names.`, '"tools": ["speak"] to allow only speech, or a list of the tools you want');
+    }
+    ours.tools = old.tools;
+  }
   const entry = updated(old, ours);
   if (isDeepStrictEqual(old, entry)) return { ...plan, file, status: "current" };
-  if (!plain) return refuse(`${file} is not plain JSON.`);
+  if (!plain) return refuse(`${file} is not plain JSON.`, JSON.stringify({ [key]: { [LOCAL_NAME]: ours } }));
   if (!isObject(settings) || !isObject(settings[key] ?? {})) return refuse(`${file} does not have the expected layout.`);
   settings[key] = { ...settings[key], [LOCAL_NAME]: entry };
   const indent = /^[ \t]+(?=")/m.exec(before ?? "")?.[0] ?? "  ";
@@ -169,9 +186,12 @@ function describe(plan) {
 async function applyPlan(plan) {
   if (plan.command) {
     const [command, ...args] = plan.command.split(" ");
+    // The command runs in the home folder. A relative GEMINI_CLI_HOME must still mean the folder checked above.
+    const env = { ...process.env };
+    if (env.GEMINI_CLI_HOME) env.GEMINI_CLI_HOME = resolve(env.GEMINI_CLI_HOME);
     try {
       // Windows installs these commands as .cmd files, which need a shell. The arguments are fixed text.
-      await promisify(execFile)(command, args, { cwd: homedir(), shell: WINDOWS, timeout: 60_000 });
+      await promisify(execFile)(command, args, { cwd: homedir(), env, shell: WINDOWS, timeout: 60_000 });
     } catch (err) {
       throw new Error((err.stderr || err.stdout || err.message).trim().split("\n")[0]);
     }

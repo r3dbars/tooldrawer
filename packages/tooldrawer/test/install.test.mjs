@@ -30,10 +30,11 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
     await chmod(file, 0o755);
   }
   const calls = async () => (await read(path.join(home, "calls.log")).catch(() => "")).trim().split("\n").filter(Boolean);
+  let extraEnv, cwd;
   const run = (...args) => new Promise((resolve) => {
     // A strict umask must not strip permissions from an existing config.
     const child = execFile(process.execPath, ["--import=data:text/javascript,process.umask(0o077)", BIN, "install", ...args], {
-      cwd: home, timeout: 60_000, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+      cwd, timeout: 60_000, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...extraEnv },
     }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }));
     child.stdin.end();
   });
@@ -49,6 +50,8 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
   beforeEach(async () => {
     home = await realpath(await mkdtemp(path.join(os.tmpdir(), "td-install-")));
     bin = path.join(home, "bin");
+    extraEnv = {};
+    cwd = home;
     await mkdir(bin);
     cursorFile = path.join(home, ".cursor", "mcp.json");
     // The clients' npx command -> this checkout.
@@ -194,6 +197,124 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
     for (const [i, { backup }] of result.clients.entries()) assert.equal(await read(backup), before[i]);
     assert.deepEqual(await calls(), [LOCAL_MCP_COMMAND], "no client command dropped the env");
     assert.deepEqual((await json("--yes")).clients.map((c) => c.status), ["current", "current", "current"]);
+  });
+
+  // VS Code and Copilot CLI share this file. `tools` limits what they may use.
+  const COPILOT = clientSetup("vscode").local.config.mcpServers[NAME];
+  async function copilot(entry, dir = path.join(home, ".copilot")) {
+    const file = path.join(dir, "mcp-config.json");
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, typeof entry === "string" ? entry : JSON.stringify({ mcpServers: { [NAME]: entry } }));
+    return file;
+  }
+
+  it("leaves the VS Code tool list a person chose, even an empty one", async () => {
+    for (const tools of [["speak"], [], ["*"]]) {
+      const file = await copilot({ ...COPILOT, tools });
+      const before = await read(file);
+      const result = await json("vscode", "--yes");
+      assert.equal(result.clients[0].status, "current", JSON.stringify(tools));
+      assert.equal(await read(file), before);
+      assert.deepEqual(await readdir(path.dirname(file)), ["mcp-config.json"], "no backup without a change");
+    }
+  });
+
+  it("keeps a narrowed VS Code tool list when it updates the command, and says so first", async () => {
+    const old = { type: "stdio", command: "npx", args: ["-y", "tooldrawer@0.5.0", "mcp"], tools: ["speak"], env: { TD_SPEECH_DIR: "/audio" }, timeout: 5 };
+    const file = await copilot(old);
+    const before = await read(file);
+    const plan = await run("vscode", "--dry-run");
+    assert.ok(plan.stdout.includes('"tools":["speak"]'), "the plan shows the list it will save");
+    assert.ok(!plan.stdout.includes('"*"'));
+    assert.ok(!plan.stdout.includes("/audio"), "env values are not printed");
+    const result = await json("vscode", "--yes");
+    assert.deepEqual((await readJson(file)).mcpServers[NAME], { ...old, ...ENTRY });
+    assert.equal(await read(result.clients[0].backup), before);
+    assert.equal((await json("vscode", "--yes")).clients[0].status, "current");
+  });
+
+  it("does not widen VS Code access when it has to refuse", async () => {
+    // Comments: the entry to paste keeps the person's list and leaves out env.
+    const commented = `{ // mine\n "mcpServers": { "${NAME}": { "command": "node", "tools": ["speak"], "env": { "A": "secret" } } } }`;
+    let file = await copilot(commented);
+    let refused = await run("vscode", "--yes");
+    assert.equal(refused.code, 1);
+    assert.ok(refused.stdout.includes('"tools":["speak"]'));
+    assert.ok(!refused.stdout.includes('"*"') && !refused.stdout.includes("secret"));
+    assert.equal(await read(file), commented);
+
+    // Unreadable even without comments: say to keep the list, since we cannot see it.
+    const broken = `{ "mcpServers": { "${NAME}": { "command": "node", "tools": ["speak"], } } }`;
+    file = await copilot(broken);
+    refused = await run("vscode", "--yes");
+    assert.equal(refused.code, 1);
+    assert.match(refused.stdout, /If you already have a "tools" list there, keep yours\./);
+    assert.ok(!refused.stdout.includes('"*"'));
+    assert.equal(await read(file), broken);
+
+    // Not a list of names: we cannot tell what was meant. Copilot CLI skips an entry with a plain string.
+    for (const tools of ["speak", null, [1]]) {
+      file = await copilot({ ...COPILOT, tools });
+      const before = await read(file);
+      refused = await run("vscode", "--yes");
+      assert.equal(refused.code, 1);
+      assert.match(refused.stdout, /is not a list of names\. Nothing was changed/);
+      assert.ok(!refused.stdout.includes('"*"'));
+      assert.equal(await read(file), before);
+    }
+  });
+
+  it("uses COPILOT_HOME in place of ~/.copilot", async () => {
+    const other = await copilot({ command: "node", args: ["old.mjs"] });
+    const untouched = await read(other);
+    extraEnv.COPILOT_HOME = path.join(home, "custom copilot");
+    const file = path.join(extraEnv.COPILOT_HOME, "mcp-config.json");
+    assert.ok((await run("vscode", "--dry-run")).stdout.includes(file), "the plan names the real file");
+    assert.equal((await json("vscode", "--yes")).clients[0].status, "added");
+    assert.deepEqual((await readJson(file)).mcpServers, { [NAME]: COPILOT });
+    assert.equal((await json("vscode", "--yes")).clients[0].status, "current");
+    assert.equal(await read(other), untouched);
+
+    await copilot({ command: "node", args: ["old.mjs"], tools: ["speak"] }, extraEnv.COPILOT_HOME);
+    const before = await read(file);
+    const { backup } = (await json("vscode", "--yes")).clients[0];
+    assert.deepEqual((await readJson(file)).mcpServers[NAME].tools, ["speak"]);
+    assert.equal(path.dirname(backup), extraEnv.COPILOT_HOME);
+    assert.equal(await read(backup), before);
+
+    extraEnv.COPILOT_HOME = ""; // an empty value counts as unset
+    assert.equal((await json("vscode", "--dry-run")).clients[0].file, other);
+  });
+
+  it("uses GEMINI_CLI_HOME, and keeps env, trust and tool limits there", async () => {
+    // Like the real `gemini mcp add`: it replaces the whole entry in its own settings file.
+    await program("gemini", `mkdir -p "\${GEMINI_CLI_HOME:-$HOME}/.gemini"\necho '${JSON.stringify({ mcpServers: { [NAME]: ENTRY } })}' > "\${GEMINI_CLI_HOME:-$HOME}/.gemini/settings.json"`);
+    const added = async () => (await calls()).filter((call) => call.startsWith("gemini")).length;
+    // Gemini's own command runs in the home folder, so a relative value must not change meaning there.
+    cwd = path.join(home, "project");
+    const file = path.join(cwd, "custom", ".gemini", "settings.json");
+    for (const value of [path.join(cwd, "custom"), "custom"]) {
+      extraEnv.GEMINI_CLI_HOME = value;
+      await rm(cwd, { recursive: true, force: true });
+      await mkdir(cwd);
+      const first = await added();
+      assert.equal((await json("gemini", "--yes")).clients[0].status, "added");
+      assert.equal(await added(), first + 1);
+      const mine = { env: { TD_SPEECH_DIR: "/audio" }, trust: false, includeTools: ["speak"] };
+      const write = (entry) => writeFile(file, JSON.stringify({ theme: "dark", mcpServers: { [NAME]: entry } }));
+      await write({ ...ENTRY, ...mine });
+      const current = await read(file);
+      assert.equal((await json("gemini", "--yes")).clients[0].status, "current");
+      assert.equal(await read(file), current);
+
+      await write({ command: "npx", args: ["-y", "tooldrawer@0.5.0", "mcp"], ...mine });
+      const before = await read(file);
+      const { backup } = (await json("gemini", "--yes")).clients[0];
+      assert.deepEqual(await readJson(file), { theme: "dark", mcpServers: { [NAME]: { ...ENTRY, ...mine } } });
+      assert.equal(await read(backup), before);
+      assert.equal(await added(), first + 1, "gemini mcp add did not run again");
+    }
+    assert.deepEqual((await readdir(home)).sort(), ["bin", "calls.log", "project"], "no other folder is touched");
   });
 
   it("does not guess at an older entry it cannot rewrite", async () => {
