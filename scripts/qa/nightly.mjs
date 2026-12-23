@@ -1,8 +1,14 @@
 // Local browser journeys for the current catalog, run on a schedule (docs/browser-qa.md).
+//
+//   node scripts/qa/nightly.mjs [--list]    run them, or name them and run none
+//
+// Any other flag goes to Playwright unchanged.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { spawnSync } from "node:child_process";
+import { guardArgs } from "../args.mjs";
 import { TAG } from "./required.mjs";
 
+guardArgs(null, import.meta);
 const tools = TOOLS_CATALOG.filter(tool => tool.status === "live").map(({ id }) => id).join("|");
 const scenarios = [
   TAG + "\\b", // one real job per tool on the website and in a chat panel

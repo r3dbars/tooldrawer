@@ -21,6 +21,11 @@ const failures = [];
 const warnings = [];
 let checks = 0;
 
+await fetch(ORIGIN + "/health", { headers: { "X-ToolDrawer-Probe": "smoke" } }).catch(() => {
+  console.error(`Nothing answers at ${ORIGIN}. Start npm run dev first, or pass an address.`);
+  process.exit(1);
+});
+
 function check(condition, message) {
   checks++;
   if (!condition) failures.push(message);

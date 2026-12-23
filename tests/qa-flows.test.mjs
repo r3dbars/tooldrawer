@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,15 +137,19 @@ test("a spec that cannot load names itself and the build step, not just the fail
   assert.deepEqual(parseListReport(JSON.stringify({ suites: [] })), { suites: [] });
 });
 
-test("npm run qa passes every stop on as the one signal on which Playwright closes its server", async t => {
+test("npm run qa asks for a built page, and passes every stop on as the one signal on which Playwright closes its server", async t => {
   const root = mkdtempSync(join(tmpdir(), "qa-run-")) + "/";
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const dir of ["scripts/qa", "node_modules/@playwright/test"]) mkdirSync(root + dir, { recursive: true });
-  copyFileSync(new URL("../scripts/qa/run.mjs", import.meta.url), root + "scripts/qa/run.mjs");
+  for (const dir of ["scripts/qa", "scripts/loop", "src/worker", "node_modules/@playwright/test"]) mkdirSync(root + dir, { recursive: true });
+  for (const file of ["scripts/qa/run.mjs", "scripts/args.mjs", "scripts/loop/preflight.mjs"]) copyFileSync(new URL("../" + file, import.meta.url), root + file);
   writeFileSync(root + "scripts/qa/flows.mjs", `export const ROOT = ${JSON.stringify(root)}, CONFIG = "none", buildListing = null;`);
   // A stand-in for Playwright that says which signal reached it.
   writeFileSync(root + "node_modules/@playwright/test/cli.js",
     `for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { console.log(s); process.exit(130); }); console.log("runs"); setTimeout(() => {}, 30000);`);
+  const unbuilt = spawnSync(process.execPath, [root + "scripts/qa/run.mjs", "--list"], { encoding: "utf8" });
+  assert.deepEqual([unbuilt.status, unbuilt.stdout], [1, ""]);
+  assert.match(unbuilt.stderr, /the page is not built\. Fix: npm run build:ui/);
+  writeFileSync(root + "src/worker/html.generated.js", "");
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     const run = spawn(process.execPath, [root + "scripts/qa/run.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "";

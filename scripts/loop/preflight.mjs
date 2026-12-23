@@ -1,5 +1,5 @@
-// What a checkout needs before a long scoring run (`npm run score:candidate`, `npm run score:seed`)
-// can measure anything: checked in seconds, so a run never fails minutes in for a missing install.
+// What a checkout needs before a scoring or browser run can measure anything: checked in seconds, so
+// a run never fails minutes in for a missing install.
 // Every check returns the exact fix. File access is injectable so tests need no checkout.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -11,7 +11,7 @@ const fsDefault = {
 };
 
 // needs: "wrangler" (check), "package" (check's package tests, local-package), "models" (unit tests
-// that read pinned model files). `source` is the checkout the fix should run in when the
+// that read pinned model files), "page" (the browser specs import the built page). `source` is the checkout the fix should run in when the
 // dependencies are linked from elsewhere (a seed's temporary worktree).
 export function preflight(root, { needs = ["wrangler", "package", "models"], source = root, fs = fsDefault } = {}) {
   root = resolve(root); source = resolve(source);
@@ -45,6 +45,8 @@ export function preflight(root, { needs = ["wrangler", "package", "models"], sou
       problem: `the model cache ${dir} is missing or empty`,
       fix: `npm run models -- --cache   (in ${source})` });
   }
+  if (needs.includes("page") && !fs.exists(join(root, "src/worker/html.generated.js"))) problems.push({ need: "page",
+    problem: "the page is not built", fix: `npm run build:ui   (in ${source})` });
   return problems;
 }
 

@@ -19,6 +19,11 @@ const ORIGIN = new URL(BASE).origin;
 // QA run, so any log line it causes joins this run's output.
 const QA_RUN = currentQaRun();
 
+await fetch(BASE + "/health", { headers: { "X-ToolDrawer-Probe": "smoke" } }).catch(() => {
+  console.error(`Nothing answers at ${BASE}. Start npm run dev first, or pass an address.`);
+  process.exit(1);
+});
+
 function assert(condition, message) {
   if (!condition) {
     throw new Error(`Assertion failed: ${message}`);
