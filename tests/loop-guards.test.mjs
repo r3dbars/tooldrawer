@@ -12,7 +12,7 @@ import { toolOf } from "../scripts/bench/tool-metrics.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
 import { gateFor } from "../scripts/loop/gate-scores.mjs";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
-import { DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
+import { discoveryPrefix } from "../scripts/loop/collect.mjs";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const runSource = readFileSync("scripts/bench/run.mjs", "utf8");
@@ -62,9 +62,9 @@ test("contract: guard commands exist and run only the guard set", () => {
         assert.equal(t.check, "discovery");
         const set = /--set ([a-z0-9-]+)/.exec(t.score)?.[1];
         assert.ok(set && !SEALED_SETS.includes(set), `${t.id}: tunes on a training set, not ${set}`);
-        assert.ok(t.metric.startsWith(DISCOVERY_PREFIX[set]), `${t.id}: metric of set ${set}`);
+        assert.ok(t.metric.startsWith(discoveryPrefix(set)), `${t.id}: metric of set ${set}`);
         for (const s of SEALED_SETS) assert.ok(g.score.includes("--set " + s), `${t.id}: guard scores ${s}`);
-        assert.ok(SEALED_SETS.some(s => g.metric === DISCOVERY_PREFIX[s] + "top1_rate"), `${t.id}: ${g.metric}`);
+        assert.ok(SEALED_SETS.some(s => g.metric === discoveryPrefix(s) + "top1_rate"), `${t.id}: ${g.metric}`);
         assert.ok(!SEALED_SETS.some(s => t.score.includes("--set " + s)), `${t.id}: never tunes on a sealed set`);
       }
     }

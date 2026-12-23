@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromDiscovery, fromBench, fromMcpPerf, fromFleetHost, fromFleetSummary, fromLocalPackage, fromVoiceReceipt,
-  fromVoiceGate, store, main } from "../scripts/loop/collect.mjs";
+  fromVoiceGate, discoveryPrefix, store, main } from "../scripts/loop/collect.mjs";
 import { validateScore, readScores } from "../scripts/loop/contracts.mjs";
 
 const git = { commit: "abcdef1", dirty: false };
@@ -282,8 +282,7 @@ test("CLI: writes from files, and a missing or malformed file fails", () => {
   assert.ok(JSON.parse(logs[0]).records.length > 0);
 });
 
-test("every discovery set has a score prefix", async () => {
-  const { DISCOVERY_SETS } = await import("./discovery-sets.mjs");
-  const { DISCOVERY_PREFIX } = await import("../scripts/loop/collect.mjs");
-  for (const set of Object.keys(DISCOVERY_SETS)) assert.ok(set in DISCOVERY_PREFIX, `${set} needs a prefix in DISCOVERY_PREFIX`);
+test("a discovery set keeps the metric names its stored scores have", () => {
+  assert.deepEqual(["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-10"].map(discoveryPrefix),
+    ["", "holdout_", "holdout_v2_", "adversarial_dev_", "dev2_", "dev10_"]);
 });

@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { TARGETS, KINDS, validateTargets, validateTarget, commandRefs, targetScores, headroom, rankTargets,
   formatRanking, measureTargets, targetProgress, main } from "../scripts/loop/targets.mjs";
 import { pageAssets, staticImports, measurePage, pageScores, gzipBytes, assetsBinding, workerFetcher } from "../scripts/loop/page-bytes.mjs";
-import { fromMcpPerf, DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
+import { fromMcpPerf, discoveryPrefix } from "../scripts/loop/collect.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
 import { GROUPS } from "../scripts/bench/tool-metrics.mjs";
 import { unmappedThresholds } from "../scripts/bench/metric-bar.mjs";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const runSource = readFileSync("scripts/bench/run.mjs", "utf8");
@@ -47,7 +48,7 @@ test("catalog: every command, file and scope path exists", () => {
 
 test("catalog: metric names match what the scorers write", () => {
   // Discovery: per-tool rates from tests/discovery-bench.mjs, with the set's prefix.
-  const prefixes = Object.values(DISCOVERY_PREFIX);
+  const prefixes = Object.keys(DISCOVERY_SETS).map(discoveryPrefix);
   for (const t of TARGETS.filter(t => t.check === "discovery")) {
     assert.ok(prefixes.some(p => RegExp(`^${p}top[13]_rate$`).test(t.metric)), t.id);
   }
