@@ -224,6 +224,18 @@ test("server card and AI catalog match server.json", { skip: !generated && "run 
   assert.equal(catalog.entries[0].type, "application/mcp-server-card+json");
 });
 
+test("installers can read every skill description as one plain YAML value", () => {
+  const base = path.join(PUBLIC_DIR, ".well-known/agent-skills");
+  for (const { name, description } of JSON.parse(readFileSync(path.join(base, "index.json"), "utf8")).skills) {
+    const text = readFileSync(path.join(base, name, "SKILL.md"), "utf8");
+    const line = /^---\nname: [^\n]+\ndescription: ([^\n]+)\n---\n/.exec(text)?.[1];
+    assert.equal(line, description, name);
+    // The generator reads a single unquoted line. YAML parsers treat these
+    // as a nested mapping or comment and skip the skill or truncate its description.
+    assert.doesNotMatch(line, /:(?:\s|$)|(?:^|\s)#/, name);
+  }
+});
+
 test("agent skill: digest, description, every tool and call, valid commands", { skip: !generated && "run npm run build:ui first" }, async () => {
   const index = await (await get("/.well-known/agent-skills/index.json")).json();
   assert.equal(index.skills.length, 9);
