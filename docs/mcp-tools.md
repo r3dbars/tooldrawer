@@ -163,9 +163,9 @@ The local stdio server has a call with the same name and a different job:
 | Server | Arguments | What comes back |
 | --- | --- | --- |
 | Hosted (`/mcp`, `/mcp/claude`) | `{}` only. It takes no file or path. | A panel, or a `webUrl`. Nothing has been edited yet. |
-| Local stdio, [from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline` | A finished MP4 at `path`. Pass it to the local `transcribe` for a separate SRT file. |
+| Local stdio, [0.8.0 or later](agent-cli.md#remove-fillers-and-pauses-locally) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline` | A finished MP4 at `path`. Pass it to the local `transcribe` for a separate SRT file. |
 
-With `{}`, the local call returns the web link and makes no file. The local call is not in the published npm package yet. Neither one adds captions to the picture.
+With `{}`, the local call returns the web link and makes no file. The local call cuts fillers and long pauses only. Cutting chosen words needs the panel or the website. The hosted result also carries `localCli`, and its note says the same. Neither one adds captions to the picture.
 
 - **Two downloads on first use.** The editor is one file, `/edit-video-local-<hash>.js`, imported with a pinned SHA-256. The analysis worker, its libraries and their WebAssembly are in `/edit-video-runtime/`. The models are about 580 MB in all. They come from Hugging Face, except two small sound preprocessors inside a Python package on `https://files.pythonhosted.org`. That host is in `connectDomains` only, because the file is read as data and never run.
 - **Headers on `/edit-video-runtime/`.** [video-runtime.js](../src/worker/video-runtime.js) serves these files through the Worker (`run_worker_first` in `wrangler.toml`). Panels are on another origin, so they need `Access-Control-Allow-Origin: *`. The website page is cross-origin isolated, so the scripts it starts as threads need `Cross-Origin-Embedder-Policy: require-corp`. Only `?v=<this build>` is cached for good. The other names have no hash, so they revalidate with an ETag.

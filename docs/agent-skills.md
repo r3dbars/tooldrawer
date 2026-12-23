@@ -28,7 +28,7 @@ From a checkout, list skills with `npx skills add . --list`. To install only one
 
 Try “Take the ums and dead air out of talk.mp4, then make subtitles for the new video.” The agent needs three things from the [talking-head video skill](../public/.well-known/agent-skills/talking-head-video/SKILL.md):
 
-1. **Check that this copy can do it.** The npm package at 0.7.1 doesn't have the video command, and this checkout has the same version number. `tooldrawer schema edit-video` fails when it is missing. The command also needs desktop Chrome and downloads about 580 MB the first time. [Set it up from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) until a release has it.
+1. **Check that this copy can do it.** The npm package has the video command from 0.8.0. `tooldrawer schema edit-video` fails when it is missing. The command also needs desktop Chrome and downloads about 580 MB the first time. [See the setup and options](agent-cli.md#remove-fillers-and-pauses-locally).
 2. **Pass on the returned path.** The result's `path` is the saved MP4. It goes straight into `transcribe` as the input. Transcribing an MP4 needs ffmpeg. In this checkout the reply is a short receipt, so open the saved SRT to check the first and last cue.
 3. **Send word-by-word edits to the editor.** The local command cuts fillers and long pauses only. Cutting a chosen sentence happens in the browser or the hosted panel. The hosted `edit_video` call opens that panel and returns no file.
 

@@ -29,7 +29,7 @@ The sample says “Quick update before Friday. The launch is still on track, um,
 
 `edit-video` makes the same two cuts as **Clean up video** and saves an MP4. A local agent calls it as `edit_video` and can pass the result to `transcribe` for a separate SRT file. It never draws captions on the picture. There is no transcript to edit here, so use the browser when you want to choose the words.
 
-It is not in the published npm package yet. [Set it up from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) on a Mac or Windows computer with Google Chrome and H.264 and AAC encoding. The editor re-encodes the MP4, so large or HDR videos can change size or color range.
+It needs tooldrawer 0.8.0 or later from npm. [Run it](agent-cli.md#remove-fillers-and-pauses-locally) on a Mac or Windows computer with Google Chrome and H.264 and AAC encoding. The editor re-encodes the MP4, so large or HDR videos can change size or color range.
 
 The hosted `edit_video` call in Claude and ChatGPT is different. It opens the editor described above, and the person chooses the video there.
 

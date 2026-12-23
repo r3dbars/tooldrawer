@@ -6,7 +6,7 @@
       "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to add captions or cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:74ad9c4fa1b19d9b7e55205f54ab89cf8dc9009bd9ff72d550b3d5bcfcad89b0"
+      "digest": "sha256:cd1f2bfd11be1dbb883940c4cd0e1f3f7fa55d0da641b60d135b8c27678e672d"
     },
     {
       "name": "audio-cleanup",
@@ -62,7 +62,7 @@
       "description": "Cut the ums and long pauses out of one English talking-head video or a whole folder of them on this computer, save new MP4s, and make matching subtitles or transcripts when asked. Use for updates, lessons and interviews up to 30 minutes each.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/talking-head-video/SKILL.md",
-      "digest": "sha256:20fa1ea72030af6d59d612b892da798fa41edc61fee7dd0c9a4e8b6c851e34e7"
+      "digest": "sha256:e13ab2b56a8dec3a643783a71d1a8b2ce52100b47d2eada2dafa72fdc18d0a7c"
     }
   ]
 }

@@ -21,7 +21,7 @@ Add a step only when the goal needs it. For one file, use the single calls below
 
 ## Check this computer first
 
-- **The tool:** some published versions of ToolDrawer have no video command, and the version number does not tell you. Look for a local `edit_video` tool with an `inputPath` argument, or run `tooldrawer schema edit-video`. If both are missing, offer the browser link.
+- The local video command is available in npm 0.8.0 and later. Look for a local `edit_video` tool with an `inputPath` argument, or run `tooldrawer schema edit-video`. If both are missing, offer the browser link.
 - **Google Chrome** must support H.264 and AAC encoding. Use a Mac or Windows computer. Chrome runs in the background without a window. The output is re-encoded and large or HDR videos may be resized or converted to standard color.
 - **The first run** downloads about 580 MB of model files. Say so before you start. Run `tooldrawer cache prepare edit-video` before the first MCP call, because many clients stop waiting before a download that size ends. The video is not uploaded.
 - **ffmpeg** is needed only to transcribe the MP4 afterward.

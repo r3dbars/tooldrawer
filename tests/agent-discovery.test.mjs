@@ -163,6 +163,21 @@ test("the local video command edits a file and the hosted call only opens the ed
   }
 });
 
+test("every page that offers the local video command says it can't cut chosen words", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const scope = "The local command cuts ums and long pauses only. To cut chosen words, use the panel or the browser.";
+  for (const page of ["/llms.txt", "/llms-full.txt", "/edit-video.md"]) {
+    const text = await (await get(page)).text();
+    assert.ok(text.includes(LOCAL_CLI_EXAMPLES["edit-video"]), page);
+    assert.ok(text.includes(scope), page);
+  }
+  const index = await (await get("/llms.txt")).text();
+  assert.match(index, /`edit-video [^`]+` \(0\.8\.0 or later; ums and long pauses only\)/);
+  assert.match(index, /`edit-video` needs tooldrawer 0\.8\.0 or later/);
+  const entry = (await (await get("/tools.json")).json()).tools.find((tool) => tool.id === "edit-video");
+  assert.ok(entry.localRecipe.check.includes(scope) && entry.howToOpen.includes(scope));
+  assert.ok(!index.includes("tooldrawer batch") && !index.includes("tooldrawer add-captions"), "npm has neither");
+});
+
 // The skill's shell example runs as written, with stand-ins for npx and ffmpeg.
 test("the video skill hands the path it got back to the next step", async () => {
   const [, script] = /```sh\n([\s\S]+?)```/.exec(readFileSync(path.join(PUBLIC_DIR, skillPath(VIDEO_SKILL)), "utf8"));
@@ -277,12 +292,12 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   assert.doesNotMatch(skill, /tooldrawer@\d/, "skill follows the latest release");
 });
 
-test("the five local recipes match stdio schemas and link the output checks from each guide", { skip: !generated && "run npm run build:ui first" }, async () => {
+test("the six local recipes match stdio schemas and link the output checks from each guide", { skip: !generated && "run npm run build:ui first" }, async () => {
   const json = await (await get("/tools.json")).json();
   const index = await (await get("/llms.txt")).text();
   const full = await (await get("/llms-full.txt")).text();
   assert.ok(index.includes(`[Local stdio calls and output checks](${ORIGIN}/tools.json)`));
-  const expected = { voice: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale" };
+  const expected = { voice: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale", "edit-video": "edit_video" };
   const recipes = json.tools.filter(entry => entry.localRecipe);
   assert.deepEqual(Object.fromEntries(recipes.map(entry => [entry.id, entry.localRecipe.call.name])), expected);
   for (const { id, guideUrl, localRecipe, cliCommand } of recipes) {

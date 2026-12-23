@@ -55,7 +55,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Make a wide video vertical, 9:16 | `npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json` (not in every version, see below) | `reframe_video` | https://tooldrawer.app/reframe-video |
 | Subtitles for a video | `npx -y tooldrawer transcribe ./talk-edited.mp4 --format srt -o talk-edited.srt --json` (needs ffmpeg) | `transcribe_audio` (text only) | https://tooldrawer.app/transcribe |
 
-**Before a local video job.** Some published versions have no `edit-video` or `reframe-video`, and the version number does not tell you. `npx -y tooldrawer schema edit-video` or `npx -y tooldrawer schema reframe-video` fails when the command is missing. Then give the browser link. Both need Google Chrome with H.264 and AAC encoding on macOS or Windows and take videos up to 30 minutes.
+**Before a local video job.** npm added `edit-video` in 0.8.0. The `reframe-video` command needs a newer build than npm 0.8.1. `npx -y tooldrawer schema edit-video` or `npx -y tooldrawer schema reframe-video` fails when the command is missing. Then give the browser link. Both need Google Chrome with H.264 and AAC encoding on macOS or Windows and take videos up to 30 minutes.
 
 `edit-video` needs English speech and downloads about 580 MB on first use. Add `--keep-fillers` or `--keep-pauses` to skip one cleanup. For a video that also needs subtitles, edit first, then transcribe the `path` the edit returned.
 

@@ -31,9 +31,12 @@ const factLines = id => guideFacts(id).map(([label, value]) => `- ${label}: ${va
 
 const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
 // Published npm can trail the repository. Name the release a command needs.
-const CLI_SINCE = { upscale: "0.6.0" }; // minimum release
+const CLI_SINCE = { upscale: "0.6.0", "edit-video": "0.8.0" }; // minimum release
 const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
-  .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later. Check with \`npx -y tooldrawer --version\`.`).join(" ");
+  .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later.`).join(" ") + " Check with `npx -y tooldrawer --version`.";
+// The editor cuts any words a person picks. The local command makes only the automatic cuts.
+export const VIDEO_CLI_SCOPE = "The local command cuts ums and long pauses only. To cut chosen words, use the panel or the browser.";
+const VIDEO_CLI_NEEDS = "It needs Google Chrome, normally on a Mac or Windows computer, and downloads about 580 MB once.";
 const cliCommand = id => LOCAL_CLI_EXAMPLES[id].replace("npx -y tooldrawer ", "");
 
 // Only stdio reads local files. Hosted calls open panels with different arguments.
@@ -58,6 +61,10 @@ export const localRecipes = {
     call: { name: "upscale", arguments: { inputPath: "./photo.png", outputPath: "enlarged.png" } },
     check: "Check that each PNG dimension tripled and inspect fine edges at full size.",
   },
+  "edit-video": {
+    call: { name: "edit_video", arguments: { inputPath: "./talk.mp4", outputPath: "talk-edited.mp4" } },
+    check: `Play the MP4 and listen across each cut for a clipped word. ${VIDEO_CLI_SCOPE}`,
+  },
 };
 
 // The first screen an agent reads: what it is, the three ways in, and which call does the common jobs.
@@ -75,7 +82,7 @@ const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json" };
 function quickRow(site, [id, job]) {
   const t = catalogToolById.get(id);
   const cli = QUICK_CLI[id] ?? (LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "");
-  const local = cli ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later)` : "") : "Hosted or browser only";
+  const local = cli ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; ums and long pauses only" : ""})` : "") : "Hosted or browser only";
   return `| ${job} | ${hostedCall(t)} | ${local} | ${site}${t.path} |`;
 }
 const quickStart = site => `## Three ways to use it
@@ -112,7 +119,9 @@ Or run individual tools directly with structured \`--json\` output:
 ${LOCAL_CLI_COMMANDS_BLOCK}
 \`\`\`
 
-${CLI_SINCE_NOTE}`;
+${CLI_SINCE_NOTE}
+
+For \`edit-video\`: ${VIDEO_CLI_SCOPE} ${VIDEO_CLI_NEEDS}`;
 
 // Links an agent can write when nothing is connected. The page reads them in applyQueryPrefill
 // (src/ui/app.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
@@ -296,7 +305,7 @@ function renderToolMarkdown(tool, site, level) {
   }
   const localCli = LOCAL_CLI_EXAMPLES[id];
   const localSection = localCli
-    ? `\n${level}# Run locally from a terminal or coding agent\n\nRun directly on local files with zero API keys or uploads (model weights cache in \`~/.cache/tooldrawer\`), or connect via local stdio MCP (\`${LOCAL_MCP_COMMAND}\`):\n\n\`\`\`sh\n${localCli}\n\`\`\`\n`
+    ? `\n${level}# Run locally from a terminal or coding agent\n\nRun directly on local files with zero API keys or uploads (model weights cache in \`~/.cache/tooldrawer\`), or connect via local stdio MCP (\`${LOCAL_MCP_COMMAND}\`):\n\n\`\`\`sh\n${localCli}\n\`\`\`\n${id === "edit-video" ? `\n${VIDEO_CLI_SCOPE} ${VIDEO_CLI_NEEDS}\n` : ""}`
     : "";
   const recipe = localRecipes[id];
   const stdioSection = recipe

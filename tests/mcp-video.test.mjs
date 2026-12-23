@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { videoRuntime } from "../src/worker/video-runtime.js";
+import { LOCAL_CLI_EXAMPLES } from "../src/connectors.js";
 import { canEditVideo } from "../src/tools/edit-video/support.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 
@@ -28,7 +29,9 @@ test("edit_video opens its panel and says nothing has run", async () => {
     assert.match(note, /580 MB/);
     assert.match(note, /Save video/);
     assert.match(note, /desktop browser/);
-    assert.ok(!("localCli" in rest), "no command line version to offer");
+    // An agent that follows localCli must know it can't cut the words a person chose.
+    assert.equal(rest.localCli, LOCAL_CLI_EXAMPLES["edit-video"]);
+    assert.match(note, /local command cuts ums and long pauses only\. To cut chosen words, use the panel or the browser\..*run localCli instead\.$/);
     assert.ok(result._meta.ui.resourceUri);
     assert.deepEqual((await call("open_tool", { tool_id: "edit-video" }, path)).result.structuredContent, result.structuredContent);
   }
@@ -43,10 +46,11 @@ test("edit_video takes no file, path or link, and never repeats one", async () =
   }
 });
 
-test("a mistaken call name gets advice with no missing command", async () => {
+test("a mistaken call name gets the hosted call and the local command", async () => {
   const { error } = await call("edit-video", {});
   assert.match(error.message, /the call is edit_video/);
-  assert.doesNotMatch(error.message, /undefined|terminal/);
+  assert.ok(error.message.endsWith("run " + LOCAL_CLI_EXAMPLES["edit-video"]), error.message);
+  assert.doesNotMatch(error.message, /undefined/);
 });
 
 test("panels may load the worker and its models, and PyPI only as data", async () => {

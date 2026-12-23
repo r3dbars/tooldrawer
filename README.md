@@ -112,7 +112,15 @@ Play `kite.wav` and compare it with the transcript. You should see “The red ki
 
 The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the website tools. Add Captions is available through the website or a hosted panel. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
 
-The `edit-video` command isn’t on npm yet. From a source checkout, it cuts the ums and long pauses out of an English video and saves an MP4. Your agent can pass that file to `transcribe` for a separate subtitle file. [Set up `edit-video`](docs/agent-cli.md#edit-video-from-a-source-checkout). The same checkout has `reframe-video`, which saves a vertical 9:16 MP4 of a wide video.
+To cut the ums and long pauses out of an English video, use version 0.8.0 or later with Google Chrome on a Mac or Windows computer.
+
+```sh
+npx -y tooldrawer edit-video talk.mp4 -o talk-edited.mp4
+```
+
+The first run downloads about 580 MB. Your agent can pass the new MP4 to `transcribe` for a separate subtitle file. To choose which words to cut, use the [browser editor](https://tooldrawer.app/edit-video). [See the `edit-video` options](docs/agent-cli.md#remove-fillers-and-pauses-locally).
+
+From a source checkout you can also [turn a wide video into a vertical MP4](docs/agent-cli.md#reframe-video-local) with `reframe-video`.
 
 If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs from npm with one command. Your agent may pass results back to its provider.
 

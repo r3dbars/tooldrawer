@@ -26,7 +26,7 @@ Use these seven questions to decide what to build and [how to check it](tool-qua
 
 “Transcribe the last 18 months of meetings.” The target is one local job for 100 recordings. Save the transcripts, report which files need attention and stop there. If the person later asks when a deadline changed, the agent can request just the relevant passages. This keeps hours of speech and text out of the agent's context until needed.
 
-These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. The source checkout has Remove Fillers & Pauses, batches and short replies. npm 0.7.1 has none of them.
+These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. The source checkout has Remove Fillers & Pauses, batches and short replies. npm 0.8.1 has only the first.
 
 ### The six local tools against these rules
 

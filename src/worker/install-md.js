@@ -19,14 +19,14 @@ const RESULTS = {
 };
 // In the source but not in the npm package these pages install. Empty this once npm has the command,
 // and update the table and note in public/install.html with it.
-export const NOT_ON_NPM = ["edit-video", "reframe-video"];
+export const NOT_ON_NPM = ["reframe-video"];
 export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
   const tool = TOOLS_CATALOG.find(t => t.id === id);
   return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: NOT_ON_NPM.includes(id) ? null : localRecipes[id]?.call.name ?? null };
 });
 // A tool the npm package has no command for.
 const NO_LOCAL = "No local command";
-export const VIDEO_NOTE = "Remove Fillers & Pauses and Reframe Video need Chrome on a computer. Their local commands aren’t in the npm package yet, so open them in chat or on the website.";
+export const VIDEO_NOTE = "Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses only and downloads about 580 MB on first use. Use a Mac or Windows computer. To choose which words to cut, open it in chat or on the website. Reframe Video also needs desktop Chrome. Its local command requires a source checkout.";
 
 const block = (language, text) => "```" + language + "\n" + text + "\n```";
 const steps = list => list.map((step, i) => `${i + 1}. ${step}`).join("\n");

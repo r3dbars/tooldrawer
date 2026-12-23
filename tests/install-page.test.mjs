@@ -239,7 +239,7 @@ test("the tool table matches both servers' catalogs", () => {
   assert.deepEqual(rows, INSTALL_TOOLS);
   assert.deepEqual(rows.map((row) => row.path.slice(1)).sort(), Object.keys(websiteApps).sort());
   // The install page only lists commands available in the published package.
-  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/edit-video", "/add-captions", "/reframe-video"]);
+  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/add-captions", "/reframe-video"]);
   assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName).sort());
 });
 

@@ -27,7 +27,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { BRAND, TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
 import { retiredTool } from "../tools/tool-names.js";
-import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
+import { VIDEO_CLI_SCOPE, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { installMarkdown } from "./install-md.js";
 import { serverCard } from "./server-card.js";
 import { acceptsBrotli, prefersMarkdown } from "./accept.js";
@@ -321,7 +321,7 @@ for (const tool of CALLABLE_TOOLS) {
     const extra = {
       ...(tool.name === "read_aloud" ? { text: TEXT_OUT, voice: outStr("Voice ID.") } : {}),
       ...(TEXT_CAPABLE_TOOL_IDS.has(id) ? { text: TEXT_OUT } : {}),
-      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: CLI_OUT } : {}),
+      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: id === "edit-video" ? outStr("Terminal command for the automatic cuts only.") : CLI_OUT } : {}),
     };
     tool.outputSchema = Object.keys(extra).length ? panelOutput(extra) : PANEL_OUTPUT;
   }
@@ -381,7 +381,7 @@ for (const tool of LIVE_TOOLS) {
         : tool.id === "add-captions"
         ? "Choose a video in the panel or try the sample. English speech up to 30 minutes. First use downloads about 547 MB. Choose a style, check the words and select Save video. Captions are permanent in the copy. If chat blocks video, share webUrl for desktop Chrome."
         : tool.id === "edit-video"
-        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser."
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser. " + VIDEO_CLI_SCOPE
         : tool.id === "reframe-video"
         ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
@@ -533,7 +533,7 @@ function toolWebUrl(tool, origin) {
 function howToOpenText(tool) {
   const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
   if (!tool?.mcpToolName) return `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`;
-  return `Call ${tool.mcpToolName} directly, or ${viaOpen}.`;
+  return `Call ${tool.mcpToolName} directly, or ${viaOpen}.${tool.id === "edit-video" ? " " + VIDEO_CLI_SCOPE : ""}`;
 }
 
 function howToOpen(tool) {

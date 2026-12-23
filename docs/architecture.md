@@ -42,7 +42,7 @@ For files in the [model manifest](../src/tools/model-files.json), [delivery](../
 
 Image Upscaler takes a different path. Its [browser worker](../src/tools/compact-worker.js) caches by a URL pinned to a Hugging Face revision. Its [Node loader](../packages/tooldrawer/src/core/assets.mjs) has a [separate digest pin](../packages/tooldrawer/src/core/origin-models.json). See [model delivery](model-delivery.md) before changing either.
 
-Remove Fillers & Pauses keeps its own pins. Its [worker](../src/tools/edit-video/worker.js) fetches each model from Hugging Face or PyPI, checks the hash and saves it in the browser. There is no mirror copy. See [how it finds a cut](edit-video.md#how-it-finds-a-cut). Reframe Video works the same way with [its own pins](reframe-video.md#model-files).
+Remove Fillers & Pauses keeps its own pins. Its [worker](../src/tools/edit-video/worker.js) fetches each model from Hugging Face or PyPI, checks the hash and saves it in the browser. There is no mirror copy. The [`edit-video` command](agent-cli.md#remove-fillers-and-pauses-locally) uses the same pins and makes the automatic cuts only. See [how it finds a cut](edit-video.md#how-it-finds-a-cut). Reframe Video works the same way with [its own pins](reframe-video.md#model-files).
 
 ## Why a sample can play so quickly
 

@@ -224,17 +224,31 @@ test("README, package README, llms-install.md, docs and /install match the catal
   }
 });
 
-test("setup never says the npm release has a command it lacks", () => {
-  assert.deepEqual(NOT_ON_NPM, ["edit-video", "reframe-video"]);
+test("setup offers the commands npm has and none it lacks", () => {
+  // npm 0.8.0 and 0.8.1 have edit-video. Neither has batch or a captions command.
+  assert.deepEqual(NOT_ON_NPM, ["reframe-video"]);
+  const local = (id) => INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local;
+  assert.equal(local("edit-video"), "edit_video");
+  assert.equal(local("add-captions"), null);
+  const guides = [...DOCS, "docs/edit-video.md", "docs/reframe-video.md", "docs/mcp-tools.md", "docs/agent-skills.md", "docs/app-design.md", "docs/architecture.md"];
   for (const id of NOT_ON_NPM) {
     assert.ok(LOCAL_TOOLS.some((tool) => tool.id === id), `${id} is in this checkout`);
-    assert.equal(INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local, null, id);
-    for (const file of [...DOCS, "docs/edit-video.md", "docs/reframe-video.md", "docs/mcp-tools.md"]) {
-      assert.doesNotMatch(read(file), new RegExp(`npx [^\\n\`]*tooldrawer(?:@latest)? (?:cache prepare )?${id}`), `${file}: npx can't run ${id}`);
+    assert.equal(local(id), null, id);
+  }
+  for (const file of guides) {
+    const text = read(file);
+    for (const line of text.split("\n").filter((line) => /edit[-_]video|Remove Fillers/.test(line))) {
+      assert.doesNotMatch(line, /(?:n[’']t|not) (?:on|in) (?:the )?(?:published )?npm(?: package)? yet/, `${file}: npm has edit-video`);
+      assert.doesNotMatch(line, /npx [^`]*tooldrawer(?:@latest)? edit-video[^`]* --full/, `${file}: npm has no --full`);
+    }
+    // The package README tells people to try `batch --help` first, because it ships with every release.
+    for (const id of [...NOT_ON_NPM, "add-captions", ...(file === "packages/tooldrawer/README.md" ? [] : ["batch"])]) {
+      assert.doesNotMatch(text, new RegExp(`npx [^\\n\`]*tooldrawer(?:@latest)? (?:cache prepare )?${id}`), `${file}: npx can't run ${id}`);
     }
   }
   const page = installMarkdown("https://tooldrawer.app");
   assert.ok(page.includes(VIDEO_NOTE) && read("public/install.html").includes(VIDEO_NOTE));
+  assert.match(VIDEO_NOTE, /local command cuts ums and long pauses only.*choose which words to cut, open it in chat or on the website/);
   // It ships inside the package, so it can't name a release. It says how to check instead.
   const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];
   for (const title of ["Clean up a video", "Make a wide video vertical"]) {
@@ -244,13 +258,13 @@ test("setup never says the npm release has a command it lacks", () => {
   assert.match(shipped("Clean up a video"), /your release doesn't include it/);
 });
 
-test("the Remove Fillers & Pauses guide sets up a checkout, then hands the MP4 to transcribe", async () => {
+test("the Remove Fillers & Pauses guide runs from npm or a checkout, then hands the MP4 to transcribe", async () => {
   const guide = read("docs/agent-cli.md").split("### 6. Remove Fillers & Pauses")[1].split("\n## ")[0];
   const setup = ["npm ci\n", "npm ci --prefix packages/tooldrawer\n", "npm run build:video-cli\n"].map((line) => guide.indexOf(line));
   assert.ok(setup.every((at, i) => at > (setup[i - 1] ?? 0)), "the setup lines come in order");
 
   // Every command parses. --help stops it before any work.
-  const commands = [...guide.matchAll(/^node packages\/tooldrawer\/bin\/tooldrawer\.mjs (.+)$/gm)].map((m) => m[1].split(" "));
+  const commands = [...guide.matchAll(/^(?:node packages\/tooldrawer\/bin\/tooldrawer\.mjs|npx -y tooldrawer) (.+)$/gm)].map((m) => m[1].split(" "));
   const sink = { write: () => true };
   for (const argv of commands) assert.equal(await runCli([...argv, "--help"], { stdout: sink, stderr: sink }), 0, argv.join(" "));
   const [edit, transcribe] = ["edit-video", "transcribe"].map((name) => commands.find(([command]) => command === name));

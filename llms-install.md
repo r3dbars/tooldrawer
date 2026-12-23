@@ -31,9 +31,9 @@ codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tool
 gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
-Look for the five calls shared with this checkout, `speak`, `transcribe`, `cutout`, `clean_audio` and `upscale`. `upscale` needs version 0.6.0 or later. Models download once on first use and cache in `~/.cache/tooldrawer`. ToolDrawer processes files on that computer. The client receives the tool result and may share it with its provider.
+Look for the six calls shared with this checkout, `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale` and `edit_video`. `upscale` needs version 0.6.0 or later and `edit_video` needs 0.8.0 or later. `edit_video` also needs Google Chrome and cuts ums and long pauses only. To cut chosen words, use the [browser editor](https://tooldrawer.app/edit-video). Models download once on first use and cache in `~/.cache/tooldrawer`. ToolDrawer processes files on that computer. The client receives the tool result and may share it with its provider.
 
-To check the install, list the server's tools and confirm all five appear. If the client says disconnected or timed out, the download may still be running. Wait a minute and check again. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. Version 0.6.0 replaces an existing output file, and even the input file if you give the same path. Always use a new output name.
+To check the install, list the server's tools and confirm all six appear. If the client says disconnected or timed out, the download may still be running. Wait a minute and check again. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. Version 0.6.0 replaces an existing output file, and even the input file if you give the same path. Always use a new output name.
 
 The same tools run without an MCP client. This round trip makes a voiceover and reads it back:
 
