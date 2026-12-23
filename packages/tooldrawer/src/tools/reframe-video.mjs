@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
+import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
 import {
   computeAnalysisKey,
@@ -105,11 +106,7 @@ export function pageError({ message, code, plain } = {}) {
 
 /** Why Chrome could not be opened. */
 export function launchError(cause) {
-  if (/distribution '.*' is not (found|supported)/.test(String(cause?.message))) {
-    return unsupportedError("Reframe Video needs Google Chrome on this computer.",
-      `Install it from https://www.google.com/chrome and run the command again, or use ${WEB}.`);
-  }
-  return coded(new ToolError("Google Chrome could not start.", { hint: `Update Chrome and try again, or use ${WEB}.`, cause }), "worker_failed");
+  return chromeLaunchError("reframe-video", cause);
 }
 
 /** True for the reframer's own server and for data the page made itself. */
@@ -213,13 +210,6 @@ const progressMessage = (fraction, needsAnalysis, reused, analyzeOnly) => fracti
   : needsAnalysis && !reused && fraction < 0.7 ? "Finding scenes and people"
   : "Making the vertical video";
 
-async function loadChromium() {
-  try {
-    return (await import("playwright-core")).chromium;
-  } catch (cause) {
-    throw new ToolError("The video reframer is not installed completely.", { hint: "Reinstall the tooldrawer package.", cause });
-  }
-}
 const loadServer = async () => (await import("../core/reframe-server.mjs")).startReframeServer;
 
 // Waits for cleanup, but never forever.
@@ -353,7 +343,7 @@ export async function reframeVideo({
   let launching, starting;
   try {
     tell({ stage: "start", message: "Opening Chrome in the background" });
-    const chromium = parts.chromium ?? await loadChromium();
+    const chromium = parts.chromium ?? await loadChrome("reframe-video");
     stop.signal.throwIfAborted();
     // Chrome first: without it there is no reason to download the models. An
     // empty path means a new temporary profile, deleted on close. Unlike a

@@ -57,6 +57,26 @@ test("tells no Chrome from a Chrome that did not start", async () => {
   await assert.rejects(checkVideoSupport({ ...browser(), signal: AbortSignal.abort() }), { name: "AbortError" });
 });
 
+test("a missing Linux Chrome leaves no profile and explains the AAC requirement for both tools", async () => {
+  const { loadChrome } = await import("../src/core/chrome.mjs");
+  for (const tool of ["edit-video", "reframe-video"]) {
+    await assert.rejects(loadChrome(tool, "linux", (path) => {
+      assert.equal(path, "/opt/google/chrome/chrome");
+      return false;
+    }), (error) => {
+      assert.equal(error.code, "unsupported");
+      assert.match(error.message, tool === "edit-video" ? /Remove Fillers & Pauses/ : /Reframe Video/);
+      assert.match(error.hint, /Linux.*AAC/);
+      assert.match(error.hint, /Mac or Windows/);
+      assert.ok(error.hint.includes("https://tooldrawer.app/" + tool));
+      return true;
+    });
+  }
+  // A real Linux installation still gets to prove whether it can encode.
+  const available = await loadChrome("edit-video", "linux", () => true);
+  assert.equal(typeof available.launchPersistentContext, "function");
+});
+
 test("cache prepare edit-video asks Chrome before downloading, unless told not to", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "td-video-check-"));
   const saved = { TOOLDRAWER_CACHE_DIR: process.env.TOOLDRAWER_CACHE_DIR, QA_MODEL_DIR: process.env.QA_MODEL_DIR };

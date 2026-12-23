@@ -3,9 +3,8 @@
 // not only on the system: Chrome for Linux usually has no AAC encoder. It opens
 // with no window, an empty temporary profile and no way to reach the network.
 // No model and no video is involved.
-import { ToolError, unsupportedError } from "./errors.mjs";
-import { launchError } from "../tools/edit-video.mjs";
-import { launchError as reframeLaunchError } from "../tools/reframe-video.mjs";
+import { unsupportedError } from "./errors.mjs";
+import { chromeLaunchError, loadChrome } from "./chrome.mjs";
 
 const PAGE = "https://localhost/"; // Answered below. Encoders need a secure address.
 const START_MS = 12_000, ASK_MS = 5000, CLOSE_MS = 3000;
@@ -41,7 +40,7 @@ export async function checkVideoSupport({ signal, chromium, tool = "edit-video" 
   signal?.throwIfAborted();
   let context;
   try {
-    chromium ??= (await import("playwright-core")).chromium;
+    chromium ??= await loadChrome(tool);
     context = await chromium.launchPersistentContext("", {
       channel: "chrome", headless: true, chromiumSandbox: true, serviceWorkers: "block", timeout: START_MS,
       args: ["--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND"],
@@ -60,10 +59,7 @@ export async function checkVideoSupport({ signal, chromium, tool = "edit-video" 
       "Run the video commands with Google Chrome on a Mac or Windows computer.") };
   } catch (cause) {
     signal?.throwIfAborted();
-    if (cause?.code === "ERR_MODULE_NOT_FOUND") {
-      return { chrome: "failed", error: new ToolError("The video editor is not installed completely.", { hint: "Reinstall the tooldrawer package.", cause }) };
-    }
-    const error = (tool === "reframe-video" ? reframeLaunchError : launchError)(cause);
+    const error = chromeLaunchError(tool, cause);
     return { chrome: error.code === "unsupported" ? "missing" : "failed", error };
   } finally {
     if (context) await within(CLOSE_MS, context.close()).catch(() => {});
