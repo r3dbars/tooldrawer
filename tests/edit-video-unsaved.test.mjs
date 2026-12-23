@@ -22,6 +22,7 @@ registerHooks({
 const { mountDrawer } = await import("../src/tools/studio.js");
 const { finishedFiles } = await import("../src/tools/edit-video.js");
 const { actionsFor } = await import("../src/ui/craft/actions.js");
+const { colorSaveLabel } = await import("../src/tools/local-vision.js");
 const { onDiagnostic } = await import("../src/ui/metrics.js");
 
 const picture = new Proxy({}, { get: (_, name) => () => name === "measureText" ? { width: 1 } : undefined, set: () => true });
@@ -295,7 +296,7 @@ test("every step says the length before and after it, even when both are 0:18", 
   assert.equal(note(), "Redone. Now 0:18.2 (was 0:18.9).");
 });
 
-test("the command menu offers Save video only while it can be pressed", t => {
+test("the command menu offers a tool's Save buttons only while they can be pressed", t => {
   const old = globalThis.getComputedStyle;
   globalThis.getComputedStyle = () => ({ visibility: "visible" });
   t.after(() => { globalThis.getComputedStyle = old; });
@@ -304,8 +305,7 @@ test("the command menu offers Save video only while it can be pressed", t => {
     querySelectorAll: query => query.includes(".td-keys") ? keys : [] }).map(({ name }) => name);
   assert.deepEqual(menu(key("Save video"), key("Delete"), key("Remove fillers")), ["Save video"]);
   assert.deepEqual(menu(key("Save video", true)), []);
-  // Background Remover names its second save button after the color a person picked.
-  for (const color of ["white", "dark"]) assert.deepEqual(menu(key(`Save with ${color} background`)), [`Save with ${color} background`]);
+  for (const color of ["white", "dark"]) assert.deepEqual(menu(key(colorSaveLabel(color))), [colorSaveLabel(color)]);
 });
 
 let later = 0;

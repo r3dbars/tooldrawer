@@ -339,6 +339,9 @@ export function upscaleOffer(width, height) {
   return { scale, w: Math.max(1, Math.floor(width * scale)), h: Math.max(1, Math.floor(height * scale)) };
 }
 
+// The command menu (../ui/craft/actions.js) finds the button by these words.
+export const colorSaveLabel = color => `Save with ${color} background`;
+
 export async function cutout(ctx, file) {
   // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
   // largest canvas Safari allows.
@@ -497,7 +500,7 @@ export async function cutout(ctx, file) {
     stage.style.background = color;
     stage.style.border = index === 1 ? "1px solid var(--line, #e2ddd5)" : "1px solid transparent";
     exportButton.hidden = !color;
-    if (color) exportButton.textContent = "Save with " + (index === 1 ? "white" : "dark") + " background";
+    if (color) exportButton.textContent = colorSaveLabel(index === 1 ? "white" : "dark");
     feedback.textContent = "";
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
   }
