@@ -224,7 +224,15 @@ test("the footer says where ToolDrawer is listed, after setup", () => {
 
 test("the page says what ToolDrawer is to search engines and link previews", () => {
   assert.match(html, /<title>Free MCP server for text to speech and transcription \| ToolDrawer<\/title>/);
-  assert.ok(html.indexOf(`<p class="lede">${INSTALL_LEDE}</p>`) < html.indexOf('role="tablist"'), "the answer comes before the setup");
+  const jobs = {
+    voice: "text to speech", transcribe: "transcription", "clean-audio": "audio cleanup", cutout: "background removal", upscale: "image upscaling",
+    "add-captions": "captions", "edit-video": "video editing", "reframe-video": "video reframing",
+  };
+  assert.deepEqual(Object.keys(jobs).sort(), Object.keys(websiteApps).sort());
+  for (const [id, job] of Object.entries(jobs)) assert.ok(INSTALL_LEDE.includes(job), `the opening line leaves out ${id}`);
+  const lede = html.indexOf(`<p class="lede">${INSTALL_LEDE}</p>`);
+  assert.ok(lede > 0, "public/install.html and INSTALL_LEDE say the same");
+  assert.ok(lede < html.indexOf('role="tablist"'), "the answer comes before the setup");
   const meta = (key) => decode(html.match(new RegExp(`<meta (?:name|property)="${key}" content="([^"]+)">`))?.[1] ?? "");
   assert.equal(meta("og:url"), "https://tooldrawer.app/install");
   assert.equal(meta("og:type"), "website");
