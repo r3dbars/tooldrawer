@@ -262,7 +262,7 @@ test("asset, transfer and the webgl backend are bounded labels in basic and deta
   assert.ok(!validEvent(errorEvent({ asset: "my-voice.bin" })));
   assert.ok(!validEvent(errorEvent({ transfer: "https" })));
   assert.ok(!validEvent(errorEvent({ backend: "webgl2" })));
-  for (const code of ["webgl_unavailable", "webgl_context_lost", "seek_failed"])
+  for (const code of ["webgl_unavailable", "webgl_context_lost"])
     assert.ok(validEvent(errorEvent({ err_code: code })), code);
   for (const name of ["FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError"]) assert.ok(validEvent(errorEvent({ err_name: name })), name);
 });

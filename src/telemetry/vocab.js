@@ -16,7 +16,7 @@ export const ERROR_NAMES = [
   "NotSupportedError", "InvalidStateError", "QuotaExceededError", "SecurityError", "DataError",
   "EncodingError", "OperationError", "UnknownError", "OverconstrainedError", "DataCloneError",
   "InvalidAccessError", "TransactionInactiveError", "ConstraintError", "VersionError", "ReadOnlyError",
-  "InvalidCharacterError", "SyntaxErr",
+  "InvalidCharacterError",
   // WebAssembly
   "CompileError", "LinkError", "RuntimeError",
   // WebGPU
@@ -55,7 +55,7 @@ export const ERROR_CODES = [
   "not_supported", "invalid_state", "unknown",
   // Appended. Keep the order above stable.
   "blocked_by_client", "module_load_failed",
-  "webgl_unavailable", "webgl_context_lost", "seek_failed",
+  "webgl_unavailable", "webgl_context_lost",
   // Local package: a command's arguments or input were not usable.
   "invalid_input",
   // A media element failed with no MediaError code; a same-origin script error
@@ -149,15 +149,15 @@ export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other", "none
 export const ASSET_KINDS = ["weights", "tokenizer", "lexicon", "voice", "runtime", "other"];
 export const TRANSFER_KINDS = ["stream", "native", "gzip", "parts", "cache", "other"];
 // Which Kokoro file served the model (`compact`): the compact file (`used`),
-// browser storage (`cached`), or why the original downloaded. `guard` comes
-// only from older builds.
+// browser storage (`cached`), or why the original downloaded. `guard` is for
+// a page that keeps the original on purpose. None does today.
 export const COMPACT_OUTCOMES = ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory", "patch_stalled"];
 
 // Time to first value: the first useful result after a person's input.
 // `ttfv` event action and `ttfv_stage` field.
 export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "other"];
 // How that input arrived (`input_kind`).
-export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"];
+export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "paste", "other"];
 
 export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm", "imagination", "google", "microsoft", "other", "none"];
 
@@ -171,15 +171,14 @@ export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason };
 // model-labels.js. `tooldrawer-js` is the in-repo JavaScript engine (Kokoro,
 // Moonshine), whose version is the app build. `model_variant` is the weight
 // file the session loaded: its dtype, `compact` for a decoded compact
-// download, `mixed` when one session loads files of two precisions (EdgeTAM:
-// FP16 encoder, Q4F16 decoder) and `bundled` when the weights are compiled
-// into the runtime package, so the package version is the only choice.
+// download and `bundled` when the weights are compiled into the runtime
+// package, so the package version is the only choice.
 // The story shell only tracks navigation. Its embedded panel runs the
 // models in a separate bundle with the complete revision table.
 const REVS = typeof __STORY_SHELL__ !== "undefined" ? {} : Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
 export const MODEL_REV_LABELS = [...new Set(Object.values(REVS)), "other"];
 export const RUNTIMES = [...Object.values(RUNTIME_LABELS), "tooldrawer-js", "other"];
-export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "mixed", "bundled", "other"];
+export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "compact", "bundled", "other"];
 // The three labels for one load: a manifest key or a source pin key (see
 // SOURCE_REVS), a variant and a pinned `package@version` (or `tooldrawer-js`).
 // Unknown keys leave a label out.

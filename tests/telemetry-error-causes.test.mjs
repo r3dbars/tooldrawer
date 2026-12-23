@@ -65,7 +65,7 @@ test("a media element's MediaError classifies by its number, never as unknown", 
     assert.equal(mediaErrorCode(Number(code)), expected);
   }
   // A fixed code we set still wins over the number.
-  assert.equal(classifyError({ name: "MediaError", code: "seek_failed" }), "seek_failed");
+  assert.equal(classifyError({ name: "MediaError", code: "autoplay_blocked" }), "autoplay_blocked");
 });
 
 test("every catch site has a fixed id and a fallback code from the error vocabulary", () => {

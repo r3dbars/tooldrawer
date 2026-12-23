@@ -112,7 +112,7 @@ test("schema: ttfv is a basic event with bounded stage, input kind and timings",
   assert.deepEqual(eventSchema.options.ttfv_stage, TTFV_STAGES);
   assert.deepEqual(eventSchema.options.input_kind, INPUT_KINDS);
   assert.deepEqual(TTFV_STAGES, ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "other"]);
-  assert.deepEqual(INPUT_KINDS, ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"]);
+  assert.deepEqual(INPUT_KINDS, ["file", "drop", "text", "sample", "prefill", "mic", "paste", "other"]);
   assert.equal(eventSchema.numeric.ttfv_ms, 86400000);
   assert.ok(eventSchema.actions.run_started.includes("prefill"), "a chat-prefilled drawer run starts as prefill");
   assert.equal(eventSchema.numeric.gaps, 100000);
@@ -161,10 +161,10 @@ test("a new input re-arms; a retry with keep holds the first clock until a value
   clock.t += 70;
   m.firstValue("transcribe", "first_words");
   // Nothing pending: keep starts a clock like any input.
-  m.inputGiven("transcribe", "tab", { keep: true });
+  m.inputGiven("transcribe", "drop", { keep: true });
   clock.t += 10;
   m.firstValue("transcribe", "first_words");
-  assert.deepEqual(ttfvs().map(e => [e.input_kind, e.ttfv_ms]), [["file", 100], ["mic", 120], ["tab", 10]]);
+  assert.deepEqual(ttfvs().map(e => [e.input_kind, e.ttfv_ms]), [["file", 100], ["mic", 120], ["drop", 10]]);
 });
 
 test("warm, cache and transfer come from the model loads seen after the input", async t => {

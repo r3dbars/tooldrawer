@@ -249,7 +249,7 @@ test("phase 3 additions: names, codes, models, backends, asset and transfer labe
   for (const name of ["FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError"]) assert.ok(ERROR_NAMES.includes(name), name);
   // Appended codes keep their order; later appends follow them.
   const appended = ERROR_CODES.indexOf("webgl_unavailable");
-  assert.deepEqual(ERROR_CODES.slice(appended, appended + 4), ["webgl_unavailable", "webgl_context_lost", "seek_failed", "invalid_input"]);
+  assert.deepEqual(ERROR_CODES.slice(appended, appended + 3), ["webgl_unavailable", "webgl_context_lost", "invalid_input"]);
   for (const id of ["diarize", "cohere", "filler", "marblenet_vad", "firered_vad", "ced"]) assert.ok(MODEL_IDS.includes(id), id);
   assert.equal(MODEL_IDS.at(-1), "other");
   assert.ok(v.BACKENDS.includes("webgl"));
