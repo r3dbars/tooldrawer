@@ -93,10 +93,9 @@ const QUICK_JOBS = [
   ["reframe-video", "Make a wide video vertical, following the speaker"],
   ["upscale", "Enlarge a small image (4× on the web, 3× in chat or locally)"],
 ];
-const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json" };
 function quickRow(site, [id, job]) {
   const t = catalogToolById.get(id);
-  const cli = QUICK_CLI[id] ?? (LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "");
+  const cli = LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "";
   const local = cli ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; ums and long pauses only" : ""})` : "") : "Hosted or browser only";
   return `| ${job} | ${callLabel(t)} | ${local} | ${site}${t.path} |`;
 }

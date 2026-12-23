@@ -129,6 +129,16 @@ test("llms.txt names every live tool, its call and the install commands", { skip
   await assertCliCommands("/llms.txt", text, { min: Object.keys(LOCAL_CLI_EXAMPLES).length });
 });
 
+// These are the first commands an agent reads. Without -o, a long recording comes back as text in its context.
+test("every local command in the job table is valid and saves a file", { skip: !generated && "run npm run build:ui first" }, async () => {
+  for (const page of ["/llms.txt", "/llms-full.txt"]) {
+    const table = (await (await get(page)).text()).split("## Which tool to call\n\n")[1].split("\n\n")[0];
+    const lines = [...table.matchAll(/^\| [^|]+ \| `[^`]+` \| `([^`]+)`/gm)].map((m) => "tooldrawer " + m[1]);
+    assert.equal(lines.length, LOCAL_TOOLS.length, `${page} has a command for each local tool`);
+    for (const argv of await assertCliCommands(page, lines.join("\n"))) assert.ok(argv.includes("-o"), `${page}: add -o to \`tooldrawer ${argv.join(" ")}\``);
+  }
+});
+
 test("llms-full.txt has a section for every live tool and valid local commands", { skip: !generated && "run npm run build:ui first" }, async () => {
   const text = await (await get("/llms-full.txt")).text();
   for (const tool of LIVE) {
