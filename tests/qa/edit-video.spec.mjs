@@ -254,6 +254,30 @@ test("@edit-video @keyboard deletes, restores, undoes and redoes words chosen by
   await expect(button("Save video")).toBeEnabled();
 });
 
+test("@edit-video a delayed pointer release cannot move the start of the next drag", async ({ page }) => {
+  const { panel, cut } = await open(page);
+  const selections = await panel.locator(".ev-text").evaluate(async node => {
+    const words = node.querySelectorAll("[data-i]");
+    const pointer = type => node.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+    node.focus();
+    // Both events arrive before the previous release has had its turn.
+    pointer("pointerup");
+    pointer("pointerdown");
+    const selection = getSelection();
+    selection.setBaseAndExtent(words[0].firstChild, 2, words[1].firstChild, 1);
+    await settled();
+    const dragging = selection.toString();
+    selection.extend(words[2].firstChild, 2);
+    pointer("pointerup");
+    await settled();
+    return [dragging, selection.toString()];
+  });
+  expect(selections).toEqual(["lcome u", "Welcome um, back"]);
+  await page.keyboard.press("Backspace");
+  await expect(cut).toHaveText(["Welcome", "um,", "back"]);
+});
+
 test("@edit-video @keyboard holding Backspace makes one cut, and a new press or a moved caret makes another", async ({ page }) => {
   const { button, cut, word } = await open(page);
   const hold = () => page.keyboard.down("Backspace"); // Again before up() is a repeat.
