@@ -11,6 +11,7 @@ import { main } from "../scripts/new-tool.mjs";
 import { DRAWER_ACCEPTS, plan } from "../scripts/new-tool/plan.mjs";
 import { TOOL_CATEGORIES } from "../src/tools/registry.js";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
+import { Element } from "./helpers.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const script = join(repo, "scripts/new-tool.mjs");
@@ -114,21 +115,6 @@ test("every input and category the help offers works, and the app's categories a
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-// Just enough of a page to open a panel and read what it shows.
-class Element extends EventTarget {
-  children = []; dataset = {}; className = ""; textContent = "";
-  classList = { add() {}, remove() {}, toggle() {} }; style = { removeProperty() {} };
-  constructor(tag) { super(); this.tag = tag; }
-  get firstChild() { return this.children[0]; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = nodes; }
-  setAttribute() {}
-  removeAttribute() {}
-  querySelector() { return null; }
-  querySelectorAll() { return []; }
-  all() { return this.children.flatMap((n) => n instanceof Element ? [n, ...n.all()] : []); }
-}
 
 test("a new tool of every kind opens on the website, runs its file and offers the result", async (t) => {
   const root = copyRepo("package.json", "src");

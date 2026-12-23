@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { DRAWERS } from "../src/tools/drawers.js";
+import { Element } from "./helpers.mjs";
 
 const NAMES = {
   "media.js": ["openVideo", "speech", "protectScenes", "exportVideo", "clearSaved"],
@@ -25,39 +26,6 @@ const { actionsFor } = await import("../src/ui/craft/actions.js");
 const { colorSaveLabel } = await import("../src/tools/local-vision.js");
 const { onDiagnostic } = await import("../src/ui/metrics.js");
 
-const picture = new Proxy({}, { get: (_, name) => () => name === "measureText" ? { width: 1 } : undefined, set: () => true });
-class Node extends EventTarget {
-  constructor(tag) {
-    super();
-    Object.assign(this, { tag, tagName: tag.toUpperCase(), children: [], attributes: {}, dataset: {}, className: "", text: "", hidden: false, disabled: false, style: { setProperty() {} } });
-    const names = () => this.className.split(" ").filter(Boolean);
-    this.classList = { add: (...n) => { this.className = [...names(), ...n].join(" "); }, remove: n => { this.className = names().filter(x => x !== n).join(" "); }, toggle() {} };
-  }
-  get textContent() { return this.text + this.children.map(c => c.textContent).join(""); }
-  set textContent(value) { this.children = []; this.text = value; }
-  get firstChild() { return this.children[0] ?? null; }
-  append(...nodes) { for (const n of nodes) if (n != null) { const c = typeof n === "string" ? { textContent: n } : n; c.parent = this; this.children.push(c); } }
-  replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); }
-  insertBefore(node) { this.append(node); }
-  insertAdjacentHTML() {}
-  getContext() { return picture; }
-  remove() { this.parent?.children.splice(this.parent.children.indexOf(this), 1); }
-  setAttribute(name, value) { this.attributes[name] = String(value); }
-  getAttribute(name) { return this.attributes[name] ?? null; }
-  removeAttribute(name) { delete this.attributes[name]; }
-  all() { return this.children.flatMap(c => c.all ? [c, ...c.all()] : []); }
-  querySelectorAll(query) {
-    return this.all().filter(n => query.split(",").some(q => q.trim()[0] === "." ? n.className.split(" ").includes(q.trim().slice(1)) : n.tag === q.trim()));
-  }
-  querySelector(query) { return this.querySelectorAll(query)[0] ?? null; }
-  focus() {}
-  pause() {}
-  load() {}
-  click() { const event = new Event("click"); this.onclick?.(event); this.dispatchEvent(event); }
-  showModal() { this.open = true; this.returnValue = ""; }
-  close(value) { this.open = false; if (value !== undefined) this.returnValue = value; this.dispatchEvent(new Event("close")); }
-}
-
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(setImmediate); };
 const until = async check => { for (let i = 0; i < 200 && !check(); i++) await settle(); assert.ok(check(), String(check)); };
 const clip = name => new File([new Uint8Array(4)], name, { type: "video/mp4" });
@@ -70,8 +38,8 @@ async function open(t, leftovers = [], id = "edit-video") {
     t.after(() => old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]);
   };
   for (const name of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) set(name, class {});
-  const body = new Node("body"), page = new EventTarget(), cleared = [], exports = [];
-  set("document", { createElement: tag => new Node(tag), body, activeElement: null, hasFocus: () => false, querySelector: () => null, getElementById: () => null, fonts: { ready: Promise.resolve() } });
+  const body = new Element("body"), page = new EventTarget(), cleared = [], exports = [];
+  set("document", { createElement: tag => new Element(tag), body, activeElement: null, hasFocus: () => false, querySelector: () => null, getElementById: () => null, fonts: { ready: Promise.resolve() } });
   set("navigator", { userAgent: "", platform: "", maxTouchPoints: 0, storage: { getDirectory: async () => ({ getDirectoryHandle: async name => {
     assert.equal(name, "edited-videos");
     return { async* keys() { yield* leftovers; } };
@@ -97,9 +65,9 @@ async function open(t, leftovers = [], id = "edit-video") {
     clearSaved: async name => { cleared.push(name); },
     hold: null,
   });
-  const container = new Node("main");
+  const container = new Element("main");
   const drawer = mountDrawer(DRAWERS.find(tool => tool.id === id), {
-    container, isStandalone: () => true, isConnected: () => false, onStatus() {}, browserLink: () => new Node("a"),
+    container, isStandalone: () => true, isConnected: () => false, onStatus() {}, browserLink: () => new Element("a"),
   });
   t.after(() => drawer.dispose());
   const button = (label, root = container) => root.querySelectorAll("button").find(b => (b.attributes["aria-label"] ?? b.textContent) === label);

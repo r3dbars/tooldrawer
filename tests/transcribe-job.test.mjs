@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { models } from "../src/tools/model-manifest.js";
 import { createTranscribeTool } from "../src/tools/transcribe.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
+import { Element } from "./helpers.mjs";
 
 const RATE = 16000, MODEL = "moonshine-tiny-ONNX", PART = 22;
 const SAVED = Object.keys(models[MODEL].files).map(file => ({ url: `https://huggingface.co/onnx-community/${MODEL}/resolve/main/${file}` }));
@@ -21,60 +22,6 @@ const part = pcm => Math.round(pcm[pcm.length >> 1] * 128);
 const say = pcm => `Part ${part(pcm)}, ${Math.round(pcm.length / RATE)} seconds.`;
 const transcript = parts => Array.from({ length: parts }, (_, i) =>
   `[0${Math.floor(i * PART / 60)}:${String(i * PART % 60).padStart(2, "0")}] Part ${i + 1}, ${PART} seconds.`).join("\n\n");
-
-// Enough of a page for the panel's own markup and its selectors.
-class Element extends EventTarget {
-  nodes = []; attributes = {}; dataset = {}; className = ""; value = ""; hidden = false; disabled = false; paused = true;
-  style = { setProperty() {}, removeProperty() {} };
-  classList = { add() {}, remove() {}, toggle() {} };
-  constructor(tag) { super(); this.tag = tag; }
-  set innerHTML(html) {
-    const open = [this];
-    for (const [, end, tag, attributes, text] of html.matchAll(/<(\/?)(\w+)([^>]*)>|([^<]+)/g)) {
-      if (text?.trim()) open.at(-1).append(text);
-      if (end) open.pop();
-      if (!tag || end) continue;
-      const node = new Element(tag);
-      for (const [, name, value = ""] of attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) node.setAttribute(name, value);
-      open.at(-1).append(node);
-      if (tag !== "input" && !attributes.endsWith("/")) open.push(node);
-    }
-  }
-  get children() { return this.nodes.filter(n => n instanceof Element); }
-  get childElementCount() { return this.children.length; }
-  get textContent() { return this.nodes.map(n => n.textContent ?? n).join(""); }
-  set textContent(text) { this.nodes = text === "" ? [] : [String(text)]; }
-  append(...nodes) {
-    for (const node of nodes) {
-      node.parent?.nodes.splice(node.parent.nodes.indexOf(node), 1);
-      if (node instanceof Element) node.parent = this;
-      this.nodes.push(node);
-    }
-  }
-  replaceChildren(...nodes) { this.nodes = []; this.append(...nodes); }
-  before(node) { this.parent.append(node); }
-  after(node) { this.parent.append(node); }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-    if (name === "class") this.className = value;
-    if (name === "hidden") this.hidden = true;
-  }
-  getAttribute(name) { return this.attributes[name] ?? null; }
-  hasAttribute(name) { return name in this.attributes; }
-  removeAttribute(name) { delete this.attributes[name]; }
-  is(name) {
-    return name[0] === "#" ? this.attributes.id === name.slice(1) : name[0] === "." ? this.className.split(" ").includes(name.slice(1)) : this.tag === name;
-  }
-  all() { return this.children.flatMap(n => [n, ...n.all()]); }
-  querySelectorAll(selector) {
-    return selector.split(" ").reduce((found, name) => found.flatMap(n => n.all().filter(n => n.is(name))), [this]);
-  }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
-  getContext() { return null; }
-  focus() {}
-  pause() {}
-  click() { this.onclick?.(new Event("click")); this.dispatchEvent(new Event("click")); }
-}
 
 const until = async (check, what) => {
   for (const end = Date.now() + 20000; !check() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 1));

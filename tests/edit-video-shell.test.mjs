@@ -3,35 +3,10 @@ import assert from "node:assert/strict";
 import { mountDrawer, privacyLine } from "../src/tools/studio.js";
 import { DRAWERS } from "../src/tools/drawers.js";
 import { downloadMB } from "../src/tools/model-storage.js";
+import { Element } from "./helpers.mjs";
 
 const tool = DRAWERS.find((t) => t.id === "edit-video");
 const CODECS = ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder", "OffscreenCanvas"];
-
-// Just enough of a page to mount the shared drawer.
-class Node extends EventTarget {
-  constructor(tag) {
-    super();
-    Object.assign(this, { tag, children: [], attributes: {}, dataset: {}, className: "", text: "", hidden: false, style: {}, clicks: 0 });
-    this.classList = { add() {}, remove() {} };
-  }
-  get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
-  set textContent(value) { this.children = []; this.text = value; }
-  append(...nodes) { this.children.push(...nodes.filter((n) => n != null).map((n) => typeof n === "string" ? { textContent: n } : n)); }
-  replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); }
-  setAttribute(name, value) { this.attributes[name] = String(value); }
-  removeAttribute(name) { delete this.attributes[name]; }
-  querySelectorAll(query) {
-    const found = [];
-    for (const child of this.children) {
-      if (query.split(",").some((q) => q[0] === "." ? child.className?.split(" ").includes(q.slice(1)) : child.tag === q)) found.push(child);
-      found.push(...child.querySelectorAll?.(query) ?? []);
-    }
-    return found;
-  }
-  querySelector(query) { return this.querySelectorAll(query)[0] ?? null; }
-  focus() {}
-  click() { this.clicks++; this.onclick?.(new Event("click")); }
-}
 
 function mount(t, { codecs = true, standalone = true, drawn = tool } = {}) {
   const before = CODECS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
@@ -40,11 +15,11 @@ function mount(t, { codecs = true, standalone = true, drawn = tool } = {}) {
     if (codecs) globalThis[name] = class {};
     else delete globalThis[name];
   }
-  globalThis.document = { createElement: (tag) => new Node(tag), body: new Node("body"), hasFocus: () => false, querySelector: () => null };
-  const container = new Node("main"), statuses = [];
+  globalThis.document = { createElement: (tag) => new Element(tag), body: new Element("body"), hasFocus: () => false, querySelector: () => null };
+  const container = new Element("main"), statuses = [];
   const drawer = mountDrawer(drawn, {
     container, isStandalone: () => standalone, isConnected: () => false, onStatus: (text) => statuses.push(text),
-    browserLink: () => Object.assign(new Node("a"), { text: "tooldrawer.app/edit-video" }),
+    browserLink: () => Object.assign(new Element("a"), { textContent: "tooldrawer.app/edit-video" }),
   });
   t.after(() => {
     drawer.dispose();
