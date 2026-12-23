@@ -263,43 +263,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
   const usage = env.MCP_USAGE;
   if (!usage) return;
   try {
-    const method = methodLabel(msg?.method);
-    const tag = results.get(response);
-    const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
-    const count = tag ? tag.count : 0;
-    const rawFirst = tag ? tag.first : undefined;
-    const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
-    const rejected = outcome === "-32602";
-
-    let mode = "none";
-    let tool = "none";
-    let shape = "none";
-    if (method === "tools/call" && msg.params) {
-      const call = msg.params;
-      const name = call.name;
-      const args = call.arguments;
-      let id;
-      if (name === "find_tool") {
-        mode = typeof args?.query === "string" && hasNonWhitespace(args.query) ? "search" : "browse";
-      } else if (name === "open_tool") {
-        mode = "open";
-        if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
-      } else {
-        mode = "direct";
-        id = toolIdByMcpName.get(name);
-      }
-      if (id !== undefined && ids.has(id)) tool = id;
-      if (!rejected && mode !== "search" && mode !== "browse") {
-        shape =
-          typeof args?.youtube_url === "string"
-            ? "video"
-            : typeof args?.text === "string"
-              ? "prefill"
-              : "launch";
-      }
-    }
-    if (rejected) mode = "rejected";
-
+    const { method, mode, tool, outcome, count, first, shape } = rpcSummary(msg, response);
     const reported = method === "initialize" ? clientFamily(msg.params?.clientInfo?.name) : "other";
     const host = reported === "other" ? hostHint || "other" : reported;
     const edition = editionFromUrl(request.url);
