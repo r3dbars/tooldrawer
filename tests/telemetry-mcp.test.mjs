@@ -110,18 +110,21 @@ test("JSON-RPC errors carry a bounded name, code and JSON-RPC code, never the me
 test("thrown exceptions record err_name and err_code but no message", async () => {
   const thrown = new TypeError("Cannot read properties of undefined (reading '" + CANARY + "') timed out");
   const odd = Object.assign(new Error(CANARY), { name: CANARY });
+  const unreadable = { get name() { throw new Error(CANARY); } };
   const { raw, events } = await run([
     [call(1, "read_aloud", { text: "hello" }), undefined, 4, thrown],
     [call(2, "read_aloud", { text: "hello" }), undefined, 4, odd],
+    [call(3, "read_aloud", { text: "hello" }), undefined, 4, unreadable],
   ]);
   assert.ok(!raw.includes(CANARY));
   assert.ok(!raw.includes("Cannot read"));
-  const [a, b] = events.map((e) => e.properties);
+  const [a, b, c] = events.map((e) => e.properties);
   assert.deepEqual([a.outcome, a.outcome_category, a.err_name, a.err_code, a.jsonrpc_code], ["exception", "exception", "TypeError", "timeout", -32603]);
   assert.equal(a.http_status, 500);
   assert.equal(a.$mcp_is_error, true);
   assert.ok(ERROR_NAMES.includes(b.err_name) && ERROR_CODES.includes(b.err_code));
   assert.equal(b.err_name, "Error");
+  assert.deepEqual([c?.err_name, c?.err_code], ["other", "unknown"], "a value that throws when it is read still makes a report");
 });
 
 test("latency and result shape are present on successful calls", async () => {

@@ -5,7 +5,7 @@ import {
 } from "./observability.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { getToolById, TOOLS_CATALOG } from "./catalog.js";
-import { classifyError, ERROR_CODES, ERROR_NAMES, errorName } from "../telemetry/vocab.js";
+import { classifyError, errorName } from "../telemetry/vocab.js";
 
 // Direct calls require exact MCP names. open_tool accepts the catalog's aliases.
 const audioTools = new Set(["voice", "transcribe", "clean-audio"]);
@@ -59,11 +59,7 @@ const resultShapes = new WeakMap();
 export const TOOL_RESULT_PANEL = Object.freeze({ text: 1, resource: 0, image: 0, structured: true, ui: true });
 export const TOOL_RESULT_DATA = Object.freeze({ text: 1, resource: 0, image: 0, structured: true, ui: false });
 export function noteToolResult(response, shape) {
-  try {
-    if (response && typeof response === "object" && shape) resultShapes.set(response, shape);
-  } catch {
-    /* Never affect the reply. */
-  }
+  resultShapes.set(response, shape);
   return response;
 }
 
@@ -95,8 +91,6 @@ function outcomeCategory(outcome) {
   }
 }
 
-const NAME_SET = new Set(ERROR_NAMES);
-const CODE_SET = new Set(ERROR_CODES);
 const RPC_ERROR_CODES = new Map([
   [-32700, "parse_failed"],
   [-32600, "bad_format"],
@@ -108,33 +102,26 @@ const RPC_ERROR_CODES = new Map([
 // Bounded error fields: a known constructor name, a fixed code and the
 // JSON-RPC code. Server messages can echo arguments, so none are sent.
 function errorProps(outcome, thrown) {
-  let name;
-  let code;
+  let name = "other";
+  let code = "unknown";
   let rpc;
   if (thrown !== undefined) {
     try {
       name = errorName(thrown);
       code = classifyError(thrown);
     } catch {
-      /* Fall through to unknown. */
+      /* A thrown value can throw again when it is read. */
     }
     rpc = -32603;
   } else if (outcome.charCodeAt(0) === 45) {
     const n = Number(outcome);
     rpc = Number.isInteger(n) && n >= -32768 && n <= -32000 ? n : undefined;
     name = "ProtocolError";
-    code = rpc !== undefined ? RPC_ERROR_CODES.get(rpc) || "unknown" : "unknown";
-  } else if (outcome === "error" || outcome === "exception") {
-    name = "other";
-    code = "unknown";
-  } else {
+    code = RPC_ERROR_CODES.get(rpc) ?? "unknown";
+  } else if (outcome !== "error" && outcome !== "exception") {
     return undefined;
   }
-  return {
-    err_name: NAME_SET.has(name) ? name : "other",
-    err_code: CODE_SET.has(code) ? code : "unknown",
-    jsonrpc_code: rpc,
-  };
+  return { err_name: name, err_code: code, jsonrpc_code: rpc };
 }
 
 // Coarse family of the HTTP client that sent the MCP request.
@@ -316,17 +303,9 @@ function invalidReason(schema, args) {
 
 // Intent comes from the find_tool query category only, otherwise from the
 // resolved live tool id. Raw queries never leave this function.
-const label = /^[a-z][a-z0-9_-]{0,39}$/;
 function intentProps(name, query, tool) {
-  if (name === "find_tool" && typeof query === "string" && query.trim()) {
-    let category;
-    try {
-      category = classifyIntent(query);
-    } catch {
-      /* Fall through to unknown. */
-    }
-    return { intent: typeof category === "string" && label.test(category) ? category : "unknown", intent_source: "query" };
-  }
+  if (name === "find_tool" && typeof query === "string" && query.trim())
+    return { intent: classifyIntent(query), intent_source: "query" };
   if (tool !== "none" && tool !== "home") return { intent: tool, intent_source: "tool" };
   return { intent: "unknown", intent_source: "none" };
 }
@@ -341,7 +320,6 @@ function missingCapability(outcome, tool, reason) {
 }
 
 // Argument shape: counts, types and size bands. Never values, never unknown key names.
-const argLabel = /^[a-z][a-z0-9_]{0,31}$/;
 function argumentProps(args, known) {
   const type = args === undefined ? "none" : valueType(args);
   const count = type === "object" ? Object.keys(args).length : 0;
@@ -352,8 +330,7 @@ function argumentProps(args, known) {
     known_arg_count: present.length,
     unknown_arg_count: count - present.length,
   };
-  // Schema keys are developer constants. Skip any that cannot be a plain property label.
-  for (const key of present.filter((k) => argLabel.test(k))) {
+  for (const key of present) {
     props["arg_" + key + "_type"] = valueType(args[key]);
     props["arg_" + key + "_band"] = valueBand(args[key]);
   }
