@@ -1,11 +1,12 @@
-import { drawerPose, handlePath, cream, orange, wordRadius, wordWidth } from "../brand.js";
+// The open drawer on the share card. render-brand.mjs bundles this file and runs it in a page.
+import { orange, wordRadius, wordWidth } from "../src/brand.js";
 
-import photo from "../../public/art/flat/cutout.svg" with { type: "text" };
-import headphones from "../../public/art/flat/voice.svg" with { type: "text" };
-import mic from "../../public/art/flat/transcribe.svg" with { type: "text" };
+import photo from "../public/art/flat/cutout.svg" with { type: "text" };
+import headphones from "../public/art/flat/voice.svg" with { type: "text" };
+import mic from "../public/art/flat/transcribe.svg" with { type: "text" };
 
 // These three 180-unit SVGs contain filled paths. Bundle the outlines so the
-// first frame and scroll layers can draw synchronously, before images decode.
+// drawer can draw synchronously, before images decode.
 let inserts;
 function outlines(source) {
   const svg = new DOMParser().parseFromString(source, "image/svg+xml");
@@ -23,32 +24,30 @@ const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (t) => Math.min(1, Math.max(0, t));
 const smooth = (t) => t * t * t * (10 + t * (-15 + t * 6));
 
-// The intro and the scroll animation use the same camera and tile paths.
-export function camera(angle) {
+function camera(angle) {
   const a = angle * .241, p = angle * .406;
   const ca = Math.cos(a), sa = Math.sin(a), cp = Math.cos(p), sp = Math.sin(p);
   const project = (x, y, z) => [x * ca + z * sa, x * sa * sp + y * cp - z * ca * sp];
   return { ca, sa, cp, sp, project };
 }
 
-export function tilePose(i, time, pullZ, project, stagger = 53) {
-  const delay = (i + 1) * stagger;
+function tilePose(i, time, pullZ, project) {
+  const delay = (i + 1) * 53;
   const rise = clamp((time - 455 - delay) / 425);
-  const fall = clamp((time - 1440 - (1 - i) * stagger) / 330);
+  const fall = clamp((time - 1440 - (1 - i) * 53) / 330);
   const lift = (smooth(rise) + .046 * Math.sin(Math.PI * clamp((rise - .54) / .46))) * (1 - smooth(fall));
   const [u, v] = project(i * (36 + 6 * lift), 47 - (i ? 40 : 46) * lift, pullZ + 11 + (i ? 6 : 0));
   const side = (i ? 35 : 40) * (.77 + .23 * lift);
   return { u, v, side, lift, tilt: .068 + i * .165 * lift };
 }
 
-export function createDrawer(ctx, width, { fit = false } = {}) {
-  // In the title, size the T relative to all the letters. The interactive
-  // drawer already has its own CSS box. Rasterize that box at most twice up.
-  const side = fit ? width : (width * 840) / wordWidth;
-  const ratio = fit ? 2 : Math.min(3, Math.max(2, devicePixelRatio));
+export function drawBrandDrawer(ctx, width) {
+  // Size the drawer relative to all the letters of the title.
+  const side = (width * 840) / wordWidth;
+  const ratio = Math.min(3, Math.max(2, devicePixelRatio));
   const pixels = Math.ceil(side * ratio);
   ctx.canvas.width = ctx.canvas.height = pixels;
-  if (!fit) ctx.canvas.style.width = side + "px";
+  ctx.canvas.style.width = side + "px";
   ctx.setTransform(pixels / 840, 0, 0, pixels / 840, pixels / 2, pixels / 2);
 
   function gradient(x, y, u, v, ...colors) {
@@ -62,7 +61,7 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
     ctx.roundRect(x, y, w, h, r);
     ctx.fill();
   }
-  function tile(i, pulse = 0) {
+  function tile(i) {
     // Local origin is the bottom centre, which stays behind the drawer lip.
     ctx.translate(0, 2);
     const rect = (x, y, w, h, r, c) => box(x - 20, y - 40, w, h, r, c);
@@ -74,7 +73,7 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
     rect(.85, .95, 38.3, 38, 7.65, grad("#fffefa", "#fff9ee", "#f8ecdf"));
 
     ctx.translate(0, -20);
-    const scale = (34 + 3 * Math.sin(pulse * Math.PI)) / 180;
+    const scale = 34 / 180;
     ctx.scale(scale, scale);
     ctx.translate(-90, -90);
     ctx.lineJoin = "round";
@@ -89,25 +88,11 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
       }
     }
   }
-  return function draw({ size, angle, open, stem, flat, time, stagger, compact, effects, target, capture }) {
+  return function draw({ size, angle, open, stem, flat, time }) {
     const depth = 76;
     ctx.save();
     ctx.clearRect(-420, -420, 840, 840);
     ctx.scale(size, size);
-    if (flat === 1 && angle === 0) {
-      const pose = drawerPose(compact);
-      ctx.translate(0, pose.top);
-      ctx.fillStyle = cream;
-      ctx.fill(new Path2D(pose.path));
-      ctx.fillStyle = orange;
-      const pull = new Path2D(handlePath);
-      ctx.fill(pull);
-      ctx.strokeStyle = orange;
-      ctx.lineWidth = pose.stroke;
-      ctx.stroke(pull);
-      ctx.restore();
-      return;
-    }
     const span = mix(142, 164, flat);
     ctx.translate(0, -span / 2 * stem);
     // Orthographic camera. The drawer travels along its own depth axis.
@@ -239,16 +224,13 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
           gradient(0, 0, 136, 0, "#65110c55", "#a52d1000", "#ff5b2900", "#ab351323", "#63160268"),
         );
       });
-      capture?.("cabinet");
       plane(-68, 34, z0, "top", () =>
         box(0, 0, 136, len, 0.4, gradient(0, 0, 0, len, "#fc5323", "#ff7742", "#f24919")),
       );
-      capture?.("floor");
       plane(-63.8, 3.2, z0, "side", () => {
         box(0, 0, len, 32, 0, gradient(0, 0, len, 0, "#f54715", "#ff6434", "#ae2e13"));
         box(0, 0, len, 32, 0, gradient(0, 0, 0, 32, "#ffa78177", "#ff530b00", "#a1211455"));
       });
-      capture?.("left");
       // A continuous solid right cheek with a warm bounce from the orange lining.
       plane(68.4, 3.15, z0, "side", () => {
         box(
@@ -263,7 +245,6 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
         box(0, 0.15, len, 1, 0.4, "#fff9e8b0");
         box(0, 31.6, len, 0.9, 0.3, "#9366564d");
       });
-      capture?.("right");
       for (const x of [-68.4, 63.8]) {
         plane(x, 3, z0, "top", () => {
           box(
@@ -278,19 +259,10 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
           box(x < 0 ? 0 : 3.9, 0, 0.7, len, 0, "#fffefa");
         });
       }
-      capture?.("rails");
       if (open > 0.24) {
         // Upright, staggered inserts. The drawer face masks the lower edges.
         for (const i of [-1, 1, 0]) {
-          if (capture) {
-            // Store a face at its own origin, before rotation and clipping.
-            ctx.save();
-            tile(i);
-            ctx.restore();
-            capture(i);
-            continue;
-          }
-          const { u, v, side, lift, tilt } = tilePose(i, time, pullZ, project, stagger);
+          const { u, v, side, lift, tilt } = tilePose(i, time, pullZ, project);
           if (lift < 0.001) continue;
           ctx.save();
           const [m, n] = project(-70, 1, pullZ + 4);
@@ -301,22 +273,10 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
           ctx.lineTo(m + 175 * ca, -160);
           ctx.closePath();
           ctx.clip();
-          const effect = effects?.[i + 1];
-          const bounce = (effect?.lift || 0) * lift;
-          // A hover or tap can lift the tile while a scroll moves the drawer.
-          // Anchor the hit area to the resting tile in that scroll position.
-          if (target && lift > .6) {
-            ctx.save();
-            ctx.translate(u, v);
-            ctx.rotate(tilt);
-            ctx.scale(side / 40, side / 40);
-            target(i + 1, 0, -19, 40, 38);
-            ctx.restore();
-          }
-          ctx.translate(u, v - bounce);
-          ctx.rotate(tilt + (i || -0.4) * bounce * .009);
+          ctx.translate(u, v);
+          ctx.rotate(tilt);
           ctx.scale(side / 40, side / 40);
-          tile(i, effect?.pulse);
+          tile(i);
           ctx.restore();
         }
       }
@@ -347,7 +307,6 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
     const handleW = mix(40, 48, flat),
       handleH = mix(8.7, 12, flat);
     solid(handleW, handleH, pullZ - 5, 5, 15 - flat, handleH / 2, "#ff7b51", "#c43c1a", (w, h, r) => {
-      target?.(3, w / 2, h / 2, w + 4, 17);
       box(0, 0, w, h, r, orange);
       if (flat < 1) {
         ctx.save();
@@ -357,7 +316,6 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
         ctx.restore();
       }
     });
-    capture?.("front");
     ctx.restore();
   };
 }
