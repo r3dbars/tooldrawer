@@ -10,7 +10,9 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { fetchWithAllowedRedirects } from "../src/core/assets.mjs";
+import { compositionFor } from "../src/core/composition.mjs";
 import { ToolError } from "../src/core/errors.mjs";
 import { assertOutputPathAllowed, localPath, resolveOutputPath, writeOutputFile } from "../src/core/io.mjs";
 
@@ -219,6 +221,25 @@ describe("output path safety", () => {
     const written = await readFile(out);
     assert.equal(written.subarray(0, 4).toString("ascii"), "RIFF");
   });
+
+  for (const { cliName } of LOCAL_TOOLS) {
+    it(`${cliName} never replaces an existing file or its own input`, async () => {
+      const { accepts, produces } = compositionFor(cliName);
+      const folder = await mkdtemp(path.join(dir, `${cliName}-`));
+      const input = path.join(folder, `in${accepts[0]}`), out = path.join(folder, `out${produces[0]}`);
+      await writeFile(input, "no tool can open this");
+      await writeFile(out, "keep me\n");
+      // Match the reason: a tool that checks no path fails here too, because it cannot open the input.
+      const taken = await runCli([cliName, input, "-o", out, "--offline"]);
+      assert.match(taken.json.error?.message ?? "it ran", /already exists/);
+      assert.equal(taken.code, 2);
+      if (accepts.includes(produces[0])) {
+        const self = await runCli([cliName, out, "-o", out, "--overwrite", "--offline"]);
+        assert.match(self.json.error?.message ?? "it ran", /output path is the input file/i);
+      }
+      assert.equal(await readFile(out, "utf8"), "keep me\n");
+    });
+  }
 
   it("MCP takes overwrite: true and otherwise refuses an existing outputPath", async () => {
     const transport = new StdioClientTransport({

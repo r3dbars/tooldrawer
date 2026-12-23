@@ -664,14 +664,14 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 | --- | --- |
 | `bin/tooldrawer.mjs` | Entry point. Checks the Node version, then calls `runCli`. It loads before the check, so it can import only files an old Node can parse. |
 | `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. It imports only the voice list, so it starts fast. |
-| `src/cli.mjs` | One `case` per command in `runCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
+| `src/cli.mjs` | One `case` per command in `executeCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
 | `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference` and run in the child process (`jobs.run`). Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
 | `src/core/composition.mjs` | What each tool opens and saves, its one-sentence purpose and a useful next step. |
 | `src/core/receipt.mjs` | The fields each tool may put in a short receipt. |
 | `src/core/batch-*.mjs` | Plans a batch and runs each step. |
 | `src/job-worker.mjs` | The MCP server's child process (`src/core/jobs.mjs`). It holds the models and ends after 2 idle minutes, so an open server gives their memory back. After a call that was cut short it waits 10 minutes. The next call starts a new one. The CLI runs tools directly. |
-| `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `doctor.mjs` (`tooldrawer doctor` checks), `errors.mjs` (exit codes), `io.mjs` (atomic `0600` writes), `model-lock.mjs`. |
+| `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `doctor.mjs` (`tooldrawer doctor` checks), `errors.mjs` (exit codes), `io.mjs` (output path checks, atomic `0600` writes), `model-lock.mjs`. |
 | `src/install.mjs` | `tooldrawer install`: finds clients, plans, asks, applies and checks. |
 | `src/shared/` | Byte-for-byte copies of web app files. Never edit them here. |
 | `src/index.mjs` | Programmatic exports. |
@@ -684,11 +684,11 @@ Design the command and MCP schema alongside the panel. Follow the [agent-first p
 
 1. **Prepare the model.** For models served from R2, the model must already be in `src/tools/model-files.json` and on R2. See [model delivery](model-delivery.md).
 2. **Share pure-JS helpers.** Add each `[webPath, packagePath]` pair to `SHARED_FILES` in `scripts/sync-cli-shared.mjs`. If the file imports browser-only code, add a `TRANSFORMS` entry. Then run `node scripts/sync-cli-shared.mjs`.
-3. **Write `src/tools/<tool>.mjs`.** Load weights only with `fetchAsset(modelKey, fileName, { offline, onProgress, signal })`. Write output with `atomicWriteFile`. Throw `inputError`, `networkError` or `unsupportedError` from `src/core/errors.mjs` so exit codes stay right. Never upload user input.
+3. **Write `src/tools/<tool>.mjs`.** Load weights only with `fetchAsset(modelKey, fileName, { offline, onProgress, signal })`. Copy the path check and the save from `cutout.mjs`: `resolveOutputPath` and `assertOutputPathAllowed` before any slow work, `writeOutputFile` at the end. They never replace the input, and never replace another file unless `overwrite` is true. `atomicWriteFile` alone replaces both. Throw `inputError`, `networkError` or `unsupportedError` from `src/core/errors.mjs` so exit codes stay right. Never upload user input.
 4. **Add the catalog entry** to `LOCAL_TOOLS` in `src/catalog.mjs`. Set `cliName` (kebab-case) and `mcpName` (snake_case). Write `jsonSchema.input` and `jsonSchema.output`. Add the tool to `src/core/composition.mjs`, `src/core/receipt.mjs` and the tool maps in `src/core/batch-plan.mjs` and `src/core/batch-execute.mjs`.
-5. **Add the CLI command.** In `src/cli.mjs` add a `case` to the `switch` in `runCli` (copy `cutout`), a `COMMAND_HELP` entry, and a `COMMAND_ALIASES` entry if the MCP name differs. Import the tool lazily inside the `case`. Support `--json`, `--full`, `--quiet`, `--offline` and `-o`.
+5. **Add the CLI command.** In `src/cli.mjs` add a `case` to the `switch` in `executeCli` (copy `cutout`), a `COMMAND_HELP` entry, and a `COMMAND_ALIASES` entry if the MCP name differs. Import the tool lazily inside the `case`. Support `--json`, `--full`, `--quiet`, `--offline` and `-o`.
 6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Run the tool with `jobs.run` inside `enqueueInference`, and add it to `src/job-worker.mjs`. Pick `WRITE_LOCAL_ANNOTATIONS` for any tool with an `outputPath` (it replaces a file there, so it is destructive). A tool that writes nothing or reaches a public site needs its own set. Override `idempotentHint: false` if each call makes a new file. Write the description as: purpose; `Use it` for when; `Not for` with the sibling tool to use instead; what downloads or leaves the machine; and what it `Returns`. `test/mcp-quality.test.mjs` enforces this for every listed tool.
-7. **Let people prepare it offline.** Add the model files to `targets` in `src/core/prepare.mjs` and the tool name to its error text and the `cache` help.
+7. **Let people prepare it offline.** Add the model files to `PREPARE_TARGETS` in `src/core/assets.mjs` and the tool name to the error text in `src/core/prepare.mjs` and the `cache` help.
 8. **Export it** from `src/index.mjs`.
 9. **Update the counts and lists.** Help uses the catalog count. Update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
 10. **Wire headless discovery.** Add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md` and update the digest in `public/.well-known/agent-skills/index.json`. `tests/agent-discovery.test.mjs` passes every `localCli`, skill and `llms.txt` command through the CLI's own argument parser, so a wrong command or flag fails `npm run check`. Still run the command once yourself to see real output.
@@ -718,6 +718,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `s
 | Every MCP tool scores at least 4.5 of 5 on the directory rubric and near siblings point to each other with "(use <tool>)" | `test/mcp-quality.test.mjs` with the hosted grader in `scripts/tool-grade`; `npm run tools:grade -- --server local -v` explains each score ([tool grading](tool-grading.md)). |
 | The Docker image installs the package, runs `tooldrawer mcp` as a non-root user and fetches no models | `tests/docker-image.test.mjs`, part of `npm run check`. No test builds the image. |
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. |
+| No tool replaces an existing file or its own input | `test/output-safety.test.mjs`, for every tool in `LOCAL_TOOLS`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
 | `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version with the same files | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
