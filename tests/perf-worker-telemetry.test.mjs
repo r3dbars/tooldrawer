@@ -416,4 +416,11 @@ test("rpcSummary resolves direct, open_tool, find_tool, and rejected calls accur
   const s4 = rpcSummary({ method: "initialize" }, tagReply(new Response("{}"), null, -32602, "unsupported_key"));
   assert.equal(s4.mode, "rejected");
   assert.equal(s4.reason, "unsupported_key");
+
+  // No panel opens here. The shape only says whether the call brought text.
+  const s5 = rpcSummary({ method: "tools/call", params: { name: "open_tool", arguments: { tool_id: "no-such-tool" } } }, tagReply(new Response("{}"), { structuredContent: { status: "not_found" } }));
+  assert.equal(s5.mode, "open");
+  assert.equal(s5.tool, "none");
+  assert.equal(s5.outcome, "not_found");
+  assert.equal(s5.shape, "launch");
 });
