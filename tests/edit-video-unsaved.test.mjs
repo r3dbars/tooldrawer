@@ -309,7 +309,7 @@ test("the command menu offers a tool's Save buttons only while they can be press
 });
 
 let later = 0;
-for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it cannot read or save once, at that stage", async t => {
+for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it cannot take or save once, at that stage", async t => {
   const { drawer, container, button, set } = await open(t, [], id);
   set("window", {});
   // The same error again within two seconds is not reported.
@@ -317,16 +317,20 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
   t.mock.method(performance, "now", () => now() + later);
   const reports = [];
   t.after(onDiagnostic(({ event, action, fields }) => { if (event === "error") reports.push([fields.tool, action, fields.err_code, fields.err_site]); }));
-  const { openVideo } = fake, message = "This file could not be opened.";
-  fake.openVideo = async () => { throw Object.assign(new Error(message), { plain: true, code: "unsupported_format" }); };
+  const { openVideo } = fake;
+  const refusals = [
+    ["unsupported_format", /^This file could not be opened\.$/, async () => { throw Object.assign(new Error("This file could not be opened."), { plain: true, code: "unsupported_format" }); }],
+    ["too_large", /^Choose a video up to \d+ minutes long\.$/, async () => ({ ...await openVideo(), length: 1e5 })],
+  ];
   // Add Captions also takes a video together with its timed words.
-  for (const words of id === "add-captions" ? [[], [new File(["[]"], "words.json")]] : [[]]) {
+  for (const words of id === "add-captions" ? [[], [new File(["[]"], "words.json")]] : [[]]) for (const [code, message, opens] of refusals) {
+    fake.openVideo = opens;
     later += 5000;
     drawer.acceptFiles([clip("one.mp4"), ...words]);
     await until(() => reports.length);
     await settle();
-    assert.equal(container.querySelector(".note").textContent, message);
-    assert.deepEqual(reports.splice(0), [[id, "input_decode", "unsupported_format", "video_read"]]);
+    assert.match(container.querySelector(".note").textContent, message);
+    assert.deepEqual(reports.splice(0), [[id, "input_decode", code, "video_read"]]);
   }
 
   Object.assign(fake, { openVideo, exportVideo: async () => { throw new Error("odd"); } });

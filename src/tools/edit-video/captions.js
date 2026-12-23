@@ -32,7 +32,7 @@ export async function runCaptions(ctx, files) {
     const opened = await media.openVideo(file).catch(unread);
     length = opened.length;
     opened.input.dispose();
-    if (length > MAX_VIDEO_MINUTES * 60) throw tooLong();
+    if (length > MAX_VIDEO_MINUTES * 60) return unread(tooLong());
     const raw = await json.text();
     signal.throwIfAborted();
     try { words = readWordTimes(JSON.parse(raw), length); }
