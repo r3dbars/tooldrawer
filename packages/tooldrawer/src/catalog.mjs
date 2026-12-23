@@ -95,7 +95,7 @@ export const LOCAL_TOOLS = Object.freeze([
           sha256: { type: "string", description: "SHA-256 hex digest of the WAV file." },
           characters: { type: "integer", description: "Characters in the script." },
           cachedModel: { type: "boolean", description: "True if the model was already on this computer." },
-          warning: { type: "string", description: "Present when words were left out because the voice reads English text only. With full: true it names some of them." },
+          warning: { type: "string", description: "Present when words were skipped or spelled out. With full: true it names some of them." },
         },
         required: [...SAVED, "voice", "speed", "durationSec"],
       },

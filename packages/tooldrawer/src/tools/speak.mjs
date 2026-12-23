@@ -3,7 +3,9 @@ import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { fetchAsset } from "../core/assets.mjs";
-import { noteFallbacks } from "../core/diagnostics.mjs";
+import { noteFallbacks, noteModel } from "../core/diagnostics.mjs";
+import { modelIdentity } from "../core/model-identity.mjs";
+import { speechWarning } from "../core/speech-warning.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { floatConvolutions } from "../core/kokoro-float.mjs";
 import { readFile } from "node:fs/promises";
@@ -11,7 +13,7 @@ import { resolve } from "node:path";
 import { assertOutputFolder, assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
-import { ENGLISH_ONLY, canRead, readable, splitSentences, unreadableNote } from "../shared/voice-sentences.js";
+import { ENGLISH_ONLY, canRead, readable, splitSentences } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
 import { packVoice } from "../shared/voice-pcm.js";
 import { VOICES, DEFAULT_VOICE, resolveVoice, getVoice } from "./voices.mjs";
@@ -159,6 +161,7 @@ async function loadSession({ compact, offline, onProgress, signal }) {
     session,
     vocab,
     modelHash: modelAsset.sha256,
+    identity: modelIdentity(MODEL_KEY, MODEL_FILE, modelAsset.source),
     initialCached: Boolean(modelAsset.cached),
   };
 }
@@ -191,10 +194,10 @@ export function voiceSessionCache(load) {
 // The token groups one script is voiced in. Each sentence is voiced on its own,
 // as the website does, so no breath falls inside one. Words in a script the
 // voice cannot read are passed over, and the result's `warning` names them.
-export function speechGroups(text, voiceId, vocab) {
+export function speechGroups(text, voiceId, vocab, spelled) {
   return splitSentences(text)
     .filter(canRead)
-    .flatMap((sentence) => groups(phonemes(readable(sentence).text, dictionary, voiceId.startsWith("b")), vocab));
+    .flatMap((sentence) => groups(phonemes(readable(sentence).text, dictionary, voiceId.startsWith("b"), spelled), vocab));
 }
 
 // Voice one group of tokens as 16-bit audio.
@@ -237,7 +240,7 @@ export async function speakToBuffer(opts = {}) {
   signal?.throwIfAborted();
   const validated = validateSpeakOptions({ text, voice, speed });
 
-  const [{ session, vocab, modelHash, cachedModel }, voiceAsset] = await Promise.all([
+  const [{ session, vocab, modelHash, identity, cachedModel }, voiceAsset] = await Promise.all([
     getSession({ compact, offline, onProgress, signal }),
     fetchAsset(MODEL_KEY, `voices/${validated.voiceId}.bin`, {
       offline: Boolean(offline),
@@ -247,10 +250,13 @@ export async function speakToBuffer(opts = {}) {
   ]);
   signal?.throwIfAborted();
 
+  // A warm call can read only a voice file. Report the weights still in use.
+  noteModel(identity);
   const style = toFloat32Style(voiceAsset.bytes);
+  const spelled = new Map();
   let lines;
   try {
-    lines = speechGroups(validated.text, validated.voiceId, vocab);
+    lines = speechGroups(validated.text, validated.voiceId, vocab, spelled);
   } catch (err) {
     if (err?.code === "empty_input" || err?.code === "too_large") {
       throw inputError(err.message);
@@ -258,7 +264,7 @@ export async function speakToBuffer(opts = {}) {
     throw err;
   }
 
-  const warning = unreadableNote(validated.text);
+  const warning = speechWarning(validated.text, spelled);
   const chunks = await enqueueInference(async () => {
     const encodedChunks = [];
     for (const [i, ids] of lines.entries()) {
@@ -292,7 +298,7 @@ export async function speakToBuffer(opts = {}) {
     sha256: wavHash,
     cachedModel,
     characters: validated.text.length,
-    // Words the voice had to leave out, so nobody publishes audio with a gap unawares.
+    // Words to check before using the audio.
     ...(warning && { warning }),
   };
 }

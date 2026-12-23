@@ -18,6 +18,7 @@ import { planBatch } from "./batch-plan.mjs";
 import { noteFirstFailure } from "./diagnostics.mjs";
 import { ToolError, inputError, serializeError } from "./errors.mjs";
 import { assertOutputFolder, atomicWriteFile, ensureReadableFile, localPath } from "./io.mjs";
+import { shortSpeechWarning, SPELLING_NOTE } from "./speech-warning.mjs";
 
 export const MANIFEST_NAME = "tooldrawer-batch.json";
 const LOCK_NAME = ".tooldrawer-batch.lock";
@@ -302,7 +303,7 @@ export async function runBatch({
       const failed = items.filter((item) => item.status === "failed").length;
       return {
         ...(omitted.files || omitted.folders ? { omitted } : {}),
-        ...items.some(item => item.outputs.some(o => o.warning)) && { warning: "Check the manifest for voiceovers with skipped words." },
+        ...items.some(item => item.outputs.some(o => o.warning)) && { warning: "Check the manifest for voiceovers with skipped or spelled-out words." },
         ok: succeeded === items.length, total: items.length, succeeded, failed,
         skipped: items.filter((item) => item.skipped).length,
       };
@@ -341,7 +342,7 @@ export async function runBatch({
           tool: step.tool, format: step.format ?? null, input: { path: inputPath, ...input }, output, itemDone: false,
           facts: outputFacts(reply, step),
           ...(replacing && { replaces: replacing }),
-          ...(reply?.warning && { warning: "Some words were skipped. Listen to the saved voiceover." }),
+          ...(reply?.warning && { warning: shortSpeechWarning(reply.warning) }),
         });
         await saveOrStop("running");
         try {
@@ -445,7 +446,8 @@ export async function runBatch({
             let script;
             if (at && planned[at - 1].tool === "speak" && ["srt", "vtt"].includes(step.format)) {
               const speech = checkpoints.get(keyOf(source));
-              if (!speech.warning) script = {
+              // Spelling out a name keeps the word in the script. Skipping it does not.
+              if (!speech.warning || speech.warning === SPELLING_NOTE) script = {
                 path: at === 1 ? inputPath : planned[at - 2].outputPath,
                 sha256: speech.input.sha256,
               };
