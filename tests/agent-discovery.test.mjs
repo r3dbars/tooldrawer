@@ -295,6 +295,40 @@ test("server card and AI catalog match server.json", { skip: !generated && "run 
   assert.equal(catalog.entries[0].type, "application/mcp-server-card+json");
 });
 
+// Before 0.9.0 there is no batch, so each folder script goes file by file.
+test("the folder scripts run without batch, and a folder without files is no success", () => {
+  for (const [skill, folder, files, first] of [
+    ["audio-cleanup", "recordings", ["a b.wav", "c.m4a"], ["clean-audio", "recordings/a b.wav", "-o", "cleaned/a b.wav.wav"]],
+    ["free-text-to-speech", "scripts", ["01-intro.txt", "02-end.txt"], ["speak", "--text-file", "scripts/01-intro.txt", "-v", "Heart", "-o", "narration/01-intro.txt.wav"]],
+    ["meeting-transcription", "meetings", ["a b.wav", "c.m4a"], ["transcribe", "meetings/a b.wav", "--format", "srt", "-o", "transcripts/a b.wav.srt"]],
+  ]) {
+    const [, script] = /```sh\n(set -eu[\s\S]+?)```/.exec(readFileSync(path.join(PUBLIC_DIR, skillPath(skill)), "utf8"));
+    const dir = mkdtempSync(path.join(tmpdir(), "folder-skill-")), log = path.join(dir, "calls");
+    try {
+      mkdirSync(path.join(dir, "bin"));
+      writeFileSync(path.join(dir, "bin/tooldrawer"), `#!/bin/sh
+[ "$1" = help ] && exit 1
+for arg in "$@"; do printf '%s\\t' "$arg" >> "$CALLS"; done
+printf '\\n' >> "$CALLS"
+exit "\${BROKEN:-0}"
+`, { mode: 0o755 });
+      const run = (vars) => spawnSync("/bin/sh", ["-c", script], { cwd: dir, encoding: "utf8", env: { PATH: path.join(dir, "bin") + ":/usr/bin:/bin", CALLS: log, ...vars } });
+      const nothing = () => { const { status, stderr } = run(); assert.deepEqual([status, stderr], [1, `No ${skill === "free-text-to-speech" ? ".txt files" : "files"} in ${folder}\n`], skill); };
+      nothing();
+      mkdirSync(path.join(dir, folder));
+      nothing();
+      for (const file of files) writeFileSync(path.join(dir, folder, file), "x");
+      assert.equal(run().status, 0, skill);
+      const calls = readFileSync(log, "utf8").trimEnd().split("\n").map((line) => line.replace(/\t$/, "").split("\t"));
+      assert.deepEqual([calls.length, calls[0]], [2, first]);
+      const broken = run({ BROKEN: "7" });
+      assert.deepEqual([broken.status, broken.stderr], [1, files.map((file) => `Failed: ${folder}/${file}\n`).join("")], skill);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("installers can read every skill description as one plain YAML value", () => {
   const base = path.join(ROOT, "public/.well-known/agent-skills");
   for (const { name, description } of JSON.parse(readFileSync(path.join(base, "index.json"), "utf8")).skills) {
