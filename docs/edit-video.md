@@ -4,7 +4,7 @@ You have a recorded interview. You want it without the ums, the long silences an
 
 If you only want the ums and long pauses gone, **Clean up video** does that in one press. A local agent can [do the same to a file](#clean-up-a-file-from-an-agent-or-terminal).
 
-Use Chrome on a computer. Choose an English MP4, MOV or WebM up to 30 minutes long. The first use downloads about 580 MB of model files. The models run on the processor, so a long video takes a while. Keep the tab open.
+Use Chrome on a computer. Choose an English MP4, MOV or WebM up to 30 minutes long. If a copy or download stopped early, it usually says the end of the video is missing instead of saving a shorter one. Copy or download the file again. The first use downloads about 580 MB of model files. The models run on the processor, so a long video takes a while. Keep the tab open.
 
 ## Edit a video
 

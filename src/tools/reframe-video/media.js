@@ -6,6 +6,7 @@ import {
   canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { speech } from "../edit-video/media.js";
+import { checkWhole } from "../edit-video/cut-short.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
 import { MAX_REFRAME_MINUTES } from "./support.js";
 
@@ -35,6 +36,7 @@ export const stillsOf = video => new VideoSampleSink(video);
 // sound that can be saved, which includes kinds that can only be copied. Either
 // may be null. Sizes are upright.
 export async function openVideo(file, { size } = {}) {
+  await checkWhole(file);
   const input = new Input({ source: new BlobSource(file), formats: FORMATS });
   try {
     const [video, track] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);

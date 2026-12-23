@@ -2,7 +2,7 @@
 
 You recorded an interview in landscape and want to post it on a phone-shaped screen. [Reframe Video](https://tooldrawer.app/reframe-video) crops it to 9:16 and moves the frame to whoever is speaking. Check each section on the timeline, change the framing where needed and save a vertical copy of the same length.
 
-Use Chrome on a computer. Choose a wide MP4, MOV or WebM up to 30 minutes long. The first use downloads about 23 MB of model files. A long video takes a while, so keep the tab open.
+Use Chrome on a computer. Choose a wide MP4, MOV or WebM up to 30 minutes long. If the tool says the end of the video is missing, copy or download the file again. The first use downloads about 23 MB of model files. A long video takes a while, so keep the tab open.
 
 If the video still has ums, pauses or mistakes in it, [cut those first in Remove Fillers & Pauses](edit-video.md). Save that copy, then make it vertical here.
 

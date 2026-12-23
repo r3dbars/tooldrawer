@@ -5,6 +5,7 @@ import {
   VideoSample, VideoSampleSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { keptLength, tidyRanges } from "./cuts.js";
+import { checkWhole } from "./cut-short.js";
 
 // FADE hides the click at each join. JITTER is how far a timestamp may stray
 // from the sample count before it means a real gap. Over a cut shorter than
@@ -17,6 +18,7 @@ const FORMATS = [MP4, QTFF, MATROSKA, WEBM];
 const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
 
 async function open(file) {
+  await checkWhole(file);
   const input = new Input({ source: new BlobSource(file), formats: FORMATS });
   const unreadable = cause => { throw plain("This file could not be opened. Try an MP4, MOV or WebM video.", "unsupported_format", cause); };
   try {

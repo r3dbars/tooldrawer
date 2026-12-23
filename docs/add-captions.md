@@ -1,6 +1,6 @@
 # Add Captions
 
-In desktop Chrome, choose an English MP4, MOV or WebM up to 30 minutes long, or try the podcast sample. The browser reads the audio and finds the words on your device. Check the preview against the sound. Open **Edit text** to correct a sentence in place. Select a word to see it on the video. Press the time beside a line to hear just that line. Use **Undo** or **Redo** to revisit corrections.
+In desktop Chrome, choose an English MP4, MOV or WebM up to 30 minutes long, or try the podcast sample. If a copy or download stopped early, it usually says the end of the video is missing instead of saving a shorter one. Copy or download the file again. The browser reads the audio and finds the words on your device. Check the preview against the sound. Open **Edit text** to correct a sentence in place. Select a word to see it on the video. Press the time beside a line to hear just that line. Use **Undo** or **Redo** to revisit corrections.
 
 Spelling changes keep the original timing. If you add or split words, the editor estimates their timing within the line. Clearing a line removes its captions and leaves the sound intact.
 
