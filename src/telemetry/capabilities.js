@@ -8,7 +8,7 @@
 //   in any case just before the first run start of each visit (metrics.js
 //   calls back here), so every run's visit has one. Cheap probes only:
 //   Wasm SIMD and threads, SharedArrayBuffer, a storage quota band, persisted
-//   storage and the recording formats the tools use. Never asks for a GPU.
+//   storage and whether it can record sound. Never asks for a GPU.
 // - `adapter`: once per page, only when a tool asks for a WebGPU adapter.
 //   The request is shared, so the page never asks twice.
 // - `backend`: once per tool and model, where the app chooses where a model
@@ -35,7 +35,7 @@ export function wasmFeatures(wasm = globalThis.WebAssembly, scope = globalThis) 
 }
 
 // Speech to Text records audio with the default format.
-export function codecFlags(scope = globalThis) {
+export function recordingFacts(scope = globalThis) {
   return { rec_audio: typeof safe(() => scope.MediaRecorder) === "function" };
 }
 
@@ -237,8 +237,8 @@ function flushBackends() {
   }
 }
 
-// The facts a page can read at once: Wasm features and recording formats.
-const quickFacts = scope => ({ ...wasmFeatures(safe(() => scope.WebAssembly) ?? null, scope), ...codecFlags(scope) });
+// The facts a page can read at once: Wasm features and whether it can record.
+const quickFacts = scope => ({ ...wasmFeatures(safe(() => scope.WebAssembly) ?? null, scope), ...recordingFacts(scope) });
 
 // Gather the cheap facts once. Never requests an adapter.
 export async function probeCapabilities(scope = globalThis) {

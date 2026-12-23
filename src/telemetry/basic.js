@@ -57,8 +57,8 @@ export const BASIC_DATA = Object.freeze([
   // How long before the next load an unfinished run started, as a band.
   "elapsed_band",
   // Device capability bands (td_capability): Wasm features, WebGPU adapter
-  // facts, whether storage is persistent, recording formats and why a model ran on
-  // the CPU. Coarse yes/no flags and bands only (docs/telemetry.md).
+  // facts, whether storage is persistent, whether it can record sound and why a
+  // model ran on the CPU. Coarse yes/no flags and bands only (docs/telemetry.md).
   "wasm_simd", "wasm_threads", "sab", "persisted",
   "rec_audio",
   "gpu_adapter", "gpu_probe", "gpu_fallback", "gpu_f16", "gpu_subgroups", "cpu_reason",

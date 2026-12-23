@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
-  wasmFeatures, codecFlags, storageBand, storageFacts, limitBand, adapterFacts, cpuPolicyReason, requestAdapterOnce,
+  wasmFeatures, recordingFacts, storageBand, storageFacts, limitBand, adapterFacts, cpuPolicyReason, requestAdapterOnce,
   probeCapabilities, noteCapabilities, noteBackend, resetCapabilities, gpuVendor,
 } from "../src/telemetry/capabilities.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
@@ -62,8 +62,8 @@ test("Wasm SIMD and threads come from validating tiny modules", () => {
 });
 
 test("recording flags cover the formats the tools use", () => {
-  assert.deepEqual(codecFlags({ MediaRecorder: class {} }), { rec_audio: true });
-  assert.deepEqual(codecFlags({}), { rec_audio: false });
+  assert.deepEqual(recordingFacts({ MediaRecorder: class {} }), { rec_audio: true });
+  assert.deepEqual(recordingFacts({}), { rec_audio: false });
 });
 
 test("storage quota falls into four order-of-magnitude bands", async () => {
