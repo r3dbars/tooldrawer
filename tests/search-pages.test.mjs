@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { SEARCH_PAGES, plainText } from "../src/search-pages.js";
 import { SEARCH_PATHS, searchPageTool } from "../src/search-paths.js";
-import { renderGuide } from "../src/guides.js";
+import { guides, renderGuide } from "../src/guides.js";
 import { websiteApps } from "../src/website.js";
 
 const legacyApps = { ...websiteApps };
@@ -37,6 +37,13 @@ test("legacy task links still open their original tools", () => {
   }
   assert.equal(searchPageTool("/voice"), undefined);
   assert.equal(searchPageTool("/constructor"), undefined);
+});
+
+test("page data is plain text", () => {
+  for (const data of [SEARCH_PAGES, guides]) {
+    const escaped = JSON.stringify(data).match(/.{0,40}&(?:amp|lt|gt|quot|#\d+);.{0,20}/)?.[0];
+    assert.equal(escaped, undefined, "write plain text, the renderer escapes it");
+  }
 });
 
 test("task page copy links only to pages the site serves", async () => {
