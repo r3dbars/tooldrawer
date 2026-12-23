@@ -9,6 +9,7 @@ import { editShape } from "../telemetry/vocab.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixInSteps } from "./mono.js";
+import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { assetBase } from "./asset-base.js";
 import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./drawers.js";
 import { outputName, resetPicker, save } from "./controls.js";
@@ -772,6 +773,10 @@ export function createTranscribeTool({
       failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
       processing();
       stats.stage = "decode";
+      if (incompleteWav(buffer)) {
+        failure = INCOMPLETE_WAV;
+        throw new DOMException(failure, "EncodingError");
+      }
       const decoding = decodeTo16kMono(buffer, source);
       // The encoded bytes are no longer needed. The Blob stays for replay.
       buffer = null;

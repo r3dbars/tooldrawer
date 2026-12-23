@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import { wavHeader } from "../shared/encode-wav.js";
+import { missingWavFrames, wavHeader } from "../shared/encode-wav.js";
 import { inputError, unsupportedError } from "./errors.mjs";
 import { ensureReadableFile, writeOutputFile } from "./io.mjs";
 import { step } from "./stage.mjs";
@@ -11,10 +11,6 @@ import { step } from "./stage.mjs";
 export const MAX_AUDIO_HOURS = 12;
 
 const WAV_READ_FRAMES = 65536;
-
-// A program that streams a WAV can't go back to fill in how long it became. It
-// leaves a size just under 4 GB, or within 4 KB of 2 GB, that means "unknown".
-const unknownSize = (bytes) => bytes >= 0xfffff000 || (bytes >= 0x7ffff000 && bytes <= 0x80000000);
 
 // Walk a WAV file's chunks without reading its samples. Returns null for any
 // other file.
@@ -73,7 +69,7 @@ async function wavChunks(file, size) {
   const frames = Math.floor(data.bytes / frameBytes);
   // A copy or download that stopped early. What is there would play, so nothing
   // later could tell that the end of the recording is missing.
-  if (!unknownSize(data.stated) && frames < Math.floor(data.stated / frameBytes)) {
+  if (missingWavFrames(data.stated, data.bytes, frameBytes)) {
     throw inputError(
       `This WAV file is incomplete. It has ${data.bytes} of the ${data.stated} bytes of sound it should.`,
       "If it is still copying or downloading, run this again when that finishes. If the rest is lost, open the file in an audio app, save it as a new WAV and use that.",

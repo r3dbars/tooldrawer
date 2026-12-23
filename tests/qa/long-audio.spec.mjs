@@ -27,6 +27,19 @@ function longWav(seconds, rate = 8000) {
   return Buffer.concat([header, Buffer.from(samples.buffer)]);
 }
 
+for (const tool of ["transcribe", "clean-audio"]) {
+  test(`@${tool} a half-copied WAV gives a warning instead of a partial result`, async ({ page }) => {
+    await page.goto("/" + tool);
+    const speech = tool === "transcribe";
+    const panel = page.locator(`main[data-panel="${tool}"]`);
+    const file = panel.locator(speech ? "#tx-file" : '.studio input[type="file"]');
+    const wav = longWav(4);
+    await file.setInputFiles({ name: "copy.wav", mimeType: "audio/wav", buffer: wav.subarray(0, wav.length / 2) });
+    await expect(panel.getByText(/This WAV file is incomplete/)).toBeVisible();
+    await expect(panel.locator(speech ? "#tx-result" : ".studio .output")).toBeHidden();
+  });
+}
+
 test("@transcribe a file over the size limit is refused before it is read", async ({ page }) => {
   await page.goto("/transcribe");
   await page.locator("#tx-drop").evaluate(drop => {

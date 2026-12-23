@@ -2,6 +2,7 @@ import { mixMono } from "./mono.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
+import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { el, line, button, nextTask, outputName, save } from "./controls.js";
 import { fallbackFields, wordLoadFailure } from "./inference.js";
 import { joinPiece, pauseMeter } from "./pauses.js";
@@ -477,6 +478,7 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
   let buffer, data;
   try {
     data = await file.arrayBuffer();
+    if (incompleteWav(data)) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
     try {
       buffer = await decoder.decodeAudioData(data);
     } catch (decodeError) {
@@ -491,6 +493,7 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
   } catch (error) {
     // Report the browser's own error before replacing it with the readable one.
     reportError(data ? "input_decode" : "input_read", error);
+    if (error?.message === INCOMPLETE_WAV) throw reported(error);
     throw reported(new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"));
   }
   data = null;
