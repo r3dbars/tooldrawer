@@ -424,8 +424,8 @@ const TOOLS = {
       await nudge(detail, ["ArrowLeft", "ArrowLeft"]);
       const box = await detail.boundingBox();
       await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+      await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
       if (surface === "web") {
-        await expect(root.getByText(/Letters can change/)).toBeVisible();
         const compare = root.getByRole("slider", { name: "Compare original and enhanced" });
         await compare.press("End");
         await expect(compare).toHaveAttribute("aria-valuenow", "100");
