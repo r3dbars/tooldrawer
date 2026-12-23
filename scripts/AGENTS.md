@@ -1,0 +1,29 @@
+# scripts: builds, checks, reports and releases
+
+Programs that people and agents start with `npm run` or `node`. Nothing in `src` or in the npm package may import from here ([why](../docs/architecture.md#which-folder-may-import-which)). Most files open with a comment that says what they do and which options they take. Read it before you run one.
+
+## What a command can touch
+
+| It | Commands |
+| --- | --- |
+| Changes production. Only when Justin asks | `release -- --publish <sha>` (`deploy` is the same command) and `scripts/posthog-publish.mjs --apply` |
+| Sends requests to the live site | `qa:voice:probe`, `host:visibility -- --simulate`, `loop:audit-traffic` with `--i-have-owner-ok`, the `scripts/qa-iphone-*.mjs` runs, and the proofs that `npm run proof -- --list` marks `production` |
+| Reads production data with the owner's keys | `telemetry:pull`, `host:visibility`, `scripts/posthog-publish.mjs --check` |
+| Starts paid agents | `agents:trial`, `agents:organic` and `agents:isolation`, which also call the live site, `loop:fix`, `loop:auto`, `tools:grade -- --judge` and `scripts/write-discovery-set.mjs` |
+| Downloads hundreds of MB | `models`, `bench:models`, `verify:local-package` |
+| Writes outside this checkout | `npm run check` and the `loop:` and `score:` commands keep scores, slots and the ledger in `~/.local/share/tooldrawer-loop`. Set `TOOLDRAWER_LOOP_HOME` to use another folder |
+
+Heavy ones also need [a slot](../docs/agent-loop.md#heavy-job-slots).
+
+## Folders
+
+- `loop/`: scores, the release gate, slots and the fixer ([agent loops](../docs/agent-loop.md)).
+- `qa/`, `voice/` and `fleet/` run browser tests ([browser QA](../docs/browser-qa.md)). `parity/` [compares one tool across surfaces](../docs/parity.md). `proof/` holds [proofs of whole flows](../docs/proofs.md).
+- `bench/`: [model benchmarks](../docs/model-benchmarks.md). `iphone-voice/`: speech checks and pins for iPhone.
+- `agent-trials/`: [do agents pick ToolDrawer?](../docs/agent-trials.md) `tool-grade/`: [grades for tool descriptions](../docs/tool-grading.md). `discovery/`: public listings and the model index.
+- `analytics/`: reports from pulled events. `faults/` plants failures and checks that the reports name them. `repro/`: single failures to run again.
+- `new-tool/`: the files and edits `npm run new-tool` makes.
+
+## Tests
+
+`npm run check:fast -- --direct` finds the tests for a script. `check.mjs` and `check-fast.mjs` each keep their own list of steps, so change both.

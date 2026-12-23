@@ -33,6 +33,8 @@ When delegating product work, include the user outcome and these guide paths in 
 
 A command's code is `packages/tooldrawer/src/tools/<command>.mjs`. Its local MCP call has the same name with underscores.
 
+These folders have their own short guide: what each file is for, what is generated and which test to run. Read it before you edit there: [src/tools](src/tools/AGENTS.md), [src/ui](src/ui/AGENTS.md), [src/worker](src/worker/AGENTS.md), [packages/tooldrawer](packages/tooldrawer/AGENTS.md), [scripts](scripts/AGENTS.md), [tests](tests/AGENTS.md).
+
 | Task | Read first |
 | --- | --- |
 | New tool, from model to release | [new tool playbook](docs/new-tool-playbook.md); start with `npm run new-tool` |
