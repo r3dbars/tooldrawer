@@ -7,9 +7,10 @@ Programs that people and agents start with `npm run` or `node`. Nothing in `src`
 | It | Commands |
 | --- | --- |
 | Changes production. Only when Justin asks | `release -- --publish <sha>` (`deploy` is the same command) and `scripts/posthog-publish.mjs --apply` |
-| Sends requests to the live site | `qa:voice:probe`, `host:visibility -- --simulate`, `loop:audit-traffic` with `--i-have-owner-ok`, the `scripts/qa-iphone-*.mjs` runs, and the proofs that `npm run proof -- --list` marks `production` |
-| Reads production data with the owner's keys | `telemetry:pull`, `host:visibility`, `scripts/posthog-publish.mjs --check` |
-| Can start paid agents | `agents:trial`, `agents:organic` and `agents:isolation`, which also call the live site, `loop:fix`, `loop:auto`, `tools:grade -- --judge` and `scripts/write-discovery-set.mjs` |
+| Pushes to GitHub | `loop:fix`, and `loop:auto` through it. Each fix they keep becomes a branch and a pull request, unless you pass `--no-pr` |
+| Sends requests to the live site | `agents:trial`, `agents:isolation`, `qa:voice:probe`, `verify:connectors`, `tools:grade -- --url`, `host:visibility -- --simulate`, `loop:audit-traffic` with `--i-have-owner-ok`, the `scripts/qa-iphone-*.mjs` runs, `scripts/verify-client-configs.mjs`, which also installs the published npm package, and the proofs that `npm run proof -- --list` marks `production` |
+| Reads production data with the owner's keys | `telemetry:pull`, `loop:triage`, `report:channels`, `host:visibility`, `scripts/posthog-publish.mjs --check` and the proof marked `keychain` |
+| Can start paid agents | `agents:trial`, `agents:organic`, `agents:isolation`, `installed-100.mjs` and `spontaneous.mjs` in `scripts/agent-trials/`, `loop:fix`, `loop:auto`, `tools:grade -- --judge` and `scripts/write-discovery-set.mjs` |
 | Downloads hundreds of MB | `models`, `bench:models`, `verify:local-package` |
 | Writes outside this checkout | `npm run check` and the `loop:` and `score:` commands keep scores, slots and the ledger in `~/.local/share/tooldrawer-loop`. Set `TOOLDRAWER_LOOP_HOME` to use another folder |
 
