@@ -5,6 +5,7 @@ import {
 } from "./observability.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { getToolById, TOOLS_CATALOG } from "./catalog.js";
+import { DEFAULT_PROTOCOL, PROTOCOLS } from "./shared.js";
 import { clientFamily } from "../telemetry/client.js";
 import { classifyError, errorName } from "../telemetry/vocab.js";
 
@@ -150,13 +151,11 @@ const names = new Map([
   ["resources/templates/list", "$mcp_resources_list"],
   ["resources/read", "$mcp_resource_read"],
 ]);
-const protocolSet = new Set(["2025-03-26", "2025-06-18", "2025-11-25"]);
 // What the client asked for, before the server falls back to its default.
 function requestedProtocol(raw) {
   if (raw === undefined) return "none";
-  return protocolSet.has(raw) ? raw : "other";
+  return PROTOCOLS.includes(raw) ? raw : "other";
 }
-const defaultProtocol = "2025-06-18";
 const bytes = new TextEncoder();
 
 const reClaudeCode = /claude[- _]?code/i;
@@ -244,7 +243,7 @@ async function issueSession(init, secret, edition) {
   const id = crypto.randomUUID();
   const client = harness(init.params?.clientInfo?.name);
   const rawProto = init.params?.protocolVersion;
-  const protocol = protocolSet.has(rawProto) ? rawProto : defaultProtocol;
+  const protocol = PROTOCOLS.includes(rawProto) ? rawProto : DEFAULT_PROTOCOL;
   if (!secret) return { id, evidence: "request", client, protocol };
   const issued = Date.now();
   const value = [id, issued, client, protocol, edition].join(".");

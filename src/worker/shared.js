@@ -1,8 +1,11 @@
-// What the website router (index.js) and the MCP server (mcp.js) both use.
+// What more than one part of the server uses.
 import { TOOLS_CATALOG } from "./catalog.js";
 
 export const CATALOG_LIST = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
 export const LIVE_TOOLS = CATALOG_LIST.filter((tool) => tool && tool.status === "live");
+
+// The MCP versions this server answers in. A client that asks for another one gets the default.
+export const PROTOCOLS = ["2025-03-26", "2025-06-18", "2025-11-25"], DEFAULT_PROTOCOL = "2025-06-18";
 
 export const UTF8_ENCODER = new TextEncoder();
 

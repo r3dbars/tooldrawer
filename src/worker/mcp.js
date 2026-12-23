@@ -16,7 +16,7 @@ import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch } from "./discovery.js";
 import { serverCard } from "./server-card.js";
 import { VERSION } from "../version.js";
-import { CATALOG_LIST, LIVE_TOOLS, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_202_INIT, CORS_204_INIT, CORS_404_INIT, JSON_CORS_INIT } from "./shared.js";
+import { CATALOG_LIST, LIVE_TOOLS, PROTOCOLS, DEFAULT_PROTOCOL, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_202_INIT, CORS_204_INIT, CORS_404_INIT, JSON_CORS_INIT } from "./shared.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -419,7 +419,7 @@ const MCP_INSTRUCTIONS = {
 
 function initializeTails(instructions) {
   return new Map(
-    ["2025-03-26", "2025-06-18", "2025-11-25"].map((protocolVersion) => [
+    PROTOCOLS.map((protocolVersion) => [
       protocolVersion,
       UTF8_ENCODER.encode(
         ',"result":' +
@@ -445,8 +445,8 @@ function initializeTails(instructions) {
 }
 const INITIALIZE_TAIL_BYTES = initializeTails(MCP_INSTRUCTIONS.full);
 const DIRECTORY_INITIALIZE_TAIL_BYTES = initializeTails(MCP_INSTRUCTIONS.focused);
-const DEFAULT_INITIALIZE_TAIL_BYTES = INITIALIZE_TAIL_BYTES.get("2025-06-18");
-const DIRECTORY_DEFAULT_INITIALIZE_TAIL_BYTES = DIRECTORY_INITIALIZE_TAIL_BYTES.get("2025-06-18");
+const DEFAULT_INITIALIZE_TAIL_BYTES = INITIALIZE_TAIL_BYTES.get(DEFAULT_PROTOCOL);
+const DIRECTORY_DEFAULT_INITIALIZE_TAIL_BYTES = DIRECTORY_INITIALIZE_TAIL_BYTES.get(DEFAULT_PROTOCOL);
 const PING_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{}}');
 const TEMPLATES_LIST_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{"resourceTemplates":[]}}');
 const TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: TOOLS });
