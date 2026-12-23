@@ -666,13 +666,13 @@ export function reportError(stage, err, data = {}) {
     // when nothing in the error says why.
     const site = data?.err_site;
     if (local.err_code === "unknown" && Object.hasOwn(ERROR_SITE_CODES, site)) local.err_code = ERROR_SITE_CODES[site];
-    // A recovery (fallback: true) and the failure that follows it are two reports: a retry that
-    // fails the same way within 2 s must still send its final error.
-    const key = stage + "|" + local.err_code + "|" + local.err_name + (data?.fallback === true ? "|fallback" : ""), t = now();
+    const fields = clean(data, ERROR_KEYS);
+    // Two tools that fail alike are two reports. So are a recovery (fallback: true) and the failure
+    // that follows it: a retry that fails the same way within 2 s must still send its final error.
+    const key = [stage, local.err_code, local.err_name, fields.tool ?? tool, fields.fallback === true].join("|"), t = now();
     if (t - (recent.get(key) ?? -Infinity) < 2000) return;
     recent.set(key, t);
     if (recent.size > 100) recent.delete(recent.keys().next().value);
-    const fields = clean(data, ERROR_KEYS);
     const run = activeRuns.get(fields.tool ?? tool)?.run;
     if (run && !fields.run) fields.run = run;
     // A fallback that still worked is not what ended the run.

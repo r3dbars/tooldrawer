@@ -170,6 +170,13 @@ test("a recovered error does not hide the final failure that follows it inside 2
   assert.deepEqual(errors.map(e => [e.err_code, e.fallback ?? false, e.attempt]), [["fetch_failed", true, 1], ["fetch_failed", false, 2]]);
 });
 
+test("two tools that fail the same way inside 2 s are two reports", async t => {
+  const { m, events } = await page(t, { consent: true, clock: { now: 1000 } });
+  const full = () => Object.assign(new Error("x"), { name: "QuotaExceededError" });
+  for (const tool of ["edit-video", "add-captions", "edit-video"]) m.reportError("export", full(), { tool });
+  assert.deepEqual(events().filter(e => e.event === "error").map(e => e.tool), ["edit-video", "add-captions"]);
+});
+
 test("modelTimer reports per-stage and cumulative timings and ignores marks after the end", async t => {
   const clock = { now: 0 };
   const { m, events } = await page(t, { consent: true, clock });
