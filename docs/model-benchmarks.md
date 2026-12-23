@@ -474,11 +474,9 @@ Run these commands from the repository root with Node 24, Chrome and Playwright 
 ```sh
 node scripts/bench/gzip.mjs --prepare
 node scripts/bench/gzip.mjs --measure
-node scripts/bench/gzip.mjs --first
 ```
 
 - **Prepare** inventories shipped browser model files, including shared assets, alternative voices and the embedded RNNoise bundle. It checks pinned hashes where available, compresses each file with gzip level 9 and checks the SHA-256 after decompression. It records the original HTTP content encoding when available. Remove the study cache before comparing new encodings from the same source URLs.
 - **Measure** times one raw and one gzip transfer per group in each desktop browser, alternating order. The loopback server limits each independent lane to 80 Mbps. Each lane fetches a group's files serially. Timing includes reading the local files, browser decompression and integrity checks. The raw baseline intentionally shows uncompressed size even for assets already served compressed. Use `additionalBytesSaved` once per group to estimate incremental savings. It excludes files already served encoded, unknown encodings, existing .gz files and size increases.
-- **First** runs Chrome with the benchmark's synthetic fixtures for Whisper, Moonshine, OR-MBG and Kokoro Q8. It warms the runtime libraries, then compares two pairs in reverse order, clearing model storage between pages. Concurrent model files share 80 Mbps. The loader still verifies downloaded chunks. The test checks the weight transfers and compares SHA-256 of the input and first output for each pair. Voice timing ends when the complete sample is generated. It does not measure audible playback.
 
-Results are local to `dist/gzip-lab/` in `assets.json`, `results.json` and `first.json`. These controlled comparisons omit real mobile network behavior, signed-in chat hosts and physical devices. Report transfer times separately from time to first result. A cached model can skip the transfer entirely.
+Results are local to `dist/gzip-lab/` in `assets.json` and `results.json`. These controlled comparisons omit real mobile network behavior, signed-in chat hosts and physical devices. Report transfer times separately from time to first result, which [web-latency.mjs](#what-a-person-waits-for-on-the-website) measures. A cached model can skip the transfer entirely.
