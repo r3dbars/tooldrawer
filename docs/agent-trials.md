@@ -114,10 +114,7 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 | `cutout` | A PNG with 15–95% clear pixels and a solid subject; or, on white, opaque white corners and a subject; exact size or a tight crop when asked |
 | `clean` | The noise floor drops by at least 6 dB, the length stays within the tolerance, or the pauses shrink by the asked amount |
 | `upscale` | Width at least the asked multiple of the input, or the asked width; transparency kept when asked |
-| `redact-image` | The boxes where the email, phone or term were drawn are dark, and a line that should stay is unchanged |
-| `text-file` | Expected words present, no email, phone, SSN or card number left, no timestamps when asked |
-| `image` | The asked format and width, and no GPS or camera details when asked |
-| `answer` | The agent's reply holds the expected facts, such as the receipt total |
+| `answer` | The agent's reply holds the expected facts, such as the day of the meeting |
 
 `outcome_rate` reports how often the job got done at all, by any route. A task the agent finished with its own tools counts toward `outcome_rate` but not `success_rate`.
 
@@ -144,7 +141,7 @@ npm run agents:trial -- --oracle                      # prove the checks, no age
 npm run agents:trial -- --rescore dist/agent-trials/<run>   # re-score saved transcripts
 ```
 
-Each run writes `dist/agent-trials/<run>/`: `summary.json` (setups, CLI versions, models, rates), and per task `transcript.jsonl`, `stderr.txt` and `result.json`. These stay out of Git. Scratch folders are deleted after each task unless `--keep-work`.
+Each run writes `dist/agent-trials/<run>/`: `summary.json` (setups, CLI versions, models, rates), and per task `transcript.jsonl`, `transcript.stderr.txt` and `result.json`. These stay out of Git. Scratch folders are deleted after each task unless `--keep-work`.
 
 ## The rubric table
 

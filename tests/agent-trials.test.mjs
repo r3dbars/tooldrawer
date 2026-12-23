@@ -13,7 +13,7 @@ import { parse as parseOpencode } from "../scripts/agent-trials/adapters/opencod
 import { parse as parseCursor } from "../scripts/agent-trials/adapters/cursor.mjs";
 import { ADAPTERS, parseSetup } from "../scripts/agent-trials/agents.mjs";
 import { cliCommands, claimsDone, exitCode, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
-import { candidates, lastCueEnd, subtitleCheck, textCheck, videoCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
+import { candidates, lastCueEnd, phraseCheck, subtitleCheck, videoCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
 import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
@@ -287,11 +287,11 @@ test("text, subtitle and audio checks", () => {
   assert.equal(wer("press one for billing", "press 1 for billing"), 0);
   assert.equal(wer("platform twenty four", "platform 24"), 0);
   assert.ok(wer("close at five", "close at 7") > 0, "a wrong number is still an error");
-  assert.equal(textCheck("Call [redacted] about the lease", { none: ["email", "phone"], all: ["lease"] }).passed, true);
-  assert.equal(textCheck("Call 555-310-7788 about the lease", { none: ["phone"] }).passed, false);
-  assert.equal(textCheck("[00:05] tomato", { noTimestamps: true }).passed, false);
+  assert.equal(phraseCheck("The team meeting is on Thursday.", ["thursday"]).passed, true);
+  assert.deepEqual(phraseCheck("Every second Saturday.", ["saturday", "elm"]), { passed: false, detail: { missing: 1 } });
   const srt = "1\n00:00:00,000 --> 00:00:04,000\nrepotting a snake plant\n\n2\n00:00:04,000 --> 00:00:09,000\ndrainage hole\n";
-  assert.equal(subtitleCheck(srt, { format: "srt", minCues: 2, words: ["snake plant", "drainage"] }).passed, true);
+  assert.equal(subtitleCheck(srt, { format: "srt", minCues: 2, ref: "Repotting a snake plant with a drainage hole" }).passed, true);
+  assert.equal(subtitleCheck(srt, { format: "srt", ref: "Six hours of sunlight a day" }).passed, false, "the words of another recording");
   assert.equal(subtitleCheck(srt, { format: "vtt", minCues: 2 }).passed, false);
   const dir = mkdtempSync(join(tmpdir(), "trial-candidates-"));
   try {
