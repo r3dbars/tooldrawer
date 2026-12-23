@@ -44,6 +44,19 @@ test("names the missing encoder, whatever the system", async () => {
   }
 });
 
+test("Reframe can copy compatible AAC sound when the browser can only encode the picture", async () => {
+  const { chromium } = browser({ found: { h264: true, aac: false } });
+  const edit = await checkVideoSupport({ chromium, tool: "edit-video" });
+  assert.equal(edit.error.exitCode, EXIT_CODES.UNSUPPORTED);
+  assert.equal(edit.canReframeAac, true);
+  assert.match(edit.error.hint, /reframe-video.*AAC/);
+  const reframe = await checkVideoSupport({ chromium, tool: "reframe-video" });
+  assert.equal(reframe.error, null);
+  assert.equal(reframe.canReframeAac, true);
+  const noPicture = browser({ found: { h264: false, aac: true } });
+  assert.equal((await checkVideoSupport({ chromium: noPicture.chromium, tool: "reframe-video" })).error.exitCode, EXIT_CODES.UNSUPPORTED);
+});
+
 test("tells no Chrome from a Chrome that did not start", async () => {
   const missing = await checkVideoSupport(browser({ launch: "Chromium distribution 'chrome' is not found at /opt/google/chrome/chrome" }));
   assert.equal(missing.chrome, "missing");

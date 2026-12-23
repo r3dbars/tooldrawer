@@ -34,6 +34,8 @@ async function within(ms, work) {
  * { chrome, error }. `chrome` is "ready", "missing" (not installed), "no_mp4"
  * (it has no H.264 or AAC encoder) or "failed" (it did not start or answer, so
  * nothing is known about its encoders). `error` says what to do, or is null.
+ * canReframeAac marks the partial case where Reframe can still copy existing
+ * AAC packets or save a silent video (src/tools/reframe-video/media.js).
  * `tool` is the one the error should name. `chromium` replaces the browser in tests.
  */
 export async function checkVideoSupport({ signal, chromium, tool = "edit-video" } = {}) {
@@ -54,8 +56,12 @@ export async function checkVideoSupport({ signal, chromium, tool = "edit-video" 
     })());
     signal?.throwIfAborted();
     if (found.h264 && found.aac) return { chrome: "ready", error: null };
-    const lacks = [!found.h264 && "H.264 video", !found.aac && "AAC sound"].filter(Boolean).join(" or ");
-    return { chrome: "no_mp4", error: unsupportedError(`Chrome on this computer cannot save an MP4 video: it cannot make ${lacks}.`,
+    if (found.h264) {
+      const error = tool === "reframe-video" ? null : unsupportedError("Chrome cannot make new AAC sound for edit-video.",
+        "Use a Mac or Windows computer for edit-video. Here, reframe-video can copy compatible AAC audio or save a silent video.");
+      return { chrome: "no_mp4", canReframeAac: true, error };
+    }
+    return { chrome: "no_mp4", error: unsupportedError("Chrome on this computer cannot make H.264 video.",
       "Run the video commands with Google Chrome on a Mac or Windows computer.") };
   } catch (cause) {
     signal?.throwIfAborted();

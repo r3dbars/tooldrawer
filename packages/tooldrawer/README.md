@@ -78,7 +78,7 @@ The command chooses the cuts. To pick which words go, use the [browser editor](h
 
 ## Make a wide video vertical
 
-`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It needs the same Chrome as `edit-video`, and tooldrawer 0.9.0 or later. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
+`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It needs Chrome with H.264 encoding and tooldrawer 0.9.0 or later. Even without an AAC encoder, Chrome can copy compatible AAC sound or save a silent video. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
 
 ```sh
 tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json

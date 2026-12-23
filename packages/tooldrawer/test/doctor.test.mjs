@@ -181,6 +181,16 @@ describe("doctor checks", () => {
     assert.deepEqual(unasked.problems, []);
   });
 
+  it("suggests preparing Reframe alone on a browser that can copy AAC but cannot make it", async () => {
+    const checkVideo = async () => ({ chrome: "no_mp4", canReframeAac: true, error: unsupportedError("No AAC encoder.", "Try a Mac.") });
+    const report = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));
+    assert.equal(report.checks.video.canReframeAac, true);
+    assert.match(formatDoctor(report), /reframe-video can copy.*AAC/);
+    const advice = name => report.problems.find(p => p.check === "models" && p.message.startsWith(name)).hint;
+    assert.match(advice("reframe-video"), /cache prepare reframe-video/);
+    assert.doesNotMatch(advice("edit-video"), /cache prepare/);
+  });
+
   it("counts Reframe Video's own files, and a miss there never fails the network check", async () => {
     const report = await runDoctor(options({ reframeStatus: reframeStatus(false), fetch: fakeFetch({ mirror: "down" }) }));
     assert.deepEqual(report.checks.models.tools.at(-1),

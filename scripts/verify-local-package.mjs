@@ -608,7 +608,7 @@ async function main() {
   for (const fixture of fixtures) {
     if (!fixture.blocker) continue;
     const { json } = await cli(["doctor", "--offline", "--json"]);
-    const blocker = fixture.blocker(json.checks.video.chrome);
+    const blocker = fixture.blocker(json.checks.video.chrome, json.checks.video);
     if (blocker) blockers.set(fixture.cliName, blocker);
   }
 

@@ -166,7 +166,8 @@ export async function runDoctor({
   // failure: every other tool works without Chrome.
   const support = checkVideo ? await checkVideo() : null;
   const video = { status: !support ? "skipped" : support.error ? "warn" : "ok", chrome: support?.chrome ?? "unknown" };
-  if (support?.error) note("video", "warn", `${VIDEO_TOOLS}: ${support.error.message}`, support.error.hint);
+  if (support?.canReframeAac) video.canReframeAac = true;
+  if (support?.error) note("video", "warn", video.canReframeAac ? support.error.message : `${VIDEO_TOOLS}: ${support.error.message}`, support.error.hint);
 
   // Verified model files per tool
   const tools = [];
@@ -199,7 +200,7 @@ export async function runDoctor({
   for (const t of missing) {
     const mb = videoMb[t.tool], isVideo = mb !== undefined;
     note("models", "warn", `${t.tool}: ${isVideo ? t.found : t.verified} of ${t.files} model files ${isVideo ? "found" : "verified"} in the cache.`,
-      isVideo && support?.error ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
+      isVideo && support?.error && !(t.tool === "reframe-video" && video.canReframeAac) ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
         : `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now${isVideo ? ` (about ${mb} MB in all)` : ""}.`);
   }
 
@@ -304,7 +305,9 @@ export function formatDoctor(report) {
       : t.verified === null ? `${t.tool}: ${t.found} of ${t.files} model files found (hashes are checked when it runs)`
       : `${t.tool}: ${t.verified} of ${t.files} model files verified`));
   }
-  lines.push(line(c.video.status, `${VIDEO_TOOLS}: Google Chrome ${CHROME_TEXT[c.video.chrome]}`));
+  lines.push(line(c.video.status, c.video.canReframeAac
+    ? "Chrome lacks the AAC encoder for edit-video. reframe-video can copy compatible AAC sound or save a silent video."
+    : `${VIDEO_TOOLS}: Google Chrome ${CHROME_TEXT[c.video.chrome]}`));
   lines.push(line(c.network.status, c.network.status === "skipped" ? `Model host ${c.network.host}: skipped (--offline)`
     : `Model host ${c.network.host}${c.network.status === "ok" ? " reachable" : " unreachable"} (${c.network.ms} ms)`));
   lines.push(line(c.site.status, c.site.status === "skipped" ? `Site status: skipped (--offline)`

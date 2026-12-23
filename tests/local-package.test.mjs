@@ -192,6 +192,10 @@ describe("model hosts", () => {
 
 describe("Edit Video on this computer", () => {
   it("checks actual encoder support and refuses an inconclusive probe", () => {
+    const fit = FIXTURES.find(f => f.cliName === "reframe-video"), cut = FIXTURES.find(f => f.cliName === "edit-video");
+    assert.equal(fit.blocker("no_mp4", { canReframeAac: true }), null, "the test clip already has AAC sound");
+    assert.ok(cut.blocker("no_mp4", { canReframeAac: true }));
+    assert.ok(fit.blocker("no_mp4", {}));
     assert.equal(videoBlocker("ready"), null);
     assert.throws(() => videoBlocker("failed"), /Could not determine/);
     assert.throws(() => videoBlocker(undefined), /Could not determine/);

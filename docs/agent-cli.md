@@ -541,7 +541,9 @@ Play the MP4 and listen across the cuts before you share it.
 
 Crops a wide video to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. The length and sound stay the same, and so does the original file. A video can be up to 30 minutes long.
 
-It needs the same Chrome as [Remove Fillers & Pauses](#remove-fillers-and-pauses-locally). Prepare its models first, about 23 MB:
+Use desktop Google Chrome with H.264 encoding. Even if `tooldrawer doctor` reports a missing AAC encoder, Reframe Video can copy compatible AAC audio or save a silent video. In that case `checks.video.canReframeAac` is true. Other sound formats may need Chrome on a Mac or Windows computer.
+
+Prepare its models first (about 23 MB).
 
 ```sh
 npx -y tooldrawer cache prepare reframe-video
