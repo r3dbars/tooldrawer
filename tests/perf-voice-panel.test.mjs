@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { compactChat } from "../scripts/compact-chat.mjs";
 import { continuesSentence } from "../src/tools/voice-boundary.js";
 import { splitSentences, KOKORO_VOICES, encodeWav, createVoiceTool } from "../src/tools/voice.js";
 import { localPreview } from "../src/tools/device-speech.js";
@@ -166,6 +167,9 @@ test("recordedSpeech splits recordings into sentences and skips decode when abor
 
 test("kittenRuntime stays self-contained for worker serialization and keeps pinned assets", () => {
   assert.doesNotThrow(() => new vm.Script(`(${kittenRuntime.toString()})`));
+  // The chat build moves repeated text into constants that a worker cannot reach.
+  assert.equal(compactChat(kittenRuntime.toString()), kittenRuntime.toString(),
+    "the chat build would break this worker: write the cache name tooldrawer-compact-v1 inside kittenRuntime");
   const { kittenAssets } = kittenRuntime(false);
   assert.deepEqual(kittenAssets(false), [
     [

@@ -10,6 +10,8 @@ import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
 import { createRuntime } from "../src/tools/engine-runtime.js";
 import { createEngine } from "../src/tools/engine.js";
+import { kittenRuntime } from "../src/tools/kitten.js";
+import { phononRuntime } from "../src/tools/phonon.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
 import modelFiles from "../src/tools/model-files.json" with { type: "json" };
 
@@ -288,6 +290,38 @@ test("a Kokoro ONNX weights write that fails is noted once as a model_cache reco
   const errors = notes.filter((n) => n.kind === "error");
   assert.deepEqual(errors.map((n) => [n.stage, n.err.code, n.err.name, n.fields.fallback]),
     [["model_cache", "quota_exceeded", "QuotaExceededError", true]]);
+});
+
+// Kitten and Phonon reach the worker as text. Run that text with eight bytes for each pinned file.
+const refuse = (name) => async () => { throw new DOMException("Not today", name); };
+const empty = { match: async () => undefined, put: async () => {}, delete: async () => true };
+const { weights, tokenizer, config } = phononRuntime().phononAssets();
+for (const [name, runtime, files] of [
+  ["kitten", kittenRuntime, kittenRuntime().kittenAssets().map(([url, sha256]) => ({ url, sha256 }))],
+  ["phonon", phononRuntime, [weights, tokenizer, config]],
+]) test(`${name} names each storage failure once and downloads the file instead`, async () => {
+  const served = new Map(files.map((file, i) => [file.url, new Uint8Array(8).fill(i)]));
+  let source = runtime.toString().replace(/\bimport\(/g, "__import(");
+  for (const { url, sha256, bytes } of files) {
+    source = source.replaceAll(sha256, createHash("sha256").update(served.get(url)).digest("hex"));
+    if (bytes) source = source.replaceAll(String(bytes), "8");
+  }
+  const library = { env: { wasm: {} }, Tensor: class {}, InferenceSession: { create: async () => ({ outputNames: [] }) },
+    default: async () => {}, Model: { load: async () => ({ sample_rate: () => 24000 }) } };
+  for (const [what, open, ...expected] of [
+    ["storage refused", refuse("SecurityError"), "model_cache", "cache_unavailable"],
+    ["saved copy unreadable", async () => ({ ...empty, match: async () => ({ arrayBuffer: refuse("NotReadableError") }) }), "model_cache", "cache_unavailable"],
+    ["saved copy damaged", async () => ({ ...empty, match: async () => new Response("damaged!") }), "model_verify", "hash_mismatch"],
+    ["disk full", async () => ({ ...empty, put: refuse("QuotaExceededError") }), "model_cache", "quota_exceeded"],
+  ]) {
+    const notes = [], downloaded = [];
+    const fetch = async (url) => { downloaded.push(url); return new Response(served.get(url)); };
+    const engine = new Function("__import", "fetch", "caches", "return (" + source + ")")(async () => library, fetch, { open })(true, (n) => notes.push(n));
+    await engine[name]().catch((error) => assert.fail(what + " stopped the voice: " + error.name));
+    assert.equal(downloaded.length, files.length, what);
+    // The browser's own words stay on the device.
+    assert.deepEqual(notes.filter((n) => n.kind === "error").map((n) => [n.stage, n.err.code, n.err.msg, n.fields.fallback]), [[...expected, "", true]], what);
+  }
 });
 
 test("the Speech to Text download never steps back as its files start one after another", async () => {

@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
+import { compactChat } from "../scripts/compact-chat.mjs";
 import { PHONON_VOICES, PHONON_VOICES_REV } from "../src/tools/phonon-voices.js";
 import { phononRuntime } from "../src/tools/phonon.js";
 import { decodeKokoroCompact } from "../src/tools/kokoro-compact.js";
@@ -36,6 +37,9 @@ test("PHONON_VOICES pins all 42 Apache-2.0 English voices, telemetry labels and 
 
 test("phononRuntime stays self-contained for worker serialization and pins exact assets", () => {
   assert.doesNotThrow(() => new vm.Script(`(${phononRuntime.toString()})`));
+  // The chat build moves repeated text into constants that a worker cannot reach.
+  assert.equal(compactChat(phononRuntime.toString()), phononRuntime.toString(),
+    "the chat build would break this worker: write the cache name tooldrawer-compact-v1 inside phononRuntime");
   const { phononAssets } = phononRuntime(false);
   const assets = phononAssets();
   assert.match(assets.weights.url, /gradium\/phonon-31m-en\/resolve\/92741c5b07d085ff840e26fea8ce43110b87852f\/model\.q8\.gguf$/);
