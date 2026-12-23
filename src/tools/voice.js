@@ -15,6 +15,7 @@ import { cpuPolicyReason } from "../telemetry/capabilities.js";
 import { voiceFrame } from "./voice-frame.js";
 import { previewBars, previewTimeline, takeBars, timedSegment } from "./voice-timeline.js";
 import { voiceMark } from "./voice-mark.js";
+import { TakeCache } from "./voice-takes.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
@@ -133,14 +134,13 @@ export function createVoiceTool({
   });
 
   // ---------- Shared state ----------
-  const takeCache = new Map();
+  const takeCache = new TakeCache();
   // `revision` moves with every run and cancel, `playRevision` with every play,
   // pause, seek and new take. After an await, compare the number you started
   // with before you touch the page. If it moved, something newer owns the page.
   let revision = 0, playRevision = 0;
   let progressTimer;
   let pendingTouch = null;
-  const MAX_TAKES = 6;
 
   let curVoice = voices[0],
     curText = DEFAULT_TEXT,
@@ -1415,24 +1415,6 @@ export function createVoiceTool({
     computeTargets(morphWave);
   }
 
-  function storeTake(key, take) {
-    const prev = takeCache.get(key);
-    if (prev) {
-      URL.revokeObjectURL(prev.url);
-      takeCache.delete(key);
-    }
-    let bytes = take.bytes;
-    for (const item of takeCache.values()) bytes += item.bytes;
-    while (takeCache.size && (takeCache.size >= MAX_TAKES || bytes > 32 * 1024 * 1024)) {
-      const oldestKey = takeCache.keys().next().value;
-      const old = takeCache.get(oldestKey);
-      bytes -= old.bytes;
-      URL.revokeObjectURL(old.url);
-      takeCache.delete(oldestKey);
-    }
-    takeCache.set(key, take);
-  }
-
   // ---------- Synthesis ----------
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
     stopAudition();
@@ -1770,7 +1752,7 @@ export function createVoiceTool({
         segs,
       };
       const finalKey = takeKeyFor(voice.id, raw);
-      storeTake(finalKey, take);
+      takeCache.store(finalKey, take);
       rememberArtifact(take);
       stats.edited = edited;
       stats.regenerated = takes++ > 0;
@@ -2627,11 +2609,6 @@ export function createVoiceTool({
   }
   bind(document, "keydown", onKeydown);
 
-  const clearTakes = () => {
-    for (const take of takeCache.values()) URL.revokeObjectURL(take.url);
-    takeCache.clear();
-  };
-
   // Boot voice view
   syncSendLabel();
   invalidateTake(false);
@@ -2729,7 +2706,7 @@ export function createVoiceTool({
       stopAudition();
       device?.dispose();
       clearSampleDraft();
-      clearTakes();
+      takeCache.clear();
       ahead = null;
       engine.clear();
     },
@@ -2751,7 +2728,7 @@ export function createVoiceTool({
       choice = null;
       cancelSynthesis();
       engine.clear();
-      clearTakes();
+      takeCache.clear();
       audio.pause();
       audio.removeAttribute("src");
       audio.load();

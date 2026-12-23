@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { setHostSave } from "../src/tools/controls.js";
+import { TakeCache } from "../src/tools/voice-takes.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 
@@ -183,6 +184,20 @@ test("only the last six takes stay in memory", async t => {
     await page.play();
   }
   assert.equal(page.wavs.size, 6);
+  page.tool.dispose();
+  assert.equal(page.wavs.size, 0, "closing the tool frees the rest");
+});
+
+test("long takes push out the oldest at 32 MB, and one longer than that stays alone", t => {
+  const freed = [], takes = new TakeCache();
+  t.mock.method(URL, "revokeObjectURL", url => freed.push(url));
+  const store = (script, mb) => takes.store(script, { url: "blob:" + script, bytes: mb * 1024 * 1024 });
+  for (const script of ["one", "two", "three"]) store(script, 12);
+  assert.deepEqual([...takes.keys()], ["two", "three"]);
+  store("long", 90);
+  assert.deepEqual([...takes.keys()], ["long"]);
+  store("long", 1);
+  assert.deepEqual(freed, ["blob:one", "blob:two", "blob:three", "blob:long"], "a take made again replaces the old one");
 });
 
 test("leaving the tool stops the speech being made without an error", async t => {
