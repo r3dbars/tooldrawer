@@ -82,6 +82,9 @@ test("@voice Phonon 31M lists all 42 voices, loads pinned Q8, speaks and switche
     });
 
     const script = "Quick update before Friday, March 14th. The final invoice came in at $1,240.50.";
+    // These voices are opt-in. The ordinary picker still offers eight main and four Quick voices.
+    await page.goto("/voice");
+    await expect(page.locator("#v-keys .voice-row")).toHaveCount(12);
     await page.goto("/voice?phonon=1#text=" + encodeURIComponent(script));
     await expect(page.locator("#v-reader")).toHaveText(script);
 

@@ -114,7 +114,7 @@ test("npm test says that the UI build is old, and check:fast makes it again unle
   const page = at("src/worker/html.generated.js"), source = at("src/ui/app.js"), old = /The UI build is older than src\/ui\/app\.js/;
   try {
     for (const path of ["package.json", "scripts", "tests/build-output.mjs", "tests/discovery-sets.mjs"]) cpSync(join(ROOT, path), at(path), { recursive: true });
-    for (const folder of ["src/telemetry", "src/tools", "src/ui", "src/worker", "tests/voice-loop"]) mkdirSync(at(folder), { recursive: true });
+    for (const folder of ["src/home", "src/telemetry", "src/tools", "src/ui", "src/worker", "tests/voice-loop"]) mkdirSync(at(folder), { recursive: true });
     for (const file of ["tests/one.test.mjs", "tests/voice-loop/two.test.mjs"]) writeFileSync(at(file), `import { test } from "node:test"; test("passes", () => {});`);
     symlinkSync(join(ROOT, "node_modules"), at("node_modules"));
     execFileSync("git", ["init", "-q"], { cwd: dir });

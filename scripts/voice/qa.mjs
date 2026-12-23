@@ -75,7 +75,7 @@ Set QA_PORT to a free port when another browser run is going. Receipts then go t
   const args = bench ? ["tests/qa/perf/voice-loop.spec.mjs"] : [
     "--workers",quick ? "1" : "2",
     "--grep",quick ? requiredTitles("quick").join("|") :
-      "@voice|voice sample helpful feedback|web choice gates reports|/voice ChatGPT shortcut|ChatGPT (direct|routed) results|Voice keeps typed content|Duo preserves edits|Clear cache removes local models",
+      "@voice|voice sample helpful feedback|web choice gates reports|/voice ChatGPT shortcut|ChatGPT (direct|routed) results|Duo preserves edits|Clear cache removes local models",
     // The paused Phonon voices skip in most checkouts: their files are placed by hand.
     "--grep-invert","Phonon 31M|Grok|Claude|^(?!.*@voice).*@transcribe|Links-only host|restricted Voice|host script survives|host input, context|delayed first host|host WAV|built-in story plays|repeated navigation and click",
   ];

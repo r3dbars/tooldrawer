@@ -18,6 +18,7 @@ export const CODES = Object.freeze({
   runtime_missing: EXIT_CODES.ERROR,
   server_error: EXIT_CODES.ERROR,
   model_error: EXIT_CODES.ERROR,
+  inference_failed: EXIT_CODES.ERROR,
   error: EXIT_CODES.ERROR,
 });
 

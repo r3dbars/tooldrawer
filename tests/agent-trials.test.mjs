@@ -13,8 +13,8 @@ import { parse as parseOpencode } from "../scripts/agent-trials/adapters/opencod
 import { parse as parseCursor } from "../scripts/agent-trials/adapters/cursor.mjs";
 import { ADAPTERS, parseSetup } from "../scripts/agent-trials/agents.mjs";
 import { cliCommands, claimsDone, exitCode, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
-import { candidates, lastCueEnd, phraseCheck, subtitleCheck, videoCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
-import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
+import { runCheck, candidates, lastCueEnd, phraseCheck, subtitleCheck, videoCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
+import { FACTS, loadSharp } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { LOCAL_TOOLS as LOCAL_CATALOG } from "../packages/tooldrawer/src/catalog.mjs";
@@ -338,4 +338,27 @@ test("the rubric summary reads full runs at the newest commit and judges the wor
   const table = rubricTable(rows);
   assert.match(table, /claude-local\s+bbb0000\s+2\s+92\.0%\s+88\.0%/);
   assert.match(table, /0 of 2 measured setups pass|1 of 2 measured setups pass/);
+});
+
+test("a transparent PNG with a repainted subject fails the photo trial", async () => {
+  const work = mkdtempSync(join(tmpdir(), "photo-trial-"));
+  try {
+    const sharp = loadSharp();
+    const raw = { width: 10, height: 10, channels: 4 };
+    const pixels = Buffer.alloc(400, 255);
+    await sharp(pixels, { raw }).png().toFile(join(work, "source.png"));
+    const task = { check: { type: "cutout", mode: "alpha", file: "result.png", preserve: "source.png" } };
+    const check = async () => {
+      await sharp(pixels, { raw }).png().toFile(join(work, "result.png"));
+      return runCheck(task, { work, fixtures: work });
+    };
+    pixels.fill(0, 0, 200);
+    assert.ok((await check()).passed);
+    pixels[200] = 254;
+    const repainted = await check();
+    assert.equal(repainted.detail.changed, 1);
+    assert.equal(repainted.passed, false);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });

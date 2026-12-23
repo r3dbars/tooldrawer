@@ -6,7 +6,9 @@ import { mkdir, open, rename, rm } from "node:fs/promises";
 import models from "../src/tools/model-files.json" with { type: "json" };
 import upscaler from "../src/tools/upscale-model.json" with { type: "json" };
 import { readArgs } from "./args.mjs";
+import { qaRunHeaders } from "./loop/qa-run.mjs";
 
+const headers = qaRunHeaders();
 // Compact Kokoro files are separate immutable objects with their own hashes.
 const files = Object.values({ ...models, ...upscaler }).flatMap(m => Object.entries(m.files)).flatMap(([name, file]) =>
   file.compact ? [[name, file], [name + " (compact)", { ...file.compact, gzip: undefined }]] : [[name, file]]);
@@ -35,7 +37,7 @@ async function request(key, encoding) {
     try {
       return await fetch("https://models.tooldrawer.app/v1/" + key, {
         method: quick ? "HEAD" : "GET",
-        headers: { Origin: "https://tooldrawer.app", "Accept-Encoding": encoding },
+        headers: { ...headers, Origin: "https://tooldrawer.app", "Accept-Encoding": encoding },
         signal: AbortSignal.timeout(quick ? 10000 : 300000),
       });
     } catch (error) {

@@ -93,10 +93,10 @@ describe("doctor checks", () => {
     assert.equal(c.cache.writable, true);
     assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
     assert.deepEqual(c.models.tools.map(t => t.tool),
-      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "edit-video", "reframe-video"]);
+      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "add-captions", "edit-video", "reframe-video"]);
     assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
     assert.deepEqual(c.video, { status: "ok", chrome: "ready" });
-    assert.match(formatDoctor(report), /\[ok {2}\] edit-video and reframe-video: Google Chrome can save an H\.264\/AAC MP4/);
+    assert.match(formatDoctor(report), /\[ok {2}\] edit-video, add-captions and reframe-video: Google Chrome can save an H\.264\/AAC MP4/);
     assert.equal(c.network.status, "ok");
     assert.equal(c.site.status, "ok");
     assert.equal(c.site.manifest_match, true);
@@ -169,7 +169,7 @@ describe("doctor checks", () => {
     assert.equal(cached.exitCode, EXIT_CODES.OK);
     assert.deepEqual(cached.checks.video, { status: "warn", chrome: "no_mp4" });
     assert.equal(cached.checks.models.status, "ok", "the files are there all the same");
-    assert.match(formatDoctor(cached), /\[warn\] edit-video and reframe-video: Google Chrome cannot save an H\.264\/AAC MP4/);
+    assert.match(formatDoctor(cached), /\[warn\] edit-video, add-captions and reframe-video: Google Chrome cannot save an H\.264\/AAC MP4/);
 
     const empty = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));
     for (const tool of ["edit-video", "reframe-video"]) {
@@ -180,6 +180,25 @@ describe("doctor checks", () => {
     const unasked = await runDoctor(options({ offline: true, checkVideo: null }));
     assert.deepEqual(unasked.checks.video, { status: "skipped", chrome: "unknown" });
     assert.deepEqual(unasked.problems, []);
+  });
+
+  it("keeps why Chrome could not be checked, without Chrome's own error text", async () => {
+    const error = Object.assign(Error("Google Chrome could not start.", { cause: Error("/home/example/profile") }), { hint: "Update Chrome." });
+    const checkVideo = async () => ({ chrome: "failed", reason: "start_failed", ms: 812, chromeExit: 21, error });
+    const report = await runDoctor(options({ offline: true, checkVideo }));
+    assert.deepEqual(report.checks.video, { status: "warn", chrome: "failed", reason: "start_failed", ms: 812, chromeExit: 21 });
+    assert.equal(report.exitCode, EXIT_CODES.OK);
+    assert.doesNotMatch(JSON.stringify(report), /home\/example/);
+  });
+
+  it("suggests preparing Reframe alone on a browser that can copy AAC but cannot make it", async () => {
+    const checkVideo = async () => ({ chrome: "no_mp4", canReframeAac: true, error: unsupportedError("No AAC encoder.", "Try a Mac.") });
+    const report = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));
+    assert.equal(report.checks.video.canReframeAac, true);
+    assert.match(formatDoctor(report), /reframe-video can copy.*AAC/);
+    const advice = name => report.problems.find(p => p.check === "models" && p.message.startsWith(name)).hint;
+    assert.match(advice("reframe-video"), /cache prepare reframe-video/);
+    assert.doesNotMatch(advice("edit-video"), /cache prepare/);
   });
 
   it("counts Reframe Video's own files, and a miss there never fails the network check", async () => {

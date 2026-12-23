@@ -498,6 +498,48 @@ export const LOCAL_TOOLS = Object.freeze([
     }),
   }),
   Object.freeze({
+    id: "add-captions",
+    cliName: "add-captions",
+    mcpName: "add_captions",
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/add-captions" },
+    title: "Add Captions",
+    model: "Cohere Transcribe 2 Nano (Q4 ONNX) in Chrome",
+    approxSize: "~547 MB once, shared with edit-video",
+    summary: "Burn word-timed English captions into a new local MP4.",
+    inputSummary: "English MP4, MOV or WebM up to 30 minutes. Requires desktop Chrome with H.264/AAC encoding.",
+    outputSummary: "Captioned MP4, duration, word count, bytes and SHA-256. Full results include timed words.",
+    exampleCli: "tooldrawer add-captions vertical.mp4 -o captioned.mp4 --json",
+    jsonSchema: Object.freeze({
+      input: {
+        type: "object", additionalProperties: false, required: ["inputPath"],
+        properties: {
+          inputPath: { type: "string", minLength: 1, description: "Local MP4, MOV or WebM path." },
+          outputPath: { type: "string", minLength: 1, description: "Default path is <name>-captioned.mp4 (CLI: --out)." },
+          layoutPath: { type: "string", minLength: 1, description: "Full Reframe Video JSON or array of timed layouts (CLI: --layout-file)." },
+          wordsPath: { type: "string", minLength: 1, description: "Timed words JSON from the same timeline (CLI: --words)." },
+          style: { type: "string", enum: ["highlight", "karaoke", "classic", "stack", "editorial", "solo"], default: "highlight", description: "Caption appearance (CLI: --style)." },
+          color: { type: "string", enum: ["gold", "mint", "pink", "sky", "white"], default: "gold", description: "Accent color (CLI: --color)." },
+          overwrite: { type: "boolean", default: false, description: "Allow replacing an existing output file (CLI: --overwrite)." },
+          offline: { type: "boolean", default: false, description: "Use cached models only (CLI: --offline)." },
+          full: FULL,
+        },
+      },
+      output: {
+        type: "object",
+        properties: {
+          tool: { type: "string", const: "add-captions" },
+          inputPath: { type: "string" }, path: { type: "string" }, outputPath: OUTPUT_PATH,
+          durationSec: { type: "number" }, wordCount: { type: "integer" },
+          bytes: { type: "integer" }, sha256: { type: "string" },
+          srt: { type: "string" },
+          words: { type: "array", items: { type: "object", required: ["text", "start", "end"],
+            properties: { text: { type: "string" }, start: { type: "number" }, end: { type: "number" } } } },
+        },
+        required: [...SAVED, "durationSec", "wordCount"],
+      },
+    }),
+  }),
+  Object.freeze({
     id: "reframe-video",
     cliName: "reframe-video",
     mcpName: "reframe_video",
@@ -506,7 +548,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX), run in installed Chrome",
     approxSize: "~23 MB, one time",
     summary: "Crop a wide video locally to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking.",
-    inputSummary: "Local wide video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
+    inputSummary: "Local wide video up to 30 minutes (MP4, MOV or WebM). Needs Chrome with H.264 encoding. Silent videos and compatible AAC tracks need no AAC encoder.",
     outputSummary: "Vertical 9:16 H.264/AAC MP4 file (720x1280 or 1080x1920), its size, length, detected scenes, counts, bytes and SHA-256 (or scenes only with --analyze-only).",
     exampleCli: "tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
     jsonSchema: Object.freeze({
@@ -646,7 +688,7 @@ export const LOCAL_TOOLS = Object.freeze([
             items: {
               type: "object",
               properties: {
-                scene: { type: ["integer", "null"], minimum: 1, description: "Number an override can send. Null where overrides cut or joined scenes: use start and end." },
+                scene: { type: ["integer", "null"], minimum: 1, description: "Number an override can send. Null if a scene was cut or joined, or the analysis was skipped or unreliable. Use start and end then." },
                 start: { type: "number" },
                 end: { type: "number" },
                 layout: { type: "string", enum: ["follow", "split", "slides", "fit"] },

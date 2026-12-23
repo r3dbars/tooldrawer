@@ -7,7 +7,7 @@ import { releaseModelLocks } from "./core/model-lock.mjs";
 const TOOLS = { ...LOAD, batch: async () => (await import("./core/batch.mjs")).runBatch };
 // These get time to finish their own cleanup: a batch has a manifest, a lock and a
 // work folder, a video tool has a browser. Playwright also closes that on exit.
-const CLEANS_UP = new Set(["edit-video", "reframe-video", "batch"]);
+const CLEANS_UP = new Set(["add-captions", "edit-video", "reframe-video", "batch"]);
 const CLEAN_UP_MS = 3000;
 
 let controller, running, leaving = false;

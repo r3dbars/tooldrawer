@@ -1,0 +1,47 @@
+/* Everything is sized in the poster unit, so the page of type keeps its shape on every screen. --gap is the space between two lines. */
+.transcribe{--type:max(24px,calc(3.500*var(--v)));--gap:calc(5.830*var(--v) - 1.140*var(--type))}
+.transcribe .in{padding-top:max(92px,calc(8.700*var(--v)))}
+/* The headline is only as wide as its words, because the pencil goes round the end of them. */
+.transcribe h2{width:max-content;font-size:max(40px,calc(6.100*var(--v)))}
+.transcribe h2 br{display:none}
+.transcribe ol{margin-top:calc(6*var(--v))}
+.transcribe li{position:relative;width:max-content;max-width:100%;margin-bottom:var(--gap);touch-action:manipulation}
+.transcribe p:not(.small){position:relative;font-size:var(--type);line-height:1.140;letter-spacing:-.045em;font-weight:560;text-wrap:balance;cursor:pointer}
+/* The button lies under its line. It reaches half way to the next one, and into the margin. Its focus ring goes round the words. */
+.transcribe li button{position:absolute;inset:calc(var(--gap)/-2) 0 calc(var(--gap)/-2) -20px}
+.transcribe li button:focus-visible{outline:none}.transcribe li button:focus-visible+p{outline:2px solid var(--hot);outline-offset:4px;border-radius:4px}
+/* The small orange triangle in front of every line. */
+.transcribe i{--s:calc(1.150*var(--v));position:absolute;right:calc(100% - 20px + 1.100*var(--v));top:calc((var(--gap) - var(--s))/2 + var(--type)*.62);width:var(--s);height:var(--s);color:var(--hot);transition:translate .22s var(--ease),scale .22s var(--ease)}
+.transcribe i svg{width:100%;height:100%;transform:scale(1.350)}
+.transcribe li button:focus-visible i{scale:1.450}@media(hover:hover){.transcribe li:hover i{translate:2px 0;scale:1.450}}
+.transcribe .foot>:first-child .small{max-width:25em;text-wrap:balance}
+.transcribe .play{display:flex;align-items:center;gap:14px}@media(max-width:699px){.transcribe .play{flex-direction:row-reverse;gap:12px}}
+/* The link is as tall as a finger needs, without moving. */
+.transcribe .go{padding-top:20px;margin-top:-10px}
+/* As wide while it says "Stop". */
+.transcribe .hear{min-width:13em}
+/* Play and stop: the first picture when it's quiet, the second one while it plays. */
+.transcribe :is(li,.hear) svg+svg,.transcribe .on svg:first-of-type{display:none}.transcribe .on svg+svg{display:block}
+/* A phone on its side: all of it moves closer together, because the last line has to be on the screen too. */
+@media(max-height:519px) and (min-aspect-ratio:1/1){
+  .transcribe{--type:max(18px,5.200svh);--gap:2.300svh}.transcribe>.pin{min-height:max(360px,100svh)}
+  .transcribe .in{padding-top:92px}.transcribe h2{font-size:7.800svh}.transcribe ol{margin-top:4.200svh}
+  .transcribe>.pin>.foot{flex-direction:row;align-items:flex-end;gap:24px;translate:none}
+}
+/* Without the stage there is nothing to hold still for, and no pencil to leave room for. */
+:is(.flat,html:not(.js)) .transcribe{height:auto}:is(.flat,html:not(.js)) .transcribe p{cursor:auto}
+:is(.flat,html:not(.js)) .transcribe>.pin{position:relative;height:auto;min-height:0;padding-bottom:max(60px,calc(6*var(--v)))}
+:is(.flat,html:not(.js)) .transcribe .foot{position:static;margin:max(32px,calc(4*var(--v))) var(--edge) 0}
+@media(max-aspect-ratio:1/1){
+  .transcribe{--type:max(min(22px,6.200vw),calc(6.400*var(--v)));--gap:max(calc(3*var(--v)),calc(44px - 1.300*var(--type)))}
+  /* Two rows of one line need room for their sound. */
+  .transcribe p:not(.small){line-height:1.300}
+  .transcribe .in{padding-top:max(86px,calc(23*var(--v)))}
+  .transcribe h2{font-size:max(min(36px,10vw),calc(10.250*var(--v)))}.transcribe h2 br{display:inline}
+  .transcribe ol{margin-top:calc(7*var(--v))}
+  .transcribe i{--s:max(10px,calc(2.300*var(--v)));right:calc(100% - 13.500px)}
+  .transcribe .play{align-self:flex-start}
+}
+/* On a short phone the headline stands on one line, so that there is room for the pencil. On a very short one the small print goes too. */
+@media(max-aspect-ratio:1/1) and (max-height:719px){.transcribe h2 br{display:none}}
+@media(max-height:519px),(max-aspect-ratio:1/1) and (max-height:619px){.transcribe .foot>:first-child .small{display:none}}

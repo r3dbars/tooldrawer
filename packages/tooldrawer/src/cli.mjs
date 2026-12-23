@@ -201,6 +201,13 @@ function mainHelpText() {
     "Usage:",
     "  tooldrawer <command> [arguments] [options]",
     "",
+    "Quick commands (add --offline for cached models, --json for a receipt):",
+    '  tooldrawer speak "Hello" -o voice.wav                         24 kHz mono PCM',
+    "  tooldrawer transcribe audio.wav -o audio.txt                  text by extension",
+    "  tooldrawer edit-video in.mp4 -o cut.mp4                       remove fillers and shorten pauses",
+    "  tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4        720x1280",
+    "  tooldrawer add-captions tall.mp4 -o final.mp4                 gold word highlights",
+    "",
     "AI Tools:",
     rows,
     "",
@@ -337,13 +344,31 @@ const COMMAND_HELP = {
     "  -h, --help           Show this help",
   ].join("\n"),
 
+  "add-captions": [
+    "Usage: tooldrawer add-captions <file> [options]",
+    "Burn word-timed English captions into a new MP4 using desktop Chrome (up to 30 minutes).",
+    "If Chrome cannot start, FFmpeg and ffprobe can highlight words on MP4s up to 5",
+    "minutes without a layout or timing file.",
+    "  -o, --out <path>     Save as <name>-captioned.mp4 by default",
+    "  --style <name>       highlight (default), karaoke, classic, stack, editorial, solo",
+    "  --color <name>       gold (default), mint, pink, sky, white",
+    "  --layout-file <file> Center captions between speakers in split scenes from Reframe Video JSON",
+    "  --words <file>       Reuse timed words JSON from the same timeline instead of transcribing",
+    "  --offline            Use cached models only",
+    "  --overwrite          Replace an existing output",
+    "  --json               Return a short file receipt",
+    "  --full               Include SRT and timed words with --json for review and reuse",
+    "  -q, --quiet          Suppress progress",
+    "  -h, --help           Show this help",
+  ].join("\n"),
   "edit-video": [
     "Usage: tooldrawer edit-video <file> [options]",
     "",
     "Cut filler words and shorten long pauses in an English talking-head video up to",
     "30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
     "",
-    "Needs desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
+    "For MP4s up to 5 minutes, FFmpeg and ffprobe can take over if Chrome cannot start.",
+    "Longer clips need desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
     "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
     "command stops before downloading. Chrome runs in the background and opens no window.",
     "Check yours with `tooldrawer doctor`.",
@@ -377,9 +402,11 @@ const COMMAND_HELP = {
     "that follows whoever is speaking. The length and sound stay the same, and so does",
     "the original file.",
     "",
-    "Needs desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
-    "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
-    "command stops. Chrome runs in the background and opens no window.",
+    "If Chrome cannot start, FFmpeg and ffprobe can fit the whole picture without",
+    "tracking on MP4s up to 5 minutes. Speaker tracking needs desktop Google Chrome",
+    "with H.264 encoding. Chrome on Linux can often copy",
+    "compatible AAC sound or save silent videos. Other audio may need an AAC encoder",
+    "on a Mac or Windows computer. Chrome runs in the background and opens no window.",
     "Check yours with `tooldrawer doctor`.",
     "The first run downloads about 23 MB of model files. The video is never uploaded.",
     "",
@@ -415,8 +442,8 @@ const COMMAND_HELP = {
     '  tooldrawer reframe-video interview.mp4 --overrides \'[{"scene":2,"speaker":"right"}]\' --size 1080 -o interview-vertical.mp4 --json',
     "Every run starts from the automatic framing, so pass all the overrides to keep, new ones",
     "last. Scene numbers count the scenes before any override, with the same --mode, --size and",
-    "--no-auto-split. A scene shown as null (#- in text) was cut or joined by an override. Use",
-    "its start and end.",
+    "--no-auto-split. Use start and end when scene is null (#- in text). The scene was cut",
+    "or joined, or the analysis was skipped or unreliable.",
     "",
     "Cut the words first, then change the shape:",
     "  tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json",
@@ -460,6 +487,8 @@ const COMMAND_HELP = {
     "Usage: tooldrawer install [client] [options]",
     "",
     "Add the local MCP server to your AI apps, then start it once to check it.",
+    "Also install a personal ToolDrawer skill for supported agents. The shared",
+    "~/.agents skill can be discovered by other compatible agents on this computer.",
     "Without a client it sets up every supported app it finds. It shows each change",
     "and asks first, saves a backup of a file it edits, and keeps your other servers.",
     "",
@@ -467,6 +496,7 @@ const COMMAND_HELP = {
     "You can also use the names VS Code, Gemini CLI and Codex CLI.",
     "",
     "Options:",
+    "  --no-skill    Set up only the MCP server",
     "  --dry-run     Show the changes and make none",
     "  -y, --yes     Make the changes without asking (needed outside a terminal)",
     "  --json        Emit the result as JSON only to stdout; needs --yes or --dry-run",
@@ -513,7 +543,7 @@ const COMMAND_HELP = {
     "Check that this machine can run the local tools: Node version, OS and CPU,",
     "a writable model cache, free disk, verified model files per tool, the model",
     "host, and whether the site's /api/status pins the same models as this CLI.",
-    "For edit-video and reframe-video it opens Chrome in the background and asks if it",
+    "For add-captions, edit-video and reframe-video it opens Chrome in the background and asks if it",
     "can save an MP4.",
     "Read-only: it never downloads models or reads your files.",
     "",
@@ -835,6 +865,7 @@ async function executeCli(args, io) {
           strict: true,
           allowPositionals: true,
           options: {
+            "no-skill": { type: "boolean" },
             "dry-run": { type: "boolean" },
             yes: { type: "boolean", short: "y" },
             json: { type: "boolean" },
@@ -850,6 +881,7 @@ async function executeCli(args, io) {
         const { install } = await import("./install.mjs");
         const result = await install({
           client: positionals.join(" "),
+          skill: !values["no-skill"],
           dryRun: Boolean(values["dry-run"]),
           yes: Boolean(values.yes),
           say: jsonMode ? undefined : writeOut,
@@ -1302,6 +1334,38 @@ async function executeCli(args, io) {
             writeOut(meta ? `${outPath}\n${meta}` : outPath);
           }
         }
+        return EXIT_CODES.OK;
+      }
+
+      case "add-captions": {
+        const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
+          out: { type: "string", short: "o" }, style: { type: "string" }, color: { type: "string" },
+          words: { type: "string" }, "layout-file": { type: "string" }, overwrite: { type: "boolean" }, offline: { type: "boolean" },
+          json: { type: "boolean" }, full: { type: "boolean" },
+          quiet: { type: "boolean", short: "q" }, help: { type: "boolean", short: "h" },
+        } });
+        if (values.help) {
+          writeHelp(command);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        if (positionals.length !== 1) throw inputError("Expected one video file path.", "Usage: tooldrawer add-captions <file>");
+        const captionProps = findTool("add-captions").jsonSchema.input.properties;
+        if (values.style !== undefined && !captionProps.style.enum.includes(values.style)) {
+          throw inputError(`Unknown caption style "${values.style}".`, `Choose one of: ${captionProps.style.enum.join(", ")}.`);
+        }
+        if (values.color !== undefined && !captionProps.color.enum.includes(values.color)) {
+          throw inputError(`Unknown caption color "${values.color}".`, `Choose one of: ${captionProps.color.enum.join(", ")}.`);
+        }
+        const { addCaptions } = await import("./tools/edit-video.mjs");
+        const caption = cancelled => addCaptions({
+          inputPath: positionals[0], outputPath: values.out, style: values.style, color: values.color,
+          wordsPath: values.words, layoutPath: values["layout-file"], offline: Boolean(values.offline), overwrite: Boolean(values.overwrite), full: jsonMode && Boolean(values.full),
+          signal: cancelled, onProgress: createProgressLogger(msg => writeErr(msg, values.quiet), values.quiet),
+        });
+        const result = withoutBytes(await (signal ? caption(signal) : cancelOnSignal(caption)));
+        if (jsonMode) writeSaved("add-captions", result, values.full);
+        else writeOut(result.path);
         return EXIT_CODES.OK;
       }
 

@@ -24,6 +24,7 @@ const RESULTS = {
   cutout: { tool: "cutout", inputPath: "/in/photo.png", width: 100, height: 100, originalWidth: 100, originalHeight: 100, background: "transparent", transparentRatio: 0.4, trimmed: false, square: null, bytes: 4000, sha256: "d".repeat(64), cachedModel: true },
   "clean-audio": { tool: "clean-audio", inputPath: "/in/memo.wav", sampleRate: 48000, originalDurationSec: 3, durationSec: 3, shortenedPauses: false, pauseCuts: 0, removedSec: 0, inputRmsDb: -20, outputRmsDb: -22, bytes: 288044, sha256: "e".repeat(64) },
   "edit-video": { tool: "edit-video", inputPath: "/in/update.mp4", durationSec: 50, originalDurationSec: 60, fillerCuts: 4, pauseCuts: 3, removedSec: 10, held: 1, bytes: 900000, sha256: "f".repeat(64) },
+  "add-captions": { tool: "add-captions", inputPath: "/in/update.mp4", durationSec: 50, wordCount: 80, bytes: 910000, sha256: "8".repeat(64), words: [{ text: "hello", start: 0, end: 0.5 }], srt: "1\n00:00:00,000 --> 00:00:00,500\nhello\n" },
   "reframe-video": { tool: "reframe-video", inputPath: "/in/talk.mp4", width: 1080, height: 1920, originalWidth: 1920, originalHeight: 1080, durationSec: 9000, shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0, scenes: Array.from({ length: 500 }, (_, i) => ({ scene: i + 1, start: i, end: i + 1, layout: "follow", speaker: "left", people: [{ id: "s0p1", side: "left", speaking: true }], why: "speaker" })), analysisCached: false, bytes: 900000, sha256: "9".repeat(64) },
 };
 
@@ -37,6 +38,7 @@ registerHooks({
     return {
       format: "module", shortCircuit: true,
       source: `export const ${exported} = async (options) => globalThis.standIn(${JSON.stringify(name)}, options);
+        ${name === "edit-video" ? `export const addCaptions = async (options) => globalThis.standIn("add-captions", options);` : ""}
         export const resultNotice = ({ warning }) => warning ? { warning } : {};`,
     };
   },
@@ -67,6 +69,7 @@ describe("saved results", () => {
     cutout: ["cutout", "photo.png", "-o", "/out/b.png"],
     "clean-audio": ["clean-audio", "memo.wav", "-o", "/out/b.wav"],
     "edit-video": ["edit-video", "update.mp4", "-o", "/out/a.mp4"],
+    "add-captions": ["add-captions", "update.mp4", "-o", "/out/c.mp4"],
     "reframe-video": ["reframe-video", "talk.mp4", "-o", "/out/b.mp4"],
   };
   // The check an MCP client runs on a reply, against the schema `tooldrawer schema` prints.

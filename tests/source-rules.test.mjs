@@ -56,7 +56,7 @@ const js = new Map(files.filter(f => /\.(js|mjs|cjs)$/.test(f) && !BUILT.test(f)
 // ---- Names ----
 
 const BROWSER = new Set(`Audio AudioBuffer AudioBufferSourceNode AudioContext AudioScheduledSourceNode BaseAudioContext Bun Cache CacheStorage
-  CanvasRenderingContext2D ClipboardEvent CompositionEvent DOMMatrix DOMParser DOMPoint DataTransfer DragEvent ErrorEvent FileReader GPUAdapter
+  CanvasRenderingContext2D ClipboardEvent CompositionEvent DOMMatrix DOMParser DOMPoint DataTransfer DragEvent ErrorEvent FileReader FontFace GPUAdapter
   HTMLCanvasElement HTMLImageElement HTMLMediaElement Image ImageData InputEvent IntersectionObserver KeyboardEvent MediaRecorder MutationObserver
   NetworkInformation NodeFilter OfflineAudioContext OffscreenCanvas OffscreenCanvasRenderingContext2D Option PageTransitionEvent Path2D PointerEvent
   ResizeObserver SpeechSynthesisUtterance VTTCue VideoEncoder VideoFrame Worker WorkerGlobalScope addEventListener caches cancelAnimationFrame createImageBitmap
@@ -236,7 +236,7 @@ test("no new file is longer than an agent can read at once", () => {
 
 test("no model weights, recordings or big files", () => {
   none(files.filter(f => /\.(onnx|ort|safetensors|gguf|ggml|bin|tdk|pt|pth|tflite|np[yz])$/i.test(f) || statSync(path.join(ROOT, f)).size > 2_000_000
-    || /\.(wav|mp3|m4a|flac|ogg|opus|aac|webm|mp4|mov)$/i.test(f) && !/^public\/|^tests\/fixtures\/camera-clip\.mov$/.test(f)),
+    || /\.(wav|mp3|m4a|flac|ogg|opus|aac|webm|mp4|mov)$/i.test(f) && !/^public\/|^src\/home\/chapters\/[^/]+\/assets\/|^tests\/fixtures\/camera-clip\.mov$/.test(f)),
     "Model files, captures and recordings stay out of Git (AGENTS.md, Models). Pin them with npm run add-model.");
 });
 

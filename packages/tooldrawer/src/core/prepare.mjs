@@ -3,12 +3,13 @@ import { LOCAL_TOOLS } from "../catalog.mjs";
 import { PREPARE_TARGETS, fetchAsset, findCachedAsset, getCacheDir, saveModel } from "./assets.mjs";
 import { ToolError, inputError } from "./errors.mjs";
 import { prepareReframeModels, reframeCacheStatus } from "./reframe-assets.mjs";
-import { VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
+import { CAPTION_FILES, VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
 
 export { PREPARE_TARGETS };
 
 const isSaved = {
+  "add-captions": async () => (await Promise.all(CAPTION_FILES.map(([model, file]) => findCachedAsset(model, file, { sizeOnly: true })))).every(Boolean),
   "edit-video": async () => (await Promise.all(VIDEO_FILES.map(([model, file]) => findCachedAsset(model, file, { sizeOnly: true })))).every(Boolean),
   "reframe-video": async () => (await reframeCacheStatus()).ready,
 };
@@ -40,18 +41,18 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
     const { files } = await prepareReframeModels(options);
     return { tool, cacheDir, hashes: files.map(file => file.sha256) };
   }
-  const video = tool === "edit-video";
+  const video = tool === "edit-video" || tool === "add-captions";
   if (!video && !Object.hasOwn(PREPARE_TARGETS, tool)) {
     throw inputError(`Choose one of: ${LOCAL_TOOLS.map((item) => item.cliName).join(", ")}.`);
   }
   const [key, ...names] = video ? [] : PREPARE_TARGETS[tool];
-  const files = video ? VIDEO_FILES : names.map(name => [key, name]);
+  const files = tool === "add-captions" ? CAPTION_FILES : video ? VIDEO_FILES : names.map(name => [key, name]);
   const voiceId = tool === "speak" ? resolveVoice(voice) : undefined;
   if (voiceId) files.push([key, `voices/${voiceId}.bin`]);
   if (video) await checkBeforeDownload(tool, checkVideo, options);
   const hashes = [];
   for (const [model, file] of files) {
-    const asset = await (video ? fetchVideoFile : fetchAsset)(model, file, { ...options, voiceId, preferCompact: tool === "speak" && compact });
+    const asset = await (video ? fetchVideoFile : fetchAsset)(model, file, { ...options, tool, voiceId, preferCompact: tool === "speak" && compact });
     signal?.throwIfAborted();
     if (asset.path !== join(cacheDir, asset.sha256 + ".bin")) await saveModel(cacheDir, asset.sha256, asset.bytes);
     hashes.push(asset.sha256);

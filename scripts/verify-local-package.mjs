@@ -586,7 +586,7 @@ async function main() {
   for (const fixture of fixtures) {
     if (!fixture.blocker) continue;
     const { json } = await cli(["doctor", "--offline", "--json"]);
-    const blocker = fixture.blocker(json.checks.video.chrome);
+    const blocker = fixture.blocker(json.checks.video.chrome, json.checks.video);
     if (blocker) blockers.set(fixture.cliName, blocker);
   }
 
@@ -618,7 +618,7 @@ async function main() {
 
   for (const [name, blocker] of blockers) {
     const fixture = fixtures.find((f) => f.cliName === name);
-    await check("offline", `${name} says what is missing (${blocker.reason})`, () => fixture.refusal(ctx, blocker));
+    await check("offline", `${name} ${blocker.fallback ? "uses FFmpeg" : "says what is missing"} (${blocker.reason})`, () => fixture.refusal(ctx, blocker));
     if (withModels && !options["allow-unsupported-video"]) {
       await check("offline", `${name} can run on this computer`, () => {
         throw new Error(`${blocker.reason}, so ${name} was not tested. Run this on a Mac or Windows computer with Google Chrome, or accept the gap with --allow-unsupported-video.`);

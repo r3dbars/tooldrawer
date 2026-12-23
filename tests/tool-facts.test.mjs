@@ -53,7 +53,8 @@ test("the website says 4× and its own model, and chat and the terminal keep 3×
     const html = await get(path, "text", { accept: "text/html" });
     assert.ok(html.includes(web.tagline) && !html.includes(tagline), path);
   }
-  assert.match(await get("/"), /Compare the illustration at original and four times the resolution/);
+  const homeText = (await get("/")).replace(/<[^>]+>/g, "");
+  assert.match(homeText, /Image Upscaler\s*Enlarge a small picture up to four times\./);
   const terms = await get("/terms");
   for (const name of [model, web.model]) assert.ok(terms.includes(`<code>${name}</code>`), name);
   // The card in the docs describes the call, which runs the model for chat.
@@ -156,18 +157,19 @@ test("published limits are the ones the tools enforce", async () => {
 // The group is the number, or two sides to multiply. "Up to 30 minutes" also describes visits and
 // jobs, so a video limit counts only on a line about video.
 const TYPED_LIMITS = [
-  [MAX_VIDEO_MINUTES, /(?:up to|at most|\|) (\d+) minutes|(\d+) minutes? (?:long|or less|limit)/gi, /video|reframe|mp4|scene/i],
-  [MAX_UPSCALE_SIDE, /([\d,]+)(?: pixels| px)? per side|side (?:can exceed|is over) ([\d,]*\d)|max\(width, height\) > (\d+)/g],
+  [MAX_VIDEO_MINUTES, /(?:up to|at most|\|) (\d+) minutes|(\d+) minutes? (?:long|or less|limit)/gi, /video|reframe|mp4|scene/i, /ffmpeg|ffprobe|fallback|tracking on MP4s/i],
+  [MAX_UPSCALE_SIDE, /([\d,]+)(?: pixels| px)? per side|side (?:can exceed|is over) ([\d,]*\d)|max\(width, height\) > (\d+)/g, null, /ffmpeg|ffprobe/i],
   [MAX_UPSCALE_PIXELS, /([\d,]+) pixels(?: in)? total|up to ([\d,]{7,}) pixels|([\d,]+ × [\d,]+) thumbnail fits exactly|MAX_PIXELS = (\d+)/g],
   [MAX_UPSCALE_PIXELS / 1e6, /up to ([\d.]+) megapixels/g],
-  [MAX_UPSCALE_MB, /(\d+) MB, [\d,]+ pixels per side|per side and (\d+) MB|image up to (\d+) MB|path\)\)\.size > (\d+)e6/g],
+  [MAX_UPSCALE_MB, /(\d+) MB, [\d,]+ pixels per side|per side and (\d+) MB|image up to (\d+) MB|path\)\)\.size > (\d+)e6/g, null, /JSON file/i],
   [MAX_SPEECH_CHARS, /([\d,]{6,}) characters/g],
 ];
 
 test("every typed copy of a video, upscaler or speech limit names the limit in the code", () => {
   const found = new Set(), wrong = [];
-  for (const line of numbered()) for (const [limit, stated, about] of TYPED_LIMITS) {
+  for (const line of numbered()) for (const [limit, stated, about, except] of TYPED_LIMITS) {
     if (about && !about.test(line)) continue;
+    if (except && except.test(line)) continue;
     for (const [, ...groups] of line.matchAll(stated)) {
       const typed = groups.find(Boolean);
       found.add(limit);
@@ -207,7 +209,8 @@ test("the tool table in AGENTS.md names the calls, commands and files the code u
   assert.deepEqual(rows.sort(), TOOLS_CATALOG.map(tool => [tool.name, tool.id, tool.mcpToolName, commands[tool.id] ?? "none", PANELS[tool.id]]).sort());
   // The two sentences under the table.
   for (const { cliName, mcpName } of LOCAL_TOOLS) {
-    assert.ok(read(`packages/tooldrawer/src/tools/${cliName}.mjs`));
+    const file = cliName === "add-captions" ? "edit-video" : cliName;
+    assert.ok(read(`packages/tooldrawer/src/tools/${file}.mjs`));
     assert.equal(mcpName, cliName.replaceAll("-", "_"));
   }
 });

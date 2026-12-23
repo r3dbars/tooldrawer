@@ -764,7 +764,7 @@ async function runBuild() {
       if (!hit) throw Error("No chunk for " + file + ". Load it with import() on the tool pages, or drop its line in scripts/site-assets.mjs.");
       return "/" + path.basename(hit[0]);
     };
-    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
+    const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
     const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
@@ -832,6 +832,9 @@ async function runBuild() {
         "/guides.js": { version: guideVersion, data: guideJs, type: "js" },
       },
     });
+    const mediaDir = path.join(root, "public", STATIC_DIR, "home");
+    fs.mkdirSync(mediaDir, { recursive: true });
+    for (const [file, data] of homeFiles) fs.writeFileSync(path.join(mediaDir, file), data);
     // The chat resources go out as JSON strings in resources/read. Encode them once here.
     const exports = {
       DESIGN: workerDesign, APP_BUILD: appBuild, ENGINE_PATH: enginePath,

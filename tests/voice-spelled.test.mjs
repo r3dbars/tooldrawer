@@ -32,7 +32,9 @@ function letterVoice(asked, breaksOn) {
         },
         terminate() {},
       };
-      setTimeout(() => port.onmessage?.({ data: { started: true } }));
+      // Let the engine attach onmessage, then start on the same queue flush() drains.
+      // A zero-delay timer can still be waiting after hundreds of immediate callbacks.
+      setImmediate(() => port.onmessage?.({ data: { started: true } }));
       return port;
     },
   };
@@ -46,7 +48,7 @@ test("a chat voice that reads a word letter by letter names it, and only for the
   t.after(onDiagnostic(event => events.push(event)));
   const { container, tool } = createVoiceHarness(t, { chat: true, grokVoice: letterVoice(asked), sent });
   const [note, play, send] = ["#v-skips", "#v-playBtn", "#v-sendBtn"].map(s => container.querySelector(s));
-  const listen = async () => { play.click(); await flush(400); };
+  const listen = async () => { play.click(); await flush(); };
 
   tool.applyInput({ text: "Tell Zyntrix about Kubernetes. Ask zyntrix to call MARISOL." });
   assert.equal(note.hidden, true, "nothing is claimed before the voice reads it");
@@ -102,7 +104,7 @@ test("a voice that stops part way takes its note with it", async t => {
   const { container, tool } = createVoiceHarness(t, { chat: true, grokVoice: letterVoice(asked, /kite/) });
   tool.applyInput({ text: "Tell Zyntrix. Ask about the red kite." });
   container.querySelector("#v-playBtn").click();
-  await flush(400);
+  await flush();
   assert.equal(asked.length, 2, "the first sentence was read");
   assert.equal(container.querySelector("#v-alternate").hidden, false, "another voice is offered");
   assert.equal(container.querySelector("#v-skips").hidden, true, "that voice has its own way with names");

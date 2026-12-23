@@ -281,12 +281,12 @@ test("the write sandbox allows writes only under the given folders", () => {
 test("the isolation check reads tool names from a listing", () => {
   const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n**tooldrawer-local**\n1. `speak`\n- tooldrawer-local_clean_audio\n- mcp_tooldrawer_local_upscale\n- edit_video.";
   assert.deepEqual(namesIn(text).sort(), ["clean_audio", "edit_video", "find_tool", "read_aloud", "speak", "upscale"]);
-  assert.deepEqual([...LOCAL].sort(), ["clean_audio", "cutout", "edit_video", "reframe_video", "run_batch", "speak", "transcribe", "upscale"], "seven local tools plus batch execution");
+  assert.deepEqual([...LOCAL].sort(), ["add_captions", "clean_audio", "cutout", "edit_video", "reframe_video", "run_batch", "speak", "transcribe", "upscale"], "eight local tools plus batch execution");
 });
 
 test("an agent that sees another server is never called isolated", () => {
   const ours = LOCAL.map(name => "tooldrawer-local_" + name).join("\n");
-  assert.deepEqual(judge(ours, LOCAL), { ok: true, listed: 8, missing: [], others: [] });
+  assert.deepEqual(judge(ours, LOCAL), { ok: true, listed: 9, missing: [], others: [] });
   assert.equal(judge("```text\n" + ours + "\n```", LOCAL).ok, true, "a code fence and its language are no tools");
   assert.equal(judge("NO MCP TOOLS", []).ok, true);
   for (const [answer, expected] of [

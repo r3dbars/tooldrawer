@@ -16,7 +16,7 @@
 import { score } from "../loop/contracts.mjs";
 
 export const CLI_TO_MCP = {
-  speak: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale", "edit-video": "edit_video", "reframe-video": "reframe_video", batch: "run_batch",
+  speak: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale", "edit-video": "edit_video", "add-captions": "add_captions", "reframe-video": "reframe_video", batch: "run_batch",
 };
 export const CLI_INFO = new Set(["help", "list", "schema", "cache", "doctor", "mcp", "--help", "-h", "--version", "-v", "-V"]);
 const SERVERS = new Set(["tooldrawer", "tooldrawer-local", "tooldrawer_local"]);

@@ -177,6 +177,7 @@ test("the CLI half runs every local command, and the video tools must name their
   for (const { cliName } of LOCAL_TOOLS) assert.ok(source.includes(`case "${cliName}": return ["${cliName}", `), cliName);
   for (const [, name] of source.matchAll(/example\("([^"]+)"\)/g)) assert.ok(existsSync(new URL("../public/examples/" + name, import.meta.url)), name);
   for (const { cliName, model } of LOCAL_TOOLS) assert.ok(model, cliName);
+  assert.match(source, /MODEL_COMMANDS = new Set\(\[.*"add-captions", "edit-video", "reframe-video"\]\)/);
 
   const row = { tool: "edit-video", version: "0.8.0", surface: "cli", agent: "terminal", os: "darwin", hits: 22, attempts: 0, bytes: 0,
     download_ms: 0, ok: true, ms: 41000, return_band: "first", model_rev: "cohere-transcribe-2-0-nano-onnx-772ddbc", model_variant: "q4",

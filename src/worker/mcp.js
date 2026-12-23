@@ -152,7 +152,7 @@ const DRAWER_TOOLS = [
 const CALLABLE_TOOLS = [
   {
     name: "read_aloud",
-    title: "Text to Speech",
+    title: getToolById("read_aloud").name,
     description:
       `Speak a script or draft aloud in ${VOICE_IDS.length} English voices and save a WAV voiceover. This call opens a player panel and returns its webUrl; speech is generated on the device, and nothing saves until the user downloads it. Pass only the words to speak as text, and voice only if chosen. Use it for text to speech, not audio files. To turn speech into text use transcribe_audio. For private text call open_tool with tool_id voice. Long scripts run slower on CPU.`,
     annotations: { ...TOOL_ANNOTATIONS },
@@ -176,7 +176,7 @@ const CALLABLE_TOOLS = [
   },
   {
     name: "transcribe_audio",
-    title: "Transcribe Audio",
+    title: getToolById("transcribe_audio").name,
     description:
       callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. To reduce noise use clean_audio. To read text aloud use read_aloud. For captions on video use add_captions. " + panelCall("a recording or microphone") + " Takes one English recording up to 500 MB; share webUrl if no panel shows."),
     annotations: { ...TOOL_ANNOTATIONS },

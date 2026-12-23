@@ -22,13 +22,14 @@ registerHooks({
   load(url, context, next) {
     const name = /\/src\/tools\/([a-z-]+)\.mjs$/.exec(url)?.[1];
     if (!LOCAL_TOOLS.some(({ cliName }) => cliName === name)) return next(url, context);
-    return { format: "module", shortCircuit: true, source: `export const ${functionName(name)} = globalThis.standIn;` };
+    const extra = name === "edit-video" ? " export const addCaptions = globalThis.standIn;" : "";
+    return { format: "module", shortCircuit: true, source: `export const ${functionName(name)} = globalThis.standIn;${extra}` };
   },
 });
 const { runCli } = await import("../src/cli.mjs");
 const { createMcpServer } = await import("../src/mcp-server.mjs");
 // ?real gets past the stand-ins.
-const tools = async (name) => import(new URL(`../src/tools/${name}.mjs?real`, import.meta.url).href);
+const tools = async (name) => import(new URL(`../src/tools/${name === "add-captions" ? "edit-video" : name}.mjs?real`, import.meta.url).href);
 
 const dir = import.meta.dirname, file = join(dir, "input.wav"), outputPath = join(dir, "output.wav");
 // What a call cannot do without, over MCP and in a shell.
@@ -38,7 +39,7 @@ const NEEDED = {
   "clean-audio": [{ inputPath: file }, [file, "--shorten-pauses"]],
 };
 const SAMPLES = {
-  text: "Hello again.", voice: "af_bella", inputPath: file, outputPath, background: "white",
+  text: "Hello again.", voice: "af_bella", inputPath: file, outputPath, layoutPath: file, wordsPath: file, background: "white",
   overrides: [{ scene: 1, layout: "fit" }], inputs: [file], steps: ["transcribe"], outputDir: dir,
 };
 const sample = (key, field) => {

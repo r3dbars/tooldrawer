@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { guardArgs, isMain } from "./args.mjs";
 import { score } from "./loop/contracts.mjs";
+import { qaRunHeaders } from "./loop/qa-run.mjs";
 import { saveCommit, writeGateScores } from "./loop/gate-scores.mjs";
 import { CANDIDATE_COMMAND, gateRecords, missingRequired, parseReason, scoreGate } from "./loop/release-scores.mjs";
 
@@ -222,6 +223,7 @@ export async function publishRelease(sha, tag, {
   wrangler: wranglerBin = wrangler, gate = null, allow = null, allowDrift = null, recordPublished = recordRelease,
 } = {}) {
   // Check again just before the site goes live: the check above may be minutes old.
+  const healthHeaders = qaRunHeaders();
   published();
   // verify() saw origin/main inside dev. Stop if main moved since then.
   requireState(gitOut("ls-remote", "origin", "refs/heads/main").split(/\s/)[0] === gitOut("rev-parse", "origin/main"),
@@ -249,7 +251,7 @@ export async function publishRelease(sha, tag, {
   let live = false;
   for (let n = 0; n < 10; n++) {
     try {
-      const res = await get(site + "/health", { signal: AbortSignal.timeout(5000), cache: "no-store" });
+      const res = await get(site + "/health", { headers: healthHeaders, signal: AbortSignal.timeout(5000), cache: "no-store" });
       if (res.ok && (await res.json()).release === sha) { live = true; break; }
     } catch { /* Allow for propagation before verifying the deployment. */ }
     await wait(2000);

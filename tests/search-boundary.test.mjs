@@ -14,6 +14,12 @@ const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
+  "make a video vertical and follow the speaker": "reframe-video",
+  "make a video of my interview vertical": "reframe-video",
+  "make a video about gardening show captions": "add-captions",
+  "create a clip of my video without ums": "edit-video",
+  "add captions to a short film about trains": "add-captions",
+  "transcribe a video about making a film": "transcribe",
   "make the video vertical and follow who is speaking": "reframe-video",
   "transcribe an interview with two speakers": "transcribe",
   "make a transcript without speaker labels": "transcribe",
@@ -44,6 +50,9 @@ test("a voice memo cleanup never suggests the contacts tool", () => {
 // Jobs no tool can finish. Each lists no tools, names the limit and offers
 // only a tool that does a related part of the job.
 const unsupported = {
+  "make a short film about a dragon": ["make-video", []],
+  "create a video of a cat on a skateboard": ["make-video", []],
+  "generate a movie from this prompt": ["make-video", []],
   "label who is speaking in a meeting recording": ["speaker-labels", ["transcribe"]],
   "transcript with speaker names": ["speaker-labels", ["transcribe"]],
   "who said what in my podcast": ["speaker-labels", ["transcribe"]],

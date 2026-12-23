@@ -11,12 +11,15 @@ export const CHROME_ARGS = [
 ];
 
 function missingChrome(tool, platform) {
-  const name = tool === "reframe-video" ? "Reframe Video" : "Remove Fillers & Pauses";
+  const name = tool === "reframe-video" ? "Reframe Video" : tool === "add-captions" ? "Add Captions" : "Remove Fillers & Pauses";
   const web = `https://tooldrawer.app/${tool}`;
-  return unsupportedError(`${name} needs Google Chrome on this computer.`,
-    platform === "linux"
-      ? `Chrome on Linux usually cannot encode AAC audio. Use Google Chrome (https://www.google.com/chrome) on a Mac or Windows computer, or try ${web} there.`
-      : `Install it from https://www.google.com/chrome and run the command again, or use ${web}.`);
+  let hint = `Install it from https://www.google.com/chrome and run the command again, or use ${web}.`;
+  if (platform === "linux") {
+    hint = tool === "reframe-video"
+      ? `Install Google Chrome from https://www.google.com/chrome. On Linux, try a silent video or an MP4 with AAC audio. For other sound formats, try a Mac or Windows computer or ${web}.`
+      : `Chrome on Linux usually cannot encode AAC audio. Use Google Chrome (https://www.google.com/chrome) on a Mac or Windows computer, or try ${web} there.`;
+  }
+  return unsupportedError(`${name} needs Google Chrome on this computer.`, hint);
 }
 
 export function chromeLaunchError(tool, cause) {

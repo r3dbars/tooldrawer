@@ -54,7 +54,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
     try {
       if (type !== "upscale") throw Error("Unsupported model request.");
       const transfer = (received, total, more) => self.postMessage({ status: "Loading model…", transfer: { received, total, ...more } });
-      async function readRuntime(response, total) {
+      async function readRuntime(response, total, progress) {
         if (!response.ok) throw Error("Download failed. Try again.");
         if (!response.body) return new Uint8Array(await response.arrayBuffer());
         const reader = response.body.getReader();
@@ -63,6 +63,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
+          progress();
           bytes.set(value, received);
           received += value.byteLength;
           const now = performance.now();
@@ -74,13 +75,32 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
         if (received !== total) throw Error("Incomplete download. Try again.");
         return bytes;
       }
+      // Count only time without progress. Abort stalled fetches before trying another copy.
+      // A module import cannot be aborted, so use only the winning promise's result.
+      function limited(work, ms = 12000) {
+        const stop = new AbortController();
+        let timer, closed = false;
+        return new Promise((resolve, reject) => {
+          const progress = (done) => {
+            clearTimeout(timer);
+            if (!closed && !done) timer = setTimeout(() => {
+              const error = Object.assign(Error("Model download timed out"), { code: "timeout" });
+              reject(error);
+              stop.abort(error);
+            }, ms);
+          };
+          progress();
+          work(progress, stop.signal).then(resolve, reject);
+        }).finally(() => { closed = true; clearTimeout(timer); });
+      }
       async function download() {
         if (savedOnly) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
         if (downloadCopy)
           return downloadCopy(model, (received, unpacking) => transfer(received, model.bytes, { unpacking }), reason => { switched = reason; });
         for (let again = false; ; again = true) {
-          const response = await fetch(model.url, { credentials: "omit", integrity: model.integrity }).catch(e => e);
+          // With `integrity` the answer comes only once all 240 KB are here, so wait longer.
+          const response = await limited((_, signal) => fetch(model.url, { credentials: "omit", integrity: model.integrity, signal }), 30000).catch(e => e);
           if (response.ok) return new Uint8Array(await response.arrayBuffer());
           // This file has one host. Try it once more after a brief failure.
           if (again || response.status < 500)
@@ -90,23 +110,34 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
       }
       async function load() {
         const file = "onnxruntime-web@1.23.2/dist/";
-        let base = "https://cdn.jsdelivr.net/npm/" + file, ort, local;
-        try {
-          ort = await import(base + "ort.wasm.min.mjs");
-        } catch {
-          // Take the module and its WASM from the same backup host.
-          base = "https://fastly.jsdelivr.net/npm/" + file;
-          ort = await import(base + "ort.wasm.min.mjs");
+        const backup = "https://fastly.jsdelivr.net/npm/" + file;
+        let base, ort, local;
+        async function runtime(from) {
+          ort = await limited(async () => await import(from + "ort.wasm.min.mjs"));
+          base = from;
+          ort.env.wasm.wasmPaths = base;
+          // Four threads enlarge a photo 3.5 times faster, to the same pixels.
+          ort.env.wasm.numThreads = self.crossOriginIsolated ? threads : 1;
         }
-        ort.env.wasm.wasmPaths = base;
-        // Four threads enlarge a photo 3.5 times faster, to the same pixels.
-        ort.env.wasm.numThreads = self.crossOriginIsolated ? threads : 1;
+        // Take the module and its WASM from the same backup host.
+        await runtime("https://cdn.jsdelivr.net/npm/" + file).catch(() => runtime(backup));
         // A saved copy that fails its size or SHA-256 check is deleted and downloaded again.
         const graph = await loadCached(model.url, model.integrity, model.bytes, undefined, download, "tooldrawer-compact-v1",
           ({ kind, stage, err }) => { if (kind === "error") self.postMessage({ recovered: { stage, name: err.name, code: err.code } }); });
+        async function withBackup(start) {
+          try { return await start(); } catch (e) {
+            if (e.code !== "timeout") throw e;
+            stage = "model_fetch";
+            if (base === backup) throw e;
+            await runtime(backup);
+            return start();
+          }
+        }
         if (model.runtimeBytes && !savedOnly) {
-          const wasm = await fetch(base + "ort-wasm-simd-threaded.wasm");
-          const bytes = await readRuntime(wasm, model.runtimeBytes);
+          const bytes = await withBackup(() => limited(async (progress, signal) => {
+            const response = await fetch(base + "ort-wasm-simd-threaded.wasm", { signal });
+            return readRuntime(response, model.runtimeBytes, progress);
+          }));
           // Not wasmBinary: with threads, this runtime version then looks for its
           // file beside a blob: module and stops with "Invalid URL".
           local = URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
@@ -115,7 +146,27 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
         }
         stage = "model_session";
         const create = (bytes) => ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
-        const session = await create(graph).finally(() => URL.revokeObjectURL(local));
+        // In a chat the runtime reads its own module and WASM. Only observe fetch
+        // during startup in this worker, and stop timing as soon as the bytes arrive.
+        const ask = self.fetch;
+        const start = () => limited(async (progress, signal) => {
+          // The library retries an aborted stream with synchronous XHR, which
+          // blocks the whole worker. Leave its fetch alone and discard a late session.
+          self.fetch = async (...request) => {
+            const response = await ask(...request);
+            progress();
+            return !response.body ? response : new Response(response.body.pipeThrough(new TransformStream({
+              transform(bytes, out) { progress(); out.enqueue(bytes); },
+              flush() { progress(true); },
+            })), response);
+          };
+          const session = await create(graph);
+          if (signal.aborted) await session.release();
+          return session;
+        }).finally(() => { self.fetch = ask; });
+        const session = model.runtimeBytes && local
+          ? await create(graph).finally(() => URL.revokeObjectURL(local))
+          : await withBackup(start);
         stage = "model_fetch";
         return { ort, session, graph, create, size: "" };
       }

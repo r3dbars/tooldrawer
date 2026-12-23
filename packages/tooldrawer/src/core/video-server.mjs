@@ -23,6 +23,7 @@ const SETTLE_MS = 2000; // How long close() waits for cancelled work to stop.
 const SCRIPT = "text/javascript; charset=utf-8";
 const RUNTIME = {
   "agent.js": SCRIPT,
+  "inter.woff2": "font/woff2",
   "worker.js": SCRIPT,
   "transformers.min.js": SCRIPT,
   "ort.wasm.min.mjs": SCRIPT,

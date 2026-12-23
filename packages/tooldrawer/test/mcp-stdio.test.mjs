@@ -422,10 +422,40 @@ describe("tooldrawer stdio MCP server", () => {
     assert.equal((await stat(saved)).mtimeMs, before.mtimeMs, "the retry starts from the saved step");
   });
 
+  it("runs add_captions and reuses timed words", async t => {
+    const { videoBlocker, parseMp4 } = await import("../../../tests/local-package/video.mjs");
+    const { checkVideoSupport } = await import("../src/core/video-support.mjs");
+    const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
+    if (blocker) return t.skip(blocker.reason);
+    const { existsSync } = await import("node:fs");
+    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    const { spawnSync } = await import("node:child_process");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
+    const inputPath = path.join(tmpDir, "Caption sample.mp4");
+    makeEditVideo(inputPath);
+    const captioned = await callToolOk(client, "add_captions", { inputPath, full: true });
+    const { words, wordCount, durationSec } = captioned.data;
+    assert.ok(wordCount > 0 && words.length === wordCount);
+    assert.match(captioned.data.srt, /00:00:.* --> 00:00:/);
+    const layoutPath = path.join(tmpDir, "framing.json");
+    await writeFile(layoutPath, JSON.stringify({ scenes: [{ start: 0, end: durationSec, layout: "split" }] }));
+    assert.ok(Math.abs(parseMp4(await readFile(inputPath)).durationSec - durationSec) < 0.2);
+    assert.equal(sha256Hex(await readFile(captioned.data.path)), captioned.data.sha256);
+    const wordsPath = path.join(tmpDir, "review.json");
+    await writeFile(wordsPath, JSON.stringify({ words }));
+    const restyled = await callToolOk(client, "add_captions", {
+      inputPath, wordsPath, layoutPath, style: "classic", offline: true, outputPath: path.join(tmpDir, "classic.mp4"),
+    });
+    assert.equal(restyled.data.wordCount, wordCount);
+    assert.equal(restyled.data.words, undefined);
+    assert.notEqual(restyled.data.sha256, captioned.data.sha256);
+  });
+
   it("runs edit_video and transcribes its saved MP4", async t => {
     const { videoBlocker, checkEditedVideo, checkEditedWords } = await import("../../../tests/local-package/video.mjs");
     const { checkVideoSupport } = await import("../src/core/video-support.mjs");
-    const blocker = videoBlocker((await checkVideoSupport()).chrome);
+    const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
     if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
@@ -453,7 +483,7 @@ describe("tooldrawer stdio MCP server", () => {
   it("runs reframe_video analyzeOnly, then re-exports from local cache with size and overrides", async t => {
     const { videoBlocker, checkReframedVideo, parseMp4 } = await import("../../../tests/local-package/video.mjs");
     const { checkVideoSupport } = await import("../src/core/video-support.mjs");
-    const blocker = videoBlocker((await checkVideoSupport()).chrome);
+    const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
     if (!existsSync(new URL("../src/video-runtime/reframe-agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");

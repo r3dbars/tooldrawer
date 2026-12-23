@@ -337,6 +337,26 @@ async function ready(root, timeout = 180_000) {
 }
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
 
+if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a saved 3× card image", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const asked = [];
+  await page.route(/^https:\/\/(cdn|fastly)\.jsdelivr\.net\/npm\/onnxruntime-web@[^/]+\/dist\/ort\.wasm\.min\.mjs$/, route => {
+    const host = new URL(route.request().url()).hostname;
+    asked.push(host);
+    if (host === "fastly.jsdelivr.net") return route.fallback();
+    // Hold the primary request open. A prompt rejection already took the fallback path.
+  });
+  const surf = await card(page, request, "upscale", "upscale");
+  const root = await surf.open();
+  await btn(root, "Try a sample").click();
+  await ready(root, 90_000);
+  expect(asked).toContain("cdn.jsdelivr.net");
+  expect(asked).toContain("fastly.jsdelivr.net");
+  const saved = await surf.save(btn(root, "Save PNG"), /\.png$/);
+  expect(pngSize(saved)).toEqual({ width: 768, height: 513 });
+  await surf.log.settle(events => events.some(e => e.event === "export" && e.action === "host_confirmed"), "saved after a stall");
+});
+
 // Sample, start over, choose through the picker, cancel and retry. Leaves the
 // chosen files loaded and the first result showing.
 async function intake(page, root, files) {
@@ -424,8 +444,8 @@ const TOOLS = {
       await nudge(detail, ["ArrowLeft", "ArrowLeft"]);
       const box = await detail.boundingBox();
       await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+      await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
       if (surface === "web") {
-        await expect(root.getByText(/Letters can change/)).toBeVisible();
         const compare = root.getByRole("slider", { name: "Compare original and enhanced" });
         await compare.press("End");
         await expect(compare).toHaveAttribute("aria-valuenow", "100");

@@ -18,10 +18,11 @@ export const LOAD = {
   "clean-audio": async () => (await import("../tools/clean-audio.mjs")).cleanAudio,
   upscale: async () => (await import("../tools/upscale.mjs")).upscale,
   "edit-video": async () => (await import("../tools/edit-video.mjs")).editVideo,
+  "add-captions": async () => (await import("../tools/edit-video.mjs")).addCaptions,
   "reframe-video": async () => (await import("../tools/reframe-video.mjs")).reframeVideo,
 };
 const FACTS = [
-  "bytes", "sha256", "durationSec", "originalDurationSec", "removedSec", "fillerCuts", "pauseCuts",
+  "bytes", "sha256", "wordCount", "durationSec", "originalDurationSec", "removedSec", "fillerCuts", "pauseCuts",
   "width", "height", "characters", "warning", "voice", "transparentRatio",
 ];
 // A character takes at most 4 bytes, and a byte order mark 3.

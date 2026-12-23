@@ -432,7 +432,7 @@ export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, {
 async function fetchAssetImpl(
   modelKey,
   fileName,
-  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true, voiceId } = {},
+  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true, voiceId, tool: requestedTool } = {},
 ) {
   signal?.throwIfAborted();
   const file = modelFor(modelKey)?.files?.[fileName];
@@ -453,8 +453,8 @@ async function fetchAssetImpl(
   if (cached) return cached;
 
   if (offline) {
-    const tool = videoModels[modelKey] ? "edit-video" :
-      Object.keys(PREPARE_TARGETS).find(name => PREPARE_TARGETS[name][0] === modelKey);
+    const tool = requestedTool ?? (videoModels[modelKey] ? "edit-video" :
+      Object.keys(PREPARE_TARGETS).find(name => PREPARE_TARGETS[name][0] === modelKey));
     // The caller resolves voice names and descriptions to a supported ID.
     const voice = tool === "speak" && voiceId ? ` --voice ${voiceId}` : "";
     const full = tool === "speak" && !preferCompact ? " --no-compact" : "";
