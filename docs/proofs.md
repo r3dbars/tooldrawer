@@ -15,7 +15,7 @@ npm run proof -- --host m1mac --only field-regression   # on a fleet computer, r
 | --- | --- |
 | 0 | Every proof passed, and with `--mutate` every mutation made its proof fail |
 | 1 | A proof failed, or a mutation went unnoticed |
-| 2 | Bad arguments or a broken proof file |
+| 2 | Bad arguments, a broken proof file or a report folder it cannot write to |
 
 A proof that cannot run, such as the phone proof with no phone attached, fails. It is never skipped as a pass. A run with `--only` or `--skip` lists the proofs it left out at the top of its report.
 

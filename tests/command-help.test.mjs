@@ -69,8 +69,13 @@ test("commands that start real work print their usage and refuse a typo or a str
 }));
 
 test("a flag that npm kept for itself is named, but only for the command npm started", async () => {
-  const kept = await run([fileOf("models")], { npm_lifecycle_event: "models", npm_config_verify: "true" });
-  assert.deepEqual([kept.code, kept.tried, kept.stderr.split("\n").at(-1)],
-    [2, [], "npm kept --verify for itself. Put -- before it: npm run models -- --verify"]);
-  assert.equal((await run([fileOf("models"), "--help"], { npm_lifecycle_event: "release", npm_config_verify: "true" })).code, 0);
+  for (const [name, args, env, flag] of [["models", [], { npm_config_verify: "true" }, "verify"],
+    ["loop:auto", ["--run"], { npm_config_max_budget_usd: "1" }, "max-budget-usd"],
+    ["loop:auto", ["--run"], { npm_config_pr: "" }, "no-pr"]]) {
+    const { code, stderr, tried } = await run([fileOf(name), ...args], { npm_lifecycle_event: name, ...env });
+    assert.deepEqual([code, tried, stderr.split("\n").at(-1)],
+      [2, [], `npm kept --${flag} for itself. Put -- before it: npm run ${name} -- --${flag}`]);
+  }
+  for (const env of [{ npm_lifecycle_event: "release", npm_config_verify: "true" }, { npm_lifecycle_event: "models", npm_config_cache: "/npm" }])
+    assert.equal((await run([fileOf("models"), "--help"], env)).code, 0);
 });

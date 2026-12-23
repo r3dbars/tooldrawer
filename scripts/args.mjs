@@ -9,10 +9,12 @@ export function refuse(reason, usage) {
 
 // command is the npm script's name. options are parseArgs options, without help. Returns the values.
 export function readArgs(command, usage, options = {}) {
-  // `npm run x --flag` without the extra -- never reaches the script: npm takes it as its own setting.
-  // A command that x starts with node inherits that setting, so only the script npm started looks.
+  // `npm run x --flag` without the extra -- never reaches the script: npm takes it as its own setting,
+  // and --no-flag turns that setting off. A command that x starts with node inherits it, so only the
+  // script npm started looks. Every script gets npm_config_cache, npm's own folder.
+  const npmHas = name => name !== "cache" && "npm_config_" + name.replace(/^no-/, "").replaceAll("-", "_") in process.env;
   const kept = process.env.npm_lifecycle_event === command && Object.keys(options).find(name =>
-    process.env["npm_config_" + name.replaceAll("-", "_")] === "true" && !process.argv.some(arg => arg.split("=")[0] === "--" + name));
+    npmHas(name) && !process.argv.some(arg => arg.split("=")[0] === "--" + name));
   if (kept) refuse(`npm kept --${kept} for itself. Put -- before it: npm run ${command} -- --${kept}`, usage);
   try {
     const { values } = parseArgs({ options: { ...options, help: { type: "boolean", short: "h" } } });
