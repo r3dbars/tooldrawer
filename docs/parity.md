@@ -1,6 +1,6 @@
 # Surface parity
 
-A tool can run in five places: the website, the chat panel (the hosted MCP resource inside a chat app), the directory edition's panel, the `tooldrawer` CLI and the local stdio MCP server. Given the same input, each should give the same result. `npm run parity` checks that by running every tool on every surface it has and comparing the saved results. If two surfaces drift apart, a `parity.<tool>` score goes red.
+A tool can run in five places: the website, the chat panel (the hosted MCP resource inside a chat app), the directory edition's panel, the `tooldrawer` CLI and the local stdio MCP server. Given the same input and model, each should give the same result. Image Upscaler uses two models. Each must still reproduce the pixels it shipped with. `npm run parity` checks that by running every tool on every surface it has and comparing the saved results. If two surfaces drift apart, a `parity.<tool>` score goes red.
 
 ## Run it
 
@@ -35,7 +35,7 @@ Seven of the eight tools run on all five surfaces (Add Captions runs on the thre
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that covers exactly its surfaces. `tests/parity.test.mjs` fails when one does not, so a tool that gains a surface needs a case before `npm run check` passes.
 
-Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. Inputs are built at run time (`scripts/parity/inputs.mjs`). Nothing binary is committed.
+Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. The runner builds the inputs at run time (`scripts/parity/inputs.mjs`) except for one fixed synthetic PNG.
 
 There are two sets of cases:
 
@@ -55,7 +55,23 @@ Every pair of a case's surfaces is compared. `hash_equal` says whether the saved
 
 Surfaces that agree can still agree on a wrong video, so each saved video is also checked on its own (`editedProblems` in `scripts/parity/media.mjs`). The clock in each frame and the sound say which moments of the original are left. The check fails when a filler or a deleted sentence is still there, a sentence that should stay is missing, the pause is too long or gone entirely, or the sound is more than 60 ms off the picture. For the CLI and local MCP, the reported paths, lengths, cut counts, bytes and SHA-256 must match the saved file. A video that fails is kept for the comparison, but the run exits 1 and its totals go under `parity.partial`.
 
-`match` is 1 when every field is within its limit. Pairs on the same runtime (`web`, `panel` and `directory` with each other; `cli:local-mcp`) run the same code and must agree exactly. Pairs that cross from the browser to Node get the case's measured tolerance in `TOLERANCES` (`scripts/parity/compare.mjs`). The video tools have no tolerance: the package runs the page's own code in Chrome, so all ten pairs must agree exactly in tracks, length, frames, picture, sound and words. Only the bytes may differ.
+`match` is 1 when every field is within its limit. Pairs using the same runtime and model must agree exactly. Pairs that cross from the browser to Node get the case's measured tolerance in `TOLERANCES` (`scripts/parity/compare.mjs`). The video tools have no tolerance: the package runs the page's own code in Chrome, so all ten pairs must agree exactly in tracks, length, frames, picture, sound and words. Only the bytes may differ.
+
+### Checking the photo tools
+
+The website saves twice. The first run uses the normal defaults, including WebGPU when available. The second uses the CPU for a repeatable comparison with the other surfaces. The browser checks the actual backend on both finished jobs. The report records the default backend, dimensions and error under `photos.webDefault`. A CPU-only run requires exact agreement and provides no evidence about the GPU.
+
+For Background Remover the CPU comparisons keep their original limits. The GPU comparison uses the same pixel and mask limits as the browser-to-package check below. Image Upscaler uses its GPU suite's limits of identical alpha, a maximum color difference of 2 levels out of 255 and a mean below 0.01. A missing default save fails either tool.
+
+For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 synthetic text input from the seeded benchmark. Keeping that input fixed removes differences in fonts across computers. The content of `scripts/parity/upscale-reference.json` comes from the following saved PNGs, decoded to RGBA with `readImage` and measured with `fingerprint` in `photos.mjs`.
+
+| Surface | Model | Expected picture | Source |
+| --- | --- | --- | --- |
+| Website CPU | Real-ESRGAN 4× | 960 × 720 | Released website at `1f1fc6cf`, Chrome |
+| Both chat panels | ESPCN 3× | 720 × 540 | Both hosted resources at `1f1fc6cf`, Chrome |
+| CLI and local MCP | ESPCN 3× | 720 × 540 | Published npm package 0.8.1 |
+
+Each save must match its own dimensions and decoded pixel hash exactly. The six 3× pairs also keep their existing pixel checks. For the four pairs across models, the report records `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes. These pairs have different pixel grids. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
 
 ## Score records
 
@@ -89,7 +105,7 @@ Why four of the tools are not exact between the browser and Node:
 - **Text to Speech.** The website's CPU voice runs Kokoro in the app's own graph engine (`src/tools/kokoro-js`); the package runs the same Q8 model in onnxruntime-node, on a Mac with its [convolutions in float](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path). The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so a take is about 4% longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead. Both split the script into the same sentences, so the pauses fall in the same places.
 - **Clean Up Audio.** The same RNNoise build (same SHA-256) gets the same samples in Chrome and in Node and still returns slightly different output. Our code around it matches, including the plain average of the channels.
 - **Background Remover.** The website resizes the photo to the model's 1024 square, and the mask back, with canvas; the package uses sharp. Only edge pixels differ.
-- **Image Upscaler.** The model's tiles are shared code and agree. The smooth 3x base the detail is added to is canvas in the browser and a bicubic sharp affine in Node.
+- **Image Upscaler.** The panels and package share the 3× model. The smooth base under the detail comes from canvas in the browser and a bicubic sharp affine in Node. The website has its own 4× reference.
 
 ## Subtitle timing
 

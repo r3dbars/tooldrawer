@@ -147,6 +147,7 @@ const RUN = {
     async run({ root, save, input }) {
       await root.locator("input[type=file]").setInputFiles(input);
       await ready(root);
+      await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
       return save(btn(root, "Save PNG"));
     },
   },
@@ -195,13 +196,36 @@ const RUN = {
   },
 };
 
+// Save the normal website result before forcing the CPU for a reproducible comparison.
+// Use the same hardware check as the GPU suites and confirm the engine from the completed job.
+async function saveDefaultPhoto(page, tool, c, dir, events) {
+  await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
+  const s = await website(page, tool);
+  const gpu = await page.evaluate(async () => {
+    const adapter = await navigator.gpu?.requestAdapter();
+    return !!adapter && !(adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) && !/Linux|X11|CrOS/.test(navigator.userAgent);
+  });
+  const root = page.locator(`main[data-panel="${tool}"]`);
+  const out = await RUN[tool].run({ ...s, root, surface: "web", input: join(DIR, "in", c.input.file) }, c);
+  const backend = gpu ? "webgpu" : "wasm";
+  await expect.poll(() => events.find(e => e.event === "run_finished")?.backend).toBe(backend);
+  await writeFile(join(dir, "web-default.png"), out.bytes);
+  await writeFile(join(dir, "web-default.meta.json"), JSON.stringify({ backend }));
+  if (!gpu) test.info().annotations.push({ type: "gap", description: "No hardware GPU for the website photo check" });
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
+}
+
 for (const pc of plan.cases) {
   const { tool, id, variant, surfaces } = pc, c = VARIANTS[variant][tool];
   for (const surface of surfaces.filter(s => PAGE.includes(s))) {
     const tags = `@parity @${tool}${surface === "web" ? "" : " @embedded"}${surface === "directory" ? " @directory" : ""}`;
     test(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the result for the parity comparison`, async ({ page, request }) => {
       test.setTimeout(c.timeout ?? 600_000);
-      await capture(page);
+      const events = await capture(page);
+      const dir = join(DIR, "out", id);
+      await mkdir(dir, { recursive: true });
+      const photo = surface === "web" && c.photo;
+      if (photo) await saveDefaultPhoto(page, tool, c, dir, events);
       await page.addInitScript(() => { try { localStorage.setItem("tooldrawer:voice-model", "small"); } catch {} });
       const { run, args, check } = RUN[tool];
       const mcpName = plan.mcp[tool];
@@ -212,11 +236,10 @@ for (const pc of plan.cases) {
       const ctx = { ...s, root, surface, input: c.input.file && join(DIR, "in", c.input.file) };
       const out = await run(ctx, c);
       expect(out.bytes.length, "saved a non-empty file").toBeGreaterThan(0);
-      const dir = join(DIR, "out", id);
-      await mkdir(dir, { recursive: true });
+      if (photo) await expect.poll(() => events.filter(e => e.event === "run_finished")[1]?.backend).toBe("wasm");
       const ext = extname(out.name).toLowerCase() || ".bin";
       await writeFile(join(dir, surface + ext), out.bytes);
-      await writeFile(join(dir, surface + ".meta.json"), JSON.stringify({ ext, ms: Date.now() - started }));
+      await writeFile(join(dir, surface + ".meta.json"), JSON.stringify({ ext, ms: Date.now() - started, ...(photo && { backend: "wasm" }) }));
       // After saving, so a wrong file is still there to look at. The run then never counts as evidence.
       await check?.(join(dir, surface + ext), c);
     });

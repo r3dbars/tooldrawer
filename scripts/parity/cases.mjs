@@ -40,7 +40,7 @@ const cleanAudio = file => ({
   mcp: ({ input, out }) => ["clean_audio", { inputPath: input, outputPath: out }],
 });
 const image = (tool, file) => ({
-  surfaces: five, output: "png", input: { file },
+  surfaces: five, output: "png", input: { file }, photo: true,
   cli: ({ input, out }) => [tool, input, "-o", out],
   mcp: ({ input, out }) => [tool, { inputPath: input, outputPath: out }],
 });

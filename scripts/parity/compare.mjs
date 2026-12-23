@@ -3,13 +3,14 @@
 //
 // Every pair gets `hash_equal` (the saved bytes) and the field differences for its output type.
 // `match` is 1 when every field difference is within the pair's limit:
-//   - pairs on the same runtime (web, panel and directory; cli and local-mcp) must agree exactly;
+//   - pairs using the same model on the same runtime (web, panel and directory; cli and local-mcp) must agree exactly;
 //   - pairs that cross from the browser to Node get the tool's measured TOLERANCES.
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { errors, maskScores } from "../bench/metrics.mjs";
+import { errors } from "../bench/metrics.mjs";
 import { score, validateScore } from "../loop/contracts.mjs";
 import { readImage, readVideo, readWav, sha256 } from "./media.mjs";
+import { checkPhotoPair, inspectPhotos, photosPass, pngDiff } from "./photos.mjs";
 import { SAME_RUNTIME, pairsOf } from "./cases.mjs";
 
 // Cross-runtime limits, measured from repeated runs (docs/parity.md has the numbers and why each
@@ -47,11 +48,12 @@ export const TOLERANCES = {
   upscale: { pixel_mae: 0.0014 },
 };
 
-const EXACT = { pcm_mae: 0, duration_diff_ms: 0, rate_equal: 1, heard_wer: 0, size_equal: 1, pixel_mae: 0, alpha_iou: 1, alpha_mae: 0,
+const EXACT = { reference_size_equal: 1, reference_pixels_equal: 1, web_default_equal: 1, pcm_mae: 0, duration_diff_ms: 0, rate_equal: 1, heard_wer: 0, size_equal: 1, pixel_mae: 0, alpha_iou: 1, alpha_mae: 0,
   text_equal: 1, wer: 0, cer: 0, tracks_equal: 1, frames_diff: 0 };
 // The direction a field improves in, and its unit.
 const FIELDS = {
   hash_equal: ["bool", "none"],
+  reference_size_equal: ["bool", "higher"], reference_pixels_equal: ["bool", "higher"], web_default_equal: ["bool", "higher"],
   rate_equal: ["bool", "higher"], duration_diff_ms: ["ms", "lower"], pcm_mae: ["ratio", "lower"], heard_wer: ["ratio", "lower"],
   size_equal: ["bool", "higher"], pixel_mae: ["ratio", "lower"], alpha_iou: ["ratio", "higher"], alpha_mae: ["ratio", "lower"],
   tracks_equal: ["bool", "higher"], frames_diff: ["count", "lower"],
@@ -108,23 +110,7 @@ export async function fieldDiff(a, b, { hear } = {}) {
     f.pcm_mae = meanDiff(x.samples, y.samples, 32768);
     if (hear) f.heard_wer = await heardWer(a, b, hear);
   } else if (a.type === "png") {
-    const x = await readImage(a.bytes), y = await readImage(b.bytes);
-    f.size_equal = x.width === y.width && x.height === y.height ? 1 : 0;
-    if (f.size_equal) {
-      let sum = 0, varied = false;
-      const ax = new Uint8Array(x.width * x.height), ay = new Uint8Array(ax.length);
-      for (let i = 0; i < x.rgba.length; i++) sum += Math.abs(x.rgba[i] - y.rgba[i]);
-      for (let p = 0; p < ax.length; p++) { ax[p] = x.rgba[4 * p + 3]; ay[p] = y.rgba[4 * p + 3]; varied ||= ax[p] !== 255 || ay[p] !== 255; }
-      f.pixel_mae = sum / x.rgba.length / 255;
-      // Alpha agreement only means something when a result has transparency (cutouts).
-      if (varied) {
-        // Two fully transparent results agree; maskScores has no union to divide by.
-        const empty = !ax.some(v => v >= 128) && !ay.some(v => v >= 128);
-        const m = empty ? { iou: 1, alphaMAE: ax.reduce((s, v, i) => s + Math.abs(v - ay[i]), 0) / (255 * ax.length) } : maskScores(ax, ay);
-        f.alpha_iou = m.iou;
-        f.alpha_mae = m.alphaMAE;
-      }
-    }
+    Object.assign(f, pngDiff(a.image ?? await readImage(a.bytes), b.image ?? await readImage(b.bytes)));
   } else if (a.type === "video") {
     const x = a.video, y = b.video;
     f.tracks_equal = x.tracks === y.tracks ? 1 : 0;
@@ -160,20 +146,22 @@ const within = (value, limit, better) => (better === "higher" ? value >= limit :
 // its pairs a failure with no value. `hear` is used for cases that set `heard`.
 export async function compareCase(c, dir, { hear } = {}) {
   const results = await readResults(dir);
+  const photos = c.photo && await inspectPhotos(c, results, dir, TOLERANCES.cutout);
   const pairs = [];
   for (const pair of pairsOf(c.surfaces)) {
     const [a, b] = pair.split(":");
     if (!results[a] || !results[b]) { pairs.push({ pair, missing: [a, b].filter(s => !results[s]), fields: {}, match: null }); continue; }
     const heard = c.heard && hear ? memo(hear) : undefined;
     const fields = await fieldDiff(results[a], results[b], { hear: heard });
+    const basis = photos && checkPhotoPair(c.tool, photos, a, b, fields);
     const failing = Object.entries(fields).filter(([k, v]) => {
       const limit = limitFor(c.id ?? c.tool, pair, k);
       return limit != null && !within(v, limit, FIELDS[k][1]);
     }).map(([k]) => k);
-    pairs.push({ pair, fields, failing, match: failing.length ? 0 : 1 });
+    pairs.push({ pair, ...(basis && { basis }), fields, failing, match: failing.length ? 0 : 1 });
   }
   return { tool: c.tool, id: c.id ?? c.tool, ...(c.variant && { variant: c.variant }),
-    surfaces: c.surfaces, ran: c.surfaces.filter(s => results[s]), pairs };
+    ...(photos && { photos }), surfaces: c.surfaces, ran: c.surfaces.filter(s => results[s]), pairs };
 }
 
 // Score records for one run. git, at, run_id and env come from the runner.
@@ -183,6 +171,8 @@ export function parityScores(report, base = {}) {
   let matched = 0, mismatched = 0, failed = 0;
   for (const c of report.cases) {
     const check = "parity." + c.tool;
+    if (c.photos) add({ check, tool: c.tool, metric: "photo_outputs", value: Number(photosPass(c)),
+      unit: "bool", better: "higher", threshold: { op: "==", value: 1 } });
     // A tool's second case keeps its own metrics beside the first's: second.<a>:<b>.<field>.
     const pre = c.variant === "second" ? "second." : "";
     for (const p of c.pairs) {

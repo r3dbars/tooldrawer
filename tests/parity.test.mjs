@@ -12,6 +12,9 @@ import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
+import { buildInputs } from "../scripts/parity/inputs.mjs";
+import { checkDefault, checkPhotoPair, fingerprint, photosPass } from "../scripts/parity/photos.mjs";
+import upscaleReference from "../scripts/parity/upscale-reference.json" with { type: "json" };
 import { CLOCK, cropOf, editSpans, framingProblems, reframeReportProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
 import { runPackage } from "../scripts/parity/package.mjs";
 import { sampleTrack } from "../src/tools/edit-video/sample.js";
@@ -161,6 +164,79 @@ test("compare: images by size, pixels and alpha", async () => {
   assert.equal(r.pairs[0].match, 1);
   const off = await compareCase(c, results({ "web.png": await png(0), "panel.png": await png(255) }));
   assert.deepEqual(off.pairs[0].failing, ["pixel_mae", "alpha_iou", "alpha_mae"]);
+});
+
+test("the upscaler uses the same text pixels as the three released reference images", async () => {
+  const { readImage } = await import("../scripts/parity/media.mjs");
+  const { path } = (await buildInputs(["upscale.png"], tmp()))["upscale.png"];
+  const input = fingerprint(await readImage(readFileSync(path)));
+  assert.deepEqual(input, upscaleReference.input);
+  for (const [surface, scale] of [["web", 4], ["panel", 3], ["package", 3]]) {
+    const ref = upscaleReference[surface];
+    assert.deepEqual([ref.width, ref.height], [input.width * scale, input.height * scale]);
+    assert.match(ref.sha256, /^[a-f0-9]{64}$/);
+  }
+});
+
+test("web vs 3× needs both releases and the default save, while the 3× pairs still compare pixels", () => {
+  const ok = () => ({ sizeMatch: true, pixelMatch: true });
+  const outputs = { web: ok(), cli: ok(), panel: ok() }, photos = { outputs, webDefault: { ok: true } };
+  const checks = () => {
+    const f = { hash_equal: 0, size_equal: 0 };
+    assert.equal(checkPhotoPair("upscale", photos, "web", "cli", f), "shipped-models");
+    return f;
+  };
+  assert.deepEqual(checks(), { hash_equal: 0, reference_size_equal: 1, reference_pixels_equal: 1, web_default_equal: 1 });
+  outputs.web.pixelMatch = false;
+  outputs.cli.sizeMatch = false;
+  photos.webDefault.ok = false;
+  for (const field of ["reference_size_equal", "reference_pixels_equal", "web_default_equal"]) {
+    assert.equal(checks()[field], 0);
+    assert.equal(limitFor("upscale", "web:cli", field), 1);
+  }
+  const f = { size_equal: 1, pixel_mae: 0.002 };
+  assert.equal(checkPhotoPair("upscale", photos, "panel", "cli", f), undefined);
+  assert.equal(f.size_equal, 1);
+  assert.ok(f.pixel_mae > limitFor("upscale", "panel:cli", "pixel_mae"));
+});
+
+test("matching blank saves cannot replace shipped results, even when checking just one tool on one surface", async () => {
+  const { sharp } = await import("../scripts/parity/media.mjs");
+  const png = width => sharp({ create: { width, height: 3 * width / 4, channels: 4, background: "white" } }).png().toBuffer();
+  const web = await png(960), small = await png(720), meta = JSON.stringify({ backend: "wasm" });
+  const dir = results({ "web.png": web, "web.meta.json": meta, "panel.png": small, "cli.png": small, "local-mcp.png": small });
+  const c = { ...PARITY_CASES.upscale, surfaces: ["web", "panel", "cli", "local-mcp"] };
+  const missing = await compareCase(c, dir);
+  assert.ok(missing.pairs[0].failing.includes("web_default_equal"));
+  writeFileSync(join(dir, "web-default.png"), web);
+  writeFileSync(join(dir, "web-default.meta.json"), meta);
+  const wrong = await compareCase(c, dir);
+  assert.ok(wrong.photos.webDefault.ok);
+  for (const p of wrong.pairs) assert.deepEqual(p.failing, ["reference_pixels_equal"]);
+  writeFileSync(join(dir, "web.png"), small);
+  const resized = await compareCase(c, dir);
+  assert.ok(resized.pairs[0].failing.includes("reference_size_equal"));
+  const single = await compareCase({ ...c, surfaces: ["cli"] }, dir);
+  assert.equal(photosPass(single), false);
+  const scores = parityScores({ cases: [single] }, { git });
+  assert.equal(scores.find(s => s.metric === "photo_outputs").verdict, "fail");
+});
+
+test("default website checks catch changed alpha, color, size, missing backend and excessive GPU differences", () => {
+  const cpu = { width: 20, height: 10, rgba: Buffer.alloc(800, 255) };
+  const delta = (x, value) => ({ ...cpu, rgba: Buffer.from(cpu.rgba).fill(255 - value, x, x + 1) });
+  const ok = (normal, backend = "webgpu") => checkDefault("upscale", cpu, normal, backend).ok;
+  assert.ok(ok(cpu, "wasm"));
+  assert.ok(ok(delta(0, 2)));
+  assert.ok(!ok(delta(0, 3)));
+  assert.ok(!ok(delta(0, 1), "wasm"));
+  assert.ok(!ok(delta(3, 1)));
+  assert.ok(!ok({ ...cpu, rgba: Buffer.from(cpu.rgba).fill(254, 0, 40) }));
+  assert.ok(!ok({ ...cpu, width: 21 }));
+  assert.ok(!ok(cpu, "unknown"));
+  const cutout = delta(3, 255);
+  assert.ok(checkDefault("cutout", cutout, cutout, "webgpu", TOLERANCES.cutout).ok);
+  assert.ok(!checkDefault("cutout", cutout, cpu, "webgpu", TOLERANCES.cutout).ok);
 });
 
 // A decoded video as readVideo returns it, made from stretches of an original (6 seconds unless
