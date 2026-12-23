@@ -2,12 +2,12 @@
 // module stays small. Pages that change only with a deploy revalidate by ETag.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { GENERATED_CHUNK, writeStaticFiles } from "../scripts/build-html.mjs";
-import { publicAssets } from "./build-output.mjs";
+import { changedSinceBuild, publicAssets } from "./build-output.mjs";
 import { bytesEtag, cachedPage, etagMatches } from "../src/worker/etag.js";
 
 test("writeStaticFiles replaces the previous build's files and keeps everything else", () => {
@@ -84,6 +84,24 @@ test("scripts and styles go out as built Brotli to browsers that take it", { ski
   const bare = { ASSETS: { fetch: request => new URL(request.url).pathname.endsWith(".br") ? new Response(null, { status: 404 }) : publicAssets.fetch(request) } };
   const fallback = await get(url, { "accept-encoding": "br" }, { env: bare });
   assert.deepEqual([fallback.status, fallback.headers.get("content-encoding")], [200, null]);
+});
+
+const current = existsSync(new URL("../src/worker/html.generated.js", import.meta.url)) && !changedSinceBuild();
+test("a build is old when a source changed, not when its files only have a new time", { skip: !current && "run npm run build:ui first" }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "td-static-"));
+  try {
+    for (const name of ["src", "scripts", "package-lock.json"]) cpSync(new URL("../" + name, import.meta.url), path.join(dir, name), { recursive: true });
+    const source = path.join(dir, "src/ui/app.js"), later = new Date(Date.now() + 10_000);
+    utimesSync(source, later, later);
+    assert.equal(changedSinceBuild(dir), null, "nothing changed. Does changedSinceBuild list the files that APP_BUILD in scripts/build-html.mjs hashes?");
+    appendFileSync(source, "// new\n");
+    utimesSync(source, later, later);
+    assert.equal(changedSinceBuild(dir), "src/ui/app.js");
+    rmSync(path.join(dir, "scripts/compact-chat.mjs"));
+    assert.equal(changedSinceBuild(dir), "src/ui/app.js", "a file that is gone is no error");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("ETag helpers answer conditional requests", async () => {
