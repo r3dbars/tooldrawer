@@ -1,6 +1,7 @@
 // Shared helpers for unit tests. Not a test file itself, so `npm test`
 // (tests/*.test.mjs) does not run it directly.
 import { readFileSync } from "node:fs";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 export const REPO = new URL("../", import.meta.url);
 
@@ -57,6 +58,36 @@ export function lineDiff(before, after) {
     }
   }
   return out.join("\n");
+}
+
+/**
+ * Runs the work on a mock clock. Resolves to its outcome and the milliseconds it
+ * took. `each`, if given, gets the time before every step.
+ */
+export async function clock(t, work, each) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hashes = t.mock.method(crypto.subtle, "digest");
+  let outcome, waited = 0, checked = 0;
+  try {
+    work().then(value => { outcome = { value }; }, error => { outcome = { error }; });
+    for (; waited <= 120000; waited += 100) {
+      // Only network waits advance the clock. A real digest can take any
+      // number of event loop turns, and its result can start another digest.
+      await nextTurn();
+      while (checked < hashes.mock.callCount()) {
+        await hashes.mock.calls[checked++].result;
+        await nextTurn();
+      }
+      if (outcome) break;
+      each?.(waited);
+      t.mock.timers.tick(100);
+    }
+  } finally {
+    hashes.mock.restore();
+    t.mock.timers.reset();
+  }
+  if (!outcome) throw Error("still waiting");
+  return { ...outcome, waited };
 }
 
 /** Named text records as "### <name>\n<text>" blocks, as MCP_SNAPSHOT_DUMP writes them. */
