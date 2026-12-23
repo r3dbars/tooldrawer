@@ -94,8 +94,15 @@ const wait = () => { clearTimeout(auto); auto = setTimeout(() => (document.hidde
 const first = () => {
   if (!I || still || I.on) return; scrollTo({ top: 0, behavior: 'instant' }); root.classList.add('intro', 'lock'); root.classList.remove('playing', 'hush'); hint.innerHTML = invite; appear(hint, { delay: 300 });
   before = sound.on; sound.set(true);
-  // When the name stands, the page writes itself in: the sentence, the jobs, the buttons.
-  I.begin({ land: () => { root.classList.remove('intro', 'playing', 'hush', 'lock'); ['.pitch h1', '.pitch p', '.pitch .row'].forEach((q, i) => appear($(q), { delay: 150 + i * 160, ms: 460 })); }, end: () => { root.classList.remove('lock'); seen.set(); } });
+  I.begin({
+    land: () => {
+      // Links work from this frame. Someone can leave before the film's last frame.
+      seen.set();
+      root.classList.remove('intro', 'playing', 'hush', 'lock');
+      ['.pitch h1', '.pitch p', '.pitch .row'].forEach((q, i) => appear($(q), { delay: 150 + i * 160, ms: 460 }));
+    },
+    end: () => root.classList.remove('lock'),
+  });
   wait(); $('#enter').focus({ preventScroll: true });
 };
 const begin = async loud => {
