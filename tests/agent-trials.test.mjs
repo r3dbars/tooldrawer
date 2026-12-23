@@ -222,13 +222,20 @@ test("can't-do tasks: any action is false use, find_tool is not", () => {
   assert.equal(r([{ server: "other", name: "convert", args: {} }]).false_use, false, "other servers do not count");
 });
 
-test("a run that measured no setup exits 2, not as a pass, and a missed target exits 1", () => {
+test("a run that measured no setup exits 2, not as a pass, and a missed target exits 1", t => {
   const can = success => ({ kind: "can", expected: ["speak"], success, picked: success, completed: success });
   const setup = (results, extra) => ({ runs: results.length, summary: summarize(results), ...extra });
   const none = [setup([], { unavailable: "claude is not installed" }), setup([can(false)], { stopped: "provider: rate limit reached" }), setup([])];
   for (const s of none) assert.equal(exitCode([s]), 2, JSON.stringify(s));
   assert.equal(exitCode([...none, setup([can(true)])]), 0);
   assert.equal(exitCode([setup([can(true)]), setup([can(false)])]), 1);
+  // The command itself. Scoring a saved run again starts no agent.
+  const dir = mkdtempSync(join(tmpdir(), "agent-trials-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "summary.json"), JSON.stringify({ setups: [{ id: "claude-local", label: "claude-local", unavailable: "claude is not installed" }] }));
+  const { status, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/agent-trials/run.mjs", import.meta.url)), "--rescore", dir, "--no-scores"], { encoding: "utf8" });
+  assert.equal(status, 2, stderr);
+  assert.match(stderr, /^No setup was measured.*\n  claude-local: claude is not installed$/m);
 });
 
 test("an agent command that names no setup says what it would start, starts nothing and exits 2", () => {
