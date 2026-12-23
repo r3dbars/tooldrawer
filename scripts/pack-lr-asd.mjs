@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { isMain } from "./args.mjs";
 import origins from "../src/tools/reframe-video/origins.json" with { type: "json" };
 import { rebuildGraph } from "../src/tools/reframe-video/lr-asd.js";
 
@@ -122,7 +123,7 @@ ${runs.map(run => "      " + JSON.stringify(run)).join(",\n")}
 }
 `;
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   const inputs = process.argv.slice(2);
   if (inputs.length !== 3) {
     console.error("Usage: node scripts/pack-lr-asd.mjs <front.onnx> <back.onnx> <finetuning_TalkSet.model>");

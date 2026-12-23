@@ -9,6 +9,8 @@
 // td_model_load, td_panel and td_control never reach Sentry: a failed model load is reported once,
 // by the td_error the client sends with it.
 
+import { readFileSync } from "node:fs";
+import { isMain } from "../args.mjs";
 import { eventSchema } from "../../src/worker/event-schema.js";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -119,9 +121,7 @@ export function reconcileSentry(events, sentryRows, {environment = ENVIRONMENT} 
 }
 
 // Accept a complete, narrow projection on stdin. Never echo a malformed input.
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   try {
     const data = JSON.parse(readFileSync(0,"utf8"));
     if (process.argv.length !== 2 || !Number.isSafeInteger(data.expected) || data.expected < 1 ||

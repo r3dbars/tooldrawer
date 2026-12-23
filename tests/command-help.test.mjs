@@ -4,8 +4,10 @@
 // error, whatever its exit code.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -98,4 +100,15 @@ test("a flag that npm kept for itself is named, but only for the command npm sta
   }
   for (const env of [{ npm_lifecycle_event: "release", npm_config_verify: "true" }, { npm_lifecycle_event: "models", npm_config_cache: "/npm" }])
     assert.equal((await run([fileOf("models"), "--help"], env)).code, 0);
+});
+
+test("isMain() knows the file that was started through a symlink and on an older Node, and not one that was imported", t => {
+  const dir = mkdtempSync(join(tmpdir(), "td-main-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  writeFileSync(join(dir, "real.mjs"), `import { isMain } from ${JSON.stringify(new URL("../scripts/args.mjs", import.meta.url).href)};
+    console.log(isMain(import.meta), isMain({ url: import.meta.url }));`);
+  writeFileSync(join(dir, "other.mjs"), 'import "./real.mjs";');
+  symlinkSync("real.mjs", join(dir, "link.mjs"));
+  const says = file => execFileSync(process.execPath, [join(dir, file)], { encoding: "utf8" }).trim();
+  assert.deepEqual(["real.mjs", "link.mjs", "other.mjs"].map(says), ["true true", "true true", "false false"]);
 });

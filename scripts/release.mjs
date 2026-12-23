@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { isMain } from "./args.mjs";
 import { score } from "./loop/contracts.mjs";
 import { saveCommit, writeGateScores } from "./loop/gate-scores.mjs";
 import { CANDIDATE_COMMAND, gateRecords, missingRequired, parseReason, scoreGate } from "./loop/release-scores.mjs";
@@ -262,7 +263,7 @@ export async function publishRelease(sha, tag, {
 }
 
 // Run as a script; a test imports the checks without releasing.
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) release().catch(error => {
+if (isMain(import.meta)) release().catch(error => {
   console.error(error.message);
   process.exitCode = 1;
 });

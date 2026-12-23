@@ -12,7 +12,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 
 // Paths as the scheduled agent's shell reads them (~ is the owner's home folder).
 export const LOOP_HOME = "~/.local/share/tooldrawer-loop";
@@ -128,7 +128,7 @@ export function packetMarkdown(tasks = TASKS) {
   return out.join("\n");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const args = process.argv.slice(2);
   if (args[0] === "--json") console.log(JSON.stringify(TASKS.map(t => ({ ...t, schedule_task: scheduleTaskArgs(t) })), null, 2));
   else if (args[0] === "--mark-scheduled") {

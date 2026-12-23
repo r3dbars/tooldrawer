@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { validQaRun } from "../src/telemetry/qa-run.js";
 import { readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./args.mjs";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
@@ -151,7 +151,7 @@ export async function post(events,env=process.env,send=fetch) {
     if (!response.ok) throw Error("QA ingestion HTTP "+response.status);
   }
 }
-if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const [suite,input,build,output,flag]=process.argv.slice(2);
   const raw=readFileSync(input,"utf8");
   const matrix=suite==="protocol"?protocolMatrix(raw):suite==="stdio"?stdioMatrix(raw):suite==="hourly"?hourlyMatrix(JSON.parse(raw)):

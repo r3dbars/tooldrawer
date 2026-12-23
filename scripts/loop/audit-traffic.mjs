@@ -16,9 +16,8 @@ import { join } from "node:path";
 import os from "node:os";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
-import { guardArgs, refuse } from "../args.mjs";
+import { isMain, guardArgs, refuse } from "../args.mjs";
 import { qaRunHeaders, qaRunUrl } from "./qa-run.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { loopHome } from "./history.mjs";
@@ -463,7 +462,7 @@ const USAGE = `Usage: npm run loop:audit-traffic -- [--sessions ${DEFAULTS.sessi
   [--target local | http://127.0.0.1:<port>] [--fault mcp-error:<tool>[:share]] [--rps ${DEFAULTS.rps}] [--max-mb ${DEFAULTS.mb}]
   [--max-minutes ${DEFAULTS.minutes}] [--qa-run <id>] [--slot-held] [--dry-run] [--json]`;
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   guardArgs("loop:audit-traffic", USAGE);
   // Stop at once on Ctrl-C or SIGTERM; exit hooks stop the local Worker and free the slot.
   for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { console.error("loop:audit-traffic: stopped by " + sig); process.exit(130); });

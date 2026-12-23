@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./args.mjs";
 
 export const DEFAULTS = Object.freeze({
   floor_db: -50,     // a 10 ms window quieter than this counts as silence
@@ -320,6 +320,6 @@ export function main(argv, { read = readFileSync, write = s => process.stdout.wr
   return report.ok ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   process.exitCode = main(process.argv.slice(2));
 }

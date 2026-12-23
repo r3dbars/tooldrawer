@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
+import { isMain } from "./args.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
@@ -109,7 +110,7 @@ export const CHECKS = [
 
 // ---- Static scan ---------------------------------------------------------------------------
 
-function walk(node, visit) {
+export function walk(node, visit) {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) { for (const n of node) walk(n, visit); return; }
   if (typeof node.type === "string") visit(node);
@@ -641,6 +642,6 @@ async function main() {
   process.exitCode = failed.length ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   main().catch(err => { console.error(err instanceof UsageError ? err.message : err.stack || String(err)); process.exit(2); });
 }

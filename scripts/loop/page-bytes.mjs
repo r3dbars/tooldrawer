@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { isMain } from "../args.mjs";
 import { appendScores, score } from "./contracts.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -125,6 +126,6 @@ async function main() {
   if (!values["no-scores"]) console.log("Scores: " + appendScores(pageScores(measured)));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   main().catch(error => { console.error(`page-bytes failed: ${error.message}`); process.exitCode = 1; });
 }

@@ -33,8 +33,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isMain } from "../args.mjs";
 import { BETTER, LABEL, gitState } from "./contracts.mjs";
 import { budgetFor, budgetTolerance, BUDGETS, moveSize } from "./budgets.mjs";
 import { loadScores } from "./history.mjs";
@@ -477,6 +478,6 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
   return measured && Object.keys(measured.errors).length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   process.exitCode = await main();
 }

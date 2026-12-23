@@ -3,7 +3,7 @@
 // opt-in web search misses (td_action_taken with action "search_empty").
 // Output holds aggregate counts, shares and allowlisted categories from
 // intentCategories only: never uuids, distinct ids, tool ids, timestamps or raw text.
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { intentCategories } from "../../src/tools/intent-category.js";
 
 export const CATEGORIES = Object.freeze([...intentCategories]);
@@ -141,7 +141,7 @@ export function gaps(events) {
   return { rows, mcp, web, comparison };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const { readFile } = await import("node:fs/promises");
   const file = process.argv[2];
   if (!file) {

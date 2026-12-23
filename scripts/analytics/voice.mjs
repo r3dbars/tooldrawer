@@ -4,8 +4,8 @@ import { handoffs, LINK_SKEW_MS } from "./handoffs.mjs";
 import { eventTime } from "./journeys.mjs";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 import { validQaRun } from "../loop/qa-run.mjs";
-import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
+import { isMain } from "../args.mjs";
 
 // Exports saved before app_build joined the projection still parse. Only --build needs it.
 const legacyColumns = ["uuid","timestamp","distinct_id","event","release","surface","client","tool","action",
@@ -635,7 +635,7 @@ function main(argv) {
   if (report.panel_checks_passed === false) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   try { main(process.argv.slice(2)); }
   catch (error) {
     console.error(error.message);

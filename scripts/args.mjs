@@ -1,7 +1,16 @@
 // Flags for commands that start real work, so that typing one is safe. --help prints the usage before
 // anything runs. A typo, a stray word, an empty value or a flag that npm kept stops with the usage, the
 // reason last.
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+
+// `if (isMain(import.meta))` holds the part that runs only when Node starts this file itself. It sees
+// through a symlink such as /tmp. import.meta.main is missing before Node 24.2, and the script would
+// then do nothing and exit 0.
+export function isMain(meta) {
+  try { return meta.main ?? realpathSync(process.argv[1]) === realpathSync(fileURLToPath(meta.url)); } catch { return false; }
+}
 
 export function refuse(reason, usage) {
   console.error(`${usage}\n\n${reason}`);

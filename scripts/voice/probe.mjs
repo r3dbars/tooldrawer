@@ -2,7 +2,7 @@
 // The local manifest contains disposable random IDs, never a user or session ID.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { validEvent } from "../../src/worker/event-schema.js";
 import { reconcileSentry } from "../analytics/sentry-receipts.mjs";
 import { connectorRows } from "../analytics/export.mjs";
@@ -85,7 +85,7 @@ export function verifyProbe(manifest, posthog, sentry) {
     ok:records.length === steps.length && matches === steps.length && receipt.failures === 1 && receipt.ok};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const path = "dist/voice-probe-" + randomUUID() + ".json";
   const [cmd, arg, ...extra] = process.argv.slice(2);
   try {

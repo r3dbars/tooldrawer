@@ -18,7 +18,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { loopHome } from "./history.mjs";
 
 export const SLOT_COUNT = 3;
@@ -208,4 +208,4 @@ export async function main(argv = process.argv.slice(2), { home = loopHome(), ou
   return 2;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main();
+if (isMain(import.meta)) process.exitCode = await main();

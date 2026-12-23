@@ -29,8 +29,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import os from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { readArgs, refuse } from "../args.mjs";
+import { fileURLToPath } from "node:url";
+import { isMain, readArgs, refuse } from "../args.mjs";
 import { SCORES_DIR, readScores } from "./contracts.mjs";
 import { budgetFor } from "./budgets.mjs";
 import { loopHome, storeDir } from "./history.mjs";
@@ -624,7 +624,7 @@ export function optionsFrom(flags) {
     port: flags.port, base: flags.base, model: flags.model, agentCmd: flags["agent-cmd"] && resolve(flags["agent-cmd"]) };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const flags = readArgs("loop:auto", USAGE, FLAGS);
   let o;
   try { o = optionsFrom(flags); } catch (error) { refuse(error.message, USAGE); }

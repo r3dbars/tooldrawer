@@ -1,5 +1,5 @@
 // Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
-import { pathToFileURL } from "node:url";
+import { isMain } from "./args.mjs";
 import { ADOPTION_FILTERS, park } from "./posthog-scope.mjs";
 // The native session and tool-quality views remain the source for sequences.
 export const dashboard = {
@@ -134,5 +134,5 @@ export const insights = [
     panel,
   ),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (isMain(import.meta))
   console.log(JSON.stringify({ dashboard, insights }, null, 2));

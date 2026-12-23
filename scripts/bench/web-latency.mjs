@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 
 export const TOOLS = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
 export const median = list => {
@@ -223,7 +223,7 @@ export async function run(opts) {
   return results;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const results = await run(options(process.argv.slice(2)));
   console.table(Object.fromEntries(Object.entries(results).map(([id, r]) => [id, { ready: r.ready, fcp: r.fcp, cold: r.cold?.result, first: r.first, repeat: r.repeat, blocked: r.blocked, longest: r.longest, backend: r.backend }])));
 }

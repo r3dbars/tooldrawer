@@ -8,10 +8,9 @@
 // A tool with no @required run on a surface fails here, so a new tool needs both before a release.
 // A skipped or flaky run is not a pass. Uses QA_PORT like every other browser run.
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { readArgs } from "../args.mjs";
+import { isMain, readArgs } from "../args.mjs";
 import { score } from "../loop/contracts.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
 import { ROOT, flowsFromReport, specsIn, toolIndexFrom } from "./flows.mjs";
@@ -60,7 +59,7 @@ export async function main({ run = defaultRun, write = writeGateScores, log = co
   return status === 0 && rows.every(r => r.ok) ? 0 : 1;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   readArgs("qa:required", `Usage: npm run qa:required
 
 Runs the browser tests tagged ${TAG}, several minutes: each tool does one real job on the website and one in a

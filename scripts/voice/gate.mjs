@@ -5,7 +5,7 @@
 // ChatGPT, vendor delivery or a deployment, which need their own receipts.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { requiredTitles } from "./titles.mjs";
 // collect.mjs imports this file too; both only use each other's functions after loading.
 import { fromVoiceGate } from "../loop/collect.mjs";
@@ -219,6 +219,6 @@ export function main(argv, { git = readGit, read = p => readFileSync(p, "utf8"),
   return result.ok ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   process.exitCode = main(process.argv.slice(2), { write: records => writeGateScores("voice-gate", records, { log: console.log }) });
 }

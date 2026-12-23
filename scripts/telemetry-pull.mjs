@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./args.mjs";
 import { client, HOST, PROJECT } from "./posthog-publish.mjs";
 import { exportQuery } from "./analytics/export.mjs";
 import { MAX_EVENTS } from "./analytics/handoffs.mjs";
@@ -582,6 +582,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   main().then(code => { process.exitCode = code; });
 }

@@ -3,6 +3,7 @@ import { MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
 import { eventSchema } from "../../src/worker/event-schema.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 import { CALL_LINKS } from "../../src/telemetry/vocab.js";
+import { isMain } from "../args.mjs";
 
 // Aggregate the MCP hand-off funnel from exported PostHog events:
 // panel offered by the server -> host.result in the panel with the same call_id
@@ -561,7 +562,7 @@ export function handoffs(events) {
   return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta)) {
   const { readFile } = await import("node:fs/promises");
   const file = process.argv[2];
   if (!file) {

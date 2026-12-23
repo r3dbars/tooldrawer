@@ -2,7 +2,7 @@
 // event must have arrived once, as audit traffic of that run, and none may count as use. Events are
 // looked up by ID alone, so one that leaked into the usage counts is found too.
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { ADOPTION_SQL, AUDIT_SQL } from "../posthog-scope.mjs";
 import { posthogKey, hogql } from "../telemetry-pull.mjs";
@@ -41,7 +41,7 @@ export async function verifyDelivery(rows, run, query) {
   return counts;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const [path, run, ...rest] = process.argv.slice(2);
   if (!validQaRun(run) || rest.length) {
     console.error("Usage: node scripts/qa/verify-delivery.mjs <E2E_AUDIT_LOG file> <QA run id>\nExits 1 when an event is missing, wrong or counted as use, 2 when it could not check.");

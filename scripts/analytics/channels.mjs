@@ -14,7 +14,7 @@
 //   npm run --silent report:channels -- --demo           synthetic example
 //   options: [--by channel|via|ref_cat] [--source web|card|mcp|cli] [--tools] [--json]
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { REF_CATS, VIA_LABELS } from "../../src/telemetry/vocab.js";
 import { websiteApps } from "../../src/website.js";
@@ -341,7 +341,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isMain(import.meta)) {
   main().then(code => { process.exitCode = code; }, err => {
     console.error(err.message);
     console.error(USAGE);

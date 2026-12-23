@@ -14,6 +14,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./args.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const OUT = path.join(ROOT, "src/telemetry/model-labels.js");
@@ -173,7 +174,7 @@ export const RUNTIME_LABELS = ${obj(libs)};
 `;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta)) {
   const next = render();
   let current = "";
   try { current = readFileSync(OUT, "utf8"); } catch {}

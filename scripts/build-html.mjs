@@ -15,6 +15,7 @@ import { Worker } from "node:worker_threads";
 import { minify } from "terser";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isMain } from "./args.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -847,6 +848,6 @@ async function runBuild() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   await runBuild();
 }

@@ -1,8 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
+import { isMain } from "../args.mjs";
 import { ROOT, LOCAL_SERVER, RUN_NAME } from "./adapters/common.mjs";
 import * as codex from "./adapters/codex.mjs";
 
@@ -71,4 +71,4 @@ async function main([run, parallel = "2", cli]) {
   }));
   if (stopped) process.exitCode = 1;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
+if (isMain(import.meta)) await main(process.argv.slice(2));

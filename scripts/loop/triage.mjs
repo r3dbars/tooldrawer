@@ -18,7 +18,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { spawnSync, execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { validateFinding, SEVERITIES, LABEL } from "./contracts.mjs";
 import { causesFromFindings } from "../analytics/fault-signatures.mjs";
 import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf, needsImprovement, FIELD_WINDOW_VERSION } from "./ledger.mjs";
@@ -771,7 +771,7 @@ function print(r, json) {
   if (r.next.length) console.log("\nNext:\n" + r.next.map(n => "  " + n).join("\n"));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   let o;
   try { o = parse(process.argv.slice(2)); } catch (e) {
     console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo] [--exports <dir>] [--out <dir>] [--release-repo <git dir>]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open\n       npm run loop:triage -- --record <findings.json>\n       npm run loop:triage -- --cohort audit --qa-run <id> [--baseline-run <id>] [--source local|posthog] [--days N] [--min-severity ...] [--json]");

@@ -27,8 +27,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import os from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { guardArgs, refuse } from "../args.mjs";
+import { fileURLToPath } from "node:url";
+import { isMain, guardArgs, refuse } from "../args.mjs";
 import { LABEL } from "./contracts.mjs";
 import { loopHome, saveFromDist } from "./history.mjs";
 import { interruptRun, listRuns, updateState, writeJson } from "./runs.mjs";
@@ -908,7 +908,7 @@ export function supervise(argv, { json = false, home = loopHome(), ledger = ledg
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   guardArgs("loop:fix", USAGE);
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) { refuse(e.message, USAGE); }

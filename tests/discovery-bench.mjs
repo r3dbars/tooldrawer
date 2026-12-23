@@ -7,8 +7,7 @@
 // ones were tuned on.
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "../scripts/args.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
@@ -141,7 +140,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   try {
     await main();
   } catch (error) {

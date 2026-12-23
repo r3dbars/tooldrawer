@@ -17,8 +17,8 @@ import { execFileSync } from "node:child_process";
 import { benchScores } from "../bench/scores.mjs";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { isMain } from "../args.mjs";
 import { score, validateScore, appendScores, envLabels, LABEL, SCORES_DIR } from "./contracts.mjs";
 import { quality } from "../bench/scorecard.mjs";
 import { checkLatency, gate, MODES } from "../voice/gate.mjs";
@@ -506,7 +506,7 @@ export function main(argv, { log = console.log, error = console.error, tools } =
   return errors.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const argv = process.argv.slice(2);
   // Browser QA scores name tools from the registry; load it only when QA reports are read.
   const tools = argv.includes("qa") || argv.includes("--all")

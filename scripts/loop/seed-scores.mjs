@@ -27,6 +27,7 @@ import os from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isMain } from "../args.mjs";
 import { fromBench, fromLocalPackage } from "./collect.mjs";
 import { score, validateScore } from "./contracts.mjs";
 import { GATES, writeGateScores } from "./gate-scores.mjs";
@@ -237,4 +238,4 @@ export async function main(argv, io = {}) {
   } catch (e) { error(e.message); return 2; }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) process.exitCode = await main(process.argv.slice(2));
+if (isMain(import.meta)) process.exitCode = await main(process.argv.slice(2));

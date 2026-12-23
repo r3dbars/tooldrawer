@@ -12,7 +12,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "../args.mjs";
 import { scoreKey, SCORES_DIR } from "./contracts.mjs";
 import { withoutSkippedQa } from "./noise.mjs";
 import { collect, store } from "./collect.mjs";
@@ -104,4 +105,4 @@ export function main(argv = process.argv.slice(2), { git = gitRunner(ROOT), run 
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();
+if (isMain(import.meta)) process.exitCode = main();

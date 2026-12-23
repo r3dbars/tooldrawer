@@ -1,6 +1,5 @@
 // Read a bounded PostHog export locally. No credentials, network or model access.
 import { writeFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { exportQuery, connectorRows, normalizePropertiesFast, KEY_KIND_MAP, coerceString } from "./analytics/export.mjs";
 import { voiceOutcomes } from "./analytics/voice-outcomes.mjs";
@@ -26,7 +25,7 @@ import { causesFromFindings, mergeCauses } from "./analytics/fault-signatures.mj
 import { readJson, readPulled } from "./analytics/edge-findings.mjs";
 import { sentryFindings } from "./analytics/sentry-issues.mjs";
 import { mcpEdgeFindings } from "./analytics/mcp-edge.mjs";
-import { refuse } from "./args.mjs";
+import { isMain, refuse } from "./args.mjs";
 
 // Diagnostic events (errors, model loading, panel, controls) are not run steps, so they never
 // count as accepted rows here.
@@ -234,7 +233,7 @@ export function example() {
   }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const usage = "Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD] [--findings-out FILE] [--fail-on high|medium|low] [--sentry sentry-issues.json] [--mcp-edge cf-mcp.json] [--diagnostics current.json [baseline.json]] (diagnostics last). Use complete JSON event arrays up to 200,000 rows per window. Exits 1 only when --fail-on finds a regression, 2 on bad input.";
   const args = process.argv.slice(2);
   try {

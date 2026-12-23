@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isMain } from "./args.mjs";
 import { DRAWER_ACCEPTS, derivedFiles, plan } from "./new-tool/plan.mjs";
 import { HEADER, OPTIONS_PREFIX, marker } from "./new-tool/templates.mjs";
 
@@ -247,7 +248,7 @@ export function main(argv = process.argv.slice(2)) {
   generate(root, buildOptions(id, v), !!v["dry-run"]);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   try {
     main();
   } catch (error) {

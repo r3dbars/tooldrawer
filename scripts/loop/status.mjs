@@ -15,8 +15,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import os from "node:os";
+import { isMain } from "../args.mjs";
 import { LEGACY, STATUSES, migrate, scanLedger, waitingOn } from "./ledger.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -551,7 +552,7 @@ export function parseArgs(argv, env = process.env) {
   return o;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) {
     console.error(e.message + "\nUsage: npm run loop:status -- [--json] [--html [file]] [--home <dir>] [--no-gh]");

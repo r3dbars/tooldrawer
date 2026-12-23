@@ -24,7 +24,7 @@ test("bun is pinned and check uses the local wrangler", () => {
     assert.doesNotMatch(script, /(run|spawn)\("wrangler"/);
   }
   assert.match(check, /\.bun-version/);
-  assert.match(check, /rmSync\(new URL\("dist\/check-worker"/);
+  assert.match(check, /rmSync\(join\(cwd, "dist\/check-worker"\)/);
   assert.match(check, /"test", "--prefix", "packages\/tooldrawer"/);
 });
 

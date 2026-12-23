@@ -1,6 +1,6 @@
 // Offline definitions for the live PostHog dashboards. Aggregate labels only.
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./args.mjs";
 import { ADOPTION_SQL, PARKED_DETAILED, park } from "./posthog-scope.mjs";
 const scope = `timestamp >= now() - INTERVAL 30 DAY AND ${ADOPTION_SQL}`;
 const tools = TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id);
@@ -195,4 +195,4 @@ export const ttfv = [
     FROM events WHERE ${within(30)} AND ${streamedVoice}
     GROUP BY 1,2 ORDER BY host, indexOf(['${GAP_MS_BANDS.join("','")}'], longest_gap)`),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify([...health, ...diagnostics, ...ttfv]));
+if (isMain(import.meta)) console.log(JSON.stringify([...health, ...diagnostics, ...ttfv]));

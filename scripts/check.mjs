@@ -4,17 +4,19 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { once } from "node:events";
-import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { readArgs } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 import { gitState } from "./loop/contracts.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { saveCommit, stepRunner, writeGateScores } from "./loop/gate-scores.mjs";
 
-const root = new URL("../", import.meta.url);
+// It checks the checkout it sits in, wherever it is started from.
+const cwd = fileURLToPath(new URL("..", import.meta.url));
 // Use the wrangler pinned in package.json, never a global one.
-const wrangler = fileURLToPath(new URL("node_modules/.bin/wrangler", root));
+const wrangler = join(cwd, "node_modules/.bin/wrangler");
 
 export const STEPS = ["build-ui", "unit-tests", "add-model", "sync-cli", "package-tests", "search-model", "discovery", "metrics-smoke",
   "wrangler-dry-run", "worker-start", "worker-delivery", "mcp-smoke", "mcp-client", "directory-acceptance", "search-smoke", "agent-smoke"];
@@ -28,8 +30,7 @@ async function freeHost() {
   return host;
 }
 
-// Run every step in cwd. Returns the step runner so the caller can score it even after a throw.
-export async function runSteps(steps, { cwd = process.cwd() } = {}) {
+async function runSteps(steps) {
   // Never blocks this process: a check that does not see Ctrl-C saves the step it cut short as failed.
   const run = async (cmd, ...args) => {
     const child = spawn(cmd, args, { stdio: "inherit", cwd });
@@ -43,12 +44,12 @@ export async function runSteps(steps, { cwd = process.cwd() } = {}) {
   const step = steps.step;
   if (!existsSync(wrangler)) throw new Error("wrangler is missing from node_modules. Run npm ci.");
   // build:ui uses bun from PATH. CI installs the version in .bun-version.
-  const bunWanted = readFileSync(new URL(".bun-version", root), "utf8").trim();
+  const bunWanted = readFileSync(join(cwd, ".bun-version"), "utf8").trim();
   let bunFound = "";
   try { bunFound = execFileSync("bun", ["--version"], { encoding: "utf8" }).trim(); } catch {}
   if (bunFound !== bunWanted) console.warn(`Warning: bun ${bunFound || "is missing"}; .bun-version pins ${bunWanted}.`);
   // Start each run with an empty local Worker state.
-  rmSync(new URL("dist/check-worker", pathToFileURL(cwd + "/")), { recursive: true, force: true });
+  rmSync(join(cwd, "dist/check-worker"), { recursive: true, force: true });
   // Build first: tests read the generated bundle and must see this checkout's output.
   await step("build-ui", () => run("npm", "run", "build:ui"));
   await step("unit-tests", () => run("npm", "test"));
@@ -104,11 +105,11 @@ export async function runSteps(steps, { cwd = process.cwd() } = {}) {
 
 // The whole gate: run, then write the check records and save this commit's scores, pass or fail.
 // Saving never decides the result: a full disk must not replace the error of the step that failed.
-export async function runCheck({ cwd = process.cwd(), git = gitState(cwd), write = writeGateScores, save = saveCommit, dir, store,
+export async function runCheck({ git = gitState(cwd), write = writeGateScores, save = saveCommit, dir, store,
   log = console.log, body = runSteps } = {}) {
   const steps = stepRunner("check", STEPS, { git });
   try {
-    await body(steps, { cwd });
+    await body(steps);
   } finally {
     const opts = { ...(dir && { dir }), ...(store && { store }) };
     try {
@@ -122,7 +123,7 @@ export async function runCheck({ cwd = process.cwd(), git = gitState(cwd), write
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+if (isMain(import.meta)) {
   readArgs("check", `Usage: npm run check
 
 The full gate, several minutes: ${STEPS.join(", ")}.

@@ -11,8 +11,7 @@
 // hosted call name, or null when none of the tools can do the job.
 // See docs/search-measurement.md.
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "../scripts/args.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools } from "../src/worker/find-tool-search.js";
 import { rankTools } from "../src/tools/intent.js";
@@ -69,7 +68,7 @@ export function formatScore({ doable, top1, top3, refused, impossible, wrongOffe
   return `top-1 ${of(top1, doable)}  top-3 ${of(top3, doable)}  refused ${of(refused, doable)}  wrong offers ${of(wrongOffer, impossible)}`;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   const { values } = await import("node:util").then(({ parseArgs }) => parseArgs({
     options: { set: { type: "string", default: "fresh" }, verbose: { type: "string" } },
   }));

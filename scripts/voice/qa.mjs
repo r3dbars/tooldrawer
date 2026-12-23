@@ -1,8 +1,7 @@
 // Local browser sweep only. The signed-in and vendor receipts are separate evidence.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-import { readArgs, refuse } from "../args.mjs";
+import { isMain, readArgs, refuse } from "../args.mjs";
 import { requiredTitles } from "./titles.mjs";
 
 export function percentiles(values) {
@@ -48,7 +47,7 @@ export function verifySuite(data, mode) {
   return {passed:data.stats.expected, required:required.length};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const usage = `Usage: npm run qa:voice -- [--quick | --bench]
 
 Runs the Text to Speech browser tests, several minutes, and writes a receipt to dist/qa/voice-sweep.json.

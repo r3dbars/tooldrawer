@@ -22,6 +22,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isMain } from "../args.mjs";
 import { surfaceMatrix, hostedSurfaces, surfacesOf } from "./inventory.mjs";
 import { PARITY_CASES, VARIANTS } from "./cases.mjs";
 import { buildInputs } from "./inputs.mjs";
@@ -159,4 +160,4 @@ async function runSurfaces(p, { dir, port, tools, run_id, log }) {
   return failed;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(await main());
+if (isMain(import.meta)) process.exit(await main());

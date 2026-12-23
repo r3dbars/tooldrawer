@@ -1,7 +1,7 @@
 // Keep answers private. Export aggregates separately from the local review file.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { handsOff, claimsDone } from "./score.mjs";
 import { ROOT, RUN_NAME } from "./adapters/common.mjs";
 
@@ -59,7 +59,7 @@ export function summarize(rows, planned = 120) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const runs = process.argv.slice(2);
   if (!runs.length || !runs.every((r) => RUN_NAME.test(r))) throw Error("Pass one or more run names");
   const out = join(ROOT, "dist/installed");

@@ -11,9 +11,8 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { once } from "node:events";
-import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { readArgs } from "../args.mjs";
+import { isMain, readArgs } from "../args.mjs";
 import { saveCommit, scoresDir } from "./gate-scores.mjs";
 import { gitRunner, loadScores } from "./history.mjs";
 import { CANDIDATE_COMMAND, missingRequired } from "./release-scores.mjs";
@@ -179,7 +178,7 @@ export async function main(flags, io = {}) {
   } catch (e) { error(e.message); return 2; }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+if (isMain(import.meta)) {
   const flag = { type: "boolean" }, value = { type: "string" };
   process.exitCode = await main(readArgs("score:candidate", USAGE, { "dry-run": flag, port: value, wait: value, owner: value, "in-slot": flag }));
 }

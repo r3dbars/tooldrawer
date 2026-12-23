@@ -5,7 +5,7 @@
 // labels and counts only: never a message, visit ID, run ID or free text. td_control is not
 // selected; td_run_started rows are counted as the denominator for errors per run.
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { exportScope, connectorRows, loadJoin, loadLabelSql, LOAD_LABELS } from "./export.mjs";
 import { quantile, lowerBound } from "./regressions.mjs";
 import { TOOL_IDS } from "./journeys.mjs";
@@ -469,7 +469,7 @@ export function example() {
   return { current: week(30), baseline: week(2) };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const args = process.argv.slice(2);
   const read = async file => JSON.parse(await readFile(file, "utf8"));
   try {

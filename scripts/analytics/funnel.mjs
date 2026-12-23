@@ -3,7 +3,7 @@
 // Aggregates only: the query returns fixed labels and distinct counts, never
 // an ID, and the reader drops any row whose labels are not fixed labels.
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 
 export const PROJECT_ID = 817129;
@@ -275,7 +275,7 @@ async function main(argv) {
   console.log(render(summary, { by: opts.by, rejected }));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isMain(import.meta)) {
   main(process.argv.slice(2)).catch(err => {
     console.error(err.message);
     console.error(USAGE);

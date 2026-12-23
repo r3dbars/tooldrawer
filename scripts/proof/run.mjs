@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { readArgs } from "../args.mjs";
+import { isMain, readArgs } from "../args.mjs";
 import { validateProof, verdict, check } from "./contract.mjs";
 import { loopHome } from "../loop/history.mjs";
 import { acquireSlot, waitingFor } from "../loop/slots.mjs";
@@ -385,7 +385,7 @@ async function runAll(o, proofs, chosen, { log, outBase, root }) {
   return report.verdict === "pass" ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   readArgs("proof", USAGE, { ...FLAGS, host: value });
   process.exitCode = await main();
 }

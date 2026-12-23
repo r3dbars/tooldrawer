@@ -11,7 +11,7 @@
 // The report prints labels and counts. No ID ever leaves this script. See docs/telemetry.md.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { appendScores, score } from "../loop/contracts.mjs";
 import { linkReason } from "./handoffs.mjs";
@@ -660,7 +660,7 @@ export function main(argv = process.argv.slice(2), { log = console.log } = {}) {
   log(render(summary, { meta, rejected }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   try { main(); } catch (err) {
     console.error(err.message);
     console.error(USAGE);

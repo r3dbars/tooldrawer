@@ -19,6 +19,7 @@ import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { createGunzip, createGzip } from "node:zlib";
+import { isMain } from "./args.mjs";
 import { MODEL_IDS } from "../src/telemetry/vocab.js";
 import { syncSharedFiles } from "./sync-cli-shared.mjs";
 
@@ -342,6 +343,6 @@ export async function main(argv = process.argv.slice(2), log = console) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   process.exitCode = await main();
 }

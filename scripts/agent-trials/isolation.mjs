@@ -7,8 +7,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { readArgs, refuse } from "../args.mjs";
+import { isMain, readArgs, refuse } from "../args.mjs";
 import { ROOT, SETUPS, localMcpCommand, parseSetup } from "./agents.mjs";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 import { currentQaRun } from "../loop/qa-run.mjs";
@@ -70,4 +69,4 @@ console.log(JSON.stringify(rows, null, 2));
 process.exitCode = rows.every(r => r.ok) ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (isMain(import.meta)) await main();

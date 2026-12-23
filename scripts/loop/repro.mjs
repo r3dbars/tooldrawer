@@ -9,8 +9,8 @@
 // Each match lists what it covers and what it does not; a dimension no flow covers is reported,
 // never assumed. See docs/agent-loop.md.
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isMain } from "../args.mjs";
 import { validateFinding } from "./contracts.mjs";
 import { suites, playwrightArgs } from "../fleet/plan.mjs";
 
@@ -252,5 +252,5 @@ async function main() {
   process.stdout.write(values.json ? JSON.stringify({ plans }, null, 2) + "\n" : format(plans));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url))
+if (isMain(import.meta))
   main().catch(e => { console.error(e.message); process.exit(1); });
