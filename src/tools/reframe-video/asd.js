@@ -40,7 +40,7 @@ export async function createSpeakerModel(ort, { front, back }, sessionOpts) {
       const sound = new Float32Array(n * 4 * CEPS), start = (first + from) * 4 * CEPS;
       sound.set(features.subarray(start, start + sound.length));
       const out = await encoder.run({
-        mfcc: tensor(sound, [1, n * 4, CEPS]), faces: tensor(Float32Array.from(faces.subarray(from * AREA, to * AREA)), [1, n, 112, 112]),
+        mfcc: tensor(sound, [1, n * 4, CEPS]), faces: tensor(Float32Array.from(faces.subarray(from * AREA, to * AREA)), [1, n, FACE_CROP.size, FACE_CROP.size]),
       });
       audio.set(out.audio.data.subarray((at - from) * D, (end - from) * D), at * D);
       video.set(out.video.data.subarray((at - from) * D, (end - from) * D), at * D);
@@ -82,18 +82,16 @@ export function runsOf(present) {
 }
 
 // Silero reads 512 new samples at a time after the 64 before them, and carries its
-// state along. Takes -1..1 floats or 16-bit samples, and lets go of `session` at the
-// end. One value for every 40 ms: how sure it is of a voice, and how loud the sound
-// is from 0 to 1.
+// state along. Takes 16-bit samples, and lets go of `session` at the end. One value
+// for every 40 ms: how sure it is of a voice, and how loud the sound is from 0 to 1.
 export async function runSileroVad(ort, session, pcm, onProgress = () => {}) {
-  const scale = pcm instanceof Int16Array ? 1 / 32768 : 1;
   const voice = [], hop = HOP * RATE, count = Math.ceil(pcm.length / hop), vad = [], rms = [];
   try {
     const sr = new ort.Tensor("int64", BigInt64Array.of(BigInt(RATE)), []);
     let state = new ort.Tensor("float32", new Float32Array(256), [2, 1, 128]);
     for (let i = 0; i < pcm.length; i += 512) {
       const x = new Float32Array(576);
-      for (let k = 0, at = i - 64; k < 576; k++, at++) if (at >= 0 && at < pcm.length) x[k] = pcm[at] * scale;
+      for (let k = 0, at = i - 64; k < 576; k++, at++) if (at >= 0 && at < pcm.length) x[k] = pcm[at] / 32768;
       const { output, stateN } = await session.run({ state, sr, input: new ort.Tensor("float32", x, [1, 576]) });
       state = stateN;
       voice.push(output.data[0]);
@@ -105,7 +103,7 @@ export async function runSileroVad(ort, session, pcm, onProgress = () => {}) {
   for (let k = 0; k < count; k++) {
     let sum = 0;
     const end = Math.min(pcm.length, (k + 1) * hop);
-    for (let i = k * hop; i < end; i++) sum += (pcm[i] * scale) ** 2;
+    for (let i = k * hop; i < end; i++) sum += (pcm[i] / 32768) ** 2;
     rms.push(Math.sqrt(sum / (end - k * hop)));
     vad.push(voice[Math.min(voice.length - 1, Math.floor((k + 0.5) * hop / 512))]);
   }

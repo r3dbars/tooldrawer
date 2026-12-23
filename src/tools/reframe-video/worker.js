@@ -123,7 +123,7 @@ export function createAnalysis({ runtime, fetchAsset, post }) {
     const began = performance.now();
     note({ model, stage: "start" });
     const made = await at("model_session", create(), model);
-    note({ model, stage: "session_created", ms: performance.now() - began });
+    if (model === MAIN) note({ model, stage: "session_created", ms: performance.now() - began });
     note({ model, stage: "ready", cache: !missed.has(model) });
     return made;
   }

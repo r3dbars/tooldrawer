@@ -48,14 +48,11 @@ async function borrowed(url, file) {
 }
 
 // Resolves to one file's checked bytes, which the caller may keep, change or
-// transfer. "lr-asd-front.onnx" and "lr-asd-back.onnx" are rebuilt on the
-// device, and "lr-asd" resolves to both as { front, back } for one rebuild.
+// transfer. "lr-asd" is rebuilt on the device and resolves to { front, back }.
 // progress receives a fraction from 0 to 1 that never goes back, and 1 only
 // once the file is ready. note is cachedModel's optional telemetry callback.
 export async function fetchReframeAsset(path, signal, progress, note) {
   if (path === "lr-asd") return loadLrAsd(signal, progress, note);
-  if (path === "lr-asd-front.onnx") return (await loadLrAsd(signal, progress, note)).front;
-  if (path === "lr-asd-back.onnx") return (await loadLrAsd(signal, progress, note)).back;
   signal?.throwIfAborted();
   if (!Object.hasOwn(SOURCES, path)) throw fault("Unknown model download", "bad_format");
   // Never fetch bytes that cannot be checked.

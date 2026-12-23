@@ -400,8 +400,6 @@ test("voice is read in overlapping steps and given every 40 ms", async () => {
   assert.deepEqual([...inputs[1].subarray(0, 64)], [...new Float32Array(64)]);
   assert.equal(inputs[40][0], 0.5);
   assert.equal(ort.log.open, 0);
-  const floats = await runSileroVad(ort, await ort.InferenceSession.create([9]), Float32Array.from(pcm, v => v / 32768));
-  assert.deepEqual(floats.vad, vad);
 });
 
 // ---- Slides ----
@@ -579,6 +577,17 @@ test("a broken speaker model fails only its own step, and a broken face model th
   assert.equal(analysis.tracks.length, 2);
   await assert.rejects(run({ type: "initAsd", pcm: new Int16Array(32000) }), { stage: "model_fetch", model: "lr-asd", code: "hash_mismatch" });
   await assert.rejects(job({ broken: "yunet.onnx" }).run({ type: "init", video: VIDEO }), { stage: "model_fetch", model: "yunet" });
+});
+
+test("a voice model that cannot start is a failed start, not a failed check", async () => {
+  const { run, ort } = job();
+  await firstPass(run);
+  const { create } = ort.InferenceSession;
+  ort.InferenceSession.create = async (bytes, ...rest) => {
+    if (bytes[0] === 9) throw new Error("no memory for this model");
+    return create(bytes, ...rest);
+  };
+  await assert.rejects(run({ type: "initAsd", pcm: new Int16Array(32000) }), { stage: "model_session", model: "silero" });
 });
 
 test("one person needs no speaker check", async () => {

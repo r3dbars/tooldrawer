@@ -5,7 +5,8 @@
 //
 // Inside, positions are in picture heights, so a circle stays a circle, and boxes
 // are [x1, y1, x2, y2]. Everything returned is in upright source pixels.
-export const FPS = 25;
+import { FPS } from "./asd.js";
+
 const HIGH = 0.5, LOW = 0.3, START = 0.55, CONFIRM = 2, LOST = 2.5, GATE = 1.1, LOOK = 0.8;
 // Longest gap that is filled in: ten pictures at 25 a second, which is what the
 // speaker model was trained with. Bodies are looked for less often.

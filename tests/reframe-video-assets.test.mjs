@@ -177,8 +177,7 @@ test("the speaker weights download once and serve both graphs", { skip: noWeight
   const { front, back } = await fetchReframeAsset("lr-asd", undefined, undefined, n => notes.push(n.stage));
   assert.equal(digest(front, "hex"), BUILT.front.sha256);
   assert.equal(digest(back, "hex"), BUILT.back.sha256);
-  assert.deepEqual(await fetchReframeAsset("lr-asd-front.onnx", undefined, undefined, n => notes.push(n.stage)), front);
-  assert.deepEqual(await fetchReframeAsset("lr-asd-back.onnx"), back);
+  assert.deepEqual(await fetchReframeAsset("lr-asd", undefined, undefined, n => notes.push(n.stage)), { front, back });
   assert.deepEqual(await fetchReframeAsset("lr-asd.model"), weights);
   assert.deepEqual(notes, ["cache_miss", "cache_hit"]);
   assert.deepEqual(requests, [{ url: LR_ASD_URL, range: undefined }]);
