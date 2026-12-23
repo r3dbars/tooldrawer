@@ -338,20 +338,24 @@ test("@edit-video the preview plays past the cuts", async ({ page }) => {
 });
 
 // A chat scrolls or covers the panel while it plays. Chrome then sends its frame no screen
-// refreshes, without calling the page hidden, and the sound carries on.
-test("@edit-video the preview skips the cuts without screen refreshes", async ({ page }) => {
+// refreshes, without calling the page hidden, and the sound carries on. A hidden page can
+// have its timers slowed too.
+for (const slow of [false, true]) test(`@edit-video the preview skips the cuts without screen refreshes${slow ? " and with slow timers" : ""}`, async ({ page }) => {
   const { panel, button } = await open(page);
   await button("Remove fillers").click();
   await button("Shorten pauses").click();
   await expect(panel.locator(".timecode")).toHaveText("0:00 / 0:08");
-  await page.evaluate(() => {
+  await page.evaluate((slow) => {
     window.shown = [];
     window.requestAnimationFrame = () => 0;
+    // What a hidden page can get: every timer waits for the next whole second.
+    const later = window.setTimeout;
+    if (slow) window.setTimeout = (fn, ms = 0, ...rest) => later(fn, 1000 * Math.ceil((performance.now() + ms) / 1000) - performance.now(), ...rest);
     setInterval(() => {
       const video = document.querySelector(".ev-stage video.on");
       if (video && !video.paused && !video.seeking && !video.muted) window.shown.push(video.currentTime);
     }, 10);
-  });
+  }, slow);
   await button("Play").click();
   await expect(button("Pause")).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.shown.some((t) => t > 5.5)), { timeout: 20_000 }).toBe(true);
