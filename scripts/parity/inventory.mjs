@@ -10,8 +10,8 @@
 //   local-mcp  a tool the package's stdio server registers (packages/tooldrawer/src/mcp-server.mjs)
 //
 // A package tool belongs to the web tool whose LOCAL_CLI_EXAMPLES command runs it
-// (src/connectors.js): extract runs `tooldrawer ocr`, voice runs `tooldrawer speak`. A package
-// tool with no web counterpart keeps its own id (convert-image, image-info).
+// (src/connectors.js): voice runs `tooldrawer speak`. A package tool with no web counterpart keeps
+// its own id (none today).
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";

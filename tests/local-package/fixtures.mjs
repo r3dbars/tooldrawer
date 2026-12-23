@@ -317,7 +317,7 @@ export const FIXTURES = Object.freeze([
     offlineMiss: async (ctx) => ["upscale", await mugPng(ctx), "--offline", "--json"],
     async cli(ctx) {
       const out = path.join(ctx.dir, "enlarged.png");
-      const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"]);
+      const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"], { budget: "upscale.cli" });
       assert.equal(json.tool, "upscale");
       assert.equal(json.detail, 50);
       await assertEnlargedMug(ctx, await readWritten(json, out), 1536);
