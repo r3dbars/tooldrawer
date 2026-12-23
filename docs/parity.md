@@ -93,7 +93,7 @@ Why four of the tools are not exact between the browser and Node:
 
 ## Subtitle timing
 
-Moonshine returns words without times. The CLI and local MCP time each subtitle cue from the audio (`src/tools/subtitle-cues.js`), matching punctuation to pauses. Subtitle files come from the CLI and local MCP only: the website saves TXT.
+Moonshine returns words without times. The CLI and local MCP time each subtitle cue from the audio (`src/tools/subtitle-cues.js`), matching punctuation to pauses. A silence of a second or more also ends a cue, because the recognizer can leave out the full stop there. Subtitle files come from the CLI and local MCP only: the website saves TXT.
 
 On December 21, 2026, on 15 synthesized recordings whose sentence times are known, some with added noise, the start of a cue was off by 7 ms at the median, 31 ms at the 90th percentile and 750 ms at worst (196 starts). Cues ran 1.3 to 6.1 seconds and at most 83 characters, with every word kept and no overlap. That is synthetic speech with clear pauses. Expect larger errors in fast or overlapping talk.
 
