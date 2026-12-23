@@ -23,6 +23,22 @@ const find = (query, path) => call("find_tool", { query }, path);
 const open = (tool_id, path) => call("open_tool", { tool_id }, path);
 
 for (const path of ["/mcp", "/mcp/claude"]) {
+  test(`${path}: distinguish an English transcript from speaker labels or other languages`, async () => {
+    for (const [query, reason] of [
+      ["label who is speaking in a meeting recording", "speaker-labels"],
+      ["make a transcript with speaker names", "speaker-labels"],
+      ["transcribe Japanese audio", "english-only"],
+    ]) {
+      const { readyNow, unsupported, note } = await find(query, path);
+      assert.deepEqual(readyNow, [], query);
+      assert.equal(unsupported, reason, query);
+      assert.doesNotMatch(note, /ready tools? for this/i);
+    }
+    const partial = await find("transcribe this meeting and label each speaker", path);
+    assert.equal(partial.readyNow[0]?.id, "transcribe");
+    assert.match(partial.note, /without speaker labels/);
+  });
+
   test(`${path}: no clear match is not a refusal and lists what every tool makes`, async () => {
     for (const query of ["recreate this antique lamp", "quitar el fondo de una foto", "zqxj"]) {
       const { readyNow, unsupported, instead, note } = await find(query, path);

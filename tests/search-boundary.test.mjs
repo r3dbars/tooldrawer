@@ -13,6 +13,10 @@ const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
+  "transcribe an interview with two speakers": "transcribe",
+  "make a transcript without speaker labels": "transcribe",
+  "transcribe an English interview about Japanese food": "transcribe",
+  "remove background noise from a Spanish recording": "clean-audio",
   "show word by word captions on my video": "add-captions",
   "put the words on my video as I talk": "add-captions",
   "make subtitles for my mp4": "transcribe",
@@ -38,6 +42,12 @@ test("a voice memo cleanup never suggests the contacts tool", () => {
 // Jobs no tool can finish. Each lists no tools, names the limit and offers
 // only a tool that does a related part of the job.
 const unsupported = {
+  "label who is speaking in a meeting recording": ["speaker-labels", ["transcribe"]],
+  "transcript with speaker names": ["speaker-labels", ["transcribe"]],
+  "who said what in my podcast": ["speaker-labels", ["transcribe"]],
+  "speaker diarization": ["speaker-labels", ["transcribe"]],
+  "transcribe Japanese audio": ["english-only", []],
+  "a transcript of my Spanish interview": ["english-only", []],
   "convert a PDF to Word": ["word-file", []],
   "I have French subtitles for a short film and need them in German": ["translate", []],
   "pdf to word": ["word-file", []],

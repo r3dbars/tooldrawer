@@ -823,6 +823,10 @@ function buildFindToolPayload(query, origin, focused) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   }
 
+  if (liveMatches[0]?.id === "transcribe" && /\bspeakers?\b/i.test(query)) {
+    note = "Speech to Text makes an English transcript without speaker labels. " + note;
+  }
+
   const payload = {
     query,
     readyNow: liveMatches.map((tool, i) => {

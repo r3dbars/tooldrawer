@@ -10,7 +10,11 @@ const boundaryPhotoJob = /\b(?:background|transparent|cut ?out|bigger|larger|ups
 // Text you can listen to is a narration request, even when it names an audio format.
 const boundaryTextSource = /\b(?:text|notes?|script|article|draft|email|words|pdf|md|markdown|txt|book|ebook|chapters?|essay|story|document|paragraph|sentences?|selfie|captions?|subtitles?|srt|vtt)\b/;
 
-const boundaryOtherLanguage = /\b(?:german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch)\b/;
+const otherLanguage = "german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch|spanish|polish|vietnamese|thai|turkish";
+const translateTo = new RegExp(String.raw`\b(?:in|into|to) (?:${otherLanguage})\b`);
+// Match the language of the speech or requested transcript, not a subject
+// like "an English interview about Japanese food".
+const speechLanguage = new RegExp(String.raw`\b(?:${otherLanguage}) (?:language )?(?:speech|audio|recordings?|interviews?|videos?|voice memos?|calls?|podcasts?|transcri\w*|mp[34]|wav)\b|\bin (?:${otherLanguage})\b(?= $| (?:please|for me|and|with|as)\b)`);
 
 const boundaryRules = [
   {
@@ -81,7 +85,21 @@ const boundaryRules = [
     id: "translate",
     message: "ToolDrawer can't translate documents, text or subtitles.",
     test: (q) => /(?<!\bwithout )\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||
-      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && boundaryOtherLanguage.test(q) && /\b(?:in|into|to) (?:german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch|spanish)\b/.test(q)),
+      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && translateTo.test(q)),
+  },
+  {
+    id: "speaker-labels",
+    message: "ToolDrawer can't identify speakers or label who said what.",
+    instead: ["transcribe"],
+    // If transcription is a separate request, offer it and explain the limit.
+    test: (q) => !/\btranscrib(?:e|ing)\b.*\band (?:also )?(?:label|identify|distinguish|separate)\b/.test(q) &&
+      !/\b(?:no|without|don t need) (?:timestamps? (?:or |and )?)?(?:speaker (?:names?|labels?)|diari[sz]\w*)\b/.test(q) &&
+      /\b(?:diari[sz]\w*|speaker (?:names?|labels?|identification)|who (?:said what|is speaking|speaks when)|(?:identify|label|separate|distinguish) (?:the |each |different |individual )?speakers?|tell (?:\w+ ){0,3}speakers apart)\b/.test(q),
+  },
+  {
+    id: "english-only",
+    message: "ToolDrawer can't transcribe speech in languages other than English.",
+    test: (q) => /\b(?:transcri\w*|speech to text|audio to text)\b/.test(q) && speechLanguage.test(q),
   },
 ];
 
