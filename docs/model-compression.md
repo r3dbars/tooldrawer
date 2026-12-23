@@ -250,7 +250,7 @@ Add a `compact` object to the file's entry in [`src/tools/model-files.json`](../
 - `bytes`, `parts` and `sha256` describe the `.tdk` file itself. `parts` holds one base64 SHA-256 per 4 MiB block, the same as for originals.
 - `decoded` is the hex SHA-256 of the decoded ONNX file. Its length must equal the original's `bytes`.
 - Use exactly these four keys. No `gzip` key: compact objects have no gzip copy. The test `tests/kokoro-compact.test.mjs` enforces this, and `scripts/build-html.mjs` packs exactly these four fields into the built manifest.
-- Only the two Kokoro loader files and the Erase MI-GAN file have compact entries today. `tests/kokoro-compact.test.mjs` and `tests/compact-delivery.test.mjs` assert them, so update those when you add one.
+- Only the two Kokoro loader files have compact entries today. `tests/kokoro-compact.test.mjs` asserts them, so update it when you add one.
 - A modified file needs a notice that says what changed. Add it to [`public/licenses/compact.txt`](../public/licenses/compact.txt). Apache-2.0 requires one for every changed file.
 
 ### Upload
@@ -293,8 +293,8 @@ For a new model, add a guard like this for any host where the compact path is no
 
 | model | path | original transfer (gzip) | compact | vs gzip | quality evidence | status |
 |---|---|---:|---:|---:|---|---|
-| Kokoro 82M | WebGPU (FP32 graph) | 301,263,805 B | 31,868,965 B (v5) | −89.4% | 288 held-out clips, paired, vs Q8 yardstick; listening | on `dev` (990220b), not released |
-| Kokoro 82M | CPU (Q8 graph) | 61,534,734 B | 34,536,397 B (q8small_v2) | −43.9% | same 288 clips; MCD a tie, all other means better | on `dev` (990220b), not released |
+| Kokoro 82M | WebGPU (FP32 graph) | 301,263,805 B | 31,868,965 B (v5) | −89.4% | 288 held-out clips, paired, vs Q8 yardstick; listening | shipped on the website and in the CLI |
+| Kokoro 82M | CPU (Q8 graph) | 61,534,734 B | 34,536,397 B (q8small_v2) | −43.9% | same 288 clips; MCD a tie, all other means better | shipped on the website and in the CLI |
 | Whisper tiny.en | encoder + decoder (int8) | 24,216,287 B | 17,717,729 B | −26.8% | 80 synthetic utterances, WER +0.40 pt vs shipped | research only (`lab/O18`) |
 | Moonshine tiny | encoder + decoder (int8) | 20,418,755 B | 15,676,869 B | −23.2% | 80 synthetic utterances, WER −0.13 pt vs shipped | research only (`lab/O18`) |
 | Kokoro FP32, lossless | WebGPU | 301,263,805 B | 268,398,097 B | −10.9% | byte-exact | research only (`lab/O15`) |

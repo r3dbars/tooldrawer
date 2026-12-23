@@ -22,7 +22,7 @@ Kokoro speech, Background Remover and the website's Image Upscaler can use the G
 | Background Remover, CPU | `src/tools/inference.js` | Transformers 4.3.2 | `wasm`, `q8`, up to 4 threads | `ormbg-ONNX`, 44 MB |
 | Image Upscaler, GPU (website) | `src/tools/upscale-gpu.js` | the Background Remover GPU row's build (`ort-1-31-0-dev-20260914`) | `webgpu`, `fp32` | the CPU row's file |
 | Image Upscaler, CPU | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, up to 4 threads on computers, 1 on phones | website: `realesr-general-x4v3.onnx`, 4.9 MB ([hosts](model-delivery.md#summary)); chat panels: a 240 KB 3x model from its pinned Hugging Face revision. SHA-256 checked on download and on every read from Cache Storage |
-| Audio Enhancer | `src/tools/sound.js`, `denoise-simd.js` | `@shiguredo/rnnoise-wasm` 2025.1.5 | `wasm` on the page, one function in SIMD | inside the package, pinned as `rnnoise` in `model-files.json` |
+| Clean Up Audio | `src/tools/sound.js`, `denoise-simd.js` | `@shiguredo/rnnoise-wasm` 2025.1.5 | `wasm` on the page, one function in SIMD | inside the package, pinned as `rnnoise` in `model-files.json` |
 | CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU, 4 threads (up to 8 on a Mac) | Q8, from `models.tooldrawer.app`. On a Mac its convolutions run in float ([how](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path)) |
 
 Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js`, `inference.js`, `cutout-gpu.js`, `upscale-gpu.js` and `compact-worker.js` retry the library import once on `fastly.jsdelivr.net` and move the WASM paths with it. A network that blocks all of `jsdelivr.net` blocks both. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
@@ -33,7 +33,7 @@ Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js`, `inference.js`, `cu
 
 - Data saver is on, or the connection reports 2g or 3g (`deferVoiceDownload`).
 - `navigator.deviceMemory` is below 8.
-- The user agent is Android, iPhone, iPad or iPod. Only the CPU-versus-GPU measurement page in `scripts/iphone-voice/` passes `allowIPhoneGPU`; Text to Speech never does. On a physical iPhone 14 Pro Max (December 2026) the 326 MB WebGPU session crashed the page after the download, before any error could be reported, and Safari reloaded it until it gave up. Reports showed 7 iPhone GPU starts and none ready. Turn it back on only with a physical-phone benchmark that reaches `ready`.
+- The user agent is Android, iPhone, iPad or iPod. `allowIPhoneGPU` lifts this for a test on an iPhone. Text to Speech never passes it. On a physical iPhone 14 Pro Max (December 2026) the 326 MB WebGPU session crashed the page after the download, before any error could be reported, and Safari reloaded it until it gave up. Reports showed 7 iPhone GPU starts and none ready. Turn it back on only with a physical-phone benchmark that reaches `ready`.
 - iPadOS in desktop mode (`MacIntel` with touch points).
 - Linux or ChromeOS (`Linux`, `X11` or `CrOS` in the platform or user agent). In December 2026, Chromium 153 on Mesa Vulkan drivers (Asahi Apple M1 Pro and RADV Radeon RX 580) produced the same unintelligible buzz from fp32 Kokoro, with a click at the start and a tone burst at the end. Transcription found no speech even after a 20 dB boost. The same model on SwiftShader WebGPU and on WASM matched the expected waveform. Turn the GPU back on for a Linux driver only after its WebGPU take transcribes correctly.
 - `navigator.gpu` is missing, `requestAdapter()` takes over 1.5 s or returns null, or the adapter is a software fallback.
@@ -136,7 +136,7 @@ Parity and speed (December 2026, Apple silicon desktop): `node scripts/bench/moo
 
 ## Workers, threads, warm-up and memory (Exists)
 
-- **Workers.** Each model job runs in a worker built from a serialized function. Functions passed to `makeWorker`, `installDelivery`, `compactWorker`, `visualWorker` and `workflowModels` must stay self-contained. They cannot use imports or outer variables.
+- **Workers.** Each model job runs in a worker built from the text of a function (`name.toString()`). That function must be self-contained, because the worker has none of its imports or outside variables. `tests/source-rules.test.mjs` checks every one.
 - **Threads.** Tool pages send COOP and COEP (`src/worker/index.js`), so `crossOriginIsolated` is true on the website and WASM can use threads. There Kokoro and Moonshine ask for half the cores, up to 4. Background Remover on the CPU and Image Upscaler do the same on computers, with at least 2. On phones and tablets the Background Remover stays at 2 and the Upscaler at 1 until more is tested on a physical one (`cutoutThreads` and `upscaleThreads` in `inference.js`). All others use 1, including the photo tools on the GPU. A chat panel is isolated only if its host is, and otherwise runs one thread. Only the denoiser chooses between SIMD and plain code. The engine drops the `.asyncify.` WASM build for CPU-only paths because it is half the size.
 - **Parallel helpers.** `helperCount()` adds up to two extra workers for long Speech to Text jobs. Only on desktops: no mobile user agent, no touch, and `deviceMemory` not below 8. They stay loaded for a minute for the next file.
 - **Before the audio is complete.** On the same desktops, Speech to Text starts on a file of 4 MB or more while it decodes: it decodes the first tenth on its own and transcribes that. While someone records for more than 30 s, it transcribes the finished chunks before Stop (`hearAlong()` in `transcribe.js`; WebM recorders only). Both keep that text only if the finished audio has the same samples and cuts there, so the transcript does not change.
@@ -188,7 +188,7 @@ Listen to the WAV and compare the returned words with the script. Then run `npm 
 
 1. **Remove repeat work.** The local CLI and stdio servers share verified files on disk. A running process can also reuse a loaded speech model. Test a cold cache, a new process with cached files, a new script in a warm process and a replay separately. Measure the time from submitting the request to first playable audio, plus time to the complete WAV. Never count replay as fresh generation.
 2. **Prove startup on phones.** On one device per host, run a fixed short sentence, a new sentence in that card, a fresh card in the same chat, a different chat and a fresh card after restarting the host. Record the build, bytes actually transferred, verified cache hits, tap to playback, errors and audible output. Keep missing byte counts unknown. A desktop stdio process cannot provide a storage partition for a mobile chat. Where the host denies storage, benchmark smaller verified assets and in-card reuse separately. Preserve the user's chosen voice.
-3. **Test the six workflows.** Use the [fleet planner](qa-fleet.md) before scheduling hardware. For each release, validate the result using the checks below. Keep real client results separate from simulated hosts. Start with synthetic inputs and retain only aggregate measurements.
+3. **Test every tool.** Use the [fleet planner](qa-fleet.md) before scheduling hardware. For each release, validate the result using the checks below. Keep real client results separate from simulated hosts. Start with synthetic inputs and retain only aggregate measurements.
 4. **Make extension repeatable.** Start with one new first-party workflow using the public JavaScript API. Declare it in the catalog, map CLI and MCP arguments, and require the same validation, cancellation, privacy and output checks. Test a second independently authored workflow before freezing an external API. Review permissions and packaging before enabling third-party code.
 5. **Close runtime gaps.** Give Upscale a second model host (see [model delivery](model-delivery.md)).
 
@@ -198,13 +198,11 @@ Listen to the WAV and compare the returned words with the script. Then run `npm 
 | Transcription | Check names and numbers against the recording and subtitle times against the audio. |
 | Audio cleanup | Compare pauses and speech levels, then listen for clipped endings. |
 | Cutouts | Check edge transparency, fine details and shadows over two backgrounds. |
-| Documents | Inspect redaction pixels, re-run OCR and check preserved totals. Require human review for missed names and addresses. |
-| Spreadsheets | Inspect row alignment and totals after export. Keep image/PDF extraction distinct from parsing a quoted CSV. |
 
 ## Decision rules
 
 Use five seconds for cold speech and one second for a different script on a warm model as targets. Report median and p95 with sample counts, failures, cancellations and stalls by host and device. Label small or heavily loaded samples exploratory. Keep page startup, model download and generation separate. The browser model benchmark times whole fixture generation. A playback event confirms the player started, while audible quality needs a listener.
 
-Use existing content-free diagnostics to separate runs, results, playback, copy, attempted downloads and confirmed saves. Never interpret missing diagnostics as success or join identities across hosts. Measure repeat workflows within a card where possible. The local package remains free of analytics.
+Use existing content-free diagnostics to separate runs, results, playback, copy, attempted downloads and confirmed saves. Never interpret missing diagnostics as success or join identities across hosts. Measure repeat workflows within a card where possible. CLI reports are off unless `TOOLDRAWER_DIAGNOSTICS=1` is set.
 
 Only promote a compression experiment as lossless after reproducing the original file digest. For compact alternatives, separately test intelligibility, voice quality, memory use and time to first playback on target hardware. Count the decoder and any uncached dependencies in cold transfer costs. See [model compression](model-compression.md).
