@@ -79,7 +79,7 @@ for (const path of ["/mcp", "/mcp/claude"]) {
   });
 
   test(`${path}: captions are words on a video or a file of them, so both tools are listed`, async () => {
-    for (const query of ["captions", "caption generator", "auto captions", "captions for instagram", "caption my clip", "I need captions"]) {
+    for (const query of ["captions", "caption generator", "auto captions", "captions for instagram", "caption my clip", "captoins for a clip", "I need captions"]) {
       const { readyNow, note } = await find(query, path);
       assert.deepEqual(readyNow.map((t) => t.id), ["add-captions", "transcribe"], query);
       assert.match(readyNow[1].localCli, /--format srt -o captions\.srt --json$/, query);
