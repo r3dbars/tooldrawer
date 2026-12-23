@@ -114,12 +114,10 @@ export function tagReply(response, result, code, reason) {
 
 export function rpcSummary(msg, response) {
   const method = methodLabel(msg?.method);
-  const tag = results.get(response);
-  const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
-  const count = tag ? tag.count : 0;
-  const rawFirst = tag ? tag.first : undefined;
-  const reason = tag?.reason === "unsupported_key" ? tag.reason : undefined;
-  const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
+  const outcome = replyOutcome(response);
+  const { count = 0, first: match, reason: why } = results.get(response) ?? {};
+  const reason = why === "unsupported_key" ? why : undefined;
+  const first = ids.has(match) ? match : "none";
   const rejected = outcome === "-32602";
 
   if (method !== "tools/call" || !msg.params) {
