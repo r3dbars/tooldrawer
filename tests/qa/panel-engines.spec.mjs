@@ -283,7 +283,11 @@ test("@mcp @embedded @edit-video the video worker starts where only blob workers
   await standInSpeech(page);
   await page.route(/\/edit-video-runtime\/worker\.js/, route => route.abort(), { times: 1 });
   await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
-  await expect(panel.getByText(/Could not load the video editor/).first()).toBeVisible();
+  const status = panel.locator(".readout");
+  await expect(status.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/edit-video");
+  await expect(status).toContainText("in your browser");
+  await expect(status).not.toContainText("Check your connection");
   await panel.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
+  await expect(status.getByRole("link")).toHaveCount(0);
 });

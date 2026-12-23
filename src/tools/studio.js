@@ -421,6 +421,8 @@ export function mountDrawer(tool, options) {
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
+        else if (videoSupport[tool.id] && e?.code === "worker_failed" && !options.isStandalone())
+          unavailable("Couldn’t process the video here. Retry or open ");
         else if (e?.name === "EncodingError") {
           notice.textContent = e.message;
           retry.onclick = () => hero.click();

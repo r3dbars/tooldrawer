@@ -11,6 +11,10 @@ export function videoWorker(entry) {
   const url = URL.createObjectURL(new Blob([starter], { type: "text/javascript" }));
   try {
     return new Worker(url, { type: "module", name: "ToolDrawer video analysis" });
+  } catch (cause) {
+    throw Object.assign(new Error("Could not start video analysis. Try again.", { cause }), {
+      stage: "worker", code: "worker_failed",
+    });
   } finally {
     URL.revokeObjectURL(url);
   }
