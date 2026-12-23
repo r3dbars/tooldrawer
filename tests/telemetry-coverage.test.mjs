@@ -153,7 +153,7 @@ test("there is no allowlist: a missing identity label is a gap for every model t
 test("Edit Video is judged on the website and in a card, saves included", () => {
   const [tool] = pickTools("edit-video");
   assert.equal(usesModel(tool), true);
-  assert.deepEqual(pickTools("edit-video", coverage.cardTools()), [tool]);
+  assert.deepEqual(pickTools("edit-video", coverage.liveTools()), [tool]);
   const run = randomUUID();
   const save = [ev("run_started", "step", { run }), ev("export", "requested", { run, format: "video", bytes_mb: 2 }),
     ev("run_finished", "step_complete", { run, ms: 2100, backend: "wasm" })];
@@ -200,8 +200,8 @@ test("--tools picks live tools and refuses unknown ids", () => {
   assert.equal(pickTools().length, liveTools().length);
   assert.throws(() => pickTools("voice,nope"), /nope/);
   assert.equal(pickTools("clean-audio")[0].id, "clean-audio");
-  assert.throws(() => pickTools("voice,nope", coverage.cardTools()), /nope/);
-  assert.ok(coverage.cardTools().some(t => t.id === "cutout"));
+  assert.throws(() => pickTools("voice,nope", coverage.liveTools()), /nope/);
+  assert.ok(coverage.liveTools().some(t => t.id === "cutout"));
 });
 
 test("a CLI row needs one accepted report with command, outcome, durations, delivery and model labels", () => {

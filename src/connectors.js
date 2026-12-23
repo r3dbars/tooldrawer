@@ -5,7 +5,7 @@ export const CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
 
 // Public directory listings. Leave a value empty until that listing is
 // published and has been installed from an unrelated account. Then paste its
-// public URL here: every Add button, invite and setup step switches from the
+// public URL here: every Add button and setup step switches from the
 // custom connector path to the listing. Claude listing URLs look like
 // https://claude.ai/directory/connectors/<slug>. See docs/demos/README.md.
 export const DIRECTORY_LISTINGS = Object.freeze({

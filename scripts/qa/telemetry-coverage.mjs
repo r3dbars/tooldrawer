@@ -45,7 +45,6 @@ export const CLI_ITEMS = ["reported", "valid", "accepted", "command", "outcome",
 export const IDENTITY = ["model_rev", "model_variant", "runtime"];
 
 export const liveTools = () => TOOLS_CATALOG.filter(t => t.status === "live");
-export const cardTools = () => liveTools();
 export const usesModel = tool => !tool.noModel;
 
 // `--tools a,b` or TD_COVERAGE_TOOLS. Unknown ids are an error, not a silent skip.

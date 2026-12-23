@@ -30,6 +30,6 @@ export const DIRECTORY_LISTINGS = Object.freeze({
 });
 ```
 
-Each host switches on its own. Its Add button, invite link, steps and phone note move to the listing. The ChatGPT button stops copying the MCP URL. The MCP URL and terminal commands stay for people who add the server by hand. `tests/plugin.test.mjs` checks the URL shape. Claude listings use `https://claude.ai/directory/connectors/<slug>`, and the slug is permanent. OpenAI does not document a listing URL format. Copy it from the published listing.
+Each host switches on its own. Its Add button, steps and phone note move to the listing. The ChatGPT button stops copying the MCP URL. The MCP URL and terminal commands stay for people who add the server by hand. `tests/plugin.test.mjs` checks the URL shape. Claude listings use `https://claude.ai/directory/connectors/<slug>`, and the slug is permanent. OpenAI does not document a listing URL format. Copy it from the published listing.
 
 Set a URL only after the listing is public and has been installed from an unrelated account, as [directory submission](../connector-submission.md#sharing-before-directory-approval) requires. Run `npm run check` and the setup tests in [browser QA](../browser-qa.md#homepage-and-setup), then release through the normal process.

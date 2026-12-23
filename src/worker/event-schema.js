@@ -117,7 +117,8 @@ const options = {
   // How a website visit arrived, on page_viewed only (see entryMisplaced).
   ref_cat: REF_CATS,
   via: VIA_LABELS,
-  target: ["script", "grok", "claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
+  // What was copied, or which filter of the tool list was picked.
+  target: ["script", "result", "code", "mcp", "all", "favorites", "recent"],
   browser: ["chrome", "safari", "firefox", "edge", "other"],
   device_class: ["iphone","ipad","android","computer","other"],
   direction: ["forward","backward"],

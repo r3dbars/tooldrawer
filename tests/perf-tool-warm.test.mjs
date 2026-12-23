@@ -361,7 +361,7 @@ test("both image workers move to the backup code host, module and WASM together"
       asked.push(url);
       if (url.startsWith(cdn)) throw new TypeError("Failed to fetch dynamically imported module: " + url);
       return library;
-    }, { args: fn === compactWorker ? [fakeModel, cachedModel, upscaleTiles] : ["onnx-community/ormbg-ONNX", true] });
+    }, { args: fn === compactWorker ? [fakeModel, cachedModel, upscaleTiles] : ["onnx-community/ormbg-ONNX", 1] });
     const previous = globalThis.self;
     globalThis.self = w.self;
     try { await w.self.onmessage({ data }); } finally { globalThis.self = previous; }
@@ -401,7 +401,7 @@ test("inference worker prepares only from cached weights and keeps the pipeline"
     },
   };
   const results = (posted) => posted.filter((m) => "result" in m).map((m) => m.result);
-  const cold = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+  const cold = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", 1] });
   globalThis.self = cold.self;
   try {
     // Nothing cached: preparing builds nothing and reports nothing.
@@ -417,7 +417,7 @@ test("inference worker prepares only from cached weights and keeps the pipeline"
 
     // Cached: a job sent during preparation waits for it and shares the pipeline.
     built = 0;
-    const warm = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+    const warm = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", 1] });
     globalThis.self = warm.self;
     await Promise.all([
       warm.self.onmessage({ data: { prepare: true } }),
@@ -430,7 +430,7 @@ test("inference worker prepares only from cached weights and keeps the pipeline"
     // A job that arrives while a cold preparation fails still loads normally.
     built = 0;
     cachedWeights = false;
-    const racing = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+    const racing = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", 1] });
     globalThis.self = racing.self;
     await Promise.all([
       racing.self.onmessage({ data: { prepare: true } }),

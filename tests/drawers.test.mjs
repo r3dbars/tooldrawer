@@ -22,7 +22,7 @@ test("all file tools are discoverable with outcome keywords and open from the sa
     assert.equal(searchCatalog(query).liveMatches[0]?.id, id, query);
   }
 });
-test("speech groups respect pauses and subtitle files carry milliseconds across hours", () => {
+test("subtitle files carry milliseconds across hours", () => {
   const groups = [
     { text: "one two", start: 0, end: 1 },
     { text: "three", start: 2, end: 3 },

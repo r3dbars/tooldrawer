@@ -319,7 +319,7 @@ test("website: a finished run leaves no note and no marks", async t => {
   assert.deepEqual(p.named("run_interrupted"), []);
 });
 
-test("website: model loads only move the stage forward and a tool can name its stage", async t => {
+test("website: model loads only move a run's stage forward", async t => {
   const session = storage();
   const p = await page(t, { session });
   p.m.opened("transcribe", "route");

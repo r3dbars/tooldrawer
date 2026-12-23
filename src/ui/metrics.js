@@ -796,7 +796,7 @@ function noteLoad(stage, out) {
   try {
     if (stage === "ready") readyModels.add(out.model_id);
     if (live.size) noteRun(out.tool ?? tool, { model_id: out.model_id, backend: out.backend,
-      stage: stage === "ready" || stage === "first_infer" ? "infer" : LOAD_MARKS.has(stage) ? "load" : undefined }, out.run, true);
+      stage: stage === "ready" || stage === "first_infer" ? "infer" : LOAD_MARKS.has(stage) ? "load" : undefined }, out.run);
     if (!armed.size || !["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "session_created", "ready"].includes(stage)) return;
     for (const entry of armed.values()) {
       entry.cold = true;
@@ -813,16 +813,14 @@ const toolLabel = id => typeof id === "string" && label.test(id) ? id : tool;
 
 const LOAD_MARKS = new Set(["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "verify_done", "decode_done",
   "session_created", "fallback"]);
-// Update an active run's stage, model or backend. forward: only move the
-// stage later in RUN_MARK_STAGES (automatic notes from loads and results).
-function noteRun(id, fields, run, forward = false) {
+// Update an active run's stage, model or backend. A stage only moves later in RUN_MARK_STAGES.
+function noteRun(id, fields, run) {
   try {
     const r = live.get(id);
     if (!r || (run && r.run !== run)) return;
     let changed = false;
     const stage = fields.stage;
-    if (RUN_MARK_STAGES.includes(stage) && stage !== r.stage &&
-        (!forward || RUN_MARK_STAGES.indexOf(stage) > RUN_MARK_STAGES.indexOf(r.stage))) {
+    if (RUN_MARK_STAGES.indexOf(stage) > RUN_MARK_STAGES.indexOf(r.stage)) {
       r.stage = stage;
       changed = true;
     }
@@ -907,7 +905,7 @@ export function firstValue(id, stage, extra = {}) {
     if (!entry) return;
     const elapsed = () => Math.min(86400000, Math.max(0, Math.round(now() - entry.t)));
     armed.delete(id);
-    noteRun(id, { stage: "output" }, undefined, true);
+    noteRun(id, { stage: "output" });
     if (!TTFV_STAGES.includes(stage)) stage = "other";
     let fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
     const warm = typeof extra?.warm === "boolean" ? extra.warm : entry.cold ? false : entry.warmBefore ? true : undefined;
