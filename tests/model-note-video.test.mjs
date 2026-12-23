@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { compactBucket, downloadMB, reframeBucket, videoBucket } from "../src/tools/model-storage.js";
 import { CLARITY_BYTES, CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import { VIDEO_ASSETS, VIDEO_CACHE } from "../src/tools/edit-video/assets.js";
-import { DOWNLOAD_SIZE } from "../src/tools/drawers.js";
+import { DOWNLOAD_SIZE, DRAWERS } from "../src/tools/drawers.js";
 import { showModelNote } from "../src/ui/model-note.js";
 
 globalThis.__SITE_BUILD__ = true;
@@ -75,6 +75,15 @@ test("nothing saved shows the size and no Delete button", async t => {
   await new Promise(r => setTimeout(r, 20));
   assert.equal(note.textContent, "Cohere Transcribe 2 Nano · 580 MB on first use");
   assert.equal(remove.hidden, true);
+});
+
+test("every file tool with a model has a line that says its size", async t => {
+  // The drawer itself says the size only for a tool that downloadMB does not list.
+  for (const { id } of DRAWERS.filter(tool => tool.id in downloadMB)) {
+    const { note } = page(t, null, {}, id);
+    assert.match(note?.textContent ?? "", / MB on (?:open|first use)$/, id + ": add its model to models in src/ui/model-note.js");
+  }
+  await new Promise(r => setTimeout(r, 20));
 });
 
 test("each missing file keeps the model from reading as ready, and what is saved can be deleted", async t => {

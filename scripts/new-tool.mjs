@@ -160,8 +160,9 @@ function nextSteps(o) {
   return `
 Next steps
   1. Fill every ${marker(o.id)} above (search: grep -rn "${marker(o.id)}" src tests art public scripts).
-  2. Add the model: npm run add-model, then set its name, keywords and size where the list above says,
-     and add warm to its row in src/tools/studio.js if it keeps a worker warm.
+  2. Add the model: npm run add-model, then set its name, keywords and size where the list above says.
+     Add it to models in src/ui/model-note.js, the website's line with its size and Delete button.
+     Add warm to its row in src/tools/studio.js if it keeps a worker warm.
   3. Add the CLI command and local MCP tool (docs/agent-cli.md).
      Check docs/app-design.md#agent-first-product-rules and prove a handoff without a UI.
   4. npm run build:ui
