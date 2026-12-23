@@ -95,6 +95,7 @@ test("stdio receipts track the current package tests and reject duplicate result
     "upscales a transparent image with the requested width and detail",
     "runs cutout on a synthetic PNG",
     "runs clean_audio on a synthetic noisy WAV with pause shortening",
+    "runs add_captions and reuses timed words",
     "runs edit_video and transcribes its saved MP4",
     "runs reframe_video and saves a vertical MP4 beside the video",
   ].map((name, i) => `    ok ${i + 1} - ${name}`);

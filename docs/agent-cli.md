@@ -1,8 +1,16 @@
 # Use ToolDrawer from a terminal or an agent
 
-ToolDrawer runs seven of the eight website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all eight tools in Claude or ChatGPT.
+ToolDrawer in this checkout runs all eight website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all eight tools in Claude or ChatGPT.
 
-Add Captions is available on the website and in hosted panels only. This page describes 0.9.0 or later. An older copy lacks some commands:
+### Video in restricted terminals
+
+When Chrome cannot launch, version 0.10.0 tries FFmpeg and ffprobe on PATH for MP4 clips up to five minutes (maximum 4096 pixels per side). Set `TOOLDRAWER_VIDEO_ENGINE=ffmpeg` to select this path directly for supported jobs. It needs libx264 and AAC. For speech analysis it reuses the verified video model cache. Prepare the models first for offline use. The Chrome check in doctor still describes Chrome only.
+
+- `edit-video` uses the same speech and cut detection worker. Encoding and frame boundaries may differ.
+- `add-captions` supports highlight style with the selected color. Other styles, timing files and layout files still need Chrome.
+- `reframe-video` fits the whole picture in the frame with padding. It reports the absence of speaker tracking. Split layouts, overrides and analysis files still need Chrome.
+
+Version 0.10.0 adds `add-captions` and local MCP `add_captions` after npm 0.9.0. Check `tooldrawer schema add-captions` before using it. An older copy lacks some commands:
 
 | | npm 0.8.1 (checked December 22, 2026) | 0.9.0 or later |
 | --- | --- | --- |
@@ -32,11 +40,12 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Clean Up Audio | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
 | Remove Fillers & Pauses | `edit-video` (automatic cuts) | `edit_video` (automatic cuts) | `edit_video` (opens the editor) |
+| Add Captions | `add-captions` (0.10.0 or later) | `add_captions` | `add_captions` |
 | Reframe Video | `reframe-video` (0.9.0 or later) | `reframe_video` (0.9.0 or later) | `reframe_video` |
 
 ## Which tools are installed?
 
-The website has all seven tools plus Add Captions. Version 0.9.0 or later has the seven tools, plus `batch` (MCP: `run_batch`) for working through a folder. npm 0.8.1 has the first six and no `batch`.
+Version 0.10.0 includes all eight tools. Version 0.9.0 has seven tools, plus `batch` (MCP: `run_batch`) for working through a folder. npm 0.8.1 has the first six and no `batch`.
 
 To compare npm with your checkout, run `npx -y tooldrawer@latest list` and `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. In 0.9.0 or later it has eight calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video` and `run_batch`.
 
@@ -70,6 +79,10 @@ tooldrawer install cursor --yes --json
 ```
 
 Without a name, the installer checks all six apps and offers to set up the ones it finds. You can also name one app. It accepts `claude-code`, `codex`, `gemini`, `cursor`, `vscode` and `claude-desktop`, including names such as `VS Code`, `Gemini CLI` and `Codex CLI`. It shows each change and asks first. Outside a terminal, and with `--json`, use `--yes` to apply changes.
+
+In version 0.10.0, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
+
+Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex, Gemini CLI, Cursor and VS Code share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
 - For a new entry it runs the client's own `mcp add` command in Claude Code and Codex. It also uses that command for Gemini CLI when creating the file or adding an entry to a file with comments. It checks that Gemini actually saved the entry.
 - For existing plain JSON in Gemini and for the three desktop apps, it writes the entry directly. It also updates older commands in place. It backs up each existing file it edits directly. Other servers, `env`, and client options such as a narrower VS Code `tools` list stay in place. A current entry needs no changes.
@@ -315,6 +328,14 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 - **Check the result.** `firstFailure` names the first failed file, its full path, the step and the error code. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
 - **Check captions.** New SRT and VTT files share the preceding media filename. Previously saved captions keep their paths on resume. When `speak` immediately precedes subtitle generation, a verified script supplies the words for narration under 25 seconds. Skipped words, angle brackets or longer recordings trigger ordinary recognition. Check timing and wording before delivery.
 
+## Burn captions into a vertical video
+
+Run `tooldrawer reframe-video input.mp4 -o vertical.mp4`, then `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o finished.mp4 --json`. Play the result to check the words and framing. Desktop Chrome must be able to encode H.264 and AAC. Audio and video are re-encoded.
+
+For stacked speakers, save the reframe command’s `--json --full` output to `framing.json`. Pass `--layout-file framing.json` to Add Captions to center captions on the split. Local MCP accepts the same file as `layoutPath`. For manually chosen layouts, an ordered JSON array of non-overlapping `start`, `end` (seconds) and `layout` ranges also works.
+
+For a folder use `tooldrawer batch clips/ --steps reframe-video,add-captions -o results --json`. For one file, add `--full --json > review.json` to the caption command to keep timed words and SRT text. Correct the text and supply `--words review.json` with the same input timeline to skip recognition. Treat that file as private. Local MCP takes `inputPath`, optional `style`, `color`, `wordsPath`, `outputPath` and `full`.
+
 ## Local tools
 
 Use `npx -y tooldrawer` in place of `tooldrawer` below if you have not installed the package globally. JSON examples show selected fields.
@@ -550,7 +571,7 @@ npx -y tooldrawer cache prepare reframe-video
 npx -y tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
 ```
 
-To run it from this repository, use the [source checkout setup](#edit-video-from-a-source-checkout). `npm run build:video-cli` builds both video tools.
+To run it from this repository, use the [source checkout setup](#edit-video-from-a-source-checkout). `npm run build:video-cli` builds all three video tools.
 
 The command above returns a [short receipt](#short-replies-for-saved-files) with `sceneCount`. Add `--full` for the whole reply, including `scenes`:
 

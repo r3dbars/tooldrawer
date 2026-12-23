@@ -8,7 +8,6 @@ import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
 import { checkFacts, saveMp4 } from "../core/video-output.mjs";
 
-const WEB = "https://tooldrawer.app/edit-video";
 const START_MS = 60_000;
 // A half-hour video on a slow computer, after a slow first download, still fits.
 const LIMIT_MS = 4 * 60 * 60_000;
@@ -59,18 +58,18 @@ const chromeStopped = (cause) => coded(new ToolError("Chrome stopped before the 
 }), "worker_crashed");
 
 /** A failure the page reported, as this package's error. Only wording written for people is passed on. */
-export function pageError({ message, code, plain } = {}) {
+export function pageError({ message, code, plain } = {}, tool = "edit-video") {
   const text = plain && message ? message : "Could not edit this video.";
   const error = INPUT_CODES.has(code) ? inputError(text, "Use an English MP4, MOV or WebM video up to 30 minutes long.")
-    : UNSUPPORTED_CODES.has(code) ? unsupportedError(text, `Use Chrome with H.264 and AAC encoding on macOS or Windows, or open ${WEB}.`)
+    : UNSUPPORTED_CODES.has(code) ? unsupportedError(text, `Use Chrome with H.264 and AAC encoding on macOS or Windows, or open https://tooldrawer.app/${tool}.`)
     : NETWORK_CODES.test(code) ? networkError(text, "Check your connection and run the command again.")
     : new ToolError(text, { hint: "Run the command again. If it keeps happening, try a shorter video or an MP4 copy.", cause: plain ? undefined : message });
   return CLI_ERROR_CODES.includes(code) ? coded(error, code) : error;
 }
 
 /** Why Chrome could not be opened. */
-export function launchError(cause) {
-  return chromeLaunchError("edit-video", cause);
+export function launchError(cause, tool = "edit-video") {
+  return chromeLaunchError(tool, cause);
 }
 
 /** True for the editor's own server and for data the page made itself. */
@@ -101,7 +100,57 @@ async function settle(work, timeout) {
 }
 
 /** `parts` replaces the browser, the server or the time limit in tests. */
-export async function editVideo({
+export function editVideo(options, parts) {
+  return runVideo(options, parts);
+}
+
+const styles = { highlight: "mark", karaoke: "sing", classic: "classic", stack: "stack", editorial: "serif", solo: "solo" };
+const colors = { gold: "#ffdc41", mint: "#77ffbc", pink: "#ff98d1", sky: "#92e4ff", white: "#ffffff" };
+
+async function readSidecar(path) {
+  const { readFile, stat } = await import("node:fs/promises");
+  if ((await stat(path)).size > 4e6) throw inputError("Choose a JSON file under 4 MB.");
+  try {
+    return JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
+  } catch {
+    throw inputError("Choose a readable JSON file.");
+  }
+}
+
+export async function addCaptions({ style = "highlight", color = "gold", wordsPath, layoutPath, full = false, ...options } = {}, parts) {
+  if (!Object.hasOwn(styles, style) || !Object.hasOwn(colors, color)) {
+    throw inputError("Unknown caption style or color.", "See tooldrawer add-captions --help.");
+  }
+  const captions = { style: styles[style], color: colors[color], includeWords: full === true };
+  const inputs = [];
+  if (wordsPath !== undefined) {
+    const path = await ensureReadableFile(wordsPath);
+    inputs.push(path);
+    const data = await readSidecar(path);
+    captions.timings = data?.words ?? data;
+    if (!Array.isArray(captions.timings)) throw inputError("Choose a JSON array of timed words or a full caption result.");
+  }
+  if (layoutPath !== undefined) {
+    const path = await ensureReadableFile(layoutPath);
+    inputs.push(path);
+    const data = await readSidecar(path);
+    const scenes = data?.scenes ?? data;
+    if (!Array.isArray(scenes) || scenes.length === 0 || scenes.some((row, i) =>
+      !Number.isFinite(row?.start) || !Number.isFinite(row.end) || row.start < 0 || row.end <= row.start ||
+      (i && row.start < scenes[i - 1].end) || !["split", "follow", "fit", "slides"].includes(row.layout))) {
+      throw inputError("Choose ordered, non-overlapping scenes with start, end and layout from Reframe Video.");
+    }
+    captions.scenes = scenes.map(({ start, end, layout }) => ({ start, end, layout }));
+  }
+  const result = await runVideo(options, parts, captions, inputs);
+  if (result.words) {
+    const { phrases, subtitles } = await import("../shared/formats.js");
+    result.srt = subtitles(phrases(result.words));
+  }
+  return result;
+}
+
+async function runVideo({
   inputPath,
   outputPath,
   removeFillers = true,
@@ -110,7 +159,7 @@ export async function editVideo({
   overwrite = false,
   onProgress = () => {},
   signal,
-} = {}, parts = {}) {
+} = {}, parts = {}, captions, inputs = []) {
   signal?.throwIfAborted();
   for (const [name, value] of Object.entries({ removeFillers, shortenPauses, offline, overwrite })) {
     if (typeof value !== "boolean") throw inputError(`${name} must be true or false.`, "Pass a boolean, not text or a number.");
@@ -118,9 +167,11 @@ export async function editVideo({
   if (!removeFillers && !shortenPauses) {
     throw inputError("Nothing to edit: removeFillers and shortenPauses are both false.", "Set at least one of them to true.");
   }
+  const tool = captions ? "add-captions" : "edit-video";
   const absInput = await ensureReadableFile(inputPath);
-  const outPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "mp4", "-edited"), {
-    overwrite, inputPaths: [absInput],
+  const inputPaths = [absInput, ...inputs];
+  const outPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "mp4", captions ? "-captioned" : "-edited"), {
+    overwrite, inputPaths,
   });
 
   // Whatever ends the job early lands in `stop`: the caller, the time limit or
@@ -138,9 +189,16 @@ export async function editVideo({
   const tell = (event) => { if (!stop.signal.aborted) onProgress?.(event); };
 
   let launching, starting;
+  const canRender = !parts.chromium && (!captions || (captions.style === "mark" && !captions.timings && !captions.scenes));
+  const render = async () => {
+    const { localVideo } = await import("../core/local-video.mjs");
+    return localVideo({ tool, captions, removeFillers, shortenPauses, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
+  };
+  let opening = true;
   try {
+    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
     tell({ stage: "start", message: "Opening Chrome in the background" });
-    const chromium = parts.chromium ?? await loadChrome("edit-video");
+    const chromium = parts.chromium ?? await loadChrome(tool);
     stop.signal.throwIfAborted();
     // Chrome first: without it there is no reason to download the models. An
     // empty path means a new temporary profile, deleted on close. Unlike a
@@ -159,7 +217,8 @@ export async function editVideo({
       handleSIGTERM: unheard("SIGTERM"),
       handleSIGHUP: unheard("SIGHUP"),
     });
-    const context = await orStop(launching).catch((error) => { throw stop.signal.aborted ? error : launchError(error); });
+    const context = await orStop(launching).catch((error) => { throw stop.signal.aborted ? error : launchError(error, tool); });
+    opening = false;
     context.on("close", () => stop.abort(chromeStopped()));
 
     const startServer = parts.startVideoServer ?? await loadServer();
@@ -172,19 +231,27 @@ export async function editVideo({
     const page = context.pages()[0] ?? await orStop(context.newPage());
     page.on("crash", () => stop.abort(chromeStopped()));
     await orStop(page.exposeFunction("tooldrawerProgress", (fraction) => {
-      if (Number.isFinite(fraction)) tell({ stage: "edit", message: progressMessage(fraction), progress: Math.min(0.97, Math.max(0, fraction)) });
+      if (Number.isFinite(fraction)) tell({ stage: "edit", message: captions ? (fraction < 0.68 ? "Timing words" : "Adding captions") : progressMessage(fraction), progress: Math.min(0.97, Math.max(0, fraction)) });
     }));
     await orStop(page.goto(base, { waitUntil: "domcontentloaded", timeout: START_MS }));
     // Chrome opens the file itself. Its contents never pass through this process.
     await orStop(page.locator("input[type=file]").setInputFiles(absInput, { timeout: START_MS }));
 
-    const edited = await orStop(page.evaluate(editInPage, { agent: `${base}agent.js`, edits: { removeFillers, shortenPauses } }));
+    const edited = await orStop(page.evaluate(editInPage, { agent: `${base}agent.js`, edits: captions ? { captions } : { removeFillers, shortenPauses } }));
     if (edited.failure) {
       // A model that failed to load is the better explanation, unless the video itself is the problem.
       const cause = INPUT_CODES.has(edited.failure.code) ? null : server.error();
-      throw cause instanceof ToolError ? cause : pageError(edited.failure);
+      throw cause instanceof ToolError ? cause : pageError(edited.failure, tool);
     }
-    const facts = checkFacts(edited.facts);
+    let facts;
+    if (captions) {
+      const { wordCount, durationSec, words } = edited.facts ?? {};
+      if (!Number.isSafeInteger(wordCount) || wordCount <= 0 || !Number.isFinite(durationSec) || durationSec <= 0 ||
+          (captions.includeWords && (!Array.isArray(words) || words.length !== wordCount))) {
+        throw new ToolError("Could not verify the captioned video.");
+      }
+      facts = { wordCount, durationSec, ...(captions.includeWords && { words }) };
+    } else facts = checkFacts(edited.facts);
 
     tell({ stage: "output", message: "Saving the MP4", progress: 0.98 });
     const [download] = await orStop(Promise.all([page.waitForEvent("download", { timeout: START_MS }), page.evaluate(saveInPage)]));
@@ -193,13 +260,14 @@ export async function editVideo({
       slow = setTimeout(() => reject(chromeStopped()), COPY_MS);
     })])).finally(() => clearTimeout(slow));
     const saved = await saveMp4(copied, outPath, {
-      expectedBytes: edited.size, overwrite, inputPaths: [absInput], signal: stop.signal,
+      expectedBytes: edited.size, overwrite, inputPaths, signal: stop.signal,
     });
-    tell({ stage: "done", message: "Edited video saved", progress: 1 });
-    return { tool: "edit-video", inputPath: absInput, path: saved.path, ...facts, bytes: saved.bytes, sha256: saved.sha256 };
+    tell({ stage: "done", message: captions ? "Captioned video saved" : "Edited video saved", progress: 1 });
+    return { tool, inputPath: absInput, path: saved.path, ...facts, bytes: saved.bytes, sha256: saved.sha256 };
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
+    if (opening && canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "ffmpeg") return await render();
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {

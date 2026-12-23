@@ -72,6 +72,8 @@ const FLOWS = {
   // Saving encodes the video in a second run, which must report its own start and ending.
   async "add-captions"(page) {
     const root = await drawer(page, "add-captions", EDIT_VIDEO_READY);
+    // Sample creation may finish before the model is ready and before progress appears.
+    await expect(button(root, "Save video")).toBeEnabled({ timeout: EDIT_VIDEO_READY });
     await button(root, "Save video").click();
     if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
     await expect(root.locator(".cc-note")).toContainText("ready", { timeout: EDIT_VIDEO_SAVE });

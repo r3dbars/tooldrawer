@@ -47,6 +47,7 @@ export const REQUIRED_TOOLS = Object.freeze([
   "upscale",
   "clean_audio",
   "edit_video",
+  "add_captions",
   "reframe_video",
 ]);
 
@@ -424,6 +425,39 @@ export const FIXTURES = Object.freeze([
       assertResourceLink(second, "video/mp4");
       await assertInputKept(ctx);
       return { both, fillersOnly };
+    },
+  },
+  {
+    cliName: "add-captions",
+    mcpName: "add_captions",
+    dependsOnModels: true,
+    blocker: videoBlocker,
+    offlineMiss: async ctx => ["add-captions", await updateMp4(ctx), "-o", path.join(ctx.dir, "never-captioned.mp4"), "--offline", "--json"],
+    async refusal(ctx, { says }) {
+      const { json } = await ctx.cli(["add-captions", await updateMp4(ctx), "--offline", "--json"], { expectExit: 4 });
+      assert.equal(json.error.code, "unsupported");
+      assert.match(json.error.message + " " + json.error.hint, says);
+    },
+    async offline(ctx) {
+      const { json } = await ctx.cli(["add-captions", await updateMp4(ctx), "--style", "unknown", "--offline", "--json"], { expectExit: 2 });
+      assert.equal(json.error.code, "invalid_input");
+    },
+    async cli(ctx) {
+      const input = await updateMp4(ctx), out = path.join(ctx.dir, "captioned.mp4");
+      const { json } = await ctx.cli(["add-captions", input, "-o", out, "--offline", "--json"], { timeoutMs: VIDEO_TIMEOUT_MS });
+      const mp4 = parseMp4(await readWritten(json, out));
+      assert.ok(json.wordCount > 0 && !json.words && Math.abs(mp4.durationSec - json.durationSec) < 0.2);
+      await assertInputKept(ctx);
+      return { wordCount: json.wordCount };
+    },
+    async mcp(ctx) {
+      const inputPath = await updateMp4(ctx), outputPath = path.join(ctx.dir, "captioned-mcp.mp4");
+      const result = await ctx.mcp("add_captions", { inputPath, outputPath, offline: true }, { timeoutMs: VIDEO_TIMEOUT_MS });
+      assertResourceLink(result, "video/mp4");
+      const mp4 = parseMp4(await readWritten(result.data, outputPath));
+      assert.ok(result.data.wordCount > 0 && Math.abs(mp4.durationSec - result.data.durationSec) < 0.2);
+      await assertInputKept(ctx);
+      return { wordCount: result.data.wordCount };
     },
   },
   {

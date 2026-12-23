@@ -98,7 +98,7 @@ describe("composition", () => {
     const { compositionFor } = await import("../src/core/composition.mjs");
     const { tools } = (await json(["list", "--json"])).body;
     const all = (await json(["schema"])).body.tools;
-    assert.equal(tools.length, 7);
+    assert.equal(tools.length, 8);
     const batch = (await json(["list", "--json"])).body.batch;
     assert.equal(batch.mcpName, "run_batch");
     assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, tools.map(t => t.cliName));

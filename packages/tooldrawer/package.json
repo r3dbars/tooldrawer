@@ -1,6 +1,6 @@
 {
   "name": "tooldrawer",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "mcpName": "io.github.r3dbars/tooldrawer",
   "description": "Local CLI and MCP server for voiceovers, transcripts, audio cleanup, background removal, image upscaling, filler removal and vertical video. Run one file or a batch without an API key.",
   "license": "MIT",

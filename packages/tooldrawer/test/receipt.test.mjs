@@ -27,6 +27,9 @@ const RESULTS = {
     tool: "edit-video", inputPath: "/in/a.mp4", path: "/out/a.mp4", originalDurationSec: 60, durationSec: 55, removedSec: 5,
     fillerCuts: 3, pauseCuts: 0, held: 0, ...saved,
   },
+  "add-captions": {
+    tool: "add-captions", inputPath: "/in/a.mp4", path: "/out/a.mp4", durationSec: 12, wordCount: 30, ...saved,
+  },
   "reframe-video": {
     tool: "reframe-video", inputPath: "/in/a.mp4", path: "/out/a-vertical.mp4", width: 720, height: 1280,
     originalWidth: 1280, originalHeight: 720, durationSec: 60, shots: 3, speakerCuts: 2, layout: "mixed",

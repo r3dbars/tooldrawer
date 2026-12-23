@@ -3,7 +3,7 @@ import { ToolError, unsupportedError } from "./errors.mjs";
 import { coded } from "./reasons.mjs";
 
 function missingChrome(tool, platform) {
-  const name = tool === "reframe-video" ? "Reframe Video" : "Remove Fillers & Pauses";
+  const name = tool === "reframe-video" ? "Reframe Video" : tool === "add-captions" ? "Add Captions" : "Remove Fillers & Pauses";
   const web = `https://tooldrawer.app/${tool}`;
   let hint = `Install it from https://www.google.com/chrome and run the command again, or use ${web}.`;
   if (platform === "linux") {

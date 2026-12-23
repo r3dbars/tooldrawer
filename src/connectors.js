@@ -115,6 +115,7 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
   "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
   upscale: "npx -y tooldrawer upscale ./photo.png -o enlarged.png --json",
   "edit-video": "npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json",
+  "add-captions": "npx -y tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json",
   "reframe-video": "npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json",
 });
 

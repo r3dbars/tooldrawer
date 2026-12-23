@@ -12,6 +12,7 @@ const OUTPUT_TYPES = new Map([
   ["clean-audio", ".wav"],
   ["upscale", ".png"],
   ["edit-video", ".mp4"],
+  ["add-captions", ".mp4"],
   ["reframe-video", ".mp4"],
 ]);
 const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);

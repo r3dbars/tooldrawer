@@ -246,6 +246,7 @@ export function speakerNotice({ speakerChecked, speakerCheckedTo, fallbacks } = 
  * `warning` holds it all.
  */
 export function resultNotice(result = {}, options) {
+  if (result.layout === "fit" && result.speakerChecked === false && result.localFit) return { speakerChecked: false, warning: "FFmpeg kept the whole picture. Speaker tracking was unavailable." };
   const { warning, ...fields } = speakerNotice(result, options), { frozenSeconds } = result;
   const frozen = frozenSeconds > 0 && `Part of the original is damaged, so about ${Math.max(0.1, Number(frozenSeconds.toFixed(1)))} s of the new video shows a still picture. Check it before you share it.`;
   const said = [warning, frozen].filter(Boolean).join(" ");
@@ -480,7 +481,14 @@ export async function reframeVideo({
   // The last chance when something else ends this process. Playwright, which starts
   // listening later, stops Chrome in the same moment, so this may leave a little.
   const leave = () => { try { if (home) rmSync(home.dir, REMOVE); } catch { /* The next run sweeps. */ } };
+  const canRender = !parts.chromium && !analyzeOnly && !analysisIn && !analysisOut && !cleanOverrides.length && mode !== "split";
+  const render = async () => {
+    const { localVideo } = await import("../core/local-video.mjs");
+    return localVideo({ tool: "reframe-video", size, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
+  };
+  let opening = true;
   try {
+    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
     tell({ stage: "start", message: "Opening Chrome in the background" });
     const chromium = parts.chromium ?? await loadChrome("reframe-video");
     stop.signal.throwIfAborted();
@@ -510,6 +518,7 @@ export async function reframeVideo({
       handleSIGHUP: unheard("SIGHUP"),
     });
     const context = await orStop(launching).catch((error) => { throw stop.signal.aborted ? error : launchError(error); });
+    opening = false;
     context.on("close", () => stop.abort(chromeStopped()));
     process.once("exit", leave);
 
@@ -641,6 +650,7 @@ export async function reframeVideo({
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
+    if (opening && canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "ffmpeg") return await render();
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {

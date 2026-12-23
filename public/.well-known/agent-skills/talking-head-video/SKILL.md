@@ -60,6 +60,8 @@ fi
 
 ## If they also want it vertical
 
+For burned-in captions, check for local `add_captions` in the installed tool list. Apply it after cuts and reframing. Pass the saved MP4 path as `inputPath`. For split scenes use a full Reframe Video JSON result saved as `layoutPath`. Review the words and check that captions leave faces visible. For separate subtitles use `transcribe`.
+
 Cut the words first. Then pass the edit's `path` to the local `reframe_video` tool as `inputPath`, or run `tooldrawer reframe-video result/edited.mp4 -o result/vertical.mp4 --json`. It saves a 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. It needs 0.9.0 or later, the same Chrome and about 23 MB more on first use. `tooldrawer schema reframe-video` fails in older versions. Then link to [Reframe Video](https://tooldrawer.app/reframe-video). The choice of speaker can be wrong, so ask the person to watch the result.
 
 ## Many videos

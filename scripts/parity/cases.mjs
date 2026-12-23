@@ -61,7 +61,9 @@ export const PARITY_CASES = named("first", {
   "add-captions": {
     // Also check each normal export against that surface's repeatable software render.
     encoder: true, softwareReference: true,
-    surfaces: ["web", "panel", "directory"], output: "video", input: { file: "edit-video.mp4" }, heard: true,
+    ...VIDEO, surfaces: five,
+    cli: ({ input, out }) => ["add-captions", input, "-o", out, "--style", "solo", "--color", "pink"],
+    mcp: ({ input, out }) => ["add_captions", { inputPath: input, outputPath: out, style: "solo", color: "pink" }],
   },
   // The automatic cleanup: Clean up video on a page, the defaults of the command and the MCP tool.
   // `edit` names the parts of the input (edit-video.json) that go and stay, and how many cuts that

@@ -14,6 +14,7 @@ const FILES = Object.entries({ ...origins, ...clarityOrigin }).flatMap(([key, { 
 
 // [model key, file name], for `cache prepare` and `doctor`.
 export const VIDEO_FILES = FILES.map(({ key, name }) => [key, name]);
+export const CAPTION_FILES = VIDEO_FILES.filter(([key]) => key === "cohere-transcribe-2.0-nano-ONNX");
 
 // { url, sha256, bytes }, in the same order. `url` is the exact address the
 // browser worker asks for.

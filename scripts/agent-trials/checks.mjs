@@ -241,6 +241,20 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     // The person's own recording must still be there, unchanged.
     if (!existsSync(kept) || digest(kept) !== digest(source)) return { passed: false, detail: { reason: "original_changed" } };
     const before = probe(source), after = probe(path);
+    if (c.burnedCaptions) {
+      // Same static synthetic background. Check for substantial changes in the
+      // caption area across multiple frames, beyond compression noise.
+      const band = file => execFileSync("ffmpeg", ["-v", "error", "-i", file, "-t", "12",
+        "-vf", "fps=2,scale=320:180,crop=320:90:0:90", "-pix_fmt", "gray", "-f", "rawvideo", "-"]);
+      const a = band(source), b = band(path), size = 320 * 90;
+      let changed = 0;
+      for (let offset = 0; offset + size <= Math.min(a.length, b.length); offset += size) {
+        let pixels = 0;
+        for (let i = offset; i < offset + size; i++) if (Math.abs(a[i] - b[i]) > 45) pixels++;
+        if (pixels > 300) changed++;
+      }
+      if (changed < 3) return { passed: false, detail: { reason: "no_visible_captions" } };
+    }
     const heard = cliJson(["transcribe", path, "--offline"], env);
     let cueEnd = null;
     if (c.subtitles) {

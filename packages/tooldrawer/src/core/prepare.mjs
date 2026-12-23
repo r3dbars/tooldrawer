@@ -2,12 +2,13 @@ import { join } from "node:path";
 import { PREPARE_TARGETS, fetchAsset, findCachedAsset, getCacheDir, saveModel } from "./assets.mjs";
 import { ToolError, inputError } from "./errors.mjs";
 import { prepareReframeModels, reframeCacheStatus } from "./reframe-assets.mjs";
-import { VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
+import { CAPTION_FILES, VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
 
 export { PREPARE_TARGETS };
 
 const isSaved = {
+  "add-captions": async () => (await Promise.all(CAPTION_FILES.map(([model, file]) => findCachedAsset(model, file, { sizeOnly: true })))).every(Boolean),
   "edit-video": async () => (await Promise.all(VIDEO_FILES.map(([model, file]) => findCachedAsset(model, file, { sizeOnly: true })))).every(Boolean),
   "reframe-video": async () => (await reframeCacheStatus()).ready,
 };
@@ -39,12 +40,12 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
     const { files } = await prepareReframeModels(options);
     return { tool, cacheDir, hashes: files.map(file => file.sha256) };
   }
-  const video = tool === "edit-video";
+  const video = tool === "edit-video" || tool === "add-captions";
   if (!video && !Object.hasOwn(PREPARE_TARGETS, tool)) {
-    throw inputError("Choose speak, transcribe, cutout, upscale, clean-audio, edit-video or reframe-video.");
+    throw inputError("Choose speak, transcribe, cutout, upscale, clean-audio, add-captions, edit-video or reframe-video.");
   }
   const [key, ...names] = video ? [] : PREPARE_TARGETS[tool];
-  const files = video ? VIDEO_FILES : names.map(name => [key, name]);
+  const files = tool === "add-captions" ? CAPTION_FILES : video ? VIDEO_FILES : names.map(name => [key, name]);
   const voiceId = tool === "speak" ? resolveVoice(voice) : undefined;
   if (voiceId) files.push([key, `voices/${voiceId}.bin`]);
   if (video) await checkBeforeDownload(tool, checkVideo, options);

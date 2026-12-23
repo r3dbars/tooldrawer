@@ -232,12 +232,12 @@ test("README, package README, llms-install.md, docs and /install match the catal
 });
 
 test("setup offers the commands npm has and none it lacks", () => {
-  // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. No version has a captions command.
+  // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. 0.10.0 added captions.
   assert.deepEqual(NOT_ON_NPM, []);
   const local = (id) => INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local;
   assert.equal(local("edit-video"), "edit_video");
   assert.equal(local("reframe-video"), "reframe_video");
-  assert.equal(local("add-captions"), null);
+  assert.equal(local("add-captions"), "add_captions");
   const guides = [...DOCS, "docs/edit-video.md", "docs/reframe-video.md", "docs/mcp-tools.md", "docs/agent-skills.md", "docs/app-design.md", "docs/architecture.md"];
   for (const id of NOT_ON_NPM) {
     assert.ok(LOCAL_TOOLS.some((tool) => tool.id === id), `${id} is in this checkout`);
@@ -250,7 +250,7 @@ test("setup offers the commands npm has and none it lacks", () => {
     }
     assert.doesNotMatch(text, /(?:reframe|batch)[^\n]*(?:source checkout only|not (?:on|in) (?:the )?(?:published )?npm)/i, `${file}: 0.9.0 has both`);
     if (/npx [^\n`]*tooldrawer(?:@latest)? (?:batch|reframe-video)|`run_batch`/.test(text)) assert.match(text, /0\.9\.0 or later/, `${file}: names the first version`);
-    for (const id of [...NOT_ON_NPM, "add-captions"]) {
+    for (const id of NOT_ON_NPM) {
       assert.doesNotMatch(text, new RegExp(`npx [^\\n\`]*tooldrawer(?:@latest)? (?:cache prepare )?${id}`), `${file}: npx can't run ${id}`);
     }
   }
@@ -259,10 +259,10 @@ test("setup offers the commands npm has and none it lacks", () => {
   assert.ok(page.includes(BATCH_NOTE) && decodeHtml(read("public/install.html")).includes(BATCH_NOTE.replaceAll("`", "")));
   assert.match(VIDEO_NOTE, /Reframe Video needs the same setup\. Its local command needs version 0\.9\.0 or later/);
   // The setup prompt and llms-install.md say how many calls a current server lists: each tool and run_batch.
-  assert.equal(LOCAL_TOOLS.length + 1, 8);
-  assert.match(SETUP_PROMPT, /0\.9\.0 or later has eight, including reframe_video and run_batch/);
+  assert.equal(LOCAL_TOOLS.length - NOT_ON_NPM.length + 1, 9);
+  assert.match(SETUP_PROMPT, /0\.10\.0 or later has nine, including add_captions, reframe_video and run_batch/);
   const install = read("llms-install.md");
-  for (const name of [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]) assert.ok(install.includes("`" + name + "`"), `llms-install.md: ${name}`);
+  for (const name of [...LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName), "run_batch"]) assert.ok(install.includes("`" + name + "`"), `llms-install.md: ${name}`);
   assert.match(VIDEO_NOTE, /local command cuts ums and long pauses only.*choose which words to cut, open it in chat or on the website/);
   // It ships inside the package and can be read beside an older copy, so it says how to check.
   const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];

@@ -103,6 +103,7 @@ export function stdioMatrix(log) {
   const checks={
     speak:"runs speak and supports takeId revision",transcribe:"runs transcribe on the generated WAV",
     clean_audio:"runs clean_audio on a synthetic noisy WAV",cutout:"runs cutout on a synthetic PNG",
+    add_captions:"runs add_captions and reuses timed words",
     edit_video:"runs edit_video and transcribes its saved MP4",
     reframe_video:"runs reframe_video and saves a vertical MP4 beside the video",
     upscale:"upscales a transparent image with the requested width and detail",

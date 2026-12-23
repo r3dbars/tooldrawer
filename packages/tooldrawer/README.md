@@ -15,7 +15,7 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-These commands match the website, except for [Add Captions](https://tooldrawer.app/add-captions), which has no local command. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Both need [Google Chrome](#clean-up-a-video). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
+Version 0.10.0 includes all eight website tools. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. All three video commands need [Google Chrome](#clean-up-a-video). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -25,6 +25,7 @@ These commands match the website, except for [Add Captions](https://tooldrawer.a
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
 | `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
+| `add-captions` | `add_captions` | Cohere Transcribe 2 Nano in Chrome | ~547 MB shared with edit-video |
 | `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB |
 
 WAV works without a separate decoder. Install ffmpeg for other audio formats and for phone recordings saved as mu-law or ADPCM WAV. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
@@ -141,6 +142,10 @@ npx -y tooldrawer@latest install
 ```
 
 It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
+
+In version 0.10.0, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
+
+Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex, Gemini CLI, Cursor and VS Code share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
 You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `run_batch` appears there too in 0.9.0 or later. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 

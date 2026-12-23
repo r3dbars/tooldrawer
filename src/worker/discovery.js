@@ -32,7 +32,7 @@ const factLines = id => guideFacts(id).map(([label, value]) => `- ${label}: ${va
 const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
 // People can have an older copy. Name the first release with each command.
 export const BATCH_SINCE = "0.9.0"; // minimum release
-export const CLI_SINCE = { upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0" }; // minimum release
+export const CLI_SINCE = { upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0", "add-captions": "0.10.0" }; // minimum release
 const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
   .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later.`).join(" ") + " Check with `npx -y tooldrawer --version`. If a command is missing, use `npx -y tooldrawer@latest` in place of `npx -y tooldrawer`.";
 // The editor cuts any words a person picks. The local command makes only the automatic cuts.
@@ -67,6 +67,10 @@ export const localRecipes = {
   "edit-video": {
     call: { name: "edit_video", arguments: { inputPath: "./talk.mp4", outputPath: "talk-edited.mp4" } },
     check: `Play the MP4 and listen across each cut for a clipped word. ${VIDEO_CLI_SCOPE}`,
+  },
+  "add-captions": {
+    call: { name: "add_captions", arguments: { inputPath: "./talk.mp4", outputPath: "captioned.mp4" } },
+    check: "Play the MP4 and check that the words appear in time with the speech.",
   },
   "reframe-video": {
     call: { name: "reframe_video", arguments: { inputPath: "./talk.mp4", outputPath: "talk-vertical.mp4" } },

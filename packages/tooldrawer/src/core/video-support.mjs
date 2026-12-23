@@ -66,8 +66,8 @@ export async function checkVideoSupport({ signal, chromium, tool = "edit-video" 
     signal?.throwIfAborted();
     if (found.h264 && found.aac) return { chrome: "ready", error: null };
     if (found.h264) {
-      const error = tool === "reframe-video" ? null : unsupportedError("Chrome cannot make new AAC sound for edit-video.",
-        "Use a Mac or Windows computer for edit-video. Here, reframe-video can copy compatible AAC audio or save a silent video.");
+      const error = tool === "reframe-video" ? null : unsupportedError(`Chrome cannot make new AAC sound for ${tool}.`,
+        `Use a Mac or Windows computer for ${tool}. Here, reframe-video can copy compatible AAC audio or save a silent video.`);
       return { chrome: "no_mp4", canReframeAac: true, error };
     }
     return { chrome: "no_mp4", error: unsupportedError("Chrome on this computer cannot make H.264 video.",

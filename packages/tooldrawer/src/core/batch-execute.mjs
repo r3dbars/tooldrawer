@@ -16,12 +16,13 @@ const LOAD = {
   "clean-audio": async () => (await import("../tools/clean-audio.mjs")).cleanAudio,
   upscale: async () => (await import("../tools/upscale.mjs")).upscale,
   "edit-video": async () => (await import("../tools/edit-video.mjs")).editVideo,
+  "add-captions": async () => (await import("../tools/edit-video.mjs")).addCaptions,
   "reframe-video": async () => (await import("../tools/reframe-video.mjs")).reframeVideo,
 };
 // The one file type each tool saves. transcribe saves the format asked for.
-const SAVES = { speak: "wav", cutout: "png", "clean-audio": "wav", upscale: "png", "edit-video": "mp4", "reframe-video": "mp4" };
+const SAVES = { speak: "wav", cutout: "png", "clean-audio": "wav", upscale: "png", "edit-video": "mp4", "add-captions": "mp4", "reframe-video": "mp4" };
 const FACTS = [
-  "bytes", "sha256", "durationSec", "originalDurationSec", "removedSec", "fillerCuts", "pauseCuts",
+  "bytes", "sha256", "wordCount", "durationSec", "originalDurationSec", "removedSec", "fillerCuts", "pauseCuts",
   "width", "height", "characters", "warning", "voice", "transparentRatio",
 ];
 // speak accepts 30,000 characters, at most 4 bytes each. Leave room for a byte order mark.

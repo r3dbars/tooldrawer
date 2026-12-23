@@ -62,7 +62,7 @@ export function cueAt(cues, time, style) {
 // Both the transparent preview and the encoded picture call this painter.
 // Work in display pixels after rotation. Measure the entire line before
 // drawing any of it so highlighting a word never moves its neighbours.
-export function paint(g, cue, time, style, ink, motion = true) {
+export function paint(g, cue, time, style, ink, motion = true, position) {
   if (!cue) return;
   const { width, height } = g.canvas;
   const solo = style === "solo", mark = style === "mark", stack = style === "stack",
@@ -87,7 +87,7 @@ export function paint(g, cue, time, style, ink, motion = true) {
     return { parts, span: parts.reduce((s, part) => s + part.width, gap * (parts.length - 1)) };
   });
   const scale = Math.min(1, ...rows.map(r => width * 0.87 / (r.span + size * 0.3)));
-  g.translate(width / 2, height * (classic ? 0.79 : 0.705));
+  g.translate(width / 2, height * (position ?? (classic ? 0.79 : 0.705)));
   g.scale(scale, scale);
   if (solo) {
     const pop = motion ? 1 - 0.2 * Math.exp(-age * 19) * Math.cos(age * 32) : 1;

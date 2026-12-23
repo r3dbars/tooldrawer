@@ -31,7 +31,7 @@ const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 10, "/mcp/claude": 10, local: 7 };
+const COUNTS = { "/mcp": 10, "/mcp/claude": 10, local: 8 };
 
 test("the signed-in review tables include every hosted media tool", () => {
   for (const [file, heading] of [["directory-acceptance.md", "| Panel | Call |"], ["connector-submission.md", "| App and expected call | Prompt |"], ["connector-submission.md", "| # | Call | Prompt |"]]) {
@@ -165,7 +165,7 @@ test("tools.json describes every live tool and every localCli runs in the CLI", 
   for (const entry of withCli) await assertCliCommands(`tools.json ${entry.id}.localCli`, entry.localCli);
   // An older copy lacks these commands, so the catalog names the first version with each.
   assert.deepEqual(Object.fromEntries(withCli.filter((tool) => tool.cliMinVersion).map((tool) => [tool.id, tool.cliMinVersion])),
-    { upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0" });
+    { upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0", "add-captions": "0.10.0" });
 });
 
 test("the local video command edits a file and the hosted call only opens the editor", { skip: !generated && "run npm run build:ui first" }, async () => {
@@ -200,12 +200,12 @@ test("every page that offers the local video command says it can't cut chosen wo
   assert.ok(entry.localRecipe.check.includes(scope) && entry.howToOpen.includes(scope));
 });
 
-test("agents find batch and Reframe Video with their first version, and no local Add Captions", { skip: !generated && "run npm run build:ui first" }, async () => {
+test("agents find batch and Reframe Video with their first version, and find captions from 0.10.0", { skip: !generated && "run npm run build:ui first" }, async () => {
   for (const page of ["/llms.txt", "/llms-full.txt"]) {
     const text = await (await get(page)).text();
     assert.match(text, /`reframe-video [^`]+` \(0\.9\.0 or later\)/, page);
     assert.match(text, /`reframe-video` needs tooldrawer 0\.9\.0 or later/, page);
-    assert.match(text, /\| Add word-by-word captions to a video \| `add_captions` \| Hosted or browser only \|/, page);
+    assert.match(text, /\| Add word-by-word captions to a video \| `add_captions` \| `add-captions [^`]+` \(0\.10\.0 or later\) \|/, page);
     for (const part of [localBatch.versionCheck, localBatch.cliCommand, JSON.stringify(localBatch.call), "It needs tooldrawer 0.9.0 or later", "`--full`", "`composition`"]) assert.ok(text.includes(part), `${page}: ${part}`);
   }
   // The example call fits the contract the CLI prints, and matches the command beside it.
@@ -221,14 +221,14 @@ test("agents find batch and Reframe Video with their first version, and no local
   assert.ok("composition" in await cliJson(["schema", "reframe-video"]));
   await assertCliCommands("--full", LOCAL_TOOLS.map((tool) => `tooldrawer ${tool.cliName} x --json --full`).join("\n"), { min: LOCAL_TOOLS.length });
 
-  // No page, guide or skill offers a caption command, a batch without a version, or a file path for the hosted panel.
+  // Check the minimum versions for captions and batches.
   const skills = (await (await get("/.well-known/agent-skills/index.json")).json()).skills.map((skill) => skill.url);
   for (const page of ["/llms.txt", "/llms-full.txt", "/tools.json", "/add-captions.md", "/edit-video.md", "/reframe-video.md", "/install.md", ...skills]) {
     const text = await (await get(page)).text();
-    assert.doesNotMatch(text, /tooldrawer(?:@latest)? (?:schema |cache prepare )?add-captions|--steps [^\s`"]*add-captions|"steps":\[[^\]]*add-captions/, page);
+    if (page.endsWith("/tooldrawer/SKILL.md")) assert.match(text, /tooldrawer add-captions .*0\.10\.0/);
     if (/\brun_batch\b|tooldrawer batch|td batch/.test(text)) assert.match(text, /0\.9\.0/, `${page} names the first version with batch`);
   }
-  assert.equal((await (await get("/tools.json")).json()).tools.find((tool) => tool.id === "add-captions").cliCommand, undefined);
+  assert.match((await (await get("/tools.json")).json()).tools.find((tool) => tool.id === "add-captions").cliCommand, /tooldrawer add-captions/);
 });
 
 // The skill's shell example runs as written, with stand-ins for npx and ffmpeg.
@@ -350,7 +350,7 @@ test("the seven local recipes match stdio schemas and link the output checks fro
   const index = await (await get("/llms.txt")).text();
   const full = await (await get("/llms-full.txt")).text();
   assert.ok(index.includes(`[Local stdio calls and output checks](${ORIGIN}/tools.json)`));
-  const expected = { voice: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale", "edit-video": "edit_video", "reframe-video": "reframe_video" };
+  const expected = { voice: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale", "edit-video": "edit_video", "reframe-video": "reframe_video", "add-captions": "add_captions" };
   const recipes = json.tools.filter(entry => entry.localRecipe);
   assert.deepEqual(Object.fromEntries(recipes.map(entry => [entry.id, entry.localRecipe.call.name])), expected);
   for (const { id, guideUrl, localRecipe, cliCommand } of recipes) {

@@ -966,6 +966,90 @@
           "update-short.mp4"
         ]
       ]
+    },
+    {
+      "id": "video-captions-highlight",
+      "tool": [
+        "add_captions"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "Put the spoken words on the picture in weekly-update.mp4. Highlight the current word in gold. Keep the full video and save a new copy as highlight.mp4.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "highlight.mp4",
+        "burnedCaptions": true,
+        "shorterBySec": -0.3,
+        "maxShorterBySec": 0.3
+      },
+      "oracle": [
+        "add-captions",
+        "weekly-update.mp4",
+        "--style",
+        "highlight",
+        "-o",
+        "highlight.mp4"
+      ]
+    },
+    {
+      "id": "video-captions-classic",
+      "tool": [
+        "add_captions"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "Put the spoken words on the picture in weekly-update.mp4. Use classic lines on a dark background. Keep the full video and save a new copy as classic.mp4.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "classic.mp4",
+        "burnedCaptions": true,
+        "shorterBySec": -0.3,
+        "maxShorterBySec": 0.3
+      },
+      "oracle": [
+        "add-captions",
+        "weekly-update.mp4",
+        "--style",
+        "classic",
+        "-o",
+        "classic.mp4"
+      ]
+    },
+    {
+      "id": "video-captions-karaoke",
+      "tool": [
+        "add_captions"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "Put the spoken words on the picture in weekly-update.mp4. Use karaoke style so the words change color with my voice. Keep the full video and save a new copy as karaoke.mp4.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "karaoke.mp4",
+        "burnedCaptions": true,
+        "shorterBySec": -0.3,
+        "maxShorterBySec": 0.3
+      },
+      "oracle": [
+        "add-captions",
+        "weekly-update.mp4",
+        "--style",
+        "karaoke",
+        "-o",
+        "karaoke.mp4"
+      ]
     }
   ]
 }

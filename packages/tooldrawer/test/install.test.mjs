@@ -1,6 +1,7 @@
 // `tooldrawer install` against scratch home folders. The clients and npx are
 // stand-in scripts on PATH, so no real app or setting is ever touched.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -82,6 +83,60 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.deepEqual((await readJson(cursorFile)).mcpServers, { [NAME]: ENTRY });
     assert.deepEqual(result.check.tools, [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]);
     assert.match(result.next, /voiceover/);
+  });
+
+  it("plans one shared guide, one Claude guide and no desktop skill", async () => {
+    await cursor();
+    for (const name of ["claude", "codex", "gemini"]) await program(name);
+    await mkdir(path.join(home, ".vscode"));
+    const dry = await json("--dry-run");
+    assert.deepEqual(dry.skills.map(s => s.ids), [["claude-code"], ["codex", "gemini", "cursor", "vscode"]]);
+    for (const s of dry.skills) {
+      assert.equal(s.status, "planned");
+      await assert.rejects(lstat(s.file), { code: "ENOENT" });
+    }
+    assert.deepEqual((await json("claude-desktop", "--dry-run")).skills, []);
+  });
+
+  it("adds a missing skill to an existing setup and preserves personal edits", async () => {
+    await cursor();
+    assert.deepEqual((await json("cursor", "--yes", "--no-skill")).skills, []);
+    const file = path.join(home, ".agents/skills/tooldrawer/SKILL.md");
+    await assert.rejects(lstat(file), { code: "ENOENT" });
+    const ask = await json("cursor");
+    assert.equal(ask.code, 2);
+    assert.equal(ask.error.details.skills[0].action, "create");
+    const setup = await json("cursor", "--yes");
+    assert.equal(setup.clients[0].status, "current");
+    assert.equal(setup.skills[0].status, "added");
+    assert.equal(setup.skills[0].file, file);
+    const guide = await read(file);
+    assert.match(guide, /^---\nname: tooldrawer\n/);
+    assert.ok(Buffer.byteLength(guide) < 1000, "keep the installed guide under 1 KB");
+    assert.match(guide, /--offline.*--json/);
+    assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
+    for (const tool of LOCAL_TOOLS) assert.ok(guide.includes("tooldrawer " + tool.cliName + " "));
+    assert.equal((await json("cursor", "--yes")).skills[0].status, "current");
+    await writeFile(file, guide.replace("Hello", "Personal wording"));
+    assert.equal((await json("cursor", "--yes")).skills[0].status, "preserved");
+    assert.match(await read(file), /Personal wording/);
+  });
+
+  it("refreshes an unchanged installer guide with a backup and never replaces a link", async () => {
+    await cursor();
+    const file = path.join(home, ".agents/skills/tooldrawer/SKILL.md");
+    await mkdir(path.dirname(file), { recursive: true });
+    const old = "Previous guide\n";
+    const before = old + "<!-- tooldrawer-install " + createHash("sha256").update(old).digest("hex") + " -->\n";
+    await writeFile(file, before);
+    const result = await json("cursor", "--yes");
+    assert.equal(result.skills[0].action, "update");
+    assert.equal(await read(result.skills[0].backup), before);
+    assert.ok(!JSON.stringify(result).includes(old.trim()));
+    await rm(file);
+    await symlink(cursorFile, file);
+    assert.equal((await json("cursor", "--yes")).skills[0].status, "preserved");
+    assert.ok((await lstat(file)).isSymbolicLink());
   });
 
   it("--dry-run shows the change and touches nothing", async () => {
@@ -541,6 +596,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
       assert.equal(no.result.ok, true);
       assert.match(no.asked, /Make this change\? \[y\/N\]/);
       assert.equal(no.said.at(-1), "Nothing was changed.");
+      await assert.rejects(lstat(no.result.skills[0].file), { code: "ENOENT" });
       assert.equal(await read(cursorFile), "{}");
 
       const closed = await answer("");
@@ -550,6 +606,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
 
       const raced = await answer("y", () => writeFileSync(cursorFile, '{"new": 1}'));
       assert.equal(raced.result.ok, false);
+      assert.equal(raced.result.skills[0].status, "skipped");
       assert.match(raced.result.clients[0].message, /changed in the meantime/);
       assert.equal(await read(cursorFile), '{"new": 1}');
     } finally {
