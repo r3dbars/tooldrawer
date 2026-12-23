@@ -1,8 +1,6 @@
 // What the generator changes for one tool. Each edit inserts `text` right
 // before or after a stable `anchor` that must occur exactly once in `file`.
 // --remove deletes the same text again, so keep every fragment unique to the tool.
-// A `count` edit instead adds one to the single number its pattern captures
-// (and --remove subtracts one), for tests that pin how many tools exist.
 import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 import * as t from "./templates.mjs";
 

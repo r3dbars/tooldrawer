@@ -11,7 +11,7 @@ import { HEADER, OPTIONS_PREFIX, marker } from "./new-tool/templates.mjs";
 
 const CATEGORIES = ["Audio", "Images", "Video", "Text"];
 const USAGE = `Usage:
-  node scripts/new-tool.mjs <id> --kind drawer --title "<Title>" --does "<one sentence: input → result>"
+  node scripts/new-tool.mjs <id> --title "<Title>" --does "<one sentence: input → result>"
        [--accepts ${Object.keys(DRAWER_ACCEPTS).join("|")}] [--text] [--model "<Name>"]
        [--category ${CATEGORIES.join("|")}] [--keywords "a b c"] [--example "<prompt>"] [--related <id>] [--dry-run]
   node scripts/new-tool.mjs <id> --remove [--dry-run] [--force]`;
@@ -29,7 +29,7 @@ function options(argv) {
     args: argv,
     allowPositionals: true,
     options: {
-      kind: { type: "string" }, title: { type: "string" }, does: { type: "string" }, accepts: { type: "string" },
+      title: { type: "string" }, does: { type: "string" }, accepts: { type: "string" },
       model: { type: "string" }, category: { type: "string" }, keywords: { type: "string" }, example: { type: "string" },
       related: { type: "string" }, text: { type: "boolean" }, "dry-run": { type: "boolean" },
       remove: { type: "boolean" }, force: { type: "boolean" }, root: { type: "string" }, help: { type: "boolean", short: "h" },
@@ -39,7 +39,7 @@ function options(argv) {
 }
 
 function validateId(id) {
-  if (!id) fail("Give the tool id first, for example: node scripts/new-tool.mjs note-cleaner --kind drawer ...");
+  if (!id) fail("Give the tool id first, for example: node scripts/new-tool.mjs note-cleaner --title ...");
   if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.length > 40)
     fail(`"${id}" is not a kebab-case id. Use lowercase letters, digits and single hyphens, starting with a letter.`);
   if (RESERVED.has(id)) fail(`"${id}" is a reserved site path. Pick another id.`);
@@ -66,8 +66,6 @@ function words(text) {
 }
 
 function buildOptions(id, v) {
-  const kind = v.kind || "drawer";
-  if (kind !== "drawer") fail("--kind must be drawer.");
   const title = v.title?.trim();
   if (!title) fail("--title is required, for example --title \"Note Cleaner\".");
   if (/["\\`]/.test(title)) fail("--title cannot contain quotes, backslashes or backticks.");
@@ -84,7 +82,7 @@ function buildOptions(id, v) {
   const keywords = (v.keywords || words(id.replaceAll("-", " ") + " " + title + " " + does).join(" ")).trim();
   if (!keywords) fail("--keywords is empty.");
   return {
-    id, snake: id.replaceAll("-", "_"), kind, title, does, accepts, category, related, keywords,
+    id, snake: id.replaceAll("-", "_"), title, does, accepts, category, related, keywords,
     model: v.model?.trim() || "Placeholder",
     example: (v.example || does).trim(),
     text: !!v.text,
@@ -93,12 +91,6 @@ function buildOptions(id, v) {
 
 const count = (text, needle) => text.split(needle).length - 1;
 const preview = (text) => text.trim().split("\n")[0].slice(0, 100);
-
-function bump(src, e, delta) {
-  const matches = src.match(new RegExp(e.count.source, "g")) || [];
-  if (matches.length !== 1) fail(`${e.file}: pattern for ${e.why} ${matches.length ? "matches more than once" : "not found"}: ${e.count}. Update scripts/new-tool/plan.mjs.`);
-  return src.replace(e.count, (whole, n) => whole.replace(n, String(Number(n) + delta)));
-}
 
 // Read each touched file once, apply every edit in memory, then write.
 function applyEdits(root, edits) {
@@ -110,10 +102,6 @@ function applyEdits(root, edits) {
       changed.set(path, readFileSync(path, "utf8"));
     }
     const src = changed.get(path);
-    if (e.count) {
-      changed.set(path, bump(src, e, +1));
-      continue;
-    }
     const n = count(src, e.anchor);
     if (n !== 1)
       fail(`${e.file}: anchor for ${e.why} ${n ? `occurs ${n} times` : "not found"}: ${JSON.stringify(e.anchor)}. Update scripts/new-tool/plan.mjs.`);
@@ -130,10 +118,6 @@ function removeEdits(root, edits, force) {
     if (!existsSync(path)) { skipped.push(`${e.file} (missing)`); continue; }
     if (!changed.has(path)) changed.set(path, readFileSync(path, "utf8"));
     const src = changed.get(path);
-    if (e.count) {
-      changed.set(path, bump(src, e, -1));
-      continue;
-    }
     // Prefer the exact spot next to its anchor. Fall back to a unique copy elsewhere.
     const joined = e.where === "after" ? e.anchor + e.text : e.text + e.anchor;
     if (count(src, joined) === 1) changed.set(path, src.replace(joined, e.anchor));
@@ -203,9 +187,9 @@ function generate(root, o, dry) {
   const p = plan(o);
   for (const f of p.files) if (existsSync(join(root, f.file))) fail(`${f.file} already exists.`);
   const changed = applyEdits(root, p.edits); // validates every anchor before anything is written
-  console.log(`${dry ? "Would create" : "Creating"} ${o.kind} "${o.id}" (${o.title})`);
+  console.log(`${dry ? "Would create" : "Creating"} "${o.id}" (${o.title})`);
   for (const f of p.files) console.log(`  new   ${f.file}  (${f.why})`);
-  for (const e of p.edits) console.log(`  edit  ${e.file}  ${e.why}: ${e.count ? "add one" : preview(e.text)}`);
+  for (const e of p.edits) console.log(`  edit  ${e.file}  ${e.why}: ${preview(e.text)}`);
   if (dry) return console.log("\nDry run: nothing written.");
   for (const f of p.files) {
     mkdirSync(dirname(join(root, f.file)), { recursive: true });
@@ -223,7 +207,7 @@ function remove(root, id, dry, force) {
   const p = plan(o);
   const { changed, skipped } = removeEdits(root, p.edits, force);
   const doomed = [...p.files.map((f) => f.file), ...derivedFiles(id)].filter((f) => existsSync(join(root, f)));
-  console.log(`${dry ? "Would remove" : "Removing"} ${o.kind} "${id}"`);
+  console.log(`${dry ? "Would remove" : "Removing"} "${id}"`);
   for (const f of doomed) console.log(`  delete  ${f}`);
   for (const e of p.edits) console.log(`  revert  ${e.file}  ${e.why}`);
   for (const s of skipped) console.log(`  skipped ${s}`);

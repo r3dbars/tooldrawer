@@ -14,12 +14,12 @@ import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const script = join(repo, "scripts/new-tool.mjs");
-const drawer = ["paper-lantern", "--kind", "drawer", "--title", "Paper Lantern", "--does",
+const drawer = ["paper-lantern", "--title", "Paper Lantern", "--does",
   "Pick a short story and get a TXT copy back.", "--text"];
 
 // Every file a drawer tool can edit, plus the folders new files land in.
 const touched = [...new Set(
-  plan({ id: "x", snake: "x", kind: "drawer", title: "X", does: "X.", accepts: "text",
+  plan({ id: "x", snake: "x", title: "X", does: "X.", accepts: "text",
     category: "Text", related: "cutout", keywords: "x", model: "X", example: "X", text: true })
     .edits.map((e) => e.file))];
 
@@ -99,7 +99,7 @@ test("a drawer lands in every contract list and --remove restores each file byte
   }
 });
 
-test("every kind and category the help offers works, and the app's categories are all there", (t) => {
+test("every input and category the help offers works, and the app's categories are all there", (t) => {
   const root = copyRepo();
   try {
     const help = run(root, ["--help"]).out;
@@ -107,9 +107,9 @@ test("every kind and category the help offers works, and the app's categories ar
     const chips = TOOL_CATEGORIES.slice(1).map((c) => c.label);
     assert.deepEqual(chips.filter((label) => !offered("category").includes(label)), []);
     t.mock.method(console, "log", () => {});
-    for (const kind of offered("kind")) for (const accepts of offered("accepts")) for (const category of offered("category"))
-      assert.doesNotThrow(() => main(["paper-lantern", "--kind", kind, "--accepts", accepts, "--category", category, "--title", "Paper Lantern",
-        "--does", "Fold a lantern.", "--dry-run", "--root", root]), `--kind ${kind} --accepts ${accepts} --category ${category}`);
+    for (const accepts of offered("accepts")) for (const category of offered("category"))
+      assert.doesNotThrow(() => main(["paper-lantern", "--accepts", accepts, "--category", category, "--title", "Paper Lantern",
+        "--does", "Fold a lantern.", "--dry-run", "--root", root]), `--accepts ${accepts} --category ${category}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -201,10 +201,10 @@ test("bad input fails loudly with the reason and changes nothing", () => {
   const root = copyRepo();
   try {
     const before = snapshot(root);
-    assert.match(run(root, ["Paper_Lantern", "--kind", "drawer", "--title", "X", "--does", "X."]).out, /not a kebab-case id/);
-    assert.match(run(root, ["docs", "--kind", "drawer", "--title", "X", "--does", "X."]).out, /reserved/);
-    assert.match(run(root, ["cutout", "--kind", "drawer", "--title", "X", "--does", "X."]).out, /already used/);
-    assert.match(run(root, ["paper-lantern", "--kind", "tab", "--title", "X", "--does", "X."]).out, /--kind must be/);
+    assert.match(run(root, ["Paper_Lantern", "--title", "X", "--does", "X."]).out, /not a kebab-case id/);
+    assert.match(run(root, ["docs", "--title", "X", "--does", "X."]).out, /reserved/);
+    assert.match(run(root, ["cutout", "--title", "X", "--does", "X."]).out, /already used/);
+    assert.match(run(root, ["paper-lantern", "--accepts", "tab", "--title", "X", "--does", "X."]).out, /--accepts must be one of/);
     assert.match(run(root, ["paper-lantern", "--remove"]).out, /nothing generated to remove/);
     // A moved anchor names its file instead of guessing, and nothing is half-written.
     const examples = join(root, "src/tools/examples.js");

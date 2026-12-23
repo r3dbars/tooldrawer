@@ -84,7 +84,7 @@ ToolDrawer Pro is the paid tier. It runs large open-weight models on GPUs we ren
 Read the [component guide](component-guide.md) and [design philosophy](app-design.md). Start on a clean branch. Preview the files the generator would touch.
 
 ```sh
-npm run new-tool -- demo-tool --kind drawer --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
+npm run new-tool -- demo-tool --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
 ```
 
 Replace the example with your tool and remove `--dry-run` when ready. Review the diff. Fill in the placeholders and replace the generated search phrases with realistic requests.
