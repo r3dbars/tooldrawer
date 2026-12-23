@@ -27,6 +27,7 @@ import {
   refreshCacheInfo,
   canWriteUrl,
   syncTitle,
+  syncUrl,
   hostNotice,
   keepsRecording,
   setActiveTab,
@@ -184,6 +185,7 @@ function setupStandalone(installAddDialog) {
     const id = initialTab().id;
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     if (state.modalOpen) addDialog?.close();
+    if (keepsRecording(id)) return syncUrl(state.activeTab); // Back stays on this tool, so its address does too.
     if (id !== state.activeTab) setActiveTab(id, false, { updateUrl: false });
     syncTitle(id);
   });
@@ -288,7 +290,7 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
     home.append(...brand.childNodes);
     brand.replaceWith(home);
     home.onclick = () => {
-      if (state.activeTab === "home") return;
+      if (state.activeTab === "home" || keepsRecording("home")) return;
       state.chosePanel = true;
       state.panelRevision++;
       if (directoryBuild && state.standalone) history.pushState(null, "", "/claude/home");

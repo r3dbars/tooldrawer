@@ -1317,7 +1317,7 @@ export function createTranscribeTool({
       syncHostButton();
     },
     dispose() { cancelJob(); dropSpare(); clearAudio(); keepTake(null); engine.clear(); },
-    get isRecording() { return !!recorder || (busy && !job); },
+    get isRecording() { return !!recorder; },
     clearCache() {
       cancelJob();
       dropSpare();

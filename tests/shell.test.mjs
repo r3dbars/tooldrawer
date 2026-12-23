@@ -63,6 +63,9 @@ test("a recording in progress keeps its tool open", async t => {
     resolve({ getTracks: () => [mic], getAudioTracks: () => [mic] });
   }; }) };
   globalThis.MediaRecorder = class { start() {} stop() {} };
+  const onWindow = {};
+  window.addEventListener = (type, run) => { onWindow[type] = run; };
+  history.pushState = (data, title, address) => { location.pathname = address; };
   const { boot } = await import("../src/ui/boot.js");
   await boot(null, { syncPage() {} });
 
@@ -76,6 +79,7 @@ test("a recording in progress keeps its tool open", async t => {
   };
   const fromGuide = tool => document.getElementById("tool-guide").dispatchEvent({ type: "click", preventDefault() {},
     target: { closest: () => ({ origin: location.origin, pathname: "/" + tool }) } });
+  const fromBack = tool => { location.pathname = "/" + tool; onWindow.popstate(); };
 
   press("#tx-recBtn");
   fromSwitcher("voice");
@@ -86,14 +90,16 @@ test("a recording in progress keeps its tool open", async t => {
   press("#tx-recBtn");
   allow();
   await flush();
-  for (const leave of [fromSwitcher, fromGuide]) {
+  for (const leave of [fromSwitcher, fromGuide, fromBack]) {
     leave("voice");
-    assert.equal(state.activeTab, "transcribe", leave.name + " leaves the recording alone");
+    assert.deepEqual([state.activeTab, location.pathname], ["transcribe", "/transcribe"], leave.name + " leaves the recording alone");
     assert.equal(mic.live, true);
     assert.equal(notice.textContent, "Finish recording before switching tools.");
     notice.textContent = "";
   }
+  press("#tx-recBtn");
   fromSwitcher("voice");
+  assert.equal(state.activeTab, "transcribe", "Stop was pressed, but the sound is not there yet");
   press("#tx-cancel");
   assert.equal(notice.textContent, "", "the notice goes with the recording");
   fromGuide("voice");

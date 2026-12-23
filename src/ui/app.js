@@ -89,8 +89,7 @@ function setStatus(status) {
 }
 
 const finishFirst = "Finish recording before switching tools.";
-// On while sound is recorded. A panel's isRecording is also on while the browser asks for the microphone.
-const recording = () => appEl.classList.contains("recording");
+const recording = () => state.mountedTools.get(state.activeTab)?.isRecording;
 function setBusy(on) {
   appEl.classList.toggle("busy", Boolean(on));
   // That notice only applies until the recording is over.
@@ -194,7 +193,7 @@ export function syncTitle(tabId) {
   document.title = def?.title ? `${def.title} \u00b7 ToolDrawer` : SITE_TITLE;
 }
 
-function syncUrl(tabId) {
+export function syncUrl(tabId) {
   if (!canWriteUrl()) return;
   const def = toolById(tabId);
   if (!def?.path) return;
@@ -528,10 +527,7 @@ export function showLibrary() {
   // The standalone build uses the website home. Only chat and the focused
   // directory build mount a library inside the panel.
   if (typeof __SITE_BUILD__ !== "undefined") return;
-  if (state.mountedTools.get(state.activeTab)?.isRecording) {
-    hostNotice(finishFirst, true);
-    return;
-  }
+  if (keepsRecording("home")) return;
   stopActiveTool();
   if (state.drawerOpen) closeDrawer({ restoreFocus: false });
   let home = state.mountedTools.get("home");
