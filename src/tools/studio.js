@@ -1,7 +1,7 @@
 import { allowDownload, downloadMB } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
-import { canCompile, recordBlock } from "./capabilities.js";
+import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
 import { canEditVideo } from "./edit-video/support.js";
 import { canReframeVideo } from "./reframe-video/support.js";
@@ -27,7 +27,7 @@ export function downloadHint(tool) {
 export function inputNoun(tool) {
   const accept = String(tool.accept || "");
   if (accept.includes("audio")) return "recording";
-  if (/^video\/\*$/.test(accept)) return "video";
+  if (accept.startsWith("video/*")) return "video";
   if (/^image\//.test(accept) && !/pdf|text|csv|video/.test(accept)) return "photo";
   if (/pdf|text|\.md/.test(accept)) return "document";
   return "file";
@@ -41,6 +41,7 @@ export function privacyLine(tool) {
 // crashed can leave one behind. Look before loading the editor, which clears it.
 const leftovers = {
   "edit-video": ["edited-videos", async () => (await import("./edit-video.js")).clearLeftovers()],
+  "add-captions": ["edited-videos", async () => (await import("./edit-video.js")).clearLeftovers()],
   "reframe-video": ["reframed-videos", async () => (await import("./reframe-video.js")).clearReframeLeftovers()],
 };
 async function clearLeftovers([name, clear]) {
@@ -51,7 +52,7 @@ async function clearLeftovers([name, clear]) {
 }
 
 // Whether this browser can read and write video. Checked before a video is chosen.
-const videoSupport = { "edit-video": canEditVideo, "reframe-video": canReframeVideo };
+const videoSupport = { "edit-video": canEditVideo, "add-captions": canEditVideo, "reframe-video": canReframeVideo };
 
 // The warm worker each tool's jobs use. While the tool is open, it loads the
 // runtime and, from weights this device already cached, the model itself.
@@ -59,9 +60,10 @@ const warm = { upscale: "upscale", cutout: "cutout" };
 
 export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
-  let preparation;
+  let preparation, heldSpeech;
   let pick = el("input"), pickerTimer, warmTimer;
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
+  const videoTool = tool.category === "Video";
   const clean = tool.id === "clean-audio";
   // Telemetry: fixed control labels and counts only, never text. Never throws.
   const ctl = (id, data) => {
@@ -74,6 +76,8 @@ export function mountDrawer(tool, options) {
     // Some chat hosts silently ignore the native chooser.
     try {
       pick.click();
+      // Load the model while the person finds their file, if opening did not.
+      if (typeof __SITE_BUILD__ !== "undefined" && loadsEarly()) options.loadModel?.();
       if (clean) metric("audio_control", "pick_file", {tool: tool.id});
       if (!options.isStandalone()) {
         clearTimeout(pickerTimer);
@@ -86,6 +90,54 @@ export function mountDrawer(tool, options) {
       unavailable();
     }
   }
+  // Load this tool's model before there is a file, for the website's model
+  // line (model-note.js). A job joins this load, and closing the tool stops it.
+  // savedOnly: read the copy on this device and download nothing. Resolves true,
+  // false when the model did not start, or undefined when it was not tried.
+  const preloadModel = typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
+    const key = warm[tool.id];
+    const captions = tool.id === "add-captions";
+    if (job || preparation || (!clean && !key && !captions) || !canCompile()) return;
+    if (captions && (savedOnly || !canEditVideo())) return;
+    const controller = new AbortController();
+    const pending = preparation = { controller, report };
+    // A job that joined still needs this load. It has a Cancel of its own.
+    const cancel = () => job || controller.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    const ctx = {
+      tool, signal: controller.signal, preloadOnly: true, savedOnly,
+      status(_message, _fraction, transfer) {
+        if (transfer && !controller.signal.aborted) pending.report(pending.latest = transfer);
+      },
+    };
+    pending.task = (async () => {
+      if (captions) {
+        const { preloadCaptions } = await import("./edit-video/captions.js");
+        const { held } = await preloadCaptions(ctx);
+        ctx.signal.throwIfAborted();
+        // An in-memory copy is ready only until consumed or the tool closes.
+        if (held.size) {
+          heldSpeech = held;
+          return;
+        }
+      } else if (clean) {
+        const audio = await import("./sound.js");
+        ctx.signal.throwIfAborted();
+        await audio.prepareNoise(ctx);
+      } else {
+        const { preload } = await import("./inference.js");
+        ctx.signal.throwIfAborted();
+        hold(key);
+        await preload(ctx, key);
+      }
+      return !controller.signal.aborted || undefined;
+    })().catch(() => controller.signal.aborted ? undefined : false);
+    try { return await pending.task; }
+    finally {
+      signal.removeEventListener("abort", cancel);
+      if (preparation === pending) preparation = null;
+    }
+  };
   const studio = el("div", "studio"),
     hero = clean ? actionKey(tool.pick, { primary: true }) : button("", choose),
     face = el("div", clean ? "intake clean-intake" : "intake"),
@@ -95,6 +147,8 @@ export function mountDrawer(tool, options) {
     cancel = button("Cancel", () => {
       ctl("studio.cancel");
       stop();
+      // Cancel hides itself. Keep keyboard focus on the next step.
+      (retry.hidden ? hero : retry).focus({preventScroll:true});
     }),
     retry = button("Retry", null),
     clear = button("Start over", clean ? () => {
@@ -103,11 +157,14 @@ export function mountDrawer(tool, options) {
       hero.focus();
     } : () => {
       ctl("studio.start_over");
-      ifDiscarded("Start over", reset);
+      ifDiscarded("Start over", () => {
+        reset();
+        hero.focus();
+      });
     });
   pick.type = "file";
   pick.accept = tool.accept;
-  pick.multiple = false;
+  pick.multiple = !!tool.multiple;
   pick.hidden = true;
   // Retry's onclick changes with each failure; count the press here. Clean
   // Audio already records its file choice as audio_control pick_file, and a
@@ -152,9 +209,11 @@ export function mountDrawer(tool, options) {
   // unsaved: set by a result that holds edits, through ctx.guard.
   let job, unsaved, asking = false, tidied = false,
     urls = [],
-    disposers = [];
+    disposers = [],
+    brief;
   const view = () => {
     const busy = !!job;
+    if (!busy) brief = clearTimeout(brief);
     retry.hidden = busy || !retry.onclick;
     head.hidden = !face.hidden && retry.hidden;
     progress.hidden = cancel.hidden = !busy;
@@ -167,7 +226,7 @@ export function mountDrawer(tool, options) {
       face.setAttribute("aria-busy", busy);
     }
     info.hidden = !busy && !notice.textContent;
-    activity.hidden = info.hidden && retry.hidden;
+    activity.hidden = !!brief || (info.hidden && retry.hidden);
     // Plain text: the shell builds the status line with textContent.
     onStatus(busy ? "Working on this device" : privacyLine(tool));
   };
@@ -310,6 +369,13 @@ export function mountDrawer(tool, options) {
     };
     if (!reporting()) ctx.measure = undefined;
     ctx.status("Opening locally…");
+    // On the website a GPU can finish a photo in a tenth of a second. Progress
+    // that comes and goes that fast only flashes and moves the page twice, so
+    // give a job a moment first. A message or a download already on screen stays.
+    if (meter && activity.hidden && !preparation) brief = setTimeout(() => {
+      brief = 0;
+      view();
+    }, 300);
     view();
     try {
       await work(ctx);
@@ -385,7 +451,7 @@ export function mountDrawer(tool, options) {
   // via: how the files arrived when the caller knows (drop, paste, prefill, other).
   const acceptFiles = (files, sample = false, pasted = false, again = false, via) => {
     if (!canOpen()) return;
-    if (typeof __SITE_BUILD__ !== "undefined" && (clean || warm[tool.id]) && !allowDownload(tool.id)) return;
+    if (typeof __SITE_BUILD__ !== "undefined" && (clean || videoTool || warm[tool.id]) && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
@@ -411,8 +477,12 @@ export function mountDrawer(tool, options) {
         fileName.textContent = files[0].name;
       }
       // A file chosen mid-download takes over the same worker and progress.
-      const pending = preparation;
-      if (pending) {
+      const pending = typeof __SITE_BUILD__ !== "undefined" && preparation;
+      if (pending && tool.id === "add-captions" && files.length > 1) {
+        // A video paired with timed words needs no transcription.
+        pending.controller.abort();
+      } else if (pending) {
+        ctx.warm = false;
         const stop = () => pending.controller.abort();
         ctx.signal.addEventListener("abort", stop, { once: true });
         pending.report = transfer => {
@@ -436,6 +506,13 @@ export function mountDrawer(tool, options) {
           return (await import("./edit-video.js")).run(ctx, files);
         case "reframe-video":
           return (await import("./reframe-video.js")).runReframe(ctx, files);
+        case "add-captions":
+          if (heldSpeech) ctx.takeSpeech = () => {
+            const files = heldSpeech;
+            heldSpeech = undefined;
+            return files;
+          };
+          return (await import("./edit-video/captions.js")).runCaptions(ctx, files);
         default:
           throw Object.assign(new Error("Unsupported tool."), { code: "not_supported" });
       }
@@ -492,40 +569,11 @@ export function mountDrawer(tool, options) {
   });
   view();
   return {
+    get modelReady() { return !!heldSpeech; },
     get modelBusy() { return !!job; },
-    async preloadModel(report, signal) {
-      const key = warm[tool.id];
-      if (job || preparation || (!clean && !key) || !canCompile()) return;
-      const controller = new AbortController();
-      const pending = preparation = { controller, report };
-      const cancel = () => controller.abort();
-      signal.addEventListener("abort", cancel, { once: true });
-      const ctx = {
-        tool, signal: controller.signal, preloadOnly: true,
-        status(_message, _fraction, transfer) {
-          if (transfer && !controller.signal.aborted) pending.report(pending.latest = transfer);
-        },
-      };
-      pending.task = (async () => {
-        if (clean) {
-          const audio = await import("./sound.js");
-          ctx.signal.throwIfAborted();
-          await audio.prepareNoise(ctx);
-        } else {
-          const { infer } = await import("./inference.js");
-          ctx.signal.throwIfAborted();
-          hold(key);
-          await infer(ctx, key);
-        }
-        return !ctx.signal.aborted;
-      })().catch(() => false);
-      try { return await pending.task; }
-      finally {
-        signal.removeEventListener("abort", cancel);
-        if (preparation === pending) preparation = null;
-      }
-    },
+    preloadModel,
     async releaseModel() {
+      heldSpeech = undefined;
       clearTimeout(warmTimer);
       activation++;
       const key = warm[tool.id];
@@ -567,6 +615,7 @@ export function mountDrawer(tool, options) {
     },
     dispose: reset,
     onDeactivate() {
+      heldSpeech = undefined;
       preparation?.controller.abort();
       activation++;
       clearTimeout(pickerTimer);

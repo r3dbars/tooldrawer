@@ -20,7 +20,7 @@ The default run includes six jobs. For one of them, replace `all` with `voice`, 
 
 Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
 
-### Edit Video
+### Remove Fillers & Pauses
 
 Run `QA_PORT=8979 npm run bench:models -- --run edit-video --repeat 5 --shipped` separately after building the UI. Each repeat starts a fresh Chrome profile and downloads about 580 MB. This lets the later analyses in that repeat reuse the large model in normal browser storage. The video task has a 30-minute deadline per repeat.
 
@@ -40,11 +40,31 @@ The stored noise came from a private snapshot of the unfinished branch, so its c
 
 ### What the benchmark cannot measure
 
-`bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Transcribe run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download (about 38.9 MB, against 65.9 MB through the earlier page loader). What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, the engine runs on the CPU (`gpu: false`) in one thread except for Edit Video, which can use multiple threads, and Extract Text reads without writing Tesseract's language file to IndexedDB. Candidates (Kitten, Tesseract Fast, Whisper, MODNet) and RNNoise keep their own page loaders, which call `installDelivery` without the compact decoder.
+`bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Transcribe run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download (about 38.9 MB, against 65.9 MB through the earlier page loader). What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, the engine runs on the CPU (`gpu: false`) in one thread except for Remove Fillers & Pauses, which can use multiple threads, and Extract Text reads without writing Tesseract's language file to IndexedDB. Candidates (Kitten, Tesseract Fast, Whisper, MODNet) and RNNoise keep their own page loaders, which call `installDelivery` without the compact decoder.
 
 So **for candidates, cold bytes cannot show savings from compact or gzip delivery**. Treat their column as upstream bytes for the adapter, not what a user downloads. To measure delivery, test through the app: [kokoro-compact.spec.mjs](../tests/qa/kokoro-compact.spec.mjs) checks the compact download and its fallback, and the [gzip delivery benchmark](#gzip-delivery-benchmark) times transfers. Use `bench:models` for quality and compute time only.
 
 A lossy model (quantized, pruned or re-encoded) also needs more than this small fixture set. Judge it on held-out inputs that were not used to tune it, compared pair by pair with the shipped file. See [model compression](model-compression.md).
+
+### What a person waits for on the website
+
+[`web-latency.mjs`](../scripts/bench/web-latency.mjs) times the real app in installed desktop Chrome with its real GPU. For each tool it records when the page is ready, the first result on a later visit, repeats in the same tab, how long the page was blocked and a hash of the transcript or picture. It does not hash audio.
+
+```sh
+npm run dev -- --port 8961            # in another terminal
+node scripts/bench/web-latency.mjs --base http://127.0.0.1:8961 --label new
+node scripts/bench/web-latency.mjs --tools cutout --input cutout=photo.jpg --cold --choose 4000 --label choose
+node scripts/bench/web-latency.mjs --tools voice --pause 1000 --label pause
+```
+
+Results go to `dist/web-latency/<label>.json`. Each tool gets a new browser profile, and its first visit fills the caches. Use synthetic files.
+
+- **`--cold`** also reports that first visit. It includes every model download over the real network.
+- **`--choose <ms>`** presses Choose, takes that long to pick the file, and times the wait from the pick. With `--cold` it shows how much of the download the picker hides. The image tools and Audio Enhancer need an `--input` file for it. Without one they open the sample and ignore the option. Speech to Text uses its bundled clip. Text to Speech has no Choose.
+- **`--pause <ms>`** is for Text to Speech: the time between writing a script and pressing Play. The default is 0, which presses Play before any early speech exists. Rendering starts after a 400 ms pause, so allow about 1000.
+- **`--off webgpu`** hides the GPU, to time the CPU path of the same build.
+
+**Compare timings only from the same machine and the same hour.** They move with whatever else the machine and network are doing. On December 22, 2026 one unchanged build, measured twice six minutes apart on the shared M5 Max, gave Audio Enhancer repeat medians of 287 and 503 ms. Serve the old and new builds on two ports and alternate them for at least three rounds. Report the medians and the spread. Do not compare a new run with a number on this page. Output hashes, bytes and request counts do not depend on load, so prefer them where they answer the question.
 
 ## Measurements
 
@@ -321,7 +341,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 
 <!-- metric-bar:start (generated by node scripts/bench/metric-bar.mjs --write) -->
 
-7 of 7 tools meet the bar.
+8 of 8 tools meet the bar.
 
 | Tool | Task(s) | Tiers measured (hard in bold) | Gates | Shipped adapter | Shared module (import check only) | Noise n | Status |
 | --- | --- | --- | ---: | --- | --- | ---: | --- |
@@ -330,6 +350,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 | clean-audio | cleanup | cleanup:0db, **cleanup:10db** | 1 | rnnoise | voice-mix.js | 5 | Meets the bar |
 | cutout | cutout, cutout-hard | cutout, cutout-hard:hair, **cutout-hard:hair-busy**, cutout-hard:pet-flat | 4 | ormbg, ormbg | inference.js | 5 | Meets the bar |
 | edit-video | edit-video | edit-video:clean, edit-video:leave-alone, **edit-video:noisy-pair** | 7 | cohere-nano | analyze.js, cuts.js, edits.js | 5 | Meets the bar |
+| add-captions | add-captions | add-captions:clean, **add-captions:noisy** | 2 | cohere-words | analyze.js | 5 | Meets the bar |
 | reframe-video | reframe-video | reframe-video:clean, **reframe-video:hard**, **reframe-video:walk** | 7 | framing-planner | planner.js | 5 | Meets the bar |
 | upscale | upscale | upscale:shapes, **upscale:text** | 2 | espcn | photo-detail.js | 5 | Meets the bar |
 
@@ -383,11 +404,11 @@ Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heav
 - **FP32 or FP16 on WASM.** 9.6–10.6 s, so no faster. Both downloads are larger.
 - **q8 WASM with cross-origin isolation.** Two threads take 5.4 s and four take 2.9 s, with byte-identical masks. The website sends the COOP and COEP headers this needs, and uses up to 4 threads on computers since December 21, 2026. In the page, a 1200 × 900 photo went from 4.4 s to 2.4 s (medians of 6, same PNG bytes). Chat hosts may not isolate the embedded panel, which then runs one thread.
 - **WebGPU.** q8 takes 10.7 s because `ConvInteger` falls back to the CPU. FP32 takes 62–82 ms and FP16 51–57 ms after a first run of about 470 ms. Mask IoU against q8 is 0.998–0.9999, with a maximum alpha difference of 12–22 and 108 on one ambiguous synthetic image.
-- **A float graph rebuilt from the shipped q8 weights.** Replacing each `DynamicQuantizeLinear`, `ConvInteger`, `Cast` and `Mul` chain with a `Conv` on dequantized weights keeps the 44 MB download. It takes 63–93 ms on WebGPU, unchanged on WASM, and uses about 176 MB of weights in memory. IoU against q8 is 0.9984–0.99999, with a maximum alpha difference of 5–9 and 104 on the same ambiguous image. WASM produces the same mask, so the difference comes from dropping activation quantization, not from the GPU. Shipping it needs the WebGPU runtime build, a WASM fallback and checks on phones.
+- **A float graph rebuilt from the shipped q8 weights.** Replacing each `DynamicQuantizeLinear`, `ConvInteger`, `Cast` and `Mul` chain with a `Conv` on dequantized weights keeps the 44 MB download. It takes 63–93 ms on WebGPU, unchanged on WASM, and uses about 176 MB of weights in memory. IoU against q8 is 0.9984–0.99999, with a maximum alpha difference of 5–9 and 104 on the same ambiguous image. WASM produces the same mask, so the difference comes from dropping activation quantization, not from the GPU. Background Remover does this on website computers, added December 22, 2026 ([how it chooses](local-runtime-plan.md#how-background-remover-picks-gpu-or-cpu-exists)).
 
-**What a desktop GPU path would save after the move to 4 threads.** Measured December 21, 2026 in desktop Chrome 159 on the shared M5 Max, medians of 5 fresh workers per path in alternating order, with a synthetic 1200 × 900 photo and files already saved. The GPU path ran the rebuilt float graph as a prepared file. It is not in the app.
+**What a desktop GPU path saves over 4 threads.** Measured before it was built, on December 21, 2026 in desktop Chrome 159 on the shared M5 Max, medians of 5 fresh workers per path in alternating order, with a synthetic 1200 × 900 photo and files already saved. The GPU path ran the rebuilt float graph as a prepared file. The app rebuilds it in the worker instead and checks the GPU with a drawn figure first, so its own times differ.
 
-| Step | CPU, 4 threads (shipped) | WebGPU |
+| Step | CPU, 4 threads | WebGPU |
 | --- | ---: | ---: |
 | Session | 177 ms (162–232) | 480 ms (425–523) |
 | First photo, PNG included | 2,348 ms (2,203–2,524) | 176 ms (170–193) |
@@ -395,7 +416,14 @@ Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heav
 | Next photo | 2,314 ms (2,215–2,468) | 158 ms (152–174) |
 | Compressed runtime download | 2.70 MB | 5.56 MB |
 
-So it would save about 1.9 s on the first photo and 2.2 s on each one after it. The first session in a new browser profile took 1.4 s on the GPU and 0.9 s on the CPU (one run each). Rebuilding the graph in the worker would add about 0.1 s (scaling 44 million weights and checking the result's hash, timed in Node). On this one photo the mask IoU was 0.99997 with a maximum alpha difference of 6. Still needed before shipping: the held-out photos, a CPU fallback and a physical phone. Chat panels, which usually run one thread, would gain the most where the host allows WebGPU.
+That is about 1.9 s less on the first photo and 2.2 s less on each one after it. The first session in a new browser profile took 1.4 s on the GPU and 0.9 s on the CPU (one run each). Rebuilding the graph in the worker adds about 0.1 s (scaling 44 million weights and checking the result's hash, timed in Node). On this one photo the mask IoU was 0.99997 with a maximum alpha difference of 6. No run on the held-out photos or a physical phone is recorded here. Phones and chat panels stay on the CPU. Chat panels, which usually run one thread, would gain the most where the host allows WebGPU.
+
+## GPU and runtime checks that changed nothing
+
+Checked again in December 2026. The raw runs are not in the repo, so treat the times as approximate.
+
+- **Speech to Text stays on the CPU.** A 25 s chunk took about 500 ms with q8 on WASM and about 620 ms with FP32 on WebGPU.
+- **Kokoro stays on its pinned runtime.** A newer ONNX Runtime did not make it faster.
 
 ## Background Remover model candidates
 
@@ -485,11 +513,13 @@ On December 20 we filtered just the added signal at 350 Hz to keep low hum out o
 
 A 30-minute file took 114 s in desktop Chrome under the same load, and the saved WAV was exactly 1,800.0 s. The CLI used about 1.5 GB of memory for it.
 
+That time predates the denoiser's [SIMD layer](local-runtime-plan.md#the-denoisers-simd-layer-exists), added December 22, 2026: about 2.7 times faster in the browser, with the same output bits. The CLI and local MCP use it too. In five alternating rounds on a busy Mac, `clean_audio` on 45-second, 5-minute and 12-minute files took about 2.4 times less time, with matching WAV hashes.
+
 ## Photo Upscaler and Note Sorter
 
 These tools use pinned, unmodified publisher files in the [compact worker](../src/tools/compact-worker.js). The [public notices](../public/licenses/compact.txt) include the MIT notice and a reference to the Apache license. No new model binaries are distributed in the app. The first run also downloads ONNX Runtime Web and, for notes, the tokenizer library. Model sizes below exclude runtime code.
 
-- [ESPCN from ONNX Model Zoo](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3) is Apache-2.0. The 240,078-byte graph takes a fixed 224 × 224 luminance tile and produces 672 × 672 pixels. One worker processes a tile at a time and discards an eight-pixel input halo. The 600,000-pixel input cap bounds output to 5.4 MP. At the limit each RGBA buffer takes 21.6 MB and multiple buffers coexist during comparison and export.
+- [ESPCN from ONNX Model Zoo](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3) is Apache-2.0. The 240,078-byte graph takes a fixed 224 × 224 luminance tile and produces 672 × 672 pixels. One worker processes a tile at a time and discards an eight-pixel input halo. A change on December 22, 2026 lets it use up to four threads on an isolated page, about 3 to 5 times sooner with the same pixels. The 600,000-pixel input cap bounds output to 5.4 MP. At the limit each RGBA buffer takes 21.6 MB and multiple buffers coexist during comparison and export.
 - [TaylorAI BGE Micro v2](https://huggingface.co/TaylorAI/bge-micro-v2/tree/3edf6d7de0faa426b09780416fe61009f26ae589) is MIT. The quantized graph is 17,409,774 bytes plus 713,225 bytes of tokenizer data. English lines are embedded individually with mean pooling. Average-link clustering uses a heuristic cosine threshold of 0.58. Changing the count reuses the vectors. Up to 120 lines and 30,000 characters bound computation. Group headings come from the source words.
 
 A desktop Chrome run with touch and a 390 × 844 viewport took 1.34 s to enlarge the drawer thumbnail and 0.83 s after reload. Grouping the nine sample notes took 2.38 s and 0.37 s after reload, including opening the sample. One context ran both tools in that order, so the second tool could reuse runtime code. These single observations are provisional. Physical phone memory, speed and battery usage are unmeasured.

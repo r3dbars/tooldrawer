@@ -33,6 +33,7 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/subtitle-cues.js", "packages/tooldrawer/src/shared/subtitle-cues.js"],
   ["src/tools/pauses.js", "packages/tooldrawer/src/shared/pauses.js"],
   ["src/tools/voice-mix.js", "packages/tooldrawer/src/shared/voice-mix.js"],
+  ["src/tools/denoise-simd.js", "packages/tooldrawer/src/shared/denoise-simd.js"],
   ["src/tools/formats.js", "packages/tooldrawer/src/shared/formats.js"],
   ["src/tools/tool-names.js", "packages/tooldrawer/src/shared/tool-names.js"],
   ["src/connectors.js", "packages/tooldrawer/src/shared/connectors.js"],

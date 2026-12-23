@@ -7,6 +7,7 @@ import { bundledRnnoise } from "../core/model-identity.mjs";
 import { clock, openAudio, SampleQueue, toPcm16, writeMonoWav } from "../core/audio.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
+import { loadDenoiser } from "../shared/denoise-simd.js";
 import { joinPiece, pauseMeter } from "../shared/pauses.js";
 import { keepVoice } from "../shared/voice-mix.js";
 
@@ -23,39 +24,41 @@ const BLOCK_SAMPLES = 20 * SAMPLE_RATE;
 
 let rnnoiseModelPromise = null;
 
+// @shiguredo/rnnoise-wasm@2025.1.5 is compiled with Emscripten -sENVIRONMENT=web,worker
+// and checks for `window` or `WorkerGlobalScope` synchronously on startup, even though
+// its WASM binary is base64-inlined and requires no browser APIs or network fetches.
+function startRnnoise() {
+  const needsGlobalShim =
+    typeof globalThis.window !== "object" &&
+    typeof globalThis.WorkerGlobalScope === "undefined";
+  const hadOwnWorkerGlobalScope =
+    needsGlobalShim && Object.prototype.hasOwnProperty.call(globalThis, "WorkerGlobalScope");
+  const previousDescriptor = hadOwnWorkerGlobalScope
+    ? Object.getOwnPropertyDescriptor(globalThis, "WorkerGlobalScope")
+    : undefined;
+
+  if (needsGlobalShim) {
+    globalThis.WorkerGlobalScope = class WorkerGlobalScope {};
+  }
+
+  try {
+    return Rnnoise.load();
+  } finally {
+    if (needsGlobalShim) {
+      if (hadOwnWorkerGlobalScope && previousDescriptor) {
+        Object.defineProperty(globalThis, "WorkerGlobalScope", previousDescriptor);
+      } else {
+        delete globalThis.WorkerGlobalScope;
+      }
+    }
+  }
+}
+
 async function loadRnnoiseModel() {
   if (!rnnoiseModelPromise) {
     rnnoiseModelPromise = (async () => {
-      // @shiguredo/rnnoise-wasm@2025.1.5 is compiled with Emscripten -sENVIRONMENT=web,worker
-      // and checks for `window` or `WorkerGlobalScope` synchronously on startup, even though
-      // its WASM binary is base64-inlined and requires no browser APIs or network fetches.
-      const needsGlobalShim =
-        typeof globalThis.window !== "object" &&
-        typeof globalThis.WorkerGlobalScope === "undefined";
-      const hadOwnWorkerGlobalScope =
-        needsGlobalShim && Object.prototype.hasOwnProperty.call(globalThis, "WorkerGlobalScope");
-      const previousDescriptor = hadOwnWorkerGlobalScope
-        ? Object.getOwnPropertyDescriptor(globalThis, "WorkerGlobalScope")
-        : undefined;
-
-      if (needsGlobalShim) {
-        globalThis.WorkerGlobalScope = class WorkerGlobalScope {};
-      }
-
-      let loadPromise;
-      try {
-        loadPromise = Rnnoise.load();
-      } finally {
-        if (needsGlobalShim) {
-          if (hadOwnWorkerGlobalScope && previousDescriptor) {
-            Object.defineProperty(globalThis, "WorkerGlobalScope", previousDescriptor);
-          } else {
-            delete globalThis.WorkerGlobalScope;
-          }
-        }
-      }
-
-      const model = await loadPromise;
+      // Same samples as the package alone, sooner. Each start gets the shim, a second try too.
+      const model = await loadDenoiser({ load: startRnnoise });
       if (model.frameSize !== FRAME_SIZE) {
         throw new Error(
           `Unexpected RNNoise frame size: expected ${FRAME_SIZE}, got ${model.frameSize}`,

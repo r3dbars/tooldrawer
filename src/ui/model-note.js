@@ -2,7 +2,7 @@ import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
-import { automatic, deferModel, downloadMB, compactBucket, noiseKey, noisePath, reframeBucket, videoBucket } from "../tools/model-storage.js";
+import { automatic, deferModel, downloadMB, slow, compactBucket, noiseKey, noisePath, reframeBucket, videoBucket } from "../tools/model-storage.js";
 
 // Typical model transfers. The upscaler includes the local browser runtime.
 const models = {
@@ -38,6 +38,9 @@ const models = {
     name: "Real-ESRGAN General x4v3", repo: webUpscaler.repo,
     compact: true,
   },
+  "add-captions": {
+    name: "Cohere Transcribe 2 Nano", repo: "onnx-community/cohere-transcribe-2.0-nano-ONNX",
+  },
   "edit-video": {
     name: "Cohere Transcribe 2 Nano", repo: "onnx-community/cohere-transcribe-2.0-nano-ONNX",
   },
@@ -56,8 +59,8 @@ const models = {
 // Each video tool needs every file in its own bucket: its models come from
 // several repositories. The list loads only once something has been saved, so
 // other tools never fetch it.
-async function storedVideo(bucket, remove) {
-  if (remove) await caches.delete(bucket);
+async function storedVideo(bucket, remove, speechOnly = false) {
+  if (remove && !speechOnly) await caches.delete(bucket);
   if (!await caches.has(bucket)) return { ready: false, any: false };
   const saved = new Set((await (await caches.open(bucket)).keys()).map(r => r.url));
   if (!saved.size) return { ready: false, any: false };
@@ -66,12 +69,20 @@ async function storedVideo(bucket, remove) {
   const files = typeof __SITE_BUILD__ !== "undefined" && __SITE_BUILD__ &&
     await (bucket === reframeBucket ? import("../tools/reframe-video/assets.js").then(m => m.REFRAME_ASSETS)
       : import("../tools/edit-video/assets.js").then(m => m.VIDEO_ASSETS)).catch(() => null);
-  return { ready: !!files && files.every(file => saved.has(file.url)), any: true };
+  const required = speechOnly ? files?.filter(f => f.path.startsWith("nano/")) : files;
+  if (remove && required) {
+    const cache = await caches.open(bucket);
+    await Promise.all(required.map(f => cache.delete(f.url)));
+    return { ready: false, any: false };
+  }
+  return { ready: !!required?.length && required.every(f => saved.has(f.url)),
+    any: !speechOnly || !!required?.some(f => saved.has(f.url)) };
 }
 
 // Match complete repository prefixes, including their trailing slash. Several
 // tools share each bucket, and a model can have multiple cached revisions.
 async function stored(model, remove = false) {
+  if (model === models["add-captions"]) return storedVideo(videoBucket, remove, true);
   if (model === models["edit-video"]) return storedVideo(videoBucket, remove);
   if (model === models["reframe-video"]) return storedVideo(reframeBucket, remove);
   const buckets = [model.compact ? compactBucket : "transformers-cache"];
@@ -110,13 +121,22 @@ function modelLink(item, label) {
   return a;
 }
 
-let stop, refresh, cancelOpen, noiseReady = false;
+let stop, refresh, cancelOpen, load, noiseReady = false;
+// The open tool's model did not start, so a saved copy is not a ready one.
+let failed = false;
+// Opening a tool loads its model: quietly from a saved copy, or as a download
+// with progress and Cancel. Choose starts it here too, if opening did not. So
+// there is one load, whichever comes first, and the job joins it.
+export function loadModel() {
+  load?.(true);
+}
 export function stopModelDownloads() {
   cancelOpen?.();
   for (const key of Object.keys(downloadMB)) deferModel(key);
 }
 
 export function refreshModelNote(loadedTool) {
+  if (loadedTool) failed = false;
   if (loadedTool === "clean-audio") noiseReady = true;
   if (loadedTool === "cleared") noiseReady = false;
   refresh?.();
@@ -148,7 +168,8 @@ export function showModelNote(id, bar, instance) {
   panel.hidden = true;
   bar.before(panel);
   let current, selected, deleting = false, revision = 0, firstLink = title;
-  let timer, running, attempted = false, prepared = false;
+  failed = false;
+  let timer, running, attempted = false, prepared = false, saved = false;
   function end() {
     clearTimeout(timer);
     const controller = running;
@@ -167,23 +188,41 @@ export function showModelNote(id, bar, instance) {
     cancelOpen();
     firstLink.focus({ preventScroll: true });
   };
-  async function start() {
-    const tool = instance();
-    if (attempted || document.hidden || deleting || !note.isConnected || !tool?.preloadModel ||
-        tool.modelBusy || tool.modelReady || !automatic(selected, navigator.connection, navigator.onLine)) return;
+  // Choose may try again after a failed load. A remembered Cancel or Delete
+  // stops downloads, not reading a copy that is on this device.
+  async function start(chosen) {
+    const tool = instance(), download = automatic(selected, navigator.connection, navigator.onLine);
+    if (running || (attempted && !chosen) || document.hidden || deleting || !note.isConnected || !tool?.preloadModel ||
+        tool.modelBusy || tool.modelReady || !(download || (saved && !slow(navigator.connection)))) return;
     attempted = true;
     const controller = running = new AbortController();
-    remove.hidden = true;
+    if (!saved) remove.hidden = true;
     meter.textContent = "Preparing model…";
-    panel.hidden = false;
+    panel.hidden = true;
+    // A saved copy loads quietly. A fast download can finish within a few
+    // frames. Avoid moving the controls down and back up just to flash a
+    // Cancel button.
+    let latest;
+    const reveal = saved ? 0 : setTimeout(() => {
+      if (running !== controller) return;
+      if (latest) showTransfer(meter, latest);
+      panel.hidden = false;
+    }, 150);
     try {
       const ready = await tool.preloadModel(transfer => {
-        if (running === controller) showTransfer(meter, transfer);
-      }, controller.signal);
-      if (running === controller) prepared = !!ready;
+        if (running !== controller) return;
+        if (panel.hidden) latest = transfer;
+        else showTransfer(meter, transfer);
+      }, controller.signal, saved && !(chosen && download));
+      if (running === controller) {
+        prepared = !!ready;
+        failed = ready === false;
+      }
     } catch {
       // A speculative failure must leave the normal file, recording or Play path usable.
+      if (running === controller) failed = true;
     } finally {
+      clearTimeout(reveal);
       if (running === controller) {
         running = null;
         panel.hidden = true;
@@ -206,6 +245,7 @@ export function showModelNote(id, bar, instance) {
     app.inert = true;
     status.classList.remove("ready");
     status.textContent = "Deleting…";
+    end();
     try {
       if (tool.releaseModel) await tool.releaseModel();
       else tool.clearCache?.();
@@ -237,7 +277,7 @@ export function showModelNote(id, bar, instance) {
     const initial = "· " + size + " " + when;
     if (model !== current) {
       end();
-      attempted = prepared = false;
+      attempted = prepared = saved = failed = false;
       current = model;
       selected = key;
       remove.hidden = true;
@@ -263,14 +303,16 @@ export function showModelNote(id, bar, instance) {
     }
     const files = await stored(model).catch(() => ({}));
     if (revision !== request) return;
-    const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || !!files.ready;
-    remove.hidden = !!running || (!ready && !files.any);
+    saved = !!files.ready;
+    const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || (saved && !failed);
+    remove.hidden = (!!running && !saved) || (!ready && !files.any);
     status.classList.toggle("ready", ready);
-    const text = ready ? "Ready on this device" : initial;
+    const text = ready ? "Ready on this device" : saved ? "Saved on this device" : initial;
     if (status.textContent !== text) status.textContent = text;
     clearTimeout(timer);
-    if (!ready && !deferred && !attempted && !document.hidden) timer = setTimeout(start, 200);
+    if ((saved || (!ready && !deferred)) && !attempted && !document.hidden) timer = setTimeout(start, 200);
   };
+  load = start;
   refresh();
   const observer = new MutationObserver(refresh);
   if (voice) observer.observe(bar.parentElement, { subtree: true, attributes: true, attributeFilter: ["data-engine"] });
@@ -288,6 +330,6 @@ export function showModelNote(id, bar, instance) {
     window.removeEventListener("focus", refresh);
     note.remove();
     remove.remove();
-    refresh = stop = undefined;
+    refresh = stop = load = undefined;
   };
 }

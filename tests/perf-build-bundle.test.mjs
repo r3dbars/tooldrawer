@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 import { minifyCss, compactHtml } from "../scripts/build-html.mjs";
 import { compactChat } from "../scripts/compact-chat.mjs";
 import { injectAppRouteMeta } from "../src/worker/pages.js";
+import { homepage } from "../src/worker/site.js";
+import { websiteCatalog } from "../src/worker/site-tools.js";
+import { renderToolsPage } from "../src/worker/tools-page.js";
 import { directoryIds } from "../src/edition.js";
 import { withBuildFiles } from "./build-output.mjs";
 
@@ -200,8 +203,24 @@ test("tool pages preload the chunk each dynamic import names", async () => {
     RegExp(`export\\{[^}]*\\bas ${name}\\b`).test(gen.CHUNKS[path]) && sources.some(code => code.includes(`import(".${path}")`)));
   for (const [route, name] of [["/voice", "createVoiceTool"], ["/transcribe", "createTranscribeTool"], ["/clean-audio", "mountDrawer"], ["/cutout", "mountDrawer"], ["/upscale", "mountDrawer"]]) {
     const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
-    for (const path of [entry(name), entry("layoutGuide")])
-      assert.ok(path && page.includes(`<link rel="modulepreload" href="${path}"`), `${route} should preload ${path}`);
+    // The tool's own code loads at full priority. The help code can wait.
+    for (const link of [`href="${entry(name)}">`, `href="${entry("layoutGuide")}" fetchpriority="low">`])
+      assert.ok(page.includes(`<link rel="modulepreload" ${link}`), `${route} should preload ${link}`);
+  }
+});
+
+test("the homepage and tool list save the code tool pages need, and nothing else", async () => {
+  const gen = await import("../src/worker/html.generated.js");
+  const named = new Set();
+  for (const { path } of websiteCatalog) {
+    const page = injectAppRouteMeta(gen.STANDALONE_HTML, path, "https://tooldrawer.app");
+    for (const [, url] of page.matchAll(/(?:rel="(?:modulepreload|stylesheet)" href|type="module" src)="([^"]+)"/g)) named.add(url);
+  }
+  for (const page of [homepage("https://tooldrawer.app"), renderToolsPage("https://tooldrawer.app")]) {
+    const saved = JSON.parse(page.match(/for\(const u of (\[[^\]]+\])\)fetch/)[1]);
+    assert.deepEqual(saved.sort(), [...named].sort());
+    const rules = JSON.parse(page.match(/<script type="speculationrules">(.*?)<\/script>/)[1]);
+    assert.deepEqual(rules.prefetch[0].where.href_matches, websiteCatalog.map(tool => tool.path));
   }
 });
 

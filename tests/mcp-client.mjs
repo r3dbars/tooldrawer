@@ -13,10 +13,12 @@ const tabs = {
   cutout: "cutout",
   upscale: "upscale",
   edit_video: "edit-video",
+  add_captions: "add-captions",
   reframe_video: "reframe-video",
 };
 const modes = {};
 const prompts = {
+  "add-captions": "Add word-by-word captions to an English video.",
   "edit-video": "Remove the ums and long pauses from my interview video.",
   "reframe-video": "Turn my wide interview video into a vertical one that follows the speaker.",
   upscale: "Enlarge this tiny photo",

@@ -36,7 +36,28 @@ npx -y tooldrawer cutout product.jpg --bg transparent -o subject.png
 npx -y tooldrawer upscale small.png -o enlarged.png
 ```
 
-Use a new output name for each take. Add `--json` for scripts. Read the result on stdout and progress on stderr. `--quiet` hides progress. Inspect options with `npx -y tooldrawer schema speak` or list the commands with `npx -y tooldrawer list`.
+Use a new output name for each take. Add `--json` for scripts. Read the result on stdout and progress on stderr. `--quiet` hides progress.
+
+### JSON replies for saved files
+
+With `--json`, a saved file returns a short receipt: its `path`, size, SHA-256 and useful counts. The transcript stays in the file. Add `--full` to get every field, or `full: true` in an MCP call. If you don't save a transcript, the reply still includes all of it.
+
+```sh
+tooldrawer transcribe meeting.wav -o meeting.srt --json
+tooldrawer transcribe meeting.wav -o meeting-full.srt --json --full
+```
+
+**Upgrading a script:** older releases always return every field. If your script saves a transcript and reads `text`, `segments`, `srt` or `vtt` from the reply, upgrade and add `--full`. MCP callers add `full: true`. Older releases reject `--full`, so look for it in `npx -y tooldrawer transcribe --help` first. The [Node.js functions](#call-it-from-nodejs) still return every field.
+
+### Find tools that fit together
+
+`tooldrawer list --json` describes every tool. `tooldrawer schema edit-video --json` describes one. In releases with short receipts, each has a `composition` object:
+
+- `accepts` and `produces` list file extensions.
+- `purpose` says what the tool does.
+- `next` suggests a tool that can open the result, and why you'd use it.
+
+Check the limits in `purpose` too. A matching extension doesn't mean the file is short or small enough.
 
 For a full example of each output, error codes, cache settings and Docker, see the [CLI reference](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md).
 
@@ -65,6 +86,52 @@ tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
 
 Add `--mode split` to stack two people, or `--mode fit` to keep the whole picture over a blurred copy. A 720p video saves at 720x1280. To cut words as well, run `edit-video` first and reframe its result. The choice of speaker can be wrong, so watch the MP4 before you share it.
 
+## Run the same steps on many files
+
+`batch` takes files, folders or both. Each step opens the file the last one saved. Run `npx -y tooldrawer batch --help` first. If the command is unknown, your release doesn't include it. You can [run it from a source checkout](#contributing).
+
+```sh
+tooldrawer batch recordings/ extra.mp4 --steps edit-video,transcribe -o finished --format srt --json
+```
+
+This edits each video and makes subtitles that match the edit. It has the same [Chrome and ffmpeg needs](#clean-up-a-video) as the single commands. `--format` sets the final transcript to `text`, `srt`, `vtt` or `json`. Folders are read one level deep, and the output folder can't be one of the input folders.
+
+**To resume or retry, run the same command again.** Finished files are skipped. Failed and unfinished files run again. Name existing input paths. An unreadable recording fails on its own. Check `omitted` for counts of unsupported files and subfolders left out of a folder scan. Hidden entries are ignored. If a final result still verifies, a discarded intermediate file stays deleted.
+
+Set one option for the whole folder with `--voice Emma`, `--width 720`, `--keep-pauses` or `--solid-background` when the matching step is in the job. The MCP fields are `voice`, `width`, `keepPauses` and `solidBackground`. The solid background option removes the outer color around a closed outline with matching corners. Use ordinary cutout for photos.
+
+New subtitles share the preceding media filename. For short scripts, `speak,transcribe` uses the verified script for subtitle text and the narration for timing. Check longer recordings and any voice warnings against the script. If a batch fails, check `firstFailure` and the manifest before retrying.
+
+The reply stays small for any number of files:
+
+```json
+{
+  "ok": true,
+  "total": 100,
+  "succeeded": 100,
+  "failed": 0,
+  "skipped": 40,
+  "manifestPath": "/work/finished/tooldrawer-batch.json",
+  "outputDir": "/work/finished"
+}
+```
+
+`skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false` and the command exits with `1`.
+
+In an MCP client, call `run_batch`. `steps` uses CLI names, such as `clean-audio`. `format` and `offline` are optional. If the call times out, retry once with the same arguments. If no new files finish, raise the client timeout or run the equivalent CLI batch with the same destination.
+
+```json
+{
+  "inputs": ["/work/recordings", "/work/extra.mp4"],
+  "steps": ["edit-video", "transcribe"],
+  "outputDir": "/work/finished",
+  "format": "srt",
+  "offline": false
+}
+```
+
+Both interfaces can start with `speak` on UTF-8 `.txt` files.
+
 ## Stdio MCP server setup
 
 Run this on the machine with the files:
@@ -75,7 +142,7 @@ npx -y tooldrawer@latest install
 
 It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
 
-You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `edit_video` and `reframe_video` appear only if your release includes them. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
+You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `edit_video`, `reframe_video` and `run_batch` appear only if your release includes them. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIi0taWdub3JlLXNjcmlwdHMiLCItLWZldGNoLXJldHJpZXM9MCIsInRvb2xkcmF3ZXJAbGF0ZXN0IiwibWNwIl19)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522--ignore-scripts%2522%252C%2522--fetch-retries%253D0%2522%252C%2522tooldrawer%2540latest%2522%252C%2522mcp%2522%255D%257D)

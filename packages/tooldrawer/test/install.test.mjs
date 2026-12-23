@@ -70,7 +70,7 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
     const ran = await calls();
     for (const id of ["claude-code", "codex", "gemini"]) assert.ok(ran.includes(clientSetup(id).local.command), id);
     assert.deepEqual((await readJson(cursorFile)).mcpServers, { [NAME]: ENTRY });
-    assert.deepEqual(result.check.tools, LOCAL_TOOLS.map((tool) => tool.mcpName));
+    assert.deepEqual(result.check.tools, [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]);
     assert.match(result.next, /voiceover/);
   });
 

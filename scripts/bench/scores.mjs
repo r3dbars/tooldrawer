@@ -111,6 +111,7 @@ Object.assign(QUALITY, {
 QUALITY["takes-camera"] = QUALITY.takes;
 Object.assign(QUALITY, DOC_QUALITY);
 Object.assign(QUALITY, AUDIO_QUALITY);
+QUALITY["add-captions"] = editVideoQuality;
 QUALITY["edit-video"] = editVideoQuality;
 QUALITY["reframe-video"] = reframeVideoQuality;
 

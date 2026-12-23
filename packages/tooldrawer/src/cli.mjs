@@ -5,7 +5,9 @@ import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
-import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { compositionFor } from "./core/composition.mjs";
+import { receiptFor } from "./core/receipt.mjs";
+import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
 
@@ -13,6 +15,7 @@ const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
   ["edit_video", "edit-video"],
   ["reframe_video", "reframe-video"],
+  ["run_batch", "batch"],
 ]);
 
 function unknownCommandError(name) {
@@ -206,6 +209,9 @@ function mainHelpText() {
     "AI Tools:",
     rows,
     "",
+    "Many files:",
+    "  batch         Run one or more tools over files and folders, and resume where it stopped",
+    "",
     "Utility & Agent Commands:",
     "  install       Add ToolDrawer to the AI apps on this computer",
     `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools)`,
@@ -217,6 +223,8 @@ function mainHelpText() {
     "",
     "Global Options:",
     "  --json        Emit strict JSON only to stdout ({ ok: true, ... } or { ok: false, error })",
+    "  --offline     Run tools and batches with cached models only",
+    "  --full        With --json on a single tool, print every field of a saved result",
     "  -q, --quiet   Suppress progress notes on stderr",
     "  -h, --help    Show help",
     "  -V, --version Print version",
@@ -229,6 +237,7 @@ function mainHelpText() {
     "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
     "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
     "  tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
+    "  tooldrawer batch recordings/ --steps edit-video,transcribe -o finished --format srt --json",
     "  tooldrawer mcp",
   ].join("\n");
 }
@@ -242,14 +251,15 @@ const COMMAND_HELP = {
     "",
     "Options:",
     "  --text-file <path>   Read English script from a UTF-8 text file",
-    "  -v, --voice <name>   Voice ID, name, or description (default: af_heart / Heart)",
+    "  -v, --voice <name>   Voice name or description, e.g. Emma (British). Default Heart (US)",
     "                       Voices: Heart, Bella, Nova, Sky, Michael, Adam, Emma, George",
     "  --speed <num>        Speaking rate baked into WAV (0.5–2.0, default: 1.0)",
     "  -o, --out <path>     Output WAV path",
     "  --overwrite          Replace the output file if it already exists",
     "  --no-compact         Use full quantized ~92 MB weights instead of ~35 MB compact",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -267,7 +277,9 @@ const COMMAND_HELP = {
     "                       without times; the others have them",
     "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit JSON only to stdout. With --out it is a short receipt",
+    "                       with the path; without --out it holds the transcript",
+    "  --full               With --json and --out, include the whole transcript too",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -278,10 +290,12 @@ const COMMAND_HELP = {
     "Enlarge a still image up to 3×. Choose up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
     "  -o, --out <file>     Save PNG (default <name>-upscaled.png)",
     "  --overwrite          Replace the output file if it already exists",
+    "  Preserves existing transparency. Skip cutout if the background is already clear.",
     "  --width <px>         Export width up to 3× the original (default), preserving aspect ratio",
     "  --detail <0-100>     Strength of added detail (default 50)",
     "  --offline            Use only cached model files",
-    "  --json               Print result metadata as JSON",
+    "  --json               Print a short JSON receipt with the path",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress progress and print only the output path",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -295,10 +309,12 @@ const COMMAND_HELP = {
     "  -o, --out <path>     Output PNG path",
     "  --overwrite          Replace the output file if it already exists",
     "  --bg <value>         Background fill: transparent | white | dark | #hex (default: transparent)",
+    "  --solid-background   Remove a uniform outer background, keeping enclosed details",
     "  --trim               Trim transparent padding around the subject",
     "  --square <px>        Center cutout on a square canvas of <px> x <px>",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -318,7 +334,8 @@ const COMMAND_HELP = {
     "  --keep-ms <num>      Pause length to retain in ms (default: 450)",
     "  --min-ms <num>       Minimum quiet interval to shorten in ms (default: 900)",
     "  --offline            Accepted; Clean Audio never downloads (bundled runtime)",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
   ].join("\n"),
@@ -346,7 +363,8 @@ const COMMAND_HELP = {
     "  --keep-fillers       Only shorten pauses",
     "  --keep-pauses        Only cut filler words",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit JSON result only to stdout",
+    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
     "",
@@ -388,7 +406,8 @@ const COMMAND_HELP = {
     "  --no-analysis-cache       Bypass reading/writing the automatic local analysis cache",
     "  --overwrite               Replace existing output files",
     "  --offline                 Fail instead of downloading missing model files",
-    "  --json                    Emit JSON result only to stdout",
+    "  --json                    Emit a short JSON receipt with the path only to stdout",
+    "  --full                    With --json, print every field including detected scenes",
     "  -q, --quiet               Suppress stderr progress logs",
     "  -h, --help                Show this help",
     "",
@@ -399,6 +418,39 @@ const COMMAND_HELP = {
     "Cut the words first, then change the shape:",
     "  tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json",
     "  tooldrawer reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json",
+  ].join("\n"),
+
+  batch: [
+    "Usage: tooldrawer batch <file-or-folder>... --steps <tool,tool> -o <folder> [options]",
+    "",
+    "Run the same steps over many files on this computer. Each step opens the file the",
+    "step before it saved. A file that fails does not stop the others. Run the same",
+    "command again to continue: finished files are skipped and failed ones are retried.",
+    "A folder adds the files directly inside it that the first step can open.",
+    "",
+    "Options:",
+    "  --steps <a,b>        Tools to run in order, by command name, separated by commas",
+    "  -o, --out <folder>   Folder for the results and the manifest",
+    "  -v, --voice <name>   Voice for every speak step, e.g. Emma (British)",
+    "  --width <px>         Width for every upscale step, up to 3× the input",
+    "  --keep-pauses        Edit videos for fillers only",
+    "  --solid-background   Cut out only the flat background touching the border",
+    "  --format <fmt>       Transcript format for transcribe: text | json | srt | vtt",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit counts and the manifest path as JSON only to stdout",
+    "  -q, --quiet          Suppress progress and print only the output folder",
+    "  -h, --help           Show this help",
+    "",
+    "Each step saves a file. A short hash separates inputs with the same name.",
+    "SRT and VTT files share the preceding media file's name. Check the",
+    "manifest for exact paths. Review captions against the source script.",
+    "Skipped files are included in succeeded. Fix failures before retrying.",
+    "",
+    "Examples:",
+    "  tooldrawer batch scripts/ --steps speak,transcribe --format vtt -o narrated",
+    "  tooldrawer batch memos/ --steps transcribe,speak -o readings",
+    "  tooldrawer batch photos/ --steps upscale,cutout -o products",
+    "  tooldrawer batch recordings/ --steps edit-video,transcribe -o finished --format srt --json",
   ].join("\n"),
 
   install: [
@@ -419,7 +471,7 @@ const COMMAND_HELP = {
   mcp: [
     "Usage: tooldrawer mcp",
     "",
-    `Start ToolDrawer's stdio MCP server exposing ${LOCAL_TOOLS.length} local tools:`,
+    `Start ToolDrawer's stdio MCP server exposing ${LOCAL_TOOLS.length} local tools plus run_batch:`,
     "  " + LOCAL_TOOLS.map(t => t.mcpName).join(", "),
   ].join("\n"),
 
@@ -482,17 +534,17 @@ function formatHumanList() {
 
 // Global options work before the command too: tooldrawer --json speak "Hi".
 function commandFirst(argv) {
-  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet"].includes(arg));
+  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet", "--full", "--offline"].includes(arg));
   return at > 0 ? [argv[at], ...argv.slice(0, at), ...argv.slice(at + 1)] : argv;
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
   argv = commandFirst(argv.map(String));
-  const first = argv[0]?.toLowerCase();
-  const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
-  const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
+  const first = COMMAND_ALIASES.get(argv[0]?.toLowerCase()) ?? argv[0]?.toLowerCase();
+  const tool = LOCAL_TOOLS.find(t => t.cliName === first);
+  const skip = (!tool && first !== "batch") || argv.some(x => ["--help","-h","--offline"].includes(x));
   const run = () => trackDelivery(() => executeCli(argv, io));
-  return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
+  return skip ? run() : measure(tool?.cliName ?? "batch", VERSION, null, false, run);
 }
 
 async function executeCli(args, io) {
@@ -514,6 +566,15 @@ async function executeCli(args, io) {
       const str = String(text ?? "");
       stderr.write(str.endsWith("\n") ? str : `${str}\n`);
     }
+  };
+
+  // A saved result answers --json with a short receipt, so the file's contents
+  // stay out of an agent's context until it asks for them with --full.
+  // Nothing saved means the reply is the only copy, so it is always complete.
+  const writeSaved = (cliName, result, full) => {
+    const path = result.path ?? result.outputPath;
+    const body = path && !full ? receiptFor(cliName, result) : { ...sanitizeJson(result), path, outputPath: path };
+    writeOut(JSON.stringify({ ok: true, ...body, ...deliveryFields() }));
   };
 
   const first = args[0];
@@ -574,7 +635,8 @@ async function executeCli(args, io) {
               name: "tooldrawer",
               version: VERSION,
               count: LOCAL_TOOLS.length,
-              tools: LOCAL_TOOLS,
+              batch: BATCH,
+              tools: LOCAL_TOOLS.map((tool) => ({ ...tool, composition: compositionFor(tool.cliName) })),
             }),
           );
         } else {
@@ -602,7 +664,7 @@ async function executeCli(args, io) {
           throw inputError("Expected at most one tool name.", "Usage: tooldrawer schema [tool]");
         }
         if (positionals.length === 1) {
-          const tool = findTool(positionals[0]);
+          const tool = ["batch", "run_batch"].includes(positionals[0]) ? BATCH : findTool(positionals[0]);
           if (!tool) throw unknownToolError(positionals[0]);
           writeOut(
             JSON.stringify(
@@ -616,6 +678,7 @@ async function executeCli(args, io) {
                 approxSize: tool.approxSize,
                 summary: tool.summary,
                 exampleCli: tool.exampleCli,
+                ...(tool !== BATCH && { composition: compositionFor(tool.cliName) }),
                 input: tool.jsonSchema.input,
                 output: tool.jsonSchema.output,
                 jsonSchema: tool.jsonSchema,
@@ -638,6 +701,7 @@ async function executeCli(args, io) {
             approxSize: tool.approxSize,
             summary: tool.summary,
             exampleCli: tool.exampleCli,
+            composition: compositionFor(tool.cliName),
             input: tool.jsonSchema.input,
             output: tool.jsonSchema.output,
           };
@@ -650,6 +714,7 @@ async function executeCli(args, io) {
               name: "tooldrawer",
               version: VERSION,
               tools: toolsMap,
+              batch: BATCH,
             },
             null,
             2,
@@ -836,6 +901,78 @@ async function executeCli(args, io) {
         return EXIT_CODES.OK;
       }
 
+      case "batch": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            steps: { type: "string" },
+            voice: { type: "string", short: "v" },
+            width: { type: "string" },
+            "keep-pauses": { type: "boolean" },
+            "solid-background": { type: "boolean" },
+            out: { type: "string", short: "o" },
+            format: { type: "string" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.batch);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const usage = "Usage: tooldrawer batch <file-or-folder>... --steps <tool,tool> -o <folder>";
+        if (positionals.length === 0) throw inputError("Missing files or folders to work on.", usage);
+        if (!values.steps?.trim()) throw inputError("Missing --steps.", usage);
+        if (!values.out?.trim()) throw inputError("Missing output folder.", usage);
+        const steps = values.steps.split(",").map((raw) => {
+          const name = raw.trim();
+          if (!name) throw inputError("--steps has an empty step.", "Separate tools with one comma and no spaces, such as edit-video,transcribe.");
+          const step = findTool(name);
+          if (!step) throw unknownToolError(name);
+          return step.cliName;
+        });
+        const format = normalizeFormat(values.format);
+        const quiet = Boolean(values.quiet);
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const work = async (cancelled) => {
+          const runBatch = io.runBatch ?? (await import("./core/batch.mjs")).runBatch;
+          return runBatch({
+            ...(values.voice !== undefined && { voice: values.voice }),
+            ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", { min: 1, max: 3072, integer: true }) }),
+            ...(values["keep-pauses"] && { keepPauses: true }),
+            ...(values["solid-background"] && { solidBackground: true }),
+            inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
+            signal: cancelled, onProgress,
+          });
+        };
+        const { ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure } =
+          await (signal ? work(signal) : cancelOnSignal(work));
+        const done = ok && failed === 0;
+        const problem = failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.";
+        const hint = `Check ${manifestPath} for details. Fix the failed inputs or output conflicts before rerunning the same command.`;
+
+        if (jsonMode) {
+          writeOut(JSON.stringify({
+            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure,
+            ...(!done && { error: { code: "batch_incomplete", message: problem, hint, exitCode: EXIT_CODES.ERROR } }),
+          }));
+        } else {
+          // `succeeded` already includes the files an earlier run finished.
+          const meta = [`${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`, failed > 0 && `${failed} failed`];
+          if (omitted) meta.push(`${omitted.files} unsupported files and ${omitted.folders} subfolders left out`);
+          if (warning) meta.push(warning);
+          writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
+          if (!done) writeErr(`Error: ${problem}\nHint: ${hint}`);
+        }
+        return done ? EXIT_CODES.OK : EXIT_CODES.ERROR;
+      }
+
       case "speak": {
         const { values, positionals } = parseArgs({
           args: rest,
@@ -851,6 +988,7 @@ async function executeCli(args, io) {
             "no-compact": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -914,7 +1052,7 @@ async function executeCli(args, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeSaved("speak", result, values.full);
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -944,6 +1082,7 @@ async function executeCli(args, io) {
             "chunk-sec": { type: "string" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -983,7 +1122,7 @@ async function executeCli(args, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, path: cleaned.outputPath, ...cleaned, ...deliveryFields() }));
+          writeSaved("transcribe", result, values.full);
         } else if (values.out) {
           writeOut(cleaned.outputPath);
         } else if (format === "json") {
@@ -1008,6 +1147,7 @@ async function executeCli(args, io) {
             width: { type: "string" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -1042,7 +1182,7 @@ async function executeCli(args, io) {
           onProgress,
         });
 
-        if (jsonMode) writeOut(JSON.stringify({ ok: true, ...result, ...deliveryFields() }));
+        if (jsonMode) writeSaved("upscale", result, values.full);
         else if (quiet) writeOut(result.path);
         else writeOut(`${result.path}\n${result.width}x${result.height} · ${formatBytes(result.bytes)}`);
         return EXIT_CODES.OK;
@@ -1058,10 +1198,12 @@ async function executeCli(args, io) {
             overwrite: { type: "boolean" },
             bg: { type: "string" },
             background: { type: "string" },
+            "solid-background": { type: "boolean" },
             trim: { type: "boolean" },
             square: { type: "string" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -1090,6 +1232,7 @@ async function executeCli(args, io) {
           overwrite: Boolean(values.overwrite),
           background: values.bg ?? values.background,
           trim: Boolean(values.trim),
+          solidBackground: values["solid-background"],
           square,
           offline: Boolean(values.offline),
           signal,
@@ -1098,7 +1241,7 @@ async function executeCli(args, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeSaved("cutout", result, values.full);
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -1127,6 +1270,7 @@ async function executeCli(args, io) {
             "min-ms": { type: "string" },
             offline: { type: "boolean" }, // accepted for scripts; runs locally
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -1163,7 +1307,7 @@ async function executeCli(args, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeSaved("clean-audio", result, values.full);
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -1194,6 +1338,7 @@ async function executeCli(args, io) {
             "keep-pauses": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -1232,7 +1377,7 @@ async function executeCli(args, io) {
         const cleaned = sanitizeJson(await (signal ? edit(signal) : cancelOnSignal(edit)));
 
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeSaved("edit-video", cleaned, values.full);
         } else if (quiet) {
           writeOut(cleaned.path);
         } else {
@@ -1270,6 +1415,7 @@ async function executeCli(args, io) {
             overwrite: { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
+            full: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -1359,7 +1505,8 @@ async function executeCli(args, io) {
         const made = sanitizeJson(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
 
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...made, ...deliveryFields() }));
+          if (made.path) writeSaved("reframe-video", made, values.full);
+          else writeOut(JSON.stringify({ ok: true, ...made, ...deliveryFields() }));
         } else if (made.analyzedOnly) {
           const formatScene = (s) => {
             const who = s.speaker ? `speaker:${s.speaker}` : "";
@@ -1409,6 +1556,9 @@ async function executeCli(args, io) {
 
     const serialized = serializeError(normalizedErr);
     noteFailure(normalizedErr);
+    if (command === "batch" && serialized.error.code === "aborted") {
+      serialized.error.hint = "Finished files were kept. Run the same command again to continue.";
+    }
     const exitCode = Number.isInteger(normalizedErr?.exitCode)
       ? normalizedErr.exitCode
       : Number.isInteger(serialized?.error?.exitCode)

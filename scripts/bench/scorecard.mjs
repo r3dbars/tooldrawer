@@ -16,6 +16,7 @@ import { REFRAME_VIDEO_SCORECARD } from "./tasks/reframe-video-refs.mjs";
 // Tool quality tasks: one short summary per case, "case value / case value".
 const pct = v => (100 * v).toFixed(1) + "%";
 const TOOL_TASKS = {
+  "add-captions": ["Word error rate and mean edge error", s => pct(s.wer) + " / " + Math.round(s.edgeMs) + " ms"],
   caption: ["Word p95 ms", s => (s.p95Ms == null ? "—" : Math.round(s.p95Ms)) + " (match " + pct(s.matchRate) + ")"],
   spreadsheet: ["Cell F1", s => pct(s.f1) + " (exact rows " + pct(s.exactRowRate) + ")"],
   "missing-receipts": ["Field F1", s => pct(s.f1)],

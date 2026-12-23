@@ -62,6 +62,7 @@ const FILE_DRAWERS = [
   { name: "cutout", tab: "cutout" },
   { name: "upscale", tab: "upscale" },
   { name: "edit_video", tab: "edit-video" },
+  { name: "add_captions", tab: "add-captions" },
   { name: "reframe_video", tab: "reframe-video" },
 ];
 const ALIASES = [];
@@ -221,7 +222,7 @@ const seekable = [
 ];
 for (const asset of [
   ...seekable,
-  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "reframe-video"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
+  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".js") ? "javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
@@ -295,7 +296,7 @@ async function getToolAsset(path, mime) {
   return asset.text;
 }
 
-const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "reframe-video"];
+const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"];
 deepStrictEqual([...landing.text.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]), homeApps, "Website app order");
 assert(!/\b(?:42|43) (?:free )?tools\b/i.test(landing.text), "Old catalog count on homepage");
 const appRoutePages = {};
@@ -361,7 +362,7 @@ for (const [route, marker] of [
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
     for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
-    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "reframe_video"]) {
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
     // The hosted connector omits YouTube Transcript (src/edition.js), so /docs names no call for it.
@@ -699,7 +700,7 @@ deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved 
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
-  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "reframe_video", "open_tool", "find_tool",
+  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "open_tool", "find_tool",
 ].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");

@@ -14,6 +14,13 @@
 // docs/model-benchmarks.md#tool-quality-metrics). Move one only with a new measured run.
 
 export const TOOL_METRICS = {
+  "add-captions": {
+    tasks: ["add-captions"], reference: "scripts/bench/references/add-captions.json",
+    thresholds: { "add-captions": {
+      "transcript_wer.clean": { op: "<=", value: 0.1 },
+      "phrase_edge_ms.clean": { op: "<=", value: 120 },
+    } },
+  },
   transcribe: {
     tasks: ["transcribe", "transcribe-hard"], reference: "scripts/bench/references.mjs",
     // Measured WER: clean 0%; harder tier 13.9% (two voices, 5 dB), 72.2% (babble) and 141.7%
@@ -93,7 +100,7 @@ export const PENDING = [
 // The adapter in scripts/bench/run.mjs that matches what each task's tool ships.
 export const SHIPPED = {
   voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise",
-  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano",
+  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano", "add-captions": "cohere-words",
   "reframe-video": "framing-planner",
 };
 

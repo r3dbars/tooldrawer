@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { writeMonoWav } from "../src/core/audio.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const PKG_PATH = fileURLToPath(new URL("../package.json", import.meta.url));
@@ -107,6 +109,7 @@ describe("tooldrawer CLI contract", () => {
       "clean-audio",
       "edit-video",
       "reframe-video",
+      "batch",
       "mcp",
       "list",
       "schema",
@@ -212,6 +215,10 @@ describe("tooldrawer CLI contract", () => {
       { label: "invalid width", args: ["upscale", "photo.png", "--width", "10.5", "--json"] },
       { label: "invalid chunk duration", args: ["transcribe", "audio.wav", "--chunk-sec", "31", "--json"] },
       { label: "invalid cache target", args: ["cache", "prepare", "bad", "--json"] },
+      { label: "batch missing inputs", args: ["batch", "--steps", "transcribe", "-o", tmpDir, "--json"] },
+      { label: "batch missing steps", args: ["batch", tmpDir, "-o", tmpDir, "--json"] },
+      { label: "batch missing output folder", args: ["batch", tmpDir, "--steps", "transcribe", "--json"] },
+      { label: "batch unknown step", args: ["batch", tmpDir, "--steps", "translate", "-o", tmpDir, "--json"] },
       { label: "transcribe missing file", args: ["transcribe", "--json"] },
       {
         label: "transcribe nonexistent file",
@@ -327,6 +334,36 @@ describe("tooldrawer CLI contract", () => {
         assert.notEqual(res.stdout, "", line.join(" "));
       }
     }
+  });
+
+  it("answers a saved file with a short receipt, and adds nothing but fields with --full", async () => {
+    const input = path.join(tmpDir, "tone.wav");
+    const tone = Float32Array.from({ length: 48000 }, (_, i) => Math.sin(i / 20) * 0.2);
+    await writeMonoWav(input, [tone], tone.length, 48000);
+    const clean = async (...args) => {
+      const res = await runCli(["clean-audio", input, "-o", path.join(tmpDir, "tone-clean.wav"), "--overwrite", "--json", ...args]);
+      assert.equal(res.code, 0, res.stdout + res.stderr);
+      return parseCleanJsonStdout(res.stdout, "clean-audio");
+    };
+    const [short, full] = [await clean(), await clean("--full")];
+    const saved = await readFile(short.path);
+    assert.equal(short.bytes, saved.length);
+    assert.equal(short.sha256, createHash("sha256").update(saved).digest("hex"));
+    assert.equal(short.outputPath, short.path);
+    for (const [key, value] of Object.entries(short)) {
+      assert.ok(["string", "number", "boolean"].includes(typeof value), `${key} is not one short value`);
+      if (key in full) assert.deepEqual(full[key], value, key);
+    }
+  });
+
+  it("accepts --full on every tool command", async () => {
+    const missing = path.join(tmpDir, "missing-input.bin");
+    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video", "reframe-video"]) {
+      const payload = assertValidJsonError(await runCli([command, missing, "--full", "--json"]), `${command} --full`);
+      assert.match(payload.error.message, /not found/i, `${command}: --full must parse, then fail on the file`);
+    }
+    const speak = assertValidJsonError(await runCli(["speak", "--full", "--json"]), "speak --full");
+    assert.doesNotMatch(speak.error.message, /unknown option/i);
   });
 
   it("accepts --offline on every tool command", async () => {

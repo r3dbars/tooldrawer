@@ -3,6 +3,17 @@
 
 import { VOICE_LIST } from "./tools/voices.mjs";
 
+// Every tool takes `full`. A saved file comes back as a short receipt unless it is true.
+const FULL = Object.freeze({
+  type: "boolean",
+  default: false,
+  description: "Return the complete result (CLI: --full). By default a saved file returns a short receipt: its path, size, SHA-256, counts and other short facts.",
+});
+
+// What every saved-file reply carries, short or full.
+const SAVED = Object.freeze(["path", "bytes", "sha256"]);
+const OUTPUT_PATH = Object.freeze({ type: "string", description: "The same as path. Always in the short receipt." });
+
 export const LOCAL_TOOLS = Object.freeze([
   Object.freeze({
     id: "speak",
@@ -12,7 +23,7 @@ export const LOCAL_TOOLS = Object.freeze([
     title: "Text to Speech",
     model: "Kokoro-82M (quantized ONNX)",
     approxSize: "~35 MB compact (~92 MB quantized) + 0.5 MB/voice",
-    summary: "Synthesize natural English speech locally into a 24 kHz mono WAV file using 8 Kokoro voices.",
+    summary: "Read English text aloud locally in a preset voice and save it as a WAV file.",
     input: "English text (argument, --text-file, or stdin), optional voice name/description, speed (0.75–1.5).",
     output: "24 kHz mono PCM WAV file and metadata (path, voice, speed, durationSec, sha256, bytes).",
     exampleCli: 'tooldrawer speak "Hello from ToolDrawer" -v "warm female" -o hello.wav --json',
@@ -65,6 +76,7 @@ export const LOCAL_TOOLS = Object.freeze([
             default: false,
             description: "Fail instead of downloading missing model files from cache mirrors.",
           },
+          full: FULL,
         },
       },
       output: {
@@ -73,15 +85,19 @@ export const LOCAL_TOOLS = Object.freeze([
           tool: { type: "string", const: "speak" },
           takeId: { type: "string", format: "uuid", description: "Session take ID (MCP)." },
           path: { type: "string", description: "Absolute path to the generated WAV file." },
+          outputPath: OUTPUT_PATH,
           voice: { type: "string", description: "Resolved Kokoro voice ID." },
+          voiceName: { type: "string", description: "The voice's display name." },
           speed: { type: "number", description: "Applied speaking rate." },
           durationSec: { type: "number", description: "Audio duration in seconds." },
           sampleRate: { type: "integer", default: 24000 },
           bytes: { type: "integer", description: "WAV size in bytes." },
           sha256: { type: "string", description: "SHA-256 hex digest of the WAV file." },
-          warning: { type: "string", description: "Names the words left out because the voice reads English text only." },
+          characters: { type: "integer", description: "Characters in the script." },
+          cachedModel: { type: "boolean", description: "True if the model was already on this computer." },
+          warning: { type: "string", description: "Present when words were left out because the voice reads English text only. With full: true it names some of them." },
         },
-        required: ["path", "voice", "speed", "durationSec", "sha256"],
+        required: [...SAVED, "voice", "speed", "durationSec"],
       },
     }),
   }),
@@ -93,9 +109,9 @@ export const LOCAL_TOOLS = Object.freeze([
     title: "Speech to Text",
     model: "Moonshine-Tiny (quantized ONNX)",
     approxSize: "~21 MB gzip (~32 MB decoded)",
-    summary: "Transcribe English audio locally into plain text, JSON segments, SRT, or WebVTT subtitles.",
+    summary: "Turn an English recording into text or timed subtitles locally.",
     input: "Local audio file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg).",
-    output: "Transcript text, timed segments, formatted subtitles, and optional saved file.",
+    output: "With outputPath, a saved transcript file and a short receipt without its contents. Without outputPath, or with full: true, the transcript text, timed segments and subtitles.",
     exampleCli: "tooldrawer transcribe memo.wav --format srt -o memo.srt --json",
     jsonSchema: Object.freeze({
       input: {
@@ -135,6 +151,10 @@ export const LOCAL_TOOLS = Object.freeze([
             default: false,
             description: "Fail instead of downloading missing model files.",
           },
+          full: {
+            ...FULL,
+            description: "With outputPath, also return the transcript text, timed segments and subtitles (CLI: --full). By default a saved transcript returns only a short receipt. Without outputPath the transcript is always returned.",
+          },
         },
       },
       output: {
@@ -142,17 +162,20 @@ export const LOCAL_TOOLS = Object.freeze([
         properties: {
           tool: { type: "string", const: "transcribe" },
           inputPath: { type: "string" },
-          path: { type: ["string", "null"], description: "Saved transcript file path when outputPath is provided." },
-          outputPath: { type: ["string", "null"], description: "The same as path, kept for older scripts." },
+          path: { type: ["string", "null"], description: "Absolute path to the saved transcript. Null or absent when outputPath was not given." },
+          outputPath: { type: ["string", "null"], description: "The same as path." },
           model: { type: "string" },
-          text: { type: "string", description: "Full plain-text transcript." },
-          srt: { type: "string", description: "SRT subtitle output." },
-          vtt: { type: "string", description: "WebVTT subtitle output." },
-          durationSec: { type: "number" },
-          bytes: { type: ["integer", "null"] },
-          sha256: { type: ["string", "null"] },
+          durationSec: { type: "number", description: "Recording length in seconds." },
+          wordCount: { type: "integer", minimum: 0, description: "Words in the transcript, in the short receipt. 0 means no speech was found." },
+          segmentCount: { type: "integer", minimum: 0, description: "Timed segments in the transcript, in the short receipt." },
+          bytes: { type: ["integer", "null"], description: "Saved file size in bytes." },
+          sha256: { type: ["string", "null"], description: "SHA-256 hex digest of the saved file." },
+          text: { type: "string", description: "Full plain-text transcript. Left out of the short receipt." },
+          srt: { type: "string", description: "SRT subtitles. Left out of the short receipt." },
+          vtt: { type: "string", description: "WebVTT subtitles. Left out of the short receipt." },
           segments: {
             type: "array",
+            description: "Timed segments. Left out of the short receipt.",
             items: {
               type: "object",
               properties: {
@@ -164,7 +187,29 @@ export const LOCAL_TOOLS = Object.freeze([
             },
           },
         },
-        required: ["text"],
+        required: ["durationSec"],
+        oneOf: [
+          {
+            title: "Short receipt",
+            description: "Default when outputPath is given. Holds no transcript.",
+            properties: {
+              path: { type: "string" },
+              outputPath: { type: "string" },
+              bytes: { type: "integer" },
+              sha256: { type: "string" },
+              text: false,
+              srt: false,
+              vtt: false,
+              segments: false,
+            },
+            required: [...SAVED, "outputPath"],
+          },
+          {
+            title: "Full transcript",
+            description: "Returned when outputPath is not given, or when full is true.",
+            required: ["text", "segments", "srt", "vtt"],
+          },
+        ],
       },
     }),
   }),
@@ -176,7 +221,7 @@ export const LOCAL_TOOLS = Object.freeze([
     title: "Background Remover",
     model: "OR-MBG (quantized ONNX)",
     approxSize: "~30 MB gzip (~44 MB decoded)",
-    summary: "Remove photo backgrounds locally and export a transparent, solid-fill, trimmed, or square PNG.",
+    summary: "Remove the background from a photo locally and save the subject as a PNG.",
     input: "Local image file (PNG, JPEG, WebP, TIFF, AVIF) plus optional background fill, --trim, and --square.",
     output: "Cutout PNG file and image metadata (path, width, height, background, bytes, sha256).",
     exampleCli: "tooldrawer cutout product.jpg --bg transparent --trim --square 1024 -o cutout.png --json",
@@ -206,6 +251,7 @@ export const LOCAL_TOOLS = Object.freeze([
             default: "transparent",
             description: 'Background fill: "transparent", "white", "dark", or a hex color such as "#ffffff".',
           },
+          solidBackground: { type: "boolean", description: "Remove only a uniform border-connected background. Keeps enclosed details." },
           trim: {
             type: "boolean",
             default: false,
@@ -222,6 +268,7 @@ export const LOCAL_TOOLS = Object.freeze([
             default: false,
             description: "Fail instead of downloading missing model files.",
           },
+          full: FULL,
         },
       },
       output: {
@@ -230,13 +277,20 @@ export const LOCAL_TOOLS = Object.freeze([
           tool: { type: "string", const: "cutout" },
           inputPath: { type: "string" },
           path: { type: "string", description: "Absolute path to the exported PNG file." },
+          outputPath: OUTPUT_PATH,
           width: { type: "integer" },
           height: { type: "integer" },
+          originalWidth: { type: "integer" },
+          originalHeight: { type: "integer" },
           background: { type: "string" },
+          transparentRatio: { type: "number", description: "Share of the picture removed, from 0 to 1." },
+          trimmed: { type: "boolean" },
+          square: { type: ["integer", "null"], description: "Square canvas size in pixels, or null." },
           bytes: { type: "integer" },
           sha256: { type: "string" },
+          cachedModel: { type: "boolean", description: "True if the model was already on this computer." },
         },
-        required: ["path", "width", "height", "bytes", "sha256"],
+        required: [...SAVED, "width", "height"],
       },
     }),
   }),
@@ -248,7 +302,7 @@ export const LOCAL_TOOLS = Object.freeze([
     title: "Clean Up Audio",
     model: "RNNoise (WASM, bundled)",
     approxSize: "0 MB download (bundled)",
-    summary: "Denoise voice recordings locally with RNNoise and optionally shorten long silent pauses.",
+    summary: "Reduce background noise in a voice recording locally, shorten long pauses if asked, and save a cleaned WAV.",
     input: "Local audio file (WAV natively; other formats via ffmpeg) plus optional pause shortening controls.",
     output: "Cleaned 48 kHz mono PCM WAV file and before/after level & pause-cut statistics.",
     exampleCli: "tooldrawer clean-audio noisy.wav --shorten-pauses --keep-ms 450 --min-ms 900 -o clean.wav --json",
@@ -297,6 +351,7 @@ export const LOCAL_TOOLS = Object.freeze([
             default: false,
             description: "Accepted like the other tools. Changes nothing, because this tool never downloads.",
           },
+          full: FULL,
         },
       },
       output: {
@@ -305,6 +360,7 @@ export const LOCAL_TOOLS = Object.freeze([
           tool: { type: "string", const: "clean-audio" },
           inputPath: { type: "string" },
           path: { type: "string", description: "Absolute path to the cleaned WAV file." },
+          outputPath: OUTPUT_PATH,
           sampleRate: { type: "integer", default: 48000 },
           originalDurationSec: { type: "number" },
           durationSec: { type: "number" },
@@ -316,7 +372,7 @@ export const LOCAL_TOOLS = Object.freeze([
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-        required: ["path", "durationSec", "bytes", "sha256"],
+        required: [...SAVED, "durationSec"],
       },
     }),
   }),
@@ -328,7 +384,7 @@ export const LOCAL_TOOLS = Object.freeze([
     title: "Image Upscaler",
     model: "Super Resolution 10 (ONNX)",
     approxSize: "240 KB",
-    summary: "Enlarge a small image up to 3× locally and save a PNG with transparency.",
+    summary: "Enlarge a small image up to 3× locally and save it as a PNG that keeps any transparency.",
     input: "Still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
     output: "PNG file, dimensions, detail, bytes and SHA-256.",
     exampleCli: "tooldrawer upscale photo.jpg -o enlarged.png --json",
@@ -344,6 +400,7 @@ export const LOCAL_TOOLS = Object.freeze([
           width: { type: "integer", minimum: 1, maximum: 3072, description: "Export width, up to 3× the original (default)." },
           detail: { type: "integer", minimum: 0, maximum: 100, default: 50 },
           offline: { type: "boolean", default: false, description: "Use only cached model files." },
+          full: FULL,
         },
       },
       output: {
@@ -352,13 +409,14 @@ export const LOCAL_TOOLS = Object.freeze([
           tool: { type: "string", const: "upscale" },
           inputPath: { type: "string" },
           path: { type: "string" },
+          outputPath: OUTPUT_PATH,
           width: { type: "integer" },
           height: { type: "integer" },
           detail: { type: "integer" },
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-        required: ["path", "width", "height", "detail", "bytes", "sha256"],
+        required: [...SAVED, "width", "height", "detail"],
       },
     }),
   }),
@@ -367,10 +425,10 @@ export const LOCAL_TOOLS = Object.freeze([
     cliName: "edit-video",
     mcpName: "edit_video",
     mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/edit-video" },
-    title: "Edit Video",
+    title: "Remove Fillers & Pauses",
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector, run in installed Chrome",
     approxSize: "~580 MB, one time",
-    summary: "Cut filler words and shorten long pauses in an English video locally and save a new, re-encoded MP4.",
+    summary: "Cut filler words and shorten long pauses in an English talking-head video locally, then save an edited MP4.",
     input: "Local English talking-head video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
     output: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256.",
     exampleCli: "tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
@@ -410,6 +468,7 @@ export const LOCAL_TOOLS = Object.freeze([
             default: false,
             description: "Fail instead of downloading missing model files.",
           },
+          full: FULL,
         },
       },
       output: {
@@ -418,6 +477,7 @@ export const LOCAL_TOOLS = Object.freeze([
           tool: { type: "string", const: "edit-video" },
           inputPath: { type: "string" },
           path: { type: "string", description: "Absolute path to the edited MP4. Pass it to another tool as its input." },
+          outputPath: OUTPUT_PATH,
           originalDurationSec: { type: "number" },
           durationSec: { type: "number" },
           removedSec: { type: "number" },
@@ -427,7 +487,7 @@ export const LOCAL_TOOLS = Object.freeze([
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-        required: ["path", "originalDurationSec", "durationSec", "removedSec", "fillerCuts", "pauseCuts", "held", "bytes", "sha256"],
+        required: [...SAVED, "originalDurationSec", "durationSec", "removedSec", "fillerCuts", "pauseCuts", "held"],
       },
     }),
   }),
@@ -537,6 +597,7 @@ export const LOCAL_TOOLS = Object.freeze([
             default: false,
             description: "Fail instead of downloading missing model files.",
           },
+          full: FULL,
         },
       },
       output: {
@@ -545,6 +606,7 @@ export const LOCAL_TOOLS = Object.freeze([
           tool: { type: "string", const: "reframe-video" },
           inputPath: { type: "string" },
           path: { type: "string", description: "Absolute path to the vertical MP4 (omitted when analyzeOnly=true). Pass it to another tool as its input." },
+          outputPath: OUTPUT_PATH,
           analyzedOnly: { type: "boolean", description: "True when analyzeOnly=true inspected scenes without encoding an MP4." },
           width: { type: "integer", description: "720 or 1080 (omitted when analyzeOnly=true)." },
           height: { type: "integer", description: "1280 or 1920 (omitted when analyzeOnly=true)." },
@@ -555,6 +617,7 @@ export const LOCAL_TOOLS = Object.freeze([
           speakerCuts: { type: "integer", description: "Times the frame moved to another person inside a shot." },
           layout: { type: "string", enum: ["follow", "split", "fit", "mixed"], description: "What the result uses. It can differ from mode, for example when no face was found." },
           wholePictureScenes: { type: "integer", description: "Scenes shown whole because there was no one to follow. Check these before sharing." },
+          sceneCount: { type: "integer", minimum: 0, description: "Number of detected scenes, in the short receipt." },
           scenes: {
             type: "array",
             description: "1-based ordered scene list with timing, layout, framed speaker side, present people and planner reason.",
@@ -611,3 +674,38 @@ export function findTool(query) {
     ) ?? null
   );
 }
+
+// Batch runs the same six commands. Keep it discoverable without advertising
+// another model or requiring another browser panel.
+export const BATCH = {
+  id: "batch", cliName: "batch", mcpName: "run_batch", title: "Run a Batch",
+  summary: "Apply one sequence of tools to local files and resume verified results on the next run.",
+  exampleCli: "tooldrawer batch recordings/ --steps edit-video,transcribe -o finished --format srt --json",
+  jsonSchema: {
+    input: {
+      type: "object", additionalProperties: false, required: ["inputs", "steps", "outputDir"],
+      properties: {
+        inputs: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "Files or folders, one level deep." },
+        steps: { type: "array", minItems: 1, items: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) } },
+        outputDir: { type: "string", minLength: 1 },
+        voice: { type: "string", description: "Preset for all speak steps, e.g. Emma." },
+        width: { type: "integer", minimum: 1, maximum: 3072, description: "Output width for upscale, at most 3× input." },
+        keepPauses: { type: "boolean", description: "Only remove fillers in edit-video." },
+        solidBackground: { type: "boolean", description: "Use cutout on a flat background touching the border." },
+        format: { type: "string", enum: ["text", "json", "srt", "vtt"], description: "Only for a final transcribe step." },
+        offline: { type: "boolean" },
+      },
+    },
+    output: {
+      type: "object", required: ["ok", "total", "succeeded", "failed", "skipped", "outputDir", "manifestPath"],
+      properties: {
+        ok: { type: "boolean" }, total: { type: "integer" }, succeeded: { type: "integer" }, failed: { type: "integer" },
+        skipped: { type: "integer", description: "Verified previous results included in succeeded." },
+        outputDir: { type: "string" }, manifestPath: { type: "string" },
+        firstFailure: { type: "object", properties: { file: { type: "string" }, step: { type: "string" }, code: { type: "string" } } },
+        omitted: { type: "object", properties: { files: { type: "integer" }, folders: { type: "integer" } } },
+        warning: { type: "string" },
+      },
+    },
+  },
+};

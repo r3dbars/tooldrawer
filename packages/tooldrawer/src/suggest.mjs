@@ -3,7 +3,7 @@
 import { LOCAL_TOOLS } from "./catalog.mjs";
 import { fold, OTHER_NAMES } from "./shared/tool-names.js";
 
-export const UTILITY_COMMANDS = Object.freeze(["install", "mcp", "list", "schema", "cache", "doctor", "help", "version"]);
+export const UTILITY_COMMANDS = Object.freeze(["batch", "install", "mcp", "list", "schema", "cache", "doctor", "help", "version"]);
 
 // Other names for the commands that are not tools. The tools' are in shared/tool-names.js.
 const UTILITY_NAMES = {

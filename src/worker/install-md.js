@@ -14,6 +14,7 @@ const RESULTS = {
   cutout: "Transparent PNG",
   upscale: "Larger PNG",
   "edit-video": "Video without the ums and long pauses",
+  "add-captions": "Video with permanent captions",
   "reframe-video": "Vertical video that follows the speaker",
 };
 // In the source but not in the npm package these pages install. Empty this once npm has the command,
@@ -25,7 +26,7 @@ export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
 });
 // A tool the npm package has no command for.
 const NO_LOCAL = "No local command";
-export const VIDEO_NOTE = "Edit Video and Reframe Video need Chrome on a computer. Their local commands aren’t in the npm package yet, so open them in chat or on the website.";
+export const VIDEO_NOTE = "Remove Fillers & Pauses and Reframe Video need Chrome on a computer. Their local commands aren’t in the npm package yet, so open them in chat or on the website.";
 
 const block = (language, text) => "```" + language + "\n" + text + "\n```";
 const steps = list => list.map((step, i) => `${i + 1}. ${step}`).join("\n");

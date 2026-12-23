@@ -66,6 +66,7 @@ const QUICK_JOBS = [
   ["transcribe", "Transcribe a recording"],
   ["cutout", "Remove a photo background"],
   ["clean-audio", "Reduce background noise in speech"],
+  ["add-captions", "Add word-by-word captions to a video"],
   ["edit-video", "Cut words, ums and pauses from a video"],
   ["reframe-video", "Make a wide video vertical, following the speaker"],
   ["upscale", "Enlarge a small image 3×"],

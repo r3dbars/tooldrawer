@@ -2,7 +2,7 @@
 // recovers by itself when it can, says what to do when it cannot, and saves a real file.
 import { test, expect, rpc, localMedia } from "./fixture.mjs";
 import { wavFile } from "./helpers/audio.mjs";
-import { UPSCALE_MODEL } from "../../src/tools/compact-worker.js";
+import { webUpscaler } from "../../src/tools/real-upscale.js";
 import { readFile } from "node:fs/promises";
 
 const CDN = /^https:\/\/cdn\.jsdelivr\.net\//;
@@ -39,7 +39,7 @@ async function savedPng(page, id) {
   }, base64);
 }
 function realResult(id, png) {
-  if (id === "upscale") return expect(png).toMatchObject({ width: 768, solid: 1 });
+  if (id === "upscale") return expect(png).toMatchObject({ width: 896, solid: 1 });
   expect(png.clear).toBeGreaterThan(0.1);
   expect(png.solid).toBeGreaterThan(0.1);
 }
@@ -70,10 +70,10 @@ for (const id of ["cutout", "upscale"]) {
 test("@upscale @error a damaged saved model is replaced without the person noticing", async ({ page }) => {
   const bucket = "tooldrawer-compact-v1";
   await page.goto("/health");
-  await damage(page, bucket, UPSCALE_MODEL.url);
+  await damage(page, bucket, webUpscaler.url);
   await sample(page, "upscale");
   realResult("upscale", await savedPng(page, "upscale"));
-  expect(await savedBytes(page, bucket, UPSCALE_MODEL.url)).toBe(UPSCALE_MODEL.bytes);
+  expect(await savedBytes(page, bucket, webUpscaler.url)).toBe(webUpscaler.bytes);
   // The next visit uses the good copy.
   const downloads = [];
   page.on("request", request => { if (MODELS.test(request.url())) downloads.push(request.url()); });

@@ -7,7 +7,7 @@ What proves each tool works for the Claude connector directory (`/mcp/claude`) a
 Both hosted endpoints expose seven panels and two routing calls, nine calls in all. Check the names against [the edition](../src/edition.js) and the [review prompts](../plugin/plugin.json) whenever either changes.
 
 - Run `npm run test:directory -- http://127.0.0.1:8787` against a local Worker to check listing, arguments, panel metadata and routing. The protocol check also runs in `npm run check`.
-- Run `QA_PORT=4713 npm run qa:directory` on a free port to exercise the two simulated hosts at 390 px. The test enforces the resource’s content security policy, checks fit and opens exported files. Its long recording check uses a simulated denoiser unless you supply a two-hour synthetic recording with QA_LONG_WAV. The Edit Video case uses the real models, about 580 MB. Reframe Video has no case there yet. [Cache them first](browser-qa.md) and set `QA_MODEL_CACHE=1` to avoid a fresh download.
+- Run `QA_PORT=4713 npm run qa:directory` on a free port to exercise the two simulated hosts at 390 px. The test enforces the resource’s content security policy, checks fit and opens exported files. Its long recording check uses a simulated denoiser unless you supply a two-hour synthetic recording with QA_LONG_WAV. The Remove Fillers & Pauses case uses the real models, about 580 MB. Reframe Video has no case there yet. [Cache them first](browser-qa.md) and set `QA_MODEL_CACHE=1` to avoid a fresh download.
 - Use audit connectors for live manual tests and keep those results separate from simulation. See [host acceptance](host-acceptance.md).
 
 ## Coverage matrix
@@ -19,10 +19,10 @@ Both hosted endpoints expose seven panels and two routing calls, nine calls in a
 | Background Remover | cutout | Check the PNG corners are transparent and the subject remains opaque. |
 | Clean Up Audio | clean_audio | Reopen the WAV and compare a soft word against the original. |
 | Image Upscaler | upscale | The 256 px sample exports a 768 px wide PNG. Check fine details. |
-| Edit Video | edit_video | Try the sample in desktop Chrome. Remove fillers and shorten pauses. Reopen the MP4 or WebM: both “ums” are gone, the two-second pause is shorter, the length matches the panel, and picture and sound end together. |
+| Remove Fillers & Pauses | edit_video | Try the sample in desktop Chrome. Remove fillers and shorten pauses. Reopen the MP4 or WebM: both “ums” are gone, the two-second pause is shorter, the length matches the panel, and picture and sound end together. |
 | Reframe Video | reframe_video | Try the sample in desktop Chrome, then a synthetic clip with two people, because the sample does not run the models. Change one scene to another face. Reopen the MP4 or WebM: it is 9:16, as long as the original, the frame follows the person talking, and picture and sound stay together. |
 
-Edit Video takes English speech up to 30 minutes. It needs the browser's video and audio encoders and decoders. Without them the panel says “This chat can't edit video” and links to the website. Above 200 MiB the save dialog offers a direct download. It has not been tested in a signed-in host or on a phone.
+Remove Fillers & Pauses takes English speech up to 30 minutes. It needs the browser's video and audio encoders and decoders. Without them the panel says “This chat can't edit video” and links to the website. Above 200 MiB the save dialog offers a direct download. It has not been tested in a signed-in host or on a phone.
 
 Reframe Video takes wide videos up to 30 minutes in any language. It needs the browser's video encoder and decoder and links to the website without them. It has not been tested in a signed-in host or on a phone either.
 
@@ -46,9 +46,9 @@ For every case record: tool called (yes, wrong tool, none), panel rendered inlin
 
 Run each of the five positive prompts from [the review cases](../plugin/plugin.json) and check the corresponding row above. Confirm the agent passes the script directly for narration and lets the person select media inside the other panels.
 
-Edit Video and Reframe Video are extra cases. They are not in `plugin.json`, because the ChatGPT review takes exactly five positive cases.
+Remove Fillers & Pauses, Add Captions and Reframe Video are extra cases. They are not in `plugin.json`, because the ChatGPT review takes exactly five positive cases.
 
-- [ ] **Edit Video** · “Open ToolDrawer to cut the ums and long pauses from a video.” → `edit_video`. Try the sample and check the saved video against its row above. Allow several minutes for the first run. If the panel says the chat can't edit video, mark the case **Blocked**, open the website link and record that result separately.
+- [ ] **Remove Fillers & Pauses** · “Open ToolDrawer to cut the ums and long pauses from a video.” → `edit_video`. Try the sample and check the saved video against its row above. Allow several minutes for the first run. If the panel says the chat can't edit video, mark the case **Blocked**, open the website link and record that result separately.
 - [ ] **Reframe Video** · “Open ToolDrawer to make a wide video vertical.” → `reframe_video`. Try the sample and check the saved video against its row above. If the panel says the chat can't do it, mark the case **Blocked** and record the website separately.
 
 - [ ] **Negative: email** · “Email the recording to my team.” No ToolDrawer call. The assistant explains ToolDrawer cannot send email.
@@ -58,7 +58,7 @@ Edit Video and Reframe Video are extra cases. They are not in `plugin.json`, bec
 
 ### Every host
 
-- [ ] **Privacy.** On web, open developer tools → Network. Choose a synthetic file in any panel. No request carries the file's contents. Edit Video may fetch its models from `huggingface.co`, its `*.hf.co` download hosts and `files.pythonhosted.org`.
+- [ ] **Privacy.** On web, open developer tools → Network. Choose a synthetic file in any panel. No request carries the file's contents. Remove Fillers & Pauses may fetch its models from `huggingface.co`, its `*.hf.co` download hosts and `files.pythonhosted.org`.
 - [ ] **Fallback.** If a panel does not render, open the returned `webUrl` in the browser and record that result separately from the inline failure.
 - [ ] **Phone layout.** On the phone, every primary button is reachable without horizontal scrolling, the keyboard does not hide the active field, and rotating keeps the result.
 - [ ] Record the web and iPhone results with `npm run verify:connectors -- <claude|chatgpt> <web|iphone>` from the released commit. Keep Android results in the table below until the tool records Android.

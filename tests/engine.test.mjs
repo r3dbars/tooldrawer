@@ -182,6 +182,37 @@ test("cancelling a preload stops its worker and the next job loads again", async
   assert.equal(requests.length, 2);
 });
 
+// Opening Speech to Text or Text to Speech reads a saved model into memory.
+async function savedModel(t, name) {
+  const { models } = await import("../src/tools/model-manifest.js"), before = globalThis.caches;
+  const urls = Object.keys(models[name].files).map(file => ({ url: `https://huggingface.co/onnx-community/${name}/resolve/main/${file}` }));
+  globalThis.caches = { open: async () => ({ keys: async () => urls }) };
+  globalThis.document = { hidden: false };
+  t.after(() => { globalThis.caches = before; delete globalThis.document; delete globalThis.__SITE_BUILD__; });
+}
+for (const site of [false, true]) {
+  test("a saved model read on open " + (site ? "stays while a website tool is open" : "leaves a chat after a minute"), async t => {
+    const { workers } = harness(t, w => w.reply({ result: {} }));
+    await savedModel(t, "moonshine-tiny-ONNX");
+    if (site) globalThis.__SITE_BUILD__ = true;
+    const engine = createEngine("transcribe");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    assert.equal(await engine.warm(), true);
+    t.mock.timers.tick(61_000);
+    assert.deepEqual([engine.ready, !!workers[0].stopped], [site, !site]);
+    engine.clear();
+  });
+}
+
+test("reading a saved model says whether it started, and says nothing when it did not try", async t => {
+  harness(t, w => w.reply({ error: "Could not start", errorStage: "model_session" }));
+  const engine = createEngine("transcribe");
+  await savedModel(t, "moonshine-tiny-ONNX");
+  assert.equal(await engine.warm(), false);
+  navigator.connection = { saveData: true };
+  assert.equal(await engine.warm(), undefined);
+});
+
 for (const device of [{ gpu: null }, { connection: { saveData: true } }, { userAgent: "Android" },
   { platform: "MacIntel", maxTouchPoints: 5 }, { deviceMemory: 4 },
   { platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }, { platform: "Linux aarch64" }]) {

@@ -90,6 +90,11 @@ export function claim(key) {
   return worker;
 }
 
+// A kept model holds hundreds of megabytes. When its open tool sits unused this
+// long, give them back: the next job loads the saved model in about a second.
+const REST = 5 * 60_000;
+const resting = new Map();
+
 // After a successful job, keep the worker if its tool is still open. A job that
 // started before the prepared worker arrived has loaded the model and may hold
 // per-input state, so it replaces an idle worker that has never run a job.
@@ -101,6 +106,10 @@ export function keep(key, worker, tags) {
   used.add(worker);
   if (tags) tagsOf.set(worker, tags);
   park(key, worker);
+  clearTimeout(resting.get(key));
+  const timer = setTimeout(discard, REST, key, worker);
+  timer.unref?.(); // In Node, waiting for this must not keep a test running.
+  resting.set(key, timer);
   return true;
 }
 

@@ -256,6 +256,11 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     const streams = new Map();
     let latest;
     function count(name, bytes, size, expanded) {
+      // Speech to Text fetches three large files, not all at once. Count them
+      // all from the start, or the total grows and the bar steps back.
+      if (kind === "transcribe" && !streams.size)
+        for (const [file, { bytes }] of Object.entries(files["moonshine-tiny-ONNX"].files))
+          if (bytes >= 1e6) streams.set(file, { bytes: 0, size: bytes });
       streams.set(name, { bytes, size, expanded });
       let received = 0, total = 0, unpacking = false;
       for (const file of streams.values()) {

@@ -15,7 +15,7 @@ npm run parity -- --port 9371 --variants second        # only the second cases
 
 It exits 0 when every pair matches, 1 when a pair differs or a surface saved nothing, and 2 on bad arguments or when they select no case. The report is `dist/parity-<port>/report.json`. Inputs and saved results are deleted at the end unless you pass `--keep`; `--compare-only` then compares a kept run again without running the surfaces, for example after changing a tolerance. `--no-scores` compares without writing records.
 
-The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the package and the browser both read (`QA_MODEL_CACHE=1` is set when that folder exists). Edit Video and Reframe Video also need Google Chrome. Their models are about 580 MB and 23 MB.
+The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the package and the browser both read (`QA_MODEL_CACHE=1` is set when that folder exists). Remove Fillers & Pauses and Reframe Video also need Google Chrome. Their models are about 580 MB and 23 MB.
 
 ## Which tools, on which surfaces
 
@@ -31,7 +31,7 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-All seven tools run on all five surfaces. Edit Video's command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
+Seven of the eight tools run on all five surfaces (Add Captions runs on the three browser surfaces). Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that covers exactly its surfaces. `tests/parity.test.mjs` fails when one does not, so a tool that gains a surface needs a case before `npm run check` passes.
 
@@ -39,8 +39,8 @@ Each surface gets the same input. On the website it is chosen or typed, and the 
 
 There are two sets of cases:
 
-- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Edit Video cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay. Reframe Video gets a wide picture of one person at a microphone, left of the middle. Each saved file has to be 720 × 1280, as long as the original, and an undistorted cut of it around that person.
-- **Second cases**, for the three audio tools and Edit Video. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Edit Video gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case is marked `pageOnly` and leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
+- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Remove Fillers & Pauses cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay. Reframe Video gets a wide picture of one person at a microphone, left of the middle. Each saved file has to be 720 × 1280, as long as the original, and an undistorted cut of it around that person.
+- **Second cases**, for the three audio tools and Remove Fillers & Pauses. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Remove Fillers & Pauses gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case is marked `pageOnly` and leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
 
 ## What is compared
 
@@ -82,7 +82,7 @@ On December 21, 2026, on an M5 Mac (macOS, Node 24, Chrome), `QA_PORT` 9377, in 
 | `cutout` | exact bytes | `pixel_mae` 0.00298, `alpha_iou` 0.99823, `alpha_mae` 0.00130 (limits 0.0031, 0.998, 0.0014) |
 | `upscale` | exact bytes | `pixel_mae` 0.00136 (limit 0.0014) |
 
-The video tools are not in this table. Edit Video's cleanup case has not been measured on the CLI and local MCP yet, and Reframe Video's case has run only there, not on the pages. If a pair differs there, find out why before adding a limit.
+The video tools are not in this table. Remove Fillers & Pauses’ cleanup case has not been measured on the CLI and local MCP yet, and Reframe Video's case has run only there, not on the pages. If a pair differs there, find out why before adding a limit.
 
 Why four of the tools are not exact between the browser and Node:
 

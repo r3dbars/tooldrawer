@@ -128,7 +128,7 @@ function originalDenoise(pcm, model) {
     out = new Float32Array(pcm.length),
     progress = [];
   for (let i = 0; i < pcm.length + 2 * size; i += size) {
-    for (let j = 0; j < size; j++) frame[j] = (pcm[i + j] || 0) * 32768;
+    for (let j = 0; j < size; j++) frame[j] = (Number.isFinite(pcm[i + j]) ? pcm[i + j] || 0 : 0) * 32768;
     state.processFrame(frame);
     if (i >= 2 * size) for (let j = 0; j < size && i + j - 2 * size < out.length; j++) out[i + j - 2 * size] = frame[j] / 32768;
     if (i % (size * 300) === 0) progress.push(Math.min(1, i / pcm.length));

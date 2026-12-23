@@ -7,6 +7,7 @@ export { assetBase };
 const unavailable = (res) => Object.assign(new Error("Sample unavailable. Choose a file instead."), { status: res.status });
 
 export async function examples(id, ctx) {
+  if (id === "add-captions") return [await (await import("./edit-video/sample.js")).sampleVideo(ctx, true)];
   if (id === "edit-video") return [await (await import("./edit-video/sample.js")).sampleVideo(ctx)];
   if (id === "reframe-video") return [await (await import("./reframe-video/sample.js")).reframeSampleVideo(ctx)];
   // Keep dedicated homepage demos tied to the image the visitor saw there.

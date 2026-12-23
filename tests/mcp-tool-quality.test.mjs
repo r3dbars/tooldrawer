@@ -36,7 +36,7 @@ const overlap = (a, b) => {
 const FAMILIES = {
   audio: ["read_aloud", "transcribe_audio", "clean_audio"],
   // The four calls that take a video of someone talking.
-  footage: ["edit_video", "reframe_video", "transcribe_audio", "clean_audio"],
+  footage: ["add_captions", "edit_video", "reframe_video", "transcribe_audio", "clean_audio"],
   images: ["cutout", "upscale"],
   meta: ["find_tool", "open_tool"],
 };

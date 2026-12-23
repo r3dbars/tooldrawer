@@ -126,3 +126,142 @@
 @media (forced-colors: active) {
   .ev-text .now { outline: 2px solid Highlight }
 }
+
+/* Add Captions. In portrait the styles sit beside the picture when they fit. */
+.studio .cc { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; container-type:inline-size }
+.cc-stage { --limit: min(435px, var(--panel-height) * .49); width:min(100%,calc(var(--limit) * var(--ratio,1))); aspect-ratio:var(--ratio,1); position:relative; margin:auto; overflow:hidden; border-radius:14px; cursor:pointer; background:black }
+.cc-frame { position:absolute; inset:0 }
+.studio .cc-stage :is(video,canvas) { position:absolute; inset:0; width:100%; height:100%; max-height:none; border-radius:0 }
+.studio .cc-media .playback { margin-top:8px }
+.cc-media { min-width:0; align-self:center }
+.studio .cc-media .rail { flex-wrap:nowrap; gap:6px }
+.cc-media .timecode { white-space:nowrap; font-size:11px }
+.cc-media .scrub { min-width:0 }
+.cc-options { min-width:0; align-self:center; display:grid; gap:12px; font-size:14px }
+.cc-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 9px }
+.cc button.cc-pick,.cc button.cc-color { padding:0; color:inherit; border:0; margin:0; background:none; cursor:pointer; font:inherit; border-radius:9px }
+.cc button.cc-pick { font-size:12px; font-weight:550 }
+.cc-face { display:grid; place-items:center; background:linear-gradient(125deg,#383941,#1d1c22); border-radius:9px; overflow:hidden; margin-bottom:5px; aspect-ratio:2.15; position:relative }
+.studio .cc-face canvas { position:absolute; width:100%; max-height:none }
+.cc-pick[aria-pressed=true] .cc-face { outline:3px solid var(--gold,#edab14); outline-offset:1px }
+.cc-palette { display:flex; flex:1; justify-content:flex-end }
+.cc button.cc-color { width:min(20%,44px); height:44px; display:grid; place-items:center; position:relative }
+.cc-color:before { content:""; width:26px; height:26px; background:var(--tint); border-radius:50%; box-shadow:inset 0 0 0 1px #0003 }
+.cc-color[aria-pressed=true]:after { content:""; position:absolute; width:6px; height:12px; border:solid #131318; border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg) }
+@media(forced-colors:active) {
+  .cc-row.cc-now { outline:2px solid Highlight; outline-offset:-2px }
+  .cc button[aria-pressed=true] { outline:2px solid Highlight }
+  .cc-color:before { forced-color-adjust:none }
+}
+.studio .cc { --accent:light-dark(#886100,#ffda68); scroll-margin-block:10px }
+.studio .cc .td-keys { margin:0; padding:0; background:none; --height:52px; --travel:5px }
+.cc-note:empty { display:none }
+.cc-sheet {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);
+  gap:12px;
+  min-width:0;
+}
+.studio .cc-modes {
+  padding:3px; border-radius:13px; background:var(--hover);
+  display:grid; grid-template-columns:1fr 1fr; gap:3px
+}
+.studio .cc-modes .studio-btn[aria-pressed] {
+  display:flex; justify-content:center; align-items:center; gap:7px;
+  padding:0 4px; min-width:0; min-height:44px; border:0; border-radius:10px;
+  margin:0; background:transparent; box-shadow:none; color:var(--mute)
+}
+.studio .cc-modes .studio-btn[aria-pressed=true] {
+  background:light-dark(#fff,#404044); color:var(--text);
+  box-shadow:0 1px 4px #0002,inset 0 0 0 1px var(--line)
+}
+.cc-modes svg, .cc-history svg { width:17px; height:17px }
+.cc-options,.cc-edit { grid-area:2 / 1; min-width:0 }
+.cc-editing .cc-options { visibility:hidden }
+.cc-edit { position:relative; display:flex; flex-direction:column; min-height:0; align-self:stretch }
+.cc-edit-head,.cc-history { display:flex; align-items:center }
+.cc-edit-head { justify-content:space-between; margin-top:-6px }
+.cc-hint { font-size:14px; font-weight:600; color:var(--soft) }
+.cc button.cc-history-key,.cc button.cc-stamp {
+  display:flex; align-items:center; justify-content:center; padding:0; margin:0; min-width:44px; height:44px;
+  background:transparent; box-shadow:none; color:var(--text); border:0; border-radius:9px
+}
+.cc button.cc-history-key:disabled { opacity:.36; cursor:default }
+.cc-skip:not(:focus) { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); padding:0; border:0 }
+.cc-transcript {
+  position:relative; height:0; flex:1 1 auto; min-height:156px;
+  overflow-y:auto; overscroll-behavior-y:contain; scrollbar-width:thin;
+  scrollbar-color:var(--line-strong) transparent
+}
+.cc-row {
+  display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:4px;
+  border-radius:11px; padding:5px 8px 5px 4px; align-items:start;
+  border:1px solid transparent; margin-bottom:3px
+}
+.cc-row.cc-now { background:color-mix(in srgb,var(--accent) 8%,transparent) }
+.cc-row:has(textarea:focus) { border-color:var(--accent); background:var(--field) }
+.cc button.cc-stamp {
+  gap:4px; padding-inline:5px; font:550 12px/1 var(--sans); font-variant-numeric:tabular-nums; color:var(--mute)
+}
+.cc-stamp svg { width:12px; height:12px; fill:currentColor; stroke-width:2.5 }
+.cc-stamp.cc-playing .cc-start,.cc-stamp:not(.cc-playing) .cc-pause { display:none }
+.cc-now button.cc-stamp { color:var(--accent) }
+.cc-copy { display:grid; min-width:0; grid-template-columns:minmax(0,1fr) }
+.studio .cc-copy :is(.cc-mirror,textarea) {
+  grid-area:1/1; margin:0; border:0; box-shadow:none; background:transparent;
+  width:100%; min-width:0; min-height:44px; padding:10px 0;
+  font:400 17px/1.45 var(--sans); letter-spacing:normal; text-align:start;
+  overflow-wrap:anywhere; white-space:pre-wrap; word-break:normal
+}
+.studio .cc-copy textarea {
+  position:relative; resize:none; overflow:hidden; height:100%; outline:none;
+  -webkit-appearance:none; caret-color:var(--accent); color:var(--text);
+  border-radius:0; scroll-margin-block:8px
+}
+.cc-mirror { pointer-events:none; user-select:none; color:transparent }
+.cc-mirror mark { color:transparent; background:light-dark(#ffe28e,#705319); border-radius:4px }
+.cc-copy:focus-within .cc-mirror { visibility:hidden }
+@media (hover:hover) {
+  .cc button:is(.cc-history-key,.cc-stamp):enabled:hover,.cc-row:not(.cc-now):not(:focus-within):hover { background:var(--hover) }
+}
+@container (min-width:520px) {
+  .cc-tall > :is(.td-keys,.cc-note) { grid-column:1/3 }
+  .cc-tall .cc-media { grid-column:1; width:44cqw }
+  .cc-tall .cc-sheet { grid-column:2; width:52cqw }
+  .cc-copy :is(.cc-mirror,textarea) { text-wrap:pretty }
+  .cc-tall .cc-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@container (max-width:519px) {
+  .cc-stage { --limit:clamp(180px,calc(var(--panel-height) * .40),355px) }
+  .cc-sheet { gap:8px }
+  .cc-row { padding-inline:0 6px }
+}
+
+.studio .cc .cc-copy textarea:focus-visible { outline:none }
+.cc-row:has(textarea:focus-visible) { box-shadow:inset 0 0 0 1px var(--accent) }
+.cc-long .cc-row { content-visibility:auto; contain-intrinsic-block-size:auto 90px }
+.cc .cc-stamp:focus-visible { outline-offset:-2px }
+/* Leave space for the visual viewport to pan above the keyboard even
+   when the editor is the last thing on the page. */
+.studio .cc-keyboard { padding-bottom:max(0px,calc(100vh - var(--visible) - 84px)) }
+@container (max-width:519px) {
+  .cc-keyboard .cc-stage {
+    width:100%; height:min(calc(100cqw / var(--ratio)),clamp(80px,calc(var(--visible) * .34),170px));
+    aspect-ratio:auto
+  }
+  .cc-keyboard .cc-frame {
+    inset:auto; left:50%; top:74%; transform:translate(-50%,-74%);
+    width:100%; aspect-ratio:var(--ratio)
+  }
+  .cc-keyboard.cc-tall .cc-frame { top:50%; transform:translate(-50%,var(--band)) }
+  .studio .cc-keyboard :is(.cc-modes,.cc-options) { display:none }
+  .cc-keyboard .cc-sheet { display:block }
+  .cc-keyboard .cc-edit { height:max(122px,calc(var(--visible) * .66 - 84px)) }
+  .cc-keyboard .cc-transcript { min-height:0 }
+  .cc-keyboard .cc-edit-head { margin-top:-10px }
+}
+@media (forced-colors:active) {
+  .cc-row:focus-within { outline:2px solid Highlight; outline-offset:-2px }
+  .cc-mirror { visibility:hidden }
+}

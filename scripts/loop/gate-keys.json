@@ -4380,6 +4380,14 @@
       "mcp-perf|youtube_transcript|server.mcp.call_noargs.median_ms"
     ],
     "bench": [
+      "bench.add-captions|add-captions|cold_bytes",
+      "bench.add-captions|add-captions|completed",
+      "bench.add-captions|add-captions|first_ms",
+      "bench.add-captions|add-captions|phrase_edge_ms.clean",
+      "bench.add-captions|add-captions|phrase_edge_ms.noisy",
+      "bench.add-captions|add-captions|repeat_ms",
+      "bench.add-captions|add-captions|transcript_wer.clean",
+      "bench.add-captions|add-captions|transcript_wer.noisy",
       "bench.attention|attention|auc.competing",
       "bench.attention|attention|auc.one-focal",
       "bench.attention|attention|cold_bytes",

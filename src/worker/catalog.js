@@ -185,6 +185,17 @@ export function wantsVerticalVideo(request) {
   return video && (wide && /\b(?:tall|fits? (?:on )?(?:a |my |the )?phone)\b/.test(phrase) || /\b(?:aspect ratio|resize)\b/.test(phrase));
 }
 
+// A subtitle file and a copy of the video with visible words are different jobs.
+export function wantsCaptionedVideo(phrase) {
+  if (/\b(?:srt|webvtt|vtt|txt|extract|audio only|download subtitles|(?:caption|subtitle) file)\b/.test(phrase)) return false;
+  const video = /\b(?:videos?|mp4|mov|webm|footage|reels?|movie|vlog|film)\b/.test(phrase);
+  if (!video && /\b(?:audio|podcast|mp3|wav|voice memo)\b/.test(phrase)) return false;
+  if (video && /\b(?:show|put|display) (?:\w+ ){0,2}words\b/.test(phrase) && /\bas (?:i|we|they|she|he|the speaker) (?:talk|speak)\w*\b/.test(phrase)) return true;
+  return /\b(?:captions?|subtitles?|subs|captioned|subtitled)\b/.test(phrase) &&
+    (/\b(?:add|burn\w*|overlay|animated|hard ?cod\w*|embed\w*|permanent\w*|karaoke|word by word|on screen|current word|captions on|captioned|subtitled|style captions|styled captions)\b/.test(phrase) ||
+      video && /\bcaptions?\b/.test(phrase) && !/\b(?:closed|download|copy|remove|separate|export text)\b/.test(phrase));
+}
+
 function outcomeScore(id, phrase) {
   if (id === "reframe-video") return wantsVerticalVideo(phrase) ? 48 : 0;
   if (id === "voice" && notesToSpeech.test(phrase)) return 24;
@@ -192,6 +203,7 @@ function outcomeScore(id, phrase) {
   if (id === "transcribe" && /\b(?:spoken words|speech|dialogue)\b/.test(phrase) &&
       /\b(?:video|mp4|webm|mov)\b/.test(phrase) && /\b(?:extract|copy|get|transcribe)\b/.test(phrase)) return 42;
   if (id === "transcribe" && /\b(?:get|copy|extract|pull) (?:\w+ ){0,2}(?:words|text) (?:\w+ ){1,3}(?:videos?|mp4|webm|mov|footage)\b/.test(phrase)) return 42;
+  if (id === "add-captions" && wantsCaptionedVideo(phrase)) return 52;
   if (id === "edit-video") {
     if (cutsVideoSpeech(phrase)) return 44;
     if (otherVideoJob.test(phrase)) return 0;
@@ -280,7 +292,7 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   }
   // Reward tools that match more of the request.
   if (tokens.length > 1 && hits === tokens.length) score += 3;
-  if ((entry.id === "edit-video" || entry.id === "reframe-video") && !outcome) score = Math.min(score, 3);
+  if ((entry.id === "edit-video" || entry.id === "add-captions" || entry.id === "reframe-video") && !outcome) score = Math.min(score, 3);
   return { entry, index, score, firstHit };
 }
 
@@ -310,6 +322,7 @@ export function searchCatalog(query, scope, jobTerms) {
   // An exact MCP name identifies one drawer, even when its words match other tools.
   const exact = normalize(typed);
   const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
+    entry.name.toLowerCase().replace(" & ", " and ") === exact ||
     entry.aliases.some((alias) => alias.toLowerCase() === exact));
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [], clear: true };
 

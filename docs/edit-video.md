@@ -1,6 +1,6 @@
 # Cut words out of a video
 
-You have a recorded interview. You want it without the ums, the long silences and the answer that went nowhere. [Edit Video](https://tooldrawer.app/edit-video) turns the speech into a transcript. Delete words there and the picture and sound go with them. You check the cuts by playing them and leave with a new video file.
+You have a recorded interview. You want it without the ums, the long silences and the answer that went nowhere. [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) turns the speech into a transcript. Delete words there and the picture and sound go with them. You check the cuts by playing them and leave with a new video file.
 
 If you only want the ums and long pauses gone, **Clean up video** does that in one press. A local agent can [do the same to a file](#clean-up-a-file-from-an-agent-or-terminal).
 

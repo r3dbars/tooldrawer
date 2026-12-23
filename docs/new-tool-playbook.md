@@ -1,6 +1,6 @@
 # New model to shipped tool
 
-You see a new local model, try it in an afternoon and want a working tool soon after. This playbook takes an agent from "here is a model" to a released tool on the website, as an MCP tool with a chat panel and, where it fits, in the `tooldrawer` CLI. Most of the stack already exists. Each stage below says what exists, which files to touch and how to check the result. Where the work is still manual, the stage says so. Read [AGENTS.md](../AGENTS.md) first. Its rules on branches, checks and releases apply throughout.
+You see a new local model, try it in an afternoon and want a working tool soon after. This playbook takes an agent from "here is a model" to a released tool on the website, in a chat panel, in the `tooldrawer` CLI and through local MCP. Most of the stack already exists. Each stage below says what exists, which files to touch and how to check the result. Where the work is still manual, the stage says so. Read [AGENTS.md](../AGENTS.md) first. Its rules on branches, checks and releases apply throughout.
 
 ## The stages
 
@@ -18,6 +18,7 @@ The [browser benchmark](../scripts/bench/run.mjs) has groups for `voice`, `trans
 
 ### 2. Decide the job
 
+- [ ] Answer the [seven product questions](app-design.md#agent-first-product-rules) in the proposal. Give one request that combines this tool with an existing tool. Write it as the person would ask, without naming the tools. Explain what file passes between them and how one plan would handle a folder of inputs.
 - [ ] Write the person's sentence: "I have … I want … I can check it by … I leave with …"
 
 **What exists.** [docs/app-design.md](app-design.md) ("Before building another app") and [docs/first-ten.md](first-ten.md). The guide entry for each tool states input, output and limit in [src/guides.js](../src/guides.js).
@@ -58,7 +59,7 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 Start with CPU. Keep work off the main thread. Follow the [inference path](../src/tools/inference.js) and [engine runtime](../src/tools/engine-runtime.js). Functions serialized into a worker must carry their dependencies with them.
 
-Measure first run, repeat run, memory and output quality on the same input. Add a GPU path only after a benchmark and a [physical phone test](device-qa.md). Exercise CPU fallback and open the exported file. Record which device, browser and backend produced it.
+Measure first run, repeat run, memory and output quality on the same input. Add a GPU path only after a benchmark, and only for computers until a [physical phone test](device-qa.md) passes. Some drivers return wrong numbers without an error, so check the GPU on a known input before the person's own ([how Background Remover does it](local-runtime-plan.md#how-background-remover-picks-gpu-or-cpu-exists)). Exercise CPU fallback and open the exported file. Record which device, browser and backend produced it.
 
 ### 5b. Pro: too big for a device
 
@@ -93,6 +94,8 @@ Trace [the declaration](../src/tools/drawers.js), [shared panel](../src/tools/st
 ### 7. Wire web, MCP tool, chat panel and CLI
 
 Check [website placement](../src/website.js), the [registry](../src/tools/registry.js) and the [hosted contract](mcp-tools.md). Verify what a client gets when it cannot display the panel. For local files, follow the [package instructions](agent-cli.md#maintaining-the-package). Add the command, local MCP schema and examples together. Update the [tool table](../README.md#tool-reference).
+
+Describe input types, output formats and failure cases so an agent can choose the tool and use its result without opening a panel. For saved files, keep the default response small and make content retrieval explicit. Preserve existing callers when migrating older responses. Prove [agent execution and handoff](tool-quality.md#agent-execution-and-handoff) separately from the panel checks.
 
 ### 8. Telemetry
 

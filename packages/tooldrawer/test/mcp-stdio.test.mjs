@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -21,6 +21,7 @@ const EXPECTED_TOOLS = [
   "cutout",
   "edit_video",
   "reframe_video",
+  "run_batch",
   "speak",
   "transcribe",
   "upscale",
@@ -157,6 +158,17 @@ async function callToolOk(client, name, args) {
   return { result, data: result.structuredContent };
 }
 
+// A receipt agrees with the full result and never carries what the file says.
+function assertReceipt(receipt, full) {
+  for (const [key, value] of Object.entries(receipt)) {
+    if (key in full) assert.deepEqual(value, full[key], `${receipt.tool} receipt.${key}`);
+    assert.ok(value === null || typeof value !== "object", `${receipt.tool} receipt.${key} is not a short fact`);
+  }
+  for (const key of ["text", "segments", "srt", "vtt"]) assert.ok(!(key in receipt), `${receipt.tool} receipt has ${key}`);
+  for (const key of ["path", "bytes", "sha256"]) assert.ok(receipt[key], `${receipt.tool} receipt.${key} missing`);
+  assert.ok(JSON.stringify(receipt).length < 1500, `${receipt.tool} receipt is long`);
+}
+
 describe("tooldrawer stdio MCP server", () => {
   let tmpDir;
   let client;
@@ -230,12 +242,13 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 7 expected MCP tools with valid input schemas", async () => {
+  it("lists all 8 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(t => t.name), LOCAL_TOOLS.map(t => t.mcpName));
+    assert.deepEqual(tools.map(t => t.name), [...LOCAL_TOOLS.map(t => t.mcpName), "run_batch"]);
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, EXPECTED_TOOLS, `Unexpected MCP tool list (stderr:\n${stderrOutput})`);
-    for (const tool of tools) {
+    // run_batch is not a catalog tool. mcp-quality.test.mjs checks its schema.
+    for (const tool of tools.filter(t => t.name !== "run_batch")) {
       const entry = LOCAL_TOOLS.find(t => t.mcpName === tool.name);
       assert.ok(entry, tool.name + " missing from local catalog");
       const expected = entry.jsonSchema.input;
@@ -286,6 +299,13 @@ describe("tooldrawer stdio MCP server", () => {
     );
     firstSpeak = data;
 
+    // The same request returns the same take, now with every field.
+    const { data: whole } = await callToolOk(client, "speak", {
+      text: "The red kite sailed over the dunes.", voice: "af_heart", outputPath: wavPath, full: true,
+    });
+    assert.equal(whole.takeId, data.takeId);
+    assertReceipt(data, whole);
+
     // Revise the take via takeId at faster speed without resending text/voice.
     const { data: revised } = await callToolOk(client, "speak", {
       takeId: firstSpeak.takeId,
@@ -317,6 +337,7 @@ describe("tooldrawer stdio MCP server", () => {
       inputPath: firstSpeak.path,
       format: "srt",
       outputPath: srtPath,
+      full: true,
     });
 
     assert.equal(data.tool, "transcribe");
@@ -327,7 +348,67 @@ describe("tooldrawer stdio MCP server", () => {
     assert.match(data.vtt, /^WEBVTT/);
 
     const savedSrt = await readFile(srtPath, "utf8");
+    assert.equal(savedSrt, data.srt);
     assert.match(savedSrt, /kite/i);
+
+    // By default a saved transcript stays in its file.
+    const receiptPath = path.join(tmpDir, "mcp-kite-receipt.srt");
+    const { result, data: receipt } = await callToolOk(client, "transcribe", { inputPath: firstSpeak.path, outputPath: receiptPath });
+    assertReceipt(receipt, { ...data, path: receiptPath, outputPath: receiptPath });
+    assert.equal(receipt.path, receiptPath);
+    assert.equal(receipt.segmentCount, data.segments.length);
+    assert.equal(receipt.wordCount, data.text.split(/\s+/).length);
+    assert.doesNotMatch(JSON.stringify(result.content[0]), /dunes/i);
+    assert.equal(await readFile(receiptPath, "utf8"), savedSrt, "the file is the same either way");
+
+    // With nothing saved the reply is the only copy, so it is always whole.
+    for (const args of [{}, { full: false }]) {
+      const { result: reply, data: unsaved } = await callToolOk(client, "transcribe", { inputPath: firstSpeak.path, ...args });
+      assert.deepEqual([unsaved.text, unsaved.srt, unsaved.vtt, unsaved.segments], [data.text, data.srt, data.vtt, data.segments]);
+      assert.ok(!reply.content.some((item) => item.type === "resource_link"));
+    }
+  });
+
+  it("keeps the reply for a long saved transcript as short as for a brief one", async () => {
+    const once = await readFile(firstSpeak.path);
+    const samples = assertValidWav(once, 24000).samples;
+    const long = new Float32Array(samples.length * 20);
+    for (let i = 0; i < 20; i++) long.set(samples, i * samples.length);
+    const longPath = path.join(tmpDir, "mcp-long.wav");
+    await writeFile(longPath, writeMonoWav16(long, 24000));
+    const reply = async (inputPath, name) => {
+      const outputPath = path.join(tmpDir, name);
+      const { result, data } = await callToolOk(client, "transcribe", { inputPath, outputPath });
+      return { data, size: JSON.stringify(result).length, saved: await readFile(outputPath, "utf8") };
+    };
+    const brief = await reply(firstSpeak.path, "size-1.txt"), whole = await reply(longPath, "size-2.txt");
+    assert.ok(whole.saved.length > brief.saved.length * 10, "the long transcript is in its file");
+    assert.ok(whole.data.wordCount > brief.data.wordCount * 10);
+    assert.ok(Math.abs(whole.size - brief.size) < 60, `replies are ${brief.size} and ${whole.size} characters`);
+  });
+
+  it("runs two steps over a folder in one call and keeps the words in the files", async () => {
+    const inputs = path.join(tmpDir, "memos"), outputDir = path.join(tmpDir, "memos-out");
+    await mkdir(inputs);
+    const wav = await readFile(firstSpeak.path);
+    await Promise.all([
+      writeFile(path.join(inputs, "one.wav"), wav), writeFile(path.join(inputs, "two.wav"), wav),
+      writeFile(path.join(inputs, "broken.wav"), "RIFF\x04\x00\x00\x00WAVE", "latin1"),
+      writeFile(path.join(inputs, "notes.md"), "Not a recording."),
+    ]);
+    const args = { inputs: [inputs], steps: ["clean-audio", "transcribe"], outputDir, format: "srt" };
+    const { result, data } = await callToolOk(client, "run_batch", args);
+    assert.deepEqual([data.ok, data.total, data.succeeded, data.failed, data.skipped], [false, 3, 2, 1, 0]);
+    assert.doesNotMatch(JSON.stringify(result), /kite|dunes/i);
+    const saved = (await readdir(outputDir)).filter((name) => name.endsWith(".srt")).sort();
+    assert.deepEqual(saved.map((name) => name.slice(0, 3)), ["one", "two"]);
+    for (const name of saved) {
+      const srt = await readFile(path.join(outputDir, name), "utf8");
+      assert.match(srt, /^1\n00:00:0\d,\d{3} --> /);
+      assert.match(srt, /kite/i);
+    }
+    const { data: again } = await callToolOk(client, "run_batch", args);
+    assert.deepEqual([again.succeeded, again.failed, again.skipped], [2, 1, 2]);
   });
 
   it("saves a transcript in the format its file name says", async () => {
@@ -359,12 +440,34 @@ describe("tooldrawer stdio MCP server", () => {
     const inputPath = path.join(tmpDir, "small.png");
     await sharp({ create: { width: 60, height: 40, channels: 4, background: "#ffff0080" } }).png().toFile(inputPath);
     const { data } = await callToolOk(client, "upscale", { inputPath, width: 150, detail: 75 });
+    assertReceipt(data, (await callToolOk(client, "upscale", { inputPath, width: 150, detail: 75, overwrite: true, full: true })).data);
     assert.equal(data.tool, "upscale");
     const png = await readFile(data.path);
     assert.equal(data.sha256, sha256Hex(png));
     const { info, data: rgba } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
     assert.deepEqual([info.width, info.height, data.detail], [150, 100, 75]);
     assert.equal(rgba[3], 128);
+  });
+
+  it("keeps a batch's finished step when the next one cannot run", async () => {
+    const inputPath = path.join(tmpDir, "wide.png"), outputDir = path.join(tmpDir, "wide-out");
+    await sharp({ create: { width: 400, height: 300, channels: 3, background: "#c33" } }).png().toFile(inputPath);
+    // The first pass saves 1200 x 900, which is too large for the second.
+    const run = () => client.callTool({ name: "run_batch", arguments: { inputs: [inputPath], steps: ["upscale", "upscale"], outputDir } });
+    const reply = await run();
+    assert.equal(reply.isError, true);
+    const { ok, total, succeeded, failed, skipped, manifestPath } = reply.structuredContent;
+    assert.deepEqual([ok, total, succeeded, failed, skipped], [false, 1, 0, 1, 0]);
+    assert.match(await readFile(manifestPath, "utf8"), /1,024/);
+    const pngs = async () => (await readdir(outputDir)).filter((name) => name.endsWith(".png"));
+    const [enlarged, ...others] = await pngs();
+    assert.deepEqual(others, [], "nothing saved for the step that failed");
+    const saved = path.join(outputDir, enlarged), before = await stat(saved);
+    const { width, height } = await sharp(saved).metadata();
+    assert.deepEqual([width, height], [1200, 900]);
+    assert.equal((await run()).structuredContent.failed, 1);
+    assert.deepEqual(await pngs(), [enlarged]);
+    assert.equal((await stat(saved)).mtimeMs, before.mtimeMs, "the retry starts from the saved step");
   });
 
   it("runs edit_video and transcribes its saved MP4", async t => {
@@ -380,7 +483,9 @@ describe("tooldrawer stdio MCP server", () => {
     const inputPath = path.join(tmpDir, "Team update.mp4");
     makeEditVideo(inputPath);
     const original = sha256Hex(await readFile(inputPath));
+    // Only the receipt is checked here. A full result would take a second edit.
     const { data, result } = await callToolOk(client, "edit_video", { inputPath });
+    assertReceipt(data, data);
     assert.equal(data.path, path.join(tmpDir, "Team update-edited.mp4"));
     assert.equal(result.content.find(item => item.type === "resource_link")?.mimeType, "video/mp4");
     const bytes = await readFile(data.path);
@@ -388,7 +493,7 @@ describe("tooldrawer stdio MCP server", () => {
     checkEditedVideo(data, bytes);
     assert.equal(sha256Hex(await readFile(inputPath)), original);
     const outputPath = path.join(tmpDir, "Team update-edited.srt");
-    const subtitles = await callToolOk(client, "transcribe", { inputPath: data.path, outputPath });
+    const subtitles = await callToolOk(client, "transcribe", { inputPath: data.path, outputPath, full: true });
     assert.equal(await readFile(outputPath, "utf8"), subtitles.data.srt);
     checkEditedWords(subtitles.data.text, data);
   });
@@ -430,6 +535,7 @@ describe("tooldrawer stdio MCP server", () => {
       outputPath: overridePath,
       size: 720,
       overrides: [{ scene: 1, layout: "fit" }],
+      full: true,
     });
     assert.equal(overridden.data.path, overridePath);
     assert.equal(overridden.data.analysisCached, true);
@@ -465,6 +571,7 @@ describe("tooldrawer stdio MCP server", () => {
     });
 
     assert.equal(data.tool, "cutout");
+    assertReceipt(data, (await callToolOk(client, "cutout", { inputPath: mugPath, outputPath: outPath, overwrite: true, full: true })).data);
     assert.equal(path.resolve(data.path), path.resolve(outPath));
     assert.equal(data.width, 512);
     assert.equal(data.height, 512);
@@ -519,6 +626,9 @@ describe("tooldrawer stdio MCP server", () => {
     });
 
     assert.equal(data.tool, "clean-audio");
+    assertReceipt(data, (await callToolOk(client, "clean_audio", {
+      inputPath: noisyPath, outputPath: cleanPath, shortenPauses: true, overwrite: true, full: true,
+    })).data);
     assert.equal(path.resolve(data.path), path.resolve(cleanPath));
     assert.equal(data.sampleRate, 48000);
     assert.ok(data.pauseCuts >= 1, `Expected pauseCuts >= 1, got ${data.pauseCuts}`);

@@ -152,9 +152,11 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 
 `?check=mirror` sends one `HEAD` for the smallest pinned object, with a 2.5-second timeout. Each isolate caches the result for five minutes and shares it between callers, so `age_s` says how old it is. Requests with the check count against the collector's per-address limit (`EVENT_IP_LIMIT`, key `status|<address>`) and get a 429 when over it. The payload never includes bindings, secrets, tokens or internal URLs. [tests/status-api.test.mjs](../tests/status-api.test.mjs) pins the shape. [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) (`npm run test:live`) checks it against a running Worker, and that its `manifest_sha` matches the checkout. Server errors on this route count under the `health` route category.
 
-### Edit Video in chat
+<a id="edit-video-in-chat"></a>
 
-`edit_video` takes `{}` and opens the Edit Video panel. The person picks an English video up to 30 minutes long there. **Clean up video** cuts the fillers and shortens the long pauses in one press. **Remove fillers**, **Shorten pauses** and the transcript do it piece by piece. The video, its transcript and the cut copy stay on the device: the Worker has no route that accepts them, and [tests/mcp-video.test.mjs](../tests/mcp-video.test.mjs) checks that the runtime route refuses a POST.
+### Remove Fillers & Pauses in chat
+
+`edit_video` takes `{}` and opens the Remove Fillers & Pauses panel. The person picks an English video up to 30 minutes long there. **Clean up video** cuts the fillers and shortens the long pauses in one press. **Remove fillers**, **Shorten pauses** and the transcript do it piece by piece. The video, its transcript and the cut copy stay on the device: the Worker has no route that accepts them, and [tests/mcp-video.test.mjs](../tests/mcp-video.test.mjs) checks that the runtime route refuses a POST.
 
 The local stdio server has a call with the same name and a different job:
 

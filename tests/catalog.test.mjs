@@ -10,6 +10,7 @@ const calls = {
   cutout: "cutout",
   upscale: "upscale",
   edit_video: "edit-video",
+  add_captions: "add-captions",
   reframe_video: "reframe-video",
 };
 

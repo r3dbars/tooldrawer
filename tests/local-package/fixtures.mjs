@@ -215,7 +215,7 @@ export const FIXTURES = Object.freeze([
     async cli(ctx) {
       assert.ok(ctx.state.kite, "speak must run first");
       const out = path.join(ctx.dir, "kite.srt");
-      const { json, ms } = await ctx.cli(["transcribe", ctx.state.kite.path, "--format", "srt", "-o", out, "--offline", "--json"], { budget: "transcribe.cli" });
+      const { json, ms } = await ctx.cli(["transcribe", ctx.state.kite.path, "--format", "srt", "-o", out, "--offline", "--json", "--full"], { budget: "transcribe.cli" });
       assert.equal(json.tool, "transcribe");
       assert.match(json.text, /kite/i, `Transcript missed "kite": ${json.text}`);
       assert.match(json.text, /dunes/i, `Transcript missed "dunes": ${json.text}`);
@@ -230,7 +230,7 @@ export const FIXTURES = Object.freeze([
     async mcp(ctx) {
       assert.ok(ctx.state.mcpKite, "MCP speak must run first");
       const out = path.join(ctx.dir, "mcp-kite.vtt");
-      const { data } = await ctx.mcp("transcribe", { inputPath: ctx.state.mcpKite, format: "vtt", outputPath: out, offline: true });
+      const { data } = await ctx.mcp("transcribe", { inputPath: ctx.state.mcpKite, format: "vtt", outputPath: out, offline: true, full: true });
       assert.match(data.text, /kite/i, `Transcript missed "kite": ${data.text}`);
       const saved = await readFile(out, "utf8");
       assert.match(saved, /^WEBVTT/);

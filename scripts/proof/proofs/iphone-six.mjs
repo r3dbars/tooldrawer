@@ -84,6 +84,11 @@ export const JUDGE = {
   // The sample has two "ums" and a two-second pause. The bars for lines and ums were set on the
   // sample itself, cut at its known marks on a Mac: a whole line matches at 0.92 or more and an um
   // that is still there at 0.98 or more. With both ums gone, the closest other sound reaches 0.66.
+  "add-captions": r => [
+    check("add-captions: captioned MP4 with sound", !!r.video?.name_ok && r.video.mp4 && r.video.audio === "aac" &&
+      r.video.video === "avc" && within(r.video.video_s, 4.4, 4.8) && Math.abs(r.video.video_s - r.video.audio_s) < 0.15, "4.6 s MP4", r.video),
+    check("add-captions: gold highlight in saved picture", r.gold > 100, "over 100 gold pixels", r.gold),
+  ],
   "edit-video": r => {
     const v = r.video, a = r.sound, f = r.after_fillers, p = r.after_pauses;
     return [
@@ -128,7 +133,7 @@ export const JUDGE = {
 // phone out of memory) is a failed run and never counts as catching it.
 export function savedCheck(tool, r, mutation = null) {
   const saved = check(tool + ": result saved on the phone", r?.ok, "saved file", r ? (r.ok ? "saved in " + r.ms + " ms" : "failed at " + r.step + ": " + r.error) : "not run");
-  return mutation && ["edit-video", "reframe-video"].includes(tool) ? { ...saved, infra: true } : saved;
+  return mutation && ["edit-video", "add-captions", "reframe-video"].includes(tool) ? { ...saved, infra: true } : saved;
 }
 
 export const proof = {

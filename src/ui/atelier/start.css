@@ -12,7 +12,7 @@ button{border:none;padding:0;background:none}
 h1,h2,p{margin:0}
 a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:4px;border-radius:5px}
 svg,img{display:block;max-width:100%}
-header,header nav,header a,.caption,.audio-demo,.open,.image-demo,.apps,.apps a,.profiles,footer nav{display:flex;align-items:center}
+header,header nav,header a,.caption,.audio-demo,a.open,.image-demo,.apps,.apps a,.profiles,footer nav{display:flex;align-items:center}
 header,.caption,.image-demo{justify-content:space-between}
 header{min-height:clamp(76px,7.7vw,120px)}
 .td-wordmark{width:clamp(118px,11.7vw,190px)}
@@ -34,9 +34,9 @@ h1{font-size:clamp(40px,6.12vw,102px);font-weight:570;letter-spacing:-.060em;lin
 .listen span{width:53%}
 .listen:not(.playing) .bars,.listen.playing .triangle,.rotate:not(.halt) .triangle,.rotate.halt .bars{display:none}
 .details{width:100%;min-width:0}
-.open{gap:.4em;font-size:clamp(12px,1.2vw,19px);font-weight:540;line-height:1.36;letter-spacing:-.027em}
-.open svg{width:.96em;color:#aeaeaf;transition:transform .25s}
-.open:hover svg{transform:translate(1px,-1px);color:var(--paper)}
+a.open{gap:.4em;font-size:clamp(12px,1.2vw,19px);font-weight:540;line-height:1.36;letter-spacing:-.027em}
+a.open svg{width:.96em;color:#aeaeaf;transition:transform .25s}
+a.open:hover svg{transform:translate(1px,-1px);color:var(--paper)}
 time,.image-demo small{color:#aaa9ad;font-size:clamp(10.5px,.99vw,16px);font-weight:445;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
 .rail{position:relative;margin-top:clamp(5px,.45vw,9px);height:clamp(20px,2vw,34px)}
 .wave,.wave svg,.elapsed{position:absolute;inset:0;width:100%;height:100%}
@@ -98,6 +98,10 @@ canvas{display:block;width:100%;height:100%}
 .words span{transition:color .13s}
 .words .spoken{color:var(--gold)}
 .words .later{color:#8d8b89}
+.caption-preview{display:grid;place-items:center}
+.caption-preview img{width:100%;height:100%;object-fit:contain;position:absolute}
+.image-demo{gap:12px}
+.image-demo small{text-align:right}
 /* Edit Video: the transcript is the edit, and the strip shows what leaves the picture. */
 .cuts{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(16px,2.1vw,34px);padding:0 12.5%}
 .cuts p{font-size:clamp(17px,2.05vw,33px);font-weight:490;letter-spacing:-.04em;line-height:1.36;text-align:center;text-wrap:balance;color:#eeeae4}
@@ -130,23 +134,17 @@ canvas{display:block;width:100%;height:100%}
 .rotate span{width:15px}
 .rotate:hover{color:#fff}
 .byline{grid-area:2/1/10/2;color:var(--quiet);margin-top:.6em;font-size:clamp(15px,1.35vw,21px)}
-dialog{position:fixed;inset:0 0 auto;margin:clamp(22px,calc(30vw - 168px),230px) auto 0;background:#171719;color:var(--paper);border:0;border-radius:22px;width:min(444px,91%);max-height:calc(100% - clamp(46px,calc(30vw - 134px),264px));padding:0;overflow:auto;box-shadow:inset 0 1px #ffffff17,0 0 0 1px #ffffff24,0 26px 90px #0008}
-dialog::backdrop{background:#000a;backdrop-filter:blur(9px)}
-dialog[open]{animation:slideIn .35s var(--ease)}
-dialog[open]::backdrop{animation:fadeIn .2s}
-@keyframes slideIn{from{transform:translateY(14px) scale(.98);opacity:.45}}
-@keyframes fadeIn{from{opacity:0}}
-.sheet{padding:12px 16px 16px}
-.sheethead,.sheet a,.sheet button{display:flex;align-items:center}
-.sheethead{justify-content:space-between;margin:4px 0 8px;padding-left:13px}
-.sheethead h2{font-size:21px;letter-spacing:-.045em;font-weight:560}
-.sheet button{width:44px;height:44px;justify-content:center;color:var(--quiet)}
-.sheethead svg{width:20px}
-.sheet a{min-height:58px;gap:16px;letter-spacing:-.022em;padding:10px 14px;font-size:16px;font-weight:460;border-radius:12px;transition:background .2s}
-.sheet a svg:first-child{width:22px;color:var(--gold)}
-.sheet a svg:last-child{width:15px;margin-left:auto;color:#aaa;transition:transform .25s}
-.sheet a:is(:focus-visible,:hover){background:#ffffff0e}
-.sheet a:hover svg:last-child{transform:translate(2px,-2px)}
+body.modal-open{overflow:hidden}
+.home-picker{
+  --sans:Drawer,system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace;
+  --card:#0b0b0c;--well:#2a2a2e;--line:var(--td-line);--line-strong:#49494d;
+  --text:var(--td-ink);--soft:#d0d0d3;--mute:var(--td-quiet);--dim:#a1a1a6;--hover:#ffffff10;
+  --purple:var(--text);--purple-ink:var(--text);--purple-tint:var(--td-soft);--inset:inset 0 0 transparent;
+}
+.home-picker :is(.dr-cat,.dr-search){border-radius:var(--td-radius)}
+@media (max-width:560px){.home-picker .dr-cat{min-height:44px}}
+@media (max-height:360px){.home-picker .dr-cat{min-height:30px}}
+@media (prefers-reduced-motion:reduce){.drawer,.dr-sheet{transition:none}}
 @media(min-width:941px) and (min-aspect-ratio: 5/3){
   .hero{padding-block:2.2vw 4.7vw}.stage{width:95%;justify-self:center}
 }
@@ -164,7 +162,6 @@ dialog[open]::backdrop{animation:fadeIn .2s}
 }
 @media(max-width:680px){
   .wrap{width:88%}
-  dialog{margin-top:clamp(48px,26vw,116px);max-height:calc(100% - 145px)}
   header{min-height:70px}
   .add{font-size:13px;padding:0 1.05em;min-height:44px}
   .td-wordmark{width:clamp(104px,30vw,138px)}
@@ -176,7 +173,7 @@ dialog[open]::backdrop{animation:fadeIn .2s}
   .stage{max-width:460px;min-height:295px;aspect-ratio:1.01}
   .dock{width:100%;left:0;padding:13px 16px;border-radius:18px}
   .showcase{width:112%;left:-6%;height:59%}
-  .open{font-size:14px}.listen{width:42px}
+  a.open{font-size:14px}.listen{width:42px}
   .rail{height:21px}.audio-demo{gap:13px}
   time,.image-demo small{font-size:12px}
   .subtitle{font-size:12px;top:51%}
@@ -200,8 +197,7 @@ dialog[open]::backdrop{animation:fadeIn .2s}
   .apps img,.apps svg{width:15px;height:15px}
   .dock{top:60%}
   .subtitle{top:48%}
-  .open{font-size:13px}
-  .sheet{padding-inline:9px}
+  a.open{font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
@@ -213,7 +209,6 @@ dialog[open]::backdrop{animation:fadeIn .2s}
 }
 
 @media(max-height:580px){
-  dialog{margin-top:16px;max-height:calc(100% - 32px)}
 }
 @media(max-width:940px){
  .stage:has(.subtitle:not(:empty)) .voice canvas{transform:translateY(-11%) scaleY(.62)}
@@ -272,7 +267,7 @@ dialog[open]::backdrop{animation:fadeIn .2s}
 }
 @media(max-width:365px){
  .stage.clean .audio-demo{gap:9px}
- .stage.clean .open{font-size:13px;gap:4px}
+ .stage.clean a.open{font-size:13px;gap:4px}
  .stage.clean time{font-size:11px}
 }
 @media(forced-colors:active){

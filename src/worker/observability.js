@@ -471,6 +471,7 @@ const options = {
   intent: intentCategories,
   check: [
     "reframe_video_results",
+    "add_captions_results",
     "edit_video_results",
     "split_song_results",
     "depth_pop_results",

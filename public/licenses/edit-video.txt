@@ -1,4 +1,4 @@
-Edit Video: model and library notices
+Remove Fillers & Pauses: model and library notices
 
 These files are pinned, and ToolDrawer does not change the weights. The
 hesitation model has its own notice at /licenses/clarity.txt. Apache License
