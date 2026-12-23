@@ -1,21 +1,22 @@
 # Make a wide video vertical
 
-You recorded an interview in landscape and want to post it on a phone-shaped screen. [Reframe Video](https://tooldrawer.app/reframe-video) crops it to 9:16 and moves the frame to whoever is speaking. You check each scene, change the ones it got wrong and leave with a vertical copy of the same length.
+You recorded an interview in landscape and want to post it on a phone-shaped screen. [Reframe Video](https://tooldrawer.app/reframe-video) crops it to 9:16 and moves the frame to whoever is speaking. Check each section on the timeline, change the framing where needed and save a vertical copy of the same length.
 
 Use Chrome on a computer. Choose a wide MP4, MOV or WebM up to 30 minutes long. The first use downloads about 23 MB of model files. A long video takes a while, so keep the tab open.
 
-If the video still has ums, pauses or mistakes in it, [cut those first in Edit Video](edit-video.md). Save that copy, then make it vertical here.
+If the video still has ums, pauses or mistakes in it, [cut those first in Remove Fillers & Pauses](edit-video.md). Save that copy, then make it vertical here.
 
 ## Reframe a video
 
 1. Choose a video or try the sample. The sample is a drawn clip with a person on each side and two generated voices. Its scenes were found ahead of time, so it opens without the models.
-2. Play the vertical preview and step through the cuts.
-3. If a scene follows the wrong person, press **Show framing** and pick another face, or move the frame. Choose **This scene** to change one scene or **Whole video** to change them all. **Undo** takes back the last change. **Reset** returns to the automatic framing.
-4. Pick a layout where the crop doesn't work:
+2. Play the vertical preview. Select a section on the timeline to jump to it.
+3. If the frame follows the wrong person, pick someone else under **Person**, or open **Framing** and select a face in the wide shot. Switch back to **Preview** to check the crop.
+4. Choose a layout for the selected section.
    - **Follow speaker** keeps one person in the frame and moves to the next speaker.
    - **Split screen** stacks two people. It needs two people in the picture.
    - **Whole picture** keeps the whole picture over a blurred copy of itself.
-5. Press **Save video**. You get an MP4, or a WebM if the browser can't make an MP4. The original file does not change.
+5. Use **Apply to all** to repeat that layout where it fits. **Undo** and **Redo** let you compare changes. **Reset** returns to the automatic framing.
+6. Check the size beside the clock. Press **Save video**. You get an MP4, or a WebM if the browser can't make an MP4. The original file does not change.
 
 ## What to check
 
@@ -61,7 +62,7 @@ The browser downloads these from Hugging Face, checks each one against its pinne
 
 LR-ASD is published as PyTorch weights. The browser checks the original file, then rebuilds it as two ONNX files on the device with the same weight values.
 
-ToolDrawer serves ONNX Runtime Web and Mediabunny itself, shared with Edit Video. [All notices for this tool](../public/licenses/reframe-video.txt)
+ToolDrawer serves ONNX Runtime Web and Mediabunny itself, shared with Remove Fillers & Pauses. [All notices for this tool](../public/licenses/reframe-video.txt)
 
 ## Before you call it working
 

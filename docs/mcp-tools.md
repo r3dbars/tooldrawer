@@ -179,7 +179,7 @@ Run `QA_PORT=9456 npm run qa -- embedded.spec.mjs --grep '@edit-video'`. The ful
 
 `reframe_video` takes `{}` and opens the Reframe Video panel. The person picks a wide video up to 30 minutes long, checks the vertical preview and saves it there. The hosted call returns a panel or a `webUrl`, and nothing has been reframed yet. The local stdio call has the same name. It takes `inputPath`, with [optional framing and output settings](agent-cli.md#reframe-video-local), and returns a finished MP4 at `path`. It needs tooldrawer 0.9.0 or later.
 
-- **Shared files.** It uses the same `/edit-video-local-<hash>.js` file, `/edit-video-runtime/` folder and `blob:` worker as Edit Video, so the notes above apply. Its own models are about 23 MB, all from Hugging Face.
+- **Shared files.** It uses the same `/edit-video-local-<hash>.js` file, `/edit-video-runtime/` folder and `blob:` worker as Remove Fillers & Pauses, so the notes above apply. Its own models are about 23 MB, all from Hugging Face.
 - **Hosts without video codecs.** The panel needs `VideoDecoder`, `VideoEncoder` and `OffscreenCanvas` ([support.js](../src/tools/reframe-video/support.js)). If one is missing it says so and links to the website before the file picker opens.
 
 Real signed-in hosts have not been checked.

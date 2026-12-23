@@ -38,9 +38,11 @@ Use your own files or download the [headphones](public/examples/studio.webp) and
 | ![Original and cleaned versions of a street recording with a shared playhead](docs/images/clean-audio.webp) | ![The seven words transcribed from kite.wav, with the recording beside the text](docs/images/transcribe.webp) |
 | Try the street recording. Switch between **Original** and **Cleaned** as it plays. Listen for the quiet words before you save the WAV. | Choose a recording or record yourself. Replay names and numbers, fix any mistakes, then copy the words or download a TXT file. |
 
-## Cut words out of a video
+## Put captions on a video
 
 [Add Captions](https://tooldrawer.app/add-captions) puts the words on an English video as they’re spoken. Choose a video in desktop Chrome, try six styles, fix any mistakes in **Edit text** and select **Save video**. The captions stay visible in the saved copy. [Show each word as it’s spoken](https://tooldrawer.app/word-by-word-captions) · [How caption timing works](docs/add-captions.md)
+
+## Cut words out of a video
 
 Open [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in Chrome on a computer and choose a video of someone speaking English, up to 30 minutes long. Press **Clean up video** to cut the ums and shorten the long pauses. **Remove fillers** and **Shorten pauses** do one at a time, and you can delete any other words in the transcript. Play the preview before you choose **Save video**. Your original file doesn't change.
 
@@ -48,9 +50,9 @@ The models are about 580 MB on first use and run on your processor. The tool rem
 
 ## Make a wide video vertical
 
-Open [Reframe Video](https://tooldrawer.app/reframe-video) in Chrome on a computer and choose a wide video, up to 30 minutes long. It crops to 9:16 and follows the person talking. Step through the scenes. If one follows the wrong person, pick another face, stack two people or keep the whole picture. Then choose **Save video**. Your original file doesn't change.
+Open [Reframe Video](https://tooldrawer.app/reframe-video) in Chrome on a computer and choose a wide video, up to 30 minutes long. It crops to 9:16 and follows the person talking. Select a section on the timeline. You can pick a different person, stack two people or keep the whole picture. Then choose **Save video**. Your original file doesn't change.
 
-The models are about 23 MB. If you want to cut words as well, do that in Edit Video first. [Turn a horizontal video vertical](https://tooldrawer.app/horizontal-to-vertical-video) · [What to check and where the models come from](docs/reframe-video.md)
+The models are about 23 MB. If you want to cut words as well, start with [Remove Fillers & Pauses](https://tooldrawer.app/edit-video). [Turn a horizontal video vertical](https://tooldrawer.app/horizontal-to-vertical-video) · [What to check and where the models come from](docs/reframe-video.md)
 
 ## Why I built it
 
