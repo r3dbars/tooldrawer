@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, parseListReport, specFiles, command, grepFor, OWN_CONFIG } from "../scripts/qa/flows.mjs";
 
 const tools = toolIndexFrom([
@@ -127,4 +131,22 @@ test("a spec that cannot load names itself and the build step, not just the fail
     /could not list the QA specs: SyntaxError: Unexpected token$/);
   assert.throws(() => parseListReport("Command failed"), /printed no JSON listing/);
   assert.deepEqual(parseListReport(JSON.stringify({ suites: [] })), { suites: [] });
+});
+
+test("npm run qa passes every stop on as the one signal on which Playwright closes its server", async t => {
+  const root = mkdtempSync(join(tmpdir(), "qa-run-")) + "/";
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["scripts/qa", "node_modules/@playwright/test"]) mkdirSync(root + dir, { recursive: true });
+  copyFileSync(new URL("../scripts/qa/run.mjs", import.meta.url), root + "scripts/qa/run.mjs");
+  writeFileSync(root + "scripts/qa/flows.mjs", `export const ROOT = ${JSON.stringify(root)}, CONFIG = "none", buildListing = null;`);
+  // A stand-in for Playwright that says which signal reached it.
+  writeFileSync(root + "node_modules/@playwright/test/cli.js",
+    `for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { console.log(s); process.exit(130); }); console.log("runs"); setTimeout(() => {}, 30000);`);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const run = spawn(process.execPath, [root + "scripts/qa/run.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    run.stdout.on("data", d => { out += d; if (out === "runs\n") run.kill(signal); });
+    const [code] = await once(run, "close");
+    assert.deepEqual([out, code], ["runs\nSIGINT\n", 130], signal);
+  }
 });
