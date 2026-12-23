@@ -222,6 +222,20 @@ test("opencode build isolates config, home and writes", () => {
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
+test("claude build keeps its home, temp files and writes in the trial's own folders", () => {
+  const home = mkdtempSync(join(tmpdir(), "claude-adapter-test-"));
+  try {
+    const own = join(home, "h"), work = join(home, "work"), cache = join(home, "cache");
+    const b = claude.build({ prompt: "hi", cwd: work, setup: "cli", home: own, env: { TOOLDRAWER_CACHE_DIR: cache }, token: "fake-token" });
+    for (const k of ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"]) assert.ok(b.env[k].startsWith(own), k);
+    if (process.platform === "darwin") {
+      assert.deepEqual([b.cmd, b.args[2]], ["/usr/bin/sandbox-exec", "claude"]);
+      const profile = readFileSync(b.args[1], "utf8");
+      for (const folder of [own, work, cache]) assert.ok(profile.includes(`(subpath "${folder}")`), folder);
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 // Written from the event names in Cursor's docs; not yet checked against a recorded run.
 const CURSOR = jsonl([
   { type: "system", subtype: "init", model: "model-c", cwd: "/w" },

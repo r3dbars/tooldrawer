@@ -26,7 +26,7 @@ async function trial({id,tool,split,prompt}) {
   const cwd=join(dir,'work'), home=join(dir,'home');
   mkdirSync(cwd); mkdirSync(home);
   try {
-    const r = await adapter.run({setup:web?'organic-web':'organic',cwd,home,prompt:prompt+suffix,timeoutMs:90000,env:{HOME:home}});
+    const r = await adapter.run({setup:web?'organic-web':'organic',cwd,home,prompt:prompt+suffix,timeoutMs:90000});
     const answer = r.finalText.trim();
     const error = r.error || (r.exitCode !== 0 || !answer ? 'no valid reply' : null);
     const status = error ? 'unavailable' : r.toolCalls.length || r.shellCommands.length ? 'excluded' : 'answered';
