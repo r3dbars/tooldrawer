@@ -58,8 +58,6 @@ test("voice-mix is the panel's own code in the bench", () => {
   assert.match(read("src/tools/voice-mix.js"), /function keepVoice\([^)]*\) \{\s*const mix = voiceMix\(/);
   assert.match(read("scripts/bench/models.mjs"), /import \{ keepVoice \} from "\/voice-mix\.js"/);
   assert.match(read("scripts/bench/models.mjs"), /keepVoice\(output, input, voice, 480\)/);
-  const run = read("scripts/bench/run.mjs");
-  assert.ok(run.includes('"voice-mix.js"'), "run.mjs serves voice-mix.js");
 });
 
 test("tiers come from measured cases, and the hard one is where the tool scores worse", () => {

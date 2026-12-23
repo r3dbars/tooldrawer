@@ -16,7 +16,6 @@ import { DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const runSource = readFileSync("scripts/bench/run.mjs", "utf8");
-const fixtureSource = readFileSync("scripts/bench/tool-fixtures.mjs", "utf8");
 const quality = TARGETS.filter(t => t.kind === "quality");
 const git = { commit: "abcdef1234567", dirty: false };
 const rec = (o) => score({ git, at: "2026-12-18T12:00:00.000Z", unit: "ratio", better: "higher", ...o });
@@ -77,9 +76,6 @@ test("contract: guard commands exist and run only the guard set", () => {
   assert.ok(guardCommands().length >= 2);
   assert.match(runSource, /--guard/);
   assert.match(runSource, /"dist\/guard-"/, "guard results never land in dist/bench-<port>, which a fixer reads");
-  // The bench page serves every module the fixtures import, the guard sets included.
-  const served = JSON.parse(/\[("browser"[^\]]*)\]\.some\(n => path === n \+ "\.mjs"\)/.exec(runSource)[0].split("].some")[0] + "]");
-  for (const m of fixtureSource.matchAll(/import\("\.\/([a-z-]+)\.mjs"\)|from "\.\/([a-z-]+)\.mjs"/g)) assert.ok(served.includes(m[1] ?? m[2]), m[0]);
 });
 
 test("contract: guard paths exist and every one is protected", () => {

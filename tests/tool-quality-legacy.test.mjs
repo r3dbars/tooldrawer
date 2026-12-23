@@ -1,7 +1,7 @@
-// The first five tools' benchmarks run the panels' own code (scripts/bench/tasks/legacy.mjs):
-// these tests fail when a panel and the bench stop sharing a module, a call site or a setting.
-// metric-bar.mjs SHARED cites this file for voice, transcribe, cutout, extract and
-// translate-subtitles. Generators are checked for seeds and fictional data.
+// The voice, transcribe and cutout benchmarks run the panels' own code
+// (scripts/bench/tasks/legacy.mjs): these tests fail when a panel and the bench stop sharing a
+// module, a call site or a setting. metric-bar.mjs SHARED cites this file for those three tools.
+// Generators are checked for seeds and fictional data.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -33,7 +33,6 @@ test("Text to Speech: the bench runs the engine worker engine.js starts, on the 
   has(bench, 'import { splitSentences } from "/voice-sentences.js"', "export const DEFAULT_VOICE = KOKORO_VOICES[0].id;", 'SECOND_VOICE = "bm_george"');
   assert.equal(KOKORO_VOICES[0].id, "af_heart");
   assert.ok(KOKORO_VOICES.some((v) => v.id === "bm_george"));
-  assert.ok(read(run).includes('"voice-sentences.js"') && read(run).includes('"voice-boundary.js"') && read(run).includes('"kokoro-voices.js"'));
   // The hard passage reaches the engine in the pieces the panel makes: abbreviations such as
   // "Ave." and "Rd." end a piece today, which the hard tier measures.
   const hard = voicePassage(612, "hard");
@@ -52,7 +51,7 @@ test("Transcribe: the bench runs the panel's cuts and the same engine worker for
   has(run, 'import { speechCuts } from "../../src/tools/transcribe-chunks.js";', "speechCuts: speechCuts.toString()");
   has(bench, 'engineRun("transcribe")', "window.appSpeech.speechCuts(pcm, 16000)", ".text.trim();");
   // The shipped adapters of these tasks go to tasks/legacy.mjs; the page loaders that stay in
-  // models.mjs serve only the audio tasks' fixtures and grader.
+  // models.mjs serve only Edit Video's narrator and grader.
   has("scripts/bench/models.mjs", "if (legacy.ADAPTERS.has(id) && legacy.TASKS.has(task)) return legacy.load(id);");
   has(bench, 'export const TASKS = new Set(["voice", "transcribe", "transcribe-hard", "cutout", "cutout-hard"]);');
   for (const task of ["voice", "transcribe", "transcribe-hard", "cutout", "cutout-hard"])

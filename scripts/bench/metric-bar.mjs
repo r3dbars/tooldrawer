@@ -39,8 +39,7 @@ export const INFO_REASONS = {};
 
 // Proof that the bench runs the panel's own code: the module both import, the panel file that
 // imports it, and the test that pins what they share. Every row is checked: the panel imports the
-// module, a bench file imports it (served by run.mjs when the browser loads it), and the test
-// names it. A tool missing here fails `shared`.
+// module, a bench file imports it, and the test names it. A tool missing here fails `shared`.
 const P = (module, panel, test) => ({ module, panel, test });
 const LEGACY = "tests/tool-quality-legacy.test.mjs";
 export const SHARED = {
@@ -138,13 +137,13 @@ function benchFiles() {
 }
 
 // Problems with one shared-module row, as strings. Empty when the panel and the bench share it.
-export function sharedProblems(row, bench = benchFiles().map((f) => [f, read(f)]), run = read("scripts/bench/run.mjs")) {
+export function sharedProblems(row, bench = benchFiles().map((f) => [f, read(f)])) {
   const out = [], name = basename(row.module);
   if (!existsSync(join(ROOT, row.module))) return [row.module + " does not exist"];
   if (!existsSync(join(ROOT, row.panel)) || !importsModule(read(row.panel), row.module)) out.push(`${row.panel} does not import ${name}`);
-  const served = bench.some(([, s]) => s.includes(`from "/${name}"`)) && run.includes(`"${name}"`);
-  const direct = bench.some(([, s]) => s.includes(row.module) || s.includes(`src/tools/${name}"`));
-  if (!served && !direct) out.push(`no bench file imports ${name}`);
+  // The page imports it by address, the runner by path.
+  if (!bench.some(([, s]) => s.includes(`from "/${name}"`) || s.includes(row.module) || s.includes(`src/tools/${name}"`)))
+    out.push(`no bench file imports ${name}`);
   if (!existsSync(join(ROOT, row.test)) || !read(row.test).includes(name.replace(/\.js$/, ""))) out.push(`${row.test} does not name ${name}`);
   return out;
 }
@@ -163,7 +162,7 @@ export function binaryFiles() {
 }
 
 // The audit of one tool: each point's verdict, with the details the report shows.
-export function auditTool(id, { table = loadNoise(), reqs = requirements(), bench, run } = {}) {
+export function auditTool(id, { table = loadNoise(), reqs = requirements(), bench } = {}) {
   const entry = TOOL_METRICS[id];
   const fails = {}, note = (point, why) => (fails[point] ??= []).push(why);
   const row = { id, tasks: [], tiers: { tiers: [], hard: [], easy: [] }, thresholds: 0, shipped: [], shared: [], noise: null, fails };
@@ -199,7 +198,7 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), benc
   const shared = SHARED[id] ?? [];
   row.shared = shared.map((s) => basename(s.module));
   if (!shared.length) note("shared", "no shared-module proof");
-  for (const s of shared) for (const p of sharedProblems(s, bench, run)) note("shared", p);
+  for (const s of shared) for (const p of sharedProblems(s, bench)) note("shared", p);
   const mine = reqs.filter((r) => r.tool === id && r.id.includes("|") && !/\|(completed|first_ms|repeat_ms|cold_bytes|quality)$/.test(r.id));
   const missing = missingNoise(table, mine);
   const ns = Object.values(table.entries).filter((e) => mine.some((r) => r.check === e.check && r.metric === e.metric && e.tool === id)).map((e) => e.n);
@@ -212,8 +211,8 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), benc
 
 export function audit() {
   const table = loadNoise(), reqs = requirements();
-  const bench = benchFiles().map((f) => [f, read(f)]), run = read("scripts/bench/run.mjs");
-  return TOOL_REGISTRY.map((t) => auditTool(t.id, { table, reqs, bench, run }));
+  const bench = benchFiles().map((f) => [f, read(f)]);
+  return TOOL_REGISTRY.map((t) => auditTool(t.id, { table, reqs, bench }));
 }
 
 const cell = (s) => String(s).replace(/\|/g, "\\|");

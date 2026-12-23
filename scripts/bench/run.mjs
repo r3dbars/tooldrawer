@@ -122,14 +122,10 @@ async function measure(browser, row, voice, profile) {
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
     if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
-    if (/^tasks\/[a-z0-9-]+\.mjs$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
     if (/^fixture-cache\/[a-z0-9-]+\.bin$/.test(path)) return fixtureCache(route, dir, path);
-    if (["delivery.js", "kitten.js", "model-files.json", "photo-detail.js", "voice-mix.js", "voice-sentences.js", "voice-boundary.js",
-      "kokoro-voices.js"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
-    if (["browser", "guards", "metrics", "fixtures", "models", "quality", "references", "tool-fixtures",
-      "references-legacy"].some(n => path === n + ".mjs")) {
-      return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
-    }
+    // The bench's own modules end in .mjs, the app's in .js.
+    const file = (path.endsWith(".mjs") ? "scripts/bench/" : "src/tools/") + path;
+    if (/^(?:tasks\/)?[a-z0-9-]+\.(?:m?js|json)$/.test(path) && existsSync(file)) return route.fulfill({ path: file });
     return route.abort();
   });
   await page.goto(origin);

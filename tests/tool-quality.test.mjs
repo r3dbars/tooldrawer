@@ -140,7 +140,6 @@ test("the upscale benchmark uses the app's own photo-detail code", () => {
   assert.ok(read("src/tools/photos.js").includes('from "./photo-detail.js"'));
   const bench = read("scripts/bench/models.mjs") + read("scripts/bench/browser.mjs");
   assert.ok(bench.includes('from "/photo-detail.js"'));
-  assert.ok(read("scripts/bench/run.mjs").includes('"photo-detail.js"'));
   const base = new Uint8ClampedArray([100, 100, 100, 255, 10, 20, 30, 0]);
   const diff = lumaDiff(base, [120, 255]);
   assert.deepEqual([...applyDetail(base, diff, 0.5, new Uint8ClampedArray(8))], [110, 110, 110, 255, 10, 20, 30, 0]);
