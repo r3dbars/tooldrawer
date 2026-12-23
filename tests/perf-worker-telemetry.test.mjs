@@ -286,7 +286,7 @@ test("forward handles escaping, a field named like a shared one, audit without S
   ]);
 });
 
-test("mcpAnalytics session cache enforces secret rotation, edition scoping, TTL expiry, and MAC integrity", async () => {
+test("mcpAnalytics continues a session only with the same secret, the same edition, a fresh handle and a whole signature", async () => {
   const realFetch = globalThis.fetch;
   const sent = [];
   globalThis.fetch = async (url, init) => {
@@ -323,22 +323,22 @@ test("mcpAnalytics session cache enforces secret rotation, edition scoping, TTL 
     const callMsg = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: live.mcpToolName, arguments: { text: "hi" } } };
     const callReply = tagReply(new Response("{}"), { _meta: { ui: { resourceUri: "ui://a" } } });
 
-    // 2. Cache hit continues session with matching secret & edition
+    // 2. The same secret and edition continue the session
     const a2 = await mcpAnalytics(env1, ctx, new Request(SITE + "/mcp", { method: "POST", headers: { "mcp-session-id": hdr } }), callMsg, tools, server);
     a2.record(callMsg, callReply, 5, U2);
     a2.flush();
 
-    // 3. Different secret must NOT continue the cached session
+    // 3. A different secret does not
     const a3 = await mcpAnalytics(env2, ctx, new Request(SITE + "/mcp", { method: "POST", headers: { "mcp-session-id": hdr } }), callMsg, tools, server);
     a3.record(callMsg, callReply, 5, U3);
     a3.flush();
 
-    // 4. Different edition (/mcp/claude) must NOT continue the cached session
+    // 4. A different edition (/mcp/claude) does not
     const a4 = await mcpAnalytics(env1, ctx, new Request(SITE + "/mcp/claude", { method: "POST", headers: { "mcp-session-id": hdr } }), callMsg, tools, server);
     a4.record(callMsg, callReply, 5, U4);
     a4.flush();
 
-    // 5. Expired TTL must evict and reject cached session
+    // 5. A handle past its 30 minutes does not
     const realNow = Date.now;
     try {
       Date.now = () => realNow() + 31 * 60 * 1000;
@@ -375,7 +375,7 @@ test("mcpAnalytics session cache enforces secret rotation, edition scoping, TTL 
     assert.equal(evs[0].properties.$mcp_client_version, "2.1");
     assert.equal(evs[0].properties.$mcp_protocol_version, "2025-11-25");
 
-    // Cache hit continued same session
+    // The second request continued the session
     assert.equal(evs[1].properties.$session_id, sid);
     assert.equal(evs[1].properties.session_evidence, "continued");
     assert.equal(evs[1].properties.$mcp_tool_description, 'Tool with "quotes" & \\slash');

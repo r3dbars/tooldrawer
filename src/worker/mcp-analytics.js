@@ -212,17 +212,6 @@ async function getHmacKey(secret) {
   return key;
 }
 
-// Bounded cache of cryptographically verified session handles. Only valid
-// HMAC-authenticated handles enter; TTL, secret and edition are rechecked on hit.
-const sessionCache = new Map();
-const SESSION_CACHE_MAX = 64;
-function cacheVerifiedSession(header, session) {
-  if (sessionCache.size >= SESSION_CACHE_MAX) {
-    sessionCache.delete(sessionCache.keys().next().value);
-  }
-  sessionCache.set(header, session);
-}
-
 // Normalize known clients before export. A raw name may include a machine,
 // organization or account. Header hints remain lower confidence.
 // "other" means no name was sent; "unlisted" means a name that matches nothing
@@ -272,28 +261,16 @@ async function issueSession(init, secret, edition) {
   const issued = Date.now();
   const value = [id, issued, client, protocol, edition].join(".");
   const signature = await crypto.subtle.sign("HMAC", await getHmacKey(secret), bytes.encode(value));
-  const header = value + "." + encodeMac(signature);
-  cacheVerifiedSession(header, { secret, issued, edition, id, client, protocol });
-  return { id, evidence: "issued", client, protocol, header };
+  return { id, evidence: "issued", client, protocol, header: value + "." + encodeMac(signature) };
 }
 
 async function continueSession(header, secret, edition) {
-  let session = sessionCache.get(header);
-  if (session?.secret !== secret) {
-    const [id, issued, client, protocol, signedEdition, mac, ...extra] = header.split(".");
-    const signature = decodeMac(mac);
-    if (!signature || extra.length || signedEdition !== edition || Date.now() - issued > ttl) return;
-    const signed = bytes.encode(header.slice(0, -44));
-    if (!(await crypto.subtle.verify("HMAC", await getHmacKey(secret), signature, signed))) return;
-    session = { secret, issued: Number(issued), edition, id, client, protocol };
-    cacheVerifiedSession(header, session);
-  }
-  if (session.edition !== edition) return;
-  if (Date.now() - session.issued > ttl) {
-    sessionCache.delete(header);
-    return;
-  }
-  return { id: session.id, evidence: "continued", client: session.client, protocol: session.protocol };
+  const [id, issued, client, protocol, signedEdition, mac, ...extra] = header.split(".");
+  const signature = decodeMac(mac);
+  if (!signature || extra.length || signedEdition !== edition || Date.now() - issued > ttl) return;
+  const signed = bytes.encode(header.slice(0, -44));
+  if (!(await crypto.subtle.verify("HMAC", await getHmacKey(secret), signature, signed))) return;
+  return { id, evidence: "continued", client, protocol };
 }
 
 // $mcp_error_message is one of these fixed labels or a JSON-RPC error code
