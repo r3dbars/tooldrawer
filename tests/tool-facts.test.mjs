@@ -96,12 +96,19 @@ test("studio.js says what every file tool needs", () => {
     assert.ok(needs[id][field], `${id}: a video tool needs ${field} in src/tools/studio.js`);
 });
 
-test("every sentence about a download names a size some tool has", () => {
-  const stated = /(?:downloads|downloading|models(?: are| first,|,)?|approxSize:|\|) [("]?(?:about |a ~?|~)(\d[\d.]*) MB|\ba (\d[\d.]*) MB (?:first )?download/gi;
+// The ways a sentence states a download size, which is the group. A new wording needs its own.
+const TYPED_SIZES = [
+  /(?:downloads|downloading|models(?: are| first,|,)?|model of|reframe[- ]video|approxSize:|\|) [("]?(?:about |a ~?|~)(\d[\d.]*) MB/gi,
+  /\ba (\d[\d.]*) MB (?:first download|download|voice model)/gi,
+  /about (\d[\d.]*) MB (?:more|in \w+ files|on CPU)/gi,
+  /about \d+ MB (?:and|on CPU or) (\d[\d.]*) MB/gi,
+];
+
+test("a download size typed in a sentence is one some tool has", () => {
   // The npm package with its libraries is 160 MB.
   const sizes = new Set([...Object.values(DOWNLOAD_SIZE), QUICK_DOWNLOAD_SIZE, downloadMB.upscale, 160].join(" ").match(/[\d.]+/g));
-  const typed = numbered().flatMap(line => [...line.matchAll(stated)].map(([, a, b]) => [place(line), a ?? b]));
-  assert.ok(typed.length, "No sentence states a download size any more. Update the pattern.");
+  const typed = numbered().flatMap(line => TYPED_SIZES.flatMap(stated => [...line.matchAll(stated)].map(([, size]) => [place(line), size])));
+  assert.ok(typed.length, "No sentence states a download size any more. Update TYPED_SIZES.");
   const wrong = typed.filter(([, size]) => !sizes.has(size)).map(([where, size]) => `${where} says ${size} MB`);
   assert.ok(!wrong.length, `No tool has these sizes now. Compare with DOWNLOAD_SIZE in src/tools/drawers.js. ${SKILLS}\n${wrong.join("\n")}`);
 });
