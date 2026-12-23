@@ -26,7 +26,6 @@ import { causesFromFindings, mergeCauses } from "./analytics/fault-signatures.mj
 import { readJson, readPulled } from "./analytics/edge-findings.mjs";
 import { sentryFindings } from "./analytics/sentry-issues.mjs";
 import { mcpEdgeFindings } from "./analytics/mcp-edge.mjs";
-import { refuse } from "./args.mjs";
 
 // Diagnostic events (errors, model loading, panel, controls) are not run steps, so they never
 // count as accepted rows here.
@@ -236,10 +235,12 @@ export function example() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const usage = "Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD] [--findings-out FILE] [--fail-on high|medium|low] [--sentry sentry-issues.json] [--mcp-edge cf-mcp.json] [--diagnostics current.json [baseline.json]] (diagnostics last). Use complete JSON event arrays up to 200,000 rows per window. Exits 1 only when --fail-on finds a regression, 2 on bad input.";
+  // Not from scripts/args.mjs: the browser tests load this file on fleet hosts, which do not get that one.
+  const refuse = reason => { console.error(usage + "\n\n" + reason); process.exit(2); };
   const args = process.argv.slice(2);
   try {
     if (args[0] === "--query") {
-      if (args.length > 2 || args.length === 2 && args[1] !== "--baseline") refuse("--query takes only --baseline.", usage);
+      if (args.length > 2 || args.length === 2 && args[1] !== "--baseline") refuse("--query takes only --baseline.");
       console.log(exportQuery(args[1] === "--baseline"));
       process.exit(0);
     }
@@ -249,7 +250,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const i = args.indexOf(flag);
       if (i < 0) continue;
       const file = args[i + 1];
-      if (!file || file.startsWith("--")) refuse(flag + " needs a file.", usage);
+      if (!file || file.startsWith("--")) refuse(flag + " needs a file.");
       args.splice(i, 2);
       edge.push(...read(readPulled(file)).findings);
     }
@@ -257,15 +258,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const d = args.indexOf("--diagnostics");
     const diagFiles = d < 0 ? [] : args.splice(d).slice(1);
     if (d >= 0 && !(diagFiles.length && diagFiles.length <= 2 && diagFiles.every(f => !f.startsWith("--"))))
-      refuse("--diagnostics goes last, with one or two files.", usage);
+      refuse("--diagnostics goes last, with one or two files.");
     const diagnostics = diagFiles.length ? diagnosticsSummary(...diagFiles.map(readJson)) : undefined;
     let flags;
-    try { flags = takeFindingFlags(args); } catch (error) { refuse(error.message, usage); }
+    try { flags = takeFindingFlags(args); } catch (error) { refuse(error.message); }
     const build = args.at(-2) === "--build" ? args.pop() : undefined;
     if (build !== undefined) args.pop();
     const demo = args[0] === "--demo", stray = args.slice(demo ? 1 : 0).find(a => a.startsWith("--"));
-    if (stray) refuse(stray + " is unknown or out of place.", usage);
-    if (!args.length || args.length > 2) refuse("Name one export and at most one baseline.", usage);
+    if (stray) refuse(stray + " is unknown or out of place.");
+    if (!args.length || args.length > 2) refuse("Name one export and at most one baseline.");
     const current = demo ? example() : readJson(args[0]), baseline = args[1] ? readJson(args[1]) : undefined;
     const result = report(current, baseline, {build, diagnostics, edge});
     console.log(JSON.stringify({ source:demo ? "synthetic" : "export", ...result }, null, 2));
