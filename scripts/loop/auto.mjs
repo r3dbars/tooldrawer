@@ -447,7 +447,7 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
   if (!o.run && !o.reap) {
     const p = plan({ ledger, root, home, max, only: o.only, cooldownDays: o.cooldownDays, now, deps });
     const briefs = Object.fromEntries(p.picks.filter(c => c.source !== "finding").map(c => [`dist/loop/briefs/${c.id}.md`, renderTargetBrief(c)]));
-    if (o.json) out(JSON.stringify({ dry_run: true, candidates: p.candidates.map(brief), picks: p.picks.map(c => c.id), briefs, open_prs_checked: p.open_prs_checked }, null, 2));
+    if (o.json) out(JSON.stringify({ candidates: p.candidates.map(brief), picks: p.picks.map(c => c.id), briefs, open_prs_checked: p.open_prs_checked }, null, 2));
     else {
       out(formatPlan(p));
       for (const [path, text] of Object.entries(briefs)) out(`\n----- would write ${path} -----\n${text}`);

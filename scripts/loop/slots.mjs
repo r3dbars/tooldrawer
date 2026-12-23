@@ -193,8 +193,8 @@ export async function main(argv = process.argv.slice(2), { home = loopHome(), ou
   }
   if (cmd === "run" && flag("--owner") && command.length) {
     const timeoutMin = Number(flag("--timeout-min") ?? 0);
-    const s = await acquireSlot({ owner: flag("--owner"), home, timeoutMs: timeoutMin > 0 ? timeoutMin * MIN : Infinity,
-      onWait: slots => err(waitingFor(slots)) }).catch(e => { if (e.code !== "SLOT_TIMEOUT") throw e; err(e.message); });
+    const s = await acquireSlot({ owner: flag("--owner"), home, timeoutMs: timeoutMin > 0 ? timeoutMin * MIN : Infinity })
+      .catch(e => { if (e.code !== "SLOT_TIMEOUT") throw e; err(e.message); });
     if (!s) return 2;
     err(`Holding slot-${s.slot} for ${flag("--owner")}.`);
     const child = spawn(command[0], command.slice(1), { stdio: "inherit" });
