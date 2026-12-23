@@ -574,7 +574,6 @@ const numeric = {
 const sentryUserRe = /^[a-f0-9]{16,64}$/;
 const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;
 const sentryPathRe = /^\/\d+$/;
-const safeSchemaStrRe = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
 
 const HEX = new Uint8Array(128);
 for (let c = 48; c <= 57; c++) HEX[c] = 1;
@@ -652,15 +651,7 @@ const utf8Decoder = new TextDecoder();
 
 const actionSets = new Map();
 const runRequiredEvents = new Set(["voice_load", "feedback", "quality", "artifact"]);
-let schemaStringsSafe = true;
-for (const id of ids) {
-  if (typeof id !== "string" || !safeSchemaStrRe.test(id)) schemaStringsSafe = false;
-}
 for (const [ev, list] of Object.entries(actions)) {
-  if (!safeSchemaStrRe.test(ev)) schemaStringsSafe = false;
-  for (const a of list) {
-    if (typeof a !== "string" || !safeSchemaStrRe.test(a)) schemaStringsSafe = false;
-  }
   actionSets.set(ev, new Set(list));
   if (ev.startsWith("run_")) runRequiredEvents.add(ev);
 }
@@ -679,20 +670,14 @@ const fieldRules = new Map();
 // accepted as fields submitted by the browser.
 const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":'], ["qa_run", '"qa_run":']]);
 for (const [key, list] of Object.entries(options)) {
-  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
-  for (const v of list) {
-    if (typeof v !== "string" || !safeSchemaStrRe.test(v)) schemaStringsSafe = false;
-  }
   fieldRules.set(key, new Set(list));
   keyJsonPrefix.set(key, '"' + key + '":');
 }
 for (const [key, max] of Object.entries(numeric)) {
-  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
   fieldRules.set(key, max);
   keyJsonPrefix.set(key, '"' + key + '":');
 }
 for (const key of binary) {
-  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
   fieldRules.set(key, RULE_BINARY);
   keyJsonPrefix.set(key, '"' + key + '":');
 }
@@ -884,63 +869,6 @@ function stripHyphens(id) {
   return id.replaceAll("-", "");
 }
 
-function buildSentryBodyTrusted(dsn, e, environment, releaseJson) {
-  const event_id = stripHyphens(e.id);
-  const ts = Date.now() / 1000;
-  const stage = e.stage || "none";
-  const problem = e.problem || "none";
-  let tags = "";
-  if (e.app_build !== undefined) tags += '"app_build":"' + e.app_build + '"';
-  if (e.tool !== undefined) tags += (tags ? "," : "") + '"tool":"' + e.tool + '"';
-  if (e.surface !== undefined) tags += (tags ? "," : "") + '"surface":"' + e.surface + '"';
-  if (e.stage !== undefined) tags += (tags ? "," : "") + '"stage":"' + e.stage + '"';
-  if (e.browser !== undefined) tags += (tags ? "," : "") + '"browser":"' + e.browser + '"';
-  if (e.model !== undefined) tags += (tags ? "," : "") + '"model":"' + e.model + '"';
-  if (e.client !== undefined) tags += (tags ? "," : "") + '"client":"' + e.client + '"';
-  if (e.qa_run !== undefined) tags += (tags ? "," : "") + '"qa_run":"' + e.qa_run + '"';
-  return (
-    '{"event_id":"' +
-    event_id +
-    '","dsn":' +
-    dsn.hrefJson +
-    '}\n{"type":"event"}\n{"event_id":"' +
-    event_id +
-    '","platform":"javascript","timestamp":' +
-    ts +
-    ',"level":"error","environment":"' +
-    environment +
-    '","release":' +
-    releaseJson +
-    ',"message":"' +
-    e.surface +
-    " / " +
-    e.tool +
-    " / " +
-    e.event +
-    " / " +
-    e.action +
-    " / " +
-    stage +
-    " / " +
-    problem +
-    '","fingerprint":["' +
-    e.surface +
-    '","' +
-    e.tool +
-    '","' +
-    e.event +
-    '","' +
-    e.action +
-    '","' +
-    stage +
-    '","' +
-    problem +
-    '"],"tags":{' +
-    tags +
-    "}}\n"
-  );
-}
-
 function buildSentryBodyUntrusted(dsn, e, environment, release) {
   const event_id = stripHyphens(e.id);
   const fingerprint = [e.surface, e.tool, e.event, e.action, e.stage || "none", e.problem || "none"];
@@ -1097,33 +1025,6 @@ function serializeCollectorBatchFallback(token, events, phRelease, isAudit, audi
   return JSON.stringify({ api_key: token, batch });
 }
 
-function serializeTrustedBatch(token, events, phRelease, isAudit, auditRelease) {
-  const suffixHead =
-    '"release":' +
-    JSON.stringify(phRelease) +
-    (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
-    ',"schema":1,"distinct_id":';
-  const suffixTail = ',"$process_person_profile":false,"$geoip_disable":true}}';
-  let out = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i];
-    out += (i ? ',{"event":"td_' : '{"event":"td_') + e.event + '","uuid":"' + e.id + '","properties":{';
-    const keys = Object.keys(e);
-    let sep = false;
-    for (let j = 0; j < keys.length; j++) {
-      const k = keys[j];
-      if (k === "event" || k === "id" || k === "visit") continue;
-      const v = e[k];
-      if (v === undefined) continue;
-      if (sep) out += ",";
-      sep = true;
-      out += keyJsonPrefix.get(k) + (typeof v === "string" ? (k === "err_msg" ? JSON.stringify(v) : '"' + v + '"') : v);
-    }
-    out += (sep ? "," : "") + suffixHead + '"' + e.visit + '"' + suffixTail;
-  }
-  return out + "]}";
-}
-
 function serializeUntrustedBatch(token, events, phRelease, isAudit, auditRelease) {
   const suffixHead =
     '"release":' +
@@ -1182,60 +1083,6 @@ function serializeUntrustedBatch(token, events, phRelease, isAudit, auditRelease
     }
   }
   return out + "]}";
-}
-
-function forwardTrusted(env, events) {
-  if (env.PROBE === "smoke") return RESOLVED;
-  const token = env.POSTHOG_PROJECT_TOKEN;
-  const region = env.POSTHOG_REGION;
-  const canPostHog = Boolean(token && (region === "us" || region === "eu"));
-  const canSentry = Boolean(env.SENTRY_DSN);
-  if (!canPostHog && !canSentry) return RESOLVED;
-
-  const isAudit = env.PROBE === "audit";
-  const auditRelease = env.RELEASE_SHA;
-  const release = auditRelease || "local";
-  let phJob = null;
-  if (canPostHog) {
-    try {
-      const body = serializeTrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
-      phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, fetch);
-    } catch {
-      deliveryFailed("posthog", "build");
-    }
-  }
-
-  let jobs = null;
-  if (canSentry) {
-    let dsn;
-    let dsnResolved = false;
-    const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
-    let releaseJson;
-    for (let i = 0; i < events.length; i++) {
-      const e = events[i];
-      if (sentryWorthy(e)) {
-        try {
-          if (!dsnResolved) {
-            dsn = parseSentryDsn(env.SENTRY_DSN);
-            dsnResolved = true;
-            if (dsn) releaseJson = JSON.stringify(release);
-          }
-          if (!dsn) throw Error();
-          const body =
-            e.event === "error"
-              ? buildSentryErrorBody(dsn, e, sentryEnv, release)
-              : buildSentryBodyTrusted(dsn, e, sentryEnv, releaseJson);
-          if (!jobs) jobs = phJob ? [phJob] : [];
-          jobs.push(sendTelemetry("sentry", dsn.endpoint, body, fetch));
-        } catch {
-          deliveryFailed("sentry", "build");
-        }
-      }
-    }
-  }
-
-  if (jobs) return Promise.all(jobs).then(() => undefined);
-  return phJob || RESOLVED;
 }
 
 export function forward(env, events, send = fetch) {
@@ -1945,7 +1792,7 @@ export async function collect(request, env, ctx, card = false) {
         headers["X-ToolDrawer-QA-Run"] = batchRun;
       }
     }
-    ctx.waitUntil(schemaStringsSafe ? forwardTrusted(env, accepted) : forward(env, accepted));
+    ctx.waitUntil(forward(env, accepted));
     try {
       flushRejects(env, ctx);
     } catch {

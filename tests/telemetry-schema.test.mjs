@@ -45,7 +45,7 @@ test("control labels are well formed and every area loads", () => {
   assert.deepEqual(eventSchema.actions.control, CONTROLS);
 });
 
-test("every schema string is safe to write into JSON without escaping", () => {
+test("every schema string is a plain printable label", () => {
   const safe = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
   for (const [ev, list] of Object.entries(eventSchema.actions)) {
     assert.match(ev, safe);
