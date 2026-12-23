@@ -219,14 +219,14 @@ async function saveDefaultPhoto(page, tool, c, dir, events) {
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
 }
 
-for (const pc of plan.cases) {
+function register(pc, runTest = test, saveDefault = false) {
   const { tool, id, variant, surfaces } = pc, c = VARIANTS[variant][tool];
   for (const surface of surfaces.filter(s => PAGE.includes(s))) {
     const tags = `@parity @${tool}${surface === "web" ? "" : " @embedded"}${surface === "directory" ? " @directory" : ""}`;
-    test(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the result for the parity comparison`, async ({ page, request }) => {
+    runTest(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the ${saveDefault ? "default " : ""}result for the parity comparison`, async ({ page, request }) => {
       test.setTimeout(c.timeout ?? 600_000);
       const events = await capture(page);
-      const dir = join(DIR, "out", id);
+      const dir = join(DIR, "out", id, saveDefault ? "default" : "");
       await mkdir(dir, { recursive: true });
       const photo = surface === "web" && c.photo;
       if (photo) await saveDefaultPhoto(page, tool, c, dir, events);
@@ -252,3 +252,20 @@ for (const pc of plan.cases) {
     });
   }
 }
+
+const hasReference = ({ variant, tool }) => VARIANTS[variant][tool].softwareReference;
+for (const pc of plan.cases) register(pc, test, hasReference(pc));
+
+// Keep Chrome's normal exports above. On this clip the hardware encoder varies between
+// identical inputs, and accelerated canvas can vary at a letter's edge. Run the exact
+// comparison in a separate browser, without changing the app or any other parity case.
+const software = test.extend({
+  browser: [async ({ playwright, launchOptions, channel, headless }, use) => {
+    const browser = await playwright.chromium.launch({
+      ...launchOptions, channel, headless,
+      args: [...(launchOptions.args ?? []), "--disable-accelerated-video-encode", "--disable-accelerated-2d-canvas"],
+    });
+    try { await use(browser); } finally { await browser.close(); }
+  }, { scope: "worker" }],
+});
+for (const pc of plan.cases.filter(hasReference)) register(pc, software);

@@ -60,7 +60,7 @@ const isTest = ({ frames: [frame, ...more] }) => !!frame && !more.length && fram
 
 // What must be the same on two surfaces, or null when the record cannot vouch for the file. Only the
 // random dots are left out: how many tests ran, their settings and their quality still count.
-function encoderInput({ encoder, video }) {
+function encoderInput({ encoder, video }, pixels) {
   const all = encoder?.encoders;
   if (!Array.isArray(all) || !all.every(one => Array.isArray(one?.settings) && one.settings.length &&
     Array.isArray(one.frames) && one.frames.every(frame => frame?.sha256 && Number.isFinite(frame.at) &&
@@ -70,13 +70,14 @@ function encoderInput({ encoder, video }) {
   if (saved.length !== 1) return null;
   const [{ settings, frames }] = saved;
   if (!frames.length || frames.length !== video.times.length || frames.some(frame => !(frame.duration > 0))) return null;
-  return JSON.stringify([tests.map(test => [test.settings, { ...test.frames[0], sha256: undefined }]), settings, frames]);
+  const withoutPixels = frame => ({ ...frame, sha256: undefined });
+  return JSON.stringify([tests.map(test => [test.settings, withoutPixels(test.frames[0])]), settings, pixels ? frames : frames.map(withoutPixels)]);
 }
 
 // 1 when two surfaces gave the encoder the same settings, options and frames.
-export function sameEncoderInput(a, b) {
+export function sameEncoderInput(a, b, { pixels = true } = {}) {
   try {
-    const [x, y] = [a, b].map(encoderInput);
+    const [x, y] = [a, b].map(result => encoderInput(result, pixels));
     return x !== null && x === y ? 1 : 0;
   } catch {
     return 0; // An unreadable record can never establish a match.

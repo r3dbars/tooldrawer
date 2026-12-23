@@ -7,9 +7,10 @@
 //   - pairs that cross from the browser to Node get the tool's measured TOLERANCES.
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { errors } from "../bench/metrics.mjs";
 import { score, validateScore } from "../loop/contracts.mjs";
-import { readImage, readVideo, readWav, sha256 } from "./media.mjs";
+import { framePsnr, readImage, readVideo, readWav, sha256 } from "./media.mjs";
 import { checkPhotoPair, inspectPhotos, photosPass, pngDiff } from "./photos.mjs";
 import { SAME_RUNTIME, pairsOf } from "./cases.mjs";
 import { sameEncoderInput } from "./encoder.mjs";
@@ -50,10 +51,11 @@ export const TOLERANCES = {
 };
 
 const EXACT = { reference_size_equal: 1, reference_pixels_equal: 1, web_default_equal: 1, pcm_mae: 0, duration_diff_ms: 0, rate_equal: 1, heard_wer: 0, size_equal: 1, pixel_mae: 0, alpha_iou: 1, alpha_mae: 0,
-  text_equal: 1, wer: 0, cer: 0, tracks_equal: 1, frames_diff: 0, encoder_input_equal: 1 };
+  text_equal: 1, wer: 0, cer: 0, tracks_equal: 1, frames_diff: 0, encoder_input_equal: 1, default_export_ok: 1 };
 // The direction a field improves in, and its unit.
 const FIELDS = {
   hash_equal: ["bool", "none"],
+  default_export_ok: ["bool", "higher"],
   reference_size_equal: ["bool", "higher"], reference_pixels_equal: ["bool", "higher"], web_default_equal: ["bool", "higher"],
   rate_equal: ["bool", "higher"], duration_diff_ms: ["ms", "lower"], pcm_mae: ["ratio", "lower"], heard_wer: ["ratio", "lower"],
   size_equal: ["bool", "higher"], pixel_mae: ["ratio", "lower"], alpha_iou: ["ratio", "higher"], alpha_mae: ["ratio", "lower"],
@@ -81,7 +83,8 @@ export async function readResults(dir) {
     const bytes = await readFile(join(dir, name));
     const result = { type: TYPES[ext], bytes, sha: sha256(bytes) };
     if (result.type === "video") {
-      try { result.video = await readVideo(join(dir, name)); } catch { continue; }
+      result.path = join(dir, name);
+      try { result.video = await readVideo(result.path); } catch { continue; }
       result.encoder = await readFile(join(dir, surface + ".encoder.json"), "utf8").then(JSON.parse).catch(() => null);
     }
     out[surface] = result;
@@ -145,17 +148,39 @@ const memo = hear => result => {
 };
 const within = (value, limit, better) => (better === "higher" ? value >= limit : value <= limit);
 
+// Check the normal browser export against the software reference on the SAME surface.
+// Pixel comparison between surfaces remains exact. Different H.264 encoders must keep
+// each full-size frame within 1% RMS of full scale (40 dB), with identical audio and timing.
+export async function checkDefaultExport(reference, normal, measure = framePsnr) {
+  const x = reference?.video, y = normal?.video;
+  if (!x || !y) return { ok: false, reason: "missing video" };
+  if (!sameEncoderInput(reference, normal, { pixels: false })) return { ok: false, reason: "encoder settings or timing" };
+  if (x.tracks !== y.tracks || x.duration !== y.duration || !isDeepStrictEqual(x.times, y.times))
+    return { ok: false, reason: "tracks or timing" };
+  if (!x.samples.length || !isDeepStrictEqual(x.samples, y.samples)) return { ok: false, reason: "audio" };
+  const db = await measure(reference.path, normal.path);
+  if (db.length !== x.times.length || !db.length) return { ok: false, reason: "missing frame" };
+  const worst = Math.min(...db);
+  return { ok: worst >= 40, frames: db.length, worstPsnr: worst === Infinity ? "identical" : worst };
+}
+
 // Compares every pair of the surfaces a case expects. A surface that saved nothing makes each of
 // its pairs a failure with no value. `hear` is used for cases that set `heard`.
 export async function compareCase(c, dir, { hear } = {}) {
   const results = await readResults(dir);
   const photos = c.photo && await inspectPhotos(c, results, dir, TOLERANCES.cutout);
+  const defaults = {};
+  if (c.softwareReference) {
+    const normal = await readResults(join(dir, "default"));
+    for (const s of c.surfaces) defaults[s] = await checkDefaultExport(results[s], normal[s]);
+  }
   const pairs = [];
   for (const pair of pairsOf(c.surfaces)) {
     const [a, b] = pair.split(":");
     if (!results[a] || !results[b]) { pairs.push({ pair, missing: [a, b].filter(s => !results[s]), fields: {}, match: null }); continue; }
     const heard = c.heard && hear ? memo(hear) : undefined;
     const fields = await fieldDiff(results[a], results[b], { hear: heard, encoder: c.encoder });
+    if (c.softwareReference) fields.default_export_ok = Number(defaults[a].ok && defaults[b].ok);
     const basis = photos && checkPhotoPair(c.tool, photos, a, b, fields);
     const failing = Object.entries(fields).filter(([k, v]) => {
       const limit = limitFor(c.id ?? c.tool, pair, k);
@@ -164,7 +189,8 @@ export async function compareCase(c, dir, { hear } = {}) {
     pairs.push({ pair, ...(basis && { basis }), fields, failing, match: failing.length ? 0 : 1 });
   }
   return { tool: c.tool, id: c.id ?? c.tool, ...(c.variant && { variant: c.variant }),
-    ...(photos && { photos }), surfaces: c.surfaces, ran: c.surfaces.filter(s => results[s]), pairs };
+    ...(photos && { photos }), ...(c.softwareReference && { defaults }),
+    surfaces: c.surfaces, ran: c.surfaces.filter(s => results[s]), pairs };
 }
 
 // Score records for one run. git, at, run_id and env come from the runner.
@@ -174,6 +200,9 @@ export function parityScores(report, base = {}) {
   let matched = 0, mismatched = 0, failed = 0;
   for (const c of report.cases) {
     const check = "parity." + c.tool;
+    for (const [name, result] of Object.entries(c.defaults ?? {}))
+      add({ check, tool: c.tool, metric: name + ".default_export_ok", value: Number(result.ok),
+        unit: "bool", better: "higher", threshold: { op: "==", value: 1 } });
     if (c.photos) add({ check, tool: c.tool, metric: "photo_outputs", value: Number(photosPass(c)),
       unit: "bool", better: "higher", threshold: { op: "==", value: 1 } });
     // A tool's second case keeps its own metrics beside the first's: second.<a>:<b>.<field>.

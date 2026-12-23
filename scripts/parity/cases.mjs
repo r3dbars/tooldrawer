@@ -59,6 +59,8 @@ export const PARITY_CASES = named("first", {
   cutout: image("cutout", "cutout.png"),
   upscale: image("upscale", "upscale.png"),
   "add-captions": {
+    // Also check each normal export against that surface's repeatable software render.
+    encoder: true, softwareReference: true,
     surfaces: ["web", "panel", "directory"], output: "video", input: { file: "edit-video.mp4" }, heard: true,
   },
   // The automatic cleanup: Clean up video on a page, the defaults of the command and the MCP tool.
@@ -105,6 +107,6 @@ export const VARIANTS = Object.freeze({ first: PARITY_CASES, second: SECOND_CASE
 // any difference is a bug. The other pairs cross from the browser (onnxruntime-web, Web Audio,
 // canvas) to Node (onnxruntime-node, sharp, ffmpeg) and get a measured tolerance (TOLERANCES).
 // The video tools have none: the package runs the page's own code in Chrome, so every pair is held to exact.
-// Reframe Video also has to give the encoder exactly the same frames (encoder.mjs).
+// Reframe Video and Add Captions also have to give the encoder exactly the same frames (encoder.mjs).
 export const SAME_RUNTIME = new Set(["web:panel", "web:directory", "panel:directory", "cli:local-mcp"]);
 export const pairsOf = surfaces => surfaces.flatMap((a, i) => surfaces.slice(i + 1).map(b => a + ":" + b));

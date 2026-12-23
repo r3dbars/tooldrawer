@@ -49,7 +49,7 @@ Every pair of a case's surfaces is compared. `hash_equal` says whether the saved
 | Result | Fields |
 | --- | --- |
 | WAV | `rate_equal`, `duration_diff_ms`, `pcm_mae` (mean absolute sample difference over full scale); for speech, `heard_wer` (word error rate between what the package's Speech to Text hears in each file) |
-| Video | `tracks_equal`, `duration_diff_ms`, `frames_diff`, `pixel_mae` across decoded frames, `pcm_mae` and `heard_wer`; for Reframe Video also `encoder_input_equal` |
+| Video | `tracks_equal`, `duration_diff_ms`, `frames_diff`, `pixel_mae` across decoded frames, `pcm_mae` and `heard_wer`. Reframe Video and Add Captions also check `encoder_input_equal`. Add Captions checks `default_export_ok` on each surface. |
 | PNG and other images | `size_equal`, `pixel_mae` (mean absolute RGBA difference over 255), `alpha_iou` and `alpha_mae` when a result has transparency |
 | Text | `text_equal`, `wer`, `cer` over the words. The website's TXT starts each part of a recording over 25 seconds with its time (`[00:24]`) in a new paragraph. The CLI and local MCP return the words alone, so times and line breaks are left out of the comparison |
 
@@ -73,7 +73,13 @@ For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 syntheti
 
 Each save must match its own dimensions and decoded pixel hash exactly. The six 3× pairs also keep their existing pixel checks. For the four pairs across models, the report records `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes. These pairs have different pixel grids. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
 
-For Reframe Video each surface also records what it gives the encoder ([encoder.mjs](../scripts/parity/encoder.mjs)): the settings, and the time, quality and SHA-256 of every full-size frame. `encoder_input_equal` is 1 only when all of it is identical, and a missing or incomplete record fails. This catches a crop that is 0.03 pixels off, which `pixel_mae` on scaled-down frames can hide. Before saving, the tool encodes random dots twice to see whether H.264 follows a chosen quality. Those dots are never the same, so only their hash is left out. The number of tests, their settings and their quality still have to match. The command and the MCP tool each find the scenes themselves, without the saved analysis, so that pair proves something too.
+For Reframe Video and Add Captions each surface also records what it gives the encoder ([encoder.mjs](../scripts/parity/encoder.mjs)), including the settings, time, quality and SHA-256 of every full-size frame. `encoder_input_equal` is 1 only when all of it is identical, and a missing or incomplete record fails. This catches a crop that is 0.03 pixels off, which `pixel_mae` on scaled-down frames can hide.
+
+Before saving, Reframe Video encodes random dots twice to see whether H.264 follows a chosen quality. Those dots are never the same, so only their hash is left out. The number of tests, their settings and their quality still have to match. The command and the MCP tool each find the scenes themselves, without the saved analysis, so that pair proves something too.
+
+Add Captions saves twice on each surface. In four runs on an Apple Silicon Mac, Chrome sometimes encoded identical pictures differently. Accelerated canvas also varied at the edge of a letter. The exact comparison uses software canvas and software H.264 in a separate browser. All 12 reference saves matched across all 335 frames.
+
+The other save uses normal Chrome settings. Each surface must match its own reference on encoder settings, frame options and times, tracks, duration and decoded audio. FFmpeg checks every full-size decoded frame against its reference. Each must reach 40 dB PSNR (at most 1% RMS error on the full scale). The worst frame in 12 normal saves measured 43.69 dB. A missing or unreadable default export fails the run.
 
 All five surfaces round the analysis the same way before they plan a crop (`src/tools/reframe-video/settle.js`). On a computer the website and the package may use the graphics card, while panels always use the processor. The clip here gives the same crop on both. A long real video may not ([same framing, almost](local-runtime-plan.md#how-reframe-video-picks-gpu-or-cpu-exists)).
 

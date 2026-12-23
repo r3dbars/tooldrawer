@@ -98,6 +98,8 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
 
   if (opts.json) process.stdout.write(JSON.stringify(report, null, 2) + "\n");
   else for (const c of report.cases) {
+    for (const [surface, result] of Object.entries(c.defaults ?? {}))
+      log(`${c.id} ${surface} default ${result.ok ? "pass" : "FAIL"} (${result.reason ?? "worst frame PSNR: " + result.worstPsnr})\n`);
     if (c.photos) {
       for (const [name, o] of Object.entries(c.photos.outputs)) {
         const model = o.model ? ` ${o.model} ${o.sizeMatch && o.pixelMatch ? "matches released pixels" : "DIFFERS from release"}` : "";
@@ -117,8 +119,9 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
   log(`parity: report in ${join(dir, "report.json")}\n`);
   const bad = report.cases.flatMap(c => c.pairs).filter(pr => pr.match !== 1).length;
   const photoFailed = report.cases.some(c => !photosPass(c));
-  const failed = bad || runFailed || photoFailed;
-  log(`parity: ${failed ? bad + " pair(s) differ or failed" : "all comparisons passed"}${photoFailed ? ", photo checks failed" : ""}\n`);
+  const defaultFailed = report.cases.some(c => Object.values(c.defaults ?? {}).some(r => !r.ok));
+  const failed = bad || runFailed || photoFailed || defaultFailed;
+  log(`parity: ${failed ? bad + " pair(s) differ or failed" : "all comparisons passed"}${photoFailed ? ", photo checks failed" : ""}${defaultFailed ? ", default export checks failed" : ""}\n`);
   return failed ? 1 : 0;
 }
 

@@ -11,7 +11,7 @@ import { PARITY_CASES, SECOND_CASES, VARIANTS, VOICE_SCRIPT, SAME_RUNTIME, pairs
 import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
+import { checkDefaultExport, compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
 import { buildInputs } from "../scripts/parity/inputs.mjs";
 import { checkDefault, checkPhotoPair, fingerprint, photosPass } from "../scripts/parity/photos.mjs";
 import upscaleReference from "../scripts/parity/upscale-reference.json" with { type: "json" };
@@ -341,6 +341,34 @@ test("a vertical copy has to be an undistorted cut of the original around the pe
   for (const field of Object.keys(good).filter(field => field !== "analysisCached")) for (const value of [undefined, "other", -1])
     assert.ok(report({ [field]: value }).some(p => p.startsWith(`the result's ${field} is wrong`)), `${field}: ${value}`);
   for (const analysisCached of [true, undefined]) assert.match(report({ analysisCached }).join(), /reused an earlier analysis/);
+});
+
+test("caption references must be exact and every normal export must preserve timing, sound and frame quality", async () => {
+  const c = PARITY_CASES["add-captions"];
+  assert.ok(c.softwareReference && c.encoder);
+  for (const pair of pairsOf(c.surfaces)) {
+    assert.equal(limitFor(c.id, pair, "pixel_mae"), 0);
+    assert.equal(limitFor(c.id, pair, "encoder_input_equal"), 1);
+    assert.equal(limitFor(c.id, pair, "default_export_ok"), 1);
+  }
+  const samples = new Int16Array([0, 1, 2]);
+  const video = { times: [0, 0.5], tracks: "2 h264 640 360 aac 48000 2", duration: 1, samples };
+  const frames = [0, 500000].map(at => ({ at, duration: 500000, options: "{}", width: 640, height: 360, sha256: "a" }));
+  const ref = { video, encoder: { encoders: [{ settings: ['{"bitrate":600000}'], frames }] } };
+  const check = async (normal, values = [Infinity, 44]) => (await checkDefaultExport(ref, normal, async () => values)).ok;
+  assert.equal(await check(ref), true);
+  assert.equal(await check(ref, [Infinity, Infinity]), true);
+  assert.equal(await check(undefined), false);
+  assert.equal(await check({ video }), false);
+  for (const values of [[44], [44, 44, 44], [Infinity, 39.99], [NaN, 44]]) assert.equal(await check(ref, values), false);
+  for (const change of [{ times: [0, 0.51] }, { samples: new Int16Array([0, 1, 1]) }, { tracks: "2 h264 320 180 aac 48000 2" }, { duration: 1.01 }])
+    assert.equal(await check({ ...ref, video: { ...video, ...change } }), false);
+  const other = structuredClone(ref);
+  other.encoder.encoders[0].frames[1].sha256 = "b";
+  assert.equal(sameEncoderInput(ref, other), 0, "even one changed reference frame fails");
+  assert.equal(await check(other), true, "software and accelerated renderers can draw letters differently");
+  other.encoder.encoders[0].settings = ['{"bitrate":599999}'];
+  assert.equal(await check(other), false);
 });
 
 test("a vertical copy is exact in what the encoder gets and in what it saves", async () => {
