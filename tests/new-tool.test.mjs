@@ -149,8 +149,10 @@ test("a new tool of every kind opens on the website, runs its file and offers th
     for (let i = 0; i < 400 && !result(); i++) await new Promise((r) => setTimeout(r, 5));
     assert.match(result() ?? panel.all().map((n) => n.textContent).join(" "), RegExp(`^Placeholder result for New ${kind}\\.[^]*Some words\\.$`));
     assert.ok(panel.all().some((n) => n.textContent === "Save TXT"), kind);
-    // Only the license is left for the author to add.
-    assert.doesNotMatch(renderGuide(tool.id).replace("undefined license", ""), /undefined/, kind + ": its guide has every field the page prints");
+    // Its size is still a word, as it stays for a tool without a model.
+    const shown = panel.all().map((n) => n.textContent), guide = renderGuide(tool.id);
+    assert.ok(shown.includes("TODO") && guide.includes("<dd>TODO</dd>"), kind + ": the panel and the guide print the size as written");
+    assert.doesNotMatch(guide.replace("undefined license", ""), /undefined/, kind + ": only the license is left to add");
     if (!sample) continue;
     const asksFor = async (id) => { await assert.rejects(examples(id, { tool })); return fetched.splice(0); };
     assert.deepEqual(await asksFor(tool.id), await asksFor(sample), kind + " borrows a sample of its own kind");
