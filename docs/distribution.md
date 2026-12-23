@@ -156,7 +156,7 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y --ignore-scripts 
 
 ## Channel measurement
 
-Every link we place points at the site with a `?via=` label, so `npm run report:channels` can show which listing brings people who run a tool ([telemetry](telemetry-reference.md#channels)). The page reads the label, keeps it only if it is in `VIA_LABELS` ([vocab.js](../src/telemetry/vocab.js)), sends it on the visit's first page view and removes it from the address bar. Canonical addresses never carry it. Visitors without a label are still grouped by referrer category (`search`, `ai_chat`, `mcp_dir`, `github` and so on).
+Every listing link we place points at the site with a `?via=` label, so `npm run report:channels` can show which listing brings people who run a tool ([telemetry](telemetry-reference.md#channels)). The page reads the label, keeps it only if it is in `VIA_LABELS` ([vocab.js](../src/telemetry/vocab.js)), sends it on the visit's first page view and removes it from the address bar. Canonical addresses never carry it. Visitors without a label are still grouped by referrer category (`search`, `ai_chat`, `mcp_dir`, `github` and so on).
 
 Use these website links. Only the website link carries the label; the remote MCP URL and `npx -y tooldrawer` stay unchanged, because MCP and CLI traffic is counted by client, not by listing.
 
@@ -174,8 +174,8 @@ Use these website links. Only the website link carries the label; the remote MCP
 | LobeHub | `https://tooldrawer.app/?via=lobehub` |
 | MCP Market | `https://tooldrawer.app/?via=mcp_market` |
 | cursor.directory | `https://tooldrawer.app/?via=cursor_dir` |
-| npm README | `https://tooldrawer.app/?via=npm` |
-| GitHub README and About | `https://tooldrawer.app/?via=github` |
+| npm README | `https://tooldrawer.app`, with no label. The report counts these visits as `ref npm` |
+| GitHub README and About | `https://tooldrawer.app`, with no label. The report counts these visits as `ref github` |
 | Product Hunt | `https://tooldrawer.app/?via=producthunt` |
 | Hacker News | `https://tooldrawer.app/?via=hn` |
 | Reddit | `https://tooldrawer.app/?via=reddit` |

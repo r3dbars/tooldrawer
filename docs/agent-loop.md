@@ -259,7 +259,7 @@ The report's `next` lists data-health notes first (unconfirmed delivery, stale p
 
 ## Pulling production telemetry
 
-`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. `npm run telemetry:pull -- --list` names the datasets and what reads each. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty` in a dataset that should have some, newest row older than `--max-age`), 2 credential not set or refused. The queries and credentials are in [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
+`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. `npm run telemetry:pull -- --list` names the datasets and what reads each. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty` in a dataset that should have some, newest row older than `--max-age` in a dataset whose rows have a time), 2 credential not set or refused. The queries and credentials are in [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
 
 ```sh
 npm run telemetry:pull -- agent-current

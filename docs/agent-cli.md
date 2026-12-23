@@ -71,7 +71,7 @@ tooldrawer install cursor --yes --json
 
 Without a name, the installer checks all six apps and offers to set up the ones it finds. You can also name one app. It accepts `claude-code`, `codex`, `gemini`, `cursor`, `vscode` and `claude-desktop`, including names such as `VS Code`, `Gemini CLI` and `Codex CLI`. It shows each change and asks first. Outside a terminal, and with `--json`, use `--yes` to apply changes.
 
-With `--dry-run --json`, each app in `clients` has an `action`: `create` a settings file, `add` an entry or `update` an older one. `command` is what the installer would run, or `entry` is what it would save. `old` is what the older entry runs now. Tell the person before you replace it. The reply never shows the `env` of an entry, because it can hold keys.
+With `--dry-run --json`, each app in `clients` has a `status`: `planned`, `current` (nothing to do) or `failed` (with a `message`). A real run says `added` instead of `planned`. A planned app has an `action`: `create` a settings file, `add` an entry or `update` an older one. `command` is what the installer would run, or `entry` is what it would save. `old` is what the older entry runs now. Tell the person before you replace it. The reply never shows the `env` of an entry, because it can hold keys.
 
 - For a new entry it runs the client's own `mcp add` command in Claude Code and Codex. It also uses that command for Gemini CLI when creating the file or adding an entry to a file with comments. It checks that Gemini actually saved the entry.
 - For existing plain JSON in Gemini and for the three desktop apps, it writes the entry directly. It also updates older commands in place. It backs up each existing file it edits directly. Other servers, `env`, and client options such as a narrower VS Code `tools` list stay in place. A current entry needs no changes.
@@ -241,10 +241,10 @@ A failed system call keeps its own code, such as `EACCES` (no permission) or `EN
 
 No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. A folder it cannot write to also exits `2` before any download. No command writes over its own input file, even through a symlink or hard link.
 
-Commands that use model files add two fields to their `--json` result, including `cache prepare`:
+Commands that use model files add two fields to their `--json` result, including `cache prepare` but not `batch`:
 
 - `source`: where the largest model file came from. `cache` (already verified on disk), `compact-cache` (a decoded compact file on disk), `compact` (the compact file just downloaded and decoded) or `network` (the full file just downloaded).
-- `fallbacks`: each switch from one download path to the next, as `{ "from", "to", "reason" }`. `from` and `to` are `compact`, `mirror_gzip`, `mirror` or `origin`. `reason` is a fixed label from the shared list in `src/shared/fallback.js`, such as `mirror_http_5xx`, `mirror_network`, `mirror_timeout`, `hash_mismatch`, `size_mismatch`, `decompress_failed` or `decode_failed`. An empty list means the first path worked.
+- `fallbacks`: each switch from one download path to the next, as `{ "from", "to", "reason" }`. `from` and `to` are `compact`, `mirror_gzip`, `mirror` or `origin`. `reason` is a fixed label from the shared list in `src/shared/fallback.js`, such as `mirror_http_5xx`, `mirror_network`, `mirror_timeout`, `hash_mismatch`, `size_mismatch`, `decompress_failed` or `decode_failed`. An empty list means the first path worked. In `speak`, `{ "from": "other", "to": "cpu", "reason": "session_failed" }` is no download: the faster form of the model did not start, so the voice was slower.
 
 ```json
 { "ok": true, "path": "subject.png", "source": "network", "fallbacks": [{ "from": "mirror_gzip", "to": "mirror", "reason": "mirror_http_5xx" }] }
@@ -359,7 +359,7 @@ A client that shows progress can wait as long as the job takes, because the mess
 
 `--speed` (MCP `speed`) runs from 0.5 to 2. For clearer speech, stay between 0.75 and 1.5. Above 1, ToolDrawer reads the sentence at normal speed and then shortens the audio at the same pitch. This helps preserve short sounds and works without ffmpeg.
 
-The voice reads English. Words in another script are left out and named in `warning`, the same as the note on the website, and a script with nothing it can read is refused (`invalid_input`). Accents, currency signs and emoji are fine.
+The voice reads English. Words in another script are left out and `warning` says so. With `--full` it also names the first three, as the note on the website does. A script with nothing it can read is refused (`invalid_input`). Accents, currency signs and emoji are fine.
 
 In MCP, pass `takeId` from an earlier call to revise a take (for example with a different `speed` or `voice`).
 
@@ -657,7 +657,7 @@ Local processes with the same cache directory take turns downloading each missin
 
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
 - **Repo QA cache fallback** reuses weights in `dist/qa-models` after checking the regular cache. Setting `QA_MODEL_DIR` replaces the automatic fallback locations, even if that directory is empty. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
-- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. If the mirror fails, the pinned revision on Hugging Face is used. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Remove Fillers & Pauses’ and Reframe Video’s models also come from their publishers, with the website's pins ([Remove Fillers & Pauses](edit-video.md#model-files), [Reframe Video](reframe-video.md#model-files)). Image Upscaler's separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
+- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. If the mirror fails, the pinned revision on Hugging Face is used. Image Upscaler uses the same pinned 240 KB Hugging Face model as the chat panels. The website has a larger one. Remove Fillers & Pauses’ and Reframe Video’s models also come from their publishers, with the website's pins ([Remove Fillers & Pauses](edit-video.md#model-files), [Reframe Video](reframe-video.md#model-files)). Image Upscaler's separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
 - **Offline runs**: pass `--offline` once weights are cached to guarantee zero network requests.
 - **Inspect or clear cache**: `tooldrawer cache status --json` (and `tooldrawer cache clear`).
 
@@ -723,7 +723,7 @@ node scripts/sync-cli-shared.mjs --check             # shared files match the we
 node --test packages/tooldrawer/test/cli.test.mjs    # CLI contract, no model downloads
 node --test packages/tooldrawer/test/cache.test.mjs  # cache and lock logic, mocked fetch
 node --test packages/tooldrawer/test/mcp-quality.test.mjs  # tool definitions and annotations, network blocked
-npm test --prefix packages/tooldrawer                # all suites; e2e and mcp-stdio download ~90 MB of models
+npm test --prefix packages/tooldrawer                # all suites; e2e and mcp-stdio download ~90 MB of models, and ~600 MB more where ffmpeg and a Chrome that saves MP4 are installed
 ```
 
 Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `schema`, `list` and `cache status` still run. Set `TOOLDRAWER_CACHE_DIR` to a scratch folder to keep test caches out of your home cache.

@@ -164,7 +164,7 @@ These also need ${BATCH_SINCE} or later:
 **Steps that fit together.** \`npx -y tooldrawer schema <command>\` includes a \`composition\` with the file types a tool \`accepts\` and \`produces\` and a useful \`next\` tool.`;
 
 // Links an agent can write when nothing is connected. The page reads them in applyQueryPrefill
-// (src/ui/app.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
+// (src/ui/boot.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
 const LINK_EXAMPLE_TEXT = "The red kite sailed over the dunes.";
 const LINK_VOICES = KOKORO_VOICES.map(voice => "`" + voice.id + "`").join(", ");
 const linkRules = site => `Percent-encode the text the way \`encodeURIComponent\` does. A space becomes \`%20\` and a new line \`%0A\`. To pick a narrator, add \`?voice=<id>\` before the \`#\`: ${LINK_VOICES}. Links under 2,000 characters are safest because some chat apps shorten longer ones. The page reads up to 8,000 characters of text. For longer text, link to ${site}/voice and ask the person to paste it. Text after the \`#\` stays in the browser and is not sent to ToolDrawer.`;

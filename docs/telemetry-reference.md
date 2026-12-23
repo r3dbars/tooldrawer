@@ -697,7 +697,7 @@ An early load is an ordinary timeline with these differences:
 * Cancel in the model line, or opening another tool, ends the load with `cancelled` and no error. The next job sends a new `load`.
 * A saved copy that turns out to be damaged or incomplete ends the load of a drawer with `cancelled`. Nothing downloads until Choose or a file.
 * A failed early load of a drawer has `fallback: true`, also on its `td_error`, because the job tries again. If that fails too, the job's own `failed` has no `fallback`.
-* A failed early load of Speech to Text has `fallback: true`, because the next job tries again. One of Text to Speech has no `fallback`, though the next job tries again there too. A model `td_error` with no `run` was early.
+* A failed early download of Speech to Text has `fallback: true` until a file or recording joins it. A saved copy that does not start, and any early load of Text to Speech, has no `fallback`, though the next job tries again there too. A model `td_error` with no `run` was early.
 * Speech rendered before Play sends no run, first value or playback until Play. It does mark the load's `first_infer`. The run's `compute_ms` counts it, and its `first_ms` is near 0.
 
 How long people waited, and what the early start saved, comes from existing fields. Join `td_ttfv` to `td_model_load` on `view_id` and `load`. All times are `elapsed_ms`, one clock per page:
