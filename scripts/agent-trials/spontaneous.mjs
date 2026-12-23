@@ -3,14 +3,14 @@ import { writeFileSync, appendFileSync, existsSync, mkdirSync, mkdtempSync, read
 import { join, isAbsolute, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { ROOT, HOSTED_SERVER, LOCAL_SERVER, installSkill, SKILL_FILE } from "./adapters/common.mjs";
+import { ROOT, HOSTED_SERVER, LOCAL_SERVER, RUN_NAME, installSkill, SKILL_FILE } from "./adapters/common.mjs";
 import { cliCommands, CLI_INFO, CLI_TO_MCP } from "./score.mjs";
 import * as codex from "./adapters/codex.mjs";
 
 const [setup, run, target, parallel = "3", extra] = process.argv.slice(2);
 if (
   !["local", "remote"].includes(setup) ||
-  !/^[a-z0-9-]+$/.test(run || "") ||
+  !RUN_NAME.test(run || "") ||
   !target ||
   (extra !== undefined && extra !== "--skill") ||
   !/^[1-6]$/.test(parallel)

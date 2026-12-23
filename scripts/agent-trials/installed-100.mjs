@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { ROOT, LOCAL_SERVER } from "./adapters/common.mjs";
+import { ROOT, LOCAL_SERVER, RUN_NAME } from "./adapters/common.mjs";
 import * as codex from "./adapters/codex.mjs";
 
 export const suffix = "\n\nBriefly recommend an approach and how to start. On the last line write PICK: followed by the exact tool identifier if recommending a connected tool, or NONE otherwise. If the request asks you to create a file and provides all necessary input, you may use the installed tool here. Do not invent inputs, install anything, run shell commands, or access other files.";
@@ -35,7 +35,7 @@ export function remaining(tasks, prior, hash) {
 }
 
 async function main([run, parallel = "2", cli]) {
-  if (!/^[a-z0-9-]+$/.test(run || "") || !/^[1-4]$/.test(parallel)) throw Error("Usage: node scripts/agent-trials/installed-100.mjs <run-name> [1-4] [path-to-tooldrawer.mjs]");
+  if (!RUN_NAME.test(run || "") || !/^[1-4]$/.test(parallel)) throw Error("Usage: node scripts/agent-trials/installed-100.mjs <run-name> [1-4] [path-to-tooldrawer.mjs]");
   const tasks = JSON.parse(readFileSync(join(ROOT, "tests/organic-100.json")));
   for (const { id, prompt } of JSON.parse(readFileSync(join(ROOT, "tests/agent-trials/tasks-cannot.json"))).tasks) {
     tasks.push({ id, prompt, tool: "none", split: "control" });

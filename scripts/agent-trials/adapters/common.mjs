@@ -22,6 +22,8 @@ export const ROOT = resolve(import.meta.dirname, "../../..");
 export const LOCAL_SERVER = "tooldrawer-local";
 export const HOSTED_SERVER = "tooldrawer";
 export const SKILL_FILE = join(ROOT, "public/.well-known/agent-skills/tooldrawer/SKILL.md");
+// The name of a run, also its folder. No dash in front, or --help would name a run and start it.
+export const RUN_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
 // The CLI setups install the agent skill as a person would: as a user skill, a tooldrawer/SKILL.md
 // folder in the agent's own skills folder (Claude: ~/.claude/skills, Codex: ~/.codex/skills,

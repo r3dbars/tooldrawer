@@ -78,6 +78,14 @@ test("an empty value, or 5m where seconds belong, is refused before any work", (
     [2, [], flag + (value ? " must be a whole number above 0." : " is empty. Give it a value or leave it out.")], name);
 }));
 
+// Guides start these files directly. Read as the name of a run, --help would start up to 120 agent sessions.
+test("--help where a run name belongs starts no agent", () => each([["installed-100", "--help"], ["organic", "codex", "--help"],
+  ["spontaneous", "remote", "--help", "http://127.0.0.1:8787/mcp"]], async ([file, ...args]) => {
+  const { code, stderr, tried } = await run([`scripts/agent-trials/${file}.mjs`, ...args]);
+  assert.deepEqual([code, tried], [1, []], file);
+  assert.match(stderr, /Error: Usage: /);
+}));
+
 test("a flag that npm kept for itself is named, but only for the command npm started", async () => {
   for (const [name, args, env, flag] of [["models", [], { npm_config_verify: "true" }, "verify"],
     ["loop:auto", ["--run"], { npm_config_max_budget_usd: "1" }, "max-budget-usd"],
