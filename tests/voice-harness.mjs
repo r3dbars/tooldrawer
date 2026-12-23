@@ -91,8 +91,8 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     addEventListener(type, fn) { if (!this._l.has(type)) this._l.set(type, []); this._l.get(type).push(fn); }
     removeEventListener(type, fn) { const l = this._l.get(type); if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } }
     dispatchEvent(e) {
-      e.target ??= this;
-      if (e.type === "click" && typeof this.onclick === "function") this.onclick(e);
+      if (!(e instanceof Event)) e.target ??= this;
+      this["on" + e.type]?.(e);
       for (const fn of this._l.get(e.type) || []) fn(e);
     }
     click() { this.dispatchEvent({ type: "click" }); }
@@ -190,7 +190,8 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
   stub("matchMedia", win.matchMedia);
   stub("Worker", StubWorker);
   stub("navigator", { userAgent: "Mozilla/5.0", connection: { effectiveType: "4g" } });
-  stub("requestAnimationFrame", () => 1);
+  const frames = [];
+  stub("requestAnimationFrame", frame => frames.push(frame));
   stub("cancelAnimationFrame", () => {});
   const origCreateUrl = URL.createObjectURL, origRevokeUrl = URL.revokeObjectURL;
   let seq = 0;
@@ -213,7 +214,9 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     voiceLinkOpener: () => () => {},
     onSendToHost: message => { sent?.push(message); return accepts; },
   });
-  return { container, appEl, tool, statuses, cleanup, getWorkerCalls: () => workerCalls };
+  // Nothing draws until a test asks. By then, any wave still changing shape has settled.
+  const draw = () => { for (const frame of frames.splice(0)) frame(performance.now() + 1000); };
+  return { container, appEl, tool, statuses, cleanup, draw, getWorkerCalls: () => workerCalls };
 }
 
 export const flush = async (n = 40) => {

@@ -65,6 +65,8 @@ function open(t, { chat = false, accepts, seconds = 1, hold = () => false, fail 
     async play() { $("#v-playBtn").click(); await until(stopped); },
     async release() { held.shift()(); await until(stopped); },
     pick(voice) { page.container.querySelectorAll("#v-keys .key").find(key => key.textContent.includes(voice)).click(); },
+    seek(key) { $("#v-wave").dispatchEvent({ type: "keydown", key, preventDefault() {}, stopPropagation() {} }); },
+    word: () => page.container.querySelectorAll("#v-reader .on").at(-1)?.textContent,
     async saved() {
       let wav;
       setHostSave(async blob => { wav = blob; return true; });
@@ -153,34 +155,47 @@ test("Play ends the early render at the sentence it is on", async t => {
 });
 
 test("a script starts on its first sentence, and each later one joins when it is ready", async t => {
-  // The clocks stand still, so the start never depends on how busy this machine is.
+  // The clocks move only when told to, so the start never depends on how busy this machine is.
   const queued = [];
+  let clock = 0;
   t.mock.method(performance, "now", () => 0);
   globalThis.AudioContext = class {
-    state = "running"; currentTime = 0; destination = {};
+    state = "running"; destination = {};
+    get currentTime() { return clock; }
     createBuffer(_, length) { return { duration: length / RATE, copyToChannel(data) { this.data = data; } }; }
     createBufferSource() { return { connect() {}, disconnect() {}, stop() {}, start() { queued.push(this.buffer.data); } }; }
     async close() {}
   };
   t.after(() => { delete globalThis.AudioContext; });
-  const playing = () => queued.flatMap(data => heard(Int16Array.from(data, value => value * 32768)));
+  const playing = () => queued.flatMap(data => [...new Set(heard(Int16Array.from(data, value => value * 32768)))]);
 
-  const page = open(t, { hold: name => !name.endsWith("The first line.") });
+  const page = open(t, { seconds: 4, hold: name => !name.endsWith("The first line.") });
   page.tool.applyInput({ text: "The first line. The second line. The third line." });
   await page.play();
   assert.deepEqual(playing(), ["af_heart: The first line."]);
   assert.equal(page.$("#v-playBtn").getAttribute("aria-label"), "Pause");
   await page.release();
+  clock = 6;
+  page.draw();
+  assert.equal(page.word(), "second", "halfway through the second sentence");
   await page.release();
   assert.deepEqual(playing(), ["af_heart: The first line.", "af_heart: The second line.", "af_heart: The third line."]);
 });
 
-test("a graphics card failure never leaves two kinds of speech in one file", async t => {
-  const page = open(t, { fail: name => name === "af_heart: The second line. (GPU)" && "Invalid voice output" });
-  navigator.gpu = { requestAdapter: async () => ({ features: new Set(), info: { vendor: "nvidia" } }) };
-  page.tool.applyInput({ text: "The first line. The second line. The third line." });
-  assert.deepEqual(await page.saved(), ["af_heart: The first line.", "af_heart: The second line.", "af_heart: The third line."]);
-  assert.equal(page.asked[0], "af_heart: The first line. (GPU)", "it started on the graphics card");
+test("a graphics card failure never leaves two kinds of speech in one file, and the next visit skips the card", async t => {
+  const stored = new Map();
+  globalThis.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+  t.after(() => { delete globalThis.localStorage; });
+  const visit = async () => {
+    const page = open(t, { fail: name => name === "af_heart: The second line. (GPU)" && "Invalid voice output" });
+    navigator.gpu = { requestAdapter: async () => ({ features: new Set(), info: { vendor: "nvidia" } }) };
+    page.tool.applyInput({ text: "The first line. The second line. The third line." });
+    assert.deepEqual(await page.saved(), ["af_heart: The first line.", "af_heart: The second line.", "af_heart: The third line."]);
+    page.cleanup();
+    return page.asked[0];
+  };
+  assert.equal(await visit(), "af_heart: The first line. (GPU)");
+  assert.equal(await visit(), "af_heart: The first line.");
 });
 
 test("the last highlighted word is the one being spoken", async t => {
@@ -189,11 +204,32 @@ test("the last highlighted word is the one being spoken", async t => {
   const page = open(t, { seconds: 12 });
   page.tool.applyInput({ text });
   await page.play();
-  const word = key => {
-    page.$("#v-wave").dispatchEvent({ type: "keydown", key, preventDefault() {}, stopPropagation() {} });
-    return page.container.querySelectorAll("#v-reader .on").at(-1).textContent;
-  };
+  const word = key => { page.seek(key); return page.word(); };
   assert.deepEqual([word("Home"), ...Array.from({ length: 11 }, () => word("ArrowRight"))], text.split(" "));
+});
+
+test("Play after the end starts the speech again, at the speed on the key", async t => {
+  const page = open(t, { seconds: 3 }), started = [];
+  Audio.prototype.play = async function () { this.paused = false; started.push([this.currentTime, this.playbackRate]); };
+  page.tool.applyInput({ text: "The first line." });
+  await page.play();
+  await page.play(); // Pause.
+  page.seek("End");
+  page.$("#v-speed").click();
+  await page.play();
+  assert.deepEqual(started.at(-1), [0, 1.25]);
+});
+
+test("the wave shows the speech once there is some", async t => {
+  const page = open(t), bars = new Set();
+  Path2D.prototype.roundRect = (x, y, width, height) => bars.add(height);
+  page.tool.applyInput({ text: "The first line." });
+  page.draw();
+  assert.ok(bars.size > 10, "before Play it is a sketch of the words");
+  await page.play();
+  bars.clear();
+  page.draw();
+  assert.deepEqual([...bars], [70], "this speech is equally loud from start to end");
 });
 
 test("only the last six takes stay in memory", async t => {
@@ -254,12 +290,24 @@ test("a failed sentence says so, and Play tries again", async t => {
   assert.deepEqual(await page.saved(), ["af_heart: The first line."]);
 });
 
-test("Send to chat is ready again after the chat answers", async t => {
+test("Undo sample brings back the person's own words and voice", async t => {
+  const page = open(t);
+  page.pick("George");
+  page.$("#v-editBtn").click();
+  page.$("#v-editor").value = "My own draft.";
+  page.$("#v-editor").dispatchEvent({ type: "input" });
+  page.$(".chip[data-sample]").click();
+  page.$("#v-undoSample").click();
+  assert.deepEqual(await page.saved(), ["bm_george: My own draft."]);
+});
+
+test("Send to chat sends the words and the voice, then is ready again", async t => {
   const page = open(t, { chat: true });
   page.tool.applyInput({ text: "The first line." });
+  page.pick("George");
   page.$("#v-sendBtn").click();
   await flush();
-  assert.equal(page.sent.length, 1);
+  assert.deepEqual(page.sent.map(({ structured }) => [structured.voice, structured.text]), [["bm_george", "The first line."]]);
   assert.equal(page.$("#v-sendBtn").disabled, false);
 });
 
