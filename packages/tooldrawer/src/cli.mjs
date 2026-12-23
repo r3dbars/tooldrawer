@@ -6,7 +6,7 @@ import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { compositionFor } from "./core/composition.mjs";
-import { receiptFor } from "./core/receipt.mjs";
+import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
@@ -65,33 +65,6 @@ function hasFlagBeforeDoubleDash(argv, flag) {
     if (arg === flag) return true;
   }
   return false;
-}
-
-function sanitizeJson(value) {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
-  if (Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-    return undefined;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeJson(item)).filter((item) => item !== undefined);
-  }
-  if (typeof value === "object") {
-    const out = {};
-    for (const [key, val] of Object.entries(value)) {
-      const cleaned = sanitizeJson(val);
-      if (cleaned !== undefined) out[key] = cleaned;
-    }
-    return out;
-  }
-  return undefined;
 }
 
 // The limits are the ones in the catalog's schema for this option.
@@ -630,7 +603,7 @@ async function executeCli(args, io) {
   // Nothing saved means the reply is the only copy, so it is always complete.
   const writeSaved = (cliName, result, full) => {
     const path = result.path ?? result.outputPath;
-    const body = path && !full ? receiptFor(cliName, result) : { ...sanitizeJson(result), path, outputPath: path };
+    const body = path && !full ? receiptFor(cliName, result) : { ...withoutBytes(result), path, outputPath: path };
     writeOut(JSON.stringify({ ok: true, ...body, ...deliveryFields() }));
   };
 
@@ -1050,7 +1023,7 @@ async function executeCli(args, io) {
         });
         if (result.warning && !jsonMode) writeErr(result.warning);
 
-        const cleaned = sanitizeJson(result);
+        const cleaned = withoutBytes(result);
         if (jsonMode) {
           writeSaved("speak", result, values.full);
         } else {
@@ -1120,7 +1093,7 @@ async function executeCli(args, io) {
           onProgress,
         });
 
-        const cleaned = sanitizeJson(result);
+        const cleaned = withoutBytes(result);
         if (jsonMode) {
           writeSaved("transcribe", result, values.full);
         } else if (values.out) {
@@ -1239,7 +1212,7 @@ async function executeCli(args, io) {
           onProgress,
         });
 
-        const cleaned = sanitizeJson(result);
+        const cleaned = withoutBytes(result);
         if (jsonMode) {
           writeSaved("cutout", result, values.full);
         } else {
@@ -1308,7 +1281,7 @@ async function executeCli(args, io) {
           onProgress,
         });
 
-        const cleaned = sanitizeJson(result);
+        const cleaned = withoutBytes(result);
         if (jsonMode) {
           writeSaved("clean-audio", result, values.full);
         } else {
@@ -1377,7 +1350,7 @@ async function executeCli(args, io) {
             onProgress,
           });
         };
-        const cleaned = sanitizeJson(await (signal ? edit(signal) : cancelOnSignal(edit)));
+        const cleaned = withoutBytes(await (signal ? edit(signal) : cancelOnSignal(edit)));
 
         if (jsonMode) {
           writeSaved("edit-video", cleaned, values.full);
@@ -1501,7 +1474,7 @@ async function executeCli(args, io) {
             onProgress,
           });
         };
-        const made = sanitizeJson(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
+        const made = withoutBytes(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
         // --quiet hides progress. A missing file is not progress.
         if (made.warning && !jsonMode) writeErr(made.warning);
 

@@ -14,7 +14,7 @@ import { MANIFEST_NAME } from "./core/batch.mjs";
 import { localPath, resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor } from "./core/composition.mjs";
-import { receiptFor } from "./core/receipt.mjs";
+import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
@@ -44,38 +44,6 @@ function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function sanitizeValue(value) {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
-  if (Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-    return undefined;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeValue(item)).filter((item) => item !== undefined);
-  }
-  if (typeof value === "object") {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      const cleaned = sanitizeValue(v);
-      if (cleaned !== undefined) out[k] = cleaned;
-    }
-    return out;
-  }
-  return undefined;
-}
-
-function sanitizeResult(result) {
-  const cleaned = sanitizeValue(result);
-  return cleaned && typeof cleaned === "object" && !Array.isArray(cleaned) ? cleaned : { result: cleaned };
-}
-
 function mimeForTranscriptFormat(format) {
   switch (format) {
     case "json":
@@ -92,7 +60,7 @@ function mimeForTranscriptFormat(format) {
 // A saved file is answered with a short receipt, so an agent never has to read a
 // transcript to keep one. Nothing saved, or full: true, returns the whole result.
 async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize } = {}) {
-  const whole = sanitizeResult(rawResult);
+  const whole = withoutBytes(rawResult);
   if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
   const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
   const structured = rawPath && !full ? receiptFor(cliName, whole) : whole;
@@ -132,7 +100,7 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
 // Counts, paths and the next step. The manifest on disk has one entry per file.
 function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, outputIndex }, indexes) {
   const { error } = ok ? {} : serializeError(batchError({ total, failed, manifestPath }));
-  const structured = sanitizeResult({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error });
+  const structured = withoutBytes({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error });
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
     const uri = pathToFileURL(resolve(manifestPath)).href;
@@ -470,7 +438,7 @@ export function createMcpServer({
               : 0;
 
         const result = {
-          ...sanitizeResult(raw),
+          ...withoutBytes(raw),
           tool: "speak",
           takeId,
           path: savedPath,

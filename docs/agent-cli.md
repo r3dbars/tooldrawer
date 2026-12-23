@@ -679,7 +679,7 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 | `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference` and run in the child process (`jobs.run`). Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
 | `src/core/composition.mjs` | What each tool opens and saves, its one-sentence purpose and a useful next step. |
-| `src/core/receipt.mjs` | The fields each tool may put in a short receipt. |
+| `src/core/receipt.mjs` | The fields each tool may put in a short receipt, and the complete reply without raw bytes. |
 | `src/core/batch-*.mjs` | Plans a batch and runs each step. `LOAD` in `batch-execute.mjs` is the one list of tool functions. |
 | `src/job-worker.mjs` | The MCP server's child process (`src/core/jobs.mjs`). It holds the models and ends after 2 idle minutes, so an open server gives their memory back. After a call that was cut short it waits 10 minutes. The next call starts a new one. The CLI runs tools directly. |
 | `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `doctor.mjs` (`tooldrawer doctor` checks), `errors.mjs` (error and exit codes), `io.mjs` (output path checks, atomic `0600` writes), `model-lock.mjs`. |
