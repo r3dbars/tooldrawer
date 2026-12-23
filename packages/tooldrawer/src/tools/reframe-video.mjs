@@ -10,6 +10,7 @@ import { gunzipSync } from "node:zlib";
 import { noteFallbacks } from "../core/diagnostics.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
+import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded, nodeErrorCode } from "../core/reasons.mjs";
 import {
   computeAnalysisKey,
@@ -20,6 +21,7 @@ import {
   readExternalAnalysis,
   speakerCheckFailed,
   validateAnalysisObject,
+  videoSource,
   writeCachedAnalysis,
   writeExternalAnalysis,
 } from "../core/reframe-analysis-cache.mjs";
@@ -101,6 +103,7 @@ async function reframeInPage({ agent, options, captureAnalysis }) {
       told = fraction;
       globalThis.tooldrawerProgress(fraction).catch(() => {});
     });
+    if (analysis?.doubtful) facts.doubtful = true;
     let hasAnalysis = false;
     if (captureAnalysis && analysis) {
       globalThis.tooldrawerAnalysis = analysis;
@@ -112,7 +115,7 @@ async function reframeInPage({ agent, options, captureAnalysis }) {
     }
     return { facts, hasAnalysis };
   } catch (error) {
-    return { failure: { message: String(error?.message ?? error), code: error?.code, plain: error?.plain === true } };
+    return { failure: { message: String(error?.message ?? error), code: error?.code, plain: error?.plain === true, override: error?.override === true } };
   }
 }
 
@@ -144,9 +147,12 @@ const chromeStopped = (cause) => coded(new ToolError("Chrome stopped before the 
   hint: "Close other apps and try again, or try a shorter video.", cause,
 }), "worker_crashed");
 
+const OVERRIDE_HINT = "Check the scene numbers, times and people with --analyze-only (analyzeOnly in MCP). Use the same mode, size and autoSplit settings.";
+
 /** A failure the page reported, as this package's error. Only wording written for people is passed on. */
-export function pageError({ message, code, plain } = {}) {
+export function pageError({ message, code, plain, override } = {}) {
   const text = plain && message ? message : "Could not reframe this video.";
+  if (code === "invalid_input" && override) return inputError(text, OVERRIDE_HINT);
   const error = INPUT_CODES.has(code) ? inputError(text, "Use a wide MP4, MOV or WebM video up to 30 minutes long.")
     : UNSUPPORTED_CODES.has(code) ? unsupportedError(text, `Use Chrome with H.264 and AAC encoding on macOS or Windows, or open ${WEB}.`)
     : NETWORK_CODES.test(code) ? networkError(text, "Check your connection and run the command again.")
@@ -156,11 +162,7 @@ export function pageError({ message, code, plain } = {}) {
 
 /** Why Chrome could not be opened. */
 export function launchError(cause) {
-  if (/distribution '.*' is not (found|supported)/.test(String(cause?.message))) {
-    return unsupportedError("Reframe Video needs Google Chrome on this computer.",
-      `Install it from https://www.google.com/chrome and run the command again, or use ${WEB}.`);
-  }
-  return coded(new ToolError("Google Chrome could not start.", { hint: `Update Chrome and try again, or use ${WEB}.`, cause }), "worker_failed");
+  return chromeLaunchError("reframe-video", cause);
 }
 
 /** True for the reframer's own server and for data the page made itself. */
@@ -171,10 +173,14 @@ export function insidePage(url, base) {
 function checkScenes(scenes) {
   if (!Array.isArray(scenes) || scenes.length === 0) return null;
   const cleaned = [];
+  // Without overrides scenes count 1, 2, 3. Afterwards numbers may be missing, never reordered.
+  const edited = scenes.some((s) => s?.edited === true);
+  let last = 0;
   for (let i = 0; i < scenes.length; i++) {
     const s = scenes[i];
     if (!s || typeof s !== "object" || Array.isArray(s)) return null;
-    if (s.scene !== i + 1) return null;
+    if (edited ? s.scene !== null && !(Number.isSafeInteger(s.scene) && s.scene > last) : s.scene !== i + 1) return null;
+    last = s.scene ?? last;
     if (typeof s.start !== "number" || !Number.isFinite(s.start) || s.start < 0) return null;
     if (typeof s.end !== "number" || !Number.isFinite(s.end) || s.end <= s.start) return null;
     if (!SCENE_LAYOUTS.includes(s.layout)) return null;
@@ -182,7 +188,7 @@ function checkScenes(scenes) {
     if (!Array.isArray(s.people)) return null;
     const people = [];
     for (const p of s.people) {
-      if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.id || !SCENE_SIDES.includes(p.side) || typeof p.speaking !== "boolean") {
+      if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.id || !SCENE_SIDES.includes(p.side) || ![true, false, null].includes(p.speaking)) {
         return null;
       }
       people.push({ id: p.id, side: p.side, speaking: p.speaking });
@@ -230,7 +236,7 @@ export function speakerNotice({ speakerChecked, speakerCheckedTo, fallbacks } = 
     speakerChecked,
     ...(speakerCheckedTo !== undefined && { speakerCheckedTo }),
     fallbacks,
-    warning: `${what} ${supplied ? "The supplied analysis has this gap. Leave it out to check again." : "Nothing was kept for the next run, so run it again to retry."}`,
+    warning: `${what} ${supplied ? "The supplied analysis has this gap. Leave it out to check again." : "Nothing was kept for the next run, so run it again to retry."} Scene numbers can change. Use start and end for edits.`,
   };
 }
 
@@ -240,6 +246,7 @@ export function speakerNotice({ speakerChecked, speakerCheckedTo, fallbacks } = 
  * `warning` holds it all.
  */
 export function resultNotice(result = {}, options) {
+  if (result.layout === "fit" && result.speakerChecked === false && result.localFit) return { speakerChecked: false, warning: "FFmpeg kept the whole picture. Speaker tracking was unavailable." };
   const { warning, ...fields } = speakerNotice(result, options), { frozenSeconds } = result;
   const frozen = frozenSeconds > 0 && `Part of the original is damaged, so about ${Math.max(0.1, Number(frozenSeconds.toFixed(1)))} s of the new video shows a still picture. Check it before you share it.`;
   const said = [warning, frozen].filter(Boolean).join(" ");
@@ -247,7 +254,7 @@ export function resultNotice(result = {}, options) {
 }
 
 /** What the page says about the new video (or scene plan), in a fixed order. Anything that cannot be true is an error. */
-export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
+export function checkReframeFacts(facts, { analyzeOnly = false, needsAnalysis = true, overrides = [] } = {}) {
   const whole = (key, least) => Number.isSafeInteger(facts?.[key]) && facts[key] >= least;
   const scenes = facts?.scenes === undefined ? undefined : checkScenes(facts.scenes);
   const dimsOk = analyzeOnly
@@ -258,11 +265,19 @@ export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
     ["speakerCuts", "wholePictureScenes"].every((key) => whole(key, 0)) &&
     Number.isFinite(facts.durationSec) && facts.durationSec > 0 &&
     LAYOUTS.includes(facts.layout) &&
-    (analyzeOnly ? Array.isArray(scenes) : scenes !== null);
+    Array.isArray(scenes);
   if (!known) {
     throw new ToolError("The vertical video did not come out right.", {
       hint: "Nothing was saved. Run the command again, or try an MP4 copy of the video.",
     });
+  }
+  // A retry can split the picture differently. Keep the time ranges, but never
+  // offer a number that could point at a different stretch on the next call.
+  if (!needsAnalysis || facts.speakerChecked === false || facts.doubtful) {
+    if (overrides.some(o => o.scene !== undefined)) {
+      throw inputError("Scene numbers are unavailable for this analysis.", "Use start and end instead of scene for each edit.");
+    }
+    for (const scene of scenes) scene.scene = null;
   }
   const { width, height, originalWidth, originalHeight, durationSec, shots, speakerCuts, layout, wholePictureScenes } = facts;
   if (analyzeOnly) {
@@ -292,7 +307,7 @@ export function checkReframeFacts(facts, { analyzeOnly = false } = {}) {
     layout,
     wholePictureScenes,
     ...speakerDoubt(facts),
-    ...(scenes ? { scenes } : {}),
+    scenes,
   };
 }
 
@@ -311,13 +326,6 @@ const progressMessage = (fraction, needsAnalysis, reused, analyzeOnly) => fracti
   : needsAnalysis && !reused && fraction < 0.7 ? "Finding scenes and people"
   : "Making the vertical video";
 
-async function loadChromium() {
-  try {
-    return (await import("playwright-core")).chromium;
-  } catch (cause) {
-    throw new ToolError("The video reframer is not installed completely.", { hint: "Reinstall the tooldrawer package.", cause });
-  }
-}
 const loadServer = async () => (await import("../core/reframe-server.mjs")).startReframeServer;
 
 // Waits for cleanup, but never forever.
@@ -385,12 +393,18 @@ export async function reframeVideo({
   let cachedAnalysis = null;
   let analysisSource = null;
   let cacheMeta = null;
+  let source = null;
 
   if (analysisIn !== undefined && analysisIn !== null && String(analysisIn).trim() !== "") {
-    const ext = await readExternalAnalysis(analysisIn);
+    const ext = await readExternalAnalysis(analysisIn, absInput, { signal });
     cachedAnalysis = ext.analysis;
     analysisSource = "external";
-  } else if (needsAnalysis && useAnalysisCache) {
+    source = ext.source;
+  } else if (needsAnalysis && analysisOutPath) {
+    // Before anything looks at the video. If it changes later, the saved file will not match it.
+    source = await videoSource(absInput, signal);
+  }
+  if (!cachedAnalysis && needsAnalysis && useAnalysisCache) {
     cacheMeta = await computeAnalysisKey(absInput, parts.origins);
     const hit = await readCachedAnalysis(cacheMeta.key, { expectedPinHash: cacheMeta.modelPinHash });
     if (hit) {
@@ -406,7 +420,7 @@ export async function reframeVideo({
     try {
       planned = planForAgent(cachedAnalysis, { mode, size, autoSplit, overrides: cleanOverrides });
     } catch (err) {
-      if (err?.code === "invalid_input") throw inputError(err.message);
+      if (err?.code === "invalid_input") throw inputError(err.message, OVERRIDE_HINT);
       if (analysisSource === "external") {
         throw inputError("The analysis file is damaged.", "Leave it out to look at the video again.", { cause: err });
       }
@@ -426,11 +440,12 @@ export async function reframeVideo({
       durationSec,
       ...planned.summary,
       ...(speakerCheckFailed(cachedAnalysis) && { speakerChecked: false, speakerCheckedTo: cachedAnalysis.speakerCheckedTo }),
+      doubtful: cachedAnalysis.doubtful,
       scenes: planned.scenes,
-    }, { analyzeOnly: true });
+    }, { analyzeOnly: true, needsAnalysis, overrides: cleanOverrides });
     noteFallbacks(facts.fallbacks);
     const savedAnalysisPath = analysisOutPath
-      ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, { overwrite, inputPaths: [absInput] })
+      ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, { overwrite, inputPaths: [absInput], signal })
       : null;
     onProgress?.({ stage: "done", message: "Scene plan ready", progress: 1 });
     return {
@@ -466,9 +481,16 @@ export async function reframeVideo({
   // The last chance when something else ends this process. Playwright, which starts
   // listening later, stops Chrome in the same moment, so this may leave a little.
   const leave = () => { try { if (home) rmSync(home.dir, REMOVE); } catch { /* The next run sweeps. */ } };
+  const canRender = !parts.chromium && !analyzeOnly && !analysisIn && !analysisOut && !cleanOverrides.length && mode !== "split";
+  const render = async () => {
+    const { localVideo } = await import("../core/local-video.mjs");
+    return localVideo({ tool: "reframe-video", size, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
+  };
+  let opening = true;
   try {
+    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
     tell({ stage: "start", message: "Opening Chrome in the background" });
-    const chromium = parts.chromium ?? await loadChromium();
+    const chromium = parts.chromium ?? await loadChrome("reframe-video");
     stop.signal.throwIfAborted();
     // Chrome first: without it there is no reason to download the models. The
     // profile is new and deleted afterwards. Unlike a private window it lives on
@@ -496,6 +518,7 @@ export async function reframeVideo({
       handleSIGHUP: unheard("SIGHUP"),
     });
     const context = await orStop(launching).catch((error) => { throw stop.signal.aborted ? error : launchError(error); });
+    opening = false;
     context.on("close", () => stop.abort(chromeStopped()));
     process.once("exit", leave);
 
@@ -547,10 +570,10 @@ export async function reframeVideo({
     if (captureAnalysis) evalArg.captureAnalysis = true;
     const made = await orStop(page.evaluate(reframeInPage, evalArg));
     if (made.failure) throw pageError(made.failure);
-    const facts = checkReframeFacts(made.facts, { analyzeOnly });
+    const facts = checkReframeFacts(made.facts, { analyzeOnly, needsAnalysis, overrides: cleanOverrides });
     noteFallbacks(facts.fallbacks);
 
-    let savedAnalysisPath = null;
+    let toSave = analysisOutPath && cachedAnalysis;
     if (made.hasAnalysis && captureAnalysis) {
       const [analysisDownload] = await orStop(Promise.all([
         page.waitForEvent("download", { timeout: START_MS }),
@@ -570,25 +593,23 @@ export async function reframeVideo({
               cacheMeta ??= await computeAnalysisKey(absInput, parts.origins);
               await writeCachedAnalysis(cacheMeta.key, encodeCacheEnvelope(freshAnalysis, cacheMeta));
             }
-            if (analysisOutPath) {
-              savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, freshAnalysis, {
-                overwrite,
-                inputPaths: [absInput, ...(outPath ? [outPath] : [])],
-              });
-            }
+            if (analysisOutPath) toSave = freshAnalysis;
           }
         } catch (err) {
           if (analysisOutPath) throw err;
         }
       }
-    } else if (analysisOutPath && cachedAnalysis) {
-      savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, cachedAnalysis, {
-        overwrite,
-        inputPaths: [absInput, ...(outPath ? [outPath] : [])],
-      });
     }
+    if (analysisOutPath && needsAnalysis && !toSave) {
+      throw new ToolError("The scene analysis could not be saved.", { hint: "Nothing was saved. Look at the video again." });
+    }
+    const saveAnalysis = beforeCommit => writeExternalAnalysis(analysisOutPath, toSave, source, {
+      overwrite, inputPaths: [absInput, ...(outPath ? [outPath] : [])], signal: stop.signal, beforeCommit,
+    });
+    let savedAnalysisPath = null;
 
     if (analyzeOnly) {
+      if (toSave) savedAnalysisPath = await saveAnalysis();
       tell({ stage: "done", message: "Scene plan ready", progress: 1 });
       return {
         tool: "reframe-video",
@@ -605,9 +626,16 @@ export async function reframeVideo({
     const copied = await orStop(Promise.race([download.path(), new Promise((_, reject) => {
       slow = setTimeout(() => reject(chromeStopped()), COPY_MS);
     })])).finally(() => clearTimeout(slow));
-    const saved = await saveMp4(copied, outPath, {
-      expectedBytes: made.size, overwrite, inputPaths: [absInput], signal: stop.signal,
-    });
+    // Stage the JSON first, then publish the MP4 before replacing any analysis.
+    // A short download, full disk or cancellation must leave the old pair alone.
+    let saved;
+    const saveVideo = async () => {
+      saved = await saveMp4(copied, outPath, {
+        expectedBytes: made.size, overwrite, inputPaths: [absInput], signal: stop.signal,
+      });
+    };
+    if (toSave) savedAnalysisPath = await saveAnalysis(saveVideo);
+    else await saveVideo();
     tell({ stage: "done", message: "Vertical video saved", progress: 1 });
     return {
       tool: "reframe-video",
@@ -622,6 +650,7 @@ export async function reframeVideo({
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
+    if (opening && canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "ffmpeg") return await render();
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {

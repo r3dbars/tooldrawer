@@ -6,6 +6,7 @@ import {
   Quality, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { speech } from "../edit-video/media.js";
+import { checkWhole } from "../edit-video/cut-short.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
 import { MAX_REFRAME_MINUTES, previewLead } from "./support.js";
 
@@ -66,6 +67,7 @@ export const stillsOf = video => new VideoSampleSink(video);
 // `start` is where the first picture or sound is, and `length` counts from there. So
 // does everything else that leaves this file. A real gap between the two is kept.
 export async function openVideo(file, { size } = {}) {
+  await checkWhole(file);
   const input = new Input({ source: new BlobSource(file), formats: FORMATS });
   try {
     const [video, track] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);

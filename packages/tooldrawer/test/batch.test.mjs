@@ -111,6 +111,7 @@ describe("one plan over 100 mixed files", () => {
 
     assert.equal(summary.firstFailure.file, "needs-attention.wav");
     assert.equal(summary.firstFailure.step, "clean-audio");
+    assert.equal(summary.firstFailure.path, bad, "the path tells same-named files apart");
     const reply = JSON.stringify(summary);
     assert.doesNotMatch(reply, /FULL TRANSCRIPT/);
     assert.ok(reply.length < 4000, `summary is ${reply.length} characters`);
@@ -134,6 +135,29 @@ describe("one plan over 100 mixed files", () => {
 });
 
 describe("an interrupted run", () => {
+  it("keeps the old partial output if cancelled after staging and before publishing", async (t) => {
+    const box = await sandbox(t);
+    const inputs = await makeClips(box, 1);
+    const plan = { inputs, steps: ["clean-audio", "transcribe"], outputDir: box.outputDir };
+    const first = fakeExecutor(({ tool }) => {
+      if (tool === "transcribe") throw new Error("No transcript yet");
+    });
+    assert.equal((await runBatch({ ...plan, execute: first.execute })).failed, 1);
+    const old = await contents(box.outputDir, "clean-audio");
+    assert.equal(old.length, 1);
+    await put(inputs[0], "new recording");
+    const stop = new AbortController();
+    const execute = async (step, options) => {
+      const staged = await fakeExecutor().execute(step, options);
+      stop.abort();
+      return staged;
+    };
+    await cancelled(runBatch({ ...plan, signal: stop.signal, execute }));
+    assert.deepEqual(await contents(box.outputDir, "clean-audio"), old);
+    assert.equal((await runBatch({ ...plan, execute: fakeExecutor().execute })).succeeded, 1);
+    assert.notDeepEqual(await contents(box.outputDir, "clean-audio"), old);
+  });
+
   it("stops starting work on cancel and continues without repeating a finished file", async (t) => {
     const box = await sandbox(t);
     const plan = { inputs: await makeClips(box, 100), steps: ["clean-audio"], outputDir: box.outputDir };

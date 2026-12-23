@@ -44,7 +44,12 @@ test("the Detail slider skips passed positions and Save waits for the one it sho
   URL.createObjectURL = () => "blob:mock";
   URL.revokeObjectURL = () => {};
   let file;
-  setHostSave(async (blob, name) => { file = [name, new Uint8ClampedArray(await blob.arrayBuffer())]; return true; });
+  const steps = [];
+  setHostSave(async (blob, name) => {
+    steps.push("save");
+    file = [name, new Uint8ClampedArray(await blob.arrayBuffer())];
+    return true;
+  });
   const rgb = Uint8ClampedArray.from({ length: W * H * 48 }, (_, i) => (i * 13) % 256);
   globalThis.Worker = class {
     postMessage() { queueMicrotask(() => this.onmessage({ data: { result: rgb } })); }
@@ -56,6 +61,7 @@ test("the Detail slider skips passed positions and Save waits for the one it sho
 
   let shown;
   const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal, status() {}, measure() {},
+    exportReady() { steps.push("ready"); },
     show(...nodes) { shown = nodes; }, run: (work) => work(ctx), cleanup() {} };
   await upscale(ctx, { size: 500, name: "kite.png" });
   const [comparison, detail, , , saves] = shown;
@@ -72,6 +78,7 @@ test("the Detail slider skips passed positions and Save waits for the one it sho
     return out;
   };
   assert.deepEqual(photo.pixels, expected(1), "opens at full detail");
+  assert.match(shown[2].textContent, /check small text\. Lower Detail if letters change/);
 
   const puts = photo.puts;
   for (const value of ["80", "55", "20", "35"]) {
@@ -81,6 +88,7 @@ test("the Detail slider skips passed positions and Save waits for the one it sho
   assert.equal(photo.puts, puts, "moving the thumb redraws nothing before the page has had a turn");
   await save.onclick();
   assert.deepEqual(file, ["kite-upscaled.png", expected(0.35)], "the file has the detail the slider shows");
+  assert.deepEqual(steps, ["ready", "save"], "the host confirms the save after the export step has finished");
   assert.deepEqual(photo.pixels, expected(0.35));
   assert.equal(photo.puts, puts + 2, "one pass in progress and one for the last position");
 });

@@ -21,7 +21,7 @@ Add a step only when the goal needs it. For one file, use the single calls below
 
 ## Check this computer first
 
-- **The tool:** some published versions of ToolDrawer have no video command, and the version number does not tell you. Look for a local `edit_video` tool with an `inputPath` argument, or run `tooldrawer schema edit-video`. If both are missing, offer the browser link.
+- The local video command is available in npm 0.8.0 and later. Look for a local `edit_video` tool with an `inputPath` argument, or run `tooldrawer schema edit-video`. If both are missing, offer the browser link.
 - **Google Chrome** must support H.264 and AAC encoding. Use a Mac or Windows computer. Chrome runs in the background without a window. The output is re-encoded and large or HDR videos may be resized or converted to standard color.
 - **The first run** downloads about 580 MB of model files. Say so before you start. Run `tooldrawer cache prepare edit-video` before the first MCP call, because many clients stop waiting before a download that size ends. The video is not uploaded.
 - **ffmpeg** is needed only to transcribe the MP4 afterward.
@@ -60,11 +60,13 @@ fi
 
 ## If they also want it vertical
 
-Cut the words first. Then pass the edit's `path` to the local `reframe_video` tool as `inputPath`, or run `tooldrawer reframe-video result/edited.mp4 -o result/vertical.mp4 --json`. It saves a 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. It needs the same Chrome and about 23 MB more on first use. Some versions have no such command, and `tooldrawer schema reframe-video` fails there. Then link to [Reframe Video](https://tooldrawer.app/reframe-video). The choice of speaker can be wrong, so ask the person to watch the result.
+For burned-in captions, check for local `add_captions` in the installed tool list. Apply it after cuts and reframing. Pass the saved MP4 path as `inputPath`. For split scenes use a full Reframe Video JSON result saved as `layoutPath`. Review the words and check that captions leave faces visible. For separate subtitles use `transcribe`.
+
+Cut the words first. Then pass the edit's `path` to the local `reframe_video` tool as `inputPath`, or run `tooldrawer reframe-video result/edited.mp4 -o result/vertical.mp4 --json`. It saves a 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. It needs 0.9.0 or later, the same Chrome and about 23 MB more on first use. `tooldrawer schema reframe-video` fails in older versions. Then link to [Reframe Video](https://tooldrawer.app/reframe-video). The choice of speaker can be wrong, so ask the person to watch the result.
 
 ## Many videos
 
-Newer versions have a batch. Look for a local `run_batch` tool, or check that `tooldrawer batch --help` exits 0. By default batch cuts fillers and pauses. To preserve pauses, check for `--keep-pauses` in batch help or `keepPauses` in the MCP schema. If missing, use the single-video commands.
+Batch needs 0.9.0 or later. Look for a local `run_batch` tool, or check that `tooldrawer batch --help` exits 0. By default batch cuts fillers and pauses. To preserve pauses, check for `--keep-pauses` in batch help or `keepPauses` in the MCP schema. If missing, use the single-video commands.
 
 - **MCP:** `run_batch` with `{"inputs":["/full/path/recordings"],"steps":["edit-video","transcribe"],"outputDir":"/full/path/finished","format":"srt"}`. Steps use the command names.
 - **Terminal, best for long runs:**

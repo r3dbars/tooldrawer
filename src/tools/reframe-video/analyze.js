@@ -15,6 +15,7 @@
 // read, some pictures may have come out black without an error. So the job always
 // starts again from the beginning then, on the processor, and only once.
 import { assetBase } from "../asset-base.js";
+import { videoWorker } from "../video-worker.js";
 import { canPause } from "./accelerate.js";
 import { CROP_SPEC, FPS, speechSpans } from "./asd.js";
 import { openVideo, readAudioPcm, readFaceCrops, readPass1 } from "./media.js";
@@ -80,12 +81,7 @@ function startWorker({ base, workerUrl }) {
   const options = { type: "module", name: "ToolDrawer video analysis" };
   if (workerUrl || base) return new Worker(workerUrl ?? new URL("reframe-worker.js", new URL(base, location.href)).href, options);
   const entry = (assetBase || location.origin) + "/edit-video-runtime/reframe-worker.js" + build;
-  const url = URL.createObjectURL(new Blob(["import " + JSON.stringify(entry) + ";"], { type: "text/javascript" }));
-  try {
-    return new Worker(url, options);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  return videoWorker(entry);
 }
 
 // Requests to one worker, answered in order. onAlive hears every message and onDead

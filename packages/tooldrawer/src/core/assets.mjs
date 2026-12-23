@@ -21,6 +21,16 @@ const videoModels = { ...videoOrigins, ...clarityOrigin };
 const upstreamModel = key => originModels[key] ?? videoModels[key];
 const modelFor = key => upstreamModel(key) ?? manifest[key];
 
+// Model files each tool needs, by manifest key. `tooldrawer doctor` checks the same list.
+// The video tools use several models, listed in video-assets.mjs and reframe-assets.mjs.
+export const PREPARE_TARGETS = {
+  speak: ["Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "tokenizer.json"],
+  transcribe: ["moonshine-tiny-ONNX", "config.json", "tokenizer.json",
+    "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"],
+  cutout: ["ormbg-ONNX", "onnx/model_quantized.onnx"],
+  upscale: ["super-resolution-10", "super-resolution-10.onnx"],
+};
+
 // Where a model's publisher keeps one pinned file. Null for a file pinned by npm version.
 export function originUrl(modelKey, fileName) {
   const { base, repo = `onnx-community/${modelKey}`, revision } = modelFor(modelKey);
@@ -97,11 +107,19 @@ async function keepModel(dir, digest, bytes) {
 }
 
 export function getFallbackCacheDirs() {
-  const candidates = [];
   const qaDir = process.env.QA_MODEL_DIR?.trim();
-  if (qaDir) candidates.push(resolve(qaDir));
-  candidates.push(resolve(REPO_QA_MODELS_DIR));
-  candidates.push(resolve(process.cwd(), "dist/qa-models"));
+  // An explicit QA directory replaces the automatic fallbacks. Otherwise
+  // an intentionally empty cache can pick up a previous browser run's files.
+  const candidates = qaDir ? [resolve(qaDir)] : [resolve(REPO_QA_MODELS_DIR)];
+  if (!qaDir) {
+    // A long-lived MCP server can outlive its original project folder.
+    // Its optional browser cache must not prevent jobs with absolute paths.
+    try {
+      candidates.push(resolve(process.cwd(), "dist/qa-models"));
+    } catch (err) {
+      if (err?.code !== "ENOENT" && err?.code !== "EACCES") throw err;
+    }
+  }
 
   const seen = new Set();
   const existing = [];
@@ -420,7 +438,7 @@ export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, {
 async function fetchAssetImpl(
   modelKey,
   fileName,
-  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true } = {},
+  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true, voiceId } = {},
 ) {
   signal?.throwIfAborted();
   const file = modelFor(modelKey)?.files?.[fileName];
@@ -441,9 +459,15 @@ async function fetchAssetImpl(
   if (cached) return cached;
 
   if (offline) {
+    const tool = videoModels[modelKey] ? "edit-video" :
+      Object.keys(PREPARE_TARGETS).find(name => PREPARE_TARGETS[name][0] === modelKey);
+    // The caller resolves voice names and descriptions to a supported ID.
+    const voice = tool === "speak" && voiceId ? ` --voice ${voiceId}` : "";
+    const full = tool === "speak" && !preferCompact ? " --no-compact" : "";
     throw coded(networkError(
       "This tool's model is not on this computer yet, and offline mode is on.",
-      `Run it once with offline mode off, or prepare the model first with \`tooldrawer cache prepare ${videoModels[modelKey] ? "edit-video" : "<tool>"}\`.`,
+      tool ? `While online, run \`tooldrawer cache prepare ${tool}${voice}${full}\`, then try again offline.`
+        : "Run it once with offline mode off.",
       { modelKey, fileName, sha256: file.sha256 },
     ), "offline");
   }

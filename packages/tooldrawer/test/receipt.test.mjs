@@ -27,6 +27,9 @@ const RESULTS = {
     tool: "edit-video", inputPath: "/in/a.mp4", path: "/out/a.mp4", originalDurationSec: 60, durationSec: 55, removedSec: 5,
     fillerCuts: 3, pauseCuts: 0, held: 0, ...saved,
   },
+  "add-captions": {
+    tool: "add-captions", inputPath: "/in/a.mp4", path: "/out/a.mp4", durationSec: 12, wordCount: 30, ...saved,
+  },
   "reframe-video": {
     tool: "reframe-video", inputPath: "/in/a.mp4", path: "/out/a-vertical.mp4", width: 720, height: 1280,
     originalWidth: 1280, originalHeight: 720, durationSec: 60, shots: 3, speakerCuts: 2, layout: "mixed",
@@ -68,12 +71,20 @@ for (const [name, raw] of Object.entries(RESULTS)) {
   });
 
   test(`${name}: has the fields the catalog requires of a saved file`, () => {
-    const { required } = LOCAL_TOOLS.find((tool) => tool.cliName === name).jsonSchema.output;
+    const { required, oneOf } = LOCAL_TOOLS.find((tool) => tool.cliName === name).jsonSchema.output;
     const receipt = receiptFor(name, raw);
-    // The transcript's own text and full scene array stay out of the short receipt.
-    for (const key of required.filter((key) => key !== "text" && key !== "scenes")) assert.ok(key in receipt, key);
+    const short = oneOf?.find((branch) => branch.title === "Short receipt");
+    for (const key of [...required, ...(short?.required ?? [])]) assert.ok(key in receipt, key);
   });
 }
+
+test("the vertical video receipt counts scenes without returning the full list", () => {
+  const scenes = [{ scene: null }, { scene: null }, { scene: 2 }];
+  const { sceneCount: _, ...raw } = RESULTS["reframe-video"];
+  const receipt = receiptFor("reframe-video", { ...raw, scenes });
+  assert.equal(receipt.sceneCount, 3);
+  assert.ok(!("scenes" in receipt));
+});
 
 test("a long transcript gives counts, and its receipt is no longer than a short one", () => {
   const short = receiptFor("transcribe", transcript(1));

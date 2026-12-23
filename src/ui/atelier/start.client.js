@@ -35,7 +35,7 @@ const descriptions = [
   { sound: "transcribe", seconds: 4.575, split: 3, lines: ["We started this podcast in a closet.", "Now we have a studio."] },
   { image: "Before / After" },
   { sound: "cleaned" },
-  { image: "1× / 3×" },
+  { image: "1× / 4×" },
   { image: "Words on screen" },
   { image: "Crossed-out parts are cut" },
 ];
@@ -282,6 +282,9 @@ const { setupDrawer, openDrawer } = createDrawer(chooser, {
   },
 });
 setupDrawer();
+browse.setAttribute("aria-haspopup", "dialog");
+browse.setAttribute("aria-controls", "toolDrawer");
+browse.setAttribute("aria-expanded", "false");
 function checkDrawer() {
   if (location.hash === "#drawer") openDrawer(browse);
 }

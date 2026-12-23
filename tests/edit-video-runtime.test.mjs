@@ -58,9 +58,11 @@ test("the built folder holds the pinned library and one shared processor runtime
   assert.equal(createHash("sha256").update(library).digest("hex"), BUNDLE_SHA256);
   const code = library.toString();
   assert.ok(code.includes("cohere_asr_v2") && code.includes("transcript_mode"), "verbatim Cohere Transcribe 2 support");
-  // parse() throws on a syntax error, and lists the only files it loads up front.
-  const loads = parse(code, { ecmaVersion: "latest", sourceType: "module" }).body.map(node => node.source?.value).filter(Boolean);
-  assert.deepEqual([...new Set(loads)], ["./ort.wasm.min.mjs"]);
+  // parse() throws on a syntax error. A static import here stops Firefox in a chat that allows only
+  // blob: workers, so the library asks for the one shared runtime with import().
+  const statics = parse(code, { ecmaVersion: "latest", sourceType: "module" }).body.filter(node => node.source);
+  assert.deepEqual(statics.map(node => node.source.value), []);
+  assert.deepEqual(code.match(/\bimport\([^)]*\)/g), ['import("./ort.wasm.min.mjs")']);
   for (const name of ORT_FILES) {
     assert.deepEqual(readFileSync(path.join(OUT, name)), readFileSync(new URL("../node_modules/onnxruntime-web/dist/" + name, import.meta.url)), name);
   }

@@ -1,0 +1,73 @@
+/* From top to bottom: the heading, the recording as a wave across the whole screen, two labels under it, the foot. The wave gets the room that is left. */
+.clean>.pin{display:flex;flex-direction:column;height:100svh}
+.clean h2{flex:none;width:max-content;margin:max(92px,calc(8*var(--v))) var(--edge) 0;font-size:max(38px,calc(6.100*var(--v)))}
+
+.clean .sound{flex:1;min-height:0;position:relative;display:flex;flex-direction:column;justify-content:center;container-type:inline-size;padding-top:calc(3.200*var(--v))}
+/* One bar for every tenth of a second, from edge to edge. The recording starts and ends with half a second in which nobody talks, so the voice stands between the margins. */
+.clean .wave{--steps:120;--step:calc(100cqw/var(--steps));--gap:calc(var(--step)*.400);flex:0 1 calc(30*var(--v));min-height:0;display:flex;justify-content:center;align-items:center}
+/* Whole pixels, so that all bars are equally wide and equally sharp. */
+@supports(width:round(down,1px,1px)){.clean .wave{--step:round(down,100cqw/var(--steps),1px);--gap:round(up,var(--step)*.360,1px)}}
+.clean .wave i{--high:var(--h);flex:none;width:calc(var(--step) - var(--gap));height:max(calc(var(--step) - var(--gap)),calc(var(--high)*1%));margin-right:var(--gap);border-radius:99px;background:var(--ink)}
+/* The silence before and after the recording runs on to both sides of the screen. The same dots, painted. */
+.clean .wave::before,.clean .wave::after{--dot:calc((var(--step) - var(--gap))/2);content:"";flex:none;width:calc(12*var(--step));height:calc(2*var(--dot));background:radial-gradient(circle at var(--dot) 50%,var(--ink) calc(var(--dot) - .5px),transparent var(--dot)) 0 0/var(--step) 100% repeat-x}
+
+.clean .tags{flex:none;display:flex;justify-content:space-between;align-items:center;max-width:none;min-height:34px;margin-top:var(--v);padding-inline:var(--edge);white-space:nowrap;font-size:clamp(15px,calc(1.250*var(--v)),24px);color:#c6c8d2}
+.clean .tags.turned{flex-direction:row-reverse}
+.clean .tags b{color:var(--ink);font-weight:560}
+/* Between the two labels: what he says while the recording plays, one sentence at a time, and before and after that the tip. */
+.clean .talk{position:absolute;left:50%;bottom:0;translate:-50% 0;width:max-content;line-height:34px}
+.clean :is(.talk,.said){display:grid;justify-items:center}.clean :is(.tip,.said,.said li){grid-area:1/1}
+.clean .said{font-size:clamp(18px,1.800vw,30px);letter-spacing:-.03em}.clean .tip{font-size:clamp(15px,calc(1.250*var(--v)),24px);letter-spacing:-.005em;color:var(--dim)}
+
+/* A hand can push the brush from anywhere on the wave, or pick it up where it lies. */
+.clean .grip{position:absolute;left:0;right:0;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;cursor:grab}
+.clean .grip:active{cursor:grabbing}
+.clean .grip.home::after{content:"";position:absolute;right:0;bottom:100%;width:var(--in);height:var(--up)}
+/* For the arrow keys: a slider nobody sees, because the brush is its thumb. When it has the focus, a ring goes round the wave. */
+.clean .sr{left:0;top:50%}
+.clean:has(.sr:focus-visible) .grip::before{content:"";position:absolute;inset:0 6px;border:2px solid var(--hot);border-radius:18px}
+
+.clean .foot{flex:none;position:relative;left:auto;right:auto;bottom:auto;margin:clamp(10px,2.400svh,28px) var(--edge) clamp(20px,5.200svh,64px)}
+.clean .hear{display:flex;flex-direction:row-reverse;align-items:center;gap:26px}
+.clean .hear .btn{min-width:7.800em}
+.clean .hear svg+svg,.clean .talking svg:first-of-type{display:none}
+.clean .talking svg+svg{display:block}
+/* Two drawer fronts in one frame: one of them is always open. */
+.clean .switch{display:flex;padding:0 3px;border-radius:15px;background:var(--panel2)}
+/* Black and white change at once, only the front moves. Halfway, both would be gray on gray. */
+.clean .switch .pick{background:none;padding:0 20px;transition:translate .24s var(--ease),box-shadow .24s var(--ease)}
+.clean .switch .pick[aria-pressed=true]{background:var(--ink)}
+
+/* The link is 35px tall. This makes the part you can press 47px. Its focus ring stays clear of the line above. */
+.clean .go::before{content:"";position:absolute;inset:-6px 0}
+.clean .go:focus-visible{outline:0}
+.clean .go:focus-visible::before{inset:6px -8px -6px;outline:2px solid var(--hot);border-radius:6px}
+
+/* A tall screen: half as many bars, twice as wide, and what he says gets two lines of its own under the labels. */
+@media(max-aspect-ratio:1/1){
+  .clean h2{margin-top:max(86px,calc(23*var(--v)));font-size:max(36px,calc(10.900*var(--v)))}
+  .clean .sound{padding-top:calc(13*var(--v))}
+  .clean .wave{--steps:60;flex-basis:calc(74*var(--v))}
+  .clean .wave i{--high:var(--t)}.clean .wave i:nth-child(even){display:none}
+  .clean .tags{margin-top:calc(3.400*var(--v));min-height:24px}
+  .clean .talk{position:static;translate:none;flex:none;width:auto;margin:6px var(--edge) 0}.clean :is(.talk,.said){justify-items:start}
+  .clean .said{font-size:clamp(17px,2.700vw,26px);line-height:1.350;min-height:2.700em}.clean .said li{text-wrap:balance}.clean .tip{line-height:1.350}
+}
+@media(max-width:699px){.clean .hear{flex-direction:row;justify-content:flex-start;gap:12px}.clean .foot .small{max-width:none}}
+/* The smallest phones: everything a little closer together, and the wave gets the room of the small print. */
+@media(max-width:349px){.clean :is(.tags,.tip){font-size:13px}.clean .hear{gap:8px}.clean .hear .btn{min-width:7em;padding:0 12px}.clean .switch .pick{padding:0 13px}}
+@media(max-aspect-ratio:1/1) and (max-height:619px){.clean .foot .small{display:none}}
+/* A phone on its side: the heading stands on one line, and there is no room for the small print. */
+@media(max-height:519px) and (min-aspect-ratio:1/1){
+  .clean>.pin{min-height:max(340px,100svh)}
+  .clean h2{margin-top:90px;font-size:7.800svh}.clean h2 br{display:none}.clean .sound{padding-top:calc(1.500*var(--v))}
+  .clean .tags{min-height:26px;margin-top:0}.clean .talk{line-height:26px}
+  .clean>.pin>.foot{flex-direction:row;align-items:flex-end;margin-block:8px 14px;translate:none}.clean .foot .small{display:none}
+}
+
+/* Without the stage there is no noise to wipe. Then the wave shows both by itself: blue is the noisy recording as far as the pause in the middle, white is the clean one. */
+:is(.flat,html:not(.js)) .clean{height:auto}
+:is(.flat,html:not(.js)) .clean>.pin{position:relative;height:auto;min-height:0}
+:is(.flat,html:not(.js)) .clean .wave{flex:none;height:calc(30*var(--v))}@media(max-aspect-ratio:1/1){:is(.flat,html:not(.js)) .clean .wave{height:calc(56*var(--v))}}
+:is(.flat,html:not(.js)) .clean .wave i:nth-child(-n+54){--high:var(--n);background:var(--blue)}
+:is(.flat,html:not(.js)) .clean .wave::before{visibility:hidden}

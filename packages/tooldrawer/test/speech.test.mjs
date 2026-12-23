@@ -2,12 +2,37 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { speak, speechGroups } from "../src/tools/speak.mjs";
+import { receiptFor } from "../src/core/receipt.mjs";
 import { resolveVoice, VOICE_LIST, VOICES } from "../src/tools/voices.mjs";
 import { phonemes, groups } from "../src/shared/english.js";
 import { KOKORO_VOICES } from "../src/shared/kokoro-voices.js";
 
 // Any sound gets a number, so grouping can be tested without the model's files.
 const vocab = Object.fromEntries(Array.from({ length: 0x400 }, (_, i) => [String.fromCharCode(i), i + 1]));
+
+test("spelling is reported for unfamiliar words even when cached, without changing speech", async () => {
+  const text = "Tell Zyntrix about Kubernetes. Ask zyntrix to call MARISOL.";
+  const expected = speechGroups(text, "af_heart", vocab);
+  const spelled = new Map();
+  assert.deepEqual(speechGroups(text, "af_heart", vocab, spelled), expected);
+  assert.deepEqual([...spelled.values()], ["Zyntrix", "Kubernetes", "MARISOL"]);
+  const { speechWarning } = await import("../src/core/speech-warning.mjs");
+  const warning = speechWarning(text, spelled);
+  assert.match(warning, /Zyntrix, Kubernetes, MARISOL/);
+  const receipt = receiptFor("speak", { path: "demo.wav", warning });
+  assert.match(receipt.warning, /letter by letter/);
+  assert.doesNotMatch(receipt.warning, /Zyntrix|MARISOL|Kubernetes|left out/);
+  const mixed = receiptFor("speak", { path: "demo.wav", warning: speechWarning(text + " 你好", spelled) });
+  assert.match(mixed.warning, /left out/);
+  assert.match(mixed.warning, /letter by letter/);
+  assert.doesNotMatch(mixed.warning, /Zyntrix|MARISOL|你好/);
+});
+
+test("ordinary words, initialisms and times do not trigger a spelling warning", () => {
+  const spelled = new Map();
+  speechGroups("Ask Maria and the team at 3 p.m. Use the USB, GPU, API, HTTP and SQL.", "bm_george", vocab, spelled);
+  assert.deepEqual([...spelled.values()], []);
+});
 
 test("a script is voiced sentence by sentence, so no breath falls inside one", () => {
   const sentences = [

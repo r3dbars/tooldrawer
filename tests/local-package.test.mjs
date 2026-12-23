@@ -192,9 +192,18 @@ describe("model hosts", () => {
 
 describe("Edit Video on this computer", () => {
   it("checks actual encoder support and refuses an inconclusive probe", () => {
+    const fit = FIXTURES.find(f => f.cliName === "reframe-video"), cut = FIXTURES.find(f => f.cliName === "edit-video");
+    assert.equal(fit.blocker("no_mp4", { canReframeAac: true }), null, "the test clip already has AAC sound");
+    assert.ok(cut.blocker("no_mp4", { canReframeAac: true }));
+    assert.ok(fit.blocker("no_mp4", {}));
     assert.equal(videoBlocker("ready"), null);
     assert.throws(() => videoBlocker("failed"), /Could not determine/);
     assert.throws(() => videoBlocker(undefined), /Could not determine/);
+    // The CI log must say which step failed. The check still fails.
+    for (const fixture of [fit, cut]) {
+      assert.throws(() => fixture.blocker("failed", { reason: "start_timeout", ms: 60012 }), /Could not determine.*failed \(start_timeout after 60012 ms\)/);
+      assert.throws(() => fixture.blocker("failed", { reason: "start_failed", ms: 812, chromeExit: 21 }), /start_failed after 812 ms, Chrome exit code 21/);
+    }
     const said = (error) => {
       assert.equal(error.code, "unsupported");
       assert.equal(error.exitCode, 4);

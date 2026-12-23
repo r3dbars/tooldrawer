@@ -385,7 +385,7 @@ Check: `gemini mcp list`
 **Local** · run here
 
 ```sh
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60 --timeout 1800
 ```
 
 Check: `openclaw mcp probe`
@@ -406,7 +406,7 @@ Not offered: Use the local server on the machine that holds the files.
 - openclaw 2026.12.17: pass · tooldrawer-local 10 tools
 ```
 
-The local entry each client wrote was `{"command":"npx","args":["-y","--ignore-scripts","--fetch-retries=0","tooldrawer@latest","mcp"]}`. The published 0.6.0 lists ten calls. This checkout lists five. Gemini CLI and OpenClaw were installed from npm in a scratch folder.
+The local entry each client wrote was `{"command":"npx","args":["-y","--ignore-scripts","--fetch-retries=0","tooldrawer@latest","mcp"]}`. The published 0.6.0 listed ten calls. The checkout used for that test listed five. For the current counts see [release verification](../distribution.md#release-verification). Gemini CLI and OpenClaw were installed from npm in a scratch folder.
 
 `npx` start times on the same machine with npm 11.19, with `--version` in place of `mcp`:
 

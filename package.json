@@ -1,7 +1,7 @@
 {
   "name": "tooldrawer",
-  "version": "0.7.1",
-  "description": "Free, private local-AI superpowers inside Claude, ChatGPT, and your browser. Zero uploads, zero installs, runs on your own device.",
+  "version": "0.9.0",
+  "description": "Create voiceovers, transcribe and clean up audio, remove backgrounds, upscale photos, caption videos and reframe them for vertical screens. Processing runs on your device.",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -89,6 +89,7 @@
     "hash-wasm": "4.12.0",
     "onnxruntime-web": "1.31.1",
     "terser": "5.51.4",
+    "three": "0.170.0",
     "wrangler": "4.175.0"
   }
 }

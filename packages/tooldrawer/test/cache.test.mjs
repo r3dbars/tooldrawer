@@ -11,7 +11,7 @@ import { clearCache, fetchAsset, listCache } from "../src/core/assets.mjs";
 import { sha256 } from "../src/core/io.mjs";
 import { prepareCache } from "../src/core/prepare.mjs";
 import { withModelLock } from "../src/core/model-lock.mjs";
-import { voiceSessionCache } from "../src/tools/speak.mjs";
+import { speakToBuffer, voiceSessionCache } from "../src/tools/speak.mjs";
 
 async function sandbox(t) {
   const dir = await mkdtemp(join(tmpdir(), "td-models-"));
@@ -91,6 +91,28 @@ test("offline preparation validates requests before starting downloads", async t
   assert.deepEqual((await prepareCache("clean-audio")).hashes, []);
   await assert.rejects(prepareCache("youtube"), /Choose/);
   await assert.rejects(prepareCache("ocr", { voice: "heart" }), /voice/);
+  assert.equal(mock.mock.callCount(), 0);
+});
+
+test("an offline miss suggests a command that prepares the requested tool, voice and weights", async t => {
+  const dir = await sandbox(t);
+  const prev = process.env.QA_MODEL_DIR;
+  process.env.QA_MODEL_DIR = dir;
+  t.after(() => {
+    if (prev === undefined) delete process.env.QA_MODEL_DIR;
+    else process.env.QA_MODEL_DIR = prev;
+  });
+  const mock = t.mock.method(globalThis, "fetch", () => assert.fail("offline"));
+  const empty = { code: "network_error", errCode: "offline" };
+  await Promise.all(["Bella", "Nova"].map(voice => assert.rejects(
+    speakToBuffer({ text: "One blue train.", offline: true, voice }),
+    { ...empty, hint: new RegExp("tooldrawer cache prepare speak --voice af_" + voice.toLowerCase() + "`") },
+  )));
+  await assert.rejects(prepareCache("speak", { offline: true, voice: "Bella", compact: false }),
+    { ...empty, hint: /tooldrawer cache prepare speak --voice af_bella --no-compact`/ });
+  for (const tool of ["transcribe", "upscale", "cutout"]) {
+    await assert.rejects(prepareCache(tool, { offline: true }), { ...empty, hint: new RegExp("tooldrawer cache prepare " + tool + "`") });
+  }
   assert.equal(mock.mock.callCount(), 0);
 });
 

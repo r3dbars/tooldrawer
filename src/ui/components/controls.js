@@ -60,6 +60,14 @@ function sendText(prefix) {
   </button>`;
 }
 
+// A fixed-height chat panel may clip the alert below the send button.
+// Don't bring a background panel back into view after a delayed reply.
+export function revealSendError(alert) {
+  if (!document.hasFocus() || !alert.getClientRects().length) return;
+  const { top, bottom } = alert.getBoundingClientRect();
+  if (top < 0 || bottom > innerHeight) alert.scrollIntoView({ block: "nearest" });
+}
+
 export function flashDone(btn, status) {
   clearTimeout(btn._t);
   btn.classList.remove("done");

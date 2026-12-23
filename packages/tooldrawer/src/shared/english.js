@@ -293,7 +293,7 @@ function resolveWord(key, dict, british, phoneTable, cache) {
   return ipa;
 }
 
-export function phonemes(text, dict, british = false) {
+export function phonemes(text, dict, british = false, spelled) {
   let s = text;
   if (NON_ASCII_RE.test(s)) s = s.replace(NON_ASCII_RUN_RE, normalizeNonAscii);
   if (SPOKEN_TEST_RE.test(s)) s = spoken(s);
@@ -341,6 +341,12 @@ export function phonemes(text, dict, british = false) {
       }
       let key = s.slice(start, i);
       if (hasUpper) key = key.toLowerCase();
+      // Count actual fallback words on a cache hit too. Short initialisms
+      // such as HTTP are meant to be heard as letters.
+      if (spelled && key.length > 1 && !spelled.has(key) && !Object.hasOwn(pronunciations, key) && !Object.hasOwn(dict, key)) {
+        const word = s.slice(start, i);
+        if (!/^[A-Z]{2,5}$/.test(word)) spelled.set(key, word);
+      }
       let ipa = cache ? cache.get(key) : undefined;
       if (ipa === undefined) ipa = resolveWord(key, dict, british, phoneTable, cache);
       out = out ? out + " " + ipa : ipa;

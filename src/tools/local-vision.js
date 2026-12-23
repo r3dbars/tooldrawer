@@ -202,6 +202,82 @@ async function precheck(source, validateSize, maxPixels) {
   }
 }
 
+// A PNG that is still being copied has a good header, and browsers draw the rows
+// that arrived without an error. A whole one ends in an IEND chunk, so the last
+// 12 bytes settle it. When something else is there, such as data added after the
+// picture, step from chunk to chunk by length and look for IEND.
+const IEND = 0x49454e44;
+export async function cutOffPng(file, head) {
+  const read = async (from, to) => new DataView(await file.slice(from, to).arrayBuffer());
+  head ??= await read(0, 8);
+  if (head.byteLength < 8 || head.getUint32(0) !== 0x89504e47 || head.getUint32(4) !== 0x0d0a1a0a) return false;
+  const tail = await read(-12);
+  if (tail.byteLength === 12 && tail.getUint32(0) === 0 && tail.getUint32(4) === IEND) return false;
+  // Skip large chunks without ever loading the whole picture into memory.
+  let block, base = 0;
+  for (let at = 8; at + 8 <= file.size;) {
+    if (!block || at + 8 > base + block.byteLength) {
+      base = at;
+      block = await read(base, base + 65536);
+    }
+    const size = block.getUint32(at - base);
+    if (!size && block.getUint32(at - base + 4) === IEND) return false;
+    at += 12 + size;
+  }
+  return true;
+}
+// A WebP states its own length in its first 12 bytes. Anything after it is fine.
+export async function cutOffWebp(file, head) {
+  head ??= new DataView(await file.slice(0, 12).arrayBuffer());
+  return head.byteLength === 12 && head.getUint32(0) === 0x52494646 && head.getUint32(8) === 0x57454250 &&
+    8 + head.getUint32(4, true) > file.size;
+}
+// A GIF has no total length, but each block states its own. Step to the end of
+// the first picture, the only one these tools use. Later frames, the end marker
+// and data added after the picture don't matter.
+export async function cutOffGif(file, head) {
+  let block = new Uint8Array(head?.buffer ?? await file.slice(0, 12).arrayBuffer()), base = 0;
+  if (!/^GIF8[79]a/.test(String.fromCharCode(...block.subarray(0, 6)))) return false;
+  const byte = async (at) => {
+    if (at < file.size && at >= base + block.length) {
+      base = at;
+      block = new Uint8Array(await file.slice(at, at + 65536).arrayBuffer());
+    }
+    return block[at - base]; // undefined past the end of the file
+  };
+  const colors = (flags) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+  let at = 13 + colors(await byte(10));
+  for (;;) {
+    const kind = await byte(at), picture = kind === 0x2c;
+    if (picture) at += 11 + colors(await byte(at + 9));
+    else if (kind === 0x21) at += 2;
+    else return kind === undefined; // anything else is for the decoder
+    let size, last;
+    while ((size = await byte(at))) at += 1 + (last = size);
+    // If a short block ends exactly at EOF, the picture may be complete
+    // except for the terminator. Let the decoder decide.
+    if (size === undefined) return !(picture && at === file.size && last < 255);
+    if (picture) return false;
+    at++;
+  }
+}
+async function refuseCutOff(source) {
+  if (!(source instanceof Blob)) return;
+  // A file that cannot be read says nothing here. Decoding it gives the reason.
+  let kind;
+  try {
+    const head = new DataView(await source.slice(0, 12).arrayBuffer());
+    if (await cutOffPng(source, head)) kind = "PNG";
+    else if (await cutOffWebp(source, head)) kind = "WebP";
+    else if (await cutOffGif(source, head)) kind = "GIF";
+  } catch { return; }
+  if (!kind) return;
+  const e = new Error("This " + kind + " is incomplete. If it is still copying or downloading, wait for it to finish, then choose it again.");
+  e.name = "EncodingError"; // the drawer's Retry then opens the file picker
+  reportOnce("input_decode", fault("truncated", "EncodingError"), {}, e);
+  throw e;
+}
+
 // `apart` draws on a canvas that is not part of the page and stays out of GPU
 // memory. When a driver or the browser restarts the GPU, it keeps its picture
 // and every canvas element is cleared.
@@ -212,7 +288,10 @@ export async function raster(source, opaque = false, validateSize, { maxSide = 3
     throw e;
   }
   const pdf = typeof source.getViewport === "function";
-  if (!pdf) await precheck(source, validateSize, maxPixels);
+  if (!pdf) {
+    await precheck(source, validateSize, maxPixels);
+    await refuseCutOff(source);
+  }
   const canvas = apart ? new OffscreenCanvas(1, 1) : el("canvas");
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
   try {

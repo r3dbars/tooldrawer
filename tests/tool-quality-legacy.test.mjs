@@ -18,7 +18,7 @@ const bench = "scripts/bench/tasks/legacy.mjs", run = "scripts/bench/run.mjs";
 
 test("Text to Speech: the bench runs the engine worker engine.js starts, on the panel's sentences and voice", () => {
   // engine-runtime.js: one worker program, with verified and compact Kokoro delivery.
-  has("src/tools/engine.js", 'import("./engine-runtime.js")', "worker = runtime.makeWorker(compact);", "worker.postMessage({ kind, gpu, input, td: 1 }");
+  has("src/tools/engine.js", 'import("./engine-runtime.js")', "worker = runtime.makeWorker(compact);", "worker.postMessage({ kind, gpu, input, td: 1, ");
   has("src/tools/engine-runtime.js", "new Blob([engineScript(compact)]", "${decodeKokoroCompact.toString()}", "${cachedKokoroQ8.toString()}",
     '"npm/kokoro-js@1.2.1/dist/kokoro.web.js"', 'dtype: gpu ? "fp32" : "q8"', "await guarded(gpu, model.generate(input.text, { voice: input.voice }))",
     "return pack(result.audio, result.sampling_rate);");

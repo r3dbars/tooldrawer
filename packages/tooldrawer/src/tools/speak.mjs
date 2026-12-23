@@ -3,15 +3,18 @@ import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { fetchAsset } from "../core/assets.mjs";
-import { noteFallbacks } from "../core/diagnostics.mjs";
+import { noteFallbacks, noteModel } from "../core/diagnostics.mjs";
+import { modelIdentity } from "../core/model-identity.mjs";
+import { speechWarning } from "../core/speech-warning.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { floatConvolutions } from "../core/kokoro-float.mjs";
+import { faster } from "../core/tempo.mjs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertOutputFolder, assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
-import { inputError } from "../core/errors.mjs";
+import { inputError, ToolError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
-import { ENGLISH_ONLY, canRead, readable, splitSentences, unreadableNote } from "../shared/voice-sentences.js";
+import { ENGLISH_ONLY, canRead, readable, splitSentences } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
 import { packVoice } from "../shared/voice-pcm.js";
 import { VOICES, DEFAULT_VOICE, resolveVoice, getVoice } from "./voices.mjs";
@@ -103,7 +106,7 @@ function toFloat32Style(bytes) {
 }
 
 // The float version is about three times as fast on Apple silicon. Linux and
-// Windows keep the quantized graph until someone has measured both there.
+// Windows start with the quantized graph.
 const FLOAT_IS_FASTER = process.platform === "darwin";
 const SESSION_OPTIONS = { intraOpNumThreads: 4, logSeverityLevel: 3 };
 const FLOAT_OPTIONS = {
@@ -123,31 +126,34 @@ export function floatModel({ bytes, sha256: digest }) {
   } catch { /* Not the graph the rewrite knows. */ }
 }
 
-async function loadSession({ compact, offline, onProgress, signal }) {
+async function openGraph(asset, float, retry = false) {
+  const model = float ? floatModel(asset) : asset.bytes;
+  if (!model) throw new Error("Could not verify the voice model.");
+  let options = float ? FLOAT_OPTIONS : SESSION_OPTIONS;
+  // Some operations are quantized even with float convolutions. Let ORT
+  // protect those multiplies on x64 CPUs susceptible to 16-bit saturation.
+  if (retry && process.arch === "x64") {
+    options = { ...options, extra: { session: { ...options.extra?.session, x64quantprecision: "1" } } };
+  }
+  const session = await stageStep("model_session", () => ort.InferenceSession.create(model, options));
+  return { session, float };
+}
+
+async function loadSession({ compact, offline, onProgress, signal, voiceId }) {
   signal?.throwIfAborted();
+  const assetOptions = { preferCompact: Boolean(compact), offline: Boolean(offline), onProgress, signal, voiceId };
   const [modelAsset, tokenizerAsset] = await Promise.all([
-    fetchAsset(MODEL_KEY, MODEL_FILE, {
-      preferCompact: Boolean(compact),
-      offline: Boolean(offline),
-      onProgress,
-      signal,
-    }),
-    fetchAsset(MODEL_KEY, TOKENIZER_FILE, {
-      preferCompact: Boolean(compact),
-      offline: Boolean(offline),
-      onProgress,
-      signal,
-    }),
+    fetchAsset(MODEL_KEY, MODEL_FILE, assetOptions),
+    fetchAsset(MODEL_KEY, TOKENIZER_FILE, assetOptions),
   ]);
   signal?.throwIfAborted();
 
-  const [model, options] = FLOAT_IS_FASTER ? [floatModel(modelAsset), FLOAT_OPTIONS] : [modelAsset.bytes, SESSION_OPTIONS];
-  const session = await stageStep("model_session", () => ort.InferenceSession.create(model, options).catch((error) => {
+  const active = await openGraph(modelAsset, FLOAT_IS_FASTER).catch((error) => {
     if (!FLOAT_IS_FASTER) throw error;
     // The verified file itself still works, only slower.
     noteFallbacks([{ from: "other", to: "cpu", reason: "session_failed" }]);
-    return ort.InferenceSession.create(modelAsset.bytes, SESSION_OPTIONS);
-  }));
+    return openGraph(modelAsset, false);
+  });
 
   const tokenizerData = JSON.parse(textDecoder.decode(tokenizerAsset.bytes));
   const vocab = tokenizerData?.model?.vocab;
@@ -156,9 +162,12 @@ async function loadSession({ compact, offline, onProgress, signal }) {
   }
 
   return {
-    session,
+    // Queued jobs share this handle, even when the first job changes graphs.
+    // Keep weight bytes only on computers where the cache could not be written.
+    engine: { active, path: modelAsset.path, bytes: modelAsset.path ? null : modelAsset.bytes },
     vocab,
     modelHash: modelAsset.sha256,
+    identity: modelIdentity(MODEL_KEY, MODEL_FILE, modelAsset.source),
     initialCached: Boolean(modelAsset.cached),
   };
 }
@@ -172,9 +181,11 @@ export function voiceSessionCache(load) {
     const current = activeSession;
     if (current && current.compact === compact) {
       if (current.loaded) return { ...current.loaded, cachedModel: true };
-      if (current.signal === opts.signal && current.offline === opts.offline) return current.pending;
+      // A missing model's offline instructions depend on the requested voice.
+      if (current.signal === opts.signal && current.offline === opts.offline &&
+          (!opts.offline || current.voiceId === opts.voiceId)) return current.pending;
     }
-    const entry = { compact, signal: opts.signal, offline: opts.offline };
+    const entry = { compact, signal: opts.signal, offline: opts.offline, voiceId: opts.voiceId };
     activeSession = entry;
     entry.pending = load(opts).then(loaded => {
       entry.loaded = loaded;
@@ -191,10 +202,10 @@ export function voiceSessionCache(load) {
 // The token groups one script is voiced in. Each sentence is voiced on its own,
 // as the website does, so no breath falls inside one. Words in a script the
 // voice cannot read are passed over, and the result's `warning` names them.
-export function speechGroups(text, voiceId, vocab) {
+export function speechGroups(text, voiceId, vocab, spelled) {
   return splitSentences(text)
     .filter(canRead)
-    .flatMap((sentence) => groups(phonemes(readable(sentence).text, dictionary, voiceId.startsWith("b")), vocab));
+    .flatMap((sentence) => groups(phonemes(readable(sentence).text, dictionary, voiceId.startsWith("b"), spelled), vocab));
 }
 
 // Voice one group of tokens as 16-bit audio.
@@ -204,19 +215,61 @@ async function voiceGroup(session, ids, style, speed) {
   const { waveform } = await stageStep("model_infer", () => session.run({
     input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
     style: new ort.Tensor("float32", style.subarray(offset, offset + STYLE_DIM), [1, STYLE_DIM]),
-    speed: new ort.Tensor("float32", Float32Array.of(speed), [1]),
+    // Told to hurry, the model leaves out short sounds. faster() makes up the rest.
+    speed: new ort.Tensor("float32", Float32Array.of(Math.min(speed, 1)), [1]),
   }));
-  // Keep occasional peaks above full scale from clipping during PCM conversion.
-  const pcm = waveform.data;
-  let peak = 0;
-  for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
-  if (peak > PEAK_LIMIT) {
-    const scale = PEAK_LIMIT / peak;
-    for (let i = 0; i < pcm.length; i++) pcm[i] *= scale;
+  try {
+    // Check the same floor as packVoice before resampling or scaling.
+    const pcm = waveform.data;
+    let peak = 0;
+    for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
+    if (!Number.isFinite(peak) || peak < 0.00001) return null;
+    if (peak > PEAK_LIMIT) {
+      const scale = PEAK_LIMIT / peak;
+      for (let i = 0; i < pcm.length; i++) pcm[i] *= scale;
+    }
+    return packVoice(faster(pcm, SAMPLE_RATE, speed), SAMPLE_RATE).audio;
+  } finally {
+    waveform.dispose();
   }
-  const { audio } = packVoice(pcm, SAMPLE_RATE);
-  waveform.dispose();
-  return audio;
+}
+
+function invalidSpeech() {
+  return new ToolError("The voice model could not make usable audio.", {
+    code: "inference_failed", hint: "Try a different voice.",
+  });
+}
+
+// A CPU can produce a silent or non-finite waveform for just one sentence.
+// Retry the entire take once, from the same verified weights and without a
+// download. Keep the alternate only after every sentence has worked.
+async function voiceScript(engine, modelHash, signal, render) {
+  const chunks = await render(engine.active);
+  if (chunks) return chunks;
+  signal?.throwIfAborted();
+  if (engine.active.float !== FLOAT_IS_FASTER) throw invalidSpeech();
+  const alternate = await stageStep("model_session", async () => {
+    const bytes = engine.bytes ?? await readFile(engine.path, { signal }).catch(() => {
+      signal?.throwIfAborted();
+      throw invalidSpeech();
+    });
+    if (sha256(bytes) !== modelHash) throw invalidSpeech();
+    signal?.throwIfAborted();
+    return openGraph({ bytes, sha256: modelHash }, !engine.active.float, true);
+  });
+  let discard = alternate;
+  try {
+    signal?.throwIfAborted();
+    noteFallbacks([{ from: "other", to: "cpu", reason: "other" }]);
+    const retry = await render(alternate);
+    signal?.throwIfAborted();
+    if (!retry) throw invalidSpeech();
+    discard = engine.active;
+    engine.active = alternate;
+    return retry;
+  } finally {
+    await discard.session.release().catch(() => {});
+  }
 }
 
 export async function speakToBuffer(opts = {}) {
@@ -237,20 +290,22 @@ export async function speakToBuffer(opts = {}) {
   signal?.throwIfAborted();
   const validated = validateSpeakOptions({ text, voice, speed });
 
-  const [{ session, vocab, modelHash, cachedModel }, voiceAsset] = await Promise.all([
-    getSession({ compact, offline, onProgress, signal }),
-    fetchAsset(MODEL_KEY, `voices/${validated.voiceId}.bin`, {
-      offline: Boolean(offline),
-      onProgress,
-      signal,
+  const voiceId = validated.voiceId;
+  const [{ engine, vocab, modelHash, identity, cachedModel }, voiceAsset] = await Promise.all([
+    getSession({ compact, offline, onProgress, signal, voiceId }),
+    fetchAsset(MODEL_KEY, `voices/${voiceId}.bin`, {
+      offline: Boolean(offline), preferCompact: Boolean(compact), onProgress, signal, voiceId,
     }),
   ]);
   signal?.throwIfAborted();
 
+  // A warm call can read only a voice file. Report the weights still in use.
+  noteModel(identity);
   const style = toFloat32Style(voiceAsset.bytes);
+  const spelled = new Map();
   let lines;
   try {
-    lines = speechGroups(validated.text, validated.voiceId, vocab);
+    lines = speechGroups(validated.text, validated.voiceId, vocab, spelled);
   } catch (err) {
     if (err?.code === "empty_input" || err?.code === "too_large") {
       throw inputError(err.message);
@@ -258,22 +313,30 @@ export async function speakToBuffer(opts = {}) {
     throw err;
   }
 
-  const warning = unreadableNote(validated.text);
-  const chunks = await enqueueInference(async () => {
+  const warning = speechWarning(validated.text, spelled);
+  // Recovery voices the whole script again. Report each sentence only on
+  // its first attempt so a retry cannot move progress backwards.
+  let nextToReport = 0;
+  const chunks = await enqueueInference(() => voiceScript(engine, modelHash, signal, async ({ session, float }) => {
     const encodedChunks = [];
     for (const [i, ids] of lines.entries()) {
       signal?.throwIfAborted();
-      onProgress?.({ stage: "speech", message: `Preparing audio: ${i + 1} of ${lines.length}`, progress: i / lines.length });
-      const key = [modelHash, validated.voiceId, validated.speed, ...ids].join();
+      if (i === nextToReport) {
+        nextToReport++;
+        onProgress?.({ stage: "speech", message: `Preparing audio: ${i + 1} of ${lines.length}`, progress: i / lines.length });
+        signal?.throwIfAborted();
+      }
+      const key = [modelHash, float, validated.voiceId, validated.speed, ...ids].join();
       let audio = voiced.get(key);
       if (!audio) {
         audio = await voiceGroup(session, ids, style, validated.speed);
+        if (!audio) return null;
         voiced.add(key, audio, audio.byteLength);
       }
       encodedChunks.push(audio);
     }
     return encodedChunks;
-  });
+  }));
 
   signal?.throwIfAborted();
   const wavBuf = Buffer.from(await encodeWav(chunks, SAMPLE_RATE).arrayBuffer());
@@ -292,7 +355,7 @@ export async function speakToBuffer(opts = {}) {
     sha256: wavHash,
     cachedModel,
     characters: validated.text.length,
-    // Words the voice had to leave out, so nobody publishes audio with a gap unawares.
+    // Words to check before using the audio.
     ...(warning && { warning }),
   };
 }
@@ -317,7 +380,7 @@ export async function speak(opts = {}) {
   // Without a chosen path the name comes from the sound, so saying the same words
   // again finds the file already there.
   const saved = !chosen && await readFile(outPath).then(sha256, () => null) === result.sha256;
-  if (!saved) await writeOutputFile(outPath, result.buffer, { overwrite });
+  if (!saved) await writeOutputFile(outPath, result.buffer, { overwrite, signal: synthesisOpts.signal });
 
   return {
     tool: "speak",

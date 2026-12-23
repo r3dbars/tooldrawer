@@ -10,7 +10,7 @@ const essential = [
 export function requiredTitles(mode) {
   return mode==="bench" ? ["repeated navigation and click"] :
     mode==="quick" ? essential : [...essential, "ChatGPT plays Nova", "all twelve voices", "autoplay denied once", "web choice gates reports",
-      "ChatGPT direct results", "ChatGPT routed results", "Redact and Voice keep typed content",
+      "ChatGPT direct results", "ChatGPT routed results", "Voice keeps typed content out of requests, URLs and web storage",
       "full underrun while synthesizing", "take that finishes after opting in", "editing a local sample",
       "Duo preserves edits", "CPU Voice WAV roundtrips"];
 }

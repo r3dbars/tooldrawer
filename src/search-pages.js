@@ -755,12 +755,12 @@ function workflowPages() {
         { h: "Mistakes you can hear", list: [
           "A missing word: “I left the book on table.”",
           "A real word in the wrong place: “Fill in the from.”",
-          "A misspelling. “Recieve” comes out garbled or spelled letter by letter, so it stands out.",
           "A sentence that runs too long. You notice when the voice never seems to stop.",
         ] },
         { h: "Mistakes you cannot", list: [
           "“Their”, “there” and “they're”. A listener can tell them apart only from the sentence.",
           "“Its” and “it's”, “to” and “too”.",
+          "Some misspellings. The voice can pronounce “recieve” just like “receive”.",
           "Wrong capital letters and most punctuation. Use a spell checker for these.",
         ] },
         { h: "Get through a page", steps: [

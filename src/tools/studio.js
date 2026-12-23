@@ -10,7 +10,7 @@ function deferWarm(c = navigator.connection) {
   return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
 }
 
-import { el, button, line, resetPicker } from "./controls.js";
+import { el, button, line, editGuard, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
 // A tool that already reported its error at a more specific stage marks it
 // so the drawer does not report the same failure twice.
@@ -62,8 +62,11 @@ export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
   let preparation, heldSpeech;
   let pick = el("input"), pickerTimer, warmTimer;
+  const videoTool = videoSupport[tool.id];
+  // This chat can never run the tool. Say so before anyone looks for a file.
+  const blocked = typeof __SITE_BUILD__ === "undefined" && !canCompile() && !options.isStandalone();
+  const BLOCKED = "This chat blocks on-device processing. Open ";
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
-  const videoTool = tool.category === "Video";
   const clean = tool.id === "clean-audio";
   // Telemetry: fixed control labels and counts only, never text. Never throws.
   const ctl = (id, data) => {
@@ -184,7 +187,7 @@ export function mountDrawer(tool, options) {
     label.append(el("small", "", tool.formats));
     // The website's shared model line covers the tools it lists. For any other
     // tool, say the size here, before someone commits to the download.
-    const modelSize = (typeof __SITE_BUILD__ === "undefined" || !(tool.id in downloadMB)) && downloadHint(tool);
+    const modelSize = !blocked && (typeof __SITE_BUILD__ === "undefined" || !(tool.id in downloadMB)) && downloadHint(tool);
     if (modelSize) label.append(el("small", "", modelSize));
     hero.append(el("strong", "", tool.pick), label);
     hero.setAttribute("aria-label", tool.pick);
@@ -207,7 +210,7 @@ export function mountDrawer(tool, options) {
   container.append(studio);
   let activation = 0;
   // unsaved: set by a result that holds edits, through ctx.guard.
-  let job, unsaved, asking = false, tidied = false,
+  let job, unsaved, tidied = false,
     urls = [],
     disposers = [],
     brief;
@@ -239,7 +242,7 @@ export function mountDrawer(tool, options) {
   }
   function canOpen() {
     // Checked before the picker opens, so nobody chooses a video for nothing.
-    if (videoSupport[tool.id]?.() === false) {
+    if (videoTool?.() === false) {
       const verb = tool.id === "reframe-video" ? "reframe" : "edit";
       recordBlock(tool.id, "runtime-blocked");
       if (options.isStandalone()) warn(`This browser can't ${verb} video. Use Chrome on a computer.`);
@@ -248,7 +251,7 @@ export function mountDrawer(tool, options) {
     }
     if (options.isStandalone() || canCompile()) return true;
     recordBlock(tool.id, "wasm-blocked");
-    unavailable("This chat blocks on-device processing. Open ");
+    unavailable(BLOCKED);
     return false;
   }
   function stop() {
@@ -256,28 +259,10 @@ export function mountDrawer(tool, options) {
     job = null;
     warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
   }
-  // Runs `go` at once, unless it would throw away edits nobody has saved. Then
-  // the person decides, and keeping them changes nothing, Undo included. The
-  // dialog works in chat frames, where window.confirm is often blocked. It
-  // shares the save dialog's class, so switching tools closes it.
+  const ask = editGuard(tool.id);
   function ifDiscarded(action, go) {
-    if (asking) return;
     if (!unsaved?.()) return go();
-    asking = true;
-    const dialog = el("dialog", "host-save"), content = el("div", "studio"),
-      message = el("div", "note", action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.");
-    dialog.setAttribute("aria-label", "Unsaved edits");
-    message.id = tool.id + "-unsaved";
-    dialog.setAttribute("aria-describedby", message.id);
-    content.append(message, line(button("Keep editing", () => dialog.close()), button("Discard edits", () => dialog.close("discard"))));
-    dialog.append(content);
-    dialog.addEventListener("close", () => {
-      asking = false;
-      dialog.remove();
-      if (dialog.returnValue === "discard") go();
-    }, { once: true });
-    document.body.append(dialog);
-    dialog.showModal();
+    ask(action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.", go);
   }
   function reset() {
     container.querySelector(".td-feedback")?.remove();
@@ -308,6 +293,9 @@ export function mountDrawer(tool, options) {
       start = urls.length;
     // A run that streamed speech reports its gaps (Audiobook chapters).
     const heard = () => ctx.continuity?.() || {};
+    // For an export made inside a step, finish processing before asking
+    // whether to save it. The host may confirm or decline later.
+    const stepComplete = () => finish("step_complete", {warm:ctx.warm, ...heard()});
     const meter = typeof __SITE_BUILD__ !== "undefined" ? processingMeter(notice, tool.id) : null;
     let done = false, presentResult;
     signal.onabort = () => {
@@ -322,6 +310,7 @@ export function mountDrawer(tool, options) {
       body,
       signal,
       run,
+      exportReady: stepComplete,
       measure(check, items, issues = 0) {
         const n = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 1e6;
         if (!signal.aborted && typeof check === "string" && n(items) && n(issues))
@@ -388,7 +377,7 @@ export function mountDrawer(tool, options) {
       else valueShown(ctx);
       retry.onclick = null;
       notice.textContent = "";
-      finish("step_complete", {warm:ctx.warm, ...heard()});
+      stepComplete();
       done = true;
       options.onResult?.();
       options.onCacheChanged?.();
@@ -403,12 +392,14 @@ export function mountDrawer(tool, options) {
           return false;
         });
         if (signal.aborted || job !== local) return;
+        const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
+          (videoTool && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message));
         try {
           if (!e?.[REPORTED]) {
             const stage = blocked ? "run"
               : e?.name === "EncodingError" ? "input_decode"
               : !face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name) ? "input_read"
-              : /dynamically imported module|Importing a module script failed/i.test(e?.message) ? "network"
+              : failedImport ? "network"
               : "run";
             reportError(stage, e, { tool: tool.id });
           }
@@ -421,6 +412,8 @@ export function mountDrawer(tool, options) {
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
+        else if (videoTool && e?.code === "worker_failed" && !options.isStandalone())
+          unavailable("Couldn’t process the video here. Retry or open ");
         else if (e?.name === "EncodingError") {
           notice.textContent = e.message;
           retry.onclick = () => hero.click();
@@ -429,7 +422,7 @@ export function mountDrawer(tool, options) {
           retry.onclick = null;
         } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
-        else if (typeof __SITE_BUILD__ !== "undefined" && /dynamically imported module|Importing a module script failed/i.test(e?.message))
+        else if (failedImport)
           notice.textContent = "Could not load this tool. Check your connection, then choose Retry.";
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
@@ -588,6 +581,7 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
+      if (blocked && !notice.textContent) unavailable(BLOCKED);
       if (leftovers[tool.id] && !tidied) {
         tidied = true;
         // A download begun just before a reload may still be reading its file.

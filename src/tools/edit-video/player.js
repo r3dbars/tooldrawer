@@ -3,13 +3,35 @@
 // a cut does not stall. Phones only allow one, so there the video seeks.
 import { keptLength, toEdited, toSource } from "./cuts.js";
 
-const LEAD = 0.12, NEAR = 0.012;
+// Screen refreshes stop while a chat panel is covered or out of view, but the sound
+// goes on. A timer checks for cuts whenever no refresh has come for TICK ms. Browsers
+// may slow that timer to one a second. Chrome and Firefox still report cues on time, so
+// each copy also carries empty cues at the moments step() has to act.
+const LEAD = 0.12, NEAR = 0.012, TICK = 20, LATE = 0.06;
 
 export function createPlayer(videos, { onTime = () => {}, onState = () => {}, onError = () => {}, single = false } = {}) {
-  let kept = [], live = 0, waiting = -1, rolling = false, frame = 0, rate = 1, wanted = false, failed = false, turn = 0;
+  let kept = [], live = 0, waiting = -1, rolling = false, frame = 0, timer = 0, rate = 1, wanted = false, failed = false, turn = 0;
   // `alone` is also how the preview carries on when only the second copy breaks.
   let alone = single || videos.length < 2;
   const life = new AbortController();
+  const look = () => { if (wanted) step(); };
+  const marks = videos.map(video => {
+    if (typeof VTTCue !== "function" || !video.addTextTrack) return null;
+    const track = video.addTextTrack("metadata");
+    track.mode = "hidden"; // Never drawn, but still reported.
+    track.addEventListener("cuechange", look, { signal: life.signal });
+    return { track, cues: [], at: "" };
+  });
+  function mark(i, times) {
+    const own = marks[i], at = times.join();
+    if (!own || own.at === at) return;
+    own.at = at;
+    own.cues.forEach(cue => own.track.removeCue(cue));
+    // Chrome times one cue ahead, and drifts from the sound. An extra one before the
+    // first sets it right again.
+    own.cues = (times.length ? [Math.max(0, times[0] - 0.2), ...times] : []).map(t => new VTTCue(t, t + 0.1, ""));
+    own.cues.forEach(cue => own.track.addCue(cue));
+  }
   const now = () => videos[live], spare = () => alone ? null : videos[1 - live];
   const swap = () => {
     const old = now();
@@ -41,7 +63,12 @@ export function createPlayer(videos, { onTime = () => {}, onState = () => {}, on
     const [from, to] = kept[i], next = kept[i + 1];
     if (t < from - NEAR && !video.seeking) {
       // Landed inside a cut, which happens right after deleting under the playhead.
-      if (rolling && waiting === i && spare()?.currentTime >= from - NEAR) return swap();
+      if (rolling && waiting === i && spare()?.currentTime >= from - NEAR) {
+        // Noticed late, the other copy is already into its first word. Start that again.
+        if (spare().currentTime > from + LATE * rate) spare().currentTime = from;
+        swap();
+        return step();
+      }
       // The other copy gets a moment to arrive. Then seek, so a stalled one
       // never leaves the deleted part on screen.
       const past = t - (kept[i - 1]?.[1] ?? 0);
@@ -50,15 +77,19 @@ export function createPlayer(videos, { onTime = () => {}, onState = () => {}, on
         rolling = false;
         spare()?.pause();
         video.currentTime = from;
+        mark(live, [to]);
       }
       return;
     }
     if (!video.seeking) video.muted = false;
+    if (!next || alone) mark(live, [to]);
     if (!next || video.paused) return;
     const left = (to - t) / rate;
     ready(i + 1);
     if (alone) return;
     const other = spare(), lead = Math.min(LEAD, next[0]) / rate;
+    mark(live, [Math.max(0, to - (lead + 0.02) * rate + 0.001), to]);
+    mark(1 - live, [next[0]]);
     if (left < lead + 0.02 && !rolling && !other.seeking && other.readyState >= 3) {
       rolling = true;
       other.playbackRate = rate;
@@ -66,29 +97,36 @@ export function createPlayer(videos, { onTime = () => {}, onState = () => {}, on
       other.play().catch(() => { if (waiting === run) rolling = false; });
     }
   }
+  function rest() {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  }
   function finish() {
     wanted = false;
+    rest();
     videos.forEach(video => video.pause());
     now().currentTime = kept.at(-1)?.[1] ?? 0;
     onState(false);
   }
   function loop() {
-    cancelAnimationFrame(frame);
+    rest();
     step();
     tell();
-    if (wanted) frame = requestAnimationFrame(loop);
+    if (!wanted) return;
+    frame = requestAnimationFrame(loop);
+    timer = setTimeout(loop, TICK);
   }
   const tell = () => onTime({ source: now().currentTime, edited: toEdited(kept, now().currentTime), total: keptLength(kept) });
   function stopped() {
     wanted = false;
     rolling = false;
-    cancelAnimationFrame(frame);
+    rest();
     videos.forEach(video => video.pause());
     onState(false);
   }
   videos.forEach(video => {
     const on = (type, act) => video.addEventListener(type, act, { signal: life.signal });
-    on("timeupdate", () => { if (video === now() && document.hidden && wanted) step(); });
+    for (const type of ["timeupdate", "seeked", "canplay"]) on(type, look);
     on("seeked", () => { if (video === now()) tell(); });
     on("ended", () => { if (video === now() && wanted) finish(); });
     on("error", () => {
@@ -120,6 +158,7 @@ export function createPlayer(videos, { onTime = () => {}, onState = () => {}, on
       failed = false;
       alone = single || videos.length < 2;
       videos.forEach((video, i) => {
+        mark(i, []);
         video.classList.toggle("on", i === 0);
         video.muted = i > 0;
         if (url && !(alone && i)) video.src = url;

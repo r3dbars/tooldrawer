@@ -196,7 +196,7 @@
   ["caption","auto subtitles for a clip with a way to review and correct the wording before exporting the video"],
   ["caption","hardcode subtitles into mp4"],
   ["caption","How do I make captions stay on a video forever?"],
-  ["caption","burn an srt file into my video"],
+  ["caption","burn an srt file into my video","import-subtitles"],
   ["caption","I want the words to show up even when the video player has captions turned off"],
   ["caption","How can I save a copy of my video with the subtitles baked in so I can send it without a separate caption file?"],
   ["audiobook","long PDF report to audio"],

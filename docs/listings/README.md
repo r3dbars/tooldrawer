@@ -9,7 +9,7 @@ Drafts for directories other than Claude and ChatGPT, checked December 18, 2026.
 
 ## Shared copy
 
-Use the [current listing copy](../distribution.md#listing-copy) and [tool names](../../README.md#tool-reference). The directory examples below name today's five tools. The test results and status notes around them are from December 2026. Recheck both before using them.
+Use the [current listing copy](../distribution.md#listing-copy) and [tool names](../../README.md#tool-reference). The examples below cover an older five-tool catalog. The test results and status notes around them are from December 2026. Recheck both before using them.
 
 ## Glama
 

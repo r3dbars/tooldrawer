@@ -59,6 +59,15 @@ body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data
   #standaloneBar { flex-wrap: wrap; gap: 4px 12px }
   #standaloneBar #td-actions { display: flex; min-height: 44px; color: var(--mute) }
   #td-actions kbd { display:none }
+  /* Leave room for Safari's floating bar without shrinking the script or the buttons. */
+  @media (max-width: 640px) {
+    &:has([data-panel="voice"]:not([hidden])) {
+      #topbar { margin-bottom: 6px }
+      #app .hd { padding-top: 10px }
+      #intro p:not(:empty) { margin-top: 10px }
+      #standaloneBar { margin-top: 2px }
+    }
+  }
 }
 
 .standalone [data-panel="transcribe"] {

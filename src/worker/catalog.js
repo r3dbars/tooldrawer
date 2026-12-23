@@ -1,8 +1,10 @@
+import { captionsOrFile, cutsVideoSpeech, otherVideoJob, wantsCaptionedVideo, wantsVerticalVideo } from "../tools/video-intent.js";
 import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
 import { withinOneEdit } from "../tools/one-edit.js";
 import { toolIdForName } from "../tools/tool-names.js";
+export { cutsVideoSpeech, wantsCaptionedVideo, wantsVerticalVideo };
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
@@ -138,64 +140,6 @@ const notesToSpeech = new RegExp([
   String.raw`\b(?:listen to|hear) (?:(?:my|our|the|these|those|this|all|your) )?(?:\w+ )?${NOTES}`,
 ].join("|"));
 
-// Edit Video cuts what was said. Its other words name an input ("video", "mp4",
-// "interview"), and an input alone is no sign of that job: see scoreTool.
-const footage = /\b(?:videos?|mp4|mov|webm|footage|filmed|on camera|talking head|vlogs?|screen recordings?)\b/;
-const cuts = "(?:cut\\w*|delet\\w*|remov\\w*|trim\\w*|edit\\w*|take|taking|strip|strike|drop|shorten\\w*|tighten\\w*|shrink|clos(?:e|ing)|snip|get rid of|gone)";
-const spoken = "(?:words?|sentences?|phrases?|lines?|mistakes?|(?:re)?takes?|gaps?)";
-// A fault in how someone talks is a sign wherever it stands: "I say um a lot. Can you cut those?"
-const speechFault = /\b(?:u[mh]s?|fillers?|hesitat\w*|stumbl\w*|stutter\w*|misspoke|pauses?|silences?|dead air|(?:i|he|she|they) (?:say|says|said))\b/;
-const cutSpeech = new RegExp("\\b(?:" + cuts + " (?:\\w+ ){0,5}" + spoken + "|" + spoken + " (?:\\w+ ){0,5}" + cuts +
-  "|" + cuts + " (?:\\S+ ){0,5}(?:by|using|via|from|with) (?:\\w+ ){0,3}(?:transcript|text))\\b");
-const cutAny = new RegExp("\\b" + cuts + "\\b");
-const otherVideoJob = /\b(?:transcribe|noise|noisy|rumble|hiss|hum|s audio|captions?|subtitles?|music|transitions?|effects?|overlays?|titles?|gifs?|dub\w*|merge|rotate|crop|stabili[sz]e)\b/;
-
-/** True when a request asks to cut what was said out of a video, not out of sound alone. */
-export const cutsVideoSpeech = (phrase) => footage.test(phrase) && !otherVideoJob.test(phrase) &&
-  (cutSpeech.test(phrase) || speechFault.test(phrase) && cutAny.test(phrase));
-
-// Changing a video's shape. "Vertical" also describes a video that is already
-// upright, so a source shape, a verb or a named result is needed.
-const videoWord = /\b(?:videos?|vids?|mp4|mov|webm|mkv|footage|film|vlog|clips?|screen recordings?|zoom recordings?)\b/;
-const upright = "(?:vertical(?:ly)?|portrait|9(?: | ?x ?| by )16)";
-const tallShape = new RegExp("\\b(?:" + upright + "|upright|1080(?: | ?x ?| by )1920|(?:it|video) (?:s )?tall|tall (?:version|copy|video|format|crop|cut))\\b");
-const wideShape = /\b(?:horizontal|landscape|wide ?screen|wide|sideways|16(?: | ?x ?| by )9)\b/;
-const shapeVerb = /\b(?:make|turn|convert|change|crop|cropped|resize|re ?format|reframe|fit|fill|put|export|switch|repurpose|adapt|split screen|stacked)\b/;
-const shortPlace = /\b(?:tiktok|shorts|reels?)\b/;
-// "A vertical version", "9:16 crop": the upright shape is the result asked for.
-const uprightResult = new RegExp("\\b" + upright + " (?:version|copy|crop|cut|split screen)\\b");
-const whoIsShown = /\b(?:faces?|speakers?|whoever|person talking|both|each of us)\b/;
-const otherShapeJob = /\b(?:photos?|pictures?|images?|thumbnails?|selfies?|headshots?|jpe?g|png|pdfs?|upscal\w*|enlarge|captions?|subtitles?|transcri\w*|smaller|compress|noise|noisy|(?:shoot|film|record) (?:a|my|in|some|vertical)|flip|mirror|rotate|without (?:the |any )?(?:u[mh]s?|fillers?|pauses?|silences?))\b/;
-// Upright to wide is the opposite job, unless the wide video is named as the source or ruled out.
-const uprightToWide = new RegExp("\\b(?:" + upright + "|upright) (?:(?!from|of|out|not|was|shot|filmed|recorded|crop)\\w+ ){0,4}(?:horizontal|landscape|wide ?screen|16(?: | ?x ?| by )9)\\b");
-export function wantsVerticalVideo(request) {
-  const phrase = " " + request.replace(/[^a-z0-9]+/g, " ").trim().replace(/\bin the (?:picture|image)\b/, "") + " ";
-  if (otherShapeJob.test(phrase) || uprightToWide.test(phrase)) return false;
-  if (/\b(?:auto ?)?re ?fram(?:e|es|ed|ing|er)\b/.test(phrase)) return true;
-  if (/\b(?:vertical|portrait) crop\b/.test(phrase)) return true;
-  const video = videoWord.test(phrase);
-  const wide = wideShape.test(phrase);
-  if (/\bcrop\w*\b/.test(phrase) && (video || /\bspeakers?\b/.test(phrase)) &&
-      /\b(?:faces?|speakers?|whoever|person talking)\b/.test(phrase) &&
-      /\b(?:follow\w*|track\w*|cent(?:er|re)\w*|keep|stay\w*)\b/.test(phrase)) return true;
-  if (wide && shortPlace.test(phrase)) return true;
-  if (!video && !shortPlace.test(phrase)) return false;
-  if (tallShape.test(phrase) && (wide || shapeVerb.test(phrase) || uprightResult.test(phrase) || whoIsShown.test(phrase) && /\bfollow\w*\b/.test(phrase) ||
-      /^ (?:vertical|9 16) videos?(?: (?:converter|maker|editor|cropper))? $/.test(phrase))) return true;
-  return video && (wide && /\b(?:tall|fits? (?:on )?(?:a |my |the )?phone)\b/.test(phrase) || /\b(?:aspect ratio|resize)\b/.test(phrase));
-}
-
-// A subtitle file and a copy of the video with visible words are different jobs.
-export function wantsCaptionedVideo(phrase) {
-  if (/\b(?:srt|webvtt|vtt|txt|extract|audio only|download subtitles|(?:caption|subtitle) file)\b/.test(phrase)) return false;
-  const video = /\b(?:videos?|mp4|mov|webm|footage|reels?|movie|vlog|film)\b/.test(phrase);
-  if (!video && /\b(?:audio|podcast|mp3|wav|voice memo)\b/.test(phrase)) return false;
-  if (video && /\b(?:show|put|display) (?:\w+ ){0,2}words\b/.test(phrase) && /\bas (?:i|we|they|she|he|the speaker) (?:talk|speak)\w*\b/.test(phrase)) return true;
-  return /\b(?:captions?|subtitles?|subs|captioned|subtitled)\b/.test(phrase) &&
-    (/\b(?:add|burn\w*|overlay|animated|hard ?cod\w*|embed\w*|permanent\w*|karaoke|word by word|on screen|current word|captions on|captioned|subtitled|style captions|styled captions)\b/.test(phrase) ||
-      video && /\bcaptions?\b/.test(phrase) && !/\b(?:closed|download|copy|remove|separate|export text)\b/.test(phrase));
-}
-
 function outcomeScore(id, phrase) {
   if (id === "reframe-video") return wantsVerticalVideo(phrase) ? 48 : 0;
   if (id === "voice" && notesToSpeech.test(phrase)) return 24;
@@ -302,6 +246,8 @@ export const NO_TOOL = Object.freeze({ id: "no-tool", message: "No clear match f
 const NO_TERMS = Object.freeze({ scores: new Map(), evidence: new Set() });
 // Weight of the job vocabulary in src/tools/search-terms.js against the keyword index.
 const TERM_WEIGHT = 3;
+// A job named outright counts as much as the strongest term for it.
+const NAMED_JOB = 20;
 
 /**
  * Search the drawer by plain keywords.
@@ -319,9 +265,12 @@ export function searchCatalog(query, scope, jobTerms) {
   const available = scope ? live.filter(t => scope[t.id]) : live;
   const base = { query: typed, totalLive: available.length, totalCatalog: scope ? available.length : TOOLS_CATALOG.length };
 
-  // An exact MCP name identifies one drawer, even when its words match other tools.
+  // An exact name from the picker, MCP or CLI identifies one drawer even
+  // when its words alone match other tools.
   const exact = normalize(typed);
+  const alternate = toolIdForName(typed);
   const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
+    entry.id === alternate ||
     entry.name.toLowerCase().replace(" & ", " and ") === exact ||
     entry.aliases.some((alias) => alias.toLowerCase() === exact));
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [], clear: true };
@@ -351,9 +300,11 @@ export function searchCatalog(query, scope, jobTerms) {
   const { scores: terms, evidence } = jobTerms ? jobTerms.scoreTerms(raw) : NO_TERMS;
   const scored = index.map(tool => {
     const match = scoreTool(tool, tokens, phrase);
-    match.score += TERM_WEIGHT * (terms.get(tool.entry.id) ?? 0);
+    const { id } = tool.entry;
+    const named = id === "add-captions" && wantsCaptionedVideo(phrase) || id === "reframe-video" && wantsVerticalVideo(phrase);
+    match.score += TERM_WEIGHT * Math.max(terms.get(id) ?? 0, jobTerms && named ? NAMED_JOB : 0);
     // Its words name an input ("video") or an upright video, so without the job it is no match at all.
-    if (tool.entry.id === "reframe-video" && !wantsVerticalVideo(phrase)) match.score = 0;
+    if (id === "reframe-video" && !named) match.score = 0;
     return match;
   });
   // A request of a few words where no tool shows any sign of its job, only
@@ -364,6 +315,9 @@ export function searchCatalog(query, scope, jobTerms) {
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
   const floor = Math.max(2, top * 0.4);
+  // Keep the other reading of "subtitles for my video" in the list, behind the likelier one.
+  const other = scored.find((r) => r.entry.id === "add-captions");
+  if (other && other.score < floor && captionsOrFile(phrase)) other.score = floor;
   const rank = (status) =>
     scored
       .filter((r) => (status === "live" ? r.entry.status === "live" : r.entry.status !== "live"))

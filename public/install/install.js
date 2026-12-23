@@ -144,6 +144,7 @@ chat.addEventListener("click", async event => {
     chat.textContent = "Open ChatGPT";
     chatSteps.querySelector("summary").textContent = "Copy the URL below, then paste it in ChatGPT.";
     announce("Copy was blocked. Copy the selected URL.");
+    url.scrollIntoView({ block: "center" });
   }
 });
 

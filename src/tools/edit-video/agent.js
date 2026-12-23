@@ -5,6 +5,8 @@
 // Bundled as one browser module beside worker.js and the libraries it loads.
 // Keep the panel's files (edit-video.js, analyze.js, loads.js) out of here:
 // they bring the page and its reports with them.
+import { finishCaption } from "./caption-text.js";
+import { cueAt, paint, phrases, readWordTimes } from "./caption-paint.js";
 import { precisePieces } from "./cuts.js";
 import { createEdits } from "./edits.js";
 import { exportVideo, openVideo, protectScenes, speech } from "./media.js";
@@ -49,7 +51,7 @@ async function readSound(file, report) {
 const WORDS = { session_failed: "Could not start the speech model. Try again." };
 
 // One worker per video, ended before the save needs its memory.
-async function analyze(pcm, report) {
+async function analyze(pcm, report, wordsOnly = false) {
   const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
   try {
     return await new Promise((resolve, reject) => {
@@ -67,7 +69,7 @@ async function analyze(pcm, report) {
           : plain("Could not load the video editor. Try again.", "worker_failed", event.message));
       };
       worker.onmessageerror = () => reject(plain("Could not read the result. Try again.", "worker_failed"));
-      worker.postMessage({ pcm });
+      worker.postMessage({ pcm, wordsOnly });
     });
   } finally {
     worker.terminate();
@@ -77,7 +79,7 @@ async function analyze(pcm, report) {
 // Resolves with the MP4 even when there was nothing to cut. To cancel, close the page.
 // progress receives a rising fraction, and 1 only once the video is ready.
 // `held` counts cuts left alone: unsafe for the speech, or a pause that shows something.
-export async function run(file, { removeFillers = true, shortenPauses = true } = {}, progress = () => {}) {
+export async function run(file, { removeFillers = true, shortenPauses = true, captions } = {}, progress = () => {}) {
   let told = -1;
   const step = (from, to) => fraction => {
     const at = from + (to - from) * fraction;
@@ -85,6 +87,29 @@ export async function run(file, { removeFillers = true, shortenPauses = true } =
   };
   const { pcm, length } = await readSound(file, step(0, HEARD))
     .catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed"));
+  if (captions) {
+    const { style, color, timings } = captions;
+    const words = timings ? readWordTimes(timings, length)
+      : finishCaption((await analyze(pcm, step(HEARD, ANALYZED), true)).words, pcm);
+    if (!words.length) throw plain("No speech found. Try a video with a clear voice.", "empty_input");
+    const cues = phrases(words);
+    const scenes = captions.scenes ?? [];
+    if (scenes.at(-1)?.end > length + 0.1) throw plain("The layout extends past this video.", "invalid_input");
+    let index = 0;
+    const overlay = (context, time) => {
+      while (index < scenes.length && scenes[index].end <= time) index++;
+      const scene = scenes[index];
+      const split = scene?.start <= time && scene.layout === "split";
+      paint(context, cueAt(cues, time, style), time, style, color, true, split ? 0.5 : undefined);
+    };
+    const { blob, mp4, length: durationSec } = await exportVideo(file, [[0, length]], {
+      overlay,
+      onProgress: step(ANALYZED, SAVED),
+    }).catch(orElse("Could not save the captioned video. Try again.", "encode_failed"));
+    if (!mp4) throw plain("This browser cannot save an MP4 video.", "not_supported");
+    progress(1);
+    return { blob, durationSec, wordCount: words.length, ...(captions.includeWords && { words }) };
+  }
   const found = await analyze(pcm, step(HEARD, ANALYZED))
     .catch(orElse("Could not finish checking the sound. Try again.", "worker_failed"));
   if (!found.pieces.some(piece => !piece.pause)) throw plain("No speech found. Try a video with a clear voice.", "empty_input");

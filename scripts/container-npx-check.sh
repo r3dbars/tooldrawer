@@ -24,7 +24,7 @@ td() { npx -y "$SPEC" "$@"; }
 note "## Clean container: npx -y tooldrawer $EXPECTED"
 note ""
 note "- OS: $(. /etc/os-release && echo "$PRETTY_NAME"), $(uname -m)"
-note "- Node $(node --version), npm $(npm --version)"
+note "- Node $(node --version)"
 note "- User: $(id -un) (uid $(id -u)), HOME=$HOME"
 [ "$(id -u)" != "0" ] || fail "running as root"
 [ -z "$(ls -A "$HOME")" ] || fail "HOME is not empty: $(ls -A "$HOME")"
@@ -37,6 +37,8 @@ start=$(date +%s)
 version="$(td --version | tail -n 1)"
 note "- \`npx -y <tarball> --version\` → $version ($(( $(date +%s) - start )) s from an empty cache)"
 [ "$version" = "$EXPECTED" ] || fail "version $version, expected $EXPECTED"
+# npm 10.5 creates its cache even for --version. Read it only after the cold start.
+note "- npm $(npm --version)"
 
 td list --json > list.json
 count="$(node -e 'const j=require("./list.json"); if (!j.ok) process.exit(1); console.log(j.count)')"

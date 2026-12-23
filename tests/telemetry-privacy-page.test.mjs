@@ -160,6 +160,17 @@ test("the privacy page discloses the server's random call ID on card runs", () =
     assert.ok(basic.includes(w), `/privacy does not disclose call_id ("${w}")`);
 });
 
+test("the MCP disclosure agrees with basic card reporting and covers argument metadata", () => {
+  const start = source.indexOf("<summary>3. Remote MCP requests</summary>");
+  assert.ok(start > 0);
+  const section = source.slice(start, source.indexOf("</details>", start)).replace(/\s+/g, " ");
+  assert.match(section, /argument names and types/);
+  assert.match(section, /length ranges/);
+  assert.match(section, /Basic diagnostics are on by default/);
+  assert.match(section, /random call ID/);
+  assert.doesNotMatch(section, /If you opt in inside a panel|before opting in/);
+});
+
 test("the privacy page keeps its never-sent list", () => {
   for (const words of ["your text", "audio", "file contents", "filenames", "links", "search words", "error messages",
     "which buttons or controls you use", "voice choices", "the chat app’s own request IDs"])

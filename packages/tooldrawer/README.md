@@ -1,6 +1,6 @@
 # ToolDrawer for Node.js
 
-Make a WAV from a sentence, turn a recording into subtitles, reduce background noise or edit a photo. Run a command in your terminal or let a local MCP client call it. You need Node.js 20.12 or newer. ToolDrawer needs no account or API key.
+Make a WAV from a sentence, turn a recording into subtitles, reduce background noise, edit a photo or clean up a talking-head video. Run a command in your terminal or let a local MCP client call it. You need Node.js 20.12 or newer. ToolDrawer needs no account or API key.
 
 ## Make a recording and check it
 
@@ -15,7 +15,7 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-These commands match the website. `edit-video` and `reframe-video` are newer than some releases and need [their own setup](#clean-up-a-video). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the commands in your installation.
+This development build includes all eight website tools. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. All three video commands need [Google Chrome](#clean-up-a-video). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -25,6 +25,7 @@ These commands match the website. `edit-video` and `reframe-video` are newer tha
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
 | `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
+| `add-captions` | `add_captions` | Cohere Transcribe 2 Nano in Chrome | ~547 MB shared with edit-video |
 | `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB |
 
 WAV works without a separate decoder. Install ffmpeg for other audio formats and for phone recordings saved as mu-law or ADPCM WAV. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
@@ -47,11 +48,11 @@ tooldrawer transcribe meeting.wav -o meeting.srt --json
 tooldrawer transcribe meeting.wav -o meeting-full.srt --json --full
 ```
 
-**Upgrading a script:** older releases always return every field. If your script saves a transcript and reads `text`, `segments`, `srt` or `vtt` from the reply, upgrade and add `--full`. MCP callers add `full: true`. Older releases reject `--full`, so look for it in `npx -y tooldrawer transcribe --help` first. The [Node.js functions](#call-it-from-nodejs) still return every field.
+**Upgrading a script:** releases before 0.9.0 always return every field. If your script saves a transcript and reads `text`, `segments`, `srt` or `vtt` from the reply, upgrade and add `--full`. MCP callers add `full: true`. Older releases reject `--full`, so look for it in `npx -y tooldrawer transcribe --help` first. The [Node.js functions](#call-it-from-nodejs) still return every field.
 
 ### Find tools that fit together
 
-`tooldrawer list --json` describes every tool. `tooldrawer schema edit-video --json` describes one. In releases with short receipts, each has a `composition` object:
+`tooldrawer list --json` describes every tool. `tooldrawer schema edit-video --json` describes one. In 0.9.0 or later, each has a `composition` object:
 
 - `accepts` and `produces` list file extensions.
 - `purpose` says what the tool does.
@@ -65,20 +66,20 @@ For a full example of each output, error codes, cache settings and Docker, see t
 
 `edit-video` cuts filler words and shortens long pauses in an English video of someone talking, up to 30 minutes long. It saves a new MP4 and leaves the original alone. It needs Google Chrome with H.264 and AAC encoding on macOS or Windows. Chrome runs without opening a window. Large or HDR files may be resized or converted to standard color when re-encoded.
 
-Run `npx -y tooldrawer list` first. If `edit-video` isn't there, your release doesn't include it. You can [run it from a source checkout](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md#edit-video-from-a-source-checkout) or use the [browser editor](https://tooldrawer.app/edit-video). These lines work once `tooldrawer` on your computer lists it:
+Run `npx -y tooldrawer list` first. If `edit-video` is missing, your release doesn't include it. Try `npx -y tooldrawer@latest` in place of `tooldrawer` in the examples below. You can [run it from a source checkout](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md#edit-video-from-a-source-checkout) or use the [browser editor](https://tooldrawer.app/edit-video). These lines work once `tooldrawer` on your computer lists it:
 
 ```sh
 tooldrawer edit-video update.mp4 -o update-edited.mp4 --json
 tooldrawer transcribe update-edited.mp4 -o update-edited.srt --json
 ```
 
-The second line makes a separate subtitle file timed to the edit. It needs ffmpeg to read the MP4. No captions are added to the picture. In an MCP client, pass the `path` that `edit_video` returns to `transcribe` as `inputPath`.
+Play `update-edited.mp4` to check the cuts. The second line makes a separate subtitle file timed to the edit. It needs ffmpeg to read the MP4. No captions are added to the picture. In an MCP client, pass the `path` that `edit_video` returns to `transcribe` as `inputPath`.
 
-Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`. Play the result and listen across the cuts before you share it.
+The command chooses the cuts. To pick which words go, use the [browser editor](https://tooldrawer.app/edit-video). Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`.
 
 ## Make a wide video vertical
 
-`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It needs the same Chrome as `edit-video`, and `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
+`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It needs Chrome with H.264 encoding and tooldrawer 0.9.0 or later. Even without an AAC encoder, Chrome can copy compatible AAC sound or save a silent video. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
 
 ```sh
 tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
@@ -88,7 +89,7 @@ Add `--mode split` to stack two people, or `--mode fit` to keep the whole pictur
 
 ## Run the same steps on many files
 
-`batch` takes files, folders or both. Each step opens the file the last one saved. Run `npx -y tooldrawer batch --help` first. If the command is unknown, your release doesn't include it. You can [run it from a source checkout](#contributing).
+`batch` takes files, folders or both. Each step opens the file the last one saved. It needs 0.9.0 or later. Run `npx -y tooldrawer batch --help` first. If the command is unknown, your release doesn't include it. Try `npx -y tooldrawer@latest` in place of `tooldrawer` below.
 
 ```sh
 tooldrawer batch recordings/ extra.mp4 --steps edit-video,transcribe -o finished --format srt --json
@@ -142,7 +143,11 @@ npx -y tooldrawer@latest install
 
 It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
 
-You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `edit_video`, `reframe_video` and `run_batch` appear only if your release includes them. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
+In this development build, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
+
+Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex, Gemini CLI, Cursor and VS Code share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
+
+You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `run_batch` appears there too in 0.9.0 or later. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIi0taWdub3JlLXNjcmlwdHMiLCItLWZldGNoLXJldHJpZXM9MCIsInRvb2xkcmF3ZXJAbGF0ZXN0IiwibWNwIl19)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522--ignore-scripts%2522%252C%2522--fetch-retries%253D0%2522%252C%2522tooldrawer%2540latest%2522%252C%2522mcp%2522%255D%257D)
@@ -174,9 +179,13 @@ gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=
 **OpenClaw**
 
 ```sh
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60 --timeout 1800
 openclaw mcp probe
 ```
+
+This gives the server one minute to start and each job up to 30 minutes to finish. If OpenClaw is already configured, use `openclaw mcp configure tooldrawer-local --connect-timeout 60 --timeout 1800` to update both limits. Long recordings can still take longer on a busy machine.
+
+Use absolute paths with any local MCP client. Relative paths start in the folder where the server launched. Switching projects in your editor may leave the server in the previous project.
 
 ### Cursor (`.cursor/mcp.json`)
 
@@ -244,10 +253,16 @@ Prepare the models and install the package before going offline. Add `--offline`
 
 ### Optional usage reports
 
+For synthetic tests on this build, set `TOOLDRAWER_DIAGNOSTICS=audit`.
+Reports carry the audit mark and a random run label. Set `TOOLDRAWER_QA_RUN`
+to a valid QA label to join multiple commands. Audit and lab runs use a
+separate `report-day-audit` file so they cannot affect normal return counts.
+Offline mode and Do Not Track still suppress reports.
+
 Reporting is off by default. Set `TOOLDRAWER_DIAGNOSTICS=1` for the CLI or
 the local MCP server to send one anonymous summary per tool attempt to
 `https://tooldrawer.app/api/local-events`. Remove the setting to stop.
-`--offline`, MCP offline requests and `DO_NOT_TRACK=1` suppress reporting.
+`--offline`, MCP offline requests and `DO_NOT_TRACK=1` or `DO_NOT_TRACK=true` suppress reporting.
 Reports include the command, CLI or MCP, recognized MCP client family, OS,
 package version, success, a fixed error code when a run fails (such as
 `http_503` or `invalid_input`), a fixed reason when a model download fell

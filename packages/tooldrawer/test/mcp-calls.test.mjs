@@ -11,6 +11,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import sharp from "sharp";
 import { createMcpServer } from "../src/mcp-server.mjs";
+import { createJobs } from "../src/core/jobs.mjs";
+import { errorCode } from "../src/core/reasons.mjs";
 
 // Quiet mono noise: enough for clean-audio, whose model ships with the package.
 function noiseWav(seconds, seed = 1) {
@@ -36,11 +38,11 @@ const BROKEN_WAV = Buffer.from("RIFF\x04\x00\x00\x00WAVE", "latin1");
 describe("MCP calls", () => {
   let dir, client;
   const saved = { ...process.env };
-  const reconnect = async () => {
+  const reconnect = async (options) => {
     await client?.close();
     client = new Client({ name: "calls-test", version: "1.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([createMcpServer({ speechDir: dir }).connect(a), client.connect(b)]);
+    await Promise.all([createMcpServer({ speechDir: dir, ...options }).connect(a), client.connect(b)]);
   };
 
   before(async () => {
@@ -60,6 +62,70 @@ describe("MCP calls", () => {
     return reply.content[0].text;
   };
 
+  it("recovers the saved WAV on retry if cancellation arrived after the write but before the reply", async (t) => {
+    const controller = new AbortController();
+    const written = [];
+    const jobs = {
+      stop() {},
+      async run(tool, { outputPath }, { signal }) {
+        assert.equal(tool, "speak");
+        await writeFile(outputPath, noiseWav(1), { flag: "wx" });
+        written.push(outputPath);
+        if (written.length === 1) {
+          controller.abort();
+          if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        }
+        return { path: outputPath };
+      },
+    };
+    await reconnect({ jobs });
+    t.after(() => reconnect());
+    const args = { text: "One blue boat.", full: true };
+    await assert.rejects(call("speak", args, { signal: controller.signal, timeout: 5000 }));
+    const retry = await call("speak", args);
+    assert.equal(written.length, 1, "retry should return the first path without a second render");
+    assert.equal(retry.structuredContent.path, written[0]);
+    await writeFile(written[0], "changed by someone else");
+    const fresh = await call("speak", args);
+    assert.equal(written.length, 2, "a changed file cannot be reused");
+    assert.equal(fresh.structuredContent.path, written[1]);
+    assert.equal(await readFile(written[0], "utf8"), "changed by someone else");
+  });
+
+  it("reports a client cancellation without including its reason", async (t) => {
+    const env = { ...process.env }, rows = [];
+    t.after(async () => { process.env = env; await reconnect(); });
+    delete process.env.DO_NOT_TRACK;
+    process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
+    t.mock.method(globalThis, "fetch", async (_, { body }) => {
+      rows.push(JSON.parse(body));
+      return new Response(null, { status: 204 });
+    });
+    const controller = new AbortController();
+    const jobs = {
+      stop() {},
+      async run(_tool, _args, { signal }) {
+        controller.abort("private client note");
+        if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        signal.throwIfAborted();
+      },
+    };
+    await reconnect({ jobs });
+    await assert.rejects(call("speak", { text: "The red kite." }, { signal: controller.signal }));
+    // Cancellation rejects on the client before the server has finished measuring it.
+    for (let i = 0; i < 100 && !rows.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].err_code, "cancelled");
+    assert.doesNotMatch(JSON.stringify(rows), /private client note|red kite/);
+  });
+
+  it("distinguishes a worker exiting mid-call from an unknown error", async () => {
+    const jobs = createJobs();
+    const call = jobs.run("speak", { text: "One blue boat.", offline: true });
+    jobs.stop();
+    await assert.rejects(call, err => errorCode(err) === "worker_crashed");
+  });
+
   it("names this server's call for a hosted, website or removed name", async () => {
     assert.equal(await errorText("read_aloud"), 'This server has no tool named "read_aloud". Call speak.');
     assert.match(await errorText("transcribe_audio"), /Call transcribe\.$/);
@@ -67,7 +133,7 @@ describe("MCP calls", () => {
     assert.match(await errorText("video_editor"), /Call edit_video\.$/);
     assert.match(await errorText("reframe-video"), /Call reframe_video\.$/);
     assert.match(await errorText("redact"), /removed after ToolDrawer 0\.6\.0.*tooldrawer@0\.6\.0 redact/);
-    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, reframe_video, run_batch\.$/);
+    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, add_captions, reframe_video, run_batch\.$/);
   });
 
   it("clean_audio accepts offline like the other tools", async () => {
@@ -75,7 +141,7 @@ describe("MCP calls", () => {
   });
 
   it("every tool accepts full as a boolean and nothing else", async () => {
-    for (const name of ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "reframe_video"]) {
+    for (const name of ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video"]) {
       const inputPath = path.join(dir, "gone.file");
       assert.match(await errorText(name, { inputPath, full: true }), /File not found/, name);
       assert.match(await errorText(name, { inputPath, full: "yes" }), /full/, name);
@@ -99,6 +165,58 @@ describe("MCP calls", () => {
     })));
     // skipped counts the successes that needed no work this time, so it is part of succeeded.
     const counts = ({ structuredContent: s }) => [s.total, s.succeeded, s.failed, s.skipped];
+
+    it("serves the batch output list to this MCP session without reading files back from disk", async () => {
+      const { inputs, outputDir, args } = await job({ "first.wav": noiseWav(0.15), "second.wav": noiseWav(0.15, 2) });
+      const reply = await call("run_batch", args);
+      const { uri } = reply.content.find(part => part.type === "resource_link");
+      const { manifestPath } = reply.structuredContent;
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      assert.equal(uri, pathToFileURL(manifestPath).href);
+      await writeFile(manifestPath, "private replacement");
+      const resource = await client.readResource({ uri });
+      assert.equal(resource.contents[0].mimeType, "application/json");
+      const { outputs } = JSON.parse(resource.contents[0].text);
+      assert.deepEqual(outputs, manifest.items.flatMap(row => row.outputs.map(({ tool, path, bytes, sha256 }) => ({ tool, path, bytes, sha256 }))));
+      assert.equal(outputs.length, 2);
+      assert.deepEqual(outputs.map(o => path.basename(o.path)).sort(), await wavs(outputDir));
+      assert.ok(!resource.contents[0].text.includes("private replacement"));
+      assert.ok(!resource.contents[0].text.includes(JSON.stringify(path.join(inputs, "first.wav"))));
+      await assert.rejects(client.readResource({ uri: pathToFileURL(path.join(inputs, "first.wav")).href }), /local file/i);
+      await reconnect();
+      await assert.rejects(client.readResource({ uri }), /local file/i);
+    });
+
+    it("keeps the earlier list after a refused rerun that never started", async () => {
+      const { args } = await job({ "a.wav": noiseWav(0.3) });
+      const { uri } = (await call("run_batch", args)).content.find(part => part.type === "resource_link");
+      const saved = await client.readResource({ uri });
+      assert.match(await errorText("run_batch", { ...args, steps: ["cutout"] }), /No supported files/);
+      assert.deepEqual(await client.readResource({ uri }), saved);
+    });
+
+    it("drops the earlier output list when a rerun in the same folder is stopped", async () => {
+      const { inputs, outputDir, args } = await job({ "a.wav": noiseWav(0.3), "b.wav": noiseWav(0.3, 2) });
+      // No model and offline: each file keeps its first step and stays unfinished.
+      const chain = { ...args, steps: ["clean-audio", "transcribe"], offline: true };
+      const { uri } = (await call("run_batch", chain)).content.find(part => part.type === "resource_link");
+      assert.equal(JSON.parse((await client.readResource({ uri })).contents[0].text).outputs.length, 2);
+      await writeFile(path.join(inputs, "a.wav"), noiseWav(0.6, 3));
+      await writeFile(path.join(inputs, "b.wav"), noiseWav(240, 4));
+      const manifest = async () => JSON.parse(await readFile(path.join(outputDir, "tooldrawer-batch.json"), "utf8"));
+      const until = async (check) => {
+        for (let i = 0; i < 600; i++) { if (check(await manifest())) return; await new Promise(r => setTimeout(r, 20)); }
+        assert.fail("timed out");
+      };
+      const stop = new AbortController();
+      const rerun = assert.rejects(call("run_batch", chain, { signal: stop.signal }));
+      // The rerun has replaced the first file's saved step and is busy with the second.
+      await until(({ state, items }) => state === "running" && items[0].status === "failed");
+      stop.abort();
+      await rerun;
+      await until(({ state }) => state === "cancelled");
+      await assert.rejects(client.readResource({ uri }), /local file/i);
+    });
 
     it("refuses a plan it cannot run before writing anything", async () => {
       const { inputs, outputDir, args } = await job({ "a.wav": noiseWav(0.2) });
@@ -136,7 +254,7 @@ describe("MCP calls", () => {
       assert.ok(!first.isError, "some files worked, so the call did too");
       assert.deepEqual(counts(first), [100, 99, 1, 0]);
       const { tool, ok, manifestPath, firstFailure, ...rest } = first.structuredContent;
-      assert.deepEqual(firstFailure, { file: "memo-041.wav", step: "clean-audio", code: "invalid_input" });
+      assert.deepEqual(firstFailure, { file: "memo-041.wav", path: path.join(inputs, "memo-041.wav"), step: "clean-audio", code: "invalid_input" });
       assert.deepEqual([tool, ok], ["run_batch", false], "ok is false while a file needs attention");
       assert.deepEqual(Object.keys(rest).sort(), ["failed", "outputDir", "skipped", "succeeded", "total"], "counts and paths only");
       assert.equal(rest.outputDir, outputDir);

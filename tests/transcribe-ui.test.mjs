@@ -22,7 +22,7 @@ test("decodeTo16kMono passes ArrayBuffer directly without eager slice(0) and re-
   assert.ok(fnMatch, "decodeTo16kMono definition found");
   const body = fnMatch[0];
   assert.doesNotMatch(body, /\.slice\(\s*0\s*\)/);
-  assert.match(body, /catch\s*\([^)]*\)\s*\{[\s\S]*?blob\.arrayBuffer\(\)[\s\S]*?mp4AudioToAdts/);
+  assert.match(body, /catch\s*\([^)]*\)\s*\{[\s\S]*?blob\.arrayBuffer\(\)[\s\S]*?audioFallback/);
   assert.match(transcribeJs, /decodeTo16kMono\(buffer,\s*source\)/);
 });
 

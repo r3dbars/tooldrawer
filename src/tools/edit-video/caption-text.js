@@ -1,6 +1,22 @@
 // Turns timed words into rows people can edit as ordinary text, then puts the
 // edited text back on the original clock. Pure: nothing here touches the page.
 
+// The recognizer sometimes stretches the last word into a silent tail.
+// Only shorten it when the 16 kHz audio has a clear word followed by
+// sustained near-silence. Keep supplied timing files out of this path.
+export function finishCaption(words, pcm) {
+  const last = words.at(-1), rate = 16000;
+  if (!last || last.end - last.start < 0.9) return words;
+  const start = Math.floor(last.start * rate), end = Math.ceil(last.end * rate);
+  if (start < 0 || end > pcm.length) return words;
+  let at = end;
+  while (at > start && Math.abs(pcm[at - 1]) < 0.0018) at--;
+  if (end - at < rate * 0.6 || at - start < rate * 0.18 || at / rate < (words.at(-2)?.end ?? 0)) return words;
+  if (!pcm.subarray(start, at).some(sample => Math.abs(sample) >= 0.04)) return words;
+  // cueAt keeps the line visible for another 160 ms.
+  return [...words.slice(0, -1), { ...last, end: at / rate + 0.04 }];
+}
+
 const MAX_ROW = 12, IDEAL_ROW = 8;
 const PAUSE = 0.8, LONG_PAUSE = 2;
 // An added word needs about this long on screen before it borrows from a neighbour.

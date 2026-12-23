@@ -42,6 +42,15 @@ test("a removed pause leaves the breath on both sides, even in a noisy room", ()
   }
 });
 
+test("Clean up video keeps the whole start and end", () => {
+  const edits = createEdits(precisePieces([
+    { text: "Um,", start: 4, end: 4.4, filler: true }, word("hello", 4.6, 5),
+    { pause: true, text: "", start: 5.13, end: 6.87 }, word("bye.", 7, 8),
+  ], 12), 12);
+  edits.cleanUp();
+  assert.deepEqual(edits.kept, [[0, 4], [4.4, 5.13], [6.87, 12]]);
+});
+
 test("deleting words around a pause leaves no flashes and preserves the introduction", () => {
   for (const margin of [0.13, 0.3]) {
     const pieces = precisePieces([

@@ -68,7 +68,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. Older 
 | --- | --- |
 | [Directory submission](connector-submission.md) | Claude and ChatGPT directory submissions |
 | [Distribution](distribution.md) | Registry, npm, GitHub and other directories |
-| [Next package release](release-notes/next-package.md) | Draft notes for the next npm version |
+| [ToolDrawer 0.9.0](release-notes/next-package.md) | Package changes and guidance for upgrading |
 | [Listing drafts](listings/README.md) | Copy and install links for MCP directories |
 | [Demos and onboarding](demos/README.md) | Storyboards, walkthrough scripts and listing copy |
 | [Release and acceptance proofs](proofs.md) | What an end-to-end check covers |

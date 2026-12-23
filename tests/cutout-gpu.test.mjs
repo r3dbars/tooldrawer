@@ -131,7 +131,7 @@ function figure() {
   }
   return out;
 }
-function worker({ alphas = figure(), saved = true, create, wasm = {}, second = null, secondSession, caches, serve } = {}) {
+function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, second = null, secondSession, caches, serve } = {}) {
   const posted = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
   let runs = 0, sessions = 0, options, scopes = [];
   const asked = [];
@@ -164,6 +164,7 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, second = n
   }
   const load = async (url, integrity, size, signal, download, bucket) => {
     assert.equal(bucket, "transformers-cache");
+    if (dropped) throw (self.tdDelivery.dropped = dropped, new TypeError("network error"));
     if (!saved && self.onlyCachedModels) throw Object.assign(Error("Skipped"), { code: "cancelled" });
     if (!saved) self.tdDelivery.transfer_kb = 30000;
     return new Uint8Array(1);
@@ -188,6 +189,16 @@ test("a preloaded worker proves the GPU first, then answers photos without loadi
   assert.deepEqual(w.posted.filter(m => m.result).map(m => m.result), [{ width: 40, height: 30 }, { width: 40, height: 30 }]);
   assert.equal(w.posted.some(m => /^Loading/.test(m.status)), false);
   assert.equal(input.closed, 1, "the photo's pixels are freed");
+});
+
+test("a dropped download names its reason for the page, which hands it back to the next worker", async () => {
+  const w = worker({ dropped: "mirror_network" });
+  await w.send({ preload: true });
+  assert.equal(w.posted.at(-1).errorStage, "model_fetch");
+  assert.equal(w.posted.at(-1).dropped, "mirror_network");
+  const next = worker();
+  await next.send({ preload: true, backup: "mirror_network" });
+  assert.equal(next.self.tdDelivery.backup, "mirror_network");
 });
 
 test("the GPU session frees each photo's buffers and gets its weights as files", async () => {

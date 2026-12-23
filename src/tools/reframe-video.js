@@ -14,6 +14,7 @@ import { createEdits } from "./reframe-video/edits.js";
 import { createReframePlayer, placeName } from "./reframe-video/player.js";
 import { createTimeline } from "./reframe-video/timeline.js";
 import { watchLoads } from "./reframe-video/loads.js";
+import { settle } from "./reframe-video/settle.js";
 
 // How far one press moves the frame, as a share of its width.
 const STEP = 0.1;
@@ -80,10 +81,11 @@ export async function runReframe(ctx, files) {
   try {
     signal.throwIfAborted();
     const upright = previewUpright(media, opened, file, signal);
-    const analysis = known ?? await (await import("./reframe-video/analyze.js")).analyzeVideo(file, (stage, fraction, transfer, left) => {
+    // Rounded as the command rounds it, so both plan the same crop from the same numbers.
+    const analysis = known ?? settle(await (await import("./reframe-video/analyze.js")).analyzeVideo(file, (stage, fraction, transfer, left) => {
       // A late message from cancelled work must not touch the page.
       if (!signal.aborted) ctx.status(withTime(stage, left), fraction, transfer);
-    }, signal, { loads: watchLoads() });
+    }, signal, { loads: watchLoads() }));
     signal.throwIfAborted();
     const right = await upright;
     signal.throwIfAborted();

@@ -46,7 +46,7 @@ export function phrases(words) {
   return cues;
 }
 
-export function cueAt(cues, time) {
+export function cueAt(cues, time, style) {
   let a = 0, b = cues.length;
   while (a < b) {
     const mid = (a + b) >>> 1;
@@ -54,13 +54,15 @@ export function cueAt(cues, time) {
     else b = mid;
   }
   const cue = cues[a - 1];
-  return cue && time < cue.word.end + 0.16 ? cue : null;
+  // A line that will still be on screen for the next word should not blink.
+  const sameLine = style && style !== "solo" && cue && cue.lines === cues[a]?.lines;
+  return cue && (sameLine || time < cue.word.end + 0.16) ? cue : null;
 }
 
 // Both the transparent preview and the encoded picture call this painter.
 // Work in display pixels after rotation. Measure the entire line before
 // drawing any of it so highlighting a word never moves its neighbours.
-export function paint(g, cue, time, style, ink, motion = true) {
+export function paint(g, cue, time, style, ink, motion = true, position) {
   if (!cue) return;
   const { width, height } = g.canvas;
   const solo = style === "solo", mark = style === "mark", stack = style === "stack",
@@ -85,7 +87,7 @@ export function paint(g, cue, time, style, ink, motion = true) {
     return { parts, span: parts.reduce((s, part) => s + part.width, gap * (parts.length - 1)) };
   });
   const scale = Math.min(1, ...rows.map(r => width * 0.87 / (r.span + size * 0.3)));
-  g.translate(width / 2, height * (classic ? 0.79 : 0.705));
+  g.translate(width / 2, height * (position ?? (classic ? 0.79 : 0.705)));
   g.scale(scale, scale);
   if (solo) {
     const pop = motion ? 1 - 0.2 * Math.exp(-age * 19) * Math.cos(age * 32) : 1;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createEdits } from "../src/tools/edit-video/edits.js";
 import { precisePieces } from "../src/tools/edit-video/cuts.js";
 import { paragraphs, pieceAt } from "../src/tools/edit-video/transcript.js";
-import { changeLine, foundLine, readSound } from "../src/tools/edit-video.js";
+import { changeLine, foundLine, lengthLine, readSound, sizeLine } from "../src/tools/edit-video.js";
 
 // "Um, the picnic is on Sunday." with a long pause, a pause to review and a second "um".
 const sample = () => [
@@ -166,9 +166,20 @@ test("status lines count in plain words", () => {
   assert.equal(foundLine(1, 3), "Found 1 filler and 3 long pauses.");
   assert.equal(foundLine(0, 1), "Found 1 long pause.");
   assert.equal(foundLine(0, 0), "No fillers or long pauses found.");
-  assert.equal(changeLine("Removed", { words: 2, pauses: 0 }, 61, "filler"), "Removed 2 fillers. Your video is now 1:01.");
-  assert.equal(changeLine("Cleaned up", { words: 2, pauses: 1 }, 8, "filler"), "Cleaned up 2 fillers and 1 pause. Your video is now 0:08.");
-  assert.equal(changeLine("Cut", { words: 1, pauses: 1 }, 8), "Cut 1 word and 1 pause. Your video is now 0:08.");
+  assert.equal(changeLine("Removed", { words: 2, pauses: 0 }, 62, 61, "filler"), "Removed 2 fillers. Now 1:01.0 (was 1:02.0).");
+  assert.equal(changeLine("Cleaned up", { words: 2, pauses: 1 }, 11, 8.7, "filler"), "Cleaned up 2 fillers and 1 pause. Now 0:08.7 (was 0:11.0).");
+  assert.equal(changeLine("Cut", { words: 1, pauses: 1 }, 10, 8), "Cut 1 word and 1 pause. Now 0:08.0 (was 0:10.0).");
+});
+
+test("a cut under a second still shows as a change", () => {
+  // Two ums, 0.7 s together. Both lengths are 0:18 in whole seconds.
+  assert.equal(sizeLine(18.925708, 18.238688), "0:18.9 → 0:18.2");
+  assert.equal(changeLine("Removed", { words: 2, pauses: 0 }, 18.925708, 18.238688, "filler"), "Removed 2 fillers. Now 0:18.2 (was 0:18.9).");
+  assert.equal(lengthLine(18.238688, 18.925708), "Now 0:18.9 (was 0:18.2).", "undo reads the other way");
+  // Never two equal lengths side by side.
+  assert.equal(sizeLine(18.96, 18.91), "0:18.9");
+  assert.equal(lengthLine(18.96, 18.91), "Now 0:18.9.");
+  assert.equal(sizeLine(11, 11), "0:11.0");
 });
 
 function source(blocks, length) {

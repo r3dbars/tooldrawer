@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { sampleTrack, sampleVideo, stretch, trimPadding } from "../src/tools/edit-video/sample.js";
+import { reframeSampleVideo } from "../src/tools/reframe-video/sample.js";
 import { examples } from "../src/tools/examples.js";
 
 const RATE = 24000, LENGTH = 308400;
@@ -46,6 +47,39 @@ test("decoder padding is trimmed and a different recording is refused", () => {
   padded[576] = 0.5;
   assert.equal(trimPadding(padded)[0], 0.5);
   assert.throws(() => trimPadding(recording(1000)), { code: "size_mismatch" });
+});
+
+test("all three video samples have speech when the player takes its copy of the samples", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => new Response(recording(url.includes("michael") ? 359400 : LENGTH)));
+  const original = globalThis.OfflineAudioContext;
+  t.after(() => {
+    if (original) globalThis.OfflineAudioContext = original;
+    else delete globalThis.OfflineAudioContext;
+  });
+  const seen = [], stop = new Error("stop before encoding");
+  globalThis.OfflineAudioContext = class {
+    decodeAudioData(bytes) {
+      return { getChannelData: () => new Float32Array(bytes) };
+    }
+    createBuffer(_, frames) {
+      const pcm = new Float32Array(frames);
+      return { pcm, copyToChannel: samples => pcm.set(samples) };
+    }
+    createBufferSource() {
+      let input;
+      return {
+        set buffer(value) { input = value; seen.push(value.pcm.some(sample => Math.abs(sample) > 0.1)); },
+        get buffer() { return input; },
+        connect() {}, start() {},
+      };
+    }
+    startRendering() { throw stop; }
+  };
+  const ctx = { signal: new AbortController().signal };
+  for (const run of [() => sampleVideo(ctx), () => sampleVideo(ctx, true), () => reframeSampleVideo(ctx)]) {
+    await assert.rejects(run(), error => error === stop);
+  }
+  assert.deepEqual(seen, [true, true, true]);
 });
 
 test("a missing or cancelled sample fails cleanly and asks only for site files", async (t) => {

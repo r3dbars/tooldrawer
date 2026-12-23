@@ -5,14 +5,19 @@
 // 0600 atomic files). They store only numbers: when each shot starts and ends, boxes
 // around faces, bodies and things, where the eyes are, and how sure the models were
 // that someone speaks. No pictures, sound, file names or paths.
+//
+// A cache entry is tied to its video by its key. A saved --analysis-out file can be
+// moved anywhere, so it carries `source`, the size and SHA-256 of the whole video,
+// and --analysis-in refuses any other video.
 import { chmod, lstat, mkdir, open, readdir, readFile, stat, unlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { REFRAME_ANALYSIS_FOLDER, getCacheDir } from "./assets.mjs";
 import { inputError } from "./errors.mjs";
-import { atomicWriteFile, ensureReadableFile, sha256, writeOutputFile } from "./io.mjs";
+import { atomicWriteFile, ensureReadableFile, hashFile, sha256, writeOutputFile } from "./io.mjs";
 import { reframeModels } from "./reframe-assets.mjs";
+import { step } from "./stage.mjs";
 
 // v2: the packed form, and nothing whose speaker check failed. v3: times count from the
 // first picture or sound, and nothing seen while the graphics were failing. The version
@@ -40,16 +45,68 @@ function isGzip(buf) {
   return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
 }
 
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isId = (v) => Number.isFinite(v) || (typeof v === "string" && v !== "");
+const isPoint = (v) => isObject(v) && Number.isFinite(v.x) && Number.isFinite(v.y);
+const isBox = (v) => isPoint(v) && Number.isFinite(v.w) && Number.isFinite(v.h);
+// JSON has no NaN or undefined, so an unknown value is null or left out.
+const unknownOr = (check) => (v) => v === undefined || v === null || check(v);
+const maybeNumber = unknownOr(Number.isFinite);
+const maybeBox = unknownOr(isBox);
+const maybeEyes = unknownOr((v) => Array.isArray(v) && v.length === 2 && v.every(isPoint));
+const maybeContent = unknownOr((v) => isObject(v) &&
+  unknownOr((screen) => isObject(screen) && maybeBox(screen.rect))(v.screen) &&
+  unknownOr((webcam) => isObject(webcam) && isId(webcam.trackId) && isBox(webcam.rect))(v.webcam));
+
+const EDGE_SEC = 0.05;
+// Far past the 30 minute limit. It only keeps a damaged number from filling the memory.
+const MAX_SEC = 86_400;
+
+/** True when `analysis` holds everything planner.js reads, in the shape it expects. */
 export function validateAnalysisObject(analysis) {
-  if (!analysis || typeof analysis !== "object" || Array.isArray(analysis)) return false;
-  if (!Number.isFinite(analysis.width) || analysis.width <= 0) return false;
-  if (!Number.isFinite(analysis.height) || analysis.height <= 0) return false;
-  if (!Array.isArray(analysis.shots) || !Array.isArray(analysis.tracks) || analysis.tracks.length > MAX_TRACKS) return false;
-  const duration = analysis.duration ?? analysis.length ?? analysis.shots.at(-1)?.end;
-  if (!Number.isFinite(duration) || duration <= 0) return false;
+  if (!isObject(analysis)) return false;
+  const { width, height, shots, tracks, audio } = analysis;
+  if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) return false;
+  if (!Array.isArray(shots) || !shots.length || !Array.isArray(tracks) || tracks.length > MAX_TRACKS) return false;
+  const duration = analysis.duration ?? analysis.length ?? shots.at(-1)?.end;
+  if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_SEC) return false;
+  if (!maybeBox(analysis.active)) return false;
+
+  // Shots follow each other from the first frame to the last.
+  const shotIds = new Set();
+  let at = 0;
+  for (const shot of shots) {
+    if (!isObject(shot) || !isId(shot.id) || shotIds.has(shot.id)) return false;
+    if (!Number.isFinite(shot.start) || !Number.isFinite(shot.end) || shot.end <= shot.start) return false;
+    if (Math.abs(shot.start - at) > EDGE_SEC) return false;
+    if (!maybeNumber(shot.cleanFrom) || !maybeNumber(shot.cleanTo) || !maybeContent(shot.content)) return false;
+    shotIds.add(shot.id);
+    at = shot.end;
+  }
+  if (Math.abs(at - duration) > EDGE_SEC) return false;
+
   let total = 0;
-  return analysis.shots.every((shot) => Number.isFinite(shot?.start) && Number.isFinite(shot.end) && shot.start < shot.end)
-    && analysis.tracks.every((track) => Array.isArray(track?.frames) && (total += track.frames.length) <= MAX_TOTAL_FRAMES);
+  const trackIds = new Set();
+  for (const track of tracks) {
+    if (!isObject(track) || typeof track.id !== "string" || !track.id || trackIds.has(track.id)) return false;
+    if (!shotIds.has(track.shot) || !maybeNumber(track.score) || !Array.isArray(track.frames)) return false;
+    if (track.frames.length > MAX_FRAMES || (total += track.frames.length) > MAX_TOTAL_FRAMES) return false;
+    let last = -Infinity;
+    for (const frame of track.frames) {
+      if (!isObject(frame) || !Number.isFinite(frame.t) || frame.t < last) return false;
+      if (!maybeBox(frame.faceBox) || !maybeBox(frame.personBox)) return false;
+      if (!maybeEyes(frame.eyes) || !maybeNumber(frame.asdScore)) return false;
+      last = frame.t;
+    }
+    trackIds.add(track.id);
+  }
+
+  if (audio === undefined || audio === null) return true;
+  if (!isObject(audio)) return false;
+  if (audio.vad !== undefined && !(Array.isArray(audio.vad) && audio.vad.every(maybeNumber))) return false;
+  if (audio.vad?.length && !(audio.hop > 0 && Number.isFinite(audio.hop))) return false;
+  return unknownOr((list) => Array.isArray(list) && list.every((s) => isObject(s) &&
+    Number.isFinite(s.start) && Number.isFinite(s.end) && Array.isArray(s.trackIds)))(audio.speakerSegments);
 }
 
 // Neither kept nor used again.
@@ -62,7 +119,7 @@ export const speakerCheckFailed = (analysis) => analysis?.speakerChecked === fal
 // Half an hour of two people is 32 MB of plain JSON, nearly all of it the same few
 // numbers for every tracked frame. Here each of those numbers is a column of whole
 // steps from the value before. The page rounds what it saves (settle() in the
-// website's src/tools/reframe-video/agent.js), which keeps the steps short.
+// website's src/tools/reframe-video/settle.js), which keeps the steps short.
 // Nothing is rounded here: what does not fit is kept as it is.
 const UNITS = [1, 10, 100, 1e3, 1e4, 1e5, 1e6];
 
@@ -151,13 +208,14 @@ export function unpackAnalysis(saved) {
 }
 
 /**
- * Fast (<2 ms) fingerprint key: analyzer version + model pin hash + file size +
- * mtime + SHA-256 of first 64 KiB and last 64 KiB. Never reads the full video.
+ * The automatic cache reads only the first and last 64 KiB. Include the file
+ * identity and change time in case exports share the same intro, credits,
+ * size and modification time. Only the digest is kept.
  */
 export async function computeAnalysisKey(absInput, origins) {
   const info = await stat(absInput);
   const size = info.size;
-  const mtimeMs = Math.trunc(info.mtimeMs);
+  const identity = [info.dev, info.ino, info.ctimeMs, info.mtimeMs].join(":");
 
   const headLen = Math.min(size, FINGERPRINT_BYTES);
   const tailLen = Math.min(size, FINGERPRINT_BYTES);
@@ -177,7 +235,7 @@ export async function computeAnalysisKey(absInput, origins) {
   const tailHash = sha256(tailBuf);
   const modelPinHash = sha256(Buffer.from(JSON.stringify(await reframeModels(origins)), "utf8"));
   const key = sha256(Buffer.from(
-    `${ANALYZER_VERSION}\0${modelPinHash}\0${size}\0${mtimeMs}\0${headHash}\0${tailHash}`,
+    `${ANALYZER_VERSION}\0${modelPinHash}\0${size}\0${identity}\0${headHash}\0${tailHash}`,
     "utf8",
   ));
   return { key, modelPinHash, analyzerVersion: ANALYZER_VERSION };
@@ -317,8 +375,29 @@ export async function writeCachedAnalysis(key, gzBytes, {
   return true;
 }
 
-/** Read and validate an external JSON (or gzipped JSON) analysis file for CLI `--analysis-in`. */
-export async function readExternalAnalysis(filePath) {
+const NEW_ANALYSIS_HINT =
+  "Run `tooldrawer reframe-video` on this video with --analyze-only --analysis-out to make a new file, or leave out --analysis-in.";
+
+/** What ties a saved analysis to its video, whatever the video is called and wherever it is. */
+export function videoSource(absInput, signal) {
+  return step("input_read", async () => {
+    try {
+      return await hashFile(absInput, signal);
+    } catch (err) {
+      signal?.throwIfAborted();
+      throw inputError("Could not read the whole video.", "Check that the file is complete and still there, then try again.", { cause: err });
+    }
+  });
+}
+
+const validSource = (source) => isObject(source) &&
+  Number.isSafeInteger(source.bytes) && source.bytes > 0 && typeof source.sha256 === "string" && /^[0-9a-f]{64}$/.test(source.sha256);
+
+/**
+ * Read an analysis file (JSON or gzipped JSON) for CLI `--analysis-in` and check that it
+ * was made from the video at `absInput`. Returns `{ path, analysis, source }`.
+ */
+export async function readExternalAnalysis(filePath, absInput, { signal } = {}) {
   const absPath = await ensureReadableFile(filePath);
   let raw;
   try {
@@ -334,22 +413,27 @@ export async function readExternalAnalysis(filePath) {
     if (parsed?.v === 1 && parsed.analysis) parsed = parsed.analysis;
     parsed = unpackAnalysis(parsed);
   } catch {
-    throw inputError(
-      `Analysis file is not valid JSON: ${filePath}`,
-      "Pass a JSON file written by `tooldrawer reframe-video --analysis-out`.",
-    );
+    throw inputError(`Analysis file is not valid JSON: ${filePath}`, NEW_ANALYSIS_HINT);
   }
   if (!validateAnalysisObject(parsed)) {
-    throw inputError(
-      `Analysis file is missing required fields: ${filePath}`,
-      "Pass a JSON file written by `tooldrawer reframe-video --analysis-out`.",
-    );
+    throw inputError(`Not a valid analysis file: ${filePath}`, NEW_ANALYSIS_HINT);
   }
-  return { path: absPath, analysis: parsed };
+  const { source: madeFrom, ...analysis } = parsed;
+  if (!validSource(madeFrom)) {
+    throw inputError(`This analysis file does not say which video it was made from: ${filePath}`, NEW_ANALYSIS_HINT);
+  }
+  const source = await videoSource(absInput, signal);
+  if (madeFrom.bytes !== source.bytes || madeFrom.sha256 !== source.sha256) {
+    throw inputError(`This analysis file was made from a different video: ${filePath}`, NEW_ANALYSIS_HINT);
+  }
+  return { path: absPath, analysis, source };
 }
 
-/** Write an analysis JSON file for CLI `--analysis-out` with standard overwrite/input guards. */
-export async function writeExternalAnalysis(filePath, analysis, { overwrite = false, inputPaths = [] } = {}) {
-  const data = Buffer.from(JSON.stringify(analysis), "utf8");
-  return writeOutputFile(filePath, data, { overwrite, inputPaths, mode: 0o600 });
+/**
+ * Write an analysis JSON file for CLI `--analysis-out` with standard overwrite/input guards.
+ * `source` is videoSource() of the video, read before the analysis started.
+ */
+export async function writeExternalAnalysis(filePath, analysis, source, { overwrite = false, inputPaths = [], signal, beforeCommit } = {}) {
+  const data = Buffer.from(JSON.stringify({ ...analysis, source }), "utf8");
+  return writeOutputFile(filePath, data, { overwrite, inputPaths, mode: 0o600, signal, beforeCommit });
 }

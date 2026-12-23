@@ -84,6 +84,14 @@ export async function readVideo(path) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
+// Per-frame, full-size YUV differences between two H.264 encoders. Only compare
+// files after checking their presentation times. An identical picture has infinite PSNR.
+export async function framePsnr(a, b) {
+  const { stdout } = await exec("ffmpeg", ["-nostdin", "-v", "error", "-i", a, "-i", b,
+    "-filter_complex", "[0:v][1:v]psnr=stats_file=-", "-an", "-f", "null", "-"]);
+  return [...stdout.matchAll(/psnr_avg:([\d.]+|inf)\b/g)].map(([, db]) => db === "inf" ? Infinity : Number(db));
+}
+
 // One moment of a video as gray levels, scaled to `height` rows.
 async function grayAt(path, seconds, height) {
   const { stdout } = await exec("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", path, "-frames:v", "1", "-vf", `scale=-2:${height}:flags=area`,
@@ -227,6 +235,7 @@ export function reframeReportProblems(json, { input, out, bytes, made, original 
   ["width", "height"].forEach((field, i) => expect(json[field] === size[i], field));
   ["originalWidth", "originalHeight"].forEach((field, i) => expect(json[field] === before[i], field));
   expect(near(json.durationSec, made.duration), "durationSec");
+  if (json.analysisCached !== false) problems.push("it reused an earlier analysis, or did not say");
   for (const [field, value] of Object.entries({ shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0 })) expect(json[field] === value, field);
   return problems;
 }

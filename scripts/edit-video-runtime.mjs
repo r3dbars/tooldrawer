@@ -24,7 +24,7 @@ const ORT = path.join(ROOT, "node_modules/onnxruntime-web/dist");
 export const OUT = path.join(ROOT, "public/edit-video-runtime");
 
 export const TRANSFORMERS_COMMIT = "6ba6832863ce831e0b0fd357ff93e8f92232efc8";
-export const BUNDLE_SHA256 = "d8ece089f35e6a04cee463af4f88a977f33fad75a8d4ba5b5d8c065e1513a02c";
+export const BUNDLE_SHA256 = "c899359a67d5054f9bc4b6430ee5cd9e867f10b2a69c66c385e7bf73787372ea";
 const SOURCE = "https://codeload.github.com/huggingface/transformers.js/tar.gz/" + TRANSFORMERS_COMMIT;
 
 // The processor-only build, for both tools. Then the JSPI build, which Reframe Video
@@ -42,9 +42,12 @@ const sha256 = data => createHash("sha256").update(data).digest("hex");
 // Transformers.js normally carries its own WebGPU copy of ONNX Runtime. Point it
 // at the file next door instead: one runtime, one WebAssembly download, one heap.
 // Its fallback address is a CDN, so give it this folder before it looks.
-const RUNTIME = `export * from "./ort.wasm.min.mjs";
-import { env } from "./ort.wasm.min.mjs";
-env.wasm.wasmPaths ??= new URL("./", import.meta.url).href;`;
+// Load it with import(). In a worker, Firefox checks a file's static imports
+// against worker-src, which a chat may limit to blob:. These three names are
+// all that Transformers.js uses.
+const RUNTIME = `const ort = await import("./ort.wasm.min.mjs");
+ort.env.wasm.wasmPaths ??= new URL("./", import.meta.url).href;
+export const { InferenceSession, Tensor, env } = ort;`;
 
 // Upstream's web build drops these Node-only modules the same way.
 const NODE_ONLY = /^(?:\.\/onnx-node\.js|sharp|(?:node:)?(?:fs|path|url|stream|stream\/promises))$/;

@@ -1,4 +1,5 @@
 import { SEARCH_PATHS } from "../../src/search-paths.js";
+import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { test, expect, download } from "./fixture.mjs";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -47,7 +48,7 @@ test("@site @search-pages benchmark links to each working tool at narrow and des
   expect(response.status()).toBe(200);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("local AI models");
   // The page measures speech and photo models. It has no video results.
-  for (const id of new Set(Object.values(SEARCH_PATHS).map(([id]) => id).filter(id => !["edit-video", "add-captions"].includes(id)))) {
+  for (const { id } of TOOL_REGISTRY.filter(t => t.category === "images" || t.category === "audio")) {
     await expect(page.locator('main a[href="/' + id + '"]')).toBeVisible();
   }
   for (const width of [320, 390, 1280]) {
