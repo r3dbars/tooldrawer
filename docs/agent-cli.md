@@ -1,8 +1,8 @@
 # Use ToolDrawer from a terminal or an agent
 
-ToolDrawer runs seven of the eight website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all eight tools in Claude or ChatGPT.
+ToolDrawer in this checkout runs all eight website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all eight tools in Claude or ChatGPT.
 
-Add Captions is available on the website and in hosted panels only. This page describes 0.9.0 or later. An older copy lacks some commands:
+The development build adds `add-captions` and local MCP `add_captions` after npm 0.9.0. Check `tooldrawer schema add-captions` before using it. An older copy lacks some commands:
 
 | | npm 0.8.1 (checked December 22, 2026) | 0.9.0 or later |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ npx -y tooldrawer transcribe voiceover.wav --json
 
 ## Which tools are installed?
 
-The website has all seven tools plus Add Captions. Version 0.9.0 or later has the seven tools, plus `batch` (MCP: `run_batch`) for working through a folder. npm 0.8.1 has the first six and no `batch`.
+Published version 0.9.0 has seven tools, plus `batch` (MCP: `run_batch`) for working through a folder. npm 0.8.1 has the first six and no `batch`.
 
 To compare npm with your checkout, run `npx -y tooldrawer@latest list` and `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. In 0.9.0 or later it has eight calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video` and `run_batch`.
 
@@ -315,6 +315,14 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 - **Check the result.** `firstFailure` names the first failed file, its full path, the step and the error code. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
 - **Check captions.** New SRT and VTT files share the preceding media filename. Previously saved captions keep their paths on resume. When `speak` immediately precedes subtitle generation, a verified script supplies the words for narration under 25 seconds. Skipped words, angle brackets or longer recordings trigger ordinary recognition. Check timing and wording before delivery.
 
+## Burn captions into a vertical video
+
+Run `tooldrawer reframe-video input.mp4 -o vertical.mp4`, then `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o finished.mp4 --json`. Play the result to check the words and framing. Desktop Chrome must be able to encode H.264 and AAC. Audio and video are re-encoded.
+
+For stacked speakers, save the reframe command’s `--json --full` output to `framing.json`. Pass `--layout-file framing.json` to Add Captions to center captions on the split. Local MCP accepts the same file as `layoutPath`. For manually chosen layouts, an ordered JSON array of non-overlapping `start`, `end` (seconds) and `layout` ranges also works.
+
+For a folder use `tooldrawer batch clips/ --steps reframe-video,add-captions -o results --json`. For one file, add `--full --json > review.json` to the caption command to keep timed words and SRT text. Correct the text and supply `--words review.json` with the same input timeline to skip recognition. Treat that file as private. Local MCP takes `inputPath`, optional `style`, `color`, `wordsPath`, `outputPath` and `full`.
+
 ## Local tools
 
 Use `npx -y tooldrawer` in place of `tooldrawer` below if you have not installed the package globally. JSON examples show selected fields.
@@ -550,7 +558,7 @@ npx -y tooldrawer cache prepare reframe-video
 npx -y tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
 ```
 
-To run it from this repository, use the [source checkout setup](#edit-video-from-a-source-checkout). `npm run build:video-cli` builds both video tools.
+To run it from this repository, use the [source checkout setup](#edit-video-from-a-source-checkout). `npm run build:video-cli` builds all three video tools.
 
 The command above returns a [short receipt](#short-replies-for-saved-files) with `sceneCount`. Add `--full` for the whole reply, including `scenes`:
 

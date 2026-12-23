@@ -74,7 +74,7 @@ if (opt.summary) {
   process.exit(0);
 }
 
-const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio", "edit_video", "reframe_video", "run_batch"]);
+const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio", "edit_video", "add_captions", "reframe_video", "run_batch"]);
 // An oracle is one command, or a list of commands to run in order.
 const oracleSteps = task => !task.oracle ? [] : Array.isArray(task.oracle[0]) ? task.oracle : [task.oracle];
 

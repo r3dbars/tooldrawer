@@ -133,7 +133,7 @@ describe("MCP calls", () => {
     assert.match(await errorText("video_editor"), /Call edit_video\.$/);
     assert.match(await errorText("reframe-video"), /Call reframe_video\.$/);
     assert.match(await errorText("redact"), /removed after ToolDrawer 0\.6\.0.*tooldrawer@0\.6\.0 redact/);
-    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, reframe_video, run_batch\.$/);
+    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, add_captions, reframe_video, run_batch\.$/);
   });
 
   it("clean_audio accepts offline like the other tools", async () => {
@@ -141,7 +141,7 @@ describe("MCP calls", () => {
   });
 
   it("every tool accepts full as a boolean and nothing else", async () => {
-    for (const name of ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "reframe_video"]) {
+    for (const name of ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video"]) {
       const inputPath = path.join(dir, "gone.file");
       assert.match(await errorText(name, { inputPath, full: true }), /File not found/, name);
       assert.match(await errorText(name, { inputPath, full: "yes" }), /full/, name);

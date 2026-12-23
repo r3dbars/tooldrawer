@@ -14,6 +14,7 @@ import { LOCAL_NAME } from "./shared/connectors.js";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
+  ["add_captions", "add-captions"],
   ["edit_video", "edit-video"],
   ["reframe_video", "reframe-video"],
   ["run_batch", "batch"],
@@ -347,6 +348,21 @@ const COMMAND_HELP = {
     "  -h, --help           Show this help",
   ].join("\n"),
 
+  "add-captions": [
+    "Usage: tooldrawer add-captions <file> [options]",
+    "Burn word-timed English captions into a new MP4 using desktop Chrome (up to 30 minutes).",
+    "  -o, --out <path>     Save as <name>-captioned.mp4 by default",
+    "  --style <name>       highlight (default), karaoke, classic, stack, editorial, solo",
+    "  --color <name>       gold (default), mint, pink, sky, white",
+    "  --layout-file <file> Center captions between speakers in split scenes from Reframe Video JSON",
+    "  --words <file>       Reuse timed words JSON from the same timeline instead of transcribing",
+    "  --offline            Use cached models only",
+    "  --overwrite          Replace an existing output",
+    "  --json               Return a short file receipt",
+    "  --full               Include SRT and timed words with --json for review and reuse",
+    "  -q, --quiet          Suppress progress",
+    "  -h, --help           Show this help",
+  ].join("\n"),
   "edit-video": [
     "Usage: tooldrawer edit-video <file> [options]",
     "",
@@ -508,7 +524,7 @@ const COMMAND_HELP = {
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
     "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, edit-video or",
+    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, add-captions, edit-video or",
     "reframe-video. edit-video downloads about 580 MB and reframe-video about 23 MB, so",
     "each first checks that Chrome here can save an MP4 and stops if not. --skip-check",
     "saves the files anyway, for example to copy the cache to another computer.",
@@ -523,7 +539,7 @@ const COMMAND_HELP = {
     "Check that this machine can run the local tools: Node version, OS and CPU,",
     "a writable model cache, free disk, verified model files per tool, the model",
     "host, and whether the site's /api/status pins the same models as this CLI.",
-    "For edit-video and reframe-video it opens Chrome in the background and asks if it",
+    "For add-captions, edit-video and reframe-video it opens Chrome in the background and asks if it",
     "can save an MP4.",
     "Read-only: it never downloads models or reads your files.",
     "",
@@ -1341,6 +1357,31 @@ async function executeCli(args, io) {
             writeOut(meta ? `${outPath}\n${meta}` : outPath);
           }
         }
+        return EXIT_CODES.OK;
+      }
+
+      case "add-captions": {
+        const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
+          out: { type: "string", short: "o" }, style: { type: "string" }, color: { type: "string" },
+          words: { type: "string" }, "layout-file": { type: "string" }, overwrite: { type: "boolean" }, offline: { type: "boolean" },
+          json: { type: "boolean" }, full: { type: "boolean" },
+          quiet: { type: "boolean", short: "q" }, help: { type: "boolean", short: "h" },
+        } });
+        if (values.help) {
+          writeOut(COMMAND_HELP["add-captions"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        if (positionals.length !== 1) throw inputError("Expected one video file path.", "Usage: tooldrawer add-captions <file>");
+        const { addCaptions } = await import("./tools/edit-video.mjs");
+        const caption = cancelled => addCaptions({
+          inputPath: positionals[0], outputPath: values.out, style: values.style, color: values.color,
+          wordsPath: values.words, layoutPath: values["layout-file"], offline: values.offline, overwrite: values.overwrite, full: jsonMode && values.full,
+          signal: cancelled, onProgress: createProgressLogger(msg => writeErr(msg, values.quiet), values.quiet),
+        });
+        const result = sanitizeJson(await (signal ? caption(signal) : cancelOnSignal(caption)));
+        if (jsonMode) writeSaved("add-captions", result, values.full);
+        else writeOut(result.path);
         return EXIT_CODES.OK;
       }
 

@@ -46,7 +46,7 @@ test("the matrix comes from the surfaces' own code", () => {
   assert.equal(cliForWebTool().cutout, "cutout");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "directory", "cli", "local-mcp"]);
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "upscale")), ["web", "panel", "directory", "cli", "local-mcp"]);
-  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "add-captions")), ["web", "panel", "directory"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "add-captions")), SURFACES);
   // The package edits video in the Chrome it finds, so the video tools have all five surfaces too.
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "edit-video")), ["web", "panel", "directory", "cli", "local-mcp"]);
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "reframe-video")), ["web", "panel", "directory", "cli", "local-mcp"]);

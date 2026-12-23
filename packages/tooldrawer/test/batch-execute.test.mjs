@@ -15,7 +15,7 @@ import { wavHeader } from "../src/shared/encode-wav.js";
 
 delete process.env.TOOLDRAWER_DIAGNOSTICS;
 const MODULE = fileURLToPath(new URL("../src/core/batch-execute.mjs", import.meta.url));
-const EXT = { speak: "wav", transcribe: "srt", cutout: "png", "clean-audio": "wav", upscale: "png", "edit-video": "mp4", "reframe-video": "mp4" };
+const EXT = { speak: "wav", transcribe: "srt", cutout: "png", "clean-audio": "wav", upscale: "png", "edit-video": "mp4", "add-captions": "mp4", "reframe-video": "mp4" };
 const invalid = (message) => ({ code: "invalid_input", message });
 
 async function folder(t) {

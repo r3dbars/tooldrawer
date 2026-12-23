@@ -25,6 +25,7 @@ const FIELDS = {
     pauseCuts: "number", removedSec: "number", inputRmsDb: "number", outputRmsDb: "number",
   },
   upscale: { width: "number", height: "number", detail: "number" },
+  "add-captions": { durationSec: "number", wordCount: "number" },
   "edit-video": {
     originalDurationSec: "number", durationSec: "number", removedSec: "number",
     fillerCuts: "number", pauseCuts: "number", held: "number",

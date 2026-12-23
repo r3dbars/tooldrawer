@@ -238,8 +238,8 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 export const LOCAL_INSTRUCTIONS = [
   "ToolDrawer provides free browser tools on phones and computers as well as local file processing. No account, payment or API key is required.",
   "Use absolute paths for inputs and outputs. Relative paths start in the server's launch folder, which may be a different project from the one open in the client.",
-  "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout, upscale, edit_video and reframe_video. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
-  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak or transcribe times out, repeat the same call to continue it. clean_audio, edit_video and reframe_video start over. If a video call times out, run `tooldrawer edit-video <file>` or `tooldrawer reframe-video <file>` in a terminal, away from the client's time limit. If clean_audio keeps timing out, split a very long recording. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
+  "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout, upscale, edit_video, add_captions and reframe_video. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
+  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak or transcribe times out, repeat the same call to continue it. clean_audio, edit_video, add_captions and reframe_video start over. If a video call times out, run `tooldrawer edit-video <file>`, `tooldrawer add-captions <file>` or `tooldrawer reframe-video <file>` in a terminal, away from the client's time limit. If clean_audio keeps timing out, split a very long recording. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
   "Speech and audio",
   "- speak makes an English voiceover WAV from text with a preset voice. No voice cloning or impersonation. https://tooldrawer.app/voice",
   "- transcribe turns an English recording into text or timed subtitles. No speaker labels or translation. https://tooldrawer.app/transcribe",
@@ -248,6 +248,7 @@ export const LOCAL_INSTRUCTIONS = [
   "- cutout isolates the main subject of a photo as a transparent or solid-background PNG. https://tooldrawer.app/cutout",
   "- upscale adds detail when enlarging a small image up to 3x. https://tooldrawer.app/upscale",
   "Video",
+  "- add_captions burns English captions into a new MP4. Pass the path from reframe_video to caption a vertical copy.",
   "- edit_video cuts filler words and shortens long pauses in a local English video up to 30 minutes and saves a re-encoded H.264/AAC MP4. It needs Google Chrome on a Mac or Windows computer, because Chrome on Linux usually cannot make AAC sound. It downloads about 580 MB once. To choose which words to cut, use https://tooldrawer.app/edit-video in desktop Chrome.",
   "- reframe_video crops a local wide video up to 30 minutes to a vertical 9:16 MP4 (720x1280 or 1080x1920) that follows whoever is speaking. Pass analyzeOnly=true to inspect scenes first, then pass overrides to adjust single scenes or ranges quickly from local cache. It needs Chrome with H.264 encoding and downloads about 23 MB once. Silent video and compatible AAC audio work without an AAC encoder. The choice of speaker can be wrong, so check scenes and watch the result. For a visual preview, use https://tooldrawer.app/reframe-video in desktop Chrome.",
   "Many files",
@@ -303,6 +304,7 @@ export function createMcpServer({
     "clean-audio": ["clean-audio", "Choose your speech recording, compare Original and Cleaned, then save the WAV."],
     cutout: ["cutout", "Choose a photo, inspect the subject edges and save the transparent PNG."],
     upscale: ["upscale", "Choose a small image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check fine edges at 100% and save the enlarged PNG."],
+    "add-captions": ["add-captions", "Choose an English video in desktop Chrome, review the words and save the captioned video."],
     "edit-video": ["edit-video", "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB."],
     "reframe-video": ["reframe-video", "Use desktop Chrome. Choose a wide video up to 30 minutes, play the vertical preview, change any scene that follows the wrong person and save the video. The first use downloads about 23 MB."],
   };
@@ -738,7 +740,7 @@ export function createMcpServer({
       description:
         "Cut filler words and shorten long pauses in a local English talking-head video and save a re-encoded H.264/AAC MP4. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or upload needed. " +
-        "Use it for updates, interviews and lessons up to 30 minutes. Not for cutting chosen words, captions or music. For vertical crop use reframe_video. For audio use clean_audio. " +
+        "Use it for interviews and lessons up to 30 minutes. Not for cutting chosen words, captions or music. For vertical crop use reframe_video. For captions use add_captions. For audio use clean_audio. " +
         "Made for Mac and Windows; Chrome on Linux usually lacks AAC. Needs Google Chrome installed. The first call downloads ~580 MB once; the video is never uploaded. " +
         "If a long video times out, run `tooldrawer edit-video` in a terminal: repeats start over. Large frames may shrink; HDR becomes SDR. " +
         "Writes <name>-edited.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path and cut counts. Pass path to transcribe for subtitles.",
@@ -786,6 +788,33 @@ export function createMcpServer({
     }),
   );
 
+  server.registerTool(
+    "add_captions",
+    {
+      title: "Add Captions",
+      _meta: { "tooldrawer.app/composition": compositionFor("add-captions") },
+      description: "Burn word-timed English captions into a new local MP4. Use it after reframe_video to highlight each spoken word. " +
+        "Use desktop Chrome with H.264/AAC for videos up to 30 minutes. The first call downloads about 547 MB unless wordsPath is supplied. " +
+        "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. Returns the saved path, duration and word count. Full results include the spoken words.",
+      inputSchema: z.strictObject({
+        inputPath: z.string().trim().min(1).optional().describe("Local MP4, MOV or WebM path."),
+        outputPath: z.string().trim().min(1).optional().describe("Default path is <name>-captioned.mp4."),
+        layoutPath: z.string().trim().min(1).optional().describe("Optional path to full Reframe Video JSON to center captions between stacked speakers."),
+        wordsPath: z.string().trim().min(1).optional().describe("Optional path to timed words JSON from the same timeline."),
+        style: z.enum(["highlight", "karaoke", "classic", "stack", "editorial", "solo"]).optional().describe("Caption appearance (default highlight)."),
+        color: z.enum(["gold", "mint", "pink", "sky", "white"]).optional().describe("Accent color (default gold)."),
+        overwrite: z.boolean().optional().describe("Allow replacing an existing output file (default false)."),
+        offline: z.boolean().optional().describe("Use cached models only."),
+        full: FULL_RESULT,
+      }),
+      annotations: WRITE_LOCAL_ANNOTATIONS,
+    },
+    measured("add-captions", async (args, { signal, onProgress }) => enqueueInference(async () => {
+      const result = await jobs.run("add-captions", args, { signal, onProgress });
+      return toolReply("add-captions", result, "video/mp4", { full: args.full });
+    }, signal)),
+  );
+
   // reframe_video (wide to vertical in a headless Chrome)
   const reframeOverrideSchema = z.strictObject({
     scene: z.number().int().min(1).optional()
@@ -813,7 +842,7 @@ export function createMcpServer({
         "Crop a local wide video to vertical 9:16 so it follows whoever is speaking, and save a new H.264/AAC MP4 (720x1280 or 1080x1920). " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. " +
         "Use it for interviews, podcasts and calls up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from the local cache. " +
-        "Not for photos, trimming or captions. To cut fillers or pauses first use edit_video. " +
+        "Not for trimming. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
         "Needs Google Chrome installed. The first call downloads ~23 MB. The video is never uploaded. " +
         "The choice of speaker can be wrong. Watch the result and use full=true to see each scene. " +
         "Writes <name>-vertical.mp4 beside the input unless overwrite=false blocks it or analyzeOnly=true, and returns path, size, counts, bytes and sha256 (or full scenes with analyzeOnly=true or full=true).",

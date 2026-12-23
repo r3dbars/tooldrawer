@@ -15,7 +15,7 @@ import { qaHeaders } from "./diagnostics.mjs";
 import { EXIT_CODES, inputError } from "./errors.mjs";
 import { PREPARE_TARGETS } from "./prepare.mjs";
 import { reframeCacheStatus } from "./reframe-assets.mjs";
-import { VIDEO_FILES, VIDEO_MODELS } from "./video-assets.mjs";
+import { CAPTION_FILES, VIDEO_FILES, VIDEO_MODELS } from "./video-assets.mjs";
 import { MIN_NODE, compareVersions } from "../version.mjs";
 
 export const DEFAULT_SITE = "https://tooldrawer.app";
@@ -24,7 +24,7 @@ export const SUPPORTED_PLATFORMS = ["darwin-arm64", "linux-x64", "linux-arm64", 
 const NPM_LATEST = "https://registry.npmjs.org/tooldrawer/latest";
 const GB = 1024 ** 3;
 const DEFAULT_VOICE_FILE = "voices/af_heart.bin";
-const VIDEO_TOOLS = "edit-video and reframe-video";
+const VIDEO_TOOLS = "edit-video, add-captions and reframe-video";
 const VIDEO_MB = Math.round(VIDEO_MODELS.reduce((sum, { bytes }) => sum + bytes, 0) / 1e7) * 10;
 
 // SHA-256 of the lock's compact JSON; /api/status reports the same digest.
@@ -185,16 +185,22 @@ export async function runDoctor({
   tools.push({ tool: "clean-audio", model: null, status: "bundled", files: 0, verified: 0 });
   // Hashing every Edit Video model would read about half a gigabyte, so this
   // looks for files of the right size. The tool checks each hash as it loads.
-  let found = 0;
-  for (const [model, file] of VIDEO_FILES) {
-    if (await findAsset(model, file, { preferCompact: false, sizeOnly: true }).catch(() => null)) found++;
+  let found = 0, captionCount = 0;
+  for (const entry of VIDEO_FILES) {
+    const [model, file] = entry;
+    if (await findAsset(model, file, { preferCompact: false, sizeOnly: true }).catch(() => null)) {
+      found++;
+      if (CAPTION_FILES.includes(entry)) captionCount++;
+    }
   }
+  tools.push({ tool: "add-captions", model: null, status: captionCount === CAPTION_FILES.length ? "ready" : "missing",
+    files: CAPTION_FILES.length, verified: null, found: captionCount });
   tools.push({ tool: "edit-video", model: null, status: found === VIDEO_FILES.length ? "ready" : "missing",
     files: VIDEO_FILES.length, verified: null, found });
   const reframe = (await reframeStatus()).files, saved = reframe.filter(file => file.cached).length;
   tools.push({ tool: "reframe-video", model: null, status: saved === reframe.length ? "ready" : "missing",
     files: reframe.length, verified: null, found: saved });
-  const videoMb = { "edit-video": VIDEO_MB, "reframe-video": Math.round(reframe.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6) };
+  const videoMb = { "add-captions": 547, "edit-video": VIDEO_MB, "reframe-video": Math.round(reframe.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6) };
   const missing = tools.filter(t => t.status === "missing");
   // The video tools' models come from their publishers, not from the model host below.
   const needsHost = missing.some(t => !Object.hasOwn(videoMb, t.tool));
@@ -308,7 +314,7 @@ export function formatDoctor(report) {
       : `${t.tool}: ${t.verified} of ${t.files} model files verified`));
   }
   lines.push(line(c.video.status, c.video.canReframeAac
-    ? "Chrome lacks the AAC encoder for edit-video. reframe-video can copy compatible AAC sound or save a silent video."
+    ? "Chrome lacks the AAC encoder for edit-video and add-captions. reframe-video can copy compatible AAC sound or save a silent video."
     : `${VIDEO_TOOLS}: Google Chrome ${CHROME_TEXT[c.video.chrome]}`));
   lines.push(line(c.network.status, c.network.status === "skipped" ? `Model host ${c.network.host}: skipped (--offline)`
     : `Model host ${c.network.host}${c.network.status === "ok" ? " reachable" : " unreachable"} (${c.network.ms} ms)`));

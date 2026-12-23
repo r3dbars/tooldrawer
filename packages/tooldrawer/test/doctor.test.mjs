@@ -93,10 +93,10 @@ describe("doctor checks", () => {
     assert.equal(c.cache.writable, true);
     assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
     assert.deepEqual(c.models.tools.map(t => t.tool),
-      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "edit-video", "reframe-video"]);
+      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "add-captions", "edit-video", "reframe-video"]);
     assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
     assert.deepEqual(c.video, { status: "ok", chrome: "ready" });
-    assert.match(formatDoctor(report), /\[ok {2}\] edit-video and reframe-video: Google Chrome can save an H\.264\/AAC MP4/);
+    assert.match(formatDoctor(report), /\[ok {2}\] edit-video, add-captions and reframe-video: Google Chrome can save an H\.264\/AAC MP4/);
     assert.equal(c.network.status, "ok");
     assert.equal(c.site.status, "ok");
     assert.equal(c.site.manifest_match, true);
@@ -168,7 +168,7 @@ describe("doctor checks", () => {
     assert.equal(cached.exitCode, EXIT_CODES.OK);
     assert.deepEqual(cached.checks.video, { status: "warn", chrome: "no_mp4" });
     assert.equal(cached.checks.models.status, "ok", "the files are there all the same");
-    assert.match(formatDoctor(cached), /\[warn\] edit-video and reframe-video: Google Chrome cannot save an H\.264\/AAC MP4/);
+    assert.match(formatDoctor(cached), /\[warn\] edit-video, add-captions and reframe-video: Google Chrome cannot save an H\.264\/AAC MP4/);
 
     const empty = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));
     for (const tool of ["edit-video", "reframe-video"]) {

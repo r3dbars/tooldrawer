@@ -156,7 +156,7 @@ test("the terminal and agent examples produce the same recording", () => {
   assert.match(html, /Play <code>hello\.wav/);
   for (const id of Object.keys(websiteApps)) {
     if (id === "add-captions") {
-      assert.equal(LOCAL_TOOLS.some(t => t.id === id), false);
+      assert.ok(NOT_ON_NPM.includes(id));
       continue;
     }
     const cli = id === "voice" ? "speak" : id;

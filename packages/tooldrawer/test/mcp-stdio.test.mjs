@@ -17,6 +17,7 @@ const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url)
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
 const EXPECTED_TOOLS = [
+  "add_captions",
   "clean_audio",
   "cutout",
   "edit_video",
@@ -242,7 +243,7 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 8 expected MCP tools with valid input schemas", async () => {
+  it("lists all 9 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(t => t.name), [...LOCAL_TOOLS.map(t => t.mcpName), "run_batch"]);
     const names = tools.map((t) => t.name).sort();
@@ -256,7 +257,7 @@ describe("tooldrawer stdio MCP server", () => {
       assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
       // These six stdio tools accept {} for browser guidance. The CLI still
       // requires an input file and every other schema requirement stays intact.
-      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "reframe_video"].includes(tool.name);
+      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video"].includes(tool.name);
       const required = [...(expected.required ?? [])];
       if (browserOnly) assert.ok(required.includes("inputPath"), tool.name);
       assert.deepEqual([...(actual.required ?? [])].sort(),
@@ -468,6 +469,36 @@ describe("tooldrawer stdio MCP server", () => {
     assert.equal((await run()).structuredContent.failed, 1);
     assert.deepEqual(await pngs(), [enlarged]);
     assert.equal((await stat(saved)).mtimeMs, before.mtimeMs, "the retry starts from the saved step");
+  });
+
+  it("runs add_captions and reuses timed words", async t => {
+    const { videoBlocker, parseMp4 } = await import("../../../tests/local-package/video.mjs");
+    const { checkVideoSupport } = await import("../src/core/video-support.mjs");
+    const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
+    if (blocker) return t.skip(blocker.reason);
+    const { existsSync } = await import("node:fs");
+    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    const { spawnSync } = await import("node:child_process");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
+    const inputPath = path.join(tmpDir, "Caption sample.mp4");
+    makeEditVideo(inputPath);
+    const captioned = await callToolOk(client, "add_captions", { inputPath, full: true });
+    const { words, wordCount, durationSec } = captioned.data;
+    assert.ok(wordCount > 0 && words.length === wordCount);
+    assert.match(captioned.data.srt, /00:00:.* --> 00:00:/);
+    const layoutPath = path.join(tmpDir, "framing.json");
+    await writeFile(layoutPath, JSON.stringify({ scenes: [{ start: 0, end: durationSec, layout: "split" }] }));
+    assert.ok(Math.abs(parseMp4(await readFile(inputPath)).durationSec - durationSec) < 0.2);
+    assert.equal(sha256Hex(await readFile(captioned.data.path)), captioned.data.sha256);
+    const wordsPath = path.join(tmpDir, "review.json");
+    await writeFile(wordsPath, JSON.stringify({ words }));
+    const restyled = await callToolOk(client, "add_captions", {
+      inputPath, wordsPath, layoutPath, style: "classic", offline: true, outputPath: path.join(tmpDir, "classic.mp4"),
+    });
+    assert.equal(restyled.data.wordCount, wordCount);
+    assert.equal(restyled.data.words, undefined);
+    assert.notEqual(restyled.data.sha256, captioned.data.sha256);
   });
 
   it("runs edit_video and transcribes its saved MP4", async t => {

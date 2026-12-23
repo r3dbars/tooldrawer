@@ -31,7 +31,7 @@ const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 10, "/mcp/claude": 10, local: 7 };
+const COUNTS = { "/mcp": 10, "/mcp/claude": 10, local: 8 };
 
 test("the signed-in review tables include every hosted media tool", () => {
   for (const [file, heading] of [["directory-acceptance.md", "| Panel | Call |"], ["connector-submission.md", "| App and expected call | Prompt |"], ["connector-submission.md", "| # | Call | Prompt |"]]) {
@@ -200,7 +200,7 @@ test("every page that offers the local video command says it can't cut chosen wo
   assert.ok(entry.localRecipe.check.includes(scope) && entry.howToOpen.includes(scope));
 });
 
-test("agents find batch and Reframe Video with their first version, and no local Add Captions", { skip: !generated && "run npm run build:ui first" }, async () => {
+test("agents find batch and Reframe Video with their first version, and distinguish development captions from npm", { skip: !generated && "run npm run build:ui first" }, async () => {
   for (const page of ["/llms.txt", "/llms-full.txt"]) {
     const text = await (await get(page)).text();
     assert.match(text, /`reframe-video [^`]+` \(0\.9\.0 or later\)/, page);
@@ -225,7 +225,10 @@ test("agents find batch and Reframe Video with their first version, and no local
   const skills = (await (await get("/.well-known/agent-skills/index.json")).json()).skills.map((skill) => skill.url);
   for (const page of ["/llms.txt", "/llms-full.txt", "/tools.json", "/add-captions.md", "/edit-video.md", "/reframe-video.md", "/install.md", ...skills]) {
     const text = await (await get(page)).text();
-    assert.doesNotMatch(text, /tooldrawer(?:@latest)? (?:schema |cache prepare )?add-captions|--steps [^\s`"]*add-captions|"steps":\[[^\]]*add-captions/, page);
+    if (page.endsWith("/tooldrawer/SKILL.md")) {
+      assert.match(text, /tooldrawer add-captions .*development build/);
+      assert.doesNotMatch(text, /npx .*tooldrawer add-captions/);
+    } else assert.doesNotMatch(text, /tooldrawer(?:@latest)? (?:schema |cache prepare )?add-captions|--steps [^\s`"]*add-captions|"steps":\[[^\]]*add-captions/, page);
     if (/\brun_batch\b|tooldrawer batch|td batch/.test(text)) assert.match(text, /0\.9\.0/, `${page} names the first version with batch`);
   }
   assert.equal((await (await get("/tools.json")).json()).tools.find((tool) => tool.id === "add-captions").cliCommand, undefined);
