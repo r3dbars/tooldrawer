@@ -24,6 +24,12 @@ export const websiteIntros = Object.freeze({
   "reframe-video": "Turn a wide video into a vertical one that follows the speaker.",
 });
 
+// The catalog describes each tool as it runs in chat and in the terminal. The website's
+// upscaler is a larger model, so the website has its own facts for it.
+export const websiteFacts = Object.freeze({
+  upscale: { model: "Real-ESRGAN General x4v3", size: "8 MB", tagline: websiteIntros.upscale },
+});
+
 export const websiteArt = id => `<img alt="" width="60" height="42" src="/art/tools/${id}.svg">`;
 
 export function websiteIcon(id) {

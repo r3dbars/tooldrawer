@@ -7,7 +7,7 @@ import { DOWNLOAD_SIZE, DRAWERS } from "../src/tools/drawers.js";
 import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "../src/tools/limits.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { websiteFacts } from "../src/worker/site-tools.js";
+import { websiteFacts } from "../src/website.js";
 import { guides, guideFacts, VOICE_COUNT } from "../src/guides.js";
 import { SEARCH_PAGES } from "../src/search-pages.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
@@ -61,6 +61,7 @@ test("the website says 4× and its own model, and chat and the terminal keep 3×
   assert.ok(docs.includes(tagline) && docs.includes(model) && docs.includes("On the website, Image Upscaler enlarges up to 4×."));
   const entry = (await get("/tools.json", "json")).tools.find(tool => tool.id === "upscale");
   assert.deepEqual([entry.model, entry.size, entry.tagline, entry.web], [model, size, tagline, web]);
+  for (const path of ["/tools.json", "/llms.txt", "/llms-full.txt", "/upscale.md"]) assert.ok((await get(path)).includes(guides.upscale.agentNote), path);
 });
 
 test("published download sizes match the pinned model files", () => {

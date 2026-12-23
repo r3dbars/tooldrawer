@@ -19,7 +19,8 @@ import {
   renderPrivacyPage,
   renderTermsPage,
 } from "./pages.js";
-import { websiteCatalog, websiteFacts } from "./site-tools.js";
+import { websiteFacts } from "../website.js";
+import { websiteCatalog } from "./site-tools.js";
 import { renderToolsPage } from "./tools-page.js";
 import { BRAND } from "./catalog.js";
 import { CLI_SINCE, localBatch, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";

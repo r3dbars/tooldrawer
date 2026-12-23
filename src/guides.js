@@ -1,4 +1,4 @@
-import { websiteApps } from "./website.js";
+import { websiteApps, websiteFacts } from "./website.js";
 import { examples } from "./examples.js";
 import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
@@ -11,7 +11,7 @@ const MODELS = {
   voice: "Kokoro 82M",
   transcribe: "Moonshine Tiny",
   ...Object.fromEntries(DRAWERS.map(d => [d.id, d.model])),
-  upscale: "Real-ESRGAN General x4v3",
+  upscale: websiteFacts.upscale.model,
   "reframe-video": "LR-ASD",
 };
 const LICENSES = {
@@ -97,6 +97,8 @@ export const guides = {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
     input: "Small JPG, PNG or WebP",
     output: "PNG up to 4× the original width and height",
+    // Machine-readable copy only. Name the page: /claude/upscale stops at 3× too.
+    agentNote: "In chat and from a terminal the result is up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
     title: "Image Upscaler | Enlarge a Small Image 4×",
@@ -300,7 +302,7 @@ export function guideFacts(id) {
     ...extra,
     ["Limits", limit],
     ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
-    ["Download", `About ${id === "upscale" ? "8 MB" : DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
+    ["Download", `About ${websiteFacts[id]?.size ?? DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
   ];
 }
 
