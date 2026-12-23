@@ -21,7 +21,7 @@ function synth(ctx, sec, fill, floor) {
 
 export function getAudioContext() {
   if (document.documentElement.dataset.sound !== "on") return null;
-  if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording,.sharing-tab .tab-live:not([hidden])")) return null;
+  if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording")) return null;
   try {
     if (!ac || ac.state === "closed") {
       const Ctx = window.AudioContext || window.webkitAudioContext;

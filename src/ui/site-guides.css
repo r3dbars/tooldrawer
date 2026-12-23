@@ -8,9 +8,6 @@
 .switcher,.dr-name b,.wave .tip,.tb-link,.tb-back,.sb-link,.app .hd #sound[aria-pressed],
 .app .voices summary #v-voiceMeta,
 .app .hw-btn:not(.primary){color:#5421e2}
-.tab-live{background:var(--purple-tint);padding:14px;border-radius:14px}
-.tab-live span{font:600 24px var(--mono);color:var(--purple-ink)}
-.tab-live strong::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#d94915;margin-right:8px}
 /* Secondary reading after the interactive tool. */
 .js-notice {
   max-width: 832px;

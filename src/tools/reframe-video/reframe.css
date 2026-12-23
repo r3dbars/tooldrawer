@@ -638,7 +638,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 }
 @container (max-width: 380px) {
   .rf-cuts { gap: 4px 6px }
-  .rf-badge-word, .rf-tl-badge-word { display: none }
+  .rf-badge-word { display: none }
 }
 
 /* Room for both pictures side by side. The chat panel stays on the phone layout until here too. */

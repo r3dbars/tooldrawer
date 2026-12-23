@@ -168,18 +168,6 @@
     outline-offset: 2px;
     border-radius: var(--control-radius);
   }
-
-  /* Tab capture panel on the YouTube page. */
-  .standalone :is( .tab-live) {
-    background: var(--card-2);
-    border-radius: var(--control-radius);
-  }
-  .standalone :is( .tab-live span) {
-    color: var(--text);
-  }
-  .standalone .tab-live strong::before {
-    background: var(--signal-ink);
-  }
 }
 
 @media screen and (max-width: 560px) {

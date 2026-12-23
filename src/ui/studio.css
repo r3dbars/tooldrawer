@@ -15,12 +15,12 @@
 body:not(.standalone) .studio {
   --panel-height: clamp(540px, 160cqi, 800px);
 }
-.studio :is(.intake, .output, .chapters, .readout, .playback, .checker) {
+.studio :is(.intake, .output, .readout, .playback, .checker) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 15px;
 }
-.studio :empty:is(.output, .chapters, .plot, .output > div:not(.checker)) {
+.studio :empty:is(.output, .plot, .output > div:not(.checker)) {
   display: none;
 }
 .studio :is(button, select, summary, input[type="range"]) {
@@ -93,8 +93,6 @@ body:not(.standalone) .studio {
   letter-spacing: -.01em;
 }
 .pick small + small { margin-top: 3px; font-size: 13px; color: var(--dim) }
-.studio .intake textarea:placeholder-shown:not(:focus) { min-height: 64px; height: 64px }
-.studio .intake textarea + .rail:has(:disabled) { display:none }
 .tx-next {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .tx-next .act {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
 /* A stable input key and a single timeline for both recordings. */
@@ -157,7 +155,6 @@ body:not(.standalone) .studio {
 .studio .round + .timecode {
   margin-left: auto;
 }
-.studio .intake select,
 .studio .rail:has(> .primary) > .studio-btn {
   flex: 1 1 auto;
   margin-left: 0;
@@ -229,13 +226,9 @@ body:not(.standalone) .studio {
     box-shadow: none;
   }
 }
-.studio select.studio-btn {
-  font-size: 16px;
-  background-color: var(--card);
-}
 /* WebKit otherwise draws the native menu at 25px even with a 44px minimum.
    Keep the native picker and give its closed control a full touch target. */
-#v-model, .studio select.studio-btn {
+#v-model {
   -webkit-appearance: none;
   appearance: none;
   min-height: 44px;
@@ -355,69 +348,6 @@ body:not(.standalone) .studio {
   position: absolute;
   inset: 0;
 }
-.studio canvas.redaction {
-  display: block;
-  border-radius: 5px;
-  width: 100%;
-  height: auto;
-  cursor: crosshair;
-  touch-action: pinch-zoom;
-}
-
-.studio .quotes,
-.studio pre {
-  max-height: 300px;
-  overflow: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-color: var(--line-strong) transparent;
-  background: var(--field);
-  border-radius: 14px;
-  border: 1px solid var(--edge);
-}
-.studio table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.studio td {
-  border: 1px solid var(--edge);
-  padding: 0;
-}
-.studio td input:not([type="range"]) {
-  border: 0;
-  border-radius: 0;
-  width: 124px;
-  min-width: 100%;
-  box-shadow: none;
-  background: transparent;
-}
-.studio tr:first-child {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--card-2);
-}
-.studio tr:first-child input {
-  font-weight: 650;
-}
-.studio td:first-child {
-  width: 44px;
-}
-.studio td .studio-btn {
-  padding: 0;
-  font-size: 18px;
-  background: none;
-  box-shadow: none;
-  border: none;
-  color: var(--purple-ink);
-}
-.studio pre {
-  user-select: text;
-  -webkit-user-select: text;
-  padding: 12px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 0;
-}
 .studio :is(audio, video) {
   display: block;
   width: 100%;
@@ -438,72 +368,19 @@ body:not(.standalone) .studio {
   stroke-linecap: round;
   background: var(--field);
 }
-.studio .band {
-  position: absolute;
-  inset-block: 0;
-  background: #ff692426;
-  border-inline: 2px solid var(--signal-ink);
-}
 .studio input[type="number"] {
   flex: 1;
   min-width: 70px;
   padding-inline: 7px;
 }
-.studio .quotes > .studio-btn,
-.studio .quotes > .rail {
-  display: flex;
-  text-align: left;
-  gap: 12px;
-  align-items: center;
-  width: 100%;
-  background: none;
-  border: none;
-  border-radius: 0;
-  border-bottom: 1px solid var(--edge);
-  box-shadow: none;
-  line-height: 1.6;
-  font-weight: 400;
-}
-.studio .quotes > .studio-btn[aria-pressed="true"],
-.studio .quotes > .current {
-  background: var(--purple-tint);
-  color: var(--purple-ink);
-}
-.studio .quotes :is(small, .rail .studio-btn) {
-  font: 13px var(--mono);
-  white-space: nowrap;
-  color: var(--purple-ink);
-  background: none;
-  box-shadow: none;
-  border: 0;
-  padding-inline: 10px;
-}
-.studio .quotes > .studio-btn span {
-  overflow-wrap: anywhere;
-}
-.studio .quotes > .rail:focus-within:not(.current) {
-  background: var(--hover);
-}
-.studio .quotes > .studio-btn[aria-pressed="true"] {
-  box-shadow: inset 3px 0 var(--purple);
-}
-.studio .quotes .note {
-  padding: 0 12px;
-}
 @media (max-width: 560px) {
   .studio .pick { min-height: 152px; padding: 20px 10px }
   .studio .pick strong { font-size:15px; padding-inline:16px }
-  .studio td input:not([type="range"]) { width: 108px; padding-inline: 6px }
   .studio .studio-btn {
     padding-inline: 10px;
   }
   .studio .rail {
     gap: 7px;
-  }
-  .studio .quotes > .studio-btn,
-  .studio .quotes > .rail {
-    gap: 4px;
-    padding-inline: 0;
   }
   /* Pair export actions, leaving a full row for an odd action. */
   .studio .output > .rail:has(> button:nth-child(3)):not(:has(> [aria-pressed], > .note)) {
@@ -517,12 +394,6 @@ body:not(.standalone) .studio {
   .studio .rail:has(> [aria-pressed]) > .studio-btn {
     padding-inline: 6px;
   }
-  .studio .quotes {
-    max-height: clamp(168px, calc(var(--panel-height) * .32), 300px);
-  }
-  .studio .quotes > .studio-btn span {
-    padding-right: 10px;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .studio * {
@@ -531,28 +402,6 @@ body:not(.standalone) .studio {
 }
 .studio .playback {
   gap: 8px;
-}
-.studio .playback .audio-strip {
-  display:grid;
-  grid-template-columns:46px minmax(0,1fr) auto;
-  gap:10px;
-}
-.studio .audio-strip .signal{height:46px}
-.studio .audio-strip .timecode{font-size:12px}
-.studio .chapters .playback + .rail {
-  border-top: 1px solid var(--edge);
-  padding-top: 14px;
-}
-.studio .chapters .playback .rail {
-  display: grid;
-  grid-template-columns: 46px minmax(0, 1fr) auto 56px;
-}
-.studio .chapters .scrub {
-  min-width: 0;
-}
-.studio .chapters .playback button:last-child {
-  width: 100%;
-  padding-inline: 3px;
 }
 .studio .playback .studio-btn.round {
   display: grid;
@@ -598,44 +447,8 @@ body:not(.standalone) .studio {
   height: 100%;
   cursor: ew-resize;
 }
-.studio .trim {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.studio .point {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-  gap: 6px;
-}
-.studio .point small {
-  color: var(--mute);
-  font: 13px var(--mono);
-}
-.studio .point input {
-  font: 17px var(--mono);
-  text-align: center;
-}
-.studio .quotes textarea.cue {
-  box-shadow: none;
-  min-width: 0;
-  flex: 1;
-  resize: vertical;
-  line-height: 1.4;
-  field-sizing: content;
-  overflow-y: auto;
-  min-height: 66px;
-  max-height: 160px;
-  border: 0;
-  background: transparent;
-  padding: 10px 8px;
-}
 .studio .playback audio:not([controls]) {
   display: none;
-}
-.studio :is( .quotes) :focus-visible {
-  outline-offset: -3px;
 }
 .studio .example, .tx .tx-sample {
   text-decoration: none;
@@ -668,17 +481,6 @@ body:not(.standalone) .studio {
   :where(.standalone) .studio .pick { min-height: 124px; padding-block: 14px }
   :where(.standalone) .studio .intake { gap: 10px }
 }
-@container (min-width: 600px) {
-    .studio .intake:has(textarea) {
-      grid-template-columns: 1fr 1fr;
-      gap: 12px 16px;
-    }
-    .studio .intake:has(textarea) .pick { grid-row: 1 / 3; flex-direction: column; gap: 8px; padding: 12px }
-    .studio .intake:has(textarea) textarea.paper { min-height: 105px; height: auto; align-self: stretch }
-    .studio .intake textarea.paper:placeholder-shown { grid-row: 1 / 3; grid-column: 2; height: auto; min-height: 105px }
-    .studio .intake:has(textarea) .example { grid-column: 1 / -1 }
-}
-
 /* A native modal uses the frame as its containing block, outside body padding. */
 .host-save {
   margin: auto;
@@ -706,7 +508,7 @@ body:not(.standalone) .studio {
 }
 .host-save .rail .note { flex-basis: 100%; text-align: left }
 
-/* Shared by Extract and Transcribe. Keep a quote next to its source. */
+/* Speech to Text. Keep a quote next to its source. */
 .quote-review {
   min-width: 0;
   border-top: 1px solid var(--line);
@@ -735,12 +537,6 @@ body:not(.standalone) .studio {
 .quote-result { display: block; font-weight: 650 }
 .quote-context { margin: 6px 0; color: var(--soft); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text }
 .quote-context mark { background: #ffd9a8; color: #1a1426; border-radius: 3px }
- .studio .revision {
-  display:grid; gap:8px; padding:14px; border-radius:14px;
-  background:var(--card); border:1px solid var(--line); box-shadow:var(--raise); text-align:left;
-  line-height:1.5; white-space:pre-wrap;
-}
-.studio .revision strong {color:var(--signal-ink)}
 .studio .photo-preview {display:block;width:100%;height:auto;max-width:540px;justify-self:center;border-radius:14px}
 .studio .photo-range {display:grid;align-items:center;grid-template-columns:66px minmax(0,1fr);gap:12px;min-height:44px}
 .studio .photo-range input {height:44px;margin:0}
