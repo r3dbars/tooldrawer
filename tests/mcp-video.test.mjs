@@ -46,10 +46,10 @@ test("reframe_video names the version and browser its local command needs, and b
     assert.doesNotMatch(note, /batch --help/);
     const single = (await call("find_tool", { query: "make a wide video vertical" }, path)).result.structuredContent;
     assert.doesNotMatch(single.note, /batch --help/);
-    // Add Captions has nothing to run locally, so its reply offers no command at all.
+    // Local captioning ships in 0.10.0.
     const captions = (await call("add_captions", {}, path)).result.structuredContent;
-    assert.equal(captions.localCli, undefined);
-    assert.doesNotMatch(captions.note, /localCli|npx/);
+    assert.equal(captions.localCli, LOCAL_CLI_EXAMPLES["add-captions"]);
+    assert.match(captions.note, /run localCli instead/);
     const found = (await call("find_tool", { query: "make a folder of wide videos vertical" }, path)).result.structuredContent;
     assert.equal(found.readyNow[0].id, "reframe-video");
     assert.match(found.readyNow[0].howToOpen, /0\.9\.0 or later/);

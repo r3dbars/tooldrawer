@@ -78,6 +78,7 @@ test("the Detail slider skips passed positions and Save waits for the one it sho
     return out;
   };
   assert.deepEqual(photo.pixels, expected(1), "opens at full detail");
+  assert.match(shown[2].textContent, /check small text\. Lower Detail if letters change/);
 
   const puts = photo.puts;
   for (const value of ["80", "55", "20", "35"]) {

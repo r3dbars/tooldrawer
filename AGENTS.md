@@ -28,10 +28,10 @@ When delegating product work, include the user outcome and these guide paths in 
 | Clean Up Audio | `clean-audio` | `clean_audio` | `clean-audio` | `src/tools/sound.js` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` | `src/tools/photos.js` |
 | Remove Fillers & Pauses | `edit-video` | `edit_video` | `edit-video` | `src/tools/edit-video.js` |
-| Add Captions | `add-captions` | `add_captions` | none | `src/tools/edit-video/captions.js` |
+| Add Captions | `add-captions` | `add_captions` | `add-captions` | `src/tools/edit-video/captions.js` |
 | Reframe Video | `reframe-video` | `reframe_video` | `reframe-video` | `src/tools/reframe-video.js` |
 
-A command's code is `packages/tooldrawer/src/tools/<command>.mjs`. Its local MCP call has the same name with underscores.
+A command's code is `packages/tooldrawer/src/tools/<command>.mjs` (except `add-captions`, which lives in `edit-video.mjs`). Its local MCP call has the same name with underscores.
 
 These folders have their own short guide: what each file is for, what is generated and which test to run. Read it before you edit there: [src/tools](src/tools/AGENTS.md), [src/ui](src/ui/AGENTS.md), [src/worker](src/worker/AGENTS.md), [packages/tooldrawer](packages/tooldrawer/AGENTS.md), [scripts](scripts/AGENTS.md), [tests](tests/AGENTS.md).
 

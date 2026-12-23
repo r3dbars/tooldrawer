@@ -1,0 +1,38 @@
+/* Everything in the poster is sized in --q and hangs from one line: --rail, the middle of the words the headphones hang on.
+   The words sit a little to the left, so that the band rests on the b and no letter is hidden behind it.
+   --q is the poster unit, or less on a small screen, where the photo would otherwise lie on the small print beside it. */
+.cutout{--q:min(var(--v),(50vw - var(--edge) - 267px)/25.625);--w:calc(51.25*var(--q));--rail:calc(50% - 9.7*var(--q))}
+.cutout h2{position:absolute;left:calc(-.8*var(--q));right:0;top:calc(var(--rail) - 5.2*var(--q));font-size:calc(10.4*var(--q));line-height:1;letter-spacing:-.06em;white-space:nowrap;text-align:center;text-wrap:initial}
+.cutout .hang{position:absolute;left:calc(50% - var(--w)/2);top:calc(var(--rail) - 13.6*var(--q));width:var(--w);height:var(--w);touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.cutout .hang img{width:100%;height:100%;max-width:none}
+/* The letters that bend are a copy, laid over the sentence. The sentence keeps its colour but isn't filled in, so it can still be found and selected. See line.js. */
+.cutout .copied{-webkit-text-fill-color:transparent}
+.cutout .copy{position:absolute;inset:0;-webkit-text-fill-color:currentColor;pointer-events:none;user-select:none;-webkit-user-select:none}
+.cutout .letter{display:inline-block;position:relative;transform-origin:50% 86%}.cutout .letter::before{content:attr(data-letter)}
+/* Taken off, they are in front of everything, so you can see the words through the cut. */
+.cutout .off{z-index:6}.cutout .off .hang{z-index:2}
+/* The small print keeps clear of the photo above it. Its second sentence gets a line of its own where there is height for that. */
+.cutout .foot .small{max-width:17.6em}@media(min-width:700px){.cutout .foot .small span{display:block}}
+.cutout .aside{position:relative}
+/* The link is as tall as a finger, without taking more room. */
+.cutout .foot .go{padding-bottom:10px;margin-bottom:-10px}.cutout .foot .go::after{bottom:9px}
+/* The mouse and the finger don't need this button, so only the keyboard sees it. */
+.cutout .push{position:absolute;right:0;bottom:calc(100% + 14px)}.cutout .push:not(:focus-visible){opacity:0;pointer-events:none}
+/* On squarish screens there is no room beside the photo for the small print, so the photo stays above it. */
+@media(max-width:1340px) and (max-aspect-ratio:3/2){.cutout{--q:min(1vw,(100svh - 252px)/51.25);--rail:calc(88px + 14.55*var(--q))}}
+/* On a phone on its side the whole photo is on the screen, and the small print waits below it. */
+@media(max-height:519px) and (min-aspect-ratio:3/2){.cutout{--q:min(1vw,(100svh - 72px)/51.25);--rail:calc(72px + 14.75*var(--q))}.cutout .pin{min-height:520px}}
+/* Upright screens: the words take two lines, and the headphones hang from the tail of the g. --rail is the foot of the second line.
+   Words and photo together are 124.4 units tall, 27 of them above the rail. --room is the space for them: under the shade of the header (--head)
+   and above the small print (--foot). --q is as wide as the screen, or less if they don't fit. Of what is left over, most goes above them.
+   The words are in front, until somebody takes the headphones off. */
+@media(max-aspect-ratio:1/1){
+.cutout{--head:100px;--foot:112px;--room:calc(100svh - var(--head) - var(--foot) - clamp(20px,5.2svh,64px));--q:min(1vw,var(--room)/124.4);--w:calc(104*var(--q));--rail:calc(var(--head) + 27*var(--q) + .6*(var(--room) - 124.4*var(--q)))}
+.cutout h2{left:calc(1.7*var(--q));top:calc(var(--rail) - 27.97*var(--q));font-size:calc(15.2*var(--q));line-height:.92;z-index:1;pointer-events:none}.cutout h2 .line{display:block}
+.cutout .hang{left:calc(50% - var(--w)/2 - .5*var(--q));top:calc(var(--rail) - 6.5*var(--q))}
+}
+/* The small print stays clear of the scissors, which lie on the edge of the photo with their handles to the right. */
+@media(max-width:699px){.cutout{--foot:150px}.cutout .foot .small{max-width:380px}.cutout .push{left:0;right:auto}}
+@media(prefers-reduced-motion:reduce){.cutout .push{display:none}}
+/* Without 3D nothing moves, so there is nothing to hold still for. */
+.flat .cutout{height:auto}

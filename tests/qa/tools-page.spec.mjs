@@ -24,15 +24,13 @@ test("@site @mobile tool menu shows only matching artwork and tool names", async
 });
 
 test("@site @mobile all tools is reachable after the demos and from the homepage", async ({ page }) => {
-  await page.goto("/#show-upscale");
-  // The homepage opens the list in place. Its link is /tools for a new tab or a page without scripts.
-  const link = page.getByRole("link", { name: "Browse all tools" });
-  await expect(link).toHaveAttribute("href", "/tools");
-  await link.tap();
-  const chooser = page.locator("#drawerSheet");
-  await expect(chooser).toBeVisible();
-  await expect(chooser.getByRole("searchbox")).not.toBeFocused();
-  await chooser.locator('.dr-item[data-tool="transcribe"]').tap();
+  await page.goto("/#second");
+  await expect(page.locator("footer a[href='/tools']")).toHaveText("All tools");
+  await page.locator("#pull").tap();
+  await expect(page.locator("#pull")).toHaveAttribute("aria-expanded", "true");
+  const transcribe = page.locator('#drawer a[href="/transcribe"]');
+  await expect(transcribe).toBeInViewport();
+  await transcribe.tap();
   await expect(page.getByRole("main")).toHaveAttribute("data-panel", "transcribe");
   await page.setViewportSize({width: 1280, height: 900});
   await page.goto("/tools");
@@ -42,7 +40,7 @@ test("@site @mobile all tools is reachable after the demos and from the homepage
   await expect(page).toHaveURL("/");
 });
 
-test("@site directory lists just the seven homepage tools with their artwork", async ({ page }) => {
+test("@site directory lists all website tools with their artwork and website output sizes", async ({ page }) => {
   await page.goto("/tools");
   const cards = page.locator(".tool:visible");
   await expect(cards).toHaveCount(live.length);
@@ -56,7 +54,10 @@ test("@site directory lists just the seven homepage tools with their artwork", a
     const tool = byPath.get(path);
     expect(tool).toBeTruthy();
     expect(name).toBe(websiteApps[tool.id] || tool.name);
-    expect(copy).toBe(tool.tagline);
+    if (tool.id === "upscale") {
+      expect(copy).toBe("Enlarge a small photo to four times its size.");
+      expect(tool.tagline).toBe("Enlarge a small photo to three times its size.");
+    } else expect(copy).toBe(tool.tagline);
     expect(icon).toBe("/art/tools/" + tool.id + ".svg");
     byPath.delete(path);
   }

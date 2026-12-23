@@ -105,7 +105,7 @@ export const guides = {
     steps: [
       "Choose a small photo or try the sample.",
       "Drag the divider to compare the original on the left with the enhanced image on the right. Pinch or use + to zoom, then drag the image to pan.",
-      "Lower Detail if edges look harsh. Keep the full 4× size or set Export width to twice the original width for 2×. Choose Save PNG.",
+      "Lower Detail if edges look harsh or small letters change. Keep the full 4× size or set Export width to twice the original width for 2×. Choose Save PNG.",
     ],
     question: "Will this recover missing details?",
     answer: "The model predicts fine detail. It can introduce outlines or change lettering. Check the original for fine print.",

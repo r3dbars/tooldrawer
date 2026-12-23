@@ -511,7 +511,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     <p>Opening a tool can start its model download. On slow connections or with Data Saver, it waits until you use the tool. Models of 1 GB or more require your permission. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
     </details>
     <details class="topic"><summary id="coding-agents">Use a coding agent</summary>
-    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. With Google Chrome installed, it can also cut ums and long pauses from a video or make it vertical. Version 0.9.0 or later can run the same steps over a whole folder. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.12 or newer.</p>
+    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. With Google Chrome installed, it can also cut ums and long pauses from a video, make it vertical or add captions (0.10.0 or later). Version 0.9.0 or later can run the same steps over a whole folder. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.12 or newer.</p>
     ${DOCS_AGENT_HTML}
     <p><a href="${INSTALL_PATH}">Install guide</a> for VS Code, Cursor, Windsurf and OpenClaw, a first test and the list of local tools.</p>
     </details>

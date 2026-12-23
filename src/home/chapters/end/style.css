@@ -1,0 +1,179 @@
+/* The footer is the bottom edge of this poster. The part that holds still is shorter than the screen by the height of the footer, so when
+   the page ends the footer slides in underneath and nothing above it moves. */
+.end{
+  --foot:92px; /* the height of the footer, kept exact by page.js */
+  --w:calc(100vw - 2*var(--edge)); /* the big name: how wide it is, how tall, and how much room is under it */
+  --tall:calc(var(--w)*.1272);
+  --under:clamp(34px,14svh - 62px,80px);
+  --big:calc(6.100*var(--v)); /* the headline: its size, and the room above it */
+  --shade:102px; /* so far down the header darkens what is under it, and the button has to stay clear of that */
+  --top:clamp(max(94px,var(--shade) + 25px - var(--big)/2),13svh,168px);
+}
+.end>.pin{height:calc(100svh - var(--foot));min-height:calc(520px - var(--foot))}
+.end:has(>.pin){height:calc(100svh*(1 + var(--hold)) - var(--foot))}
+
+/* The headline, and the button at the end of the same line. On a phone the footer doesn't fit and pushes the poster up. As long as nothing
+   stands under the headline it holds on to its place (.held, see page.js). */
+.end .above{
+  position:absolute;left:var(--edge);right:var(--edge);top:0;bottom:calc(var(--under) + var(--tall) + 24px);
+  display:flex;justify-content:space-between;gap:16px 24px;pointer-events:none;
+}
+.end :is(h2,.do){margin-top:var(--top);pointer-events:auto}
+.end.held :is(h2,.do){position:sticky;top:var(--top)}
+.end h2{font-size:var(--big);white-space:nowrap}
+.end .do{align-self:flex-start;height:var(--big);display:flex;align-items:center;gap:24px}
+.end .do .small{white-space:nowrap}
+/* Not there yet. The Tab key and a screen reader can find it, but nobody sees it or presses it by accident. */
+.end .off{opacity:0;pointer-events:none}
+
+/* Both labels sit in one place and take turns, so the button never changes size. Once the tools are out they matter more than the button,
+   so it goes quiet. The label and the front change in the same moment, or for a while nobody could read it. */
+.end .toggle{display:inline-grid;place-items:center;transition:translate .22s var(--ease),box-shadow .22s var(--ease)}
+.end .toggle span{grid-area:1/1}
+.end .toggle:not([aria-expanded=true]) span:last-child,
+.end .toggle[aria-expanded=true] span:first-child{visibility:hidden}
+.end .toggle[aria-expanded=true]{background:var(--panel2);color:var(--ink)}
+@media(hover:hover){.end .toggle[aria-expanded=true]:hover{background:#22242c}}
+
+/* Eight places in a row, halfway between the headline and the open drawer. The tools themselves are on the stage behind the page. On a low
+   screen their size is a share of the room there is (cqh), so they never touch anything. */
+.end ul{
+  position:absolute;left:var(--edge);right:var(--edge);
+  top:calc(var(--top) + var(--big));bottom:calc(var(--under) + var(--tall)*1.250);
+  display:grid;grid-template-columns:repeat(8,1fr);align-content:center;container-type:size;
+}
+.end li a{display:block;text-align:center;border-radius:10px;scroll-margin-top:var(--top)}
+.end li i{display:block;height:min(10.400*var(--v),48cqh)}
+.end li a>span{
+  display:block;margin-top:calc(1*var(--v));text-wrap:balance;
+  font-size:clamp(15px,1.110vw,24px);line-height:1.200;letter-spacing:-.015em;font-weight:560;
+  text-decoration:underline 1px transparent;text-underline-offset:.25em;
+}
+@media(hover:hover){.end li a:hover>span{text-decoration-color:currentColor}}
+/* A finger can't point, so there the names say that they are links. The tool that is touched answers by itself, without the browser's
+   blue box. */
+@media(hover:none){.end li a>span{text-decoration-color:#ffffff47}}
+.end :is(.toggle,.logo,li a){-webkit-tap-highlight-color:transparent}
+
+/* The big name. It is drawn by the stage while it is made of dots, and by this picture once it is solid. It goes from edge to edge, unless
+   the screen is so low that it would push the rest together. The r ends a little before the picture does (.61% of it), hence the two odd
+   numbers. */
+.end .logo{
+  position:absolute;left:var(--edge);right:calc(var(--edge) - var(--w)*.0061);bottom:var(--under);
+  max-width:calc(var(--w)*1.0061);aspect-ratio:1336/170;color:#fff;
+}
+.end .logo svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.end .logo .stack{display:none}
+
+/* Side by side on one line, "Clean Up Audio Background Remover Image Upscaler" reads as one long name, so the middle one takes two lines.
+   On a narrow screen they all do. */
+.end [data-is=cutout] br{display:inline}
+@media(max-width:1099px) and (min-width:700px) and (min-aspect-ratio:1/1){.end li br{display:inline}}
+@media(max-height:700px) and (min-aspect-ratio:1/1){.end{--big:calc(5*var(--v))}}
+
+/* On a very large screen the button would look lost next to a headline of this size. */
+@media(min-width:2000px){
+  .end .do .btn{min-height:64px;padding:0 30px;border-radius:17px;font-size:20px}
+  .end .do .small{font-size:18px}
+}
+
+/* A phone on its side, or a very low window. There is no height to spare, so everything moves closer together and the whole poster still
+   fits. */
+@media(max-height:519px) and (min-aspect-ratio:1/1){
+  .end{--w:min(100vw - 2*var(--edge),205svh);--under:18px;--big:9svh;--top:clamp(var(--shade) + 22px - var(--big)/2,25.600svh,110px)}
+  .end>.pin{min-height:calc(320px - var(--foot))}
+  .end .do .btn{min-height:44px;padding:0 18px}
+  .end ul{
+    left:10px;right:10px;top:calc(var(--top) + var(--big) + 6px);
+    grid-template-columns:repeat(3,1fr) 1.200fr 1fr 1.360fr 1fr 1fr;column-gap:clamp(4px,4.500vw - 24px,16px);
+  }
+  .end li i{height:46cqh}
+  .end li a>span{margin-top:4px;font-size:13px;line-height:1.150}
+  .end li small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:950px){.end li br{display:inline}}
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:600px){
+  .end .do{gap:12px}
+  .end .do .small{font-size:13px}
+  .end .do .btn{padding:0 14px;font-size:15px}
+  .end ul{grid-template-columns:repeat(3,1fr) 1.300fr 1fr 1.600fr 1fr 1fr;column-gap:4px}
+}
+
+/* A screen that is taller than it is wide: the name on two lines, two rows of four, and the button right above the name. */
+@media(max-aspect-ratio:1/1){
+  .end{
+    --w:min(100vw - 2*var(--edge),max(157svh - 823px,64svh));--tall:calc(var(--w)*.4296);--under:clamp(28px,4.700svh,64px);
+    --top:clamp(84px,10.200svh,130px);--big:calc(10.300*var(--v));
+  }
+  .end .above{flex-direction:column}
+  .end .line{flex:1}
+  .end.held .do{position:static}
+  .end .do{margin:0;height:auto;align-self:stretch;flex-direction:row-reverse;justify-content:flex-end}
+  .end ul{
+    top:calc(var(--top) + var(--big));bottom:calc(var(--under) + var(--tall) + 76px);
+    grid-template-columns:repeat(4,1fr);row-gap:min(5*var(--v),5%);
+  }
+  .end li i{height:min(24*var(--v),28cqh)}
+  .end .logo{aspect-ratio:852/366;right:calc(var(--edge) - var(--w)*.0096);max-width:calc(var(--w)*1.0096)}
+  .end .logo svg{display:none}
+  .end .logo .stack{display:block}
+}
+
+/* The three video tools need a computer. On a phone or a tablet a screen reader says so at each of them, and it is written once, under a
+   line that holds the three together. */
+@media(max-width:699px) and (max-aspect-ratio:1/1),(min-width:700px) and (min-height:520px) and (hover:none) and (pointer:coarse){
+  .end li small{display:block;margin-top:2px;font-size:14px;line-height:1.200;color:var(--dim)}
+  .js:not(.flat) .end :is([data-is=fillers],[data-is=reframe]) small{
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+  }
+  .js:not(.flat) .end [data-is=captions]{position:relative}
+  .js:not(.flat) .end [data-is=captions] small{
+    position:absolute;top:100%;left:calc(-100% + 12px);right:calc(-100% + 12px);margin-top:10px;pointer-events:none;
+  }
+  .js:not(.flat) .end [data-is=captions] small::before{
+    content:"";display:block;height:5px;margin-bottom:6px;border:solid var(--faint);border-width:0 1px 1px;
+  }
+}
+
+/* A phone. The footer is too tall to fit under the poster, so it doesn't take part. */
+@media(max-width:699px){.end{--foot:0px;--shade:90px}}
+@media(max-width:699px) and (max-aspect-ratio:1/1){
+  .end{--w:min(100vw - 2*var(--edge),max(130svh - 478px,220px))}
+  .end .do{flex-direction:column;align-items:stretch;gap:12px}
+  .end ul{
+    left:10px;right:10px;bottom:calc(var(--under) + var(--tall) + 112px);padding-bottom:28px;
+    grid-template-columns:80fr 102fr 92fr 92fr;
+  }
+  .end li i{height:min(24*var(--v),26cqh)}
+  .end li a>span{font-size:clamp(13px,3.700vw,17px);letter-spacing:-.025em}
+  .end li small{font-size:13px}
+  .js:not(.flat) .end [data-is=captions] small{left:calc(-100%*102/92 + 8px);right:calc(-100% + 8px);margin-top:8px}
+}
+/* On the lowest phones the small print has been read by the time the drawer opens, so it leaves its place to the tools. */
+@media(max-width:699px) and (max-height:700px) and (max-aspect-ratio:1/1){
+  .end .do .small{transition:opacity .2s}
+  .end .do:has([aria-expanded=true]) .small{opacity:0}
+  .end ul{bottom:calc(var(--under) + var(--tall) + 88px);padding-bottom:26px}
+}
+
+/* Without the stage nothing can come out of the drawer. The button becomes a link to the list of tools, and their names stand here as a
+   plain list. */
+html:not(.flat).js .end .plain{display:none}
+:is(.flat,html:not(.js)) .end:has(>.pin){height:auto}
+:is(.flat,html:not(.js)) .end>.pin{min-height:520px}
+:is(.flat,html:not(.js)) .end :is(li i,li br,.toggle){display:none}
+:is(.flat,html:not(.js)) .end ul{
+  left:var(--edge);right:var(--edge);grid-template-columns:repeat(4,1fr);gap:0 clamp(16px,2.500vw,56px);
+}
+:is(.flat,html:not(.js)) .end li a{text-align:left;padding:18px 0;border-top:1px solid var(--line);border-radius:0}
+:is(.flat,html:not(.js)) .end li a>span{margin:0;font-size:clamp(16px,1.500vw,26px);text-decoration-color:transparent}
+@media(max-width:699px){
+  :is(.flat,html:not(.js)) .end ul{grid-template-columns:1fr 1fr}
+  :is(.flat,html:not(.js)) .end li a{padding:14px 0}
+}
+
+/* Reduced motion: one screen, and the tools are out already, so there is nothing left to press. */
+@media(prefers-reduced-motion:reduce){
+  .end:has(>.pin){height:auto}
+  .end .toggle{display:none}
+}

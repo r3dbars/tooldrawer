@@ -1,0 +1,41 @@
+.justin{width:min(90%,1160px);margin:auto;padding:clamp(86px,12svh,152px) 0 clamp(60px,10svh,130px)}
+.justin .question{width:100%;min-height:72px;padding:10px 12px 10px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--panel2);border-radius:20px;font-size:clamp(19px,2vw,29px);font-weight:520;letter-spacing:-.045em}
+.justin .question span{display:grid;place-items:center;width:48px;height:48px;background:var(--hot);border-radius:15px;color:var(--bg)}
+.justin .question svg{width:24px;height:24px}
+.justin .question:active span{scale:.94}
+.justin .story{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);align-items:center;gap:5%;margin-top:clamp(12px,2vw,26px)}
+.justin .him{container-type:inline-size;width:100%;max-width:480px;text-align:center;justify-self:center}
+.justin .letter{position:relative;isolation:isolate;color:var(--bg);font-size:clamp(16.5px,1.4vw,20px);letter-spacing:-.015em;line-height:1.43;padding:1.65em 1.85em 1em;overflow-wrap:anywhere}
+.justin .letter::before,.justin .letter::after{content:"";position:absolute;z-index:-1;background:var(--ink)}
+.justin .letter::before{inset:0;clip-path:polygon(18px 0,calc(100% - 18px) 0,calc(100% - 18px) 6px,calc(100% - 6px) 6px,calc(100% - 6px) 18px,100% 18px,100% calc(100% - 18px),calc(100% - 6px) calc(100% - 18px),calc(100% - 6px) calc(100% - 6px),calc(100% - 18px) calc(100% - 6px),calc(100% - 18px) 100%,18px 100%,18px calc(100% - 6px),6px calc(100% - 6px),6px calc(100% - 18px),0 calc(100% - 18px),0 18px,6px 18px,6px 6px,18px 6px)}
+.justin .letter::after{width:30px;height:30px;right:calc(100% - 1px);top:42%;clip-path:polygon(100% 0,100% 100%,0 100%,0 80%,25% 80%,25% 60%,50% 60%,50% 40%,75% 40%,75% 0)}
+.justin .letter p+p{margin-top:.65em}
+.justin .letter em{display:block}
+.justin .gloss{font-size:.85em;color:var(--faint)}
+.justin .links{display:flex;flex-wrap:wrap;column-gap:1.2em;font-weight:560}
+.justin .links a{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline;text-underline-offset:.24em;text-decoration-color:#0a0a0c60}
+.justin .links a:hover{text-decoration-color:var(--hot)}
+@media(max-width:849px){
+  .justin{max-width:560px}
+  .justin .story{grid-template-columns:100%;gap:38px}
+  .justin .question{padding-left:18px;min-height:66px}
+  .justin .letter{padding:1.4em 1.25em .9em}
+  .justin .letter::after{right:22%;top:-29px;rotate:90deg}
+}
+@media(prefers-reduced-motion:reduce){.justin .question{display:none}}
+
+#mascot{position:relative;aspect-ratio:240/222;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#mascot canvas,#mascot img{display:block;position:absolute;image-rendering:pixelated;width:100%;height:auto;left:0;top:0}
+#mascot img{width:86.667%;left:6.667%;top:5.4%}
+#mascot.ready img{display:none}
+#mascot button{position:absolute;border-radius:20%;touch-action:manipulation}
+#mascot button:focus-visible{outline:2px dashed var(--hot);outline-offset:3px}
+#mascot .hello-hit{inset:4% 2% 32% 4%}
+#mascot .fans-hit{inset:68% 18% 2% 18%}
+.justin h2{font-size:14.4cqw;letter-spacing:-.056em;line-height:1.08;margin:3cqw 0 0;font-weight:760}
+.justin h2 span{display:inline;color:var(--hot)}
+.justin .hint{color:#b6b7c3;font-size:15px;line-height:1.4;letter-spacing:-.02em;margin-top:12px}
+.justin .question span{transition:transform .18s ease}
+.justin .question:hover span{transform:translateY(-2px)}
+@media(prefers-reduced-motion:reduce){.justin .question span{transition:none}}
+#mascot:not(.ready) :is(canvas,button),#mascot:not(.ready) ~ .hint{visibility:hidden}

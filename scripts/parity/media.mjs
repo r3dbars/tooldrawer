@@ -84,6 +84,14 @@ export async function readVideo(path) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
+// Per-frame, full-size YUV differences between two H.264 encoders. Only compare
+// files after checking their presentation times. An identical picture has infinite PSNR.
+export async function framePsnr(a, b) {
+  const { stdout } = await exec("ffmpeg", ["-nostdin", "-v", "error", "-i", a, "-i", b,
+    "-filter_complex", "[0:v][1:v]psnr=stats_file=-", "-an", "-f", "null", "-"]);
+  return [...stdout.matchAll(/psnr_avg:([\d.]+|inf)\b/g)].map(([, db]) => db === "inf" ? Infinity : Number(db));
+}
+
 // One moment of a video as gray levels, scaled to `height` rows.
 async function grayAt(path, seconds, height) {
   const { stdout } = await exec("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", path, "-frames:v", "1", "-vf", `scale=-2:${height}:flags=area`,
@@ -227,6 +235,7 @@ export function reframeReportProblems(json, { input, out, bytes, made, original 
   ["width", "height"].forEach((field, i) => expect(json[field] === size[i], field));
   ["originalWidth", "originalHeight"].forEach((field, i) => expect(json[field] === before[i], field));
   expect(near(json.durationSec, made.duration), "durationSec");
+  if (json.analysisCached !== false) problems.push("it reused an earlier analysis, or did not say");
   for (const [field, value] of Object.entries({ shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0 })) expect(json[field] === value, field);
   return problems;
 }
@@ -242,4 +251,17 @@ export async function reframedProblems(c, file, inputs, json) {
 }
 
 // The check for each video tool's saved file.
-export const savedVideoProblems = (c, ...rest) => (c.framing ? reframedProblems : editedProblems)(c, ...rest);
+async function captionProblems(c, file, inputs, json) {
+  const original = await readVideo(join(inputs, c.input.file)), made = await readVideo(file);
+  const problems = [];
+  if (made.tracks !== original.tracks || Math.abs(made.duration - original.duration) > 0.1 ||
+      made.times.length !== original.times.length) problems.push("Captioning changed the tracks, duration or frame count");
+  if (!made.samples.length || made.frames.equals(original.frames)) problems.push("Missing sound or unchanged picture");
+  const bytes = await readFile(file);
+  if (!json || !(json.wordCount > 0) || json.bytes !== bytes.length || json.sha256 !== sha256(bytes) ||
+      !Number.isFinite(json.durationSec) || Math.abs(json.durationSec - made.duration) > 0.1) problems.push("Caption receipt does not describe the saved video");
+  return problems;
+}
+
+export const savedVideoProblems = (c, ...rest) =>
+  (c.tool === "add-captions" ? captionProblems : c.framing ? reframedProblems : editedProblems)(c, ...rest);

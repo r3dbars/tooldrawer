@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
+import { websiteApps } from "../src/website.js";
 import { DESCRIPTION } from "../src/worker/landing.js";
 import { publicAssets } from "./build-output.mjs";
 
@@ -8,11 +9,18 @@ const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + 
 
 test("the homepage describes itself in its heading's and lede's words and keeps the hero short", async () => {
   const html = await (await get("/")).text();
-  const h1 = /<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-  const lede = /<p class="lede-copy">(.*?)<\/p>/.exec(html)?.[1].replace("<br>", "");
-  assert.equal(lede, "Your files stay on your device. No account or installation needed.");
-  assert.equal(h1, "Free AI tools that run on your device.");
-  assert.ok(html.includes(`<title>ToolDrawer | ${h1.slice(0, -1)}</title>`));
+  const h1 = /<h1>(.*?)<\/h1>/.exec(html)?.[1];
+  for (const [hidden, noun] of [["phone", "computer"], ["computer", "phone"]]) {
+    const words = h1.replace(new RegExp('<span class="on-' + hidden + '">.*?</span>'), "").replace(/<[^>]+>/g, "");
+    assert.equal(words, "AI tools for the " + noun + " you already own.");
+  }
+  const lede = /<p class="lede-copy">(.*?)<\/p>/.exec(html)?.[1];
+  assert.match(lede, /Turn a script into a voiceover.*no account.*files stay on your device/);
+  assert.ok(html.includes("<title>ToolDrawer | Free AI tools that run on your device</title>"));
+  assert.doesNotMatch(html, /data:(?:audio|font)|asset:|file:\/\//);
+  for (const [id] of Object.entries(websiteApps)) {
+    assert.ok(html.split('id="tools"')[1].split("</section>")[0].includes('href="/' + id + '"'));
+  }
   assert.equal(DESCRIPTION, "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup, image upscaling and video editing. No account needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + DESCRIPTION + '">'), tag);
@@ -25,9 +33,9 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   assert.ok(html.includes('href="/install#agents"'));
   assert.ok(!html.includes('href="/install#terminal"'));
   assert.doesNotMatch(html, /href="[^"]*demo=1/);
-  const footer = html.split("<footer>")[1].split("</footer>")[0];
+  const footer = html.split('<footer class="ft">')[1].split("</footer>")[0];
   assert.deepEqual([...footer.matchAll(/href="([^"]+)">([^<]+)/g)].map(m => m.slice(1)), [
-    ["/support", "Help"], ["/support#privacy", "Privacy"], ["/support#terms", "Terms"],
+    ["/tools", "All tools"], ["/install", "Install"], ["/support", "Help"], ["/support#privacy", "Privacy"], ["/support#terms", "Terms"],
     ["mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback", "Feedback"],
   ]);
   assert.deepEqual([...html.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),

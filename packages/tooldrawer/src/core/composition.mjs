@@ -45,11 +45,18 @@ const COMPOSITIONS = {
     purpose: "Cut filler words and long pauses from an English talking-head video of up to 30 minutes and save an edited MP4.",
     next: [{ tool: "transcribe", goal: "Make subtitles that match the edited video." }],
   },
+  "add-captions": {
+    accepts: [".mp4", ".mov", ".webm"],
+    produces: [".mp4"],
+    purpose: "Burn styled English captions into an MP4 without changing the timeline.",
+    next: [{ tool: "transcribe", goal: "Save a separate transcript of the captioned video." }],
+  },
   "reframe-video": {
     accepts: [".mp4", ".mov", ".webm"],
     produces: [".mp4"],
     purpose: "Crop a wide video of up to 30 minutes into a vertical 9:16 MP4 that follows the speaker.",
-    next: [{ tool: "transcribe", goal: "Make subtitles that match the vertical video." }],
+    next: [{ tool: "add-captions", goal: "Burn word highlights into the vertical video." },
+      { tool: "transcribe", goal: "Make subtitles that match the vertical video." }],
   },
 };
 

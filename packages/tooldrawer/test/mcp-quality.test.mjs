@@ -175,6 +175,8 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       assert.match(instructions, new RegExp(`\\b${name}\\b`), name);
     }
     assert.doesNotMatch(instructions, /\bprefer (them|these|tooldrawer)\b/i);
+    assert.ok(Buffer.byteLength(instructions) < 1000, "keep always-loaded server guidance under 1 KB");
+    assert.match(instructions, /ums.*pauses.*edit_video/);
     assert.match(instructions, /no voice cloning/i);
     assert.match(instructions, /absolute paths.*relative paths.*server.*folder/i);
     const description = name => tools.find(tool => tool.name === name).description;
@@ -209,7 +211,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     const routes = {
       speak: "voice", transcribe: "transcribe", clean_audio: "clean-audio",
       cutout: "cutout", upscale: "upscale", edit_video: "edit-video",
-      reframe_video: "reframe-video",
+      add_captions: "add-captions", reframe_video: "reframe-video",
     };
     for (const [name, route] of Object.entries(routes)) {
       const entry = LOCAL_TOOLS.find(t => t.mcpName === name);

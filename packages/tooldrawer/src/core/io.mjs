@@ -36,7 +36,7 @@ async function beforePublish(signal) {
   signal.throwIfAborted();
 }
 
-export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal } = {}) {
+export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit } = {}) {
   const target = resolve(filePath);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
@@ -52,6 +52,7 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
       await file.close();
     }
     if (signal) await beforePublish(signal);
+    if (beforeCommit) await beforeCommit();
     await rename(tmp, target);
     renamed = true;
     return target;
@@ -160,14 +161,16 @@ export async function assertOutputPathAllowed(filePath, { overwrite = false, inp
 
 /**
  * Write a tool's result file with the same guards as assertOutputPathAllowed.
+ * beforeCommit can publish a primary result while this companion is still
+ * staged. If that fails the companion never appears under its final name.
  */
-export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600, signal } = {}) {
+export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600, signal, beforeCommit } = {}) {
   // A failure here reports stage `output` in diagnostics (stage.mjs).
   return step("output", async () => {
     signal?.throwIfAborted();
     const target = await assertOutputPathAllowed(filePath, { overwrite, inputPaths });
     try {
-      return await (overwrite ? atomicWriteFile : atomicCreateFile)(target, data, { mode, signal });
+      return await (overwrite ? atomicWriteFile : atomicCreateFile)(target, data, { mode, signal, beforeCommit });
     } catch (err) {
       // Access checks can be wrong on network and sandboxed folders.
       throw folderError(err, dirname(target));
@@ -177,13 +180,14 @@ export function writeOutputFile(filePath, data, { overwrite = false, inputPaths 
 
 // Like atomicWriteFile, but fails with EEXIST-style input error instead of
 // replacing a file that appears between the existence check and the write.
-async function atomicCreateFile(target, data, { mode, signal }) {
+async function atomicCreateFile(target, data, { mode, signal, beforeCommit }) {
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
   const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
   try {
     await writeFile(tmp, data, { flag: "wx", mode });
     if (signal) await beforePublish(signal);
+    if (beforeCommit) await beforeCommit();
     try {
       await link(tmp, target);
     } catch (err) {

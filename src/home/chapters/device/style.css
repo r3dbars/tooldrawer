@@ -1,0 +1,40 @@
+/* Black before it and black after it, so that nothing else is on the screen with the photo or with the promise under it. */
+.device{margin-block:55svh 45svh}
+
+/* picture.js prints the photo on the stage. This one lies over it, unseen, for as long as it can be pulled at. */
+.device .photo{width:300px;aspect-ratio:3/2;opacity:0;pointer-events:none;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.device .photo.grabbable{pointer-events:auto;cursor:grab}.device .photo.held{cursor:grabbing}
+.device .photo img{width:100%;height:100%}
+/* Whoever presses the orange touchpad, or the orange button on the side of the phone, has pressed the photo. */
+.device .grabbable::after{content:"";position:absolute;inset:0 -4% -72%}
+
+.device .t{position:absolute;left:var(--edge);right:var(--edge);bottom:clamp(18px,4.400svh,52px);display:grid;justify-items:center;text-align:center}
+.device .wait{opacity:0;pointer-events:none}
+.device h2{font-size:calc(6.100*var(--v));letter-spacing:-.05em;line-height:1.020}
+.device .lead{margin-top:.55em;max-width:none}.device .lead span{display:inline-block}
+/* The invitation is a small drawer front with orange under it. Point at it and it slides open a little. The orange is part of the background, so that
+   nothing else moves. */
+.device .dare{position:relative;display:grid;justify-items:center;margin-top:8px;padding:9px 10px 6px;font-weight:560;font-size:clamp(17px,1.500vw,25px);line-height:1.500;letter-spacing:-.015em;-webkit-tap-highlight-color:transparent}
+.device .dare:focus-visible{outline-offset:-2px}
+.device .line{grid-area:1/1;padding-bottom:8px;background:linear-gradient(var(--hot) 0 0) no-repeat 0 calc(1.5em + 2px)/100% 3px;transition:translate .22s var(--ease),background-size .22s var(--ease)}
+@media(hover:hover){.device .dare:hover .line{translate:0 -3px;background-size:100% 6px}}.device .dare:active .line{translate:0 2px;background-size:100% 1px;transition-duration:.06s}
+.device .small{margin-top:clamp(4px,1.600svh,20px);max-width:46em;text-wrap:balance}
+.device .small a{white-space:nowrap;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.2em;-webkit-tap-highlight-color:transparent}
+.device .small a:active{color:var(--hot)}
+
+/* Held upright: a phone, and a tablet. */
+@media(max-aspect-ratio:1/1){.device h2{font-size:calc(10.200*var(--v))}.device .photo{aspect-ratio:47/100}.device .grabbable::after{inset:-3% -14%}}
+@media(max-aspect-ratio:1/1) and (min-width:700px){.device .photo{aspect-ratio:7/10}.device .t{bottom:11svh}}
+/* On a wide window the small print fits on one line, and the machine gets the room of the other one. */
+@media(min-width:1100px) and (min-aspect-ratio:1/1){.device .small{max-width:none}}
+/* A phone on its side: the machine on the left, the words next to it. */
+@media(max-height:519px) and (min-aspect-ratio:1/1){.device>.pin{min-height:0}.device .t{left:46%;bottom:auto;top:calc(50% + 26px);translate:0 -50%;justify-items:start;text-align:left}.device h2{font-size:clamp(26px,3.600vw,34px)}.device .dare{justify-items:start;margin-left:-10px}}
+@media(prefers-reduced-motion:reduce){.device{margin-block:0}}
+
+/* No 3D, or no JavaScript: the photo is printed in the same dots, as big as all the others, with the words under it. */
+:is(.flat,html:not(.js)) .device{height:auto;margin-block:0}
+:is(.flat,html:not(.js)) .device>.pin{position:static;height:auto;min-height:0;padding:clamp(96px,14svh,150px) var(--edge) clamp(56px,10svh,110px)}
+:is(.flat,html:not(.js)) .device .photo{position:static;width:calc(320*var(--cell));max-width:100%;aspect-ratio:auto;margin-inline:auto;opacity:1;transform:none!important}
+:is(.flat,html:not(.js)) .device .photo img{height:auto;image-rendering:pixelated}
+:is(.flat,html:not(.js)) .device .t{position:static;margin-top:clamp(28px,5svh,54px)}
+@media(max-width:699px){:is(.flat,html:not(.js)) .device .photo{width:320px}}

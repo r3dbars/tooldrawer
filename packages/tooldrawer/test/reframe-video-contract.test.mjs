@@ -143,6 +143,8 @@ describe("reframeVideo", () => {
       for (const full of [false, true]) {
         const { structuredContent: said, content } = await agent.callTool({ name: "reframe_video", arguments: { inputPath: input, full } });
         assert.equal(said.speakerChecked, false);
+        assert.match(said.warning, /use start and end/i);
+        if (full) assert.ok(said.scenes.every(s => s.scene === null));
         for (const key of ["speakerChecked", "speakerCheckedTo", "fallbacks", "frozenSeconds", "warning"]) {
           assert.equal(properties[key]?.type, Array.isArray(said[key]) ? "array" : typeof said[key], key);
         }

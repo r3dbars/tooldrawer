@@ -2,7 +2,8 @@
 // seeded builders the model benchmark uses (scripts/bench/fixtures.mjs and tool-fixtures.mjs). They
 // draw on a canvas and decode audio, so they run in Chrome on a virtual loopback origin with no
 // listener, as scripts/bench/run.mjs does. The recording and the video are made with ffmpeg from the
-// site's own voice samples. Nothing is stored in Git; every file is written under the run's own folder.
+// site's own voice samples. The one fixed input is the text PNG, so a change of system fonts
+// cannot change the pixels we compare with the released upscalers.
 import { chromium } from "playwright";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -23,7 +24,6 @@ const BROWSER = {
   "transcribe.wav": { task: "transcribe", name: "clean", rate: 16000 },
   "clean-audio.wav": { task: "cleanup", name: "10dB", rate: 48000 },
   "cutout.png": { task: "cutout", name: "striped" },
-  "upscale.png": { task: "upscale", name: "text" },
 };
 
 // A Chrome page on the virtual origin that serves the bench's fixture modules and the examples
@@ -117,7 +117,8 @@ export async function buildInputs(files, dir) {
   const out = {};
   for (const file of wanted) {
     const path = join(dir, file);
-    if (made[file]) await writeFile(path, made[file]);
+    if (file === "upscale.png") await writeFile(path, await readFile(new URL("./upscale-text.png", import.meta.url)));
+    else if (made[file]) await writeFile(path, made[file]);
     else await FFMPEG[file](path);
     const bytes = await readFile(path);
     out[file] = { path, sha256: sha(bytes), bytes: bytes.length };

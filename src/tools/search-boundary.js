@@ -1,4 +1,4 @@
-import { wantsVerticalVideo } from "./video-intent.js";
+import { wantsCaptionedVideo, wantsVerticalVideo } from "./video-intent.js";
 
 // Requests no ToolDrawer tool can finish, such as a PDF to Word conversion.
 // Search answers these honestly instead of listing tools that only share a
@@ -85,6 +85,14 @@ const boundaryRules = [
       (/\b(?:cut|delete|remove|strip|drop|snip|edit out|take out|get rid of|take(?= (?:\w+ ){1,4}out\b)) (?:\w+ ){0,3}(?:ums?|uhs?|fillers?|words?|sentences?|phrases?|stutters?)\b/.test(q) &&
         !/\b(?:transcri\w*|text|written|writing|captions?|subtitles?)\b/.test(q) ||
         /\bfiller word remov\w*\b|\bedit (?:\w+ ){0,2}(?:audio|recordings?|podcasts?) by\b/.test(q)),
+  },
+  {
+    id: "make-video",
+    message: "ToolDrawer can't generate a new video from a description.",
+    // A film can also be the input, as in "add captions to a short film about trains".
+    test: (q) =>
+      /\b(?:make|create|generate) (?:me )?(?:an? )?(?:(?:short|animated|new|ai) ){0,2}(?:film|movie|video|clip) (?:about|of|showing|from (?:a |this |my )?(?:text|prompt|description))\b/.test(q) &&
+      !wantsVerticalVideo(q) && !wantsCaptionedVideo(q) && !/\b(?:ums?|uhs?|fillers?|pauses?)\b/.test(q),
   },
   // Add Captions uses the video's English speech. Reframe Video outputs 9:16.
   {
