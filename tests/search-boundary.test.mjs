@@ -91,6 +91,7 @@ const unsupported = {
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
 const unsupportedFindTool = {
+  "captions for this youtube video": ["youtube", []],
   "reframe this photo to focus on my dog": ["photo-edit", []],
   "Back up my receipts to the cloud": ["external-action", []],
   "Get the creation date of this screenshot": ["metadata", []],
@@ -300,6 +301,7 @@ test("words on the picture, a text file, a cut and a cleanup are different jobs"
       "highlight each word in the video as it is spoken", "subtitle my interview footage",
       "generate captions and put them on my clip", "put subtitles on screen instead of making a text file",
       "I need captions before I post this", "remove the noise and add captions to my video",
+      "add captions to my YouTube Short", "captions for my new YouTube video",
     ],
     transcribe: [
       "make an srt from my video", "write down what he says on this video", "convert my vertical video to text",
