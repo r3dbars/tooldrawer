@@ -1,7 +1,6 @@
 // Reproduce a field failure: on iPhone the first Kokoro weights download can fail with a
-// TypeError whose wording the classifier does not know, so it is reported as `unknown`.
-// Production (14 days to 2026-12-18): 3 of 16 cold iPhone Kokoro loads in real traffic, in
-// Safari, the ChatGPT app and the Claude app. A second load in the same visit worked each time.
+// TypeError whose wording the classifier does not know, so it is reported as `unknown`. It was
+// seen in Safari, the ChatGPT app and the Claude app. A second load in the same visit worked.
 //
 // The Fetch spec rejects every network failure with a TypeError. Chrome words it "Failed to
 // fetch". WebKit words it after the iOS network error ("cancelled", "Could not connect to the

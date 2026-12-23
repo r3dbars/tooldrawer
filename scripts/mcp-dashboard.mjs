@@ -35,7 +35,6 @@ export const insights = [
   ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Audio Enhancer"]]
     .map(([id, title]) => trend(title + " calls", "Direct and open_tool requests by initial input. Rejected requests appear as none. Panel starts are measured separately.",
       call, "audio_start", [eq("audio_tool", id)]))
-    // Server events need no opt-in.
     .map(def => def.name === "MCP · Audio Enhancer calls"
       ? park(def, "Restore when posthog-publish --check shows calls.") : def),
   trend("Tools called", "Calls by registered MCP method, including rejected requests.", call, "$mcp_tool_name"),

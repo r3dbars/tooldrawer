@@ -285,9 +285,9 @@ test("basic panel diagnostics send errors, model loads and panel events but neve
   assert.equal(local.fields.err_msg, "Load failed", "the local log keeps the message");
 });
 
-// 14 of 39 real card runs once arrived with no host_app: all from five card builds
-// of 2026-12-17 whose basic events carried no device fields. Every basic run event
-// must now name a host_app in every chat host, before and after the host names itself.
+// Card runs once arrived with no host_app, from builds whose basic events carried no
+// device fields. Every basic run event must name a host_app in every chat host, before
+// and after the host names itself.
 test("every basic card run event names a host app in each chat host", async t => {
   const hosts = [
     [{ ua: UA.iosWebview, origin: CLAUDE_ORIGIN }, "Claude", "claude_ios"],
