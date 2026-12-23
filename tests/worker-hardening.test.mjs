@@ -61,8 +61,10 @@ test("resources/read serves the current and earlier panel URIs only", async () =
 });
 
 test("a connector address with a slash at the end reaches the same server", async () => {
+  const csp = async (path) => (await rpc("resources/list", {}, path)).result.resources[0]._meta.ui.csp;
   for (const path of ["/mcp", "/mcp/claude"]) {
     for (const method of ["initialize", "tools/list"]) assert.deepEqual(await rpc(method, {}, path + "/"), await rpc(method, {}, path), method);
+    assert.deepEqual(await csp(path + "/"), await csp(path));
     const wrong = await worker.fetch(new Request(`${SITE}${path}/`), {}, ctx);
     assert.equal(wrong.status, 405);
     assert.equal(await wrong.text(), `Method Not Allowed (use POST ${path})`);

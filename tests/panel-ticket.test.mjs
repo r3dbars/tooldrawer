@@ -211,6 +211,8 @@ test("a native QA connector URL names its run on the tool call and on card repor
   for (const [query, headers, expected] of [
     ["?td_probe=audit&td_qa_run=" + run, {}, run],
     ["", {"X-ToolDrawer-Probe":"audit", "X-ToolDrawer-QA-Run":run}, run],
+    // The first valid run wins, so a malformed header does not hide the one in the address.
+    ["?td_probe=audit&td_qa_run=" + run, {"X-ToolDrawer-QA-Run":"Not-A-Run"}, run],
     // Never on real traffic, and never in a loose format.
     ["?td_qa_run=" + run, {}, undefined],
     ["", {"X-ToolDrawer-QA-Run":run}, undefined],
