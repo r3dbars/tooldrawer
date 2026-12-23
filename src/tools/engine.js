@@ -87,8 +87,9 @@ export const helperCount = (left, n = navigator) =>
   MOBILE.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8 ? 0
     : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
 
-// Q8 Moonshine measured faster on WASM. The voice player can use a hardware
-// adapter on iPhone. Keep restricted frames and other mobile devices on CPU.
+// Q8 Moonshine measured faster on WASM. Phones and tablets keep the voice on
+// the CPU. Only measurement scripts pass allowIPhoneGPU: the GPU crashed the
+// page on a real iPhone, see docs/local-runtime-plan.md.
 // Resolves {gpu, reason}: reason is a CPU_REASONS label when gpu is false.
 // The adapter request is shared with the page's capability report
 // (src/telemetry/capabilities.js), so the page never asks twice.
