@@ -313,6 +313,29 @@ test("@edit-video the preview plays past the cuts", async ({ page }) => {
   for (const [from, to] of [[0, 1], [1.6, 3], [5, 5.5]]) expect(shown.some((t) => t > from && t < to), `played ${from} to ${to}`).toBe(true);
 });
 
+// A chat scrolls or covers the panel while it plays. Chrome then sends its frame no screen
+// refreshes, without calling the page hidden, and the sound carries on.
+test("@edit-video the preview skips the cuts without screen refreshes", async ({ page }) => {
+  const { panel, button } = await open(page);
+  await button("Remove fillers").click();
+  await button("Shorten pauses").click();
+  await expect(panel.locator(".timecode")).toHaveText("0:00 / 0:08");
+  await page.evaluate(() => {
+    window.shown = [];
+    window.requestAnimationFrame = () => 0;
+    setInterval(() => {
+      const video = document.querySelector(".ev-stage video.on");
+      if (video && !video.paused && !video.seeking && !video.muted) window.shown.push(video.currentTime);
+    }, 10);
+  });
+  await button("Play").click();
+  await expect(button("Pause")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.shown.some((t) => t > 5.5)), { timeout: 20_000 }).toBe(true);
+  const shown = await page.evaluate(() => window.shown);
+  expect(shown.filter((t) => t > 1.1 && t < 1.5 || t > 3.25 && t < 4.75), "heard inside a cut").toEqual([]);
+  for (const [from, to] of [[0, 1], [1.6, 3], [5, 5.5]]) expect(shown.some((t) => t > from && t < to), `played ${from} to ${to}`).toBe(true);
+});
+
 test("@edit-video @error a cancelled or failed analysis can be tried again", async ({ page }) => {
   const { panel, button, choose, note } = await open(page, silentWorker);
   await expect(panel.getByText("Reading the words")).toBeVisible();

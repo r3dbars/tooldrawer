@@ -3,10 +3,12 @@
 // a cut does not stall. Phones only allow one, so there the video seeks.
 import { keptLength, toEdited, toSource } from "./cuts.js";
 
-const LEAD = 0.12, NEAR = 0.012;
+// Screen refreshes stop while a chat panel is covered or out of view, but the sound
+// goes on. A timer checks for cuts whenever no refresh has come for TICK ms.
+const LEAD = 0.12, NEAR = 0.012, TICK = 20;
 
 export function createPlayer(videos, { onTime = () => {}, onState = () => {}, onError = () => {}, single = false } = {}) {
-  let kept = [], live = 0, waiting = -1, rolling = false, frame = 0, rate = 1, wanted = false, failed = false, turn = 0;
+  let kept = [], live = 0, waiting = -1, rolling = false, frame = 0, timer = 0, rate = 1, wanted = false, failed = false, turn = 0;
   // `alone` is also how the preview carries on when only the second copy breaks.
   let alone = single || videos.length < 2;
   const life = new AbortController();
@@ -66,29 +68,36 @@ export function createPlayer(videos, { onTime = () => {}, onState = () => {}, on
       other.play().catch(() => { if (waiting === run) rolling = false; });
     }
   }
+  function rest() {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  }
   function finish() {
     wanted = false;
+    rest();
     videos.forEach(video => video.pause());
     now().currentTime = kept.at(-1)?.[1] ?? 0;
     onState(false);
   }
   function loop() {
-    cancelAnimationFrame(frame);
+    rest();
     step();
     tell();
-    if (wanted) frame = requestAnimationFrame(loop);
+    if (!wanted) return;
+    frame = requestAnimationFrame(loop);
+    timer = setTimeout(loop, TICK);
   }
   const tell = () => onTime({ source: now().currentTime, edited: toEdited(kept, now().currentTime), total: keptLength(kept) });
   function stopped() {
     wanted = false;
     rolling = false;
-    cancelAnimationFrame(frame);
+    rest();
     videos.forEach(video => video.pause());
     onState(false);
   }
   videos.forEach(video => {
     const on = (type, act) => video.addEventListener(type, act, { signal: life.signal });
-    on("timeupdate", () => { if (video === now() && document.hidden && wanted) step(); });
+    on("timeupdate", () => { if (video === now() && wanted) step(); });
     on("seeked", () => { if (video === now()) tell(); });
     on("ended", () => { if (video === now() && wanted) finish(); });
     on("error", () => {
