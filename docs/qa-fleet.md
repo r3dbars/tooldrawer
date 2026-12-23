@@ -98,12 +98,10 @@ Use Chrome, the normal QA dependencies and the verified model cache described in
 ```sh
 mkdir -p dist
 out=$(mktemp -d "$PWD/dist/matrix.XXXXXX")
-export QA_MODEL_CACHE=1 TD_QA_MATRIX=1 TD_QA_PLAN="$out/plan.json"
+export QA_MODEL_CACHE=1 TD_QA_PLAN="$out/plan.json"
 export E2E_PROD=0 TOOLDRAWER_DIAGNOSTICS=0 QA_PORT=49279
-args=('e2e-.*\.spec\.mjs$' 'audio-controls\.spec\.mjs$' 'embedded\.spec\.mjs$' 'telemetry-basic\.spec\.mjs$'
-  --grep '@e2e\b|@audio-controls\b|@host-output @transcribe|@first-result simulated .* opens Transcribe|@telemetry @transcribe\b')
-node_modules/.bin/playwright test --config=tests/qa/playwright.config.mjs "${args[@]}" --list --reporter=json > "$TD_QA_PLAN"
-npm run qa -- "${args[@]}" --workers=2
+node scripts/qa/nightly.mjs --list --reporter=json > "$TD_QA_PLAN"
+node scripts/qa/nightly.mjs
 node scripts/qa-matrix.mjs browser "dist/qa-$QA_PORT/results.json" "$(git rev-parse HEAD)" "$out/events.json"
 ```
 

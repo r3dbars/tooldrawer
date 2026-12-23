@@ -35,7 +35,7 @@ export function browserMatrix(report, collectControls=true) {
       const tokens = name.toLowerCase().split(/[^a-z0-9-]+/);
       const tool = /shell-/.test(spec.file) ? "shell" : tokens.find(label=>tools.has(label)) || "shell";
       const web = /\b(web|website|site)\b/i.test(name) || /shell-web|audio-controls|telemetry-basic/.test(spec.file) || /whiteboard: an unreadable/.test(name);
-      const panel = /\b(card|panel|mcp|simulated)\b/i.test(name) || /shell-panel/.test(spec.file);
+      const panel = /\b(card|panel|mcp|simulated)\b/i.test(name) || /shell-panel|directory-acceptance/.test(spec.file);
       const host = hosts.find(([pattern])=>name.includes(pattern))?.[1];
       const result = t.results?.at(-1);
       const qa_status = statusOf(spec,t);
