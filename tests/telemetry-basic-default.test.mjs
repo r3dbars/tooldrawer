@@ -56,7 +56,7 @@ const element = tag => ({
 
 let instance = 0;
 // A fake page around a fresh copy of metrics.js. `embedded` makes it a chat card.
-async function page(t, { embedded = false, gpc, dnt, local = storage(), session = storage(), referrer, search = "",
+async function page(t, { embedded = false, webdriver = false, gpc, dnt, local = storage(), session = storage(), referrer, search = "",
   pathname = "/", hash = "" } = {}) {
   const posts = [];
   const window = new EventTarget();
@@ -77,7 +77,7 @@ async function page(t, { embedded = false, gpc, dnt, local = storage(), session 
     sessionStorage: session,
     location,
     history,
-    navigator: { userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true, gpu: {},
+    navigator: { webdriver, userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true, gpu: {},
       ...(gpc !== undefined && { globalPrivacyControl: gpc }), ...(dnt !== undefined && { doNotTrack: dnt }) },
     fetch: async (url, init) => {
       const body = JSON.parse(init.body);
@@ -578,4 +578,18 @@ test("the collector keeps ref_cat and via only as listed labels on a website pag
     assert.equal("ref_cat" in e || "via" in e, false);
     assert.equal(validEvent(e), true, JSON.stringify(extra));
   }
+});
+
+test("production automation marks the first batch without a probe URL", async t => {
+  const p = await page(t, { webdriver: true });
+  const rows = p.events();
+  assert.ok(rows.length);
+  assert.ok(rows.every(e => e.probe === "audit" && !e.qa_run));
+});
+
+test("an explicit audit survives unavailable session storage", async t => {
+  const p = await page(t, { search: "?td_probe=audit&td_qa_run=abc1234567", session: null });
+  const rows = p.events();
+  assert.ok(rows.length);
+  assert.ok(rows.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
 });

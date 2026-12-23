@@ -59,8 +59,9 @@ export function beforeFirstRun(fn) {
 const spent = new Map(), recent = new Map(), context = {}, log = [], listeners = new Set();
 let clientName = "", debug = false;
 // Audit probes mark their reports so a page closing without the probe header
-// still stays out of adoption counts. Set by ?td_probe=audit on the website or
-// by the collector's reply to a probe request. Kept for this tab only.
+// still stays out of adoption counts. Set by ?td_probe=audit on the website, by
+// browser automation on the production site, or by the collector's reply to a
+// probe request. Kept for this tab only.
 // A probe may also name its QA run (?td_qa_run= with ?td_probe=audit, or the
 // collector's reply), so every later report joins that run. Only with the mark.
 let probe = false, qaRun;
@@ -934,15 +935,22 @@ export function startMetrics(page, embedded = false) {
     } catch {}
     stripVia();
   }
+  // Mark the first batch even where storage is blocked. A browser driven by
+  // automation is a test or a robot, so on the production site it is marked too.
+  const params = new URLSearchParams(globalThis.location?.search || "");
+  const audit = params.get("td_probe"), run = params.get("td_qa_run");
+  if (!panel) {
+    probe = audit === "audit" ||
+      (globalThis.location?.origin === "https://tooldrawer.app" && globalThis.navigator?.webdriver === true);
+    qaRun = audit === "audit" && validQaRun(run) ? run : undefined;
+  }
   // On the website, ?td_debug=1 marks this browser's events for filtering and
   // ?td_debug=0 clears it. It never turns reporting on. Panels never touch storage.
   if (!panel) try {
-    const flag = new URLSearchParams(globalThis.location?.search || "").get("td_debug");
+    const flag = params.get("td_debug");
     if (flag === "1") localStorage.setItem("td-debug", "1");
     else if (flag === "0") localStorage.removeItem("td-debug");
     debug = localStorage.getItem("td-debug") === "1";
-    const audit = new URLSearchParams(globalThis.location?.search || "").get("td_probe");
-    const run = new URLSearchParams(globalThis.location?.search || "").get("td_qa_run");
     if (audit === "audit") {
       sessionStorage.setItem("td-probe", "audit");
       if (validQaRun(run)) sessionStorage.setItem("td-qa-run", run);
@@ -950,7 +958,7 @@ export function startMetrics(page, embedded = false) {
       sessionStorage.removeItem("td-probe");
       sessionStorage.removeItem("td-qa-run");
     }
-    probe = sessionStorage.getItem("td-probe") === "audit";
+    probe ||= sessionStorage.getItem("td-probe") === "audit";
     const kept = sessionStorage.getItem("td-qa-run");
     qaRun = probe && validQaRun(kept) ? kept : undefined;
   } catch {}
