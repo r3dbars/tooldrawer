@@ -81,20 +81,6 @@ describe("output path safety", () => {
       err.code === "invalid_input" && /saves WAV files, not MP3/.test(err.message) && err.hint.includes(path.join(dir, "done.wav")));
     assert.throws(() => resolveOutputPath(clip, dir, "wav"), /is a directory/);
     assert.throws(() => resolveOutputPath(clip, "new-folder/", "wav"), /is a directory/);
-    // Before any work: the model is not there, and that is not what is reported.
-    const env = process.env.TOOLDRAWER_CACHE_DIR;
-    process.env.TOOLDRAWER_CACHE_DIR = path.join(dir, "no-models");
-    try {
-      for (const run of [
-        async () => (await import("../src/tools/speak.mjs")).speak({ text: "Hi.", offline: true, outputPath: "x.mp3" }),
-        async () => (await import("../src/tools/cutout.mjs")).cutout({ inputPath: clip, offline: true, outputPath: "x.jpg" }),
-        async () => (await import("../src/tools/upscale.mjs")).upscale({ inputPath: clip, offline: true, outputPath: "x.jpg" }),
-        async () => (await import("../src/tools/clean-audio.mjs")).cleanAudio({ inputPath: clip, outputPath: "x.mp3" }),
-      ]) await assert.rejects(run, /This tool saves/);
-    } finally {
-      if (env === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
-      else process.env.TOOLDRAWER_CACHE_DIR = env;
-    }
   });
 
   it("transcribe ignores a stray space around the output path", async () => {
@@ -234,16 +220,18 @@ describe("output path safety", () => {
   });
 
   for (const { cliName } of LOCAL_TOOLS) {
-    it(`${cliName} never replaces an existing file or its own input`, async () => {
+    it(`${cliName} never replaces an existing file or its own input, or saves another file type`, async () => {
       const { accepts, produces } = compositionFor(cliName);
       const folder = await mkdtemp(path.join(dir, `${cliName}-`));
       const input = path.join(folder, `in${accepts[0]}`), out = path.join(folder, `out${produces[0]}`);
       await writeFile(input, "no tool can open this");
       await writeFile(out, "keep me\n");
       // Match the reason: a tool that checks no path fails here too, because it cannot open the input.
-      const taken = await runCli([cliName, input, "-o", out, "--offline"]);
-      assert.match(taken.json.error?.message ?? "it ran", /already exists/);
-      assert.equal(taken.code, 2);
+      for (const [name, reason] of [[out, /already exists/], [`${out}.docx`, /This tool saves .* files, not DOCX\./]]) {
+        const { code, json } = await runCli([cliName, input, "-o", name, "--offline"]);
+        assert.match(json.error?.message ?? "it ran", reason);
+        assert.equal(code, 2);
+      }
       if (accepts.includes(produces[0])) {
         const self = await runCli([cliName, out, "-o", out, "--overwrite", "--offline"]);
         assert.match(self.json.error?.message ?? "it ran", /output path is the input file/i);

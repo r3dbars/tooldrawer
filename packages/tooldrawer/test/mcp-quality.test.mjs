@@ -268,6 +268,9 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       assert.ok(purpose.length <= 220, `${label}: first sentence should state the purpose briefly`);
       assert.match(text, /\bUse it\b/, `${label}: say when to use it`);
       assert.match(text, /\bNot for\b/, `${label}: say when not to use it`);
+      if (tool.inputSchema.properties.overwrite) {
+        assert.match(text, /only (when|replaces if) overwrite is true|requires overwrite=true/i, `${label}: say that it keeps an existing file`);
+      }
       assert.match(text, /\b[Rr]eturns?\b/, `${label}: describe the return value`);
       assert.match(text, /\b(download|network|offline|uploaded|youtube\.com)/i, `${label}: say what leaves the machine`);
       for (const [, other] of text.matchAll(/\(use ([a-z_]+)/g)) {

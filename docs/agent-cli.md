@@ -373,7 +373,7 @@ Transcribes English audio into plain text, timestamped segments, SRT, and WebVTT
 tooldrawer transcribe kite.wav -o kite.srt --json
 ```
 
-The output file's extension picks the format: `.srt`, `.vtt` or `.json`, and plain text for anything else. `--format` overrides it. Each segment is one subtitle cue of at most 84 characters and 7 seconds. The files put a longer cue on two lines. Moonshine returns words without times, so cues are timed from the pauses in the audio ([how closely](parity.md#subtitle-timing)).
+The output file's name picks the format: `.srt`, `.vtt` or `.json`, and plain text for `.txt`, `.md` or a name without a file type. `--format` overrides the name. Another file type, such as `.docx`, fails with exit code `2`. Each segment is one subtitle cue of at most 84 characters and 7 seconds. The files put a longer cue on two lines. Moonshine returns words without times, so cues are timed from the pauses in the audio ([how closely](parity.md#subtitle-timing)).
 
 In 0.9.0 or later the reply is a [short receipt](#short-replies-for-saved-files):
 
