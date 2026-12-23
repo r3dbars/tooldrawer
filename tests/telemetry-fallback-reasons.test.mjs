@@ -89,6 +89,18 @@ test("the collector keeps the reason on basic model_load events and rejects free
   assert.ok(BASIC_FIELD_SET.has("fallback_reason"));
 });
 
+test("the guide says which function picks each reason", () => {
+  const guide = readFileSync(new URL("../docs/telemetry-reference.md", import.meta.url), "utf8");
+  const rows = guide.split("| Group | Reasons | Chosen by |")[1].split("\n\n")[0].split("\n").slice(2);
+  const names = cell => [...cell.matchAll(/`(\w+)/g)].map(m => m[1]);
+  const table = rows.map(row => row.split("|").slice(2, 4).map(names));
+  const listed = by => table.filter(([, pickers]) => !by || pickers.includes(by)).flatMap(([reasons]) => reasons).sort();
+  const picked = (pick, extras) => [...new Set(ERROR_CODES.flatMap(code => extras.map(x => pick(code, x))))].filter(r => r !== "other").sort();
+  assert.deepEqual(listed(), [...FALLBACK_REASONS].sort());
+  assert.deepEqual(listed("mirrorReason"), picked(mirrorReason, [undefined, 404, 503]));
+  assert.deepEqual(listed("gpuReason"), picked(gpuReason, [false, true]));
+});
+
 // The fake Worker from tests/telemetry-engine.test.mjs.
 function harness(t, respond) {
   const adapter = { features: new Set(), info: { vendor: "nvidia" } };

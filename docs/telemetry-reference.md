@@ -598,7 +598,8 @@ A fallback is a load that switched to a backup and still worked: another downloa
 | --- | --- | --- |
 | Download host | `mirror_http_4xx`, `mirror_http_5xx`, `mirror_timeout`, `mirror_network`, `mirror_blocked` | `mirrorReason(code, status)` |
 | Bytes | `hash_mismatch`, `size_mismatch`, `truncated`, `decompress_failed`, `decode_failed` | `mirrorReason` |
-| Session | `out_of_memory`, `session_failed` | The CLI's `speak` command |
+| Memory | `out_of_memory` | `mirrorReason` |
+| Session | `session_failed` | The CLI's `speak` command |
 | GPU | `gpu_init_failed`, `gpu_oom`, `gpu_lost`, `gpu_runtime_error` | `gpuReason(code, running)`. `running` is true when the failure came during inference. |
 | Anything else | `other` | |
 
