@@ -96,7 +96,7 @@ An agent that opens a panel can't see the person's file or the result. It can st
 | `tool` | The panel's tool id, such as `voice`, `transcribe`, `cutout` |
 | `status` | `ok`, `failed` or `cancelled`. Run results `ready`, `step_complete` and `empty` are `ok`; `timeout` and `blocked` are `failed` |
 | `err_code` | Failed runs only. One `ERROR_CODES` label from [src/telemetry/vocab.js](../src/telemetry/vocab.js), such as `fetch_failed`, `timeout`, `sandbox_blocked`, `unknown` |
-| `stage` | Failed runs only, when known. An `ERROR_STAGES` label, or `load` (before a result showed) and `work` (after) |
+| `stage` | Failed runs only, when known. An `ERROR_STAGES` label, or the last stage the run reached (`RUN_MARK_STAGES`), such as `load` or `infer` |
 | `ms_band` | `under_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `over_10m` |
 | `output_kind` | `ok` runs only, when known: `text`, `audio`, `image`, `video`, `file`, or `none` for an empty result. Text to Speech and Transcribe set it at the end of the run; other tools set it when the person saves |
 | `saved` | `yes` once a browser download started or the host confirmed a save, else `no` |
