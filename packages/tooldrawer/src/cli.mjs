@@ -214,7 +214,7 @@ function mainHelpText() {
     "",
     "Utility & Agent Commands:",
     "  install       Add ToolDrawer to the AI apps on this computer",
-    `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools)`,
+    `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools plus run_batch)`,
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
     "  cache         Prepare verified models for offline use, inspect or clear the cache",

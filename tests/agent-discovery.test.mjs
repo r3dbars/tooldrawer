@@ -32,6 +32,16 @@ const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
 const COUNTS = { "/mcp": 10, "/mcp/claude": 10, local: 7 };
+
+test("the signed-in review tables include every hosted media tool", () => {
+  for (const [file, heading] of [["directory-acceptance.md", "| Panel | Call |"], ["connector-submission.md", "| App and expected call | Prompt |"], ["connector-submission.md", "| # | Call | Prompt |"]]) {
+    const body = readFileSync(path.join(ROOT, "docs", file), "utf8");
+    const table = body.split(/\n\s*\n/).find(block => block.includes(heading));
+    assert.ok(table, file);
+    for (const tool of HOSTED) assert.ok(table.includes(tool.mcpToolName), file + " needs a test for " + tool.mcpToolName);
+  }
+});
+
 const VIDEO_SKILL = "talking-head-video";
 const skillPath = (name) => `/.well-known/agent-skills/${name}/SKILL.md`;
 function namesCall(text, tool) {

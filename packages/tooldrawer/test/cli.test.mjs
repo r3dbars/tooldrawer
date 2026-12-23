@@ -320,6 +320,16 @@ describe("tooldrawer CLI contract", () => {
     assert.deepEqual(statics, ["../src/core/errors.mjs", "../src/version.mjs"]);
   });
 
+  it("both help pages distinguish media tools from the extra batch call", async () => {
+    const list = await runCli(["list", "--json"]);
+    const { count } = JSON.parse(list.stdout);
+    for (const args of [["--help"], ["mcp", "--help"]]) {
+      const { code, stdout } = await runCli(args);
+      assert.equal(code, 0);
+      assert.match(stdout, new RegExp(count + " (?:local )?tools plus run_batch"));
+    }
+  });
+
   it("accepts MCP names in cache prepare", async () => {
     const res = await runCli(["cache", "prepare", "clean_audio", "--offline", "--json"]);
     assert.equal(res.code, 0, res.stdout + res.stderr);

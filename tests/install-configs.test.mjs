@@ -114,7 +114,7 @@ test("the local server starts the current release, offline too, and never runs i
   }
 });
 
-// docs/listings/release-order.md edits the setup text between the npm publish and the site release.
+// Website setup instructions can change independently of the installed CLI.
 test("setup text can change after an npm publish without changing the package", () => {
   assert.ok(!SHARED_FILES.some(([source]) => source === "src/setup-prompt.js"));
   const catalog = read("src/client-setup.js");
