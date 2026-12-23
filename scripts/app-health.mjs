@@ -127,7 +127,7 @@ export const diagnostics = [
       ifNull(properties.outcome_category,'other') AS category, ${bandRank} AS band_rank
       FROM events WHERE ${within(30)} AND event='$mcp_tool_call' AND ${isTrue("$mcp_is_error")})
     GROUP BY 1,2,3,4 ORDER BY calls DESC LIMIT 1000`),
-  insight(mcp,"MCP · Latency and error rate by tool",30,"Handler ms is Worker time across awaited I/O only and reads 0 for calls that wait on none (docs/telemetry.md#worker-clock). For CPU and wall time use the cf-worker-timing pull.",
+  insight(mcp,"MCP · Latency and error rate by tool",30,"Handler ms is Worker time across awaited I/O only and reads 0 for calls that wait on none (docs/telemetry-reference.md#worker-clock). For CPU and wall time use the cf-worker-timing pull.",
     `SELECT properties.$mcp_tool_name AS tool_name, count() AS calls, countIf(${isTrue("$mcp_is_error")}) AS errors,
       round(100*countIf(${isTrue("$mcp_is_error")})/count(),1) AS error_pct,
       round(quantile(0.5)(toFloat(properties.$mcp_duration_ms))) AS median_ms,

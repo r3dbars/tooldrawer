@@ -1,6 +1,6 @@
 # Listing drafts for MCP directories
 
-Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). MCPServers.org and MCP.Directory confirmed receipt on December 20. Submitting, opening a pull request elsewhere or creating an account needs the owner.
+Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). MCPServers.org and MCP.Directory confirmed receipt on December 20, so do not submit there again. Check both on January 3, 2027. Submitting, opening a pull request elsewhere or creating an account needs the owner.
 
 - [Release order](release-order.md): the owner's steps for the next npm, site and registry release
 - [Install links](install-links.md) for Cursor, VS Code, LM Studio and Goose

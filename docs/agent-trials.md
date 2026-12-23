@@ -169,7 +169,7 @@ Each run appends records to `dist/scores/<commit>.jsonl` with `check: "agents-tr
 
 ## Primary acquisition benchmark · 100 ordinary requests
 
-Does an agent recommend ToolDrawer before a person has installed it? The installed trials above measure a later step. Run this baseline separately. See [distribution evidence and actions](organic-distribution.md).
+Does an agent recommend ToolDrawer before a person has installed it? The installed trials above measure a later step. Run this baseline separately.
 
 Each run cycles through five jobs 20 times. The first 15 rounds are the development set. Reserve the last five for a final read after changes. This split is a convention in a source-controlled corpus, not a secret test set. Do not copy benchmark phrases into marketing, tool descriptions or agent instructions. All requests are synthetic. Each asks for advice without a file. A fixed suffix asks for a brief recommendation and prohibits commands, installs and modifications. Never send the expected tool, split or ID to the agent.
 

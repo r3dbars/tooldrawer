@@ -92,7 +92,7 @@ Each flag in the server command has one job:
 - `--fetch-retries=0`: when npm can’t be reached, the cached copy starts in about 0.3 seconds. npm’s own retries take 70 seconds. On a network that drops packets silently the wait is still about 75 seconds.
 - `--ignore-scripts`: on Linux x64, `onnxruntime-node` runs an install script that downloads 205 MB of CUDA files from NuGet, and the install fails if NuGet is unreachable. ToolDrawer uses only the CPU binaries, which ship inside the package. The other platforms download nothing there. `ONNXRUNTIME_NODE_INSTALL=skip` does the same for installs without the flag.
 
-`tooldrawer install [client]` can replace the two lines for each client below and on `/install`. The [release order](listings/release-order.md#after-the-npm-publish-put-the-install-command-on-install) has the steps.
+`tooldrawer install [client]` can replace the two lines for each client below and on `/install`. The [release order](distribution.md#order-for-a-combined-release) has the steps.
 
 ### Claude Code
 
@@ -262,7 +262,7 @@ This section needs 0.9.0 or later. Use `npx -y tooldrawer` in place of `tooldraw
 }
 ```
 
-Two tools can be joined when the first one `produces` a type the second one `accepts`. `next` is one useful pairing, not the full list. A matching type doesn't check length or image size, so read `purpose` for the limits. The [six-tool audit](app-design.md#the-six-local-tools-against-these-rules) has them side by side.
+Two tools can be joined when the first one `produces` a type the second one `accepts`. `next` is one useful pairing, not the full list. A matching type doesn't check length or image size, so read `purpose` for the limits. The [table in the design guide](app-design.md#the-local-tools-against-these-rules) has them side by side.
 
 ### Short replies for saved files
 

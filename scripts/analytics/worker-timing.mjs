@@ -1,6 +1,6 @@
 // Where server time goes: Worker CPU, wall and request time per script from Cloudflare's Workers
 // analytics (GraphQL), and the Worker's own upstream waits from Analytics Engine (the
-// "upstream" rows in docs/telemetry.md#worker-clock). The queries behind the cf-worker-timing
+// "upstream" rows in docs/telemetry-reference.md#worker-clock). The queries behind the cf-worker-timing
 // dataset, and a reader that turns a p95 rise into a shared finding.
 //
 //   npm run analytics:worker-timing -- dist/telemetry/cf-worker-timing.json [--findings-out f] [--fail-on high] [--json]
