@@ -385,24 +385,12 @@ const actions = {
   feedback: ["helpful", "unhelpful"],
   artifact: ["restored"],
   page_viewed: ["home", "app", "panel", "tools", "docs", "support", "terms", "privacy", "pro"],
-  demo: ["shown", "failed", "loading-model", "working", "playing", "done", "error"],
   voice_load: ["loading", "compressed", "buffered", "progress", "ready", "load_failed", "cancelled"],
   interaction: ["file_picked", "file_dropped", "paste", "edited", "option_changed", "button", "link", "expanded", "collapsed"],
   lifecycle: ["hidden", "visible", "offline", "online", "exit", "restored", "storage_blocked"],
   action_taken: [
-    "tour_complete", "moment_shown", "setup_seen", "handoff", "commands_open",
-    "tour_skip",
-    "tool_card",
-    "setup",
-    "copied",
-    "copy_failed",
-    "switch",
-    "search_empty",
-    "search_hit",
-    "sample",
-    "cache_clear", "cache_failed", "favorite", "unfavorite", "recent_clear",
-    "tour_start", "tour_replay", "setup_host", "install_open", "library_filter",
-    "tab_request", "tab_denied", "tab_missing_audio", "tab_started", "tab_failed",
+    "handoff", "tool_card", "copied", "copy_failed", "search_empty", "search_hit",
+    "cache_clear", "cache_failed", "favorite", "unfavorite", "recent_clear", "library_filter",
     "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "mic_capture", "picker_cancel",
   ],
   host: [
@@ -421,7 +409,7 @@ const actions = {
     "linked",
   ],
   tool_opened: ["route", "switch", "host", "library"],
-  run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "prefill", "captions"],
+  run_started: ["sample", "file", "mic", "script", "step", "paste", "prefill"],
   run_finished: ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"],
   // A run still active when the page was hidden or closed (action: last
   // stage), and one the next load found unfinished and unclosed (action: how
@@ -449,7 +437,6 @@ const actions = {
     "recording_interrupted",
     "decode",
     "runtime",
-    "lookup",
     "permission",
     "worker",
     "network",
@@ -473,27 +460,15 @@ const options = {
     "reframe_video_results",
     "add_captions_results",
     "edit_video_results",
-    "split_song_results",
-    "depth_pop_results",
-    "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",
-    "extract_pages", "redact_text_auto", "redact_auto", "redact_export_fixes", "sheet_rows", "receipt_rows", "sheet_fixes",
-    "speech_word_times", "speaker_turn_times", "speaker_word_coverage", "clip_passage_times", "sound_label_frames",
-    "subtitle_cue_translations", "audio_edit_first_preview", "ocr_pages_without_words", "face_photos_without_detection",
-    "face_photos_export_unmasked", "face_photos_masks_adjusted", "contacts_merge_suggested", "receipts_unmatched_rows",
-    "private_copy_names", "estimate_lines", "estimate_related", "audiobook_chapters", "queue_sections", "ticket_steps",
-    "feedback_themes", "search_words", "search_related", "clean_audio_output", "clip_words", "caption_rows",
-    "trace_blank_outline", "erase_unchanged_selection", "upscale_invalid_detail", "attention_flat_map", "grab_empty_mask",
-    "board_default_corners", "charts_pages_without_figures", "takes_without_markers", "thread_excerpts", "compare_changes",
-    "client_name_flags", "ocr_pages", "cutout_images",
+    "clean_audio_output", "upscale_invalid_detail", "cutout_images",
   ],
-  error: ["no_captions", "lookup_blocked", "busy", "video_unavailable", "other", "bad_json"],
+  error: ["busy", "other"],
   experiment: ["voice_startup"],
   variant: ["control", "treatment"],
   return_band: ["first", "same_day", "week", "month", "later", "unknown"],
   // How a website visit arrived, on page_viewed only (see entryMisplaced).
   ref_cat: REF_CATS,
   via: VIA_LABELS,
-  layout: ["receipts", "table"],
   target: ["script", "grok", "claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
   browser: ["chrome", "safari", "firefox", "edge", "other"],
   device_class: ["iphone","ipad","android","computer","other"],
@@ -559,8 +534,11 @@ const binary = new Set([
   "saveData",
   "on", "drag", "online", "webview", "debug",
   // td_capability flags.
-  "wasm_simd", "wasm_threads", "sab", "persisted", "rec_audio", "rec_mp4", "rec_webm", "canvas_stream",
+  "wasm_simd", "wasm_threads", "sab", "persisted", "rec_audio",
   "gpu_adapter", "gpu_fallback", "gpu_f16", "gpu_subgroups",
+  // No longer sent. Pages and cards from 0.9.0 and earlier still send them, and
+  // an unknown field drops their whole report. Remove after the next release.
+  "rec_mp4", "rec_webm", "canvas_stream",
 ]);
 const numeric = {
   items: 1000000, issues: 1000000, rank: 1000, words: 1000000, cues: 1000000, status: 599,
@@ -1422,7 +1400,7 @@ function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
 // Where a Worker failure happened. MCP calls also report through mcp-analytics.
 export const SERVER_ROUTES = [
   "home", "page", "tool_page", "directory", "asset", "sample", "health", "discovery",
-  "events", "panel_events", "youtube", "mcp", "other",
+  "events", "panel_events", "mcp", "other",
 ];
 const SERVER_ROUTE_SET = new Set(SERVER_ROUTES);
 const toolPaths = new Set(live.map((t) => t.path).filter((p) => typeof p === "string"));
@@ -1434,7 +1412,6 @@ export function serverRoute(pathname) {
   if (pathname === "/") return "home";
   if (pathname === "/api/events") return "events";
   if (pathname === "/api/panel-events") return "panel_events";
-  if (pathname.startsWith("/api/youtube/")) return "youtube";
   if (pathname === "/mcp" || pathname === "/mcp/claude") return "mcp";
   if (pathname === "/health" || pathname === "/api/status") return "health";
   if (pathname.startsWith("/examples/")) return "sample";
@@ -1565,12 +1542,9 @@ function keep(ctx, job) {
 // PostHog, so an MCP failure goes to Sentry only. Pass recorded = false for an
 // MCP failure outside that per-call record (before or around the call), so it
 // is counted here too.
-// `upstreamMs`, when given, is how long the route waited on its upstream before failing
-// (YouTube lookups): AE double1, td_server_error `upstream_ms` and Sentry extra.
-export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown", recorded = true, upstreamMs) {
+export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown", recorded = true) {
   if (!env || env.PROBE === "smoke") return;
   try {
-    const waited = upstreamMs === undefined ? undefined : clampMs(upstreamMs);
     const r = SERVER_ROUTE_SET.has(route) ? route : "other";
     const returned = kind === "returned";
     const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
@@ -1584,7 +1558,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
         indexes: ["server"],
         blobs: ["server_error", r, "none", err_code, err_name, "none", "none", "none",
           env.PROBE === "audit" ? "audit-" + rel : rel, "error", ...(auditRun(env) ? [auditRun(env)] : [])],
-        doubles: [waited ?? 0, 0, s],
+        doubles: [0, 0, s],
       });
     }
     const now = Date.now();
@@ -1593,7 +1567,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
       const repeats = throttle(serverPostHogThrottle, key, now);
       if (repeats >= 0) {
         keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
-          route: r, err_name, err_code, status: s, repeats, ...(waited !== undefined && { upstream_ms: waited }),
+          route: r, err_name, err_code, status: s, repeats,
         })));
       }
     }
@@ -1604,7 +1578,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
           "td_server_error " + r + " " + err_name + " " + s, "error",
           [r, err_name, String(s)],
           { route: r, err_name, err_code, status: String(s), kind: returned ? "returned" : "thrown" },
-          { repeats, ...(waited !== undefined && { upstream_ms: waited }) }));
+          { repeats }));
       }
     }
   } catch {
@@ -1694,13 +1668,13 @@ export function flushUpstreamTiming(env) {
 // on each side of an awaited upstream call is the real time spent waiting on it. Two shapes, both
 // in Analytics Engine with index1 "server" and blob1 "upstream":
 // - "request" rows (blob10): one per request on a low-volume route that waits on an upstream
-//   (YouTube lookups, sample clips, assets the Worker fetches). double1 is the wait in ms, double2
+//   (sample clips, assets the Worker fetches). double1 is the wait in ms, double2
 //   the upstream calls, double3 the reply status, double4 the longest single call.
 // - "minute" rows: per-isolate sums for high-volume waits (PostHog and Sentry delivery after the
 //   reply, the collector's rate limiter), written at most once a minute. double1 is the summed
 //   wait, double2 the calls, double4 the longest. Mean = sum(double1) / sum(double2).
 // Labels only: route category, upstream, outcome class, release. Never a URL, path or body.
-export const UPSTREAMS = ["assets", "youtube", "caption_origin", "posthog", "sentry", "ratelimit"];
+export const UPSTREAMS = ["assets", "posthog", "sentry", "ratelimit"];
 export const UPSTREAM_OUTCOMES = ["2xx", "3xx", "4xx", "5xx", "timeout", "transport"];
 // Route categories for upstream rows: the server routes plus work after the reply.
 export const UPSTREAM_ROUTES = [...SERVER_ROUTES, "background"];

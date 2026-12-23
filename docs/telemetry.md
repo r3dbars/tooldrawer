@@ -105,7 +105,7 @@ Basic fields:
 | Playback and pressure | `generation_pct`, `audio_s`, `stalls`, `stall_ms`, `rate_pct`, `position_s`, `direction`, `jump_s`, `blocked_ms`, `long_tasks`, `heap_pct`, `hidden` |
 | Errors and panels | `err_name`, `err_code`, `err_site`, `status`, `online`, `mode`, `handshake_ms`, `on` |
 | First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |
-| Device capabilities | `wasm_simd`, `wasm_threads`, `sab`, `persisted`, `rec_audio`, `rec_mp4`, `rec_webm`, `canvas_stream`, `gpu_adapter`, `gpu_probe`, `gpu_fallback`, `gpu_f16`, `gpu_subgroups`, `cpu_reason` (see [`td_capability`](telemetry-reference.md#td_capability)) |
+| Device capabilities | `wasm_simd`, `wasm_threads`, `sab`, `persisted`, `rec_audio`, `gpu_adapter`, `gpu_probe`, `gpu_fallback`, `gpu_f16`, `gpu_subgroups`, `cpu_reason` (see [`td_capability`](telemetry-reference.md#td_capability)) |
 | Call link | `call_id`, on a card's `run_started` and `run_finished` only, and `call_link`, why a card's run has or lacks that ID, on its `run_started` only (`BASIC_LINK`; see [Basic call link](telemetry-reference.md#basic-call-link)) |
 | Entry channel | `ref_cat`, `via`, on the first website `page_viewed` of a visit only (`BASIC_ENTRY`; see [Entry channel](#entry-channel)) |
 

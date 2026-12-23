@@ -254,14 +254,14 @@ test("collector caps still hold for the larger error events", async () => {
 test("asset, transfer and the webgl backend are bounded labels in basic and detailed reports", () => {
   for (const extra of [{}, { basic: true }]) {
     assert.ok(validEvent(errorEvent({ ...extra, asset: "weights", transfer: "stream", backend: "webgl", format: "audio", bytes_mb: 92 })));
-    assert.ok(validEvent({ ...base(), ...extra, event: "model_load", action: "fetch_done", model_id: "yamnet",
+    assert.ok(validEvent({ ...base(), ...extra, event: "model_load", action: "fetch_done", model_id: "diarize",
       asset: "tokenizer", transfer: "cache", elapsed_ms: 1200 }));
     assert.ok(validEvent({ ...base(), ...extra, event: "panel", action: "ticket", on: false }));
   }
   assert.ok(!validEvent(errorEvent({ asset: "my-voice.bin" })));
   assert.ok(!validEvent(errorEvent({ transfer: "https" })));
   assert.ok(!validEvent(errorEvent({ backend: "webgl2" })));
-  for (const code of ["webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable"])
+  for (const code of ["webgl_unavailable", "webgl_context_lost", "seek_failed"])
     assert.ok(validEvent(errorEvent({ err_code: code })), code);
   for (const name of ["FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError"]) assert.ok(validEvent(errorEvent({ err_name: name })), name);
 });

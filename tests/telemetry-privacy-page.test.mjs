@@ -57,7 +57,7 @@ const FIELDS = {
   elapsed_band: "rough band for how long ago it started",
   wasm_simd: "WebAssembly SIMD", wasm_threads: "threads support", sab: "shared memory",
   persisted: "storage is persistent",
-  rec_audio: "recording formats", rec_mp4: "recording formats", rec_webm: "recording formats", canvas_stream: "recording formats",
+  rec_audio: "recording formats",
   gpu_adapter: "GPU adapter", gpu_probe: "GPU adapter", gpu_fallback: "software GPU", gpu_f16: "two GPU features",
   gpu_subgroups: "two GPU features",
   cpu_reason: "why a model ran on the processor",

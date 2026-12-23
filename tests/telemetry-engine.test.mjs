@@ -226,7 +226,7 @@ test("self-timed worker records go through unchanged and are not reported twice"
     const port = {
       postMessage(data) {
         requests.push(data);
-        port.onmessage({ data: { type: "td", kind: "error", model_id: "kokoro_compact", stage: "model_decode",
+        port.onmessage({ data: { type: "td", kind: "error", model_id: "kokoro", stage: "model_decode",
           fields: { backend: "javascript" }, err: { name: "TypeError", code: "bad_format", msg: "Unexpected header" } } });
         port.onmessage({ data: { error: "Speech failed" } });
       },
@@ -240,7 +240,7 @@ test("self-timed worker records go through unchanged and are not reported twice"
   const errors = log.errors();
   assert.equal(errors.length, 1);
   assert.equal(errors[0].action, "model_decode");
-  assert.equal(errors[0].fields.model_id, "kokoro_compact");
+  assert.equal(errors[0].fields.model_id, "kokoro");
   assert.equal(errors[0].fields.err_code, "bad_format");
   assert.equal(log.loads().length, 0, "the outer engine drops its own timeline");
 });

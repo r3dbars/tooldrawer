@@ -34,17 +34,9 @@ export function wasmFeatures(wasm = globalThis.WebAssembly, scope = globalThis) 
   };
 }
 
-// Recording formats the tools use: video export (video.js) tries MP4 then
-// WebM; Speech to Text and tab capture record audio with the default format.
+// Speech to Text records audio with the default format.
 export function codecFlags(scope = globalThis) {
-  const rec = safe(() => scope.MediaRecorder);
-  const supports = type => !!safe(() => rec.isTypeSupported(type));
-  return {
-    rec_audio: typeof rec === "function",
-    rec_mp4: !!rec && supports("video/mp4;codecs=avc1.42E01E,mp4a.40.2"),
-    rec_webm: !!rec && supports("video/webm;codecs=vp8,opus"),
-    canvas_stream: typeof safe(() => scope.HTMLCanvasElement?.prototype?.captureStream) === "function",
-  };
+  return { rec_audio: typeof safe(() => scope.MediaRecorder) === "function" };
 }
 
 // Order-of-magnitude quota bands. Quota tracks free disk space, so exact

@@ -110,7 +110,7 @@ test("schema: ttfv is a basic event with bounded stage, input kind and timings",
   assert.deepEqual(eventSchema.actions.ttfv, TTFV_STAGES);
   assert.deepEqual(eventSchema.options.ttfv_stage, TTFV_STAGES);
   assert.deepEqual(eventSchema.options.input_kind, INPUT_KINDS);
-  assert.deepEqual(TTFV_STAGES, ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "captions_ready", "other"]);
+  assert.deepEqual(TTFV_STAGES, ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "other"]);
   assert.deepEqual(INPUT_KINDS, ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"]);
   assert.equal(eventSchema.numeric.ttfv_ms, 86400000);
   assert.ok(BASIC_FIELD_SET.has("setup_ms"));

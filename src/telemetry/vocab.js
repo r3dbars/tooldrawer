@@ -25,8 +25,8 @@ export const ERROR_NAMES = [
   "VoiceFrameTimeout", "VoiceLoadError", "SdkError", "ProtocolError",
   "FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError",
   // Fallbacks when only the constructor is known (unnamed DOMException, worker
-  // ErrorEvent, media element error) and the Worker's caption lookup error.
-  "DOMException", "ErrorEvent", "MediaError", "CaptionError",
+  // ErrorEvent, media element error).
+  "DOMException", "ErrorEvent", "MediaError",
   "other",
 ];
 
@@ -55,7 +55,7 @@ export const ERROR_CODES = [
   "not_supported", "invalid_state", "unknown",
   // Appended. Keep the order above stable.
   "blocked_by_client", "module_load_failed",
-  "webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable",
+  "webgl_unavailable", "webgl_context_lost", "seek_failed",
   // Local package: a command's arguments or input were not usable.
   "invalid_input",
   // A media element failed with no MediaError code; a same-origin script error
@@ -97,11 +97,9 @@ export const MODEL_STAGES = [
   "session_created", "first_infer", "ready", "failed", "fallback", "cancelled",
 ];
 
-// Model families and files we ship. Keep in step with src/tools/model-files.json.
+// Model families the live tools report.
 export const MODEL_IDS = [
-  "kokoro", "kokoro_compact", "kitten", "phonon", "moonshine", "whisper", "parakeet", "silero_vad",
-  "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
-  "yamnet", "ner", "translate", "diarize", "handwriting", "face",
+  "kokoro", "kitten", "phonon", "moonshine", "silero_vad", "denoise", "segment", "ocr", "upscale", "device_speech", "diarize",
   "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "leanscene", "yunet", "dfine", "lr-asd", "other",
 ];
 
@@ -157,7 +155,7 @@ export const COMPACT_OUTCOMES = ["used", "cached", "guard", "off", "download", "
 
 // Time to first value: the first useful result after a person's input.
 // `ttfv` event action and `ttfv_stage` field.
-export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "captions_ready", "other"];
+export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "other"];
 // How that input arrived (`input_kind`).
 export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"];
 

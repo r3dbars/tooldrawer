@@ -61,7 +61,7 @@ export const BASIC_DATA = Object.freeze([
   // facts, whether storage is persistent, recording formats and why a model ran on
   // the CPU. Coarse yes/no flags and bands only (docs/telemetry.md).
   "wasm_simd", "wasm_threads", "sab", "persisted",
-  "rec_audio", "rec_mp4", "rec_webm", "canvas_stream",
+  "rec_audio",
   "gpu_adapter", "gpu_probe", "gpu_fallback", "gpu_f16", "gpu_subgroups", "cpu_reason",
 ]);
 

@@ -173,7 +173,7 @@ test("a recovered error does not hide the final failure that follows it inside 2
 test("modelTimer reports per-stage and cumulative timings and ignores marks after the end", async t => {
   const clock = { now: 0 };
   const { m, events } = await page(t, { consent: true, clock });
-  const timer = m.modelTimer("kokoro_compact", { backend: "webgpu", attempt: 1 });
+  const timer = m.modelTimer("kokoro", { backend: "webgpu", attempt: 1 });
   const at = (ms, stage, extra) => { clock.now = ms; timer.mark(stage, extra); };
   at(10, "start");
   at(20, "fetch_start");
@@ -198,24 +198,24 @@ test("modelTimer reports per-stage and cumulative timings and ignores marks afte
   assert.equal(by.ready.session_ms, 500);
   assert.equal(by.ready.load_ms, 1500);
   assert.equal(by.first_infer.first_infer_ms, 200);
-  assert.ok(loads.every(e => e.model_id === "kokoro_compact" && e.backend === "webgpu" && e.attempt === 1));
+  assert.ok(loads.every(e => e.model_id === "kokoro" && e.backend === "webgpu" && e.attempt === 1));
   assert.equal(events().filter(e => e.event === "error").length, 0);
 
   clock.now = 2000;
-  const failing = m.modelTimer("whisper", { backend: "wasm" });
+  const failing = m.modelTimer("moonshine", { backend: "wasm" });
   failing.mark("fetch_start");
   clock.now = 2300;
   failing.fail(Object.assign(new Error("HTTP 503"), { status: 503 }));
   failing.fail(new Error("again"));
   failing.mark("ready");
   const sent = events();
-  const failed = sent.filter(e => e.event === "model_load" && e.model_id === "whisper" && e.action === "failed");
+  const failed = sent.filter(e => e.event === "model_load" && e.model_id === "moonshine" && e.action === "failed");
   assert.equal(failed.length, 1);
   assert.equal(failed[0].err_code, "http_503");
   assert.equal(failed[0].load_ms, 300);
   const error = sent.find(e => e.event === "error");
   assert.equal(error.action, "model_fetch");
-  assert.equal(error.model_id, "whisper");
+  assert.equal(error.model_id, "moonshine");
   assert.equal(error.status, 503);
   assert.ok(sent.every(validEvent));
 });

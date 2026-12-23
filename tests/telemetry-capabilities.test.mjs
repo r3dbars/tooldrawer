@@ -62,14 +62,8 @@ test("Wasm SIMD and threads come from validating tiny modules", () => {
 });
 
 test("recording flags cover the formats the tools use", () => {
-  const asked = [];
-  class MediaRecorder { static isTypeSupported(type) { asked.push(type); return type.startsWith("video/webm"); } }
-  const scope = { MediaRecorder, HTMLCanvasElement: { prototype: { captureStream() {} } } };
-  assert.deepEqual(codecFlags(scope), { rec_audio: true, rec_mp4: false, rec_webm: true, canvas_stream: true });
-  assert.deepEqual(asked, ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/webm;codecs=vp8,opus"], "the same types video.js tries");
-  assert.deepEqual(codecFlags({}), { rec_audio: false, rec_mp4: false, rec_webm: false, canvas_stream: false });
-  class Broken { static isTypeSupported() { throw new Error("no"); } }
-  assert.equal(codecFlags({ MediaRecorder: Broken }).rec_mp4, false);
+  assert.deepEqual(codecFlags({ MediaRecorder: class {} }), { rec_audio: true });
+  assert.deepEqual(codecFlags({}), { rec_audio: false });
 });
 
 test("storage quota falls into four order-of-magnitude bands", async () => {
@@ -186,7 +180,7 @@ test("the snapshot never asks for a GPU adapter", async () => {
     MediaRecorder: class { static isTypeSupported(type) { return type.includes("mp4"); } },
   };
   assert.deepEqual(await probeCapabilities(scope), {
-    wasm_simd: true, wasm_threads: true, sab: true, rec_audio: true, rec_mp4: true, rec_webm: false, canvas_stream: false,
+    wasm_simd: true, wasm_threads: true, sab: true, rec_audio: true,
     storage_band: "1g", persisted: false,
   });
 });
@@ -204,8 +198,7 @@ test("the snapshot is gathered at once, once, and records only fixed fields", as
   await Promise.all([noteCapabilities(scope), noteCapabilities(scope)]);
   assert.equal(probes, 1, "concurrent opens share one probe");
   const [snapshot] = log.capability("snapshot");
-  assert.deepEqual(snapshot, { wasm_simd: true, wasm_threads: true, sab: false, rec_audio: false, rec_mp4: false, rec_webm: false,
-    canvas_stream: false, storage_band: "100g" });
+  assert.deepEqual(snapshot, { wasm_simd: true, wasm_threads: true, sab: false, rec_audio: false, storage_band: "100g" });
   // A page without WebAssembly reports no features instead of borrowing this one's.
   assert.equal((await probeCapabilities({})).wasm_simd, false);
 });
@@ -307,7 +300,7 @@ const envelope = (action, fields, basic) => ({
   view_id: randomUUID(), seq: 1, elapsed_ms: 10, ...(basic && { basic: true }), ...fields,
 });
 const SNAPSHOT = { wasm_simd: true, wasm_threads: false, sab: false, storage_band: "10g", persisted: true,
-  rec_audio: true, rec_mp4: false, rec_webm: true, canvas_stream: true };
+  rec_audio: true };
 const ADAPTER = { model_id: "kokoro", gpu_adapter: true, gpu_vendor: "apple", gpu_fallback: false, gpu_f16: true,
   gpu_subgroups: false, gpu_buf: "4g", gpu_bind: "128m" };
 const BACKEND = { model_id: "kokoro", backend: "wasm", cpu_reason: "low_ram", gpu_vendor: "none" };
