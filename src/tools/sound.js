@@ -810,7 +810,7 @@ export const CLEAN_MAX_SECONDS = 600;
 export const LONG_CLEAN_SECONDS = 7200;
 
 async function longDecoder() {
-  if (typeof __SITE_BUILD__ !== "undefined" && __SITE_BUILD__) return import("./long-clean.js");
+  if (typeof __SITE_BUILD__ !== "undefined") return import("./long-clean.js");
   const { verifiedImport } = await import("./verified-import.js");
   return verifiedImport("https://tooldrawer.app__CLEAN_JS_PATH__", "__CLEAN_JS_HASH__");
 }

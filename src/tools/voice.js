@@ -2608,7 +2608,6 @@ export function createVoiceTool({
 
   // ---------- What app.js calls ----------
   return {
-    id: "voice",
     get modelReady() { return engine.ready; },
     get modelBusy() { return isSynth && !scriptId(); },
     // For the website's model line. savedOnly: read the copy on this device and

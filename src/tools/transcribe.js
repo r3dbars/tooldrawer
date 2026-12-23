@@ -1273,7 +1273,6 @@ export function createTranscribeTool({
   });
 
   return {
-    id: container.dataset.panel,
     get modelReady() { return engine.ready; },
     get modelBusy() { return busy || !!recorder; },
     // For the website's model line. savedOnly: read the copy on this device and
