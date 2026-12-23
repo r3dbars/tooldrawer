@@ -1,4 +1,4 @@
-import { test, expect, rpc, fits, download, wav } from "./fixture.mjs";
+import { test, expect, rpc, fits, download, wav, localMedia } from "./fixture.mjs";
 import { toolById } from "../../src/tools/registry.js";
 import { AGENT_COMMANDS } from "../../src/connectors.js";
 import { websiteApps } from "../../src/website.js";
@@ -204,6 +204,7 @@ test("@transcribe @mic denied permission then simulated recording and stop", asy
 });
 
 test("@mcp @voice real embedded resource, host input, context and tool result", async ({ page, request }) => {
+  await page.route("https://tooldrawer.app/**", route => localMedia(route, { examples: true }) ?? route.abort());
   const { resources } = await rpc(request, "resources/list");
   const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
   await page.goto("/health");
@@ -236,7 +237,7 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   const held = new Promise(resolve => { release = resolve; });
   await page.route(/\/(af_heart-draft|am_adam-pitch)\.mp3$/, async route => {
     await held;
-    await route.continue().catch(() => {});
+    await route.fallback().catch(() => {});
   });
   const text = "The host chose a new story.";
   await notify("ui/notifications/tool-input", { arguments: { text, voice: "af_nova" } });

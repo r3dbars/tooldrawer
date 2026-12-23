@@ -1,4 +1,5 @@
 import { test, expect, rpc } from "./fixture.mjs";
+import { routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
 
 // Simulated iOS 27 Safari floating bottom liquid-glass pill occlusion (~96px).
 const SIMULATED_PILL_HEIGHT = 96;
@@ -9,8 +10,9 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
     ["390x844", { width: 390, height: 844 }],
     ["844x390-landscape", { width: 844, height: 390 }],
   ]) {
-    test(`standalone tool footers clear simulated floating bottom capsule at ${label}`, async ({ browser, baseURL }) => {
+    test(`standalone tool footers clear simulated floating bottom capsule at ${label}`, async ({ browser, baseURL, modelOrigin }) => {
       const ctx = await browser.newContext({ baseURL, viewport, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+      if (modelOrigin) await routeModels(ctx, modelOrigin);
       const page = await ctx.newPage();
       try {
         for (const path of ["/voice", "/cutout", "/transcribe", "/upscale"]) {
@@ -21,6 +23,8 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
           // On /voice, the primary Play control stays visible at rest, and at 390x844
           // the footer sits cleanly above the floating bottom pill zone even at scrollTop = 0.
           if (path === "/voice") {
+            // At rest excludes the temporary extra row shown during a download.
+            await expect(page.locator(".open-download")).toBeHidden({ timeout: 60_000 });
             const playBox = await page.locator("#v-playBtn").boundingBox();
             expect(playBox.y + playBox.height, `${path} Play visible at ${label}`).toBeLessThanOrEqual(viewport.height + 1);
             if (viewport.width === 390 && viewport.height === 844) {
