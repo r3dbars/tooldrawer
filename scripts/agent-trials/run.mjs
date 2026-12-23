@@ -51,6 +51,9 @@ const opt = readArgs("agents:trial", HELP, {
   "keep-work": { type: "boolean" }, json: { type: "boolean" },
   repeat: { type: "string", default: "1" }, summary: { type: "boolean" }, commit: { type: "string" },
 });
+// A time limit of 5m is no number. It would end every session at once and score each one as a miss.
+for (const name of ["sample", "repeat", "concurrency", "timeout"])
+  if (opt[name] && !/^[1-9]\d*$/.test(opt[name])) refuse(`--${name} must be a whole number above 0.`, HELP);
 
 const log = (...a) => console.error(...a);
 const TASK_DIR = join(ROOT, "tests/agent-trials");
@@ -75,7 +78,7 @@ if (opt.summary) {
   process.exit(0);
 }
 
-const repeat = opt.rescore || opt.oracle ? 1 : Math.max(1, Number(opt.repeat) || 1);
+const repeat = opt.rescore || opt.oracle ? 1 : Number(opt.repeat);
 const setupIds = opt.oracle ? ["claude-cli"] : (opt.setups ?? "").split(",").filter(Boolean);
 if (!opt.rescore) {
   try { setupIds.forEach(parseSetup); } catch (error) { refuse(error.message, HELP); }

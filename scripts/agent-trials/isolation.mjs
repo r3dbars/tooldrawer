@@ -38,6 +38,7 @@ const opt = readArgs("agents:isolation", USAGE, { setups: { type: "string" }, ti
 let setups;
 try { setups = (opt.setups ?? "").split(",").filter(Boolean).map(parseSetup); } catch (error) { refuse(error.message, USAGE); }
 if (!setups.length) refuse("No setup was named, so nothing was started.", USAGE);
+if (!/^[1-9]\d*$/.test(opt.timeout)) refuse("--timeout must be a whole number above 0.", USAGE);
 const { TOOL_REGISTRY } = await import(join(ROOT, "src/tools/registry.js"));
 const HOSTED = [...TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => t.mcpToolName), "find_tool", "open_tool"];
 const at = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);

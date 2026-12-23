@@ -68,6 +68,16 @@ test("commands that start real work print their usage and refuse a typo or a str
   }
 }));
 
+// An unset shell variable arrives as an empty value. Read as no flag, --only "" would run everything.
+test("an empty value, or 5m where seconds belong, is refused before any work", () => each([
+  ["agents:trial", "--setups", "claude-local", "--only", ""], ["agents:trial", "--setups", "claude-local", "--sample", ""],
+  ["loop:auto", "--run", "--agent-cmd", ""], ["faults", "--only", ""],
+  ["agents:trial", "--setups", "claude-local", "--timeout", "5m"], ["agents:isolation", "--setups", "claude-local", "--timeout", "5m"]], async ([name, ...args]) => {
+  const { code, stderr, tried } = await run([fileOf(name), ...args]), [flag, value] = args.slice(-2);
+  assert.deepEqual([code, tried, stderr.split("\n").at(-1)],
+    [2, [], flag + (value ? " must be a whole number above 0." : " is empty. Give it a value or leave it out.")], name);
+}));
+
 test("a flag that npm kept for itself is named, but only for the command npm started", async () => {
   for (const [name, args, env, flag] of [["models", [], { npm_config_verify: "true" }, "verify"],
     ["loop:auto", ["--run"], { npm_config_max_budget_usd: "1" }, "max-budget-usd"],

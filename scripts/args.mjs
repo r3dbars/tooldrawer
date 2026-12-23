@@ -1,5 +1,6 @@
 // Flags for commands that start real work, so that typing one is safe. --help prints the usage before
-// anything runs. A typo, a stray word or a flag that npm kept stops with the usage, the reason last.
+// anything runs. A typo, a stray word, an empty value or a flag that npm kept stops with the usage, the
+// reason last.
 import { parseArgs } from "node:util";
 
 export function refuse(reason, usage) {
@@ -16,12 +17,16 @@ export function readArgs(command, usage, options = {}) {
   const kept = process.env.npm_lifecycle_event === command && Object.keys(options).find(name =>
     npmHas(name) && !process.argv.some(arg => arg.split("=")[0] === "--" + name));
   if (kept) refuse(`npm kept --${kept} for itself. Put -- before it: npm run ${command} -- --${kept}`, usage);
-  try {
-    const { values } = parseArgs({ options: { ...options, help: { type: "boolean", short: "h" } } });
-    if (!values.help) return values;
-  } catch (error) {
+  let values;
+  try { ({ values } = parseArgs({ options: { ...options, help: { type: "boolean", short: "h" } } })); } catch (error) {
     refuse(error.message.split(". To specify")[0], usage);
   }
-  console.log(usage);
-  process.exit(0);
+  if (values.help) {
+    console.log(usage);
+    process.exit(0);
+  }
+  // An unset shell variable arrives as an empty value. Read as no flag, --only "" would run everything.
+  const empty = Object.keys(values).find(name => values[name] === "");
+  if (empty) refuse(`--${empty} is empty. Give it a value or leave it out.`, usage);
+  return values;
 }
