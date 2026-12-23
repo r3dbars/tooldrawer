@@ -194,7 +194,9 @@ export function modelLabels(repo, model_variant, runtime) {
 // Runs that stop without run_finished. The last stage a run reached (action of
 // run_hidden and run_closed, `stage` on run_interrupted), how the page that
 // found an unfinished run was loaded (action of run_interrupted) and a band
-// for how long ago that run started (`elapsed_band`).
+// for how long ago that run started (`elapsed_band`). Such a run never says
+// `read` or `decode`. Only Speech to Text does, when a run ends (`stage` on
+// run_finished).
 export const RUN_MARK_STAGES = ["work", "load", "read", "decode", "infer", "output"];
 export const NAV_TYPES = ["reload", "navigate", "back_forward", "other"];
 export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", "over_30m"];

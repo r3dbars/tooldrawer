@@ -147,7 +147,7 @@ test("the collector accepts the run marks as basic events and nothing looser", (
   assert.deepEqual(eventSchema.actions.run_hidden, RUN_MARK_STAGES);
   assert.deepEqual(eventSchema.actions.run_closed, RUN_MARK_STAGES);
   assert.deepEqual(eventSchema.actions.run_interrupted, NAV_TYPES);
-  for (const s of RUN_MARK_STAGES) assert.ok(eventSchema.options.stage.includes(s), s);
+  assert.deepEqual(eventSchema.options.stage, RUN_MARK_STAGES);
   const base = { tool: "transcribe", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(), basic: true };
   const ok = { ...base, event: "run_interrupted", action: "reload", run: randomUUID(), stage: "load", elapsed_band: "under_1m",
     hidden: true, model_id: "moonshine", backend: "webgpu", heap_pct: 80 };

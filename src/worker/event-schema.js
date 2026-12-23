@@ -134,7 +134,7 @@ const options = {
   execution: ["main", "worker", "bridge", "unknown"],
   player: ["device", "media", "stream", "web_audio"],
   backend: BACKENDS,
-  stage: ["load", "read", "decode", "infer", "output", "work"],
+  stage: RUN_MARK_STAGES,
   problem: ["compile", "abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
   format: ["audio", "video", "image", "text", "application", "other"],
   err_name: ERROR_NAMES,
