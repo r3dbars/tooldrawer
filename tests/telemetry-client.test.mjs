@@ -414,17 +414,20 @@ test("modelTimer keeps a caller-timed stage, and asset and transfer reach load a
   assert.deepEqual([error.asset, error.transfer, error.bytes_mb, error.backend], ["lexicon", "gzip", 3, "javascript"]);
 });
 
-test("reportError keeps format and size; panelEvent keeps on; setBackend takes any case", async t => {
+test("reportError keeps format and size; panelEvent keeps on; setBackend takes any case and any name", async t => {
   const { m, events } = await page(t, { consent: true });
   m.setBackend("WebGPU");
   m.reportError("export", new RangeError("Invalid array length"), { format: "audio", bytes_mb: 48.6, name: "Avery.wav" });
+  m.setBackend("WebGL2");
   m.reportError("output", new Error("x"), { format: "spreadsheet" });
   m.panelEvent("ticket", { on: false });
   const sent = events();
   assert.ok(sent.every(validEvent), JSON.stringify(sent.filter(e => !validEvent(e))));
   const exp = sent.find(e => e.event === "error" && e.action === "export");
   assert.deepEqual([exp.format, exp.bytes_mb, exp.backend, exp.name], ["audio", 49, "webgpu", undefined]);
-  assert.equal(sent.find(e => e.action === "output").format, undefined, "an unknown format is dropped");
+  const out = sent.find(e => e.action === "output");
+  assert.equal(out.format, undefined, "an unknown format is dropped");
+  assert.equal(out.backend, "other", "a backend with no label of its own is other");
   assert.equal(sent.find(e => e.event === "panel").on, false);
 });
 
