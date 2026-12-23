@@ -15,8 +15,8 @@ function report(files) {
   try {
     for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), `import { test, describe, after } from "node:test";\nimport assert from "node:assert/strict";\n${body}\n`);
     const r = spawnSync(process.execPath, ["--test", "--test-timeout=1500", "--import=" + END, "--test-reporter=" + REPORTER, ...Object.keys(files)],
-      { cwd: dir, encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined, TEST_END_MS: "500" } });
-    return { status: r.status, text: r.stdout.replaceAll(dir + "/", "") };
+      { cwd: dir, encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined, TEST_END_MS: "500", TEST_STILL_RUNNING_MS: "400" } });
+    return { status: r.status, errors: r.stderr, text: r.stdout.replaceAll(dir + "/", "") };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -46,6 +46,11 @@ test("a file that cannot load, exits early or hangs gives its reason", () => {
   assert.match(text, /✖ load\.test\.mjs — the file stopped early \(exit code \d+\)\n[\s\S]*Cannot find module/);
   assert.match(text, /✖ exit\.test\.mjs — the file stopped early \(exit code 3\)/);
   assert.match(text, /✖ hang\.test\.mjs:3 — waits\n {4}test timed out after 1500ms/);
+});
+
+test("a run that goes on names the files it waits for", () => {
+  const { errors } = report({ "ok.test.mjs": `test("fine", () => {});`, "slow.test.mjs": `test("slow", () => new Promise(r => setTimeout(r, 1300)));` });
+  assert.match(errors, /Still running after \ds: \S*slow\.test\.mjs\n/);
 });
 
 test("an error that arrives after the last test fails its file and says why", () => {
