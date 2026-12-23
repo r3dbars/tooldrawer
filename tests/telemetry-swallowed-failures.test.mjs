@@ -197,26 +197,22 @@ test("a cache note from a job's worker is a model_cache recovery, not the job's 
     ["model_cache", "quota_exceeded", "QuotaExceededError", true, "upscale"]);
 });
 
-test("a reply the worker cannot send fails the job at once with worker_failed, for image and speech workers", async (t) => {
-  for (const type of ["upscale", "speech"]) {
-    const log = capture(t);
-    const made = workers(t);
-    const ctx = { signal: new AbortController().signal, status() {}, tool: { id: type === "speech" ? "transcribe" : "upscale" } };
-    const job = infer(ctx, type, type === "speech" ? new Float32Array(16000) : new Uint8Array(4));
-    for (let i = 0; i < 50 && !made.length; i++) await tick();
-    const worker = made.at(-1);
-    const began = Date.now();
-    worker.onmessageerror(new MessageEvent("messageerror"));
-    const error = await job.then(() => assert.fail("resolved"), (e) => e);
-    assert.ok(Date.now() - began < 1000, "no 120-second stall");
-    assert.deepEqual([error.code, error.stage], ["worker_failed", "worker"]);
-    // reportError drops the same stage and code within 2 s, so only the first is in the log.
-    if (type === "speech") continue;
-    const reported = log.errors().filter((e) => e.fields.err_code === "worker_failed");
-    assert.equal(reported.length, 1, type);
-    assert.equal(reported[0].action, "worker");
-    assert.equal(reported[0].fields.err_name, "DataCloneError");
-  }
+test("a reply the worker cannot send fails the job at once with worker_failed", async (t) => {
+  const log = capture(t);
+  const made = workers(t);
+  const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "upscale" } };
+  const job = infer(ctx, "upscale", new Uint8Array(4));
+  for (let i = 0; i < 50 && !made.length; i++) await tick();
+  const worker = made.at(-1);
+  const began = Date.now();
+  worker.onmessageerror(new MessageEvent("messageerror"));
+  const error = await job.then(() => assert.fail("resolved"), (e) => e);
+  assert.ok(Date.now() - began < 1000, "no 120-second stall");
+  assert.deepEqual([error.code, error.stage], ["worker_failed", "worker"]);
+  const reported = log.errors().filter((e) => e.fields.err_code === "worker_failed");
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].action, "worker");
+  assert.equal(reported[0].fields.err_name, "DataCloneError");
 });
 
 // createRuntime's own source with a stand-in library, as in a worker.

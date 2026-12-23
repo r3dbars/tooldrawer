@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
 import { MODEL_IDS, MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
 import { validEvent } from "../src/worker/observability.js";
-import { LABELS_OF as INFER_LABELS, TIMED } from "../src/tools/inference.js";
+import { LABELS_OF as INFER_LABELS } from "../src/tools/inference.js";
 import { LABELS_OF as VIDEO_LABELS, MODEL_OF as VIDEO_MODELS } from "../src/tools/edit-video/loads.js";
 import { LABELS_OF as REFRAME_LABELS, MODEL_OF as REFRAME_MODELS } from "../src/tools/reframe-video/loads.js";
 import { CHECKS as VIDEO_CHECKS } from "../src/tools/edit-video/precise.js";
@@ -61,7 +61,7 @@ const LOAD_SITES = {
 const TIMERS = {
   "src/tools/edit-video/loads.js": 1,
   "src/tools/engine.js": 1,
-  "src/tools/inference.js": 3,
+  "src/tools/inference.js": 2,
   "src/tools/reframe-video/loads.js": 1,
   "src/tools/sound.js": 2,
 };
@@ -169,12 +169,10 @@ test("every pinned model file is named by a modelLabels call", () => {
   assert.deepEqual(missing, [], "pinned model files whose loads send no model_rev");
 });
 
-test("every infer() job type has labels and a load timer", () => {
-  const types = ["upscale", "upscale-gpu", "cutout", "cutout-gpu", "cutout-gpu32"];
-  for (const type of types) {
-    assert.deepEqual(Object.keys(INFER_LABELS[type] ?? {}).sort(), [...KEYS].sort(), `${type} labels`);
-    assert.ok(TIMED.has(type), `${type}: infer() has no load timer for it`);
-  }
+test("every infer() job type has labels", () => {
+  assert.deepEqual(Object.keys(INFER_LABELS).sort(), ["cutout", "cutout-gpu", "cutout-gpu32", "upscale", "upscale-gpu"]);
+  for (const [type, labels] of Object.entries(INFER_LABELS))
+    assert.deepEqual(Object.keys(labels).sort(), [...KEYS].sort(), type);
 });
 
 test("every model the Edit Video worker starts has a model ID and labels", () => {

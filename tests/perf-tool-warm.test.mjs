@@ -351,7 +351,7 @@ test("a damaged saved Background Remover model is replaced within the same job, 
     };
   };
   const repair = async () => { const found = damaged; damaged = false; return found; };
-  const start = () => harness(inference, library, { args: ["onnx-community/ormbg-ONNX", true, undefined, undefined, 2, repair] });
+  const start = () => harness(inference, library, { args: ["onnx-community/ormbg-ONNX", 2, repair] });
   const previous = globalThis.self;
   try {
     for (const messages of [[{ input: "blob:a" }], [{ prepare: true }, { input: "blob:a" }]]) {
@@ -369,7 +369,7 @@ test("a damaged saved Background Remover model is replaced within the same job, 
     damaged = false;
     asked.length = 0;
     const offline = harness(inference, (url) => ({ ...library(url), pipeline: async () => { throw TypeError("Failed to fetch"); } }),
-      { args: ["onnx-community/ormbg-ONNX", true, undefined, undefined, 2, repair] });
+      { args: ["onnx-community/ormbg-ONNX", 2, repair] });
     globalThis.self = offline.self;
     await offline.self.onmessage({ data: { input: "blob:a" } });
     await offline.self.onmessage({ data: { input: "blob:a" } });
