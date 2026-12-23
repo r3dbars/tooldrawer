@@ -192,7 +192,7 @@ test("a partial run says which proofs it left out", async () => {
   assert.equal(await main(["--only", "--mutate"], { log: quiet, proofDir: s.proofDir, outBase: s.outBase, root: s.repo }), 2);
 });
 
-test("a report folder that cannot be written stops the run and says so", t => {
+test("a report folder that cannot be written stops the run and says so", { skip: process.getuid?.() === 0 && "needs a folder this user cannot write to" }, t => {
   const s = setup({ one: `export const proof = { id: "one", title: "one", async run() { return { checks: [] }; } };` });
   const store = join(s.home, "proofs");
   mkdirSync(store, { recursive: true });
