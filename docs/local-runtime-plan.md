@@ -16,6 +16,7 @@ Kokoro speech, Background Remover and the website's Image Upscaler can use the G
 | Kokoro voice, CPU | same | same | `wasm`, `q8` | `onnx/model_quantized.onnx`, 92 MB |
 | Kokoro voice, no WASM (Grok Bot) | `src/tools/kokoro-js/`, `src/ui/grok-voice.js` | pure JavaScript graph, optional WebGL 2 matrix products | `javascript` | Q8 file only |
 | Quick voices (Kitten) | `src/tools/kitten.js` | onnxruntime-web 1.22.0 | `wasm`, 1 thread | Kitten files, SHA-256 checked |
+| Phonon voices, paused: only with `?phonon=1` | `src/tools/phonon.js` | phonon-tts 0.10.0 | `wasm` | `phonon-31m-en`, SHA-256 checked |
 | Transcribe (Moonshine) | `engine.js`, `engine-runtime.js`, `transcribe.js` | Transformers 4.3.2 | `wasm`, `q8` | `moonshine-tiny-ONNX` |
 | Transcribe, no WASM (Grok Bot) | `src/tools/moonshine-js/`, `src/ui/grok-voice.js` `localSpeech` | pure JavaScript graph (Kokoro kernels plus If, Slice steps, exact integer ops) | `javascript` | Q8 encoder, merged decoder, `tokenizer.json`; 26 MB transferred |
 | Background Remover, GPU | `src/tools/cutout-gpu.js`, `cutout-float.js` | onnxruntime-web 1.31.0 (the dev build Transformers 4.3.2 uses) | `webgpu`, `fp16` or `fp32` | the CPU row's file, rewritten in memory |
@@ -151,7 +152,7 @@ Parity and speed (December 2026, Apple silicon desktop): `node scripts/bench/moo
 Start with the [new tool playbook](new-tool-playbook.md). Then:
 
 1. **Pick the CPU path first.** Use an existing worker: `compact-worker.js` for a single ONNX session, `inference.js` for a Transformers pipeline. Add a pinned revision, never `main`.
-2. **Pin and verify the files.** Add them to `src/tools/model-files.json` and route them through `installDelivery`, or check SHA-256 as `kitten.js` does. See [model delivery](model-delivery.md).
+2. **Pin and verify the files.** Add them to `src/tools/model-files.json` and route them through `installDelivery`, or load them with `cachedModel` in `src/tools/cached-model.js`, which checks SHA-256 and keeps a copy on the device. See [model delivery](model-delivery.md).
 3. **Keep the worker self-contained** and send only fixed status, stage and error fields back. Report with a `MODEL_IDS` label (`src/telemetry/vocab.js`).
 4. **Add GPU only with evidence.** Copy `cutoutRunner()`: the `cpuPolicyReason()` limits, then a hardware adapter. Use a backend-specific dtype, check the output on a known input before the person's own, and go back to the CPU once on failure. Never use the GPU on phones without a device test. Measure both backends in the app with [`web-latency.mjs`](model-benchmarks.md#what-a-person-waits-for-on-the-website) and its `--off webgpu` option. `bench:models` runs the CPU only. CPU won for Moonshine, so GPU is not the default.
 5. **Handle restricted panels.** `canOpen` in `studio.js` already refuses a file tool where WASM is blocked. A custom panel must check `canCompile()` before asking for a file. A pure-JavaScript path like `kokoro-js` is a separate project. It must implement every operation in the graph.

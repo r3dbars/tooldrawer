@@ -40,6 +40,13 @@ test("ERROR_CODES keeps its original order; new codes are only appended", () => 
   assert.deepEqual(ERROR_CODES.slice(0, original.length), original);
 });
 
+test("the guide lists every error stage and code", async () => {
+  const guide = await readFile(new URL("../docs/telemetry-reference.md", import.meta.url), "utf8");
+  const tables = guide.slice(guide.indexOf("## Error vocabulary"));
+  const missing = [...ERROR_STAGES, ...ERROR_CODES].filter(label => !tables.includes("`" + label + "`"));
+  assert.deepEqual(missing, [], "add these to the tables under Error vocabulary in docs/telemetry-reference.md");
+});
+
 test("voice labels match the voices the speech tools ship", async () => {
   const quick = QUICK_VOICES.map(voice => voice.id);
   assert.ok(quick.length >= 4);
