@@ -103,12 +103,7 @@ export function createVoiceTool({
   // Embedded cards without a tab hint mount Voice as a placeholder before the
   // host names the requested tool. Defer WebGPU adapter probing until the route
   // settles so non-voice visits never queue a voice/kokoro adapter event.
-  let routeSettled = !chat || (() => {
-    try {
-      return Boolean((typeof location === "object" && new URLSearchParams(location.search).get("tab")) ||
-        typeof globalThis.__TD_TAB__ === "string");
-    } catch { return false; }
-  })();
+  let routeSettled = !chat || Boolean(typeof location === "object" && new URLSearchParams(location.search).get("tab"));
   const restricted = self !== top && !canCompile();
   // Put the three demo voices first without changing the model's bank or web shortcuts.
   const featured = ["af_heart", "af_nova", "bm_george"];
