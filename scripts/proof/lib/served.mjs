@@ -39,11 +39,15 @@ export function normalize(bytes) {
 
 // Paths a body links to: HTML attributes (also inside JS strings, quotes optionally escaped) and
 // relative module imports, resolved against the body's own path.
-export function linkedPaths(bytes, fromPath) {
+export function linkedPaths(bytes, fromPath, assets = {}) {
   const text = bytes.toString("utf8");
   const out = new Set();
   for (const m of text.matchAll(/(?:src|href|data-src|data-css|data-add-src)=\\?"(\/[^"\\#\s]*)/g)) out.add(m[1]);
-  const base = fromPath.split("?")[0].replace(/[^/]*$/, "");
+  // The Worker serves /static/<version>/tools.js at /tools.js. Follow its
+  // imports from that public route even when checking the stored copy.
+  const path = fromPath.split("?")[0];
+  const route = Object.keys(assets).find(key => assets[key].file === path) ?? path;
+  const base = route.replace(/[^/]*$/, "");
   for (const m of text.matchAll(/(?:from|import\()\s*"\.\/([A-Za-z0-9_.-]+\.js)"/g)) out.add(base + m[1]);
   return [...out].filter(fetchable);
 }

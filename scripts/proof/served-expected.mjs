@@ -113,7 +113,7 @@ for (let i = 0; i < queue.length; i++) {
   if (r.path === "/api/status") status = JSON.parse(text);
   if (res.status !== 200) continue;
   // Follow what a page, script or MCP resource links to, up to the request cap (reported below).
-  if (r.method === "GET") for (const p of linkedPaths(res.bytes, r.path)) add("GET " + p, { method: "GET", path: p });
+  if (r.method === "GET") for (const p of linkedPaths(res.bytes, r.path, generated.STATIC_ASSETS)) add("GET " + p, { method: "GET", path: p });
   const html = r.method === "POST" ? JSON.parse(text).result?.contents?.[0]?.text : null;
   if (typeof html === "string") for (const p of linkedPaths(Buffer.from(html), "/")) add("GET " + p, { method: "GET", path: p });
 }

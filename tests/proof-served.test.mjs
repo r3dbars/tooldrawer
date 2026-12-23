@@ -53,3 +53,11 @@ test("the production and panel-outcome proofs load with mutations", async () => 
   assert.deepEqual(ids["panel-outcome"].needs, ["slot"]);
   assert.ok(ids["panel-outcome"].mutations.every(m => m.patch?.length));
 });
+
+test("relative imports in stored bundles resolve from the URL the browser loads", () => {
+  const script = b('import { x } from "./chunk-abcdefgh.js"');
+  const storage = "/static/deadbeef1234/tools.js";
+  const assets = { "/tools.js": { file: storage } };
+  assert.deepEqual(linkedPaths(script, storage, assets), ["/chunk-abcdefgh.js"]);
+  assert.deepEqual(linkedPaths(script, "/other/entry.js", assets), ["/other/chunk-abcdefgh.js"]);
+});
