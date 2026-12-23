@@ -82,10 +82,11 @@ export function configToml({ setup, mcpUrl, localMcpCommand, env = {} }) {
   return toml.join("\n");
 }
 
-export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, home, model }) {
+// Tests pass a fake authFile, so they never copy the person's login.
+export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, home, model, authFile = AUTH_FILE }) {
   mkdirSync(home, { recursive: true });
   const auth = join(home, "auth.json");
-  if (existsSync(AUTH_FILE)) { copyFileSync(AUTH_FILE, auth); chmodSync(auth, 0o600); }
+  if (existsSync(authFile)) { copyFileSync(authFile, auth); chmodSync(auth, 0o600); }
   writeFileSync(join(home, "config.toml"), configToml({ setup, mcpUrl, localMcpCommand, env }));
   // A user skill in Codex's own folder ($CODEX_HOME/skills), as its docs tell a person to add one.
   if (setup === "cli") installSkill(join(home, "skills"));

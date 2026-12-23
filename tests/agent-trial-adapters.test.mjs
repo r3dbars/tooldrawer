@@ -3,7 +3,7 @@
 // runs here. See docs/agent-trials.md.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as claude from "../scripts/agent-trials/adapters/claude.mjs";
@@ -79,8 +79,11 @@ test("codex config holds only the setup's server, a write sandbox and no approva
 test("codex build turns off account apps and plugins and writes only in scratch", () => {
   const home = mkdtempSync(join(tmpdir(), "codex-adapter-test-"));
   try {
-    const work = join(home, "work");
-    const b = codex.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "h"), env: { TOOLDRAWER_CACHE_DIR: "/cache" }, model: "model-x" });
+    const work = join(home, "work"), authFile = join(home, "fake-auth.json");
+    writeFileSync(authFile, "fake login");
+    const b = codex.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "h"), env: { TOOLDRAWER_CACHE_DIR: "/cache" }, model: "model-x", authFile });
+    assert.equal(readFileSync(join(home, "h/auth.json"), "utf8"), "fake login");
+    assert.equal(statSync(join(home, "h/auth.json")).mode & 0o777, 0o600);
     for (const f of codex.DISABLED_FEATURES) assert.ok(b.args.join(" ").includes(`--disable ${f}`), f);
     assert.deepEqual(b.args.slice(b.args.indexOf("-s"), b.args.indexOf("-s") + 2), ["-s", "workspace-write"]);
     assert.ok(b.args.includes("--add-dir") && b.args.includes("/cache"));
@@ -96,14 +99,15 @@ test("CLI setups install the skill as a user skill where each agent looks for on
   const home = mkdtempSync(join(tmpdir(), "skill-install-test-"));
   try {
     const work = join(home, "work");
-    claude.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "claude") });
+    const token = "fake-token", c = claude.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "claude"), token });
+    assert.equal(c.env.CLAUDE_CODE_OAUTH_TOKEN, token);
     assert.match(readFileSync(join(home, "claude/skills/tooldrawer/SKILL.md"), "utf8"), /npx -y tooldrawer/);
     const oc = opencode.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "opencode") });
     assert.equal(oc.env.XDG_CONFIG_HOME, join(home, "opencode/config"));
     assert.match(readFileSync(join(home, "opencode/config/opencode/skills/tooldrawer/SKILL.md"), "utf8"), /npx -y tooldrawer/);
     assert.equal(existsSync(join(work, "AGENTS.md")), false);
     for (const [name, build] of [["claude", claude.build], ["opencode", opencode.build]]) {
-      build({ prompt: "hi", cwd: work, setup: "local", home: join(home, name + "-local"), localMcpCommand: LOCAL_CMD });
+      build({ prompt: "hi", cwd: work, setup: "local", home: join(home, name + "-local"), localMcpCommand: LOCAL_CMD, token });
       assert.equal(existsSync(join(home, name + "-local", name === "claude" ? "skills" : "config/opencode/skills")), false, name);
     }
   } finally { rmSync(home, { recursive: true, force: true }); }
