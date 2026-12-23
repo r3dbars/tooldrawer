@@ -58,7 +58,7 @@ export const batchError = ({ total, failed, manifestPath }) =>
   });
 
 // The video tools run built files inside Chrome. npm ships them, and a checkout builds its own.
-const IN_CHECKOUT = !import.meta.url.includes("/node_modules/");
+export const IN_CHECKOUT = !import.meta.url.includes("/node_modules/");
 export const missingRuntime = (name, file) =>
   Object.assign(new ToolError(`The ${name} is missing a file: ${file}`, {
     code: "runtime_missing",

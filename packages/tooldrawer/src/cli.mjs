@@ -11,6 +11,7 @@ import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
+import { VOICES } from "./tools/voices.mjs";
 
 const TOOL_NAMES = LOCAL_TOOLS.map((tool) => tool.cliName).join(", ");
 // The names the MCP server uses work as commands too, and so do the usual flags.
@@ -273,7 +274,7 @@ const COMMAND_HELP = {
     "Options:",
     "  --text-file <path>   Read English script from a UTF-8 text file",
     "  -v, --voice <name>   Voice name or description, e.g. Emma (British). Default Heart (US)",
-    "                       Voices: Heart, Bella, Nova, Sky, Michael, Adam, Emma, George",
+    `                       Voices: ${VOICES.map((voice) => voice.name).join(", ")}`,
     "  --speed <num>        Speaking rate baked into WAV (0.5–2.0, default: 1.0)",
     "  -o, --out <path>     Output WAV path",
     "  --overwrite          Replace the output file if it already exists",
