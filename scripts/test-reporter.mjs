@@ -34,7 +34,8 @@ export default async function* brief(events) {
   // node itself passes a file in which no test ran. The exit code must agree with the last line.
   if (counts.failed) process.exitCode = 1;
   // The CLI package's own tests never read the UI build.
-  const newer = Object.keys(files).some(file => file.startsWith("tests/")) && changedSinceBuild();
+  // check:fast needs no such line: it builds first, or none of the tests it picked reads the build.
+  const newer = process.env.npm_lifecycle_event === "test" && Object.keys(files).some(file => file.startsWith("tests/")) && changedSinceBuild();
   if (newer) yield `\nThe UI build is older than ${newer}, so the tests that read it checked the old one. Run npm run build:ui, then test again.\n`;
   yield `\n${counts.failed ? "✖" : "✔"} ${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped` +
     `${counts.todo ? `, ${counts.todo} todo` : ""} in ${((Date.now() - started) / 1000).toFixed(1)}s\n`;

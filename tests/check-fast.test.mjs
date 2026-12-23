@@ -1,6 +1,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -103,6 +104,34 @@ test("a UI build that is missing, or older than a file it reads, is made again f
   assert.deepEqual(run(["tests/own.test.mjs"], why).build, { needed: true, why: why.stale });
   assert.equal(run(["tests/own.test.mjs"], { ...why, direct: true }).build.needed, false, "--direct builds only for a test that reads it");
   assert.equal(run(["tests/worker.test.mjs"], { ...why, direct: true }).build.needed, true);
+});
+
+// Both commands for real, on a small copy of the repo whose UI build is new, then old, then gone.
+test("npm test says that the UI build is old, and check:fast makes it again unless no test it picked reads it", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "check-fast-build-"))), at = file => join(dir, file);
+  const npm = (...args) => spawnSync("npm", args, { cwd: dir, encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } }).stdout;
+  const page = at("src/worker/html.generated.js"), source = at("src/ui/app.js"), old = /The UI build is older than src\/ui\/app\.js/;
+  try {
+    for (const path of ["package.json", "scripts", "tests/build-output.mjs", "tests/discovery-sets.mjs"]) cpSync(join(ROOT, path), at(path), { recursive: true });
+    for (const folder of ["src/telemetry", "src/tools", "src/ui", "src/worker", "tests/voice-loop"]) mkdirSync(at(folder), { recursive: true });
+    for (const file of ["tests/one.test.mjs", "tests/voice-loop/two.test.mjs"]) writeFileSync(at(file), `import { test } from "node:test"; test("passes", () => {});`);
+    symlinkSync(join(ROOT, "node_modules"), at("node_modules"));
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    writeFileSync(source, "");
+    writeFileSync(page, `export const APP_BUILD = "0";`);
+    const now = npm("test"), later = new Date(Date.now() + 10_000);
+    assert.match(now, /2 passed, 0 failed/);
+    assert.doesNotMatch(now, /UI build/);
+    utimesSync(source, later, later);
+    assert.match(npm("test"), old);
+    const direct = npm("run", "check:fast", "--", "--direct", "--no-scores", "--files", "tests/one.test.mjs");
+    assert.match(direct, /Build UI first: no \(no selected test reads the UI build\)[^]*1 passed, 0 failed/);
+    assert.doesNotMatch(direct, old, "no test read the old build");
+    const dryRun = () => npm("run", "check:fast", "--", "--dry-run", "--files", "notes.md");
+    assert.match(dryRun(), /Build UI first: yes \(src\/ui\/app\.js is newer than the UI build\)/);
+    rmSync(page);
+    assert.match(dryRun(), /Build UI first: yes \(there is no UI build yet\)/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("folder references cover every file inside, except the referrer's own folder", () => {
