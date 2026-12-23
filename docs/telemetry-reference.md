@@ -73,7 +73,7 @@ For an opted-in panel, join the server offer to the host result by random `call_
 
 #### Basic call link
 
-Basic card diagnostics, on by default, join a server call to the run it led to with no opt-in step. The Worker mints a random UUID for each `tools/call` (`crypto.randomUUID()` in [index.js](../src/worker/index.js)), records it as `call_id` on `$mcp_tool_call` and returns it to the card as `_meta["tooldrawer/call"]`. The card holds it in memory for the result it accepted, and the first run of that tool sends it as `call_id` on `td_run_started` and `td_run_finished`. To join, match `$mcp_tool_call.call_id` to `td_run_started.call_id` and follow `run` from there. `mcp_family` and timing are no longer the only link.
+Basic card diagnostics, on by default, join a server call to the run it led to with no opt-in step. The Worker mints a random UUID for each `tools/call` (`crypto.randomUUID()` in [mcp.js](../src/worker/mcp.js)), records it as `call_id` on `$mcp_tool_call` and returns it to the card as `_meta["tooldrawer/call"]`. The card holds it in memory for the result it accepted, and the first run of that tool sends it as `call_id` on `td_run_started` and `td_run_finished`. To join, match `$mcp_tool_call.call_id` to `td_run_started.call_id` and follow `run` from there. `mcp_family` and timing are no longer the only link.
 
 Rules for the basic link:
 
