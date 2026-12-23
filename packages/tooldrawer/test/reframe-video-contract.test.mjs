@@ -32,11 +32,12 @@ const video = async (name) => {
 };
 
 // A page that answers like the real one: it hands over an MP4 and says what it did.
-// With `analysis` it hands that over first.
+// With `analysis` it hands that over first. A function takes the place of that moment.
 function parts({ facts = FACTS, failure, launch, analysis } = {}) {
   const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from("ftypisom"), Buffer.alloc(4), Buffer.from([0, 0, 0, 12]), Buffer.from("mdatdata")]);
   const seen = { closed: 0, stopped: 0 };
-  const downloads = analysis ? [JSON.stringify(analysis), mp4] : [mp4];
+  const first = typeof analysis === "function" ? analysis : () => JSON.stringify(analysis);
+  const downloads = analysis ? [first, () => mp4] : [() => mp4];
   const page = {
     on() {}, exposeFunction: async () => {}, goto: async (url) => { seen.url = url; },
     locator: () => ({ setInputFiles: async (file) => { seen.file = file; } }),
@@ -45,7 +46,7 @@ function parts({ facts = FACTS, failure, launch, analysis } = {}) {
       seen.options = given.options;
       return failure ? { failure } : { facts, size: mp4.length, hasAnalysis: Boolean(analysis) };
     },
-    waitForEvent: async () => ({ path: async () => { const file = path.join(dir, "download"); await writeFile(file, downloads.shift()); return file; } }),
+    waitForEvent: async () => ({ path: async () => { const file = path.join(dir, "download"); await writeFile(file, downloads.shift()()); return file; } }),
   };
   const context = { on() {}, route: async () => {}, pages: () => [page], close: async () => { seen.closed++; } };
   return {
@@ -129,6 +130,7 @@ describe("reframeVideo", () => {
     const analysis = { width: 1920, height: 1080, duration: 4, shots: [{ id: 0, start: 0, end: 4 }], tracks: [] };
     const run = async (name, options, browser = parts({ analysis })) =>
       reframeVideo({ inputPath: await video(`${name}.mp4`), analysisOut: path.join(dir, `${name}.json`), useAnalysisCache: false, ...options }, browser);
+    const lose = () => { throw new Error("download.path: canceled"); };
     // Another program takes the name while Chrome works on the video.
     const taken = (name, browser) => ({ ...browser, startReframeServer: async (options) => {
       await writeFile(path.join(dir, `${name}.json`), "not ours");
@@ -152,6 +154,7 @@ describe("reframeVideo", () => {
       const { analysisPath: analysisIn } = await run("given");
       for (const [name, browser, reason, options] of [
         ["taken", taken("taken", parts({ analysis })), /already exists/],
+        ["lost", parts({ analysis: lose }), /Chrome did not hand it over/],
         ["reused", taken("reused", parts()), /already exists/, { analysisIn }],
         ["none", parts(), /no analysis/],
       ]) {
@@ -169,6 +172,17 @@ describe("reframeVideo", () => {
     it("fails a scenes-only run, which has nothing else to keep", async () => {
       const facts = { ...FACTS, analyzedOnly: true };
       await assert.rejects(run("scenes", { analyzeOnly: true }, taken("scenes", parts({ analysis, facts }))), /already exists/);
+    });
+
+    it("is not missed when only the cache wanted the analysis, but a stopped job still ends", async () => {
+      const cacheOnly = { analysisOut: undefined, useAnalysisCache: true }, browser = parts({ analysis: lose });
+      const result = await run("unasked", cacheOnly, browser);
+      assert.deepEqual(await readFile(result.path), browser.mp4);
+      assert.ok(!("warning" in result));
+
+      const caller = new AbortController(), facts = { ...FACTS, analyzedOnly: true };
+      const stopped = parts({ facts, analysis: () => { caller.abort(new Error("stopped by the caller")); return lose(); } });
+      await assert.rejects(run("stopped", { ...cacheOnly, analyzeOnly: true, signal: caller.signal }, stopped), /stopped by the caller/);
     });
   });
 

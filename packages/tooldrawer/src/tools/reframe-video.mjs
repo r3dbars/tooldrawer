@@ -426,18 +426,19 @@ export async function reframeVideo({
 
     let savedAnalysisPath = null, warning;
     // The video is finished by now, so a problem with the file beside it must not cost it.
+    // An error without a code is Playwright's and names its own methods.
     const notSaved = (err) => {
       if (analyzeOnly) throw err;
-      warning = `The analysis file was not saved: ${err.message}`;
+      warning = `The analysis file was not saved: ${err.code ? err.message : "Chrome did not hand it over."}`;
     };
     if (made.hasAnalysis && captureAnalysis) {
-      const [analysisDownload] = await orStop(Promise.all([
-        page.waitForEvent("download", { timeout: START_MS }),
-        page.evaluate(saveAnalysisInPage),
-      ]));
-      const downloadedPath = await orStop(analysisDownload.path());
-      if (downloadedPath) {
-        try {
+      try {
+        const [analysisDownload] = await orStop(Promise.all([
+          page.waitForEvent("download", { timeout: START_MS }),
+          page.evaluate(saveAnalysisInPage),
+        ]));
+        const downloadedPath = await orStop(analysisDownload.path());
+        if (downloadedPath) {
           const gzBytes = await readFile(downloadedPath);
           const jsonBytes = gzBytes.length >= 2 && gzBytes[0] === 0x1f && gzBytes[1] === 0x8b
             ? gunzipSync(gzBytes)
@@ -456,9 +457,10 @@ export async function reframeVideo({
               });
             }
           }
-        } catch (err) {
-          if (analysisOutPath) notSaved(err);
         }
+      } catch (err) {
+        stop.signal.throwIfAborted();
+        if (analysisOutPath) notSaved(err);
       }
     } else if (analysisOutPath && cachedAnalysis) {
       savedAnalysisPath = await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, {
