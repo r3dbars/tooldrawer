@@ -32,7 +32,7 @@ for (const tool of ["edit-video", "add-captions", "reframe-video"]) {
       await expect(button("Choose a video")).toBeVisible();
     }
     expect(workers, "the speech and face models never start").toEqual([]);
-    await expect.poll(() => reports.filter(e => e.event === "td_error").map(e => `${e.action} ${e.err_code}`), { timeout: 30_000 }).toContain("input_decode unsupported_format");
+    await expect.poll(() => reports.filter(e => e.tool === tool && e.event === "error").map(e => `${e.action} ${e.err_code}`), { timeout: 30_000 }).toContain("input_decode unsupported_format");
     expect(JSON.stringify(reports)).not.toMatch(/garden|missing\. Copy/i);
 
     if (tool === "add-captions") {
