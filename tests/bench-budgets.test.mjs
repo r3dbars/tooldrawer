@@ -86,6 +86,13 @@ test("every task refuses a far worse model, and one with no shipped result besid
   }
 });
 
+test("a quality score in milliseconds gets none of the 10% that costs are allowed", () => {
+  for (const [task, field] of [["add-captions", "edgeMs"], ["edit-video", "speechCutMs"], ["reframe-video", "lateMs"]]) {
+    const [good] = WORSE[task];
+    assert.equal(failures(row(task, SHIPPED[task], 1, good), row(task, "small", 0.5, { ...good, [field]: good[field] * 1.09 })).length, 1, field + " 9% worse");
+  }
+});
+
 test("a case the candidate never ran fails, and repeats count as their median", () => {
   const short = voice("kitten", 2, { medianMs: 300 }), clip = (id, names) => ({ ...short, task: "transcribe", id, scores: names.map(name => ({ name, rate: 0 })) });
   assert.deepEqual(failures(clip("moonshine", ["clean", "0dB"]), { ...clip("whisper", ["clean"]), medianMs: 100 }), ["whisper wer_0db", "whisper cases"]);

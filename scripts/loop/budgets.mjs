@@ -40,10 +40,12 @@ export const BUDGETS = [
   // Agent trials (docs/agent-trials.md): real agents vary run to run. Not yet measured: see UNMEASURED.
   { check: "agents-trial", metric: "*false_use_rate", abs: 0.05, limits: [{ op: "<=", value: 0.05 }], gate: "drift", why: "False use at most 5% on can't-do tasks" },
   { check: "agents-trial", abs: 0.05, gate: "drift", why: "Agent runs vary; five points either way is noise" },
-  // Proposed swap gate for a candidate model against the shipped one in one run (scorecard.mjs
-  // --budgets): no more than 10% regression on the other costs. A policy, not noise; score compare
-  // skips it. Above the noise entries so the scorecard finds it first.
-  { unit: ["ms", "bytes", "mib"], rel: 0.1, gate: "swap", scope: "swap", why: "No more than 10% regression on the other costs or peak memory" },
+  // Proposed swap gates for a candidate model against the shipped one in one run (scorecard.mjs
+  // --budgets): no more than 10% regression on the other costs, and none on any other score. The
+  // costs go by name, because some quality scores are in ms too. A policy, not noise; score compare
+  // skips both. Above the noise entries so the scorecard finds them first.
+  { metric: ["first_ms", "repeat_ms", "cold_bytes", "rss_delta_mib"], rel: 0.1, gate: "swap", scope: "swap", why: "No more than 10% regression on the other costs or peak memory" },
+  { gate: "swap", scope: "swap", why: "No worse than the shipped model on any other score" },
   // Costs between commits, from measured noise (npm run score -- noise budgets, 2026-12-18, shared
   // M5 Max under the usual load of six threads). rel = 3 * sqrt(2) * the 90th percentile relative
   // sigma over the keys each entry judges, the larger of 5 back-to-back repeats and the spread of
