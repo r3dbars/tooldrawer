@@ -69,7 +69,7 @@ export const MODEL_FUNNEL = ["start","fetch_done","verify_done","decode_done","s
 const stageColumns = MODEL_FUNNEL.map(s => `countIf(properties.action='${s}') AS ${s}_reports,
       round(quantileIf(0.5)(toFloat(properties.ms), properties.action='${s}')) AS ${s}_p50_ms,
       round(quantileIf(0.95)(toFloat(properties.ms), properties.action='${s}')) AS ${s}_p95_ms`).join(",\n      ");
-// Declared MCP argument keys (src/worker/index.js inputSchema). A call's band is its largest argument.
+// Declared MCP argument keys (src/worker/mcp.js inputSchema). A call's band is its largest argument.
 export const MCP_ARG_KEYS = ["text","voice","youtube_url","query","tool_id"];
 const BANDS = ["0","1-100","101-1000","1001-10000",">10000"];
 const bandList = "[" + BANDS.map(b => `'${b}'`).join(",") + "]";

@@ -62,9 +62,9 @@ test("a drawer lands in every contract list and --remove restores each file byte
     assert.match(read(root, "tests/mcp-smoke.mjs"), /\{ name: "paper_lantern", tab: "paper-lantern", fields: \["text"\] \}/);
     assert.match(read(root, "tests/qa/embedded.spec.mjs"), /\["paper_lantern", "paper-lantern", "Paper Lantern", "Continue"/);
     assert.match(read(root, "tests/mcp-client.mjs"), /paper_lantern: "paper-lantern"/);
-    assert.match(read(root, "src/worker/index.js"), /drawerTool\("paper_lantern", /);
-    assert.match(read(root, "src/worker/index.js"), /TEXT_CAPABLE_TOOL_IDS = new Set\(\["paper-lantern"\]\)/);
-    assert.match(read(root, "src/worker/index.js"), /Optional text already in chat for Paper Lantern, /);
+    assert.match(read(root, "src/worker/mcp.js"), /drawerTool\("paper_lantern", /);
+    assert.match(read(root, "src/worker/mcp.js"), /TEXT_CAPABLE_TOOL_IDS = new Set\(\["paper-lantern"\]\)/);
+    assert.match(read(root, "src/worker/mcp.js"), /Optional text already in chat for Paper Lantern, /);
     assert.match(read(root, "src/guides.js"), /"paper-lantern": \{/);
     assert.match(read(root, "src/examples.js"), /"paper-lantern": /);
     for (const folder of Object.keys(DISCOVERY_SETS)) {

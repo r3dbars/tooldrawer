@@ -51,7 +51,7 @@ function assertUnused(root, id) {
     ["src/tools/drawers.js", `"${o.id}"`],
     ["src/tools/registry.js", `"${o.id}"`], ["src/tools/registry.js", `"${o.snake}"`],
     ["src/worker/catalog.js", `"${o.id}"`], ["src/worker/catalog.js", `"${o.snake}"`],
-    ["src/worker/index.js", `"${o.snake}"`], ["src/guides.js", `"${o.id}":`], ["src/guides.js", `  ${o.id}: {`],
+    ["src/worker/mcp.js", `"${o.snake}"`], ["src/guides.js", `"${o.id}":`], ["src/guides.js", `  ${o.id}: {`],
   ];
   for (const [file, needle] of used) {
     const path = join(root, file);

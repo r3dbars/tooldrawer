@@ -95,7 +95,7 @@ export function plan(o) {
 `, "guide entry");
   add("src/examples.js", "after", "export const examples = {\n",
     `  ${q(o.id)}: ${q(o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
-  add("src/worker/index.js", "before", "];\n\n// Every call tools/call accepts.",
+  add("src/worker/mcp.js", "before", "];\n\n// Every call tools/call accepts.",
     `  // ${todo}: say what the person gets, name every confusable sibling as "For <case> use <call>." in its own sentence, and end with a real limit. npm run tools:grade scores it (docs/tool-grading.md).
   drawerTool(${q(o.snake)}, ${q(o.does + " ")} + panelCall("a file") + " Check the result before sharing."${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
 `, "MCP drawer tool");
@@ -105,8 +105,8 @@ export function plan(o) {
   files.push({ file: `tests/qa/${o.id}.spec.mjs`, content: t.drawerSpec(o), why: "starter QA spec" });
 
   if (o.text) {
-    add("src/worker/index.js", "after", "const TEXT_CAPABLE_TOOL_IDS = new Set(", `[${q(o.id)}]`, "TEXT_CAPABLE_TOOL_IDS");
-    add("src/worker/index.js", "after", "\"Optional text already in chat for ", `${o.title}, `, "open_tool text description");
+    add("src/worker/mcp.js", "after", "const TEXT_CAPABLE_TOOL_IDS = new Set(", `[${q(o.id)}]`, "TEXT_CAPABLE_TOOL_IDS");
+    add("src/worker/mcp.js", "after", "\"Optional text already in chat for ", `${o.title}, `, "open_tool text description");
   }
 
   add("src/worker/event-schema.js", "after", "  check: [\n", `    ${q(o.snake + "_results")},\n`, "quality check name");

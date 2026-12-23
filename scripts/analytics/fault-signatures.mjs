@@ -27,7 +27,7 @@ const absent = v => v == null || v === "none";
 // MCP methods as the edge reader names them in a metric (mcp.<method>.*): the Worker's edge label
 // (MCP_METHODS lower case, `unsupported` for any other method string, `other` for no method)
 // with each slash as an underscore. The Worker answers these; every other request method gets
-// -32601 Method not found (src/worker/index.js handleRpc). `other` (no method) and `parse_error`
+// -32601 Method not found (src/worker/mcp.js handleRpc). `other` (no method) and `parse_error`
 // (a body that did not parse) are malformed requests.
 const metricMethod = m => m.toLowerCase().replace(/[^a-z0-9_.:-]/g, "_");
 export const ANSWERED_METHODS = Object.freeze(["initialize", "ping", "tools/list", "tools/call", "resources/list",
