@@ -1720,20 +1720,18 @@ async function statusResponse(request, url, env, isHead) {
   return new Response(isHead ? null : JSON.stringify(body), { status: body.ok ? 200 : 503, headers: STATUS_HEADERS });
 }
 
-// Probe-scoped env for reporting outside route(), which scopes its own: the
-// probe header, or the audit query a native host's QA connector sends to MCP.
-function reportingEnv(request, env) {
+// Marks our own checks, which get the same routing, validation and rate limits but stay out of the
+// adoption numbers. The mark is the probe header, or ?td_probe=audit on an MCP server, because a chat
+// app may only let us set the connector's address. An audit can also name its QA run
+// (src/telemetry/qa-run.js) by header or with ?td_qa_run=. Any other label is ignored.
+function reportingEnv(request, url, env) {
   let probe = request.headers.get("X-ToolDrawer-Probe");
   if (probe !== "smoke" && probe !== "audit") {
-    const url = new URL(request.url);
-    probe = (url.pathname === "/mcp" || url.pathname === "/mcp/claude") && url.searchParams.get("td_probe") === "audit"
-      ? "audit" : undefined;
+    if ((url.pathname !== "/mcp" && url.pathname !== "/mcp/claude") || url.searchParams.get("td_probe") !== "audit") return env;
+    probe = "audit";
   }
-  if (!probe) return env;
-  // An audit probe may name its QA run (X-ToolDrawer-QA-Run, or td_qa_run on a native connector's MCP URL).
-  const url = new URL(request.url);
-  const run = request.headers.get("X-ToolDrawer-QA-Run") ?? url.searchParams.get("td_qa_run");
-  return Object.assign(Object.create(env || null), { PROBE: probe }, probe === "audit" && validQaRun(run) ? { PROBE_RUN: run } : {});
+  const run = probe === "audit" && [request.headers.get("X-ToolDrawer-QA-Run"), url.searchParams.get("td_qa_run")].find(validQaRun);
+  return Object.assign(Object.create(env || null), { PROBE: probe }, run && { PROBE_RUN: run });
 }
 
 const worker = {
@@ -1751,26 +1749,24 @@ const worker = {
       url.pathname = asked.slice(0, -1);
       request = new Request(url, request);
     }
+    env = reportingEnv(request, url, env);
     let response;
     try {
       response = await route(request, env, ctx, asked);
     } catch (err) {
       try {
-        const kind = serverRoute(new URL(request.url).pathname);
+        const kind = serverRoute(url.pathname);
         const recorded = kind === "mcp" && !!err && typeof err === "object" && observedRpcErrors.has(err);
-        observeServerError(reportingEnv(request, env), ctx, kind, err, 500, "thrown", recorded);
+        observeServerError(env, ctx, kind, err, 500, "thrown", recorded);
       } catch {
         /* Reporting must never replace the original failure. */
       }
       throw err;
     }
     try {
-      if (response.status >= 500) {
-        const kind = serverRoute(new URL(request.url).pathname);
-        observeServerResponse(reportingEnv(request, env), ctx, kind, response.status);
-      }
-      if (pipelineCountsPending()) flushPipelineCounts(reportingEnv(request, env), ctx);
-      if (upstreamWaitsPending()) flushUpstreamTiming(reportingEnv(request, env));
+      if (response.status >= 500) observeServerResponse(env, ctx, serverRoute(url.pathname), response.status);
+      if (pipelineCountsPending()) flushPipelineCounts(env, ctx);
+      if (upstreamWaitsPending()) flushUpstreamTiming(env);
     } catch {
       /* Reporting must never change the response. */
     }
@@ -1789,17 +1785,6 @@ async function route(request, env, ctx, asked) {
       // one and a POST to /mcp would be lost, so serve those in place.
       if (method === "GET" || method === "HEAD") return Response.redirect(url.toString(), 308);
     }
-    // Synthetic checks get the same routing, validation and rate limits. Keep
-    // their traffic out of adoption dashboards. Never accept arbitrary labels.
-    const probe = request.headers.get("X-ToolDrawer-Probe");
-    if (probe === "smoke" || probe === "audit") {
-      env = Object.assign(Object.create(env || null), { PROBE: probe });
-    }
-    // A QA runner may name its run (src/telemetry/qa-run.js). Kept only on audit
-    // traffic and only in the strict format; anything else is ignored here.
-    const qaRun = request.headers.get("X-ToolDrawer-QA-Run");
-    if (probe === "audit" && validQaRun(qaRun)) env.PROBE_RUN = qaRun;
-
     // Only these four short homepage samples are routed through the Worker.
     if ((method === "GET" || method === "HEAD") &&
         /^\/examples\/(?:speech\/v1\/af_heart-radio|podcast|original|clean)\.mp3$/.test(pathname))
@@ -1814,13 +1799,6 @@ async function route(request, env, ctx, asked) {
 
     if (pathname === "/mcp" || pathname === "/mcp/claude") {
       if (method === "POST") {
-        // Native hosts may only support configuring a connector URL. Scope
-        // this opt-in to MCP, with the explicit smoke/audit header taking priority.
-        if (!env?.PROBE && url.searchParams.get("td_probe") === "audit")
-          env = Object.assign(Object.create(env || null), { PROBE: "audit" });
-        // The same connector URL may name its QA run with ?td_qa_run=.
-        if (env?.PROBE === "audit" && !env.PROBE_RUN && validQaRun(url.searchParams.get("td_qa_run")))
-          env = Object.assign(Object.create(env), { PROBE_RUN: url.searchParams.get("td_qa_run") });
         const origin = url.origin;
         let cachedHostHint;
         const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
