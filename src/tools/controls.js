@@ -1,4 +1,6 @@
 import { outcome, reportError, control, firstValue } from "../ui/metrics.js";
+import { legacyCopy } from "../ui/legacy-copy.js";
+import { reportHostError } from "../ui/host-error.js";
 import { directoryBuild } from "../edition.js";
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -207,14 +209,6 @@ export function resetPicker(input) {
   return next;
 }
 
-// Results may be ready before a slow host advertises text sharing.
-export function appendShare(ctx, bar, send) {
-  if (ctx.isStandalone()) return;
-  send.dataset.share = "";
-  send.hidden = !ctx.isConnected();
-  bar.append(send);
-}
-
 export async function copyResult(text, target = "result") {
   const report = outcome("action_taken");
   let clipboardError;
@@ -228,28 +222,13 @@ export async function copyResult(text, target = "result") {
   } catch (err) {
     clipboardError = err;
   }
-  // Sandboxed chat iframes often block the async Clipboard API via Permissions-Policy
-  // while still allowing document.execCommand("copy") inside a user gesture.
+  // A chat's frame often blocks the clipboard API and still allows a copy during a tap.
   try {
-    const prev = document.activeElement;
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
-    document.body.appendChild(ta);
-    ta.focus?.({ preventScroll: true });
-    ta.select?.();
-    ta.setSelectionRange?.(0, text.length);
-    const ok = typeof document.execCommand === "function" && document.execCommand("copy");
-    ta.remove?.();
-    if (prev && prev !== document.body && typeof prev.focus === "function") prev.focus({ preventScroll: true });
-    if (ok) {
+    if (legacyCopy(text)) {
       report("copied", {target});
       return;
     }
-  } catch (err) {
-    clipboardError ||= err;
-  }
+  } catch { /* The first error says why. */ }
   report("copy_failed", {target});
   reportError("output", clipboardError);
   throw clipboardError;
@@ -292,7 +271,12 @@ export function actions(ctx, area, name) {
     if (text !== area.value) return;
     send.textContent = ok ? "Sent" : "Use Copy";
   });
-  appendShare(ctx, bar, send);
+  // Results may be ready before a slow host advertises text sharing.
+  if (!ctx.isStandalone()) {
+    send.dataset.share = "";
+    send.hidden = !ctx.isConnected();
+    bar.append(send);
+  }
   return { bar, resetFeedback() {
     resetCopy();
     send.textContent = "Send to chat";
@@ -314,10 +298,10 @@ export function browserLink(app, id) {
     try {
       const result = await app.openLink({ url: link.href }, { timeout: 8000 });
       if (!result.isError) return;
-      reportError("host", { name: "Error", message: "open link refused", code: "host_refused" });
+      reportHostError();
     } catch (err) {
       // Sandboxes can deny navigation. Leave a selectable URL.
-      reportError("host", err);
+      reportHostError(err);
     }
     const address = el("span", "note", "Copy this address into your browser. " + link.href);
     address.setAttribute("role", "status");
