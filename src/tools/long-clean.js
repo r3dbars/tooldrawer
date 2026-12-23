@@ -1,5 +1,5 @@
 import { Input, BlobSource, ALL_FORMATS, AudioBufferSink, EncodedPacketSink } from "mediabunny";
-import { mixMono } from "./mono.js";
+import { mixMono, resampleMono } from "./mono.js";
 import { encodeWav } from "./encode-wav.js";
 import { keepVoice } from "./voice-mix.js";
 
@@ -32,13 +32,7 @@ async function* blocks(track, signal, limit, padding) {
   let block, rate, origin, used = 0, total = 0;
   async function convert() {
     if (rate === RATE) return block.subarray(0, used);
-    const context = new OfflineAudioContext(1, Math.max(1, Math.round(used * RATE / rate)), RATE);
-    const source = context.createBufferSource();
-    source.buffer = context.createBuffer(1, used, rate);
-    source.buffer.copyToChannel(block.subarray(0, used), 0);
-    source.connect(context.destination);
-    source.start();
-    return (await context.startRendering()).getChannelData(0);
+    return (await resampleMono(block.subarray(0, used), rate, RATE)).getChannelData(0);
   }
   for await (const { buffer, timestamp } of timedBuffers(track)) {
     signal.throwIfAborted();
