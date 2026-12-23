@@ -2,6 +2,14 @@
 
 ToolDrawer in this checkout runs all eight website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all eight tools in Claude or ChatGPT.
 
+### Video in restricted terminals
+
+When Chrome cannot launch, this development build tries FFmpeg and ffprobe on PATH for MP4 clips up to five minutes (maximum 4096 pixels per side). Set `TOOLDRAWER_VIDEO_ENGINE=ffmpeg` to select this path directly for supported jobs. It needs libx264 and AAC. For speech analysis it reuses the verified video model cache. Prepare the models first for offline use. The Chrome check in doctor still describes Chrome only.
+
+- `edit-video` uses the same speech and cut detection worker. Encoding and frame boundaries may differ.
+- `add-captions` supports highlight style with the selected color. Other styles, timing files and layout files still need Chrome.
+- `reframe-video` fits the whole picture in the frame with padding. It reports the absence of speaker tracking. Split layouts, overrides and analysis files still need Chrome.
+
 The development build adds `add-captions` and local MCP `add_captions` after npm 0.9.0. Check `tooldrawer schema add-captions` before using it. An older copy lacks some commands:
 
 | | npm 0.8.1 (checked December 22, 2026) | 0.9.0 or later |

@@ -3,10 +3,10 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to add captions or cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
+      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:88fd9c6db4382becb1229bb27ed060a9a30dd5877761e62601e607e35a409931"
+      "digest": "sha256:fbd534f918d6aa89c90fd38dafcc17054a59a1d804d6d344d88d3e33c7f5c105"
     },
     {
       "name": "audio-cleanup",

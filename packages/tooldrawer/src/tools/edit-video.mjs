@@ -189,7 +189,14 @@ async function runVideo({
   const tell = (event) => { if (!stop.signal.aborted) onProgress?.(event); };
 
   let launching, starting;
+  const canRender = !parts.chromium && (!captions || (captions.style === "mark" && !captions.timings && !captions.scenes));
+  const render = async () => {
+    const { localVideo } = await import("../core/local-video.mjs");
+    return localVideo({ tool, captions, removeFillers, shortenPauses, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
+  };
+  let opening = true;
   try {
+    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
     tell({ stage: "start", message: "Opening Chrome in the background" });
     const chromium = parts.chromium ?? await loadChrome(tool);
     stop.signal.throwIfAborted();
@@ -211,6 +218,7 @@ async function runVideo({
       handleSIGHUP: unheard("SIGHUP"),
     });
     const context = await orStop(launching).catch((error) => { throw stop.signal.aborted ? error : launchError(error, tool); });
+    opening = false;
     context.on("close", () => stop.abort(chromeStopped()));
 
     const startServer = parts.startVideoServer ?? await loadServer();
@@ -259,6 +267,7 @@ async function runVideo({
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
+    if (opening && canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "ffmpeg") return await render();
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {

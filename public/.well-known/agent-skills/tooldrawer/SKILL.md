@@ -1,11 +1,21 @@
 ---
 name: tooldrawer
-description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to add captions or cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
+description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
 ---
 
 # ToolDrawer
 
 Free local AI tools for people and agents. No account, API key or signup. The models run on the person's own device.
+
+## Installed CLI quick start
+
+With this development build, run the matching command directly. Substitute the chosen files. Add `--offline` for cached models and `--json` for a short receipt.
+
+- `tooldrawer speak "Hello" -o voice.wav` writes 24 kHz mono PCM.
+- `tooldrawer transcribe input.wav -o input.txt` writes plain text. Repeat per file for sibling outputs.
+- `tooldrawer edit-video in.mp4 -o cut.mp4` removes fillers and shortens pauses.
+- `tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4` makes 720×1280 video.
+- `tooldrawer add-captions tall.mp4 -o final.mp4` highlights each spoken word in gold.
 
 ## When to reach for ToolDrawer
 
@@ -55,7 +65,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Make a wide video vertical, 9:16 | `npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json` (needs 0.9.0 or later, see below) | `reframe_video` | https://tooldrawer.app/reframe-video |
 | Subtitles for a video | `npx -y tooldrawer transcribe ./talk-edited.mp4 --format srt -o talk-edited.srt --json` (needs ffmpeg) | `transcribe_audio` (text only) | https://tooldrawer.app/transcribe |
 
-**Before a local video job.** `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. `npx -y tooldrawer schema edit-video` or `npx -y tooldrawer schema reframe-video` fails when the command is missing. Then try `npx -y tooldrawer@latest`, or give the browser link. Both need Google Chrome with H.264 and AAC encoding on macOS or Windows and take videos up to 30 minutes.
+**Before a local video job.** `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. `npx -y tooldrawer schema edit-video` or `npx -y tooldrawer schema reframe-video` fails when the command is missing. Then try `npx -y tooldrawer@latest`, or give the browser link. For full features and videos up to 30 minutes use Google Chrome with H.264 and AAC encoding. This development build can fall back to FFmpeg and ffprobe for MP4 clips up to five minutes. It fits the whole picture without tracking, supports default highlight captions and can remove fillers and pauses.
 
 `edit-video` needs English speech and downloads about 580 MB on first use. Add `--keep-fillers` or `--keep-pauses` to skip one cleanup. For a video that also needs subtitles, edit first, then transcribe the `path` the edit returned.
 
