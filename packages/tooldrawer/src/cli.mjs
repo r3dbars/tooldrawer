@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
-import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
+import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { compositionFor } from "./core/composition.mjs";
 import { receiptFor } from "./core/receipt.mjs";
@@ -826,16 +826,7 @@ async function executeCli(args, io) {
         const { checkVideoSupport } = await import("./core/video-support.mjs");
         const site = resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
         const report = await runDoctor({ checkVideo: checkVideoSupport, ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
-        if (jsonMode) {
-          const failed = report.problems.find((p) => p.status === "fail");
-          const error = failed
-            ? { error: { code: failed.check === "node" ? "unsupported" : failed.check === "network" ? "network_error" : "error",
-                message: failed.message, hint: failed.hint, exitCode: report.exitCode } }
-            : {};
-          writeOut(JSON.stringify({ ...report, ...error }));
-        } else {
-          writeOut(formatDoctor(report));
-        }
+        writeOut(jsonMode ? JSON.stringify(report) : formatDoctor(report));
         return report.exitCode;
       }
 
@@ -941,13 +932,11 @@ async function executeCli(args, io) {
         const { ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure } =
           await (signal ? work(signal) : cancelOnSignal(work));
         const done = ok && failed === 0;
-        const problem = failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.";
-        const hint = `Check ${manifestPath} for details. Fix the failed inputs or output conflicts before rerunning the same command.`;
+        const { error } = done ? {} : serializeError(batchError({ total, failed, manifestPath }));
 
         if (jsonMode) {
           writeOut(JSON.stringify({
-            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure,
-            ...(!done && { error: { code: "batch_incomplete", message: problem, hint, exitCode: EXIT_CODES.ERROR } }),
+            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error,
           }));
         } else {
           // `succeeded` already includes the files an earlier run finished.
@@ -955,7 +944,7 @@ async function executeCli(args, io) {
           if (omitted) meta.push(`${omitted.files} unsupported files and ${omitted.folders} subfolders left out`);
           if (warning) meta.push(warning);
           writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
-          if (!done) writeErr(`Error: ${problem}\nHint: ${hint}`);
+          if (error) writeErr(`Error: ${error.message}\nHint: ${error.hint}`);
         }
         return done ? EXIT_CODES.OK : EXIT_CODES.ERROR;
       }

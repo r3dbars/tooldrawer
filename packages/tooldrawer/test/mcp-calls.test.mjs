@@ -11,6 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import sharp from "sharp";
 import { createMcpServer } from "../src/mcp-server.mjs";
+import { CODES } from "../src/core/errors.mjs";
 import { createJobs } from "../src/core/jobs.mjs";
 import { errorCode } from "../src/core/reasons.mjs";
 
@@ -56,10 +57,14 @@ describe("MCP calls", () => {
     await rm(dir, { recursive: true, force: true });
   });
   const call = (name, args = {}, options) => client.callTool({ name, arguments: args }, undefined, options);
+  // A failed call has the CLI's error object, with a next step, and says the same in words.
   const errorText = async (name, args) => {
-    const reply = await call(name, args);
-    assert.equal(reply.isError, true);
-    return reply.content[0].text;
+    const { isError, structuredContent, content: [{ text }] } = await call(name, args);
+    assert.equal(isError, true, `${name} ${JSON.stringify(args)}`);
+    const { code, message, hint, exitCode } = structuredContent.error;
+    assert.deepEqual([structuredContent.ok, text, exitCode], [false, `${message} Hint: ${hint}`, CODES[code]]);
+    assert.ok(hint, text);
+    return text;
   };
 
   it("recovers the saved WAV on retry if cancellation arrived after the write but before the reply", async (t) => {
@@ -127,13 +132,19 @@ describe("MCP calls", () => {
   });
 
   it("names this server's call for a hosted, website or removed name", async () => {
-    assert.equal(await errorText("read_aloud"), 'This server has no tool named "read_aloud". Call speak.');
+    assert.equal(await errorText("read_aloud"), 'This server has no tool named "read_aloud". Hint: Call speak.');
     assert.match(await errorText("transcribe_audio"), /Call transcribe\.$/);
     assert.match(await errorText("clean-audio"), /Call clean_audio\.$/);
     assert.match(await errorText("video_editor"), /Call edit_video\.$/);
     assert.match(await errorText("reframe-video"), /Call reframe_video\.$/);
     assert.match(await errorText("redact"), /removed after ToolDrawer 0\.6\.0.*tooldrawer@0\.6\.0 redact/);
-    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, reframe_video, run_batch\.$/);
+    assert.match(await errorText("open_tool"), /This server's tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, reframe_video, run_batch\.$/);
+  });
+
+  it("gives a missing model the CLI's code, not the one for a wrong argument", async () => {
+    const { structuredContent: { error } } = await call("speak", { text: "One blue boat.", offline: true });
+    assert.equal(error.code, "network_error");
+    assert.match(error.hint, /tooldrawer cache prepare speak/);
   });
 
   it("clean_audio accepts offline like the other tools", async () => {
@@ -224,7 +235,6 @@ describe("MCP calls", () => {
         [{ inputs: [] }, /inputs/],
         [{ inputs: inputs }, /inputs/],
         [{ steps: [] }, /steps/],
-        [{ steps: ["clean_audio"] }, /steps/],
         [{ steps: ["run_batch"] }, /steps/],
         [{ steps: ["batch"] }, /steps/],
         [{ outputDir: " " }, /outputDir/],
@@ -235,10 +245,7 @@ describe("MCP calls", () => {
         [{ steps: ["cutout"] }, /No supported files in this folder/],
         [{ inputs: [inputs, path.join(dir, "gone.wav")] }, /File not found/],
       ]) {
-        const reply = await call("run_batch", { ...args, ...change });
-        assert.equal(reply.isError, true, JSON.stringify(change));
-        assert.match(reply.content[0].text, message);
-        assert.equal(reply.structuredContent, undefined);
+        assert.match(await errorText("run_batch", { ...args, ...change }), message);
       }
       assert.match(await errorText("run_batch", { ...args, outputDir: inputs }), /output folder is also an input folder/);
       assert.equal(existsSync(outputDir), false, "no output folder");
@@ -253,9 +260,11 @@ describe("MCP calls", () => {
       const first = await call("run_batch", args, { timeout: 120_000 });
       assert.ok(!first.isError, "some files worked, so the call did too");
       assert.deepEqual(counts(first), [100, 99, 1, 0]);
-      const { tool, ok, manifestPath, firstFailure, ...rest } = first.structuredContent;
+      const { tool, ok, manifestPath, firstFailure, error, ...rest } = first.structuredContent;
       assert.deepEqual(firstFailure, { file: "memo-041.wav", path: path.join(inputs, "memo-041.wav"), step: "clean-audio", code: "invalid_input" });
       assert.deepEqual([tool, ok], ["run_batch", false], "ok is false while a file needs attention");
+      assert.deepEqual([error.code, error.message], ["batch_incomplete", "1 of 100 files failed."]);
+      assert.ok(error.hint.includes(manifestPath), error.hint);
       assert.deepEqual(Object.keys(rest).sort(), ["failed", "outputDir", "skipped", "succeeded", "total"], "counts and paths only");
       assert.equal(rest.outputDir, outputDir);
       assert.deepEqual(JSON.parse(first.content[0].text), first.structuredContent);
@@ -274,7 +283,8 @@ describe("MCP calls", () => {
       assert.deepEqual([hz, samples], [48000, 4800]);
 
       await writeFile(path.join(inputs, "memo-041.wav"), noiseWav(0.1, 42));
-      const second = await call("run_batch", args, { timeout: 120_000 });
+      // The name this server lists means the same step.
+      const second = await call("run_batch", { ...args, steps: ["clean_audio"] }, { timeout: 120_000 });
       assert.deepEqual(counts(second), [100, 100, 0, 99]);
       assert.equal(second.structuredContent.ok, true);
       const after = await stamps(outputDir);
@@ -293,6 +303,7 @@ describe("MCP calls", () => {
       assert.equal(reply.isError, true);
       assert.deepEqual(counts(reply), [2, 0, 2, 0]);
       assert.equal(reply.structuredContent.ok, false);
+      assert.equal(reply.structuredContent.error.code, "batch_incomplete");
       assert.match(await readFile(reply.structuredContent.manifestPath, "utf8"), /missing fmt chunk/);
     });
 

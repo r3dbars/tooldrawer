@@ -5,7 +5,7 @@
 // against the catalog.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
@@ -14,6 +14,7 @@ import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
+import { CODES } from "../packages/tooldrawer/src/core/errors.mjs";
 import { BATCH_NOTE, INSTALL_TOOLS, NOT_ON_NPM, VIDEO_NOTE, installMarkdown } from "../src/worker/install-md.js";
 
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
@@ -309,6 +310,22 @@ test("the Reframe Video guide matches the command, and reframes the edited video
   for (const key of Object.keys(output.properties)) assert.ok(key in result || guide.includes("`" + key), `${key} is explained`);
   for (const key of Object.keys(input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);
   for (const mode of input.properties.mode.enum) assert.ok(guide.includes(`\`--mode ${mode}\``) && guide.includes(`\`mode: "${mode}"\``), mode);
+});
+
+test("the guide lists every error code the package can give, with its exit code", () => {
+  const src = "packages/tooldrawer/src/";
+  for (const file of readdirSync(new URL("../" + src, import.meta.url), { recursive: true })) {
+    // The browser's own codes never leave the tool that runs it.
+    if (!file.endsWith(".mjs") || file.startsWith("video-runtime")) continue;
+    for (const [, code] of read(src + file).matchAll(/\bcode: "([a-z_]+)"/g)) {
+      assert.ok(Object.hasOwn(CODES, code), `${file} uses "${code}", so add it to CODES in core/errors.mjs`);
+    }
+  }
+  const rows = Object.fromEntries([...read("docs/agent-cli.md").matchAll(/^\| `([a-z_]+)` \| `([0-9])` \| \S/gm)]
+    .map(([, code, exit]) => [code, Number(exit)]));
+  for (const code of Object.keys({ ...CODES, ...rows })) {
+    assert.equal(rows[code], CODES[code], `${code} exits with ${CODES[code]} in core/errors.mjs, and with ${rows[code]} in the table in docs/agent-cli.md`);
+  }
 });
 
 test("the generated client section of install-links.md is up to date", () => {

@@ -242,7 +242,9 @@ export async function startReframeServer({
     server.once("error", reject);
     server.listen(0, HOST, () => { server.off("error", reject); resolve(); });
   }).catch(error => {
-    throw new ToolError("Could not start the local video reframer.", { code: "server_error", cause: error });
+    throw new ToolError("Could not start the local video reframer.", {
+      code: "server_error", hint: "Let Node open a port on 127.0.0.1, then run the command again.", cause: error,
+    });
   });
   server.on("error", failed);
   host = `${HOST}:${server.address().port}`;

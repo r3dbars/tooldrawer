@@ -75,7 +75,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 - Recordings: `npx -y tooldrawer batch ./recordings --steps clean-audio,transcribe -o transcripts --format srt --json`
 - Local MCP: `run_batch` with `{"inputs":["/full/path/photos"],"steps":["upscale","cutout"],"outputDir":"/full/path/finished"}`
 
-Steps use the CLI names, in order. `format` (`text`, `json`, `srt` or `vtt`) applies only when `transcribe` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
+Steps run in order and take CLI or MCP names. `format` (`text`, `json`, `srt` or `vtt`) applies only when `transcribe` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
 
 Without batch support, loop over the single-file command, give each input its own output path and record which ones fail.
 

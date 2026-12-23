@@ -218,17 +218,22 @@ A script written for 0.8.1 or older needs three changes. `jsonSchema` is gone fr
 
 `tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.12 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. For `edit-video` and `reframe-video` it asks Chrome to check H.264 and AAC encoding in a temporary profile without network access. The separate cache check looks at file sizes because hashing 580 MB is slow. The command checks each hash when it runs. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. One more `GET` asks the npm registry for the latest version, and an older copy is a warning in `checks.release`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site, release}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
 
-Exit codes:
+A command that works exits with `0`. With `--json`, a failed one prints `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }` and exits with that `exitCode`. A failed local MCP call has `isError: true` and the same object in `structuredContent`. `hint` is the next step.
 
-| Code | Meaning |
-| --- | --- |
-| `0` | Success |
-| `1` | Runtime error |
-| `2` | Invalid arguments or unreadable input (`invalid_input`) |
-| `3` | Network / download error or missing cache under `--offline` (`network_error`) |
-| `4` | Unsupported format or feature (`unsupported`) |
+| `error.code` | Exit code | What to do |
+| --- | --- | --- |
+| `invalid_input` | `2` | An option or the input file is wrong. Change what the message names. The same call fails again. |
+| `network_error` | `3` | A download failed, or `--offline` is on and the model is not on this computer. Check the connection and try again, or run `tooldrawer cache prepare <tool>` while online. |
+| `unsupported` | `4` | This computer or this file format can't do it. The hint names what is missing, such as Chrome or ffmpeg. |
+| `batch_incomplete` | `1` | Some files of a batch failed. Read the manifest, fix those files and run the same batch again. It skips finished files. |
+| `aborted` | `1` | Something stopped the command. Run it again. |
+| `cache_error` | `1` | The model folder can't be used. Free up disk space, or set `TOOLDRAWER_CACHE_DIR` to a folder you can write to. |
+| `runtime_missing` | `1` | A file of the package itself is missing. Reinstall `tooldrawer`. |
+| `server_error` | `1` | A video tool could not open a port on `127.0.0.1`. Allow it and run the command again. |
+| `model_error` | `1` | A model file has the wrong size. Run the command again. |
+| `error` | `1` | Anything else. Follow the hint. If there is none, run `tooldrawer doctor`. |
 
-Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }`.
+A failed system call keeps its own code, such as `EACCES` (no permission) or `ENOSPC` (disk full), and exits `1`.
 
 **Release 0.6.0 replaces an existing output file without asking, and even the input file if you give the same path. Always use a new output name with it, or update.**
 
@@ -286,7 +291,7 @@ Use `tooldrawer schema batch` for the batch contract. The local MCP server also 
 tooldrawer batch recordings/ --steps edit-video,transcribe -o finished --format srt --json
 ```
 
-The same job through local MCP is one `run_batch` call. Steps use the CLI names there too, so write `edit-video`, not `edit_video`:
+The same job through local MCP is one `run_batch` call. A step can be the CLI name or the MCP name of a tool, `edit-video` or `edit_video`:
 
 ```json
 { "name": "run_batch", "arguments": { "inputs": ["/abs/path/recordings"], "steps": ["edit-video", "transcribe"], "outputDir": "/abs/path/finished", "format": "srt" } }

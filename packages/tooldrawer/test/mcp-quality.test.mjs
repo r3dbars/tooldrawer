@@ -231,14 +231,15 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       for (const args of [{ outputPath: "unrequested.wav" }, blank, { overwrite: true }]) {
         const invalid = await call(args);
         assert.equal(invalid.isError, true, name + " must reject an incomplete job");
-        assert.equal(invalid.structuredContent, undefined);
+        assert.equal(invalid.structuredContent.error.code, "invalid_input");
+        assert.ok(invalid.structuredContent.error.hint, name + " must say what to do next");
       }
     }
     // A batch has no browser page to point to. An empty one is a mistake, not a question.
     for (const args of [{}, { inputs: [], steps: ["clean-audio"], outputDir: "out" }]) {
       const batch = await client.request("tools/call", { name: "run_batch", arguments: args });
       assert.equal(batch.isError, true);
-      assert.equal(batch.structuredContent, undefined);
+      assert.equal(batch.structuredContent.error.code, "invalid_input");
     }
     assert.deepEqual(readdirSync(home), [], "no cache, diagnostics or files");
     assert.ok(!client.stderr.includes(NETWORK_MARKER), client.stderr);

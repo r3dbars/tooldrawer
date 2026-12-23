@@ -9,14 +9,14 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ToolError, inputError } from "./core/errors.mjs";
+import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { MANIFEST_NAME } from "./core/batch.mjs";
 import { localPath, resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor } from "./core/composition.mjs";
 import { receiptFor } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
-import { LOCAL_TOOLS } from "./catalog.mjs";
+import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
@@ -129,9 +129,10 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
   return { structuredContent: structured, content };
 }
 
-// Counts and paths only. The manifest on disk has one entry per file.
+// Counts, paths and the next step. The manifest on disk has one entry per file.
 function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, outputIndex }, indexes) {
-  const structured = sanitizeResult({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure });
+  const { error } = ok ? {} : serializeError(batchError({ total, failed, manifestPath }));
+  const structured = sanitizeResult({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error });
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
     const uri = pathToFileURL(resolve(manifestPath)).href;
@@ -150,11 +151,15 @@ function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outpu
   return { structuredContent: structured, content, ...(failed > 0 && !succeeded && !skipped && { isError: true }) };
 }
 
-function formatToolError(err) {
-  if (err instanceof ToolError) {
-    return err.hint ? `${err.message} Hint: ${err.hint}` : err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
+// The CLI's error object, and the same in words for clients that show only text.
+function failedCall(err) {
+  const { ok, error } = serializeError(err);
+  if (error.exitCode === EXIT_CODES.INPUT) error.hint ??= "Check this tool's inputSchema in tools/list.";
+  return {
+    isError: true,
+    structuredContent: { ok, error },
+    content: [{ type: "text", text: error.hint ? `${error.message} Hint: ${error.hint}` : error.message }],
+  };
 }
 
 const PROGRESS_MS = 1000;
@@ -195,11 +200,11 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
 }
 
 // Agents carry names over from the hosted connector and from older releases.
-function unknownToolMessage(name) {
-  const cliName = suggestCommand(name, { toolsOnly: true });
-  const match = LOCAL_TOOLS.find((tool) => tool.cliName === cliName);
-  return retiredCommand(name) ?? `This server has no tool named "${name}". ` +
-    (match ? `Call ${match.mcpName}.` : `Its tools are ${[...new Set([...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"])].join(", ")}.`);
+function unknownToolError(name) {
+  const retired = retiredCommand(name);
+  const match = !retired && findTool(suggestCommand(name, { toolsOnly: true }));
+  return inputError(retired ?? `This server has no tool named "${name}".`, match ? `Call ${match.mcpName}.`
+    : `This server's tools are ${[...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName).join(", ")}.`);
 }
 
 function wrapHandler(fn) {
@@ -207,10 +212,7 @@ function wrapHandler(fn) {
     try {
       return await fn(args, extra ?? {});
     } catch (err) {
-      return {
-        isError: true,
-        content: [{ type: "text", text: formatToolError(err) }],
-      };
+      return failedCall(err);
     }
   };
 }
@@ -265,11 +267,10 @@ export function createMcpServer({
   });
   // Models live in a child process that ends when it has been idle for a while.
   server.server.onclose = jobs.stop;
-  // The SDK answers an unknown name with this message and nothing else.
-  const createToolError = server.createToolError.bind(server);
+  // The SDK answers an unknown name or refused arguments with this message and nothing else.
   server.createToolError = (message) => {
     const name = /: Tool (.+) not found$/.exec(message)?.[1];
-    return createToolError(name ? unknownToolMessage(name) : message);
+    return failedCall(name ? unknownToolError(name) : inputError(message));
   };
   const readSkill = uri => {
     const entry = skillByUri.get(uri);
@@ -847,7 +848,7 @@ export function createMcpServer({
           .min(1)
           .describe('Absolute file or folder paths the user supplied, e.g. ["/recordings"]. A folder adds only the supported files directly inside it.'),
         steps: z
-          .array(z.enum(BATCH_STEPS))
+          .array(z.preprocess((name) => findTool(name)?.cliName ?? name, z.enum(BATCH_STEPS)))
           .min(1)
           .describe('Steps to run on each file in order, such as ["edit-video", "transcribe"]. Each must accept what the step before it saves. speak reads .txt files.'),
         outputDir: z
