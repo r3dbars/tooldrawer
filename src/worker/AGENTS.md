@@ -4,7 +4,7 @@ One Cloudflare Worker serves the pages and the hosted MCP server, and collects u
 
 ## Where things are
 
-- `index.js` has every route in one `switch (pathname)`, the redirects, `tools.json`, the sitemap and the MCP server. The descriptions agents read are `DRAWER_TOOLS` and `CALLABLE_TOOLS`, near the top.
+- `index.js` answers every request: first usage events, `/mcp` and static files, then named pages in one `switch (pathname)`, then task and tool pages. It also has the redirects, `tools.json`, the sitemap and the MCP server. The descriptions agents read are `DRAWER_TOOLS` and `CALLABLE_TOOLS`, near the top.
 - The homepage's body is `site.js` and its `<head>` is `landing.js`. Its script and styles are `start.client.js` and `start.css` in `src/ui/atelier/`.
 - `pages.js` draws the tool pages, docs, help, privacy, terms and the 404 page. The words on a tool page are in `../guides.js` and `../examples.js`. `tools-page.js` is `/tools`. `/install` is `public/install.html`, and `install-md.js` is its Markdown twin.
 - `discovery.js` writes the Markdown pages and `llms.txt`. `server-card.js` holds what `/mcp/server-card` and `/.well-known/ai-catalog.json` return. `status.js` puts together `/api/status`.
