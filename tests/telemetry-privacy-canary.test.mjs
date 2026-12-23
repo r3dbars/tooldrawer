@@ -382,11 +382,13 @@ function samples(event) {
 
 async function post(env, surface, events, ticket) {
   const body = JSON.stringify(surface === "panel" ? { ticket, events } : events);
-  return surface === "panel"
+  const res = await (surface === "panel"
     ? hit(env, "/api/panel-events?ref=" + encodeURIComponent(CANARY.url), { method: "POST",
       headers: noisyHeaders({ origin: CARD_ORIGIN, "content-type": "text/plain;charset=UTF-8" }), body })
     : hit(env, "/api/events?q=" + encodeURIComponent(CANARY.sentence), { method: "POST",
-      headers: noisyHeaders({ origin: SITE, "content-type": "application/json" }), body });
+      headers: noisyHeaders({ origin: SITE, "content-type": "application/json" }), body }));
+  assert.notEqual(res.status, 413, "a body over the size limit is refused before any event in it is checked");
+  return res;
 }
 
 test("canaries in every schema field reach no sink, from either collector, at basic or detailed", async (t) => {
@@ -475,8 +477,10 @@ test("canary keys and values on every event type and action reach no sink", asyn
           dirty.push({ ...e, id: randomUUID(), ...junk });
         }
       }
-      for (const list of [plain, dirty])
-        for (let i = 0; i < list.length; i += 8) await post(env, surface, list.slice(i, i + 8), ticket);
+      for (let i = 0; i < plain.length; i += 8) await post(env, surface, plain.slice(i, i + 8), ticket);
+      // One at a time: a few of these fill a request. A basic event goes out without the extra keys, a detailed one is refused.
+      for (const e of dirty)
+        assert.equal((await post(env, surface, [e], ticket)).status, basic ? 202 : 400, `${surface} ${e.event}/${e.action}`);
       valid += plain.length;
       entry(`event type × action (${surface}, ${basic ? "basic" : "detailed"})`, dirty.length);
     }
