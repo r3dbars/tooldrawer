@@ -44,6 +44,9 @@ test("reports are optional, isolated, content-free and best effort", async t => 
   assert.deepEqual([speech.agent,speech.hits,speech.attempts,speech.bytes,speech.ok],["other",1,1,30,true]);
   const ocr=events.find(x=>x.tool==="ocr");
   assert.deepEqual([ocr.ok,ocr.hits,ocr.attempts],[false,0,0]);
+  await measure("speak","0.4.1","gemini-cli-mcp-client",false,run);
+  assert.equal(events.at(-1).agent, "gemini");
+  assert.doesNotMatch(JSON.stringify(events), /gemini-cli-mcp-client/);
   for (const e of events) {
     assert.ok(BANDS.includes(e.return_band), e.return_band);
     // Every string is a fixed label or the package version. No free text.

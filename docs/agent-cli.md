@@ -131,6 +131,19 @@ Add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
 
 Claude Desktop, VS Code, Windsurf, Goose, LM Studio, Cline and Zed each take a config file entry or a one-click link. All of them are in [install links](listings/install-links.md#links-by-client), generated from `CLIENT_SETUP` in `src/client-setup.js`.
 
+### Disconnecting an app
+
+To disconnect a client, remove only `tooldrawer-local` from its MCP settings and restart that client. Keep other servers and the separate hosted connector if you use it. For a command-line client, run the matching command in the same profile you used for setup.
+
+| Client | Remove its local server |
+| --- | --- |
+| Claude Code | `claude mcp remove tooldrawer-local -s user` |
+| Codex | `codex mcp remove tooldrawer-local` |
+| Gemini CLI | `gemini mcp remove -s user tooldrawer-local` |
+| Copilot CLI | `copilot mcp remove tooldrawer-local` |
+
+If you installed the command globally with npm, `npm uninstall -g tooldrawer` removes that copy. An app configured to start ToolDrawer through `npx` can still start it until you remove the server entry.
+
 ### Running from a local checkout
 
 The package has its own dependencies. Root `npm ci` does not install them.

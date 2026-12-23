@@ -10,6 +10,7 @@ import { receiptFor } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
+import { LOCAL_NAME } from "./shared/connectors.js";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
@@ -18,7 +19,13 @@ const COMMAND_ALIASES = new Map([
   ["run_batch", "batch"],
 ]);
 
+const REMOVE_SERVER = `To disconnect an app, remove ${LOCAL_NAME} from its MCP settings and restart it.`;
+const REMOVE_GLOBAL = "If you installed the CLI globally with npm, run `npm uninstall -g tooldrawer`.";
+
 function unknownCommandError(name) {
+  if (name.toLowerCase() === "uninstall") {
+    return inputError("ToolDrawer has no uninstall command. Nothing changed.", `${REMOVE_SERVER} ${REMOVE_GLOBAL}`);
+  }
   const retired = retiredCommand(name);
   if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name);
@@ -466,6 +473,9 @@ const COMMAND_HELP = {
     "  --dry-run     Show the changes and make none",
     "  -y, --yes     Make the changes without asking (needed outside a terminal)",
     "  --json        Emit the result as JSON only to stdout; needs --yes or --dry-run",
+    "",
+    REMOVE_SERVER,
+    REMOVE_GLOBAL,
   ].join("\n"),
 
   mcp: [

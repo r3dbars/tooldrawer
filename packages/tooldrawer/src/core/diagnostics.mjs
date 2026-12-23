@@ -35,7 +35,8 @@ const SOURCES = ["cache", "compact-cache", "compact", "network"];
 const agents = new Map([
   ["claude-code","claude-code"], ["claude-ai","claude"], ["codex","codex"],
   ["codex-mcp-client","codex"], ["cursor","cursor"], ["gemini-cli","gemini"],
-  ["gemini cli","gemini"], ["vscode","vscode"], ["windsurf","windsurf"],
+  ["gemini cli","gemini"], ["gemini-cli-mcp-client","gemini"],
+  ["vscode","vscode"], ["windsurf","windsurf"],
   ["openclaw","openclaw"], ["t3","t3"],
 ]);
 

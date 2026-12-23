@@ -292,6 +292,20 @@ describe("tooldrawer CLI contract", () => {
     assert.match(assertValidJsonError(cacheTool, "cache tool").error.hint, /tooldrawer cache prepare speak/);
   });
 
+  it("points removal requests to the client's settings without recommending installation", async () => {
+    for (const args of [["uninstall"], ["help", "uninstall"]]) {
+      const res = await runCli([...args, "--json"]);
+      assert.equal(res.code, 2);
+      const { error } = assertValidJsonError(res, "uninstall");
+      assert.match(error.hint, /tooldrawer-local/);
+      assert.doesNotMatch(error.hint, /Did you mean/);
+      assert.equal(error.details?.suggestion, undefined);
+    }
+    const help = await runCli(["install", "--help"]);
+    assert.match(help.stdout, /remove.*tooldrawer-local/i);
+    assert.match(help.stdout, /npm uninstall -g tooldrawer/);
+  });
+
   it("says where a removed command went", async () => {
     for (const [typed, name] of [["redact", "redact"], ["ocr", "ocr"], ["convert_image", "convert-image"], ["image-info", "image-info"], ["youtube_transcript", "youtube"]]) {
       for (const args of [[typed], ["help", typed], ["schema", typed]]) {
