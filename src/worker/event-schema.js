@@ -79,16 +79,7 @@ const actions = {
     "host_requested",
   ],
   playback: ["started", "blocked", "paused", "resumed", "replayed", "seek", "speed", "ended", "stalled", "recovered", "interrupted"],
-  issue: [
-    "script",
-    "promise",
-    "recording_interrupted",
-    "decode",
-    "runtime",
-    "permission",
-    "worker",
-    "network",
-  ],
+  issue: ["script", "promise", "recording_interrupted"],
   // Where a failure happened, with a fixed name and reason. See src/telemetry/vocab.js.
   error: ERROR_STAGES,
   // Model loading milestones with per-stage timings.

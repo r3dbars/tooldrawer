@@ -53,7 +53,7 @@ test("the predicate matches every report the worker sends to Sentry", async () =
 test("audit and local deliveries never verify production failures", async () => {
   for (const env of [{ PROBE:"audit", RELEASE_SHA:"deadbeef" }, {}]) {
     const { posthog, sentry } = await deliver({ ...env, SENTRY_DSN:dsn, POSTHOG_PROJECT_TOKEN:"phc_test", POSTHOG_REGION:"us" },
-      [{ event:"issue", action:"runtime", tool:"voice", surface:"panel", edition:"full", visit:randomUUID(), id:randomUUID() }]);
+      [{ event:"issue", action:"script", tool:"voice", surface:"panel", edition:"full", visit:randomUUID(), id:randomUUID() }]);
     assert.equal(sentry.length, 1);
     assert.notEqual(sentry[0].environment, "production");
     const r = reconcileSentry(posthog, sentry);
