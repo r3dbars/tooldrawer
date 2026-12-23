@@ -41,7 +41,7 @@ export function automatic(key, connection, online = true) {
 export function allowDownload(key) {
   const mb = downloadMB[key];
   if (!requiresPermission(mb) || approved.has(key)) return true;
-  const size = mb > 0 ? " (" + (mb / 1000).toLocaleString() + " GB)" : " (size unknown)";
+  const size = mb > 0 ? " (" + (mb / 1000).toLocaleString("en-US") + " GB)" : " (size unknown)";
   if (!window.confirm("Download this model" + size + " to this device?")) return false;
   approved.add(key);
   return true;
