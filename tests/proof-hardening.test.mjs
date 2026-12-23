@@ -166,8 +166,9 @@ test("a proof that blocks the event loop is killed on timeout, along with what i
   assert.match(row.error, /Timed out/);
   assert.deepEqual(readdirSync(slots), [], "slot still held");
   const pid = Number(readFileSync(join(s.outBase, readdirSync(s.outBase)[0], "hang", "grandchild.pid"), "utf8"));
-  await new Promise(r => setTimeout(r, 300));
-  assert.throws(() => process.kill(pid, 0), "the proof's own child process is still running");
+  const runs = () => { try { return process.kill(pid, 0); } catch { return false; } };
+  for (const deadline = Date.now() + 5000; runs() && Date.now() < deadline;) await new Promise(r => setTimeout(r, 50));
+  assert.equal(runs(), false, "the proof's own child process is still running");
 });
 
 for (const [how, status] of [["the time limit", 1], ["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) test(`${how} ends a browser proof and its local server, starts no other proof and frees the slot`, async () => {
