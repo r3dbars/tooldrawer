@@ -270,8 +270,8 @@ const FIND_OUTPUT_FIELDS = {
 // An unknown tool_id opens no panel: status, message and suggestions replace tab.
 const OPEN_OUTPUT_FIELDS = {
   ...PANEL_FIELDS, text: TEXT_OUT, voice: outStr("Voice ID, for tool_id voice."), localCli: CLI_OUT,
-  status: { type: "string", enum: ["soon", "not_found"], description: "Set only when no panel opened." }, message: outStr("Why no panel opened."), tool_id: STR, name: STR, tagline: STR,
-  suggestions: LIST, liveTools: LIST, comingSoon: LIST, drawerUrl: STR,
+  status: { type: "string", enum: ["not_found"], description: "Set only when no panel opened." }, message: outStr("Why no panel opened."),
+  suggestions: LIST, comingSoon: LIST, drawerUrl: STR,
 };
 const TOOL_ID_BY_CALL = new Map(TOOLS_CATALOG.filter(t => t?.mcpToolName).map(t => [t.mcpToolName, t.id]));
 TOOL_ID_BY_CALL.set("read_aloud", "voice").set("transcribe_audio", "transcribe");
