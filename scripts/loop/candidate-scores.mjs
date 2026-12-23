@@ -61,9 +61,10 @@ export async function freePort() {
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 // Resolves the exit status. The command leads its own process group, so a signal also reaches what it started.
+// It always arrives as SIGINT: on any other, Playwright ends and leaves its local server running.
 const defaultRun = (cmd, args, { cwd, env }) => new Promise(done => {
   const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: "inherit", detached: true });
-  const forward = sig => { try { process.kill(-child.pid, sig); } catch { /* it just ended */ } };
+  const forward = () => { try { process.kill(-child.pid, "SIGINT"); } catch { /* it just ended */ } };
   const end = status => { for (const sig of SIGNALS) process.off(sig, forward); done(status); };
   for (const sig of SIGNALS) process.on(sig, forward);
   child.on("error", () => end(1)).on("exit", code => end(code ?? 1));

@@ -144,22 +144,25 @@ test("candidate: three slots left by a crashed job do not hold it up", async t =
   assert.match(c.logs.join("\n"), /slots are taken; waiting\.\nslot-1: crashed pid \d+ \(gone\), held/);
 });
 
-test("candidate: SIGTERM stops the running step and what it started, starts no other, and frees the slot", async () => {
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) test(`candidate: ${signal} stops the running step and its server, starts no other, and frees the slot`, async () => {
   const cwd = tmp(), home = tmp(), put = (f, body) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), body); };
-  // Like the real check: a handler that cannot run while a synchronous child blocks the process.
-  put("scripts/check.mjs", `import { spawnSync } from "node:child_process"; process.once("SIGTERM", () => process.exit(1));
-    spawnSync(process.execPath, ["-e", "console.log('check runs'); setTimeout(() => {}, 30000)"], { stdio: "inherit" });`);
+  // Like a browser step: blocked on a runner that starts its server in a process group of its own and closes it on SIGINT only.
+  put("scripts/check.mjs", 'import { spawnSync } from "node:child_process"; spawnSync(process.execPath, ["runner.mjs"], { stdio: "inherit" });');
+  put("runner.mjs", `import { spawn } from "node:child_process";
+    const server = spawn(process.execPath, ["-e", "console.log('check runs'); setTimeout(() => {}, 30000)"], { stdio: "inherit", detached: true });
+    process.on("SIGINT", () => { server.kill(); process.exit(); });`);
   put("tests/discovery-bench.mjs", 'console.log("discovery runs");');
   const run = spawn(process.execPath, ["--input-type=module", "-e", `import { main } from ${JSON.stringify(new URL("../scripts/loop/candidate-scores.mjs", import.meta.url).href)};
     process.exitCode = await main([], { cwd: ${JSON.stringify(cwd)}, git: (...a) => a[0] === "status" ? "" : "${HEAD}", load: () => ${JSON.stringify([...have.parity(HEAD), ...have["qa-required"](HEAD), ...have["local-package"](HEAD)])},
       metrics: {}, deps: () => [], save() { console.log("saved"); } });`], { env: { ...process.env, TOOLDRAWER_LOOP_HOME: home } });
   let out = "", sent = 0;
-  run.stdout.on("data", d => { out += d; if (!sent && /check runs/.test(out)) { sent = Date.now(); run.kill("SIGTERM"); } });
+  run.stdout.on("data", d => { out += d; if (!sent && /check runs/.test(out)) { sent = Date.now(); run.kill(signal); } });
+  // The output closes when the last process that can write to it is gone, the server included.
   const [code] = await once(run, "close");
   assert.equal(code, 130, out);
-  assert.ok(Date.now() - sent < 15000, "the step went on");
+  assert.ok(Date.now() - sent < 15000, "the step or its server went on");
   assert.doesNotMatch(out, /discovery runs|saved/);
-  assert.match(out, /Stopped by SIGTERM during check\./);
+  assert.match(out, new RegExp(`Stopped by ${signal} during check\\.`));
   assert.deepEqual(readdirSync(join(home, "locks")), []);
 });
 
