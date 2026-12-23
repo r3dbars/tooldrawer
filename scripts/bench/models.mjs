@@ -126,7 +126,7 @@ export async function load(id, task) {
   }
   if (id === "whisper") {
     // Candidate: Whisper Tiny on the same cuts (browser.mjs).
-    const asr = await pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en", wasm);
+    const asr = await pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en", { ...wasm, revision: "79fb389fc764e7c395bd330e9531d9d32ada7049" });
     return async input => (await asr(input)).text;
   }
   if (id !== "modnet") throw Error("Unknown adapter " + id);
