@@ -16,7 +16,7 @@ export const OTHER_NAMES = {
   ],
   "add-captions": ["video captions", "caption video", "burn in captions"],
   "edit-video": [
-    "video editor", "video editing", "transcript editor", "edit by transcript", "text based video editing", "filler word remover", "remove filler words",
+    "remove fillers & pauses", "remove fillers and pauses", "video editor", "video editing", "transcript editor", "edit by transcript", "text based video editing", "filler word remover", "remove filler words",
   ],
   cutout: [
     "background remover", "background removal", "remove background", "remove bg", "bg remover", "bg remove", "no bg",

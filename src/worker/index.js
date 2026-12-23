@@ -999,7 +999,7 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         name: "ToolDrawer Interactive App",
         description: focused
           ? "ToolDrawer local audio, image and video tools."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Edit Video, Add Captions and Image Upscaler).",
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Remove Fillers & Pauses, Add Captions and Image Upscaler).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },

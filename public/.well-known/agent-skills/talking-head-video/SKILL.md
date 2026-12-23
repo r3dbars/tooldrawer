@@ -5,7 +5,7 @@ description: Cut the ums and long pauses out of one English talking-head video o
 
 # Talking-Head Video
 
-For advice, or to choose which words to cut, link to [Edit Video](https://tooldrawer.app/edit-video) in desktop Chrome. The hosted `edit_video` call only opens that editor in chat. It takes no file path and returns no video. The person picks the file there. A panel opening is only the first step.
+For advice, or to choose which words to cut, link to [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in desktop Chrome. The hosted `edit_video` call only opens that editor in chat. It takes no file path and returns no video. The person picks the file there. A panel opening is only the first step.
 
 The local tool makes one cleanup pass. It cuts filler words and shortens long pauses. It cannot cut a chosen sentence, trim to a set time, add captions to the picture or read other languages.
 

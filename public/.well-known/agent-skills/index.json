@@ -6,7 +6,7 @@
       "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, and cutting ums and long pauses, or chosen words, out of an English video. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (captions and chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:e5ade55cc8c4db61d6276beea25a3b2bcdf107186df0372735f976fe59c7bddf"
+      "digest": "sha256:78e7a43ffb71c922f8bd547fca131cec47b5ca650d82852a5797a7876bf6712e"
     },
     {
       "name": "audio-cleanup",
@@ -55,14 +55,14 @@
       "description": "Make local SRT or WebVTT subtitle files from English recordings or videos, one file or a whole folder, and check the cue timing. Can cut ums and long pauses from a video first so the subtitles match the edited version.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/subtitle-generator/SKILL.md",
-      "digest": "sha256:e7aec0e4682bca8aeb938ecad7003ae1ec0e28939a64ef93754056e1659863e3"
+      "digest": "sha256:3fa9e748aaee91b9396a299477ad0af3cd155064f376fa1c635a74be5c3a3436"
     },
     {
       "name": "talking-head-video",
       "description": "Cut the ums and long pauses out of one English talking-head video or a whole folder of them on this computer, save new MP4s, and make matching subtitles or transcripts when asked. Use for updates, lessons and interviews up to 30 minutes each.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/talking-head-video/SKILL.md",
-      "digest": "sha256:23dc62ab6a31e6a53941ec5d358b12427b2e79aae67544904843a2c875592deb"
+      "digest": "sha256:645502170e75a23b183ff9a28699e56ef7d3d67634c9790928292a20dca9841a"
     }
   ]
 }

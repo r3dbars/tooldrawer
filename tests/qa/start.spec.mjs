@@ -35,6 +35,20 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
   });
 }
 
+test("@site video previews open the tool shown at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  await expect(page.locator(".sequence [aria-current]")).toHaveCount(1);
+  for (const [id, picture] of [["add-captions", ".caption-preview"], ["edit-video", ".cuts"]]) {
+    const name = websiteApps[id];
+    await page.getByRole("button", { name: "Preview " + name }).click();
+    await expect(page.locator(picture + ".current")).toBeVisible();
+    const link = page.getByRole("link", { name, exact: true });
+    await expect(link).toHaveAttribute("href", new RegExp("/" + id + "$"));
+    await expect(link).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test("@site @voice model details follow the selected voice", async ({ page }) => {
   await page.goto("/voice");
   const note = page.locator(".model-note");
@@ -213,7 +227,7 @@ test("@site @keyboard homepage filters and searches without marking a current to
   await expect(menu.locator("[aria-current], .dr-item.kb")).toHaveCount(0);
   await expect(menu.locator(".dr-cat .n")).toHaveText(["7", "3", "2", "2"]);
   await menu.locator('[data-cat="video"]').click();
-  await expect(menu.locator(".dr-item")).toHaveText(["Edit Video", "Add Captions"]);
+  await expect(menu.locator(".dr-item")).toHaveText(["Remove Fillers & Pauses", "Add Captions"]);
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await trigger.click();

@@ -1,6 +1,6 @@
 # Check the built-in samples and exports
 
-Record the browser, device, viewport and commit. Use a fresh tab for each tool. Edit Video downloads about 580 MB the first time. For the live site, compare the running release with [health](https://tooldrawer.app/health). In chat, record whether you tested a simulated host or a signed-in client.
+Record the browser, device, viewport and commit. Use a fresh tab for each tool. Remove Fillers & Pauses downloads about 580 MB the first time. For the live site, compare the running release with [health](https://tooldrawer.app/health). In chat, record whether you tested a simulated host or a signed-in client.
 
 ## Check the saved files
 
@@ -12,7 +12,7 @@ Record the browser, device, viewport and commit. Use a fresh tab for each tool. 
 | [Background Remover](https://tooldrawer.app/cutout) | Inspect the headphones against white and dark. Switch back to Transparent. | Put the PNG over a bright color. It should show through around the drawer. |
 | [Image Upscaler](https://tooldrawer.app/upscale) | Try the sample and compare fine edges at 100%. | Open the PNG. Compare its pixel dimensions with the width and height shown before saving. |
 | [Add Captions](https://tooldrawer.app/add-captions) | Play the podcast sample. Try all six styles, pick Mint in Highlight, then change “podcast” to “show” in Edit text. | Reopen the video. “Show” should appear in the first phrase. Check the pause after “closet” is clear, then watch the highlight on “studio” and listen to the end. |
-| [Edit Video](https://tooldrawer.app/edit-video) | In desktop Chrome, try the sample. Press Remove fillers, Shorten pauses, then Undo and Redo. Play across each cut. | Open the saved video. Both “ums” should be gone and the two-second pause shorter. Every other word should be whole. Compare its length with the one shown before saving, and check that picture and sound end together. |
+| [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) | In desktop Chrome, try the sample. Press Remove fillers, Shorten pauses, then Undo and Redo. Play across each cut. | Open the saved video. Both “ums” should be gone and the two-second pause shorter. Every other word should be whole. Compare its length with the one shown before saving, and check that picture and sound end together. |
 
 ## Try a file of your own
 

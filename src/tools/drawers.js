@@ -5,6 +5,7 @@ export const FORMER_NAMES = Object.freeze({
   "clean-audio": ["Clean Audio", "Audio Enhancer"],
   cutout: ["Cutout"],
   upscale: ["Photo Upscaler"],
+  "edit-video": ["Edit Video"],
 });
 
 // What the first use of each tool downloads. Every surface reads these, and
@@ -87,7 +88,7 @@ export const DRAWERS = [
   {
     ...drawer({
       id: "edit-video",
-      name: "Edit Video",
+      name: "Remove Fillers & Pauses",
       category: "Video",
       model: "Cohere Transcribe 2 Nano",
       tagline: "Cut words, ums and long pauses from an English video by editing its transcript.",

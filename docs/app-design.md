@@ -22,11 +22,11 @@ Use these seven questions to decide what to build and [how to check it](tool-qua
 
 ### What that looks like
 
-“Clean up this interview and give me subtitles that match.” An agent can run Edit Video, then pass the saved MP4 to Speech to Text for an SRT file. The captions follow the shorter timeline. The person never has to specify the order or move files between tools.
+“Clean up this interview and give me subtitles that match.” An agent can run Remove Fillers & Pauses, then pass the saved MP4 to Speech to Text for an SRT file. The captions follow the shorter timeline. The person never has to specify the order or move files between tools.
 
 “Transcribe the last 18 months of meetings.” The target is one local job for 100 recordings. Save the transcripts, report which files need attention and stop there. If the person later asks when a deadline changed, the agent can request just the relevant passages. This keeps hours of speech and text out of the agent's context until needed.
 
-These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. The source checkout has Edit Video, batches and short replies. npm 0.7.1 has none of them.
+These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. The source checkout has Remove Fillers & Pauses, batches and short replies. npm 0.7.1 has none of them.
 
 ### The six local tools against these rules
 
@@ -39,7 +39,7 @@ This is an audit of the source checkout on December 22, 2026, from its code and 
 | Background Remover<br>`cutout` | Remove the background from a photo and save the subject as a PNG. | `upscale` to enlarge a small cutout | One main subject. HEIC isn't supported. A large cutout is over the upscaler's limit. |
 | Clean Up Audio<br>`clean-audio` | Reduce background noise in a voice recording and save a WAV. | `transcribe` for text that matches the cleaned recording | 12 hours. Saves sound only, even from a video. Anything but WAV needs ffmpeg. |
 | Image Upscaler<br>`upscale` | Enlarge a small image up to 3× and save a PNG. | `cutout` to isolate the subject at the larger size | 12 MB, 1,024 pixels per side and 600,000 pixels in total. |
-| Edit Video<br>`edit-video` | Cut filler words and long pauses from an English talking-head video and save an MP4. | `transcribe` for subtitles that match the edit | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 580 MB download. Choosing which words to cut needs the browser editor. |
+| Remove Fillers & Pauses<br>`edit-video` | Cut filler words and long pauses from an English talking-head video and save an MP4. | `transcribe` for subtitles that match the edit | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 580 MB download. Choosing which words to cut needs the browser editor. |
 
 What the audit leaves open:
 

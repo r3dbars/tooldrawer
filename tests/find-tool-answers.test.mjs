@@ -59,9 +59,9 @@ test("translating and retiming subtitles stay unsupported", async () => {
   }
 });
 
-test("Edit Video answers cuts to what was said, on find_tool and in the site search", async () => {
+test("Remove Fillers & Pauses answers cuts to what was said, on find_tool and in the site search", async () => {
   const first = async (query) => [(await find(query)).readyNow[0]?.id, rankTools(query, startingTools).tools[0].id];
-  for (const query of ["remove the ums from my video", "shorten the pauses in my screen recording", "edit my video by deleting words from the transcript",
+  for (const query of ["Remove Fillers & Pauses", "remove fillers and pauses", "Edit Video", "remove the ums from my video", "shorten the pauses in my screen recording", "edit my video by deleting words from the transcript",
     "I say um a lot in this video. Can you cut those?", "video editor"]) {
     assert.deepEqual(await first(query), ["edit-video", "edit-video"], query);
   }

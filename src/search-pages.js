@@ -326,7 +326,7 @@ export const SEARCH_PAGES = [
       {
         h: "Try it on a clip with two ums",
         steps: [
-          "Open [Edit Video with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
+          "Open [Remove Fillers &amp; Pauses with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
           "Choose Clean up video to remove fillers and shorten pauses. The removed parts are crossed out and the new length appears above the transcript.",
           "Press Play. Check that “but I need two more days” still starts cleanly after the cut. Then choose Save video.",
         ],
@@ -385,7 +385,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Do I have to transcribe again to change the color?", a: "No. Pick another color while the preview is open and save a second copy." },
-      { q: "Should I cut the video first?", a: "Yes. Save the shorter copy from [Edit Video](/edit-video) and caption that copy so the words follow the new timing." },
+      { q: "Should I cut the video first?", a: "Yes. Save the shorter copy from [Remove Fillers &amp; Pauses](/edit-video) and caption that copy so the words follow the new timing." },
     ],
     related: ["/remove-filler-words", "/local-subtitles"],
   },

@@ -241,8 +241,8 @@ test("setup never says the npm release has a command it lacks", () => {
   assert.match(shipped, /your release doesn't include it/);
 });
 
-test("the Edit Video guide sets up a checkout, then hands the MP4 to transcribe", async () => {
-  const guide = read("docs/agent-cli.md").split("### 6. Edit Video")[1].split("\n## ")[0];
+test("the Remove Fillers & Pauses guide sets up a checkout, then hands the MP4 to transcribe", async () => {
+  const guide = read("docs/agent-cli.md").split("### 6. Remove Fillers & Pauses")[1].split("\n## ")[0];
   const setup = ["npm ci\n", "npm ci --prefix packages/tooldrawer\n", "npm run build:video-cli\n"].map((line) => guide.indexOf(line));
   assert.ok(setup.every((at, i) => at > (setup[i - 1] ?? 0)), "the setup lines come in order");
 

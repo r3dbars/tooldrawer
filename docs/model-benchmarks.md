@@ -20,7 +20,7 @@ The default run includes five jobs. For one of them, replace `all` with `voice`,
 
 Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
 
-### Edit Video
+### Remove Fillers & Pauses
 
 Run `QA_PORT=8979 npm run bench:models -- --run edit-video --repeat 5 --shipped` separately after building the UI. Each repeat starts a fresh Chrome profile and downloads about 580 MB. This lets the later analyses in that repeat reuse the large model in normal browser storage. The video task has a 30-minute deadline per repeat.
 
@@ -30,7 +30,7 @@ The [three synthetic cases](../scripts/bench/references/edit-video.json) cover a
 
 ### What the benchmark cannot measure
 
-`bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Transcribe run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download (about 38.9 MB, against 65.9 MB through the earlier page loader). What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, the engine runs on the CPU (`gpu: false`) in one thread except for Edit Video, which can use multiple threads, and Extract Text reads without writing Tesseract's language file to IndexedDB. Candidates (Kitten, Tesseract Fast, Whisper, MODNet) and RNNoise keep their own page loaders, which call `installDelivery` without the compact decoder.
+`bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Transcribe run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download (about 38.9 MB, against 65.9 MB through the earlier page loader). What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, the engine runs on the CPU (`gpu: false`) in one thread except for Remove Fillers & Pauses, which can use multiple threads, and Extract Text reads without writing Tesseract's language file to IndexedDB. Candidates (Kitten, Tesseract Fast, Whisper, MODNet) and RNNoise keep their own page loaders, which call `installDelivery` without the compact decoder.
 
 So **for candidates, cold bytes cannot show savings from compact or gzip delivery**. Treat their column as upstream bytes for the adapter, not what a user downloads. To measure delivery, test through the app: [kokoro-compact.spec.mjs](../tests/qa/kokoro-compact.spec.mjs) checks the compact download and its fallback, and the [gzip delivery benchmark](#gzip-delivery-benchmark) times transfers. Use `bench:models` for quality and compute time only.
 

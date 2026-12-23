@@ -36,8 +36,8 @@ export function rankTools(query, tools) {
   if (clear === undefined && liveMatches.length === tools.length) return { tools, matched: tools.length, message: "" };
   // Pauses and words cut from a video are an edit. From sound alone, pauses are Clean Up Audio's job.
   // Checked here, not in intentFor, which must stay free of imports.
-  const captions = clear && liveMatches[0]?.id === "add-captions";
-  const intent = boundary || captions ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" : intentFor(q);
+  const video = clear && ["add-captions", "edit-video"].includes(liveMatches[0]?.id);
+  const intent = boundary || video ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" : intentFor(q);
   const likely = [...new Set([intent, ...liveMatches.map(t => t.id)])].map(id => byId[id]).filter(Boolean);
   // One or two letters are a word being typed, not a miss.
   const message = boundary?.message ?? (likely.length && (intent || clear) || q.length < 3 ? "" : NO_TOOL.message);

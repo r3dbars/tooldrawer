@@ -98,6 +98,10 @@ canvas{display:block;width:100%;height:100%}
 .words span{transition:color .13s}
 .words .spoken{color:var(--gold)}
 .words .later{color:#8d8b89}
+.caption-preview{display:grid;place-items:center}
+.caption-preview img{width:100%;height:100%;object-fit:contain;position:absolute}
+.image-demo{gap:12px}
+.image-demo small{text-align:right}
 /* Edit Video: the transcript is the edit, and the strip shows what leaves the picture. */
 .cuts{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(16px,2.1vw,34px);padding:0 12.5%}
 .cuts p{font-size:clamp(17px,2.05vw,33px);font-weight:490;letter-spacing:-.04em;line-height:1.36;text-align:center;text-wrap:balance;color:#eeeae4}
