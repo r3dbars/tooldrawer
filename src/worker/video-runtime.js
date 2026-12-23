@@ -1,4 +1,4 @@
-// Edit Video's analysis worker, its libraries and their WebAssembly, built into
+// The video tools' analysis workers, their libraries and their WebAssembly, built into
 // public/edit-video-runtime/. The website loads them from its own origin. A chat
 // panel is another origin, so it needs CORS to import them. The tool page is
 // cross-origin isolated, and a script it starts as a thread needs the embedder

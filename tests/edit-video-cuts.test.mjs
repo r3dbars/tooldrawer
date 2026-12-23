@@ -62,6 +62,20 @@ test("long pauses are cut with room left beside both words", async () => {
   assert.deepEqual((await run(pair(1, "room", "15"))).pauses, [[1.63, 2.37]]);
 });
 
+test("quiet time before the first word and after the last is never a pause", async () => {
+  // Four silent seconds at each end, and every detector sure of it.
+  const words = [word("Hello.", 4, 5), word("Bye.", 7, 8)];
+  const { pauses, held, calls } = await run(words, { seconds: 12 });
+  assert.deepEqual(pauses, [[5.13, 6.87]], "only the pause between the words");
+  assert.equal(held, 0, "the ends are not counted as held back either");
+  assert.deepEqual(calls.laughter, [[5, 7]], "nothing looked at the ends");
+  // An um at either end goes without the quiet beside it.
+  const ums = await run([word("Um,", 4, 4.4), word("hello", 4.6, 5), word("uh", 5.2, 5.6)], { seconds: 10, hum: [[4, 4.4], [5.2, 5.6]] });
+  assert.deepEqual([ums.fillers.length, ums.pauses.length], [2, 0]);
+  near(ums.fillers[0].start, 4);
+  near(ums.fillers[1].end, 5.6);
+});
+
 test("a long pause before a hesitation leaves more room at the hesitation", async () => {
   assert.deepEqual((await run(pair(1, "maybe", "um"))).pauses, [[1.6, 2.34]]);
   assert.deepEqual((await run(pair(1.2, "maybe", "um"))).pauses, [[1.63, 2.57]]);

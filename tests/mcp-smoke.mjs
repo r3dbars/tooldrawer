@@ -12,6 +12,12 @@ const ORIGIN = new URL(BASE).origin;
 // Smoke traffic writes no product events, but every request still names this
 // QA run, so any log line it causes joins this run's output.
 const QA_RUN = currentQaRun();
+function smokeFetch(url, options = {}) {
+  return fetch(url, {
+    ...options,
+    headers: { ...options.headers, "X-ToolDrawer-Probe": "smoke", "X-ToolDrawer-QA-Run": QA_RUN },
+  });
+}
 
 function assert(condition, message) {
   if (!condition) {
@@ -30,12 +36,10 @@ function assertNoUnpkg(domains, label) {
 }
 
 async function rpcResponse(method, params = {}, id = 1, extraHeaders = {}, path = "/mcp") {
-  const res = await fetch(BASE + path, {
+  const res = await smokeFetch(BASE + path, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "X-ToolDrawer-Probe": "smoke",
-      "X-ToolDrawer-QA-Run": QA_RUN,
       ...extraHeaders,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
@@ -51,7 +55,7 @@ async function rpc(method, ...args) {
 }
 
 async function getRoute(pathname) {
-  const res = await fetch(`${BASE}${pathname}`, { headers: { "X-ToolDrawer-Probe": "smoke", "X-ToolDrawer-QA-Run": QA_RUN } });
+  const res = await smokeFetch(`${BASE}${pathname}`);
   const text = await res.text();
   return { status: res.status, headers: res.headers, text };
 }
@@ -62,6 +66,8 @@ const FILE_DRAWERS = [
   { name: "cutout", tab: "cutout" },
   { name: "upscale", tab: "upscale" },
   { name: "edit_video", tab: "edit-video" },
+  { name: "add_captions", tab: "add-captions" },
+  { name: "reframe_video", tab: "reframe-video" },
 ];
 const ALIASES = [];
 const DRAWERS = [
@@ -210,7 +216,7 @@ assert(
 );
 for (const id of ["chatgpt", "claude", "agents"])
   assert(landing.text.includes(`href="/install#${id}"`), "Missing setup link for " + id);
-const compare = await fetch(BASE + "/compare-apps", { redirect: "manual" });
+const compare = await smokeFetch(BASE + "/compare-apps", { redirect: "manual" });
 assert(compare.status === 308 && compare.headers.get("location")?.endsWith("/install"), "/compare-apps should lead to /install");
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
@@ -220,35 +226,37 @@ const seekable = [
 ];
 for (const asset of [
   ...seekable,
-  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
+  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
-  const response = await fetch(BASE + asset);
+  const response = await smokeFetch(BASE + asset);
   const mime = asset.endsWith(".js") ? "javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   assert(bytes.length > 0, `Empty asset ${asset}`);
   if (seekable.includes(asset)) {
-    const part = await fetch(BASE + asset, { headers: { Range: "bytes=110-125" } });
+    const part = await smokeFetch(BASE + asset, { headers: { Range: "bytes=110-125" } });
     assert(part.status === 206 && part.headers.get("content-range") === "bytes 110-125/" + bytes.length, "Cannot seek " + asset);
     deepStrictEqual(new Uint8Array(await part.arrayBuffer()), bytes.slice(110, 126));
   }
 }
 console.log("Homepage artwork and font OK");
 
-// Edit Video starts its worker from the website and from chat panels on another origin.
-const runtime = await fetch(BASE + "/edit-video-runtime/worker.js");
-assert(runtime.ok && runtime.headers.get("content-type")?.startsWith("text/javascript"), "Missing Edit Video worker");
-assert(runtime.headers.get("access-control-allow-origin") === "*", "Chat panels cannot load the Edit Video worker");
-assert(runtime.headers.get("cross-origin-resource-policy") === "cross-origin", "Edit Video worker resource policy");
-assert(runtime.headers.get("cross-origin-embedder-policy") === "require-corp", "Edit Video threads need the embedder policy");
-assert(runtime.headers.get("cache-control")?.includes("no-cache"), "The plain worker address must check back after a deploy");
-assert((await fetch(BASE + "/edit-video-runtime/worker.js", { method: "POST", body: "x" })).status === 404, "The runtime route takes no uploads");
+// The video tools start their workers from the website and from chat panels on another origin.
+for (const [name, file] of [["Edit Video", "worker.js"], ["Reframe Video", "reframe-worker.js"]]) {
+  const runtime = await smokeFetch(BASE + "/edit-video-runtime/" + file);
+  assert(runtime.ok && runtime.headers.get("content-type")?.startsWith("text/javascript"), `Missing ${name} worker`);
+  assert(runtime.headers.get("access-control-allow-origin") === "*", `Chat panels cannot load the ${name} worker`);
+  assert(runtime.headers.get("cross-origin-resource-policy") === "cross-origin", `${name} worker resource policy`);
+  assert(runtime.headers.get("cross-origin-embedder-policy") === "require-corp", `${name} threads need the embedder policy`);
+  assert(runtime.headers.get("cache-control")?.includes("no-cache"), `The plain ${name} worker address must check back after a deploy`);
+}
+assert((await smokeFetch(BASE + "/edit-video-runtime/worker.js", { method: "POST", body: "x" })).status === 404, "The runtime route takes no uploads");
 
 // Exclude previously prepared model chunks from the website deployment.
 if (health.release === "local") {
   const { default: lock } = await import("../src/tools/model-files.json", { with: { type: "json" } });
   const oldKey = lock["Kokoro-82M-v1.0-ONNX"].files["config.json"].sha256;
-  const old = await fetch(BASE + "/models/" + oldKey + ".bin");
+  const old = await smokeFetch(BASE + "/models/" + oldKey + ".bin");
   assert(old.status === 404, "Old model chunks must not ship as site assets");
 }
 
@@ -259,7 +267,7 @@ if (health.release && health.release !== "local") {
     const file = model.files["config.json"];
     if (!file) continue;
     const url = "https://models.tooldrawer.app/v1/" + file.sha256 + ".bin";
-    const response = await fetch(url, { headers: { Origin: ORIGIN }, integrity: "sha256-" + file.parts[0] });
+    const response = await smokeFetch(url, { headers: { Origin: ORIGIN }, integrity: "sha256-" + file.parts[0] });
     assert(response.ok && (await response.arrayBuffer()).byteLength === file.bytes, "Missing R2 config");
     assert(response.headers.get("cache-control")?.includes("immutable"), "Model cache policy missing");
     assert(response.headers.get("access-control-allow-origin") === "*", "Chat model access missing");
@@ -292,7 +300,7 @@ async function getToolAsset(path, mime) {
   return asset.text;
 }
 
-const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"];
+const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"];
 deepStrictEqual([...landing.text.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]), homeApps, "Website app order");
 assert(!/\b(?:42|43) (?:free )?tools\b/i.test(landing.text), "Old catalog count on homepage");
 const appRoutePages = {};
@@ -358,7 +366,7 @@ for (const [route, marker] of [
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
     for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
-    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video"]) {
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
     // The hosted connector omits YouTube Transcript (src/edition.js), so /docs names no call for it.
@@ -696,7 +704,7 @@ deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved 
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
-  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "open_tool", "find_tool",
+  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "open_tool", "find_tool",
 ].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");

@@ -58,7 +58,7 @@ test("every 'use <tool>' pointer names a tool listed in the same edition", () =>
 });
 
 test("drawer descriptions lead with the result, not panel steps", () => {
-  for (const name of ["clean_audio", "cutout", "upscale", "edit_video"]) {
+  for (const name of ["clean_audio", "cutout", "upscale", "edit_video", "add_captions", "reframe_video"]) {
     const { description } = full.find((t) => t.name === name);
     assert.doesNotMatch(description, /^(Tap|Drag|Hold|Pick|Choose|Open)\b/, name);
     assert.ok(description.length <= 500, name);
@@ -75,6 +75,6 @@ test("listings share one canonical server description", () => {
   const server = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"));
   assert.equal(serverCard.description, server.description);
   assert.ok(server.description.length <= 100);
-  for (const word of ["voiceovers", "transcripts", "audio", "background", "upscaling"])
+  for (const word of ["voiceovers", "transcripts", "audio", "background", "upscaling", "captions", "video"])
     assert.ok(server.description.includes(word), word);
 });

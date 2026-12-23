@@ -4,7 +4,7 @@
 // src/tools/search-model.js as a second opinion. Kept apart from catalog.js so
 // the browser bundles, which also import the catalog, carry neither.
 // tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
-import { searchCatalog, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
+import { searchCatalog, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 export { toolResults } from "../tools/search-boundary-more.js";
@@ -51,9 +51,13 @@ function search(query, scope, rank, terms) {
   if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
 
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
+  // Rules in catalog.js name these jobs outright, and the word model must not overrule them.
+  if (current === "add-captions" || current === "reframe-video") return result;
   const candidates = rank(query)
     .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
-    .filter((r) => r.id !== "edit-video" || jobTerms.namesVideo(query));
+    .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(jobTerms.normalizeRequest(query)))
+    .filter((r) => r.id !== "edit-video" || jobTerms.namesVideo(query))
+    .filter((r) => r.id !== "reframe-video" || wantsVerticalVideo(jobTerms.normalizeRequest(query)));
   const challenger = candidates[0]?.id;
   const short = query.trim().split(/\s+/).length <= SHORT_WORDS;
   // On short requests, an input alone can push several plausible tools

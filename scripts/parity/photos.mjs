@@ -1,0 +1,101 @@
+// The 4× website and the 3× card and package ship different upscalers. Pin their
+// decoded CPU results separately. docs/parity.md records where the pixels came from.
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { maskScores } from "../bench/metrics.mjs";
+import { readImage, sha256 } from "./media.mjs";
+import reference from "./upscale-reference.json" with { type: "json" };
+
+export function pngDiff(x, y) {
+  if (x.width !== y.width || x.height !== y.height) return { size_equal: 0 };
+  const ax = new Uint8Array(x.width * x.height), ay = new Uint8Array(ax.length);
+  let sum = 0, varied = false;
+  for (let i = 0; i < x.rgba.length; i++) sum += Math.abs(x.rgba[i] - y.rgba[i]);
+  for (let p = 0; p < ax.length; p++) {
+    ax[p] = x.rgba[4 * p + 3];
+    ay[p] = y.rgba[4 * p + 3];
+    varied ||= ax[p] !== 255 || ay[p] !== 255;
+  }
+  const f = { size_equal: 1, pixel_mae: sum / x.rgba.length / 255 };
+  if (varied) {
+    // Two transparent masks agree, but maskScores has no union to divide by.
+    const empty = !ax.some(v => v >= 128) && !ay.some(v => v >= 128);
+    const m = empty ? { iou: 1, alphaMAE: ax.reduce((s, v, i) => s + Math.abs(v - ay[i]), 0) / (255 * ax.length) } : maskScores(ax, ay);
+    f.alpha_iou = m.iou;
+    f.alpha_mae = m.alphaMAE;
+  }
+  return f;
+}
+
+export const fingerprint = ({ width, height, rgba }) => ({ width, height, sha256: sha256(rgba) });
+const profile = { web: "web", panel: "panel", directory: "panel", cli: "package", "local-mcp": "package" };
+
+// Match the normal website save against a separate CPU save of this exact input.
+// On a CPU-only machine require exact agreement and report that no GPU ran.
+export function checkDefault(tool, cpu, normal, backend, limits) {
+  const diff = pngDiff(cpu, normal);
+  const report = { ...fingerprint(normal), backend, ...diff, ok: false };
+  if (!diff.size_equal) return report;
+  if (backend === "wasm") report.ok = diff.pixel_mae === 0;
+  else if (backend === "webgpu" && tool === "cutout") {
+    report.ok = diff.pixel_mae <= limits.pixel_mae && diff.alpha_iou >= limits.alpha_iou && diff.alpha_mae <= limits.alpha_mae;
+  } else if (backend === "webgpu" && tool === "upscale") {
+    // Same limits as tests/qa/upscale-gpu.spec.mjs. Check alpha separately.
+    let max = 0, sum = 0, alpha = 0;
+    for (let i = 0; i < cpu.rgba.length; i++) {
+      const delta = Math.abs(cpu.rgba[i] - normal.rgba[i]);
+      if (i % 4 === 3) alpha = Math.max(alpha, delta);
+      else { max = Math.max(max, delta); sum += delta; }
+    }
+    const mean = sum / (cpu.width * cpu.height * 3);
+    Object.assign(report, { max, mean, alpha, ok: max <= 2 && mean < 0.01 && alpha === 0 });
+  }
+  return report;
+}
+
+export async function inspectPhotos(c, results, dir, limits) {
+  const outputs = {};
+  for (const surface of c.surfaces) {
+    if (results[surface]?.type !== "png") continue;
+    const image = results[surface].image = await readImage(results[surface].bytes);
+    const actual = outputs[surface] = fingerprint(image);
+    if (c.tool === "upscale") {
+      const target = reference[profile[surface]];
+      actual.model = surface === "web" ? "Real-ESRGAN 4×" : "ESPCN 3×";
+      actual.sizeMatch = actual.width === target.width && actual.height === target.height;
+      actual.pixelMatch = actual.sha256 === target.sha256;
+    }
+  }
+  if (!outputs.web) return { outputs };
+  let webDefault;
+  try {
+    const meta = async name => JSON.parse(await readFile(join(dir, name + ".meta.json"), "utf8"));
+    if ((await meta("web")).backend !== "wasm") throw Error("No CPU reference run");
+    const normal = await readImage(await readFile(join(dir, "web-default.png")));
+    webDefault = checkDefault(c.tool, results.web.image, normal, (await meta("web-default")).backend, limits);
+  } catch (e) { webDefault = { ok: false, error: e.code || e.message }; }
+  return { outputs, webDefault };
+}
+
+// Also gate a single selected surface, where there are no pairs to score.
+export function photosPass(c) {
+  if (!c.photos) return true;
+  const { outputs, webDefault } = c.photos;
+  return c.surfaces.every(s => outputs[s] && (s !== "web" || webDefault?.ok) &&
+    (c.tool !== "upscale" || (outputs[s].sizeMatch && outputs[s].pixelMatch)));
+}
+
+export function checkPhotoPair(tool, photos, a, b, fields) {
+  const web = a === "web" || b === "web";
+  if (web) fields.web_default_equal = Number(photos.webDefault?.ok === true);
+  if (tool !== "upscale") return;
+  const both = [photos.outputs[a], photos.outputs[b]];
+  fields.reference_size_equal = Number(both.every(out => out?.sizeMatch));
+  fields.reference_pixels_equal = Number(both.every(out => out?.pixelMatch));
+  if (web) {
+    // A 960×720 picture and a 720×540 picture have no shared pixel grid.
+    // Keep hash_equal and both native sizes visible even when both match their reference.
+    delete fields.size_equal;
+    return "shipped-models";
+  }
+}

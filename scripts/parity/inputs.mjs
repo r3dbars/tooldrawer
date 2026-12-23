@@ -2,7 +2,8 @@
 // seeded builders the model benchmark uses (scripts/bench/fixtures.mjs and tool-fixtures.mjs). They
 // draw on a canvas and decode audio, so they run in Chrome on a virtual loopback origin with no
 // listener, as scripts/bench/run.mjs does. The recording and the video are made with ffmpeg from the
-// site's own voice samples. Nothing is stored in Git; every file is written under the run's own folder.
+// site's own voice samples. The one fixed input is the text PNG, so a change of system fonts
+// cannot change the pixels we compare with the released upscalers.
 import { chromium } from "playwright";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -23,7 +24,6 @@ const BROWSER = {
   "transcribe.wav": { task: "transcribe", name: "clean", rate: 16000 },
   "clean-audio.wav": { task: "clean-audio", name: "10dB", rate: 48000 },
   "cutout.png": { task: "cutout", name: "striped" },
-  "upscale.png": { task: "upscale", name: "text" },
 };
 
 // A Chrome page on the virtual origin that serves the bench's fixture modules and the examples
@@ -100,7 +100,17 @@ async function talkingVideo(path) {
     "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
     "-map_metadata", "-1", "-bitexact", path]);
 }
-const FFMPEG = { "recording.mp3": recording, "edit-video.mp4": talkingVideo };
+
+// One person at a microphone, left of the middle of a wide picture (the site's own illustration),
+// with the same spoken track. The picture stands still, so any moment shows the framing.
+async function wideTalk(path) {
+  const sound = join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3");
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-y", "-loop", "1", "-framerate", "30", "-i", join(ROOT, "public/examples/podcast.webp"), "-i", sound,
+    "-vf", "scale=640:360:force_original_aspect_ratio=increase,crop=640:360", "-map", "0:v", "-map", "1:a", "-shortest", "-t", "8",
+    "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-map_metadata", "-1", "-bitexact", path]);
+}
+const FFMPEG = { "recording.mp3": recording, "edit-video.mp4": talkingVideo, "reframe-video.mp4": wideTalk };
 
 // Writes each input file the cases name to <dir> and returns { file: { path, sha256, bytes } }.
 export async function buildInputs(files, dir) {
@@ -109,7 +119,8 @@ export async function buildInputs(files, dir) {
   const out = {};
   for (const file of wanted) {
     const path = join(dir, file);
-    if (made[file]) await writeFile(path, made[file]);
+    if (file === "upscale.png") await writeFile(path, await readFile(new URL("./upscale-text.png", import.meta.url)));
+    else if (made[file]) await writeFile(path, made[file]);
     else await FFMPEG[file](path);
     const bytes = await readFile(path);
     out[file] = { path, sha256: sha(bytes), bytes: bytes.length };

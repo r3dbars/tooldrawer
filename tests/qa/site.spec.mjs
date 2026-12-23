@@ -1,9 +1,25 @@
-import { test, expect, rpc, fits, download, wav } from "./fixture.mjs";
+import { test, expect, rpc, fits, download, wav, localMedia } from "./fixture.mjs";
 import { toolById } from "../../src/tools/registry.js";
 import { AGENT_COMMANDS } from "../../src/connectors.js";
 import { websiteApps } from "../../src/website.js";
 
 const apps = Object.keys(websiteApps).map(toolById);
+
+test("@site the website checks video support before opening a picker or downloading a sample", async ({ page }) => {
+  await page.addInitScript(() => { delete globalThis.VideoEncoder; });
+  let pickers = 0;
+  page.on("filechooser", () => pickers++);
+  for (const id of ["edit-video", "add-captions", "reframe-video"]) {
+    await page.goto("/" + id);
+    const panel = page.locator(`main[data-panel="${id}"]`);
+    const verb = id === "reframe-video" ? "reframe" : "edit";
+    for (const control of [panel.locator(".pick"), panel.getByRole("button", { name: "Try a sample" })]) {
+      await control.click();
+      await expect(panel.locator(".note")).toHaveText(`This browser can't ${verb} video. Use Chrome on a computer.`);
+    }
+  }
+  expect(pickers).toBe(0);
+});
 
 test("@site @mobile setup dialog copies the connector and the text pages fit", async ({ page }) => {
   const modal = page.locator("#addModal");
@@ -27,7 +43,7 @@ test("@site @mobile setup dialog copies the connector and the text pages fit", a
   }
 });
 
-test("@site @desktop keyboard search, switch through all six website apps and escape", async ({ page }) => {
+test("@site @desktop keyboard search, switch through all seven website apps and escape", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/voice");
   await page.keyboard.press("Control+k");
@@ -66,6 +82,56 @@ test("@site @desktop keyboard search, switch through all six website apps and es
   await page.locator("#toolSwitch").click();
   await page.keyboard.press("Escape");
   await expect(search).toBeHidden();
+});
+
+test("@transcribe protect corrections when changing recordings and restore replay after a failed replacement", async ({ page }) => {
+  await page.goto("/transcribe");
+  await page.locator("#tx-sampleBtn").click();
+  const output = page.locator("#tx-output"), file = page.locator("#tx-file"), editor = page.locator("#tx-editor");
+  await expect(output).toContainText(/my fellow Americans/i, { timeout: 120_000 });
+  const original = await page.locator("#tx-original").getAttribute("src");
+  const dialog = page.getByRole("dialog", { name: "Unsaved edits" });
+  const corrected = "The garden opens at seven.";
+  await page.locator("#tx-edit").click();
+  await editor.fill(corrected);
+  await file.setInputFiles("public/examples/story.mp4");
+  await expect(dialog.getByRole("button", { name: "Keep editing" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveValue(corrected);
+  // Let a cancelled read finish late. It must not reset the draft or player.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name !== "slow.wav") return read.call(this);
+      return new Promise(resolve => { window.finishRead = () => resolve(read.call(this)); });
+    };
+  });
+  await file.setInputFiles({ name: "slow.wav", mimeType: "audio/wav", buffer: Buffer.from("slow") });
+  await dialog.getByRole("button", { name: "Replace transcript" }).click();
+  await page.waitForFunction(() => window.finishRead);
+  await page.locator("#tx-cancel").click();
+  await page.evaluate(() => window.finishRead());
+  await expect(editor).toHaveValue(corrected);
+  await page.locator("#tx-edit").click();
+  await file.setInputFiles({ name: "broken.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("broken") });
+  await dialog.getByRole("button", { name: "Replace transcript" }).click();
+  await expect(page.locator("#tx-err")).toContainText("Your previous transcript is still here.");
+  await expect(output).toHaveText(corrected);
+  await expect(page.locator("#tx-original")).toHaveAttribute("src", original);
+  await page.locator("#tx-play").click();
+  await expect.poll(() => page.locator("#tx-original").evaluate(a => a.currentTime)).toBeGreaterThan(0);
+  await page.locator("#tx-play").click();
+  const replacement = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await replacement).setFiles("public/examples/story.mp4");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await page.locator("#tx-copyBtn").click();
+  await expect.poll(() => page.evaluate(() => window.copied)).toBe(corrected);
+  expect((await download(page, page.locator("#tx-txtBtn"), /\.txt$/)).toString().trim()).toBe(corrected);
+  await file.setInputFiles("public/examples/story.mp4");
+  await expect(output).toContainText(/red kite flew across the sky/i, { timeout: 120_000 });
+  await expect(page.locator("#tx-original")).not.toHaveAttribute("src", original);
+  await expect(page.locator("#tx-err")).toBeHidden();
 });
 
 test("@transcribe bad file, cancel, retry, copy and TXT", async ({ page }) => {
@@ -138,6 +204,7 @@ test("@transcribe @mic denied permission then simulated recording and stop", asy
 });
 
 test("@mcp @voice real embedded resource, host input, context and tool result", async ({ page, request }) => {
+  await page.route("https://tooldrawer.app/**", route => localMedia(route, { examples: true }) ?? route.abort());
   const { resources } = await rpc(request, "resources/list");
   const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
   await page.goto("/health");
@@ -170,7 +237,7 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   const held = new Promise(resolve => { release = resolve; });
   await page.route(/\/(af_heart-draft|am_adam-pitch)\.mp3$/, async route => {
     await held;
-    await route.continue().catch(() => {});
+    await route.fallback().catch(() => {});
   });
   const text = "The host chose a new story.";
   await notify("ui/notifications/tool-input", { arguments: { text, voice: "af_nova" } });

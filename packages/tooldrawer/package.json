@@ -1,8 +1,8 @@
 {
   "name": "tooldrawer",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "mcpName": "io.github.r3dbars/tooldrawer",
-  "description": "Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents: text to speech, speech to text, background removal, audio cleanup, talking-head video editing, and image upscaling.",
+  "description": "Local CLI and MCP server for voiceovers, transcripts, audio cleanup, background removal, image upscaling, filler removal and vertical video. Run one file or a batch without an API key.",
   "license": "MIT",
   "type": "module",
   "homepage": "https://tooldrawer.app",
@@ -25,6 +25,8 @@
     "cutout",
     "upscale",
     "rnnoise",
+    "vertical-video",
+    "batch-processing",
     "no-api-key"
   ],
   "bin": {

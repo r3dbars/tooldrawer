@@ -10,6 +10,8 @@ const calls = {
   cutout: "cutout",
   upscale: "upscale",
   edit_video: "edit-video",
+  add_captions: "add-captions",
+  reframe_video: "reframe-video",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {
@@ -42,6 +44,7 @@ for (const [query, expected] of [
   ["Remove the hiss from my voice memo", "clean_audio"],
   ["Make the background of my headshot transparent", "cutout"],
   ["Enlarge this tiny image 3x", "upscale"],
+  ["Turn my wide interview into a vertical video that follows the speaker", "reframe_video"],
 ]) {
   test(`top discovery match for "${query}"`, () => {
     assert.equal(searchCatalog(query).liveMatches[0]?.mcpToolName, expected);

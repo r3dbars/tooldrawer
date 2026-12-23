@@ -229,7 +229,7 @@ test("the isolation check reads tool names from a listing", () => {
   const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n- mcp__tooldrawer__extract\n**tooldrawer-local**\n- speak\n- tooldrawer-local_clean_audio\n- mcp__tooldrawer_local__upscale\n- edit_video";
   assert.deepEqual(namesIn(text, ["read_aloud", "find_tool", "extract", "spreadsheet"]), ["read_aloud", "find_tool", "extract"]);
   assert.deepEqual(namesIn(text), ["speak", "clean_audio", "upscale", "edit_video"]);
-  assert.deepEqual([...LOCAL].sort(), ["clean_audio", "cutout", "edit_video", "speak", "transcribe", "upscale"], "the local server has six tools");
+  assert.deepEqual([...LOCAL].sort(), ["clean_audio", "cutout", "edit_video", "reframe_video", "run_batch", "speak", "transcribe", "upscale"], "seven local tools plus batch execution");
 });
 
 test("organic search queries stay distinct from MCP and shell actions", () => {

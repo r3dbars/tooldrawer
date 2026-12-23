@@ -7,7 +7,7 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="dark">
 <title>Free MCP server for text to speech and transcription | ToolDrawer</title>
-<meta name="description" content="Add text to speech, transcription, audio cleanup, background removal and image upscaling to ChatGPT, Claude, Cursor or another MCP client. No account or API key.">
+<meta name="description" content="Add text to speech, transcription, audio cleanup, background removal, image upscaling and video tools to ChatGPT, Claude, Cursor or another MCP client. No account or API key.">
 <link rel="canonical" href="https://tooldrawer.app/install">
 <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -16,7 +16,7 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tooldrawer.app/install">
 <meta property="og:title" content="Free MCP server for text to speech and transcription">
-<meta property="og:description" content="Add text to speech, transcription, audio cleanup, background removal and image upscaling to ChatGPT, Claude, Cursor or another MCP client. No account or API key.">
+<meta property="og:description" content="Add text to speech, transcription, audio cleanup, background removal, image upscaling and video tools to ChatGPT, Claude, Cursor or another MCP client. No account or API key.">
 <meta property="og:image" content="https://tooldrawer.app/art/minimal/share.jpg?v=6">
 <meta property="og:image:alt" content="ToolDrawer. Give your AI a tool drawer. An open drawer holds photo, headphone and microphone tools.">
 <meta name="twitter:card" content="summary_large_image">
@@ -33,7 +33,7 @@
 </header>
 <main>
   <h1>Add ToolDrawer to your AI</h1>
-  <p class="lede">ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal and image upscaling, with no account or API key.</p>
+  <p class="lede">ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal, image upscaling and video reframing. No account or API key needed.</p>
   <div class="tabs" role="tablist" aria-label="Where will you use ToolDrawer?" hidden>
     <button type="button" role="tab" id="tab-chatgpt" aria-controls="chatgpt">ChatGPT</button>
     <button type="button" role="tab" id="tab-claude" aria-controls="claude">Claude</button>
@@ -91,13 +91,13 @@
       <p class="hint">Paste this into your coding agent. It sets up ToolDrawer and checks the connection.</p>
       <details id="prompt-details" open>
         <summary>Read the prompt</summary>
-        <pre id="setup-prompt">Set up ToolDrawer, a local MCP server for speech, audio and images, in this coding agent.
+        <pre id="setup-prompt">Set up ToolDrawer, a local MCP server for speech, audio, images and video, in this coding agent.
 
 1. Check that Node.js 20.12 or newer is installed.
 2. Run this and wait for it to finish. It downloads about 160 MB once.
 npx -y --ignore-scripts tooldrawer@latest --version
 3. Use this agent’s own MCP setup to add a local stdio server named tooldrawer-local with command npx and arguments ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]. Keep all other settings. If tooldrawer-local is already there, update it instead of adding a second one.
-4. List the server’s tools. If it says disconnected or timed out, wait a minute and check again.
+4. List the server’s tools. Version 0.9.0 or later has eight, including reframe_video and run_batch. If it says disconnected or timed out, wait a minute and check again.
 5. Tell me what you verified and whether I need to restart. If you can’t change the settings, give me the exact steps for this agent.</pre>
       </details>
     </section>
@@ -192,7 +192,7 @@ gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=
       <h3 id="h-openclaw">OpenClaw</h3>
       <p>Paste this into your terminal. The first line downloads about 160 MB once.</p>
       <div class="code"><pre id="cmd-openclaw"><code>npx -y --ignore-scripts tooldrawer@latest --version
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60</code></pre></div>
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60 --timeout 1800</code></pre></div>
       <details><summary>Check the connection</summary><p class="check">Run <code>openclaw mcp probe</code>. Look for <code>tooldrawer-local</code>.</p></details>
     </section>
     <section class="panel" id="stdio" data-client="Another MCP client" aria-labelledby="h-stdio">
@@ -226,11 +226,14 @@ openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts 
         <tr><th scope="row"><a href="/clean-audio">Clean Up Audio</a> <span>WAV with less noise</span></th><td><code>clean_audio</code></td><td><code>clean_audio</code></td></tr>
         <tr><th scope="row"><a href="/cutout">Background Remover</a> <span>Transparent PNG</span></th><td><code>cutout</code></td><td><code>cutout</code></td></tr>
         <tr><th scope="row"><a href="/upscale">Image Upscaler</a> <span>Larger PNG</span></th><td><code>upscale</code></td><td><code>upscale</code></td></tr>
-        <tr><th scope="row"><a href="/edit-video">Edit Video</a> <span>Video without the ums and long pauses</span></th><td><code>edit_video</code></td><td>No local command</td></tr>
+        <tr><th scope="row"><a href="/edit-video">Remove Fillers & Pauses</a> <span>Video without the ums and long pauses</span></th><td><code>edit_video</code></td><td><code>edit_video</code></td></tr>
+        <tr><th scope="row"><a href="/add-captions">Add Captions</a> <span>Video with permanent captions</span></th><td><code>add_captions</code></td><td>No local command</td></tr>
+        <tr><th scope="row"><a href="/reframe-video">Reframe Video</a> <span>Vertical video that follows the speaker</span></th><td><code>reframe_video</code></td><td><code>reframe_video</code></td></tr>
       </tbody>
     </table>
     <p class="note">In chat, the server at <code>https://tooldrawer.app/mcp</code> opens a panel where you choose the file. On your computer, the npm package runs a local server that lets your agent work on your files.</p>
-    <p class="note">Edit Video needs Chrome on a computer. Its local command isn’t in the npm package yet, so open it in chat or on the website.</p>
+    <p class="note">Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses only and downloads about 580 MB on first use. Use a Mac or Windows computer. To choose which words to cut, open it in chat or on the website. Reframe Video needs the same setup. Its local command needs version 0.9.0 or later and downloads about 23 MB on first use.</p>
+    <p class="note">For many files or several steps, your agent can call <code>run_batch</code>, or you can run <code>npx -y tooldrawer batch</code>. Both need version 0.9.0 or later.</p>
   </section>
 </main>
 

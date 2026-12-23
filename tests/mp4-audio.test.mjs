@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mp4AudioToAdts } from "../src/tools/mp4-audio.js";
+import { audioFallback, mp4AudioToAdts } from "../src/tools/mp4-audio.js";
 
 // A 2 s QuickTime clip with a video track and mono 16 kHz AAC, like the file an
 // iPhone capture screen returns. WebKit's decodeAudioData rejects the .mov
@@ -31,4 +31,23 @@ test("files without an AAC track return null", () => {
   assert.equal(mp4AudioToAdts(new Uint8Array(64)), null);
   assert.equal(mp4AudioToAdts(readFileSync(new URL("../public/examples/jfk.wav", import.meta.url))), null);
   assert.equal(mp4AudioToAdts(clip.subarray(0, 200)), null);
+});
+
+test("only a known video with no audio track gets the missing sound hint", () => {
+  const onlyVideo = Buffer.from(clip);
+  const audioTrack = onlyVideo.lastIndexOf("trak", onlyVideo.indexOf("soun"));
+  assert.ok(audioTrack > 0);
+  onlyVideo.write("free", audioTrack);
+  assert.equal(mp4AudioToAdts(onlyVideo), null);
+  assert.throws(() => audioFallback(onlyVideo), { name: "EncodingError", message: /no audio track/i });
+  assert.deepEqual(audioFallback(clip), mp4AudioToAdts(clip));
+  const broken = Buffer.from(clip);
+  broken.write("free", broken.lastIndexOf("hdlr", broken.indexOf("soun")));
+  const unsupported = Buffer.from(clip);
+  const codec = unsupported.indexOf("mp4a");
+  assert.ok(codec > 0);
+  unsupported.write("alac", codec);
+  for (const file of [broken, unsupported, clip.subarray(0, 200), new Uint8Array(0)]) {
+    assert.equal(audioFallback(file), null);
+  }
 });

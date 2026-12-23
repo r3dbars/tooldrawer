@@ -108,6 +108,38 @@ test("a job that started before the prepared worker arrived replaces it, keeping
   release("e");
 });
 
+test("an open tool gives its model back after five minutes without a job", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const minutes = (n) => t.mock.timers.tick(n * 60_000);
+  hold("f");
+  const first = new MockWorker();
+  keep("f", first);
+  minutes(4);
+  // A job in between starts the wait again, and a running one is never stopped.
+  assert.equal(claim("f"), first);
+  minutes(2);
+  assert.equal(first.terminated, false);
+  keep("f", first);
+  minutes(4);
+  assert.equal(first.terminated, false);
+  minutes(1);
+  assert.equal(first.terminated, true);
+  // The next job starts its own worker, which the open tool keeps again.
+  assert.equal(claim("f"), undefined);
+  const second = new MockWorker();
+  assert.equal(keep("f", second), true);
+  // Closing and opening the tool in between: the old wait does not end the new worker.
+  minutes(3);
+  release("f");
+  hold("f");
+  const third = new MockWorker();
+  keep("f", third);
+  minutes(3);
+  assert.equal(third.terminated, false);
+  assert.equal(claim("f"), third);
+  release("f");
+});
+
 // Run a serialized worker with mocked imports, cache and network.
 function harness(fn, imports, { cached = new Map(), digest, args = [], network } = {}) {
   const posted = [], fetched = [], self = {};
@@ -131,7 +163,7 @@ function harness(fn, imports, { cached = new Map(), digest, args = [], network }
   const source = fn.toString().replace(/await import\(([^)]+)\)/g, "await __imports($1)");
   new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "OffscreenCanvas",
     "...__args", "return (" + source + ")(...__args)")(async (url) => typeof imports === "function" ? imports(url) : imports, self, caches, fetch,
-    { subtle: { digest: digest || (async (b) => crypto.subtle.digest("SHA-256", b)) } }, Response,
+    { subtle: { digest: digest || ((name, b) => crypto.subtle.digest(name, b)) } }, Response,
     class { getContext() { return { drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(512 * 512 * 4) }) }; } }, ...args);
   return { self, posted, fetched, cached };
 }
@@ -177,6 +209,66 @@ test("compactWorker prepares only from cached weights and reuses one session", a
   assert.equal(sessions, 1);
   const results = warm.posted.filter((m) => m.result).map((m) => m.result);
   assert.deepEqual(results, [expected, expected]);
+});
+
+test("the Upscaler worker keeps one session, for the size of tile it used last", async () => {
+  const made = [], released = [];
+  const ort = {
+    env: { wasm: {} },
+    Tensor: class { constructor(type, data, dims) { Object.assign(this, { dims }); } },
+    InferenceSession: { create: async (graph) => {
+      if (graph[0] === 99) throw new RangeError("could not allocate memory");
+      const id = made.push([...graph]) - 1;
+      return { release: async () => { released.push(id); }, run: async ({ input: { dims: [, , h, w] } }) => ({ output: { data: new Float32Array(w * h * 9).fill(0.5) } }) };
+    } },
+  };
+  // Stands in for resizeUpscaler: the tile's size is all the graph holds.
+  const w = harness(compactWorker, ort, { args: [fakeModel, cachedModel, upscaleTiles, 1, (graph, width, height) => new Uint8Array([width, height])] });
+  const run = async (width, height) => {
+    await w.self.onmessage({ data: { type: "upscale", input: { width, height, rgb: new Uint8ClampedArray(width * height * 4) } } });
+    return w.posted.at(-1);
+  };
+  assert.equal((await run(20, 10)).result.length, 1800);
+  assert.ok((await run(20, 10)).result);
+  assert.deepEqual([made, released], [[[1, 2, 3], [30, 20]], [0]], "a second photo of the same size reuses it");
+  assert.ok((await run(40, 10)).result);
+  assert.deepEqual([made.at(-1), released], [[50, 20], [0, 1]]);
+  // One that cannot be made says so, and the worker still has the last one.
+  const failed = await run(89, 10);
+  assert.deepEqual([failed.errorName, failed.errorStage], ["RangeError", "model_session"]);
+  assert.ok((await run(40, 10)).result);
+  assert.equal(made.length, 3);
+});
+
+// Finds its .wasm file the way the pinned runtime (onnxruntime-web 1.23.2) does. With threads it runs a
+// blob: copy of its module, and a runtime given wasmBinary still looks for the file beside that module.
+function strictRuntime(network) {
+  const wasm = {}, name = "ort-wasm-simd-threaded.wasm", read = [];
+  return { read, env: { wasm }, InferenceSession: { create: async () => {
+    const paths = wasm.wasmPaths;
+    const module = wasm.numThreads > 1 ? "blob:https://tooldrawer.app/copy" : paths.mjs ?? paths + "ort-wasm-simd-threaded.mjs";
+    const address = wasm.wasmBinary ? new URL(name, module).href : paths.wasm ?? paths + name;
+    const bytes = wasm.wasmBinary ?? await (address.startsWith("blob:") ? fetch(address) : network(address)).then((r) => r.arrayBuffer());
+    read.push([...new Uint8Array(bytes)]);
+    return {};
+  } } };
+}
+
+test("the website's Upscaler starts its runtime on one thread and on four, from the bytes it downloaded", async () => {
+  const RUNTIME = new Uint8Array([0, 97, 115, 109, 1]), done = new Uint8ClampedArray(16);
+  for (const [isolated, threads] of [[false, 1], [true, 4]]) {
+    const network = async (url) => new Response(String(url).endsWith(".wasm") ? RUNTIME : FAKE);
+    const ort = strictRuntime(network);
+    const w = harness(compactWorker, ort, { network,
+      args: [{ ...fakeModel, runtimeBytes: RUNTIME.length }, cachedModel, async () => done, 4] });
+    w.self.crossOriginIsolated = isolated;
+    await w.self.onmessage({ data: { type: "upscale", input: { width: 2, height: 2 } } });
+    assert.equal(ort.env.wasm.numThreads, threads);
+    assert.deepEqual(w.posted.filter((m) => m.error), [], `${threads} thread(s)`);
+    assert.equal(w.posted.at(-1).result, done);
+    assert.deepEqual(ort.read, [[...RUNTIME]], "the runtime reads the downloaded bytes");
+    assert.equal(w.fetched.filter((url) => url.endsWith(".wasm")).length, 1, "one runtime download");
+  }
 });
 
 test("the Upscaler pins the same file as the package", () => {

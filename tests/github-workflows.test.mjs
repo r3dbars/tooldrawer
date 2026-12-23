@@ -84,6 +84,11 @@ test("MCP publication requires the private live main, npm and a matching registr
   assert.equal(yml.match(/^ {4}if: (.+)$/m)?.[1],
     "github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer-dev'");
   const publish = yml.indexOf("./mcp-publisher publish --skip-existing");
+  assert.ok(yml.includes('qa_run=$(node scripts/loop/qa-run.mjs)'));
+  assert.ok(yml.includes('audit=(-H "X-ToolDrawer-Probe: audit" -H "X-ToolDrawer-QA-Run: $qa_run")'));
+  const probes = yml.split("\n").filter(line => line.includes("https://tooldrawer.app/"));
+  assert.equal(probes.length, 2);
+  for (const probe of probes) assert.ok(probe.includes('curl -fsS "${audit[@]}"'), probe);
   for (const gate of ['.release == $sha', '$GITHUB_SHA', '/mcp/server-card', '.packages == $expected[0].packages',
     '.remotes == $expected[0].remotes', 'npm view "tooldrawer@$version" mcpName', 'sha256sum --check',
     './mcp-publisher validate', './mcp-publisher login github-oidc']) {

@@ -6,7 +6,8 @@ import { extname, join } from "node:path";
 import { KOKORO_VOICES } from "../../src/tools/kokoro-voices.js";
 import { ENDPOINTS } from "../../scripts/bench/mcp-perf-server.mjs";
 import { VARIANTS } from "../../scripts/parity/cases.mjs";
-import { editedProblems } from "../../scripts/parity/media.mjs";
+import { editedProblems, reframedProblems } from "../../scripts/parity/media.mjs";
+import { encoderRecord, watchEncoder } from "../../scripts/parity/encoder.mjs";
 
 // The browser half of `npm run parity` (scripts/parity/run.mjs). Each case runs on the standalone
 // page, in the real MCP resource from /mcp inside a simulated host (panel) and, for the tools it
@@ -147,7 +148,29 @@ const RUN = {
     async run({ root, save, input }) {
       await root.locator("input[type=file]").setInputFiles(input);
       await ready(root);
+      await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
       return save(btn(root, "Save PNG"));
+    },
+  },
+  "reframe-video": {
+    // The automatic framing, as the command and the MCP tool save it.
+    async run({ root, save, input }) {
+      await root.locator("input[type=file]").setInputFiles(input);
+      await expect(root.locator(".rf")).toBeVisible({ timeout: 600_000 });
+      await ready(root);
+      return save(btn(root, "Save video"));
+    },
+    async check(file, c) {
+      expect(await reframedProblems(c, file, join(DIR, "in"))).toEqual([]);
+    },
+  },
+  "add-captions": {
+    timeout: 900_000,
+    async run({ root, save, input }) {
+      await root.locator("input[type=file]").setInputFiles(input);
+      await expect(btn(root, "One word")).toBeVisible({ timeout: 600_000 });
+      await ready(root);
+      return save(btn(root, "Save video"));
     },
   },
   "edit-video": {
@@ -177,14 +200,38 @@ const RUN = {
   },
 };
 
-for (const pc of plan.cases) {
+// Save the normal website result before forcing the CPU for a reproducible comparison.
+// Use the same hardware check as the GPU suites and confirm the engine from the completed job.
+async function saveDefaultPhoto(page, tool, c, dir, events) {
+  await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
+  const s = await website(page, tool);
+  const gpu = await page.evaluate(async () => {
+    const adapter = await navigator.gpu?.requestAdapter();
+    return !!adapter && !(adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) && !/Linux|X11|CrOS/.test(navigator.userAgent);
+  });
+  const root = page.locator(`main[data-panel="${tool}"]`);
+  const out = await RUN[tool].run({ ...s, root, surface: "web", input: join(DIR, "in", c.input.file) }, c);
+  const backend = gpu ? "webgpu" : "wasm";
+  await expect.poll(() => events.find(e => e.event === "run_finished")?.backend).toBe(backend);
+  await writeFile(join(dir, "web-default.png"), out.bytes);
+  await writeFile(join(dir, "web-default.meta.json"), JSON.stringify({ backend }));
+  if (!gpu) test.info().annotations.push({ type: "gap", description: "No hardware GPU for the website photo check" });
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
+}
+
+function register(pc, runTest = test, saveDefault = false) {
   const { tool, id, variant, surfaces } = pc, c = VARIANTS[variant][tool];
   for (const surface of surfaces.filter(s => PAGE.includes(s))) {
     const tags = `@parity @${tool}${surface === "web" ? "" : " @embedded"}${surface === "directory" ? " @directory" : ""}`;
-    test(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the result for the parity comparison`, async ({ page, request }) => {
+    runTest(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the ${saveDefault ? "default " : ""}result for the parity comparison`, async ({ page, request }) => {
       test.setTimeout(c.timeout ?? 600_000);
-      await capture(page);
+      const events = await capture(page);
+      const dir = join(DIR, "out", id, saveDefault ? "default" : "");
+      await mkdir(dir, { recursive: true });
+      const photo = surface === "web" && c.photo;
+      if (photo) await saveDefaultPhoto(page, tool, c, dir, events);
       await page.addInitScript(() => { try { localStorage.setItem("tooldrawer:voice-model", "small"); } catch {} });
+      if (c.encoder) await page.addInitScript(watchEncoder);
       const { run, args, check } = RUN[tool];
       const mcpName = plan.mcp[tool];
       const started = Date.now();
@@ -194,13 +241,31 @@ for (const pc of plan.cases) {
       const ctx = { ...s, root, surface, input: c.input.file && join(DIR, "in", c.input.file) };
       const out = await run(ctx, c);
       expect(out.bytes.length, "saved a non-empty file").toBeGreaterThan(0);
-      const dir = join(DIR, "out", id);
-      await mkdir(dir, { recursive: true });
+      if (photo) await expect.poll(() => events.filter(e => e.event === "run_finished")[1]?.backend).toBe("wasm");
       const ext = extname(out.name).toLowerCase() || ".bin";
       await writeFile(join(dir, surface + ext), out.bytes);
-      await writeFile(join(dir, surface + ".meta.json"), JSON.stringify({ ext, ms: Date.now() - started }));
+      const encoder = c.encoder && await encoderRecord(page.frames());
+      if (encoder) await writeFile(join(dir, surface + ".encoder.json"), JSON.stringify(encoder));
+      await writeFile(join(dir, surface + ".meta.json"), JSON.stringify({ ext, ms: Date.now() - started, ...(photo && { backend: "wasm" }) }));
       // After saving, so a wrong file is still there to look at. The run then never counts as evidence.
       await check?.(join(dir, surface + ext), c);
     });
   }
 }
+
+const hasReference = ({ variant, tool }) => VARIANTS[variant][tool].softwareReference;
+for (const pc of plan.cases) register(pc, test, hasReference(pc));
+
+// Keep Chrome's normal exports above. On this clip the hardware encoder varies between
+// identical inputs, and accelerated canvas can vary at a letter's edge. Run the exact
+// comparison in a separate browser, without changing the app or any other parity case.
+const software = test.extend({
+  browser: [async ({ playwright, launchOptions, channel, headless }, use) => {
+    const browser = await playwright.chromium.launch({
+      ...launchOptions, channel, headless,
+      args: [...(launchOptions.args ?? []), "--disable-accelerated-video-encode", "--disable-accelerated-2d-canvas"],
+    });
+    try { await use(browser); } finally { await browser.close(); }
+  }, { scope: "worker" }],
+});
+for (const pc of plan.cases.filter(hasReference)) register(pc, software);

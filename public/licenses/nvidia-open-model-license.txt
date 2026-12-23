@@ -1,7 +1,7 @@
 NVIDIA Open Model License Agreement
 
 Copy of https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/
-Applies to Frame VAD Multilingual MarbleNet v2.0 in Edit Video. Its notice is in
+Applies to Frame VAD Multilingual MarbleNet v2.0 in Remove Fillers & Pauses. Its notice is in
 /licenses/edit-video.txt. The agreement text follows.
 
 IMPORTANT NOTICE – PLEASE READ AND AGREE BEFORE USING THE NVIDIA MODELS.

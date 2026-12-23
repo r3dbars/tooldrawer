@@ -22,7 +22,35 @@ async function call(name, args, path = "/mcp") {
 const find = (query, path) => call("find_tool", { query }, path);
 const open = (tool_id, path) => call("open_tool", { tool_id }, path);
 
+test("the Claude speech fallback explains that its browser link starts empty", async () => {
+  const args = { text: "The kite is on the hill.", voice: "bf_emma" };
+  const result = await call("read_aloud", args, "/mcp/claude");
+  assert.equal(result.text, args.text);
+  assert.equal(result.voice, args.voice);
+  assert.equal(result.webUrl, "https://tooldrawer.app/claude/voice");
+  assert.match(result.note, /paste the script again.*voice/i);
+  const regular = await call("read_aloud", args);
+  assert.doesNotMatch(regular.note, /paste the script again/i);
+  assert.equal(new URLSearchParams(new URL(regular.webUrl).hash.slice(1)).get("text"), args.text);
+});
+
 for (const path of ["/mcp", "/mcp/claude"]) {
+  test(`${path}: distinguish an English transcript from speaker labels or other languages`, async () => {
+    for (const [query, reason] of [
+      ["label who is speaking in a meeting recording", "speaker-labels"],
+      ["make a transcript with speaker names", "speaker-labels"],
+      ["transcribe Japanese audio", "english-only"],
+    ]) {
+      const { readyNow, unsupported, note } = await find(query, path);
+      assert.deepEqual(readyNow, [], query);
+      assert.equal(unsupported, reason, query);
+      assert.doesNotMatch(note, /ready tools? for this/i);
+    }
+    const partial = await find("transcribe this meeting and label each speaker", path);
+    assert.equal(partial.readyNow[0]?.id, "transcribe");
+    assert.match(partial.note, /without speaker labels/);
+  });
+
   test(`${path}: no clear match is not a refusal and lists what every tool makes`, async () => {
     for (const query of ["recreate this antique lamp", "quitar el fondo de una foto", "zqxj"]) {
       const { readyNow, unsupported, instead, note } = await find(query, path);
@@ -51,31 +79,31 @@ for (const path of ["/mcp", "/mcp/claude"]) {
   });
 }
 
-test("translating, retiming and burning in subtitles stay unsupported", async () => {
-  for (const [query, id] of [["translate an srt file into French", "translate"], ["shift my subtitles two seconds later", "subtitle-timing"],
-    ["burn subtitles into my video", "captions-in-video"]]) {
+test("translating and retiming subtitles stay unsupported", async () => {
+  for (const [query, id] of [["translate an srt file into French", "translate"], ["shift my subtitles two seconds later", "subtitle-timing"]]) {
     const { readyNow, unsupported, note } = await find(query);
     assert.deepEqual([readyNow, unsupported], [[], id], query);
     assert.match(note, /^ToolDrawer can't .*Tell the user ToolDrawer can't do it/);
   }
 });
 
-test("Edit Video answers cuts to what was said, on find_tool and in the site search", async () => {
+test("Remove Fillers & Pauses answers cuts to what was said, on find_tool and in the site search", async () => {
   const first = async (query) => [(await find(query)).readyNow[0]?.id, rankTools(query, startingTools).tools[0].id];
-  for (const query of ["remove the ums from my video", "shorten the pauses in my screen recording", "edit my video by deleting words from the transcript",
-    "I say um a lot in this video. Can you cut those?", "video editor"]) {
+  for (const query of ["Remove Fillers & Pauses", "remove fillers and pauses", "Edit Video", "remove the ums from my video", "shorten the pauses in my screen recording", "edit my video by deleting words from the transcript",
+    "I say um a lot in this video. Can you cut those?", "video editor", "remove fillers", "remove um", "remove-ums"]) {
     assert.deepEqual(await first(query), ["edit-video", "edit-video"], query);
   }
   // The same words about sound alone, or for another result, keep their tool.
   for (const [query, id] of [["shorten the pauses in my podcast", "clean-audio"], ["remove background noise from my video", "clean-audio"],
-    ["get the words from my video", "transcribe"], ["make subtitles for my mp4", "transcribe"]]) {
+    ["get the words from my video", "transcribe"], ["make subtitles for my mp4", "transcribe"], ["burn subtitles into my video", "add-captions"]]) {
     assert.deepEqual(await first(query), [id, id], query);
   }
 });
 
 test("words and ums in sound alone are not sent to the video-only tool", async () => {
   for (const query of ["remove filler words from a voice memo", "cut the ums out of my audio recording", "delete the uhs in interview.mp3",
-    "take a sentence out of my voice note", "filler word remover for audio", "cut the ums from this audio clip"]) {
+    "take a sentence out of my voice note", "filler word remover for audio", "cut the ums from this audio clip",
+    "remove ums from my podcast", "remove fillers from talk.mp3"]) {
     const { readyNow, unsupported, instead } = await find(query);
     assert.deepEqual([readyNow, unsupported, instead.map((t) => t.id)], [[], "audio-words", ["clean-audio"]], query);
     const site = rankTools(query, startingTools);
@@ -124,7 +152,9 @@ test("open_tool accepts the other names people use for a tool", async () => {
     cutout: ["background-remover", "background_remover", "remove-background"],
     "clean-audio": ["clean-up-audio", "clean_up_audio", "denoise", "audio-enhancer"],
     upscale: ["image-upscaler", "photo-upscaler", "image_upscaler"],
-    "edit-video": ["video-editor", "video_editor", "edit-by-transcript"],
+    "add-captions": ["add-captions", "video captions", "caption-video"],
+    "edit-video": ["video-editor", "video_editor", "edit-by-transcript", "remove-fillers", "remove-um", "remove-ums"],
+    "reframe-video": ["auto-reframe", "video_reframer", "vertical-video"],
   };
   for (const [id, list] of Object.entries(names)) for (const name of list) assert.equal((await open(name)).tab, id, name);
   // Every display, former and call name, in any spelling, on this server and in the CLI's hints.
@@ -135,13 +165,14 @@ test("open_tool accepts the other names people use for a tool", async () => {
       }
     }
   }
-  // Local hints include commands in development. Hosted examples cover the published package.
-  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["edit-video"]);
+  // Only Add Captions has no local command.
+  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["add-captions"]);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
     for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);
       const hint = suggestCommand(known, { toolsOnly: true });
-      assert.equal(getToolById(hint)?.id, id, `CLI: ${known}`);
+      if (id === "add-captions") assert.equal(hint, null, `CLI: ${known} has no local command`);
+      else assert.equal(getToolById(hint)?.id, id, `CLI: ${known}`);
     }
   }
 });
@@ -173,5 +204,10 @@ test("a call by its name on the local server says which call works here", async 
     assert.ok(!error.message.includes("canary"));
   }
   assert.match((await call("transcribe", {})).error.message, /takes no file path.*npx -y tooldrawer transcribe/);
+  // The hosted server has no batch. Name the version that does, without repeating a path.
+  const { error } = await call("run_batch", { inputs: ["/private/canary"], steps: ["transcribe"], outputDir: "/private/out" });
+  assert.equal(error.code, -32602);
+  assert.match(error.message, /local server only, in tooldrawer 0\.9\.0 or later\. .*npx -y tooldrawer batch /);
+  assert.ok(!error.message.includes("canary"));
   assert.equal((await call("nope", {})).error.message, "Unknown tool. Call tools/list for the tool names.");
 });

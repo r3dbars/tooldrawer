@@ -1,14 +1,15 @@
 import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
-import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
-import { mp4AudioToAdts } from "./mp4-audio.js";
+import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon, revealSendError } from "../ui/components/controls.js";
+import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
-import { copyResult } from "./controls.js";
+import { copyResult, editGuard } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
-import { canCompile, recordBlock } from "./capabilities.js";
-import { speechCuts, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
-import { mixMono } from "./mono.js";
+import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
+import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
+import { mixInSteps } from "./mono.js";
+import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { assetBase } from "./asset-base.js";
 import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./drawers.js";
 import { outputName, resetPicker, save } from "./controls.js";
@@ -27,6 +28,9 @@ const SAMPLES = {
 const TARGET_SR = 16000;
 // Moonshine cannot read less than about 0.06 s, and 0.1 s holds no word. The CLI has the same floor.
 const MIN_SAMPLES = 1600;
+// A file this large can take a second or more to decode, about four minutes of
+// ordinary MP3. Its opening is worth hearing while the rest decodes.
+const LONG_BYTES = 4e6;
 function fmtPad(seconds) {
   const t = Math.max(0, Math.floor(seconds));
   return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
@@ -37,6 +41,17 @@ function looksLikeMedia(file) {
   return /^(audio|video)\//.test(file?.type || "") || MEDIA_EXT.test(file?.name || "");
 }
 
+
+// Let the page draw and answer taps between two steps of long work. Unlike a
+// timer, a message is not slowed down in a background tab.
+const breathe = () => new Promise(resolve => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => {
+    port1.close();
+    resolve();
+  };
+  port2.postMessage(0);
+});
 
 async function decodeTo16kMono(arrayBuffer, blob) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
@@ -50,11 +65,11 @@ async function decodeTo16kMono(arrayBuffer, blob) {
     // AAC track on its own. decodeAudioData detaches arrayBuffer, so re-read
     // from the Blob only on this fallback path instead of cloning up front.
     const fallbackBytes = blob ? await blob.arrayBuffer().catch(() => null) : null;
-    const adts = fallbackBytes ? mp4AudioToAdts(fallbackBytes) : null;
+    const adts = fallbackBytes ? audioFallback(fallbackBytes) : null;
     if (!adts) throw err;
     decoded = await new OfflineAudioContext(1, 1, TARGET_SR).decodeAudioData(adts);
   }
-  return mixMono(decoded);
+  return mixInSteps(decoded, breathe);
 }
 
 export function createTranscribeTool({
@@ -66,13 +81,14 @@ export function createTranscribeTool({
   onSendToHost,
   browserLink,
   isStandalone,
+  loadModel,
   onOpenInVoice,
   onResult,
   isConnected,
   grokVoice,
 }) {
   let busy = false;
-  let lastTranscript = "", hasTranscript = false;
+  let lastTranscript = "", hasTranscript = false, edited = false;
   let lastFilename = "", lastLabel = "";
   let recorder = null;
   let recStream = null;
@@ -85,6 +101,15 @@ export function createTranscribeTool({
     frame: (signal, assets) => grokVoice.localSpeech(signal, /iPhone/.test(navigator.userAgent) || navigator.platform === "iPhone", assets),
   } });
   let helpers = [];
+  // Helpers a finished job left loaded. The next long recording takes them, or
+  // they close after a minute like any idle engine.
+  let spare = [];
+  function dropSpare() {
+    for (const helper of spare) helper.clear();
+    spare = [];
+  }
+  // What was heard of a recording before Stop, and the engine run still going for it.
+  let heard = null, hearing = Promise.resolve();
   let job, micTimer, failedTake;
   let micRevision = 0;
   let resultRevision = 0, sending = false;
@@ -254,6 +279,7 @@ export function createTranscribeTool({
     tdControl("transcribe.edit_save", { tool: toolId, ...editShape(lastTranscript, editor.value) });
     if (editor.value !== lastTranscript) {
       showTranscript(lastTranscript = editor.value);
+      edited = true;
       for (const btn of exportButtons) btn.classList.remove("done");
       review.refresh();
     }
@@ -413,6 +439,7 @@ export function createTranscribeTool({
   const busyNote = "Finish the current recording or transcription first.";
   function setBusy(on) {
     busy = on;
+    if (!on && hasTranscript) resultWrap.hidden = false;
     // That notice only applies while intake is locked.
     if (!on && errEl.textContent === busyNote) showError("");
     dropEl.setAttribute("aria-busy", on);
@@ -422,15 +449,22 @@ export function createTranscribeTool({
     onBusyChange?.(on);
   }
 
-  const recoveryPanel = $("#tx-recovery");
+  // A recording stays until the person uses or discards it. A file or the
+  // sample is only offered again when it was not the problem.
+  const recoveryPanel = $("#tx-recovery"), [keptNote, retryBtn, discardBtn] = recoveryPanel.children;
+  const recordingNote = keptNote.textContent, recordingRetry = retryBtn.textContent;
   function keepTake(take) {
     failedTake = take;
     recoveryPanel.hidden = !take;
+    if (!take) return;
+    keptNote.textContent = take.kind ? recordingNote : take.blob ? "Your file is still here" : "";
+    retryBtn.textContent = take.kind ? recordingRetry : "Retry";
+    discardBtn.hidden = !take.kind;
   }
-  $("#tx-retry").onclick = () => {
-    if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind, {retry:true});
+  retryBtn.onclick = () => {
+    if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind, {retry:true}, failedTake.via);
   };
-  $("#tx-discard").onclick = () => {
+  discardBtn.onclick = () => {
     if (failedTake) forRun()("take_discard");
     keepTake(null);
     showError("");
@@ -467,9 +501,19 @@ export function createTranscribeTool({
     onStatus?.(engine.ready ? "Ready on this device" : "Your recording stays on this device");
   }
 
+  const ask = editGuard("transcribe");
+  function replacementError(message) {
+    showError(hasTranscript ? message + " Your previous transcript is still here." : message);
+  }
   // via: how a file arrived when the caller knows (drop, other). Never sent as text.
-  async function transcribe(source, filename, kind, extra, via) {
+  async function transcribe(source, filename, kind, extra, via, confirmed = false) {
     if (busy || recorder || !canTranscribeHere()) return;
+    if (!confirmed && (edited || (!editor.hidden && editor.value !== lastTranscript))) {
+      // A finished microphone take must also survive choosing Keep editing.
+      if (kind === "mic") keepTake({ blob: source, name: filename, kind });
+      return ask("Replace your corrected transcript? Copy it or download a TXT first to keep your changes.",
+        () => transcribe(source, filename, kind, extra, via, true), "Replace transcript");
+    }
     if (typeof __SITE_BUILD__ !== "undefined" && !engine.ready && !allowDownload("transcribe")) return;
     // Time to first value: a retry keeps the clock of a take with no words yet.
     inputGiven(toolId, kind === "mic" ? kind : !source ? "sample" : via || "file", { keep: !!extra?.retry });
@@ -478,11 +522,9 @@ export function createTranscribeTool({
     const backend = speech.backend = javascript() ? "javascript" : "wasm";
     const firstWords = () => firstValue(toolId, "first_words", { warm: warmStart, model_id: "moonshine", backend });
     showError("");
-    hasTranscript = false;
-    lastTranscript = "";
-    clearAudio();
-    editing(false);
-    outputEl.hidden = false;
+    // Keep the last result and its recording together until a new one is
+    // ready. A bad file, a cancelled run or a failed model can then go back.
+    pauseReplay();
     keepTake(null);
     // Moonshine runs on the CPU. Name it so a run never inherits another tool's backend.
     const finish = begin("transcribe", kind || (source ? "file" : "sample"), { warm: engine.ready, backend, ...extra });
@@ -493,17 +535,25 @@ export function createTranscribeTool({
     let reported = false;
     const fromSample = !source;
     const take = kind ? { blob: source, name: filename, kind } : null;
+    const again = { blob: source, name: filename, via };
     const current = job = Object.assign(new AbortController(), { take }), mine = helpers = [];
+    // Workers with nothing to do wait here until chunks arrive or one is handed back.
+    let ring, more;
+    const call = () => {
+      ring?.();
+      more = new Promise(resolve => { ring = resolve; });
+    };
+    call();
+    current.signal.addEventListener("abort", call, { once: true });
+    const early = kind === "mic" && !extra?.retry ? heard : null;
+    heard = null;
+    let pcm, done = false;
     setBusy(true);
     // The person chose this audio. Load the model while it is read and decoded.
     // A take's own load began with the recording; its failure is this run's.
     engine.preload(kind !== "mic" || !!extra?.retry);
     showError("");
-    resetActions();
     resultWrap.hidden = true;
-    review.open = false;
-    review.querySelector("textarea").value = "";
-    review.refresh();
     let failure = source ? "Could not read the file. Try choosing it again." :
       "Could not load the sample. Check your connection or choose a file.";
     // A stuck read or decode ends with an honest error instead of spinning forever.
@@ -513,8 +563,8 @@ export function createTranscribeTool({
         Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId, backend });
       finish("timeout",stats);
       cancelJob();
-      keepTake(take);
-      showError(failure);
+      keepTake(take ?? (fromSample ? again : null));
+      replacementError(failure);
     }, 45000 + (source?.size || 0) / 2000); // Reading and decoding are local: give a large file 0.5 s more per MB.
     try {
       setProgress(3, source ? "Reading audio…" : "Fetching sample…");
@@ -542,45 +592,26 @@ export function createTranscribeTool({
         failure = `This file is over ${MAX_FILE_MB} MB. Choose a shorter recording or an audio-only copy.`;
         throw Object.assign(new Error("File too large to read"), { code: "too_large" });
       }
-      let buffer = await source.arrayBuffer();
-      if (job !== current) return;
-      stats.read_ms = Math.round(performance.now() - mark);
-      mark = performance.now();
-      failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
-      setProgress(6, "Decoding audio…");
-      stats.stage = "decode";
-      const pcm = await decodeTo16kMono(buffer, source);
-      // The encoded bytes are no longer needed. The Blob stays for replay.
-      buffer = null;
-      stats.decode_ms = Math.round(performance.now() - mark);
-      clearTimeout(timeout);
-      if (job !== current) return;
-      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(err => reportError("storage", err, { tool: toolId, err_site: "sample_cache" }));
-      failure = null;
-      const durationSec = pcm.length / TARGET_SR;
-      waveform(pcm);
-      stats.audio_s = Math.round(durationSec);
-      stats.stage = "load";
-      const cuts = speechCuts(pcm, TARGET_SR);
-      const short = pcm.length < MIN_SAMPLES;
-      // An accidental tap needs no model. Stop its early load.
-      if (short && !engine.ready) engine.cancel();
-      const totalChunks = short ? 0 : cuts.length - 1;
-      const segments = [];
+      const segments = [], texts = [], queue = [];
+      let cuts = [0], head = 0, totalChunks = Infinity, durationSec, round = 0, before = 0, decoded = false;
       let heardAudio = false;
-      // Chunks are independent. Helper workers can take later ones while the
-      // draft still fills in order, so the transcript matches a single worker.
-      // A long clip first previews its opening seconds (-1) as a draft. The
-      // first chunk still runs whole, so the transcript is unchanged.
-      const head = totalChunks > 1 ? firstCut(pcm, TARGET_SR, cuts[1]) : 0;
-      const queue = Array.from({ length: totalChunks }, (_, i) => i), texts = [];
-      if (head) queue.unshift(-1);
-      let shown = 0, wake;
+      let shown = 0;
+      // The number of chunks is unknown until the whole file is decoded.
+      const counted = () => totalChunks < Infinity;
+      const share = next => {
+        for (let i = cuts.length - 1; i < next.length - 1; i++) {
+          if (texts[i] === undefined) queue.push(i);
+          else before += (next[i + 1] - next[i]) / TARGET_SR;
+        }
+        cuts = next;
+        call();
+      };
       // Show the earliest chunk still in progress.
       const processing = () => {
+        if (!counted()) return setProgress(6, "Decoding audio…");
         // Completed audio duration includes helpers, excluding the overlapping preview.
         if (meter) setProgress(0, "Transcribing", "Transcribing", totalChunks > 1
-          ? { fraction: processed / durationSec } : { singlePassUnits: durationSec });
+          ? { fraction: (before + processed) / durationSec } : { singlePassUnits: durationSec });
         else setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
           ? `Transcribing · ${shown + 1} of ${totalChunks}`
           : "Transcribing…", "Transcribing");
@@ -600,29 +631,30 @@ export function createTranscribeTool({
           if (engine.ready) processing();
         }
       };
+      // Chunks are independent. Helper workers can take later ones while the
+      // draft still fills in order, so the transcript matches a single worker.
       // Helpers start once the weights are cached and only load from cache.
       // A single short chunk finishes before a helper could load. Count the
-      // chunks after the main worker's next one; the preview adds no helper.
-      let assist = () => {
-        assist = () => {};
+      // chunks left after the main worker's next one; the preview adds no helper.
+      const assist = () => {
         // The JavaScript engine has no cached-weights warm-up for helpers.
-        for (let n = backend === "javascript" ? 0 : helperCount(totalChunks - 2); n--;) {
-          const helper = createEngine("transcribe", { tool: "transcribe" });
+        for (let n = backend === "javascript" ? 0 : helperCount(counted() ? queue.length - 2 : Infinity) - mine.length; n-- > 0;) {
+          const helper = spare.pop() || createEngine("transcribe", { tool: "transcribe" });
           mine.push(helper);
-          helper.warm(true).then(() => helper.ready && job === current && work(helper))
+          helper.warm(true).then(() => listen(helper))
             .catch(err => reportError("run", err, { ...speech, fallback: true }));
         }
       };
       const work = async eng => {
         const main = eng === engine;
         while (queue.length && job === current) {
-          const i = queue.shift();
+          const i = queue.shift(), turn = round;
           if (main && engine.ready) assist();
           const from = i < 0 ? 0 : cuts[i], to = i < 0 ? head : cuts[i + 1];
           heardAudio = true;
           const seconds = (to - from) / TARGET_SR;
           let began = performance.now(), res;
-          stats.stage = engine.ready ? "infer" : "load";
+          if (counted()) stats.stage = engine.ready ? "infer" : "load";
           try {
             // Each run gets its own copy: the worker detaches the buffer it is sent.
             const hear = (from, to) => eng.run(pcm.slice(from, to), main ? event => {
@@ -633,7 +665,7 @@ export function createTranscribeTool({
               }
               if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
               if(event.phase === "ready") {
-                stats.stage = "infer";
+                if (counted()) stats.stage = "infer";
                 for (const k of ["load_ms","import_ms","init_ms","download_ms","verify_ms","transfer_kb","mirror_fallback","threads","fallback_reason"])
                   if (event[k] != null) stats[k] = typeof event[k] === "number" ? Math.round(event[k]) : event[k];
                 began = performance.now();
@@ -666,14 +698,17 @@ export function createTranscribeTool({
             // marks a cancel. Main and helper engines both report.
             if (main) {
               reported = true;
+              if (!counted()) stats.stage = error?.stage === "model_infer" ? "infer" : "load";
               throw error;
             }
             // A failed helper returns its chunk to the main engine.
-            return queue.unshift(i);
+            if (turn === round) queue.unshift(i);
+            return;
           } finally {
-            if (!main) wake?.();
+            if (!main) call();
           }
           if (job !== current) return;
+          if (turn !== round) continue;
           stats.execution = engine.execution;
           if (i < 0) {
             const text = res.text.trim();
@@ -694,23 +729,107 @@ export function createTranscribeTool({
           flush();
         }
       };
-      if (engine.ready && totalChunks) processing();
-      for (;;) {
-        await work(engine);
-        if (job !== current || shown >= totalChunks) break;
-        // A helper still holds a chunk. Wait for its text or its hand-back.
-        if (!queue.length) await new Promise(resolve => { wake = resolve; });
+      // Keep one worker busy until every chunk has its text.
+      const listen = async eng => {
+        while (job === current && (eng === engine || eng.ready)) {
+          await work(eng);
+          if (job !== current || shown >= totalChunks) return;
+          // Another worker still holds a chunk, or the file is still decoding.
+          if (!queue.length) await more;
+        }
+      };
+      const main = hearing.then(() => {
+        // Start from what was heard before Stop. Its first words need no preview.
+        if (job === current && early?.pcm) {
+          pcm = early.pcm;
+          head = early.cuts[1];
+          texts.push(...early.texts);
+          share(early.cuts);
+          flush();
+        }
+        return listen(engine);
+      });
+      // Its failure is handled below, once this job waits for it.
+      main.catch(() => {});
+
+      const long = !early && backend === "wasm" && source.size >= LONG_BYTES && helperCount(2) > 0;
+      if (long) {
+        if (engine.ready) assist();
+        // The first tenth of most files decodes on its own to the same samples,
+        // so its chunks can be heard while the whole file decodes.
+        source.slice(0, Math.round(source.size / 10)).arrayBuffer().then(decodeTo16kMono).then(async opening => {
+          const next = await cutsInSteps(opening, TARGET_SR, breathe, true);
+          if (job !== current || decoded) return;
+          pcm = opening;
+          head = firstCut(pcm, TARGET_SR, pcm.length);
+          if (head) queue.push(-1);
+          share(next);
+        }).catch(() => {}); // An MP4 with its index at the end waits for the whole file.
+      }
+      let buffer = await source.arrayBuffer();
+      if (job !== current) return;
+      stats.read_ms = Math.round(performance.now() - mark);
+      mark = performance.now();
+      failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
+      processing();
+      stats.stage = "decode";
+      if (incompleteWav(buffer)) {
+        failure = INCOMPLETE_WAV;
+        throw new DOMException(failure, "EncodingError");
+      }
+      const decoding = decodeTo16kMono(buffer, source);
+      // The encoded bytes are no longer needed. The Blob stays for replay.
+      buffer = null;
+      // A model that cannot load ends the job without waiting for the decoder.
+      const whole = await Promise.race([decoding, new Promise((_, reject) => { main.catch(reject); })]);
+      stats.decode_ms = Math.round(performance.now() - mark);
+      clearTimeout(timeout);
+      // Nothing more is taken from an early decode. Let a run begun before Stop end first.
+      decoded = true;
+      await hearing;
+      if (job !== current) return;
+      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(err => reportError("storage", err, { tool: toolId, err_site: "sample_cache" }));
+      const all = await cutsInSteps(whole, TARGET_SR, breathe);
+      if (job !== current) return;
+      failure = null;
+      durationSec = whole.length / TARGET_SR;
+      stats.audio_s = Math.round(durationSec);
+      stats.stage = "load";
+      const short = whole.length < MIN_SAMPLES;
+      // An accidental tap needs no model. Stop its early load.
+      if (short && !engine.ready) engine.cancel();
+      // Keep what was heard early only if the whole file has the same samples and cuts there.
+      if (cuts.some((cut, i) => cut !== all[i]) || !await sameSamples(pcm, whole, cuts.at(-1), breathe)) {
+        round++;
+        shown = processed = before = queue.length = texts.length = segments.length = 0;
+        stats.chunks = stats.empty = 0;
+        cuts = [0];
       }
       if (job !== current) return;
-      if (meter) {
-        await meter.finish();
-        if (job !== current) return;
-      }
+      pcm = whole;
+      totalChunks = short ? 0 : all.length - 1;
+      // A long clip first previews its opening seconds (-1) as a draft. The
+      // first chunk still runs whole, so the transcript is unchanged.
+      if (!head && totalChunks > 1 && (head = firstCut(pcm, TARGET_SR, all[1]))) queue.unshift(-1);
+      if (totalChunks) share(all);
+      else call();
+      if (engine.ready && totalChunks) processing();
+      await main;
+      if (job !== current) return;
+      done = true;
+      // The words are the best sign that the job is done. Do not hold them for the meter.
+      meter?.finish();
+      resetActions();
+      editing(false);
+      edited = false;
+      review.open = false;
+      review.querySelector("textarea").value = "";
       if (source instanceof Blob) {
         load(source, durationSec);
+        waveform(whole);
         replay = forRun();
         autoPause = listening = false;
-      }
+      } else clearAudio();
       hasTranscript = true;
       lastFilename = filename;
       lastTranscript = segments.join("\n\n");
@@ -735,6 +854,9 @@ export function createTranscribeTool({
       onResult?.({ tool: container.dataset.panel });
     } catch (err) {
       if (job !== current) return;
+      // The model can fail while the file still decodes. Its own message fits then.
+      if (reported) failure = null;
+      else if (err?.message === NO_AUDIO_TRACK) failure = NO_AUDIO_TRACK;
       // Report the original error before it becomes a message. Model and
       // chunk failures were reported where they happened.
       if (!reported) {
@@ -742,22 +864,37 @@ export function createTranscribeTool({
         else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId, backend });
         else reportError("run", err, speech);
       }
-      // Audio that could not be read or decoded needs no model. Stop its early load.
-      if (failure && !engine.ready) engine.cancel();
+      // Audio that could not be read or decoded needs no model. Stop its early
+      // load, or an opening chunk still being heard.
+      if (failure) engine.cancel();
       setProgress(null);
-      keepTake(take);
+      // With a `failure` of its own, the file could not be read or decoded.
+      keepTake(take ?? (fromSample || !failure ? again : null));
       finish("failed",stats,err);
       if (!failure) recordBlock("transcribe", "model-run");
-      showError(failure || modelError(err, isStandalone() || "linked"));
+      replacementError(failure || modelError(err, isStandalone() || "linked"));
       if (!failure && !isStandalone()) errEl.append(" Open ", browserLink(), " to try in a browser.");
     } finally {
       finish("cancelled",stats);
       clearTimeout(timeout);
-      for (const helper of mine) helper.clear();
+      for (const helper of mine) {
+        if (!done || !helper.ready) helper.clear();
+        else {
+          helper.deactivate();
+          spare.push(helper);
+        }
+      }
+      // The engine keeps this job's callbacks until the next one. Free the samples now.
+      pcm = null;
+      call();
       if (job === current) {
         job = null;
         setBusy(false);
         onStatus?.("Your recording stays on this device");
+        // The pressed button was disabled while this ran, so nothing has the
+        // keyboard. Give it to the transcript, unless the person moved on.
+        if (done && !container.hidden && document.hasFocus() && document.activeElement === document.body)
+          outputEl.focus({ preventScroll: true });
       }
     }
   }
@@ -777,6 +914,38 @@ export function createTranscribeTool({
   }
 
   // ---------- Live Mic Recording ----------
+  // On a computer, hear a long recording while the person is still speaking, so
+  // little is left to do after Stop. Only chunks that nothing said later can
+  // change are heard, and the job keeps them only if the finished recording has
+  // the same samples there. Decode less often as the recording grows.
+  async function hearAlong(recording, parts) {
+    const mine = heard = { pcm: null, cuts: [0], texts: [] };
+    const live = () => recorder === recording && recording.state === "recording" && heard === mine;
+    for (let due = 30; ;) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      // The type is only known once the recorder runs. WebM can be decoded as it grows.
+      if (!live() || !/webm/.test(recording.mimeType)) return;
+      const seconds = (performance.now() - recStart) / 1000;
+      if (seconds < due || !engine.ready) continue;
+      due = Math.max(seconds + 25, seconds * 1.1);
+      const written = new Promise(resolve => recording.addEventListener("dataavailable", resolve, { once: true }));
+      recording.requestData();
+      await written;
+      const opening = await decodeTo16kMono(await new Blob(parts).arrayBuffer());
+      const cuts = await cutsInSteps(opening, TARGET_SR, breathe, true);
+      const same = mine.cuts.every((cut, i) => cut === cuts[i]) && await sameSamples(mine.pcm, opening, mine.cuts.at(-1), breathe);
+      if (!same || !live()) return;
+      mine.pcm = opening;
+      for (let i = mine.cuts.length - 1; i < cuts.length - 1 && live(); i++) {
+        mine.cuts.push(cuts[i + 1]);
+        // A chunk with no words is left for the job, which tries it a second way.
+        hearing = engine.run(opening.slice(cuts[i], cuts[i + 1])).then(({ text }) => {
+          mine.texts[i] = text.trim() || undefined;
+        }, () => {});
+        await hearing;
+      }
+    }
+  }
   function stopRecording(finish = false) {
     micRevision++;
     clearTimeout(micTimer);
@@ -888,6 +1057,8 @@ export function createTranscribeTool({
       recorder.start();
       // Recording commits to a transcript. Load the model while the person speaks.
       engine.preload();
+      heard = null;
+      if (helperCount(2) > 0 && !javascript()) hearAlong(recording, recChunks).catch(() => {});
       monitor(stream);
       metric("action_taken", "mic_started");
       keepTake(null);
@@ -956,6 +1127,8 @@ export function createTranscribeTool({
         globalThis.addEventListener("blur", pickerBlur, { once: true });
       }
       fileInput.click();
+      // Load the model while the person finds their file, if opening did not.
+      if (typeof __SITE_BUILD__ !== "undefined" && loadsEarly()) loadModel?.();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
         clearPickerWatch();
@@ -1045,7 +1218,10 @@ export function createTranscribeTool({
     try {
       const text = lastTranscript;
       await copyResult(text);
-      if (text === lastTranscript && revision === resultRevision) flashDone(copyBtn);
+      if (text === lastTranscript && revision === resultRevision) {
+        edited = false;
+        flashDone(copyBtn);
+      }
     } catch {
       // copyResult reports copy_failed and the reason.
       if (revision !== resultRevision) return;
@@ -1060,7 +1236,10 @@ export function createTranscribeTool({
       const text = lastTranscript;
       const blob = new Blob([text + "\n"], { type: "text/plain;charset=utf-8" });
       const revision = resultRevision;
-      if (await save(blob, outputName(lastFilename, "transcript.txt")) && resultRevision === revision && text === lastTranscript) flashDone(txtBtn);
+      if (await save(blob, outputName(lastFilename, "transcript.txt")) && resultRevision === revision && text === lastTranscript) {
+        edited = false;
+        flashDone(txtBtn);
+      }
     } catch (err) {
       reportError("export", err, { tool: toolId });
       showError("Download blocked here. Use Copy instead.");
@@ -1096,6 +1275,7 @@ export function createTranscribeTool({
     else {
       if (ok !== null) reportError("host", { name: "Error", message: "Send to chat refused", code: "host_refused" }, { tool: toolId });
       showError("Could not send to chat. Use Copy and paste the transcript into chat.");
+      revealSendError(errEl);
     }
   });
 
@@ -1103,13 +1283,16 @@ export function createTranscribeTool({
     id: container.dataset.panel,
     get modelReady() { return engine.ready; },
     get modelBusy() { return busy || !!recorder; },
-    async preloadModel(report, signal) {
+    // For the website's model line. savedOnly: read the copy on this device and
+    // download nothing. Resolves true, false when the model did not start, or
+    // undefined when there was nothing to do.
+    preloadModel: typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
       if (busy || recorder || engine.ready || !canTranscribeHere()) return;
       const cancel = () => { if (!busy && !recorder) engine.clear(); };
       signal.addEventListener("abort", cancel, { once: true });
       try {
-        await engine.preload(true, event => { if (event.transfer) report(event.transfer); }, { background: true });
-        return engine.ready;
+        return await (savedOnly ? engine.warm()
+          : engine.preload(true, event => { if (event.transfer) report(event.transfer); }, { background: true }));
       } finally {
         signal.removeEventListener("abort", cancel);
       }
@@ -1131,6 +1314,7 @@ export function createTranscribeTool({
       if (errEl.querySelector("a")) showError("");
       // Keep a pending send locked until the host replies or a new recording starts.
       cancelJob();
+      dropSpare();
       engine.deactivate();
       stopRecording();
       announce("");
@@ -1139,10 +1323,11 @@ export function createTranscribeTool({
     applyInput() {
       syncHostButton();
     },
-    dispose() { cancelJob(); clearAudio(); keepTake(null); engine.clear(); },
+    dispose() { cancelJob(); dropSpare(); clearAudio(); keepTake(null); engine.clear(); },
     get isRecording() { return !!recorder || (busy && !job); },
     clearCache() {
       cancelJob();
+      dropSpare();
       engine.clear();
       sourceStatus();
     },

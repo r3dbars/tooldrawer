@@ -7,6 +7,7 @@ import { classifyIntent } from "../tools/intent-category.js";
 import { el, button } from "../tools/controls.js";
 import { assetBase } from "../tools/asset-base.js";
 import { directoryBuild } from "../edition.js";
+import { chatRow } from "./chat-limits.js";
 import { websiteIcon } from "../website.js";
 import { listRecent as list, writeRecent as write, remember } from "./recent-tools.js";
 export { remember };
@@ -19,10 +20,12 @@ const featured = {
   "clean-audio": ["Clean up a noisy recording", "WAV"],
   upscale: ["Enlarge a small photo", "PNG"],
   transcribe: ["Turn a recording into text", "TXT"],
+  "add-captions": ["Put word-by-word captions on a video", "MP4 or WebM"],
   "edit-video": ["Cut words, ums and pauses from a video", "MP4 or WebM"],
+  "reframe-video": ["Make a wide video vertical", "MP4 or WebM"],
 };
 
-export function library(panel, choose, copy, capabilities, clearDownloads, modelReady) {
+export function library(panel, choose, copy, capabilities, clearDownloads, modelReady, chatLimits) {
   panel.className = "library";
   const search = el("input");
   search.type = "search";
@@ -53,6 +56,8 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     const listed = filter === "All" ? startingTools : list(filter.toLowerCase()).map(toolById);
     const { tools, message } = found = rankTools(q, listed);
     results.replaceChildren();
+    const limits = chatLimits?.();
+    if (limits?.grok) privacy.textContent = "Text to Speech and Speech to Text work in this chat. Use the other tools at tooldrawer.app in your browser.";
     function section(name, rows) {
       if (!rows.length) return;
       results.append(el("h3", "", name));
@@ -86,8 +91,10 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         };
         const label = el("span");
         const [task, output] = featured[tool.id] || [tool.blurb];
-        label.append(el("strong", "", task), el("small", "", [tool.label, output].filter(Boolean).join(" · ")));
-        const hint = modelReady(tool.id) ? "Model ready on this device" : downloadHint(tool);
+        const here = chatRow(tool.id, limits);
+        label.append(el("strong", "", task), el("small", "", [tool.label, here.output || output].filter(Boolean).join(" · ")));
+        const hint = here.blocked ? "Runs on the website" :
+          modelReady(tool.id) ? "Model ready on this device" : downloadHint({ size: here.size || tool.size });
         if (hint) label.append(el("small", "lib-size", hint));
         open.append(image, label);
         const star = button("★", () => {

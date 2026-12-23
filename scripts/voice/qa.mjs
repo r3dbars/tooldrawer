@@ -58,7 +58,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const args = bench ? ["tests/qa/perf/voice-loop.spec.mjs"] : [
     "--workers",quick ? "1" : "2",
     "--grep",quick ? requiredTitles("quick").join("|") :
-      "@voice|voice sample helpful feedback|web choice gates reports|/voice ChatGPT shortcut|ChatGPT (direct|routed) results|Redact and Voice keep typed content|Duo preserves edits|Clear cache removes local models",
+      "@voice|voice sample helpful feedback|web choice gates reports|/voice ChatGPT shortcut|ChatGPT (direct|routed) results|Duo preserves edits|Clear cache removes local models",
     "--grep-invert","Grok|Claude|^(?!.*@voice).*@transcribe|Links-only host|restricted Voice|host script survives|host input, context|delayed first host|host WAV|built-in story plays|repeated navigation and click",
   ];
   const dir = "dist/qa"+(env.QA_PORT?"-"+env.QA_PORT:"");

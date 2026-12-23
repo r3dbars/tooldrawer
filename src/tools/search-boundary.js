@@ -1,3 +1,5 @@
+import { wantsCaptionedVideo, wantsVerticalVideo } from "./video-intent.js";
+
 // Requests no ToolDrawer tool can finish, such as a PDF to Word conversion.
 // Search answers these honestly instead of listing tools that only share a
 // word ("pdf") with the request. `instead` names tools that can do a related,
@@ -10,7 +12,14 @@ const boundaryPhotoJob = /\b(?:background|transparent|cut ?out|bigger|larger|ups
 // Text you can listen to is a narration request, even when it names an audio format.
 const boundaryTextSource = /\b(?:text|notes?|script|article|draft|email|words|pdf|md|markdown|txt|book|ebook|chapters?|essay|story|document|paragraph|sentences?|selfie|captions?|subtitles?|srt|vtt)\b/;
 
-const boundaryOtherLanguage = /\b(?:german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch)\b/;
+const otherLanguage = "german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch|spanish|polish|vietnamese|thai|turkish";
+const translateTo = new RegExp(String.raw`\b(?:in|into|to) (?:${otherLanguage})\b`);
+// Match the language of the speech or requested transcript, not a subject
+// like "an English interview about Japanese food".
+const speechLanguage = new RegExp(String.raw`\b(?:${otherLanguage}) (?:language )?(?:speech|audio|recordings?|interviews?|videos?|voice memos?|calls?|podcasts?|transcri\w*|mp[34]|wav)\b|\bin (?:${otherLanguage})\b(?= $| (?:please|for me|and|with|as)\b)`);
+
+const foreignCaptions = new RegExp(String.raw`\b(?:${otherLanguage}) (?:subtitles?|captions?|subs)\b`);
+const boundaryClip = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|films?|movies?|reels?|vlogs?|tiktoks?|clips?)\b/;
 
 const boundaryRules = [
   {
@@ -78,10 +87,60 @@ const boundaryRules = [
         /\bfiller word remov\w*\b|\bedit (?:\w+ ){0,2}(?:audio|recordings?|podcasts?) by\b/.test(q)),
   },
   {
+    id: "make-video",
+    message: "ToolDrawer can't generate a new video from a description.",
+    // A film can also be the input, as in "add captions to a short film about trains".
+    test: (q) =>
+      /\b(?:make|create|generate) (?:me )?(?:an? )?(?:(?:short|animated|new|ai) ){0,2}(?:film|movie|video|clip) (?:about|of|showing|from (?:a |this |my )?(?:text|prompt|description))\b/.test(q) &&
+      !wantsVerticalVideo(q) && !wantsCaptionedVideo(q) && !/\b(?:ums?|uhs?|fillers?|pauses?)\b/.test(q),
+  },
+  // Add Captions uses the video's English speech. Reframe Video outputs 9:16.
+  {
+    id: "import-subtitles",
+    message: "ToolDrawer can't burn an existing SRT or VTT file into a video.",
+    instead: ["add-captions"],
+    test: (q) => /(?<!\b(?:no|not|without) (?:\w+ ){0,2})\b(?:srt|vtt|webvtt)\b/.test(q) && /\b(?:burn\w*|hard ?cod\w*|embed\w*|overlay)\b/.test(q) ||
+      /\b(?:put|add|attach|apply|merge|combine) (?:\w+ ){0,3}(?:srt|vtt|webvtt|(?:subtitle|caption) files?) (?:on|onto|to|into|with) /.test(q) && boundaryClip.test(q),
+  },
+  {
+    id: "video-shape",
+    message: "ToolDrawer can't make a video square, wide or 4:5. Reframe Video makes a vertical 9:16 copy.",
+    instead: ["reframe-video"],
+    test: (q) => boundaryClip.test(q) && !wantsVerticalVideo(q) &&
+      /\b(?:make|turn|convert|change|crop|resize|reframe|flip|export) (?:\w+ ){0,6}(?:square|horizontal|landscape|wide ?screen|16 9|1 1|4 5) (?!videos? |clips? |footage )/.test(q) &&
+      !/\b(?:captions?|subtitles?|transcri\w*|noise|noisy|photos?|pictures?|images?|thumbnails?)\b/.test(q),
+  },
+  {
+    id: "remove-captions",
+    message: "ToolDrawer can't remove captions already in a video.",
+    test: (q) => /\b(?:remove|erase|strip|delete) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)\b/.test(q) && boundaryClip.test(q),
+  },
+  {
+    id: "photo-caption",
+    message: "ToolDrawer can't caption photos or write captions for posts.",
+    test: (q) => !boundaryClip.test(q) &&
+      /\b(?:(?:add|put|write|make|create|generate|think of|suggest|need|want) (?:\w+ ){0,4}captions?|caption) (?:\w+ ){0,3}(?:photos?|pictures?|pics?|images?|selfies?|posts?)\b/.test(q.replace(/\b(?:in|on)(?:to)? the picture\b/g, "")),
+  },
+  {
     id: "translate",
     message: "ToolDrawer can't translate documents, text or subtitles.",
-    test: (q) => /\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||
-      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && boundaryOtherLanguage.test(q) && /\b(?:in|into|to) (?:german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch|spanish)\b/.test(q)),
+    test: (q) => /(?<!\bwithout )\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||
+      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && (translateTo.test(q) || foreignCaptions.test(q))),
+  },
+  {
+    id: "speaker-labels",
+    message: "ToolDrawer can't identify speakers or label who said what.",
+    instead: ["transcribe"],
+    // If transcription is a separate request, offer it and explain the limit.
+    test: (q) => !/\btranscrib(?:e|ing)\b.*\band (?:also )?(?:label|identify|distinguish|separate)\b/.test(q) &&
+      !/\b(?:no|without|don t need) (?:timestamps? (?:or |and )?)?(?:speaker (?:names?|labels?)|diari[sz]\w*)\b/.test(q) &&
+      ((/\bwho is speaking\b/.test(q) && !/\b(?:reframe|vertical|9 16|follow|center|frame|crop)\b/.test(q)) ||
+      /\b(?:diari[sz]\w*|speaker (?:names?|labels?|identification)|who (?:said what|speaks when)|(?:identify|label|separate|distinguish) (?:the |each |different |individual )?speakers?|tell (?:\w+ ){0,3}speakers apart)\b/.test(q)),
+  },
+  {
+    id: "english-only",
+    message: "ToolDrawer can't transcribe speech in languages other than English.",
+    test: (q) => /\b(?:transcri\w*|speech to text|audio to text)\b/.test(q) && speechLanguage.test(q),
   },
 ];
 

@@ -24,7 +24,7 @@ td() { npx -y "$SPEC" "$@"; }
 note "## Clean container: npx -y tooldrawer $EXPECTED"
 note ""
 note "- OS: $(. /etc/os-release && echo "$PRETTY_NAME"), $(uname -m)"
-note "- Node $(node --version), npm $(npm --version)"
+note "- Node $(node --version)"
 note "- User: $(id -un) (uid $(id -u)), HOME=$HOME"
 [ "$(id -u)" != "0" ] || fail "running as root"
 [ -z "$(ls -A "$HOME")" ] || fail "HOME is not empty: $(ls -A "$HOME")"
@@ -37,6 +37,8 @@ start=$(date +%s)
 version="$(td --version | tail -n 1)"
 note "- \`npx -y <tarball> --version\` → $version ($(( $(date +%s) - start )) s from an empty cache)"
 [ "$version" = "$EXPECTED" ] || fail "version $version, expected $EXPECTED"
+# npm 10.5 creates its cache even for --version. Read it only after the cold start.
+note "- npm $(npm --version)"
 
 td list --json > list.json
 count="$(node -e 'const j=require("./list.json"); if (!j.ok) process.exit(1); console.log(j.count)')"
@@ -58,7 +60,7 @@ note "- \`doctor --json --offline\` → exit $doctor_exit, $(cat doctor.txt)"
 node "$HERE/mcp-list-tools.mjs" npx -y "$SPEC" mcp > mcp.json
 mcp_tools="$(node -e 'const j=require("./mcp.json"); console.log(j.tools.length + " tools, server " + j.server + " " + j.version)')"
 note "- \`npx -y <tarball> mcp\` initialize + tools/list → $mcp_tools"
-node -e 'const j=require("./mcp.json"), l=require("./list.json"); const a=j.tools.sort().join(), b=l.tools.map(t=>t.mcpName).sort().join(); if (a!==b) { console.error(a, "vs", b); process.exit(1); }' \
+node -e 'const j=require("./mcp.json"), l=require("./list.json"); const a=j.tools.sort().join(), b=[...l.tools.map(t=>t.mcpName),"run_batch"].sort().join(); if (a!==b) { console.error(a, "vs", b); process.exit(1); }' \
   || fail "MCP tools differ from list --json"
 
 # A real model-backed round trip: speak a sentence, then transcribe it back.

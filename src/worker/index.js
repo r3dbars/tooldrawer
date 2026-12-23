@@ -27,7 +27,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { BRAND, TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
 import { retiredTool } from "../tools/tool-names.js";
-import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
+import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { installMarkdown } from "./install-md.js";
 import { serverCard } from "./server-card.js";
 import { acceptsBrotli, prefersMarkdown } from "./accept.js";
@@ -172,7 +172,15 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "edit_video",
-    "Cut words, fillers and long pauses out of an English video by editing its transcript, then save the shorter video. Use it for footage, not to fix sound. For text only use transcribe_audio. To reduce noise use clean_audio. " + panelCall("a video") + " Up to 30 minutes; if chat can't edit video, share webUrl for a desktop browser."
+    "Cut words, fillers and long pauses from an English video by editing its transcript, then save a shorter copy. For text use transcribe_audio. For noise use clean_audio. For captions use add_captions. For vertical use reframe_video. " + panelCall("a video") + " Up to 30 minutes; share webUrl for desktop Chrome if chat blocks video."
+  ),
+  drawerTool(
+    "add_captions",
+    "Add word-by-word captions to an English video and save a captioned copy. For text use transcribe_audio. To cut words or pauses use edit_video. For vertical use reframe_video. " + panelCall("a video") + " Up to 30 minutes; check words before saving, and share webUrl for desktop Chrome if chat blocks video."
+  ),
+  drawerTool(
+    "reframe_video",
+    "Crop a wide video into a vertical 9:16 MP4 following the speaker. Use it for shape, not words. To cut words or pauses use edit_video. For captions use add_captions. For noise use clean_audio. For text use transcribe_audio. " + panelCall("a video") + " Up to 30 minutes; share webUrl for desktop Chrome if chat blocks video."
   ),
 ];
 
@@ -180,7 +188,7 @@ const DRAWER_TOOLS = [
 const CALLABLE_TOOLS = [
   {
     name: "read_aloud",
-    title: "Text to Speech",
+    title: getToolById("read_aloud").name,
     description:
       "Speak a script or draft aloud in eight English voices and save a WAV voiceover. This call opens a player panel and returns its webUrl; speech is generated on the device, and nothing saves until the user downloads it. Pass only the words to speak as text, and voice only if chosen. Use it for text to speech, not audio files. To turn speech into text use transcribe_audio. For private text call open_tool with tool_id voice. Long scripts run slower on CPU.",
     annotations: { ...TOOL_ANNOTATIONS },
@@ -204,9 +212,9 @@ const CALLABLE_TOOLS = [
   },
   {
     name: "transcribe_audio",
-    title: "Transcribe Audio",
+    title: getToolById("transcribe_audio").name,
     description:
-      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. Use it for speech to text, not audio cleanup. To reduce noise use clean_audio. To read text aloud use read_aloud. " + panelCall("a recording or microphone") + " Takes one English recording up to 500 MB; share webUrl if no panel shows."),
+      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. To reduce noise use clean_audio. To read text aloud use read_aloud. For captions on video use add_captions. " + panelCall("a recording or microphone") + " Takes one English recording up to 500 MB; share webUrl if no panel shows."),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -237,7 +245,7 @@ const CALLABLE_TOOLS = [
     name: "open_tool",
     title: "Open a ToolDrawer Tool",
     description:
-      "Open one ToolDrawer tool panel by tool_id, such as voice, transcribe, cutout, clean-audio or upscale, or the library with home, and return its webUrl. Use it to browse, or with voice for a private script; not when a direct call fits. For a script in chat use read_aloud. To search by task use find_tool. Nothing runs until the user acts in the panel; files stay on the device. Text passed here reaches the server. Unknown IDs return suggestions.",
+      "Open one ToolDrawer tool panel by tool_id, such as voice, transcribe, cutout, clean-audio or upscale, or the library with home, and return its webUrl. Use it to browse, or with voice for a private script; not when a direct call fits. For a script in chat use read_aloud. To search by task or check an unknown ID use find_tool. Nothing runs until the user acts in the panel. Files stay on the device. Text passed here reaches the server.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -245,7 +253,7 @@ const CALLABLE_TOOLS = [
       properties: {
         tool_id: {
           type: "string",
-          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video or upscale. Call names such as clean_audio also work.",
+          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video, add-captions, reframe-video or upscale. Call names such as clean_audio also work.",
         },
         text: {
           type: "string",
@@ -313,7 +321,7 @@ for (const tool of CALLABLE_TOOLS) {
     const extra = {
       ...(tool.name === "read_aloud" ? { text: TEXT_OUT, voice: outStr("Voice ID.") } : {}),
       ...(TEXT_CAPABLE_TOOL_IDS.has(id) ? { text: TEXT_OUT } : {}),
-      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: CLI_OUT } : {}),
+      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: id === "edit-video" ? outStr("Terminal command for the automatic cuts only.") : CLI_OUT } : {}),
     };
     tool.outputSchema = Object.keys(extra).length ? panelOutput(extra) : PANEL_OUTPUT;
   }
@@ -353,6 +361,8 @@ const HOSTED_OMIT_SET = new Set(hostedMcpOmits);
 const onHostedMcp = (tool) => !HOSTED_OMIT_SET.has(tool?.id);
 const HOSTED_LIVE_TOOLS = LIVE_TOOLS.filter(onHostedMcp);
 const BROWSER_ONLY_HOW = "Browser or CLI only: share webUrl or run cliCommand. The hosted MCP endpoint does not offer it.";
+// What an agent must know before it runs localCli in place of the panel.
+const CLI_LIMITS = { "edit-video": VIDEO_CLI_SCOPE, "reframe-video": REFRAME_CLI_NEEDS };
 const LIVE_TOOL_BY_PATH = new Map();
 const LIVE_TOOL_BY_MD_PATH = new Map();
 const TOOL_HOW_TO_OPEN = new Map();
@@ -370,8 +380,12 @@ for (const tool of LIVE_TOOLS) {
     const next =
       tool.id === "cutout"
         ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
+        : tool.id === "add-captions"
+        ? "Choose a video in the panel or try the sample. English speech up to 30 minutes. First use downloads about 547 MB. Choose a style, check the words and select Save video. Captions are permanent in the copy. If chat blocks video, share webUrl for desktop Chrome."
         : tool.id === "edit-video"
-        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser."
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser. " + VIDEO_CLI_SCOPE
+        : tool.id === "reframe-video"
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome. " + REFRAME_CLI_NEEDS
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,
@@ -521,7 +535,7 @@ function toolWebUrl(tool, origin) {
 function howToOpenText(tool) {
   const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
   if (!tool?.mcpToolName) return `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`;
-  return `Call ${tool.mcpToolName} directly, or ${viaOpen}.`;
+  return `Call ${tool.mcpToolName} directly, or ${viaOpen}.${CLI_LIMITS[tool.id] ? " " + CLI_LIMITS[tool.id] : ""}`;
 }
 
 function howToOpen(tool) {
@@ -533,6 +547,8 @@ function callFields(tool) {
 }
 
 const SUBTITLE_CLI = LOCAL_CLI_EXAMPLES.transcribe.replace("--format text -o transcript.txt", "--format srt -o captions.srt");
+// The hosted server has no batch call, so say where one is.
+const LOCAL_BATCH_NOTE = ` For many files, coding agents can use the batch command. See npx -y tooldrawer batch --help (${BATCH_SINCE} or later).`;
 const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
 // The panel reports how a run ended (src/ui/run-outcome.js). Kept before the CLI hint.
 const RUN_OUTCOME_NOTE = " When a run in the panel ends, hosts that accept model context get a tooldrawer_run status: ok, failed or cancelled, a time band and whether it was saved. It never holds the person's text or files.";
@@ -663,16 +679,19 @@ function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
     const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
-    const webUrl = buildVoiceWebUrl(origin, text, voice);
+    const webUrl = focused ? origin + "/claude/voice" : buildVoiceWebUrl(origin, text, voice);
     const hasText = text.trim().length > 0;
+    const handoff = !hasText || webUrl.includes("#") ? ""
+      : focused ? " Paste the script again in the browser and select the voice."
+      : " Paste the script again in the browser.";
     const localCli = localCliFor("voice", focused);
     return {
       tab: "voice",
       text,
       voice,
-      webUrl: focused ? origin + "/claude/voice" : webUrl,
+      webUrl,
       ...(localCli ? { localCli } : {}),
-      note: `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${hasText && webUrl.indexOf("#") === -1 ? " Paste the script again in the browser." : ""}${localCli ? LOCAL_CLI_NOTE : ""}`,
+      note: `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${handoff}${localCli ? LOCAL_CLI_NOTE : ""}`,
     };
   }
 
@@ -811,6 +830,12 @@ function buildFindToolPayload(query, origin, focused) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   }
 
+  if (liveMatches[0]?.id === "transcribe" && /\bspeakers?\b/i.test(query)) {
+    note = "Speech to Text makes an English transcript without speaker labels. " + note;
+  }
+  if (!boundary && /\b(?:batch|folders?|director(?:y|ies)|many files|multiple files)\b/i.test(query) &&
+      liveMatches.some(tool => LOCAL_CLI_EXAMPLES[tool.id])) note += LOCAL_BATCH_NOTE;
+
   const payload = {
     query,
     readyNow: liveMatches.map((tool, i) => {
@@ -833,6 +858,7 @@ function buildFindToolPayload(query, origin, focused) {
 // The local server and saved prompts use other names for the same tools. Say
 // which call works here. Never repeats the caller's text.
 function unknownCallMessage(name) {
+  if (name === localBatch.call.name) return `Unknown tool. ${name} is on the local server only, in tooldrawer ${BATCH_SINCE} or later. To process many files in a terminal, run ${localBatch.cliCommand}`;
   const tool = getToolById(name);
   if (!tool) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
   const localCli = LOCAL_CLI_EXAMPLES[tool.id];
@@ -993,7 +1019,7 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         name: "ToolDrawer Interactive App",
         description: focused
           ? "ToolDrawer local audio, image and video tools."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Edit Video and Image Upscaler).",
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Remove Fillers & Pauses, Add Captions, Reframe Video and Image Upscaler).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },
@@ -1614,14 +1640,17 @@ function toolDirectory(origin) {
     localCli: {
       package: "tooldrawer",
       mcpCommand: LOCAL_MCP_COMMAND,
+      batch: localBatch,
     },
     docs: origin + "/docs",
-    usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
+    usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. cliMinVersion is the first tooldrawer version with that command. For many files or several steps, use localCli.batch on this computer. The hosted server has no batch call. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
     tools: LIVE_TOOLS.map(tool => {
       const cliCommand = LOCAL_CLI_EXAMPLES[tool.id];
       return {
         ...summarizeLiveTool(tool, origin),
+        ...(tool.id === "upscale" ? { tagline: "Enlarge a small image up to 4× on the web or 3× in chat and on the command line." } : {}),
         ...(cliCommand ? { cliCommand } : {}),
+        ...(CLI_SINCE[tool.id] ? { cliMinVersion: CLI_SINCE[tool.id] } : {}),
         ...(localRecipes[tool.id] ? { localRecipe: localRecipes[tool.id] } : {}),
         description: [guides[tool.id].description, guides[tool.id].agentNote].filter(Boolean).join(" "),
         input: guides[tool.id].input,

@@ -62,6 +62,8 @@ export const ERROR_CODES = [
   // or a rejected promise with no thrown value; the browser's benign
   // ResizeObserver loop notice, kept apart so it can be filtered out.
   "media_failed", "script_no_value", "promise_no_value", "resize_loop",
+  // The browser dropped a 2D canvas, as when its graphics process crashes.
+  "canvas_lost",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.
@@ -102,7 +104,7 @@ export const MODEL_IDS = [
   "kokoro", "kokoro_compact", "kitten", "phonon", "moonshine", "whisper", "parakeet", "silero_vad",
   "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
   "yamnet", "ner", "translate", "diarize", "handwriting", "face",
-  "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "other",
+  "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "leanscene", "yunet", "dfine", "lr-asd", "other",
 ];
 
 // Panel lifecycle. Used as the action of `td_panel`.

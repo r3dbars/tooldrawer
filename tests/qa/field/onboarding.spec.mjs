@@ -35,12 +35,12 @@ for (const path of ["/voice"]) {
       const copy = modal.locator('[data-copy="mcp"]');
       await copy.click();
       const help = modal.getByRole("status");
-      await expect(help).toContainText(/Copy (failed|blocked).*Select the (URL|text) above/i);
-      await expect(help).toBeVisible();
+      await expect(help).toHaveText("Copy blocked. Copy the selected URL.");
+      await expect(help).toBeInViewport();
       expect(await page.evaluate(() => window.copyAttempts)).toEqual([mcp, "copy"]);
       await expect(copy).not.toHaveText(/Copied/i);
       const url = modal.getByText(mcp, { exact: true });
-      await expect(url).toBeVisible();
+      await expect(url).toBeInViewport();
       await expect(url).toBeFocused();
       expect(context.pages()).toHaveLength(1);
       expect(await page.evaluate(() => window.getSelection().toString())).toBe(mcp);

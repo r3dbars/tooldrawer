@@ -1,6 +1,6 @@
 # Five local media recipes for agents
 
-Use Node 24, npm and a terminal on macOS or Linux. Run these from the repository root with a fresh destination each time. The runner downloads ToolDrawer 0.6.0 and the models it needs. Inference runs on your CPU. If a recording is private, run the command yourself and keep the recording and transcript out of chat.
+Use Node 24, npm and a terminal on macOS or Linux. Run these from the repository root with a fresh destination each time. The runner uses the latest published ToolDrawer and downloads the models it needs. Inference runs on your CPU. If a recording is private, run the command yourself and keep the recording and transcript out of chat.
 
 ## Make a spoken introduction
 
@@ -34,4 +34,4 @@ This combines cleanup and narration with a plain text transcript. Compare interv
 
 ## Use the same models from an agent
 
-Start the local MCP server with `npx -y tooldrawer@0.6.0 mcp` in a client that supports stdio. Ask for one job and name the destination. For example, “Clean recording.wav into clean.wav, keep the original and report the saved duration.” Inspect the result before starting the next job. File checks alone cannot tell you whether the voice sounds natural.
+Start the local MCP server with `npx -y tooldrawer@latest mcp` in a client that supports stdio. Ask for one job and name the destination. For example, “Clean recording.wav into clean.wav, keep the original and report the saved duration.” Inspect the result before starting the next job. File checks alone cannot tell you whether the voice sounds natural.

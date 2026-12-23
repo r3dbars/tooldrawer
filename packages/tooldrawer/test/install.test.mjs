@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -30,10 +30,16 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
     await chmod(file, 0o755);
   }
   const calls = async () => (await read(path.join(home, "calls.log")).catch(() => "")).trim().split("\n").filter(Boolean);
+  // Like the real `gemini mcp add`: it writes a new file, puts it in place of the old one and always exits 0.
+  const gemini = () => program("gemini", `dir="\${GEMINI_CLI_HOME:-$HOME}/.gemini"; file="$dir/settings.json"; tmp="$dir/.settings.tmp"
+mkdir -p "$dir"; [ -e "$file" ] || echo '{"mcpServers": {}}' > "$file"
+sed 's|"mcpServers": {}|"mcpServers": ${JSON.stringify({ [NAME]: ENTRY })}|' "$file" > "$tmp"
+ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`);
+  let extraEnv, cwd, umask;
   const run = (...args) => new Promise((resolve) => {
     // A strict umask must not strip permissions from an existing config.
-    const child = execFile(process.execPath, ["--import=data:text/javascript,process.umask(0o077)", BIN, "install", ...args], {
-      cwd: home, timeout: 60_000, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+    const child = execFile(process.execPath, [`--import=data:text/javascript,process.umask(${umask})`, BIN, "install", ...args], {
+      cwd, timeout: 60_000, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...extraEnv },
     }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }));
     child.stdin.end();
   });
@@ -49,6 +55,9 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
   beforeEach(async () => {
     home = await realpath(await mkdtemp(path.join(os.tmpdir(), "td-install-")));
     bin = path.join(home, "bin");
+    extraEnv = {};
+    cwd = home;
+    umask = 0o077;
     await mkdir(bin);
     cursorFile = path.join(home, ".cursor", "mcp.json");
     // The clients' npx command -> this checkout.
@@ -62,7 +71,8 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
 
   it("finds installed apps, sets up each one and checks the server", async () => {
     await cursor();
-    for (const name of ["claude", "codex", "gemini"]) await program(name);
+    for (const name of ["claude", "codex"]) await program(name);
+    await gemini();
     const result = await json("--yes");
     assert.equal(result.code, 0);
     assert.deepEqual(result.clients.map((c) => [c.id, c.status]),
@@ -70,7 +80,7 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
     const ran = await calls();
     for (const id of ["claude-code", "codex", "gemini"]) assert.ok(ran.includes(clientSetup(id).local.command), id);
     assert.deepEqual((await readJson(cursorFile)).mcpServers, { [NAME]: ENTRY });
-    assert.deepEqual(result.check.tools, LOCAL_TOOLS.map((tool) => tool.mcpName));
+    assert.deepEqual(result.check.tools, [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]);
     assert.match(result.next, /voiceover/);
   });
 
@@ -194,6 +204,271 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
     for (const [i, { backup }] of result.clients.entries()) assert.equal(await read(backup), before[i]);
     assert.deepEqual(await calls(), [LOCAL_MCP_COMMAND], "no client command dropped the env");
     assert.deepEqual((await json("--yes")).clients.map((c) => c.status), ["current", "current", "current"]);
+  });
+
+  // VS Code and Copilot CLI share this file. `tools` limits what they may use.
+  const COPILOT = clientSetup("vscode").local.config.mcpServers[NAME];
+  async function copilot(entry, dir = path.join(home, ".copilot")) {
+    const file = path.join(dir, "mcp-config.json");
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, typeof entry === "string" ? entry : JSON.stringify({ mcpServers: { [NAME]: entry } }));
+    return file;
+  }
+
+  it("leaves the VS Code tool list a person chose, even an empty one", async () => {
+    for (const tools of [["speak"], [], ["*"]]) {
+      const file = await copilot({ ...COPILOT, tools });
+      const before = await read(file);
+      const result = await json("vscode", "--yes");
+      assert.equal(result.clients[0].status, "current", JSON.stringify(tools));
+      assert.equal(await read(file), before);
+      assert.deepEqual(await readdir(path.dirname(file)), ["mcp-config.json"], "no backup without a change");
+    }
+  });
+
+  it("keeps a narrowed VS Code tool list when it updates the command, and says so first", async () => {
+    const old = { type: "stdio", command: "npx", args: ["-y", "tooldrawer@0.5.0", "mcp"], tools: ["speak"], env: { TD_SPEECH_DIR: "/audio" }, timeout: 5 };
+    const file = await copilot(old);
+    const before = await read(file);
+    const plan = await run("vscode", "--dry-run");
+    assert.ok(plan.stdout.includes('"tools":["speak"]'), "the plan shows the list it will save");
+    assert.ok(!plan.stdout.includes('"*"'));
+    assert.ok(!plan.stdout.includes("/audio"), "env values are not printed");
+    const result = await json("vscode", "--yes");
+    assert.deepEqual((await readJson(file)).mcpServers[NAME], { ...old, ...ENTRY });
+    assert.equal(await read(result.clients[0].backup), before);
+    assert.equal((await json("vscode", "--yes")).clients[0].status, "current");
+  });
+
+  it("does not widen VS Code access when it has to refuse", async () => {
+    // Comments: the entry to paste keeps the person's list and leaves out env.
+    const commented = `{ // mine\n "mcpServers": { "${NAME}": { "command": "node", "tools": ["speak"], "env": { "A": "secret" } } } }`;
+    let file = await copilot(commented);
+    let refused = await run("vscode", "--yes");
+    assert.equal(refused.code, 1);
+    assert.ok(refused.stdout.includes('"tools":["speak"]'));
+    assert.ok(!refused.stdout.includes('"*"') && !refused.stdout.includes("secret"));
+    assert.equal(await read(file), commented);
+
+    // Unreadable even without comments: say to keep the list, since we cannot see it.
+    const broken = `{ "mcpServers": { "${NAME}": { "command": "node", "tools": ["speak"], } } }`;
+    file = await copilot(broken);
+    refused = await run("vscode", "--yes");
+    assert.equal(refused.code, 1);
+    assert.match(refused.stdout, /If you already have a "tools" list there, keep yours\./);
+    assert.ok(!refused.stdout.includes('"*"'));
+    assert.equal(await read(file), broken);
+
+    // Not a list of names: we cannot tell what was meant. Copilot CLI skips an entry with a plain string.
+    for (const tools of ["speak", null, [1]]) {
+      file = await copilot({ ...COPILOT, tools });
+      const before = await read(file);
+      refused = await run("vscode", "--yes");
+      assert.equal(refused.code, 1);
+      assert.match(refused.stdout, /is not a list of names\. Nothing was changed/);
+      assert.ok(!refused.stdout.includes('"*"'));
+      assert.equal(await read(file), before);
+    }
+  });
+
+  it("uses COPILOT_HOME in place of ~/.copilot", async () => {
+    const other = await copilot({ command: "node", args: ["old.mjs"] });
+    const untouched = await read(other);
+    extraEnv.COPILOT_HOME = path.join(home, "custom copilot");
+    const file = path.join(extraEnv.COPILOT_HOME, "mcp-config.json");
+    assert.ok((await run("vscode", "--dry-run")).stdout.includes(file), "the plan names the real file");
+    assert.equal((await json("vscode", "--yes")).clients[0].status, "added");
+    assert.deepEqual((await readJson(file)).mcpServers, { [NAME]: COPILOT });
+    assert.equal((await json("vscode", "--yes")).clients[0].status, "current");
+    assert.equal(await read(other), untouched);
+
+    await copilot({ command: "node", args: ["old.mjs"], tools: ["speak"] }, extraEnv.COPILOT_HOME);
+    const before = await read(file);
+    const { backup } = (await json("vscode", "--yes")).clients[0];
+    assert.deepEqual((await readJson(file)).mcpServers[NAME].tools, ["speak"]);
+    assert.equal(path.dirname(backup), extraEnv.COPILOT_HOME);
+    assert.equal(await read(backup), before);
+
+    extraEnv.COPILOT_HOME = ""; // an empty value counts as unset
+    assert.equal((await json("vscode", "--dry-run")).clients[0].file, other);
+  });
+
+  it("uses GEMINI_CLI_HOME, and keeps env, trust and tool limits there", async () => {
+    // Like the real `gemini mcp add`: it replaces the whole entry in its own settings file.
+    await program("gemini", `mkdir -p "\${GEMINI_CLI_HOME:-$HOME}/.gemini"\necho '${JSON.stringify({ mcpServers: { [NAME]: ENTRY } })}' > "\${GEMINI_CLI_HOME:-$HOME}/.gemini/settings.json"`);
+    const added = async () => (await calls()).filter((call) => call.startsWith("gemini")).length;
+    // Gemini's own command runs in the home folder, so a relative value must not change meaning there.
+    cwd = path.join(home, "project");
+    const file = path.join(cwd, "custom", ".gemini", "settings.json");
+    for (const value of [path.join(cwd, "custom"), "custom"]) {
+      extraEnv.GEMINI_CLI_HOME = value;
+      await rm(cwd, { recursive: true, force: true });
+      await mkdir(cwd);
+      const first = await added();
+      assert.equal((await json("gemini", "--yes")).clients[0].status, "added");
+      assert.equal(await added(), first + 1);
+      const mine = { env: { TD_SPEECH_DIR: "/audio" }, trust: false, includeTools: ["speak"] };
+      const write = (entry) => writeFile(file, JSON.stringify({ theme: "dark", mcpServers: { [NAME]: entry } }));
+      await write({ ...ENTRY, ...mine });
+      const current = await read(file);
+      assert.equal((await json("gemini", "--yes")).clients[0].status, "current");
+      assert.equal(await read(file), current);
+
+      await write({ command: "npx", args: ["-y", "tooldrawer@0.5.0", "mcp"], ...mine });
+      const before = await read(file);
+      const { backup } = (await json("gemini", "--yes")).clients[0];
+      assert.deepEqual(await readJson(file), { theme: "dark", mcpServers: { [NAME]: { ...ENTRY, ...mine } } });
+      assert.equal(await read(backup), before);
+      assert.equal(await added(), first + 1, "gemini mcp add did not run again");
+    }
+    assert.deepEqual((await readdir(home)).sort(), ["bin", "calls.log", "project"], "no other folder is touched");
+  });
+
+  // Every client's settings file, with some other setting in it.
+  const settings = () => {
+    const desktop = clientSetup("claude-desktop").local.files[process.platform === "darwin" ? "macos" : "linux"];
+    const other = '{"mine": 1, "mcpServers": {}}\n';
+    return {
+      "claude-code": [".claude.json", other], codex: [".codex/config.toml", "mine = 1\n"], gemini: [".gemini/settings.json", other],
+      cursor: [".cursor/mcp.json", other], vscode: [".copilot/mcp-config.json", other], "claude-desktop": [desktop.replace("~/", ""), other],
+    };
+  };
+
+  it("refuses a read-only settings file in every app, and still accepts one that is up to date", async () => {
+    for (const name of ["claude", "codex", "gemini"]) await program(name);
+    assert.deepEqual(Object.keys(settings()).sort(), [...INSTALL_CLIENTS].sort());
+    for (const [id, [name, text]] of Object.entries(settings())) {
+      const file = path.join(home, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, text);
+      await chmod(file, 0o444);
+      const result = await json(id, "--yes");
+      assert.equal(result.code, 1, id);
+      assert.match(result.clients[0].message, /is read-only\. Nothing was changed\. Add this yourself: .*tooldrawer-local/s, id);
+      assert.equal(await read(file), text, id);
+      assert.equal((await lstat(file)).mode & 0o777, 0o444, id);
+      assert.deepEqual((await readdir(path.dirname(file))).filter((item) => item.endsWith(".bak")), [], id);
+    }
+    assert.deepEqual(await calls(), [], "no client command ran");
+
+    // An older entry is refused too. A current one needs no change.
+    const old = { command: "npx", args: ["-y", "tooldrawer@0.5.0", "mcp"] };
+    const write = async (entry) => {
+      await chmod(cursorFile, 0o644);
+      await writeFile(cursorFile, JSON.stringify({ mcpServers: { [NAME]: entry } }));
+      await chmod(cursorFile, 0o444);
+    };
+    await write(old);
+    assert.equal((await json("cursor", "--yes")).clients[0].status, "failed");
+    assert.deepEqual((await readJson(cursorFile)).mcpServers[NAME], old);
+    await write(ENTRY);
+    const current = await json("cursor", "--yes");
+    assert.equal(current.code, 0);
+    assert.equal(current.clients[0].status, "current");
+  });
+
+  it("refuses a link to a missing file in every app", async () => {
+    for (const name of ["claude", "codex", "gemini"]) await program(name);
+    const target = path.join(home, "dotfiles/missing");
+    for (const [id, [name]] of Object.entries(settings())) {
+      const file = path.join(home, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await symlink(target, file);
+      const result = await json(id, "--yes");
+      assert.equal(result.code, 1, id);
+      assert.match(result.clients[0].message, /link to a file that does not exist.*Nothing was changed\.$/, id);
+      assert.equal(await readlink(file), target, id);
+    }
+    assert.deepEqual(await calls(), []);
+    assert.ok(!(await readdir(home)).includes("dotfiles"));
+  });
+
+  it("keeps the file mode, comments and link of Gemini settings on a first add", async () => {
+    umask = 0o022; // the usual one, which lets every account read a new file
+    await gemini();
+    const file = path.join(home, ".gemini/settings.json");
+    await mkdir(path.dirname(file));
+    const mode = async (name) => (await lstat(name)).mode & 0o777;
+    const texts = ['{"mine": 1, "mcpServers": {}}', '{ // mine\n "mcpServers": {} }'];
+    for (const bits of [0o600, 0o640, 0o644]) {
+      for (const text of texts) {
+        await writeFile(file, text);
+        await chmod(file, bits);
+        const result = await json("gemini", "--yes");
+        assert.equal(result.clients[0].status, "added", text);
+        assert.equal(await mode(file), bits, text);
+        assert.match(await read(file), /mine[^]*tooldrawer-local/);
+        assert.equal((await json("gemini", "--yes")).clients[0].status, "current");
+      }
+      assert.equal((await read(path.join(home, "gemini-mode"))).trim(), "-rw-------", "private while Gemini writes it");
+    }
+    assert.equal((await calls()).filter((call) => call.startsWith("gemini")).length, 3, "only a file with comments needs Gemini's command");
+
+    const real = path.join(home, "dotfiles.json");
+    await rm(file);
+    await symlink(real, file);
+    await writeFile(real, texts[0]);
+    assert.equal((await json("gemini", "--yes")).clients[0].status, "added");
+    assert.equal(await readlink(file), real);
+    assert.deepEqual(await readJson(real), { mine: 1, mcpServers: { [NAME]: ENTRY } });
+    // Gemini would replace this link and we cannot keep the comments, so the person adds it.
+    await writeFile(real, texts[1]);
+    assert.match((await json("gemini", "--yes")).clients[0].message, /not plain JSON\. Nothing was changed\. Add this yourself/);
+    assert.equal(await readlink(file), real);
+    assert.equal(await read(real), texts[1]);
+  });
+
+  it("leaves broken Gemini settings alone even if the client could replace the link", async () => {
+    await gemini();
+    const file = path.join(home, ".gemini/settings.json");
+    const real = path.join(home, "shared-config.json");
+    await mkdir(path.dirname(file));
+    await symlink(real, file);
+    const broken = '{ "other": 1, "mcpServers": {},';
+    await writeFile(real, broken);
+    const result = await json("gemini", "--yes");
+    assert.equal(result.code, 1);
+    assert.equal(await readlink(file), real);
+    assert.equal(await read(real), broken);
+    assert.deepEqual(await calls(), []);
+  });
+
+  it("creates private settings on a fresh Gemini install", async () => {
+    umask = 0o022;
+    await gemini();
+    assert.equal((await json("gemini", "--yes")).clients[0].status, "added");
+    const file = path.join(home, ".gemini/settings.json");
+    assert.equal((await lstat(file)).mode & 0o777, 0o600);
+  });
+
+  it("does not believe Gemini when it saved nothing", async () => {
+    await program("gemini", 'echo "MCP server added to user settings."');
+    const result = await json("gemini", "--yes");
+    assert.equal(result.code, 1);
+    assert.equal(result.clients[0].status, "failed");
+    assert.match(result.clients[0].message, /did not save tooldrawer-local/);
+  });
+
+  it("takes the names people use", async () => {
+    for (const name of ["codex", "gemini"]) await program(name);
+    const names = { "VS Code": "vscode", "codex cli": "codex", "Gemini CLI": "gemini", "Claude Desktop": "claude-desktop" };
+    for (const [name, id] of Object.entries(names)) assert.equal((await json(name, "--dry-run")).clients?.[0].id, id, name);
+    assert.equal((await json("VS", "Code", "--dry-run")).clients?.[0].id, "vscode", "without quotes");
+    assert.equal((await json("constructor")).code, 2);
+  });
+
+  it("says when Cursor or Gemini may need approval, in text and JSON", async () => {
+    await cursor("{}");
+    await gemini();
+    await program("codex");
+    const notes = Object.fromEntries((await json("--yes")).clients.map((c) => [c.id, c.note]));
+    assert.match(notes.cursor, /cursor-agent mcp enable tooldrawer-local/);
+    assert.match(notes.gemini, /not trusted/);
+    assert.equal(notes.codex, undefined);
+    const { stdout } = await run("--yes"); // everything but Codex is current now, and may still wait for approval
+    assert.ok(stdout.includes(notes.cursor) && stdout.includes(notes.gemini));
+    assert.ok(!(await run("codex", "--yes")).stdout.includes("Cursor"));
+    assert.equal((await json("cursor", "--dry-run")).clients[0].note, notes.cursor);
   });
 
   it("does not guess at an older entry it cannot rewrite", async () => {

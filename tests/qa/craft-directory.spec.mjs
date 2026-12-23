@@ -1,11 +1,11 @@
 import { test, expect } from "./fixture.mjs";
 import { websiteApps } from "../../src/website.js";
 
-test("@craft All tools has six direct links and no search shortcuts", async ({ page }) => {
+test("@craft All tools has direct links for every tool and no search shortcuts", async ({ page }) => {
   await page.goto("/tools");
   await expect(page.locator("input, #tool-data, .filters")).toHaveCount(0);
   const cards = page.locator("#tools a.tool");
-  await expect(cards).toHaveCount(6);
+  await expect(cards).toHaveCount(Object.keys(websiteApps).length);
   await cards.first().focus();
   await page.keyboard.press("/");
   await expect(cards.first()).toBeFocused();
@@ -15,5 +15,5 @@ test("@craft All tools has six direct links and no search shortcuts", async ({ p
     await expect(cards.nth(index)).toHaveAttribute("href", "/" + id);
   }
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/edit-video$/);
+  await expect(page).toHaveURL(/\/reframe-video$/);
 });

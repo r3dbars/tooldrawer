@@ -2,6 +2,7 @@
 // "ums" and one long pause, over a picture of someone at a microphone. Both come
 // from files the site already serves, so there is no separate clip to download.
 import { assetBase } from "../asset-base.js";
+import { resampleMono } from "../mono.js";
 
 const RATE = 24000, FPS = 24, WIDTH = 960, HEIGHT = 540;
 const SPEECH = "/examples/speech/v1/af_heart-draft.mp3", PICTURE = "/examples/podcast.webp";
@@ -123,36 +124,31 @@ function draw(g, picture, pcm, time, length) {
   }
 }
 
-export async function sampleVideo(ctx) {
+export async function sampleVideo(ctx, captions = false) {
   const { signal } = ctx;
   const [media, bytes, image] = await Promise.all([
     import("mediabunny"),
-    load(SPEECH, signal).then((res) => res.arrayBuffer()),
+    load(captions ? "/examples/podcast.mp3" : SPEECH, signal).then((res) => res.arrayBuffer()),
     load(PICTURE, signal).then((res) => res.blob()),
   ]);
   signal.throwIfAborted();
   const { Output, BufferTarget, Mp4OutputFormat, WebMOutputFormat, CanvasSource, AudioBufferSource, canEncodeVideo, canEncodeAudio } = media;
 
   const decoded = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(bytes);
-  const { pcm } = sampleTrack(trimPadding(decoded.getChannelData(0)));
+  const data = decoded.getChannelData(0);
+  const pcm = captions ? data : sampleTrack(trimPadding(data)).pcm;
   const length = pcm.length / RATE;
   // Browsers only write AAC at 44.1 or 48 kHz.
-  const mixer = new OfflineAudioContext(1, Math.round(length * 48000), 48000);
-  const player = mixer.createBufferSource();
-  player.buffer = mixer.createBuffer(1, pcm.length, RATE);
-  player.buffer.copyToChannel(pcm, 0);
-  player.connect(mixer.destination);
-  player.start();
-  const sound = await mixer.startRendering();
+  const sound = await resampleMono(pcm, RATE, 48000);
   signal.throwIfAborted();
 
-  const size = { width: WIDTH, height: HEIGHT }, voice = { numberOfChannels: 1, sampleRate: 48000 };
+  const size = captions ? { width: 540, height: 960 } : { width: WIDTH, height: HEIGHT }, voice = { numberOfChannels: 1, sampleRate: 48000 };
   const mp4 = await canEncodeVideo("avc", size) && await canEncodeAudio("aac", voice);
   if (!mp4 && !(await canEncodeVideo("vp8", size) && await canEncodeAudio("opus", voice))) throw failed("not_supported");
 
   const canvas = document.createElement("canvas");
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
+  canvas.width = size.width;
+  canvas.height = size.height;
   const g = canvas.getContext("2d", { alpha: false });
   if (!g) throw failed("out_of_memory");
   const picture = await createImageBitmap(image);
@@ -169,7 +165,8 @@ export async function sampleVideo(ctx) {
       (async () => {
         for (let i = 0; i < frames; i++) {
           signal.throwIfAborted();
-          draw(g, picture, pcm, i / FPS, length);
+          if (captions) g.drawImage(picture, 216, 0, 619, 1100, 0, 0, size.width, size.height);
+          else draw(g, picture, pcm, i / FPS, length);
           await video.add(i / FPS, 1 / FPS);
           if (i % FPS === 0) ctx.status("Opening example…", i / frames);
         }

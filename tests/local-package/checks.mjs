@@ -91,12 +91,15 @@ function bundleProblems(files, pkg) {
   return problems;
 }
 
-// Edit Video's browser code, built by the package's prepack step. Git ignores it,
+// The video tools' browser code, built by the package's prepack step. Git ignores it,
 // so a pack that skipped the build would ship a tool that cannot start.
 const VIDEO_RUNTIME = "src/video-runtime/";
 const VIDEO_WASM = "ort-wasm-simd-threaded.wasm";
+const VIDEO_JSPI_WASM = "ort-wasm-simd-threaded.jspi.wasm";
 export const VIDEO_RUNTIME_FILES = Object.freeze([
   "agent.js", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", VIDEO_WASM,
+  "ort.webgpu.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", VIDEO_JSPI_WASM,
+  "reframe-agent.js", "reframe-worker.js",
 ]);
 const NOTICE_FILE = /^[^/]+\.txt$/;
 // Whose code is inside, and the words that show its notice and its license text came along.
@@ -104,21 +107,30 @@ const VIDEO_NOTICES = [
   ["Transformers.js", /transformers\.js/i, /Apache License\s+Version 2\.0/],
   ["ONNX Runtime", /onnx ?runtime/i, /Permission is hereby granted, free of charge/],
   ["Mediabunny", /mediabunny/i, /Mozilla Public License Version 2\.0/],
+  ["the Reframe Video models", /^Reframe Video: model and library notices/m, /Copyright \(c\) \d{4}/],
 ];
-// The only file allowed past the usual size limit. 14.8 MB with onnxruntime-web in December 2026.
-const LARGE_FILES = new Map([[VIDEO_RUNTIME + VIDEO_WASM, 16 * 1024 * 1024]]);
+// The only files allowed past the usual size limit. 14.8 MB WASM + 17.9 MB JSPI WebGPU WASM in onnxruntime-web 1.31.1.
+const LARGE_FILES = new Map([
+  [VIDEO_RUNTIME + VIDEO_WASM, 16 * 1024 * 1024],
+  [VIDEO_RUNTIME + VIDEO_JSPI_WASM, 20 * 1024 * 1024],
+]);
+// The whole package as downloaded. Every install of ToolDrawer pays this, also for the
+// people who never touch a video. The two WASM files above are most of it.
+export const MAX_TARBALL_BYTES = 15 * 1024 * 1024;
 
 function videoRuntimeProblems(files) {
   const names = [...files.keys()].filter((path) => path.startsWith(VIDEO_RUNTIME)).map((path) => path.slice(VIDEO_RUNTIME.length));
-  if (!names.length && !files.has("src/tools/edit-video.mjs")) return [];
+  if (!names.length && !["edit-video", "reframe-video"].some((tool) => files.has(`src/tools/${tool}.mjs`))) return [];
   const problems = VIDEO_RUNTIME_FILES.filter((name) => !names.includes(name))
-    .map((name) => `${VIDEO_RUNTIME}${name} is missing. Build the Edit Video runtime before packing.`);
+    .map((name) => `${VIDEO_RUNTIME}${name} is missing. Build the video runtime before packing.`);
   for (const name of names) {
-    if (!VIDEO_RUNTIME_FILES.includes(name) && !NOTICE_FILE.test(name)) problems.push(`${VIDEO_RUNTIME}${name} is not part of the Edit Video runtime.`);
+    if (!VIDEO_RUNTIME_FILES.includes(name) && !NOTICE_FILE.test(name)) problems.push(`${VIDEO_RUNTIME}${name} is not part of the video runtime.`);
     else if (!files.get(VIDEO_RUNTIME + name).size) problems.push(`${VIDEO_RUNTIME}${name} is empty.`);
   }
-  const wasm = files.get(VIDEO_RUNTIME + VIDEO_WASM);
-  if (wasm?.size && wasm.data.toString("latin1", 0, 4) !== "\0asm") problems.push(`${VIDEO_RUNTIME}${VIDEO_WASM} is not WebAssembly.`);
+  for (const name of [VIDEO_WASM, VIDEO_JSPI_WASM]) {
+    const wasm = files.get(VIDEO_RUNTIME + name);
+    if (wasm?.size && wasm.data.toString("latin1", 0, 4) !== "\0asm") problems.push(`${VIDEO_RUNTIME}${name} is not WebAssembly.`);
+  }
   const notices = names.filter((name) => NOTICE_FILE.test(name)).map((name) => files.get(VIDEO_RUNTIME + name).data.toString("utf8")).join("\n");
   for (const [project, mention, text] of VIDEO_NOTICES) {
     if (!mention.test(notices)) problems.push(`${VIDEO_RUNTIME} has no license notice for ${project}.`);
@@ -129,8 +141,9 @@ function videoRuntimeProblems(files) {
 
 // Returns a list of problems with a packed package. Each problem is a short
 // sentence a release reviewer can act on.
-export function tarballProblems(entries, { maxFileBytes = 1024 * 1024 } = {}) {
-  const problems = [];
+// `packedBytes` is the size of the .tgz itself, when the caller has it.
+export function tarballProblems(entries, { maxFileBytes = 1024 * 1024, packedBytes = 0 } = {}) {
+  const problems = packedBytes > MAX_TARBALL_BYTES ? [`The tarball is ${packedBytes} bytes, over the ${MAX_TARBALL_BYTES}-byte limit.`] : [];
   const files = new Map();
   for (const entry of entries) {
     if (entry.type !== "file") continue;
@@ -307,6 +320,7 @@ export const DEFAULT_BUDGETS = Object.freeze({
   "clean-audio.cli": 6000,
   "clean-audio.rtf": 1,
   "edit-video.cli": 180000, // an 11-second video; starts Chrome and loads 579 MB of models
+  "reframe-video.cli": 90000, // the same video; starts Chrome and loads 23 MB of models
   "ocr.cli": 10000,
   "redact.text.cli": 1500,
   "redact.image.cli": 15000,

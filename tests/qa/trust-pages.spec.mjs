@@ -67,9 +67,9 @@ test("@site @desktop docs copy the local agent commands and link the Glama listi
   await page.setViewportSize({ width: 1280, height: 900 });
   // The link names a closed topic, and the page opens it.
   await page.goto("/docs#coding-agents");
-  const local = page.locator("#coding-agents ~ .codebox code");
-  await expect(local.first()).toContainText(LOCAL_MCP_COMMAND);
-  const button = page.locator("#coding-agents ~ .codebox .copy").first();
+  const local = page.locator("#coding-agents ~ .codebox").filter({ hasText: LOCAL_MCP_COMMAND }).first();
+  await expect(local.locator("code")).toContainText(LOCAL_MCP_COMMAND);
+  const button = local.locator(".copy");
   await button.click();
   await expect(button).toHaveText("Copied");
   expect(await page.evaluate(() => window.copied)).toContain(LOCAL_MCP_COMMAND);

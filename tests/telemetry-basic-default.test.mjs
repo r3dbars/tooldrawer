@@ -41,7 +41,7 @@ test("the basic contract is exactly this list", () => {
   const known = new Set([...Object.keys(eventSchema.options), ...Object.keys(eventSchema.numeric), ...eventSchema.binary,
     "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "load", "app_build", "call_id"]);
   for (const k of BASIC_FIELD_SET) assert.ok(known.has(k), k);
-  assert.equal(LIVE.length, 6, "the live catalog loads");
+  assert.equal(LIVE.length, 8, "the live catalog loads");
 });
 
 const storage = () => {

@@ -16,7 +16,7 @@
 // checks that instead. Production cannot be broken on purpose, so each mutation serves a broken copy
 // of the live tag locally and expects a failure.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, cpSync, existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import os from "node:os";
@@ -40,7 +40,11 @@ function checkoutAt(root, sha, label, edits = []) {
   git(root, "worktree", "add", "--detach", "--quiet", dir, sha);
   try {
     const nm = join(root, "node_modules");
-    if (existsSync(nm)) symlinkSync(realpathSync(nm), join(dir, "node_modules"));
+    // A symlink outside the checkout changes Bun's module order, local names
+    // and chunk hashes. Build with the same layout as the release checkout.
+    if (existsSync(nm)) cpSync(realpathSync(nm), join(dir, "node_modules"), {
+      recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE,
+    });
     for (const e of edits) {
       const file = join(dir, e.file);
       const text = readFileSync(file, "utf8");

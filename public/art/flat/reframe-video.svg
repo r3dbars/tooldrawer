@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Reframe Video">
+  <rect fill="#309DE3" x="8" y="40" width="164" height="96" rx="20"/>
+  <circle fill="#FFFFFF" cx="46" cy="74" r="13"/>
+  <path fill="#FFFFFF" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round" d="M25 116a21 21 0 0 1 42 0Z"/>
+  <rect fill="#FF591F" stroke="#FFFFFF" stroke-width="7" x="82" y="14" width="76" height="148" rx="20"/>
+  <circle fill="#FFFFFF" cx="120" cy="70" r="16"/>
+  <path fill="#FFFFFF" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" d="M96 122a24 24 0 0 1 48 0Z"/>
+</svg>

@@ -165,5 +165,6 @@ test("the benchmark runs the panel's own analysis and edits", () => {
   assert.match(panel, /edits\.shortenPauses\(\)/);
   assert.match(read("src/tools/edit-video/analyze.js"), /\/edit-video-runtime\/worker\.js/);
   // A default run must not start the large download.
-  assert.match(run, /const BY_NAME = \{ "edit-video"/);
+  assert.match(run, /const BY_NAME = \{[^}]*"edit-video"/);
+  assert.match(run, /const BY_NAME = \{[^}]*"add-captions"/);
 });

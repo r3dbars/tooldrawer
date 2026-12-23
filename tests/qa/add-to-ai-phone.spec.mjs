@@ -23,6 +23,36 @@ const reachable = locator => locator.evaluate(el => {
 });
 
 for (const [width, height] of [[320, 568], [390, 844]]) {
+  test(`@mobile @connect blocked Copy selects and reveals the whole command at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/voice#add-chatgpt");
+    await page.evaluate(() => {
+      const write = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = async text => {
+        if (!window.allowCopy) throw new DOMException("", "NotAllowedError");
+        return write(text);
+      };
+      document.execCommand = () => false;
+    });
+    const modal = page.locator("#addModal");
+    await modal.getByText("Coding agents", { exact: true }).click();
+    for (const { id, cmd } of AGENT_COMMANDS) {
+      const key = modal.locator(`[data-copy="${id}"]`);
+      const row = modal.locator(".cli-row").filter({ has: page.locator(`[data-copy="${id}"]`) });
+      await key.click();
+      await expect(row.getByRole("status")).toContainText("Copy blocked");
+      await expect(row).toBeInViewport({ ratio: 1 });
+      await expect(row.locator("code")).toBeFocused();
+      expect(await page.evaluate(() => getSelection().toString())).toBe(cmd);
+      expect(await row.locator("code").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    await page.evaluate(() => { window.allowCopy = true; });
+    await modal.locator(".cli-row button").last().click();
+    await expect(modal.locator(".cli-row .l-done").last()).toBeVisible();
+    expect(await page.evaluate(() => window.copied)).toBe(AGENT_COMMANDS.at(-1).cmd);
+    await expect(modal.getByText(/Copy blocked/)).toHaveCount(0);
+  });
+
   test(`@mobile @connect a tool's Add dialog keeps Close, steps and Copy keys usable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/voice#add-chatgpt");

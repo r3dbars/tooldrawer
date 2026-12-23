@@ -1,10 +1,20 @@
 // The production proof compares served bodies byte for byte, except for the build-path chunk id.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalize, linkedPaths, fetchable, sha256 } from "../scripts/proof/lib/served.mjs";
+import { normalize, linkedPaths, fetchable, sha256, chunkPaths } from "../scripts/proof/lib/served.mjs";
 import { loadProofs } from "../scripts/proof/run.mjs";
 
 const b = s => Buffer.from(s);
+
+test("production proof requests all static chunks and still understands inline builds", () => {
+  const paths = Object.freeze(["/panel-2.js", "/chunk-1.js"]);
+  const expected = ["/chunk-1.js", "/panel-2.js"];
+  assert.deepEqual(chunkPaths({ CHUNK_PATHS: paths }), expected);
+  assert.deepEqual(chunkPaths({ CHUNKS: { "/panel-2.js": "panel", "/chunk-1.js": "code" }}), expected);
+  for (const bad of [{}, { CHUNK_PATHS: [] }, { CHUNKS: {} }, { CHUNK_PATHS: ["bad"] }]) {
+    assert.throws(() => chunkPaths(bad), /chunk paths/i);
+  }
+});
 
 test("normalize replaces only the build-path entry id and the versions derived from it", () => {
   const a = 'var X;t(import.meta.url,["v4vbyp0s",_c,"bf5kfy7z"]);src="/panel.js?v=13da571b82aa" href="/in-chat/page.js?v=d81ded68556c" href="/tools.css?v=0123456789ab"';
@@ -42,4 +52,12 @@ test("the production and panel-outcome proofs load with mutations", async () => 
   assert.ok(ids.production.mutations.length >= 4 && ids.production.mutations.every(m => m.env?.PROOF_SITE === "local" && m.serve));
   assert.deepEqual(ids["panel-outcome"].needs, ["slot"]);
   assert.ok(ids["panel-outcome"].mutations.every(m => m.patch?.length));
+});
+
+test("relative imports in stored bundles resolve from the URL the browser loads", () => {
+  const script = b('import { x } from "./chunk-abcdefgh.js"');
+  const storage = "/static/deadbeef1234/tools.js";
+  const assets = { "/tools.js": { file: storage } };
+  assert.deepEqual(linkedPaths(script, storage, assets), ["/chunk-abcdefgh.js"]);
+  assert.deepEqual(linkedPaths(script, "/other/entry.js", assets), ["/other/chunk-abcdefgh.js"]);
 });

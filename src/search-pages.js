@@ -326,7 +326,7 @@ export const SEARCH_PAGES = [
       {
         h: "Try it on a clip with two ums",
         steps: [
-          "Open [Edit Video with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
+          "Open [Remove Fillers &amp; Pauses with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
           "Choose Clean up video to remove fillers and shorten pauses. The removed parts are crossed out and the new length appears above the transcript.",
           "Press Play. Check that “but I need two more days” still starts cleanly after the cut. Then choose Save video.",
         ],
@@ -352,7 +352,7 @@ export const SEARCH_PAGES = [
           `The models download once, about ${DOWNLOAD_SIZE["edit-video"]}. Use Wi-Fi. Your browser keeps them for next time.`,
           "The words are read on your processor. A long video takes a while, so keep the tab open and the computer plugged in.",
           "Use Chrome on a computer. We have not tested it on phones yet, so don’t start the download on one. A browser without video encoding cannot save the result.",
-          "It only removes parts. Captions, music, zooms and transitions need a video editor.",
+          "It only removes parts. For captions, open the saved copy in [Add Captions](/add-captions).",
         ],
       },
     ],
@@ -363,6 +363,79 @@ export const SEARCH_PAGES = [
       { q: "Can I only clean up the sound?", a: "Yes. [Clean Up Audio](/clean-audio) reduces steady noise and saves a WAV without changing the picture." },
     ],
     related: ["/remove-background-noise", "/video-dialogue"],
+  },
+  {
+    path: "/horizontal-to-vertical-video",
+    tool: "reframe-video",
+    title: "Turn a Horizontal Video Vertical Free, 9:16 | ToolDrawer",
+    description:
+      "Crop a 16:9 video to 9:16 without losing the person talking. The frame moves to whoever is speaking, and you can change any scene. Nothing is uploaded.",
+    h1: "Turn a horizontal video vertical",
+    lede: "A plain centre crop cuts people out when they sit to one side. This one finds the faces, works out who is talking and moves the frame to them. You check it before you save.",
+    sections: [
+      {
+        h: "See it on two people talking",
+        steps: [
+          "Open [Reframe Video with the sample](/reframe-video#example) and choose the sample. Your browser draws a person on each side and gives them [this voice](/examples/speech/v1/af_heart-draft.mp3) and [this one](/examples/speech/v1/am_michael-draft.mp3).",
+          "Press Play and watch the frame change sides when the other voice starts.",
+          "Switch to Split screen to stack both people, then to Whole picture to see all of the wide clip over a blurred copy.",
+        ],
+      },
+      {
+        h: "Choose a layout for each scene",
+        list: [
+          "Follow speaker suits interviews, podcasts and calls where one person talks at a time.",
+          "Split screen suits a quick back-and-forth between two faces. A scene that shows one person keeps following them.",
+          "Whole picture suits slides, screen recordings and wide views, where cropping would cut off words or edges.",
+        ],
+      },
+      {
+        h: "What a crop does to the picture",
+        p: [
+          "A 9:16 frame taken from a 16:9 video keeps about a third of its width. A 1920 × 1080 original leaves a strip 608 pixels wide, which is then enlarged to 1080. It will look softer than the original.",
+          "A 3840 × 2160 original leaves 1215 pixels, so nothing has to be enlarged. If your camera can film in 4K and you plan to post upright, use it.",
+        ],
+      },
+      {
+        h: "Check these before you post",
+        list: [
+          "Two people talking at once, laughter off camera, and faces turned away. These are where the wrong person is most likely to be followed.",
+          "Text burned into the original. A crop can slice through a name or a logo near the edge.",
+          "The first second after each cut. Step through them with the cut keys.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Does it shorten the video or pick the best part?", a: "No. The vertical copy runs as long as the original. Trim it before or after in another app, or cut words first in [Remove Fillers & Pauses](/edit-video)." },
+      { q: "What size is the file?", a: "Normally an MP4 at 1080 × 1920 from a 1080p or larger video, and 720 × 1280 from a 720p one. A browser that can’t make an MP4 saves a WebM." },
+      { q: "Can it go from vertical to horizontal?", a: "No. It only takes videos that are wider than 9:16." },
+    ],
+    related: ["/remove-filler-words"],
+  },
+  {
+    path: "/word-by-word-captions",
+    tool: "add-captions",
+    title: "Add Word-by-Word Captions to a Video | ToolDrawer",
+    description: "Make a video readable with the sound off. Highlight the current word or show one word at a time. Save a copy with the captions on the picture.",
+    h1: "Show each word as it’s spoken",
+    lede: "Choose a video with English speech in Chrome on a computer. Your browser finds each word and when it starts. Pick a style while the clip plays.",
+    sections: [
+      { h: "Check a line in the sample", steps: [
+        "Choose Try a sample and press Play to hear [the podcast clip](/examples/podcast.mp3). Watch for the word “podcast” and the pause after “closet.”",
+        "Switch from One word to Highlight. Read the sentence with the sound off. If it goes by too quickly, try Classic to keep a phrase in view.",
+        "Open Edit text and type directly in a line. Press its timestamp to hear the line again. Check names and numbers before saving.",
+      ] },
+      { h: "Keep a copy with captions", steps: [
+        "Press Save video. The browser writes the text onto the picture and keeps the sound. This can take a while for a long recording.",
+        "Open the saved MP4 or WebM in another player. Look at the last line and check that the words still match the voice.",
+        "For subtitles viewers can switch off, make a [separate SRT file](/local-subtitles) instead.",
+      ] },
+    ],
+    faq: [
+      { q: "Do I have to transcribe again to change the color?", a: "No. Pick another color while the preview is open and save a second copy." },
+      { q: "Should I cut the video first?", a: "Yes. Save the shorter copy from [Remove Fillers &amp; Pauses](/edit-video) and caption that copy so the words follow the new timing." },
+    ],
+    related: ["/remove-filler-words", "/local-subtitles"],
   },
   ...workflowPages(),
 ];
@@ -394,6 +467,7 @@ function workflowPages() {
     cutout: "/remove-background",
     upscale: "/upscale-small-image",
     "edit-video": "/remove-filler-words",
+    "reframe-video": "/horizontal-to-vertical-video",
   };
   const guides = {
     "/podcast-intro": {
@@ -681,12 +755,12 @@ function workflowPages() {
         { h: "Mistakes you can hear", list: [
           "A missing word: “I left the book on table.”",
           "A real word in the wrong place: “Fill in the from.”",
-          "A misspelling. “Recieve” comes out garbled or spelled letter by letter, so it stands out.",
           "A sentence that runs too long. You notice when the voice never seems to stop.",
         ] },
         { h: "Mistakes you cannot", list: [
           "“Their”, “there” and “they're”. A listener can tell them apart only from the sentence.",
           "“Its” and “it's”, “to” and “too”.",
+          "Some misspellings. The voice can pronounce “recieve” just like “receive”.",
           "Wrong capital letters and most punctuation. Use a spell checker for these.",
         ] },
         { h: "Get through a page", steps: [

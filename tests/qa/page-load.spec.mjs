@@ -3,7 +3,7 @@ import { test, expect } from "./fixture.mjs";
 // What a page does between its first paint and a ready tool. Scripts are held back until
 // the server's HTML has painted, so the result does not depend on the machine's speed.
 // The byte budget for the same pages is in tests/size-budget.test.mjs.
-const PAGES = ["/voice", "/transcribe", "/clean-audio", "/cutout", "/upscale", "/edit-video", "/remove-background", "/clean-voice-memo", "/", "/install"];
+const PAGES = ["/voice", "/transcribe", "/clean-audio", "/cutout", "/upscale", "/edit-video", "/add-captions", "/reframe-video", "/remove-background", "/clean-voice-memo", "/", "/install"];
 
 for (const [size, viewport] of Object.entries({ phone: { width: 412, height: 823 }, "small phone": { width: 320, height: 568 }, desktop: { width: 1350, height: 940 } })) {
   test(`@site @mobile nothing jumps while a page loads on a ${size}`, { tag: "@required" }, async ({ page }) => {

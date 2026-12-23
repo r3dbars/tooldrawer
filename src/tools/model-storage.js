@@ -1,9 +1,12 @@
-// Decimal MB, matching the transfer meter. Count the whole initial download,
-// including extra runtime files. Unknown sizes always require permission.
+// Decimal MB sent over the network for the whole first download, including the
+// Upscaler's runtime. The transfer meter counts unpacked bytes, and says so.
+// Unknown sizes always require permission.
 export const downloadMB = {
   kokoro: 35, kitten08: 28, kitten: 24, phonon: 65,
-  transcribe: 21, cutout: 30, "clean-audio": 3.2, upscale: 17,
+  transcribe: 21, cutout: 30, "clean-audio": 3.2, upscale: 8,
+  "add-captions": 547,
   "edit-video": 580,
+  "reframe-video": 23,
 };
 
 export function requiresPermission(mb) {
@@ -20,12 +23,15 @@ export function deferModel(key) {
   try { localStorage.setItem(preference(key), "1"); } catch {}
 }
 
-// Too large to fetch before someone has chosen a file, on any connection.
-const onFirstUse = new Set(["edit-video"]);
+// Nothing loads by itself on these, not even a saved copy: its runtime may
+// have left the browser's cache.
+export const slow = connection => !!connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType);
+
+// Too large or multi-file to fetch before someone has chosen a file, on any connection.
+const onFirstUse = new Set(["edit-video", "reframe-video"]);
 
 export function automatic(key, connection, online = true) {
-  if (onFirstUse.has(key) || manual.has(key) || !online || requiresPermission(downloadMB[key]) ||
-      connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType)) return false;
+  if (onFirstUse.has(key) || manual.has(key) || !online || requiresPermission(downloadMB[key]) || slow(connection)) return false;
   try { return localStorage.getItem(preference(key)) !== "1"; }
   catch { return true; }
 }
@@ -41,7 +47,9 @@ export function allowDownload(key) {
 }
 
 export const compactBucket = "tooldrawer-compact-v1";
-// Only Edit Video files live here, so removing its model deletes the bucket.
+// Both video tools share the speech model in this bucket.
 export const videoBucket = "td-edit-video-v1";
+// The same for Reframe Video. src/tools/reframe-video/assets.js fills it.
+export const reframeBucket = "td-reframe-video-v1";
 export const noisePath = "/models/rnnoise/";
 export const noiseKey = hash => location.origin + noisePath + hash;

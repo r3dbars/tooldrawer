@@ -285,16 +285,22 @@ describe("tooldrawer end-to-end verification", () => {
   it("2. transcribe (Moonshine Tiny): round-trips the Kokoro WAV to text, segments, SRT, and VTT", async () => {
     assert.ok(kiteWavParsed, "speak test must produce kite.wav first");
     const srtPath = path.join(tmpDir, "kite.srt");
+    const args = ["transcribe", kiteWavPath, "--format", "srt", "-o", srtPath, "--json"];
 
-    const res = await runCliJson([
-      "transcribe",
-      kiteWavPath,
-      "--format",
-      "srt",
-      "-o",
-      srtPath,
-      "--json",
-    ]);
+    // Saved: a short receipt that says where the words are, not what they are.
+    const receipt = await runCliJson(args);
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.tool, "transcribe");
+    assert.equal(receipt.path, srtPath);
+    assert.ok(receipt.wordCount >= 5, `wordCount ${receipt.wordCount}`);
+    assert.ok(receipt.segmentCount >= 1, `segmentCount ${receipt.segmentCount}`);
+    for (const key of ["text", "segments", "srt", "vtt"]) assert.ok(!(key in receipt), `receipt holds ${key}`);
+    const written = await readFile(srtPath);
+    assert.equal(receipt.bytes, written.length);
+    assert.equal(receipt.sha256, sha256Hex(written));
+
+    // --full adds the transcript to the same reply.
+    const res = await runCliJson([...args, "--overwrite", "--full"]);
 
     assert.equal(res.ok, true);
     assert.equal(res.tool, "transcribe");
@@ -303,6 +309,7 @@ describe("tooldrawer end-to-end verification", () => {
     assert.match(res.text, /dunes/i, `Transcript should contain "dunes": ${res.text}`);
 
     assert.ok(Array.isArray(res.segments) && res.segments.length >= 1, "segments must be non-empty");
+    assert.equal(res.segments.length, receipt.segmentCount);
     for (const seg of res.segments) {
       assert.equal(typeof seg.start, "number");
       assert.equal(typeof seg.end, "number");
@@ -324,6 +331,27 @@ describe("tooldrawer end-to-end verification", () => {
     const savedSrt = await readFile(srtPath, "utf8");
     assert.match(savedSrt, /\d{2}:\d{2}:\d{2},\d{3}\s+-->\s+\d{2}:\d{2}:\d{2},\d{3}/);
     assert.match(savedSrt, /kite/i);
+  });
+
+  it("keeps the script spelling and pairs each subtitle with the chosen voice on resume", async () => {
+    const script = path.join(tmpDir, "part 1.txt");
+    const text = "The blue plane was ready for the trip.";
+    await writeFile(script, text);
+    const run = voice => runCliJson(["--json", "batch", script, "--steps", "speak,transcribe",
+      "--voice", voice, "--format", "vtt", "-o", path.join(tmpDir, "narrated")]);
+    const first = await run("Emma");
+    assert.equal(first.succeeded, 1);
+    assert.ok(!JSON.stringify(first).includes(text));
+    const manifest = JSON.parse(await readFile(first.manifestPath, "utf8"));
+    const [wav, cues] = manifest.items[0].outputs;
+    assert.equal(wav.facts.voice, "bf_emma");
+    assert.equal(cues.path, wav.path.replace(/\.wav$/, ".vtt"));
+    const vtt = await readFile(cues.path, "utf8");
+    assert.equal(sha256Hex(Buffer.from(vtt)), cues.sha256);
+    assert.ok(vtt.startsWith("WEBVTT") && vtt.trim().endsWith(text));
+    assert.equal((await run("bf_emma")).skipped, 1);
+    assert.equal((await run("Heart")).skipped, 0);
+    assert.equal(await readFile(cues.path, "utf8"), vtt);
   });
 
   it("2b. transcribe hears speech that starts after a few seconds of room noise", async () => {

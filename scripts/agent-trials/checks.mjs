@@ -81,15 +81,17 @@ export function lastCueEnd(text) {
 
 // Pure check on an edited video. Durations are in seconds. cueEnd is the last subtitle's end, for
 // tasks that also ask for subtitles: ones made from the original run past the end of the edit.
-// Recall is strict because a plain trim of the sample to the right length still keeps 77% of its words.
-export function videoCheck({ streams, before, after, recall, cueEnd }, c) {
+// `shape` is "9:16" for a vertical result. Recall is strict because a plain trim of the sample to the right length still keeps 77% of its words.
+export function videoCheck({ streams, before, after, recall, cueEnd, width, height }, c) {
   const removed = before - after;
   const both = streams.includes("video") && streams.includes("audio");
   const lengthOk = removed >= c.shorterBySec && (c.maxShorterBySec == null || removed <= c.maxShorterBySec);
+  // A pixel of rounding is fine.
+  const shapeOk = !c.shape || Math.abs(width - height * 9 / 16) <= 1;
   const cuesOk = !c.subtitles || (cueEnd != null && cueEnd > 0 && cueEnd <= after + 0.25);
   return {
-    passed: both && lengthOk && recall >= (c.minRecall ?? 0.85) && cuesOk,
-    detail: { streams: streams.length, removed_s: +removed.toFixed(2), recall: +recall.toFixed(3), ...(c.subtitles && { cue_end_s: cueEnd }) },
+    passed: both && lengthOk && recall >= (c.minRecall ?? 0.85) && shapeOk && cuesOk,
+    detail: { streams: streams.length, removed_s: +removed.toFixed(2), recall: +recall.toFixed(3), ...(c.shape && { width, height }), ...(c.subtitles && { cue_end_s: cueEnd }) },
   };
 }
 
@@ -133,8 +135,11 @@ function cliJson(args, env) {
 }
 
 function probe(path) {
-  const out = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of", "json", path], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
-  return { streams: out.streams.map(s => s.codec_type), duration: Number(out.format.duration) };
+  const out = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:stream_side_data=rotation:format=duration", "-of", "json", path], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+  const picture = out.streams.find(s => s.codec_type === "video") ?? {}, size = [picture.width, picture.height];
+  // A phone's upright recording is stored on its side, with a note to turn it.
+  if (picture.side_data_list?.some(s => Math.abs(s.rotation) % 180 === 90)) size.reverse();
+  return { streams: out.streams.map(s => s.codec_type), duration: Number(out.format.duration), width: size[0], height: size[1] };
 }
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -244,7 +249,7 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
       if (!subs.passed) return { passed: false, detail: { reason: "subtitles", ...subs.detail } };
       cueEnd = lastCueEnd(text);
     }
-    return videoCheck({ streams: after.streams, before: before.duration, after: after.duration, recall: heard.ok ? wordRecall(ref, heard.text || "") : 0, cueEnd }, c);
+    return videoCheck({ streams: after.streams, before: before.duration, after: after.duration, recall: heard.ok ? wordRecall(ref, heard.text || "") : 0, cueEnd, width: after.width, height: after.height }, c);
   }
   if (c.type === "clean") {
     const out = readWav(readFileSync(path)), inp = readWav(readFileSync(join(fixtures, c.fixture)));

@@ -38,7 +38,7 @@ const source = file && resolve(file);
 if (job !== "narration" && (!source || !statSync(source).isFile())) throw Error("Choose an input file.");
 mkdirSync(folder);
 function run(...args) {
-  execFileSync("npx", ["-y", "--package=tooldrawer@0.6.0", "tooldrawer", ...args], { cwd: folder, stdio: "inherit" });
+  execFileSync("npx", ["-y", "--package=tooldrawer@latest", "tooldrawer", ...args], { cwd: folder, stdio: "inherit" });
 }
 function read(name) { return readFileSync(resolve(folder, name)); }
 function wav(name) {

@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.r3dbars/tooldrawer",
   "title": "ToolDrawer",
-  "description": "On-device AI tools for voiceovers, transcripts, audio cleanup, background removal and upscaling.",
-  "version": "0.8.1",
+  "description": "On-device voiceovers, transcripts, audio cleanup, background removal, upscaling, captions and video.",
+  "version": "0.9.0",
   "repository": {
     "url": "https://github.com/r3dbars/tooldrawer",
     "source": "github"
@@ -51,7 +51,7 @@
     {
       "registryType": "npm",
       "identifier": "tooldrawer",
-      "version": "0.8.1",
+      "version": "0.9.0",
       "transport": {
         "type": "stdio"
       },

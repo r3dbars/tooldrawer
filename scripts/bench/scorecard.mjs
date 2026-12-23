@@ -11,10 +11,12 @@ import { loadBudgets, SWAP_MIN_GAIN } from "../loop/budgets.mjs";
 import { compareGroup, FAILING } from "../loop/score-cli.mjs";
 import { AUDIO_SCORECARD } from "./tasks/audio-refs.mjs";
 import { EDIT_VIDEO_SCORECARD } from "./tasks/edit-video-refs.mjs";
+import { REFRAME_VIDEO_SCORECARD } from "./tasks/reframe-video-refs.mjs";
 
 // Tool quality tasks: one short summary per case, "case value / case value".
 const pct = v => (100 * v).toFixed(1) + "%";
 const TOOL_TASKS = {
+  "add-captions": ["Word error rate and mean edge error", s => pct(s.wer) + " / " + Math.round(s.edgeMs) + " ms"],
   caption: ["Word p95 ms", s => (s.p95Ms == null ? "—" : Math.round(s.p95Ms)) + " (match " + pct(s.matchRate) + ")"],
   spreadsheet: ["Cell F1", s => pct(s.f1) + " (exact rows " + pct(s.exactRowRate) + ")"],
   "missing-receipts": ["Field F1", s => pct(s.f1)],
@@ -55,6 +57,7 @@ const TOOL_TASKS = {
   redact: ["Spans hidden", s => s.hidden + "/" + s.spans + " (precision " + pct(s.wordPrecision) + ", legible " + s.legible + ")"],
   ...AUDIO_SCORECARD,
   ...EDIT_VIDEO_SCORECARD,
+  ...REFRAME_VIDEO_SCORECARD,
 };
 const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr", ...Object.keys(TOOL_TASKS)]);
 const BAD_ID_RE = /[|\r\n]/;

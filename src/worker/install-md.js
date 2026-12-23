@@ -6,7 +6,7 @@ import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../setup-prompt.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import { localRecipes } from "./discovery.js";
 
-export const INSTALL_LEDE = "ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal and image upscaling, with no account or API key.";
+export const INSTALL_LEDE = "ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal, image upscaling and video reframing. No account or API key needed.";
 const RESULTS = {
   voice: "WAV voiceover",
   transcribe: "English transcript",
@@ -14,17 +14,20 @@ const RESULTS = {
   cutout: "Transparent PNG",
   upscale: "Larger PNG",
   "edit-video": "Video without the ums and long pauses",
+  "add-captions": "Video with permanent captions",
+  "reframe-video": "Vertical video that follows the speaker",
 };
-// In the source but not in the npm package these pages install. Empty this once npm has the command,
-// and update the table and note in public/install.html with it.
-export const NOT_ON_NPM = ["edit-video"];
+// In the source but not in the npm package these pages install. When a tool is added here or removed,
+// update the table and notes in public/install.html with it.
+export const NOT_ON_NPM = [];
 export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
   const tool = TOOLS_CATALOG.find(t => t.id === id);
   return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: NOT_ON_NPM.includes(id) ? null : localRecipes[id]?.call.name ?? null };
 });
 // A tool the npm package has no command for.
 const NO_LOCAL = "No local command";
-export const VIDEO_NOTE = "Edit Video needs Chrome on a computer. Its local command isn’t in the npm package yet, so open it in chat or on the website.";
+export const VIDEO_NOTE = "Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses only and downloads about 580 MB on first use. Use a Mac or Windows computer. To choose which words to cut, open it in chat or on the website. Reframe Video needs the same setup. Its local command needs version 0.9.0 or later and downloads about 23 MB on first use.";
+export const BATCH_NOTE = "For many files or several steps, your agent can call `run_batch`, or you can run `npx -y tooldrawer batch`. Both need version 0.9.0 or later.";
 
 const block = (language, text) => "```" + language + "\n" + text + "\n```";
 const steps = list => list.map((step, i) => `${i + 1}. ${step}`).join("\n");
@@ -44,6 +47,8 @@ ${INSTALL_LEDE}
 ${INSTALL_TOOLS.map(t => `| [${t.name}](${site}${t.path}) | ${t.result} | \`${t.hosted}\` | ${t.local ? "`" + t.local + "`" : NO_LOCAL} |`).join("\n")}
 
 ${VIDEO_NOTE}
+
+${BATCH_NOTE}
 
 ## Coding agents: local server
 

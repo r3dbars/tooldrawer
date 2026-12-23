@@ -1,4 +1,5 @@
-import { PHONON_VOICES } from "../../../src/tools/phonon-voices.js";
+import { KOKORO_VOICES } from "../../../src/tools/kokoro-voices.js";
+import { QUICK_VOICES } from "../../../src/tools/quick-voices.js";
 import { expectLiveRoutes } from "../live-tools.mjs";
 import { test, expect } from "../fixture.mjs";
 import { websiteApps } from "../../../src/website.js";
@@ -58,7 +59,9 @@ if (process.env.QA_DESIGN === "1") {
         await page.goto("/voice");
         await page.locator(".voices summary").click();
         const choices = page.getByRole("radiogroup", { name: "Voice", exact: true });
-        await expect(choices.locator(".key:visible")).toHaveCount(8 + PHONON_VOICES.length + 4);
+        // The experimental voices are available only with ?phonon=1.
+        await expect(choices.locator(".key:visible .kname")).toHaveText(
+          [...KOKORO_VOICES, ...QUICK_VOICES].map(voice => voice.name));
         await capture(page, info, "voice-choices");
       });
 

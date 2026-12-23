@@ -216,22 +216,19 @@ function zip64Npz(entries) {
   return out.buffer;
 }
 
-test("serialized kittenRuntime finds every voice in a ZIP64 voice archive", async () => {
-  const runs = [];
+// The serialized Kitten runtime with stub modules. `output(feeds)` is the model's audio.
+async function stubKitten(nano08, output) {
   const ort = {
     env: { wasm: {} },
     Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
     InferenceSession: {
-      create: async () => ({
-        outputNames: ["waveform"],
-        run: async feeds => { runs.push(feeds); return { waveform: { data: new Float32Array(20000).fill(0.1) } }; },
-      }),
+      create: async () => ({ outputNames: ["waveform"], run: async feeds => ({ waveform: { data: output(feeds) } }) }),
     },
   };
   const modules = { "ort.wasm": ort, "phonemizer": { phonemize: async () => ["hɛloʊ"] } };
   const stubImport = async url => modules[Object.keys(modules).find(key => url.includes(key))];
   const { kittenAssets } = kittenRuntime(false);
-  const [[modelUrl, modelDigest], [voicesUrl, voicesDigest]] = kittenAssets(false);
+  const [[modelUrl, modelDigest], [voicesUrl, voicesDigest]] = kittenAssets(nano08);
   const files = new Map([
     [modelUrl, [new ArrayBuffer(8), modelDigest]],
     [voicesUrl, [zip64Npz([["2-m", 1], ["2-f", 2], ["3-f", 3], ["4-f", 4], ["3-m", 5]]), voicesDigest]],
@@ -243,7 +240,12 @@ test("serialized kittenRuntime finds every voice in a ZIP64 voice archive", asyn
   };
   const source = kittenRuntime.toString().replace(/\bimport\(/g, "__import(");
   const runtime = new Function("__import", "fetch", "crypto", `return (${source})`)(stubImport, stubFetch, stubCrypto);
-  const speak = await runtime(false).kitten(false);
+  return runtime(false).kitten(nano08);
+}
+
+test("serialized kittenRuntime finds every voice in a ZIP64 voice archive", async () => {
+  const runs = [];
+  const speak = await stubKitten(false, feeds => { runs.push(feeds); return new Float32Array(20000).fill(0.1); });
   for (const [voice, value] of [["3-f", 3], ["4-f", 4], ["3-m", 5], ["2-m", 1], ["2-f", 2]]) {
     const pcm = await speak("Hello there.", voice);
     assert.ok(pcm.length > 0, voice);
@@ -252,6 +254,45 @@ test("serialized kittenRuntime finds every voice in a ZIP64 voice archive", asyn
     assert.ok(Array.from(style.data).every(x => x === value), voice + " reads its own style row");
   }
   await assert.rejects(speak("Hello there.", "9-x"), /Unexpected voice archive/);
+});
+
+// A take shaped like Nano 0.2's: a quiet lead, speech until 5 ms before the end, then a click.
+// 0.5 is speech and 0.9 is the click, so a test can see which of them was kept.
+const take = (length, lead = 5000, click = 120) =>
+  new Float32Array(length).fill(0.5, lead, length - click).fill(0.9, length - click);
+
+test("Rosie and Bruno keep the end of every sentence and drop only the closing click", async () => {
+  const speak = await stubKitten(false, () => take(40000));
+  for (const voice of ["4-f", "3-m"]) {
+    const pcm = await speak("The train arrives on platform seven.", voice);
+    assert.equal(pcm.length, 40000 - 5000 - 120, "only the lead and the click are removed");
+    assert.ok(pcm.subarray(0, -240).every(v => v === 0.5), "speech is untouched up to the last 10 ms");
+    const end = pcm.subarray(-240);
+    assert.ok(end.every((v, i) => v <= 0.5 && (!i || v < end[i - 1])), "the end only gets quieter");
+    assert.equal(end.at(-1), 0, "it stops on silence, so there is no pop");
+  }
+});
+
+test("a sentence split for length keeps the end of each piece and joins on silence", async () => {
+  const lengths = [];
+  const speak = await stubKitten(false, () => { lengths.push(30000 + lengths.length * 1000); return take(lengths.at(-1)); });
+  const pcm = await speak("Every quiet evening the old lamp glows beside the harbor wall. ".repeat(5).trim(), "4-f");
+  assert.ok(lengths.length > 1, "the text needs more than one model run");
+  assert.equal(pcm.length, lengths.reduce((n, length) => n + length - 5120, 0));
+  let at = 0;
+  for (const length of lengths) {
+    at += length - 5120;
+    assert.equal(pcm[at - 241], 0.5, "speech runs up to the fade");
+    assert.equal(pcm[at - 1], 0, "each piece ends on silence");
+  }
+});
+
+test("a one-word take keeps its speech, and Luna and Jasper keep their own trim", async () => {
+  const rosie = await stubKitten(false, () => take(14000));
+  assert.equal((await rosie("No.", "4-f")).length, 8880, "the old trim left nothing of a take this short");
+  const audio = Float32Array.from({ length: 20000 }, (_, i) => i / 20000);
+  const luna = await stubKitten(true, () => audio);
+  assert.deepEqual(await luna("Hi", "3-f"), audio.slice(0, -5000));
 });
 
 test("voice-engine skips CacheStorage probe when preferSmallVoice cooldown is active", async t => {

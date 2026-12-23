@@ -5,8 +5,8 @@ Start in a new folder with Node 24 and npm. Each example uses the published Tool
 ## Kokoro and Moonshine
 
 ```sh
-npx -y tooldrawer@0.6.0 speak "The lighthouse opens at noon." -o intro.wav
-npx -y tooldrawer@0.6.0 transcribe intro.wav --format text -o intro.txt
+npx -y tooldrawer@latest speak "The lighthouse opens at noon." -o intro.wav
+npx -y tooldrawer@latest transcribe intro.wav --format text -o intro.txt
 ```
 
 Play the WAV before reading the TXT. If “noon” disappears, the audio tells you whether the recognizer or the voice needs investigation. Compare the source exports for [Kokoro](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) and [Moonshine](https://huggingface.co/onnx-community/moonshine-tiny-ONNX). Repeat with a rare name and a decimal number.
@@ -14,7 +14,7 @@ Play the WAV before reading the TXT. If “noon” disappears, the audio tells y
 ## RNNoise
 
 ```sh
-npx -y tooldrawer@0.6.0 clean-audio noisy.wav -o clean.wav
+npx -y tooldrawer@latest clean-audio noisy.wav -o clean.wav
 ```
 
 Use a short clip of speech over steady noise. Compare quiet consonants at the same playback volume. Leave pauses intact for video. The [browser audio pipeline](../../src/tools/sound.js) runs a pinned WebAssembly build of [RNNoise](https://github.com/xiph/rnnoise). Check the input and output durations and listen to the final syllable.
@@ -22,8 +22,8 @@ Use a short clip of speech over steady noise. Compare quiet consonants at the sa
 ## OR-MBG and super resolution
 
 ```sh
-npx -y tooldrawer@0.6.0 cutout product.png --bg transparent -o subject.png
-npx -y tooldrawer@0.6.0 upscale subject.png -o large.png
+npx -y tooldrawer@latest cutout product.png --bg transparent -o subject.png
+npx -y tooldrawer@latest upscale subject.png -o large.png
 ```
 
 Use a 512 × 512 mug. Check the handle opening and verify that large.png is 1536 × 1536. The [OR-MBG export](https://huggingface.co/onnx-community/ormbg-ONNX) estimates a foreground mask. Enlargement can amplify any edge left by the mask. Check each intermediate result against a dark background.

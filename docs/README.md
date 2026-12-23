@@ -8,7 +8,8 @@
 | --- | --- |
 | Check what I saved | [Sample walkthroughs](sample-checks.md) |
 | Give my assistant access | [Choose a server](../llms-install.md) and [copy the setup for my client](listings/install-links.md#links-by-client) |
-| Cut words out of a video | [Edit Video: steps, limits and model sources](edit-video.md) |
+| Cut words out of a video | [Remove Fillers & Pauses: steps, limits and model sources](edit-video.md) |
+| Make a wide video vertical | [Reframe Video: steps, limits and model sources](reframe-video.md) |
 | Work with files in a script | [Commands, schemas and exit codes](agent-cli.md) |
 | Understand what stays local | [Follow a voice memo through the code](architecture.md) |
 | Try a change on my computer | [Fork and run the app](../CONTRIBUTING.md#make-a-change) |
@@ -25,7 +26,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. Older 
 | Doc | Use it for |
 | --- | --- |
 | [New tool playbook](new-tool-playbook.md) | A new model, from first test to shipped tool |
-| [Design philosophy](app-design.md) | Anything people see, hear or interact with |
+| [Design philosophy](app-design.md) | [Seven product rules](app-design.md#agent-first-product-rules) for people and agents, plus guidance on the interface |
 | [Component guide](component-guide.md) | Reusing controls before adding one |
 | [Tool quality checklist](tool-quality.md) | Checks before handoff |
 | [MCP tools](mcp-tools.md) | Adding or changing an MCP tool or chat panel |
@@ -67,7 +68,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. Older 
 | --- | --- |
 | [Directory submission](connector-submission.md) | Claude and ChatGPT directory submissions |
 | [Distribution](distribution.md) | Registry, npm, GitHub and other directories |
-| [Next package release](release-notes/next-package.md) | Draft notes for the next npm version |
+| [ToolDrawer 0.9.0](release-notes/next-package.md) | Package changes and guidance for upgrading |
 | [Listing drafts](listings/README.md) | Copy and install links for MCP directories |
 | [Demos and onboarding](demos/README.md) | Storyboards, walkthrough scripts and listing copy |
 | [Release and acceptance proofs](proofs.md) | What an end-to-end check covers |

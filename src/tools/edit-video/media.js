@@ -2,9 +2,10 @@
 // the whole file in memory, so a long recording works on a small machine.
 import {
   Input, BlobSource, MP4, QTFF, MATROSKA, WEBM, AudioSampleSink, VideoSampleSink, EncodedPacketSink, AudioSample, AudioSampleSource,
-  VideoSampleSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget, canEncodeAudio, canEncodeVideo,
+  VideoSample, VideoSampleSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { keptLength, tidyRanges } from "./cuts.js";
+import { checkWhole } from "./cut-short.js";
 
 // FADE hides the click at each join. JITTER is how far a timestamp may stray
 // from the sample count before it means a real gap. Over a cut shorter than
@@ -17,6 +18,7 @@ const FORMATS = [MP4, QTFF, MATROSKA, WEBM];
 const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
 
 async function open(file) {
+  await checkWhole(file);
   const input = new Input({ source: new BlobSource(file), formats: FORMATS });
   const unreadable = cause => { throw plain("This file could not be opened. Try an MP4, MOV or WebM video.", "unsupported_format", cause); };
   try {
@@ -327,7 +329,7 @@ export function planReads(ranges, nearby = NEARBY) {
 
 // Kept stretches of `file`, joined into one new video. `scratch` names the
 // stored file behind the blob, or is null when the blob is in memory.
-export async function exportVideo(file, kept, { onProgress = () => {}, signal } = {}) {
+export async function exportVideo(file, kept, { onProgress = () => {}, signal, overlay } = {}) {
   signal?.throwIfAborted();
   const { input, video, audio, length, shape: { rate, channels }, format } = await openVideo(file);
   // One track failing, or a cancel, stops the other. Closing the input wakes a
@@ -347,6 +349,18 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal } 
     store = await scratch();
     stop.signal.throwIfAborted();
     output = new Output({ format: format.mp4 ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(), target: store.target });
+    // An overlay sees the upright picture, including the source rotation and flip.
+    // Encode that orientation directly, without a second turn in the container.
+    let canvas;
+    if (overlay) {
+      const sideways = (await video.getRotation()) % 180 !== 0;
+      const w = format.picture?.width ?? await video.getSquarePixelWidth();
+      const h = format.picture?.height ?? await video.getSquarePixelHeight();
+      const even = n => Math.max(2, Math.round(n / 2) * 2);
+      canvas = new OffscreenCanvas(even(sideways ? h : w), even(sideways ? w : h)).getContext("2d", { alpha: false });
+      if (!canvas) throw plain("Could not draw the captions. Try a smaller video.", "encode_failed");
+      format.turn = format.picture = undefined;
+    }
     const picture = new VideoSampleSource({
       codec: format.video, bitrate: format.bitrate, keyFrameInterval: 2,
       // A screen or call recording can change size partway through.
@@ -380,17 +394,30 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal } 
             continue;
           }
           sliver = null;
-          const frame = sample.clone();
-          try {
-            frame.setTimestamp(at);
-            frame.setDuration(until - at);
-            if (format.turn) {
-              frame.setRotation(0);
-              frame.setFlip(false);
+          if (canvas) {
+            // Hold a sparse source frame while the words keep changing.
+            const count = Math.max(1, Math.round((until - at) * 24)), duration = (until - at) / count;
+            for (let i = 0; i < count; i++) {
+              stop.signal.throwIfAborted();
+              const timestamp = at + i * duration;
+              sample.draw(canvas, 0, 0, canvas.canvas.width, canvas.canvas.height);
+              overlay(canvas, timestamp);
+              const painted = new VideoSample(canvas.canvas, { timestamp, duration });
+              try { await picture.add(painted); } finally { painted.close(); }
             }
-            await picture.add(frame);
-          } finally {
-            frame.close();
+          } else {
+            const frame = sample.clone();
+            try {
+              frame.setTimestamp(at);
+              frame.setDuration(until - at);
+              if (format.turn) {
+                frame.setRotation(0);
+                frame.setFlip(false);
+              }
+              await picture.add(frame);
+            } finally {
+              frame.close();
+            }
           }
           drawn = true;
           seen = until;

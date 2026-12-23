@@ -2,6 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validEvent } from "../src/worker/observability.js";
 
+// metrics.js sends a batch 450 ms after its first event. Drop what a finished
+// test left waiting, or it can land in the next test's page.
+const later = globalThis.setTimeout, waiting = new Set();
+globalThis.setTimeout = (...args) => {
+  const id = later(...args);
+  waiting.add(id);
+  return id;
+};
+const dropTimers = () => {
+  for (const id of waiting) clearTimeout(id);
+  waiting.clear();
+};
+
 // A website page in Node: storage, location and a collector reply we choose.
 function page(t, { search = "", reply = () => new Response(null, { status: 202 }) } = {}) {
   const storage = () => {
@@ -19,6 +32,7 @@ function page(t, { search = "", reply = () => new Response(null, { status: 202 }
     Object.defineProperty(globalThis, key, { configurable: true, value });
     t.after(() => old ? Object.defineProperty(globalThis, key, old) : delete globalThis[key]);
   }
+  t.after(dropTimers);
   return requests;
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -186,6 +200,7 @@ function panelPage(t, { reply = () => new Response(null, { status: 202 }), origi
     Object.defineProperty(globalThis, key, { configurable: true, value });
     t.after(() => old ? Object.defineProperty(globalThis, key, old) : delete globalThis[key]);
   }
+  t.after(dropTimers);
   return { calls, doc };
 }
 

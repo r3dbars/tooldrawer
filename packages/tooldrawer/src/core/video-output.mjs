@@ -46,7 +46,7 @@ export async function saveMp4(from, outputPath, { expectedBytes, overwrite = fal
     if (!bytes || bytes !== expectedBytes) throw badVideo();
   }
   try {
-    const path = await writeOutputFile(outputPath, pieces(), { overwrite, inputPaths });
+    const path = await writeOutputFile(outputPath, pieces(), { overwrite, inputPaths, signal });
     return { path, bytes, sha256: hash.digest("hex") };
   } finally {
     await file.close();

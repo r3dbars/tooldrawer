@@ -4,7 +4,10 @@
 // and mirror_fallback across downloads. A host switch also sets
 // stats.fallback_reason to why the first one happened (a FALLBACK_REASONS
 // value). A file with a compact entry also sets stats.compact to "used" or the
-// reason it fell back to the original file.
+// reason it fell back to the original file. A download that fails after its
+// stream was handed over sets stats.dropped to why. Set stats.backup to that
+// reason before a later load to ask the pinned source first for the original
+// file (host-choice.js).
 // decode is the compact decoder, or a string naming why compact files are off.
 export function installDelivery(lock, scope, stats, fromCache, decode) {
   let storage;
@@ -43,7 +46,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
 
   // HTTP decoding precedes these checks. Validate the original 4 MiB checksums as bytes
   // arrive, bounding memory and preserving progress on large, slow downloads.
-  function checkedBody(response, file, compressed) {
+  function checkedBody(response, file, compressed, dropped) {
     const stride = 4 * 1024 * 1024;
     if (file.parts.length !== Math.ceil(file.bytes / stride)) throw fault("Incomplete model download", "truncated");
     const reader = response.body.getReader();
@@ -135,7 +138,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     // Pull at most one verified block, even if one network chunk spans several.
     return new ReadableStream({
       async pull(stream) {
-        const block = await readBlock().catch(fail);
+        const block = await readBlock().catch(error => { dropped(error); fail(error); });
         if (block.length) stream.enqueue(block);
         if (!remaining) stream.close();
       },
@@ -243,7 +246,8 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     if (stopped(signal)) throw stopped(signal);
     // In restricted cards let the browser reuse the immutable mirror URL
     // within its own partition. Never use the HTTP cache for retries.
-    const reuse = !file.tried && !await (storage ??= canStore());
+    const backup = stats?.backup;
+    const reuse = !file.tried && !backup && !await (storage ??= canStore());
     file.tried = true;
     if (file.compact) {
       const decoded = await expand(file, reuse, signal);
@@ -255,8 +259,14 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     }
     // Only switch hosts before handing the response to the model loader.
     // A failed or truncated stream must never be saved as a successful model.
-    const targets = [file.object, file.source];
+    const targets = [file.object];
     if (file.gzip) targets.unshift(file.object + ".gz");
+    if (backup) {
+      // Earlier loads lost our copy halfway. Ask the pinned source first.
+      targets.unshift(file.source);
+      stats.mirror_fallback = true;
+      stats.fallback_reason ??= backup;
+    } else targets.push(file.source);
     return transfer(file, targets, reuse, signal);
   }
 
@@ -389,7 +399,9 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
       clearTimeout(timeout);
       // Kokoro's voice loader can cache even a bad response. Verify small
       // files before returning them so a bad mirror can use the backup.
-      return await checkedBody(response, file, target === file.object + ".gz");
+      return await checkedBody(response, file, target === file.object + ".gz", error => {
+        if (stats && !stopped(signal)) stats.dropped = hostFailure(error);
+      });
     } catch (error) {
       controller.abort();
       signal?.removeEventListener("abort", cancel);

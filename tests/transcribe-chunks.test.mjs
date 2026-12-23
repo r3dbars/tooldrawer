@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { speechCuts, speechSpan, firstCut } from "../src/tools/transcribe-chunks.js";
+import { speechCuts, cutsInSteps, sameSamples, speechSpan, firstCut } from "../src/tools/transcribe-chunks.js";
 import { helperCount } from "../src/tools/engine.js";
 
 const rate = 16000;
@@ -67,4 +67,36 @@ test("reading a recording window by window gives the cuts of the whole recording
     assert.deepEqual(streamed, whole, `${length} seconds in chunks of ${seconds}`);
     assert.ok(whole.every((cut, i) => !i || cut - whole[i - 1] <= seconds * rate));
   }
+});
+
+test("cuts found in steps are the cuts of the whole recording, and an opening's cuts are final", async () => {
+  let seed = 11, pauses = 0;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pause = async () => { pauses++; };
+  for (const seconds of [0, .01, 25, 26.9, 27, 51.4, 130]) {
+    const pcm = Float32Array.from({ length: Math.round(seconds * rate) }, (_, i) => Math.sin(i / 9) * Math.abs(Math.sin(i / 7000)) * random());
+    const whole = speechCuts(pcm, rate);
+    assert.deepEqual(await cutsInSteps(pcm, rate, pause), whole, seconds + " seconds");
+    for (const share of [.1, .5, .9]) {
+      const opening = pcm.subarray(0, Math.round(pcm.length * share)), cuts = await cutsInSteps(opening, rate, pause, true);
+      assert.deepEqual(cuts, whole.slice(0, cuts.length), `${share} of ${seconds} seconds`);
+      // Only the last 27 seconds, whose cut could still move, are left out.
+      assert.ok(opening.length - cuts.at(-1) < 27 * rate);
+    }
+  }
+  assert.equal(pauses, 0);
+  assert.equal((await cutsInSteps(new Float32Array(3600 * rate), rate, pause)).length, 145);
+  assert.equal(pauses, 4);
+});
+
+test("an opening is reused only when every sample up to its last cut is the same", async () => {
+  const whole = Float32Array.from({ length: 100 }, (_, i) => Math.sin(i)), opening = whole.slice(0, 50);
+  opening[49] = 1;
+  assert.equal(await sameSamples(opening, whole, 49), true);
+  assert.equal(await sameSamples(opening, whole, 50), false);
+  assert.equal(await sameSamples(opening, whole, 60), false);
+  assert.equal(await sameSamples(undefined, whole, 0), true);
+  let pauses = 0;
+  const long = new Float32Array(2 ** 24);
+  assert.equal(await sameSamples(long, long, long.length, async () => { pauses++; }), true);
+  assert.equal(pauses, 2);
 });

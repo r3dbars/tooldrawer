@@ -11,8 +11,12 @@ import { PARITY_CASES, SECOND_CASES, VARIANTS, VOICE_SCRIPT, SAME_RUNTIME, pairs
 import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
-import { CLOCK, editSpans, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
+import { checkDefaultExport, compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
+import { buildInputs } from "../scripts/parity/inputs.mjs";
+import { checkDefault, checkPhotoPair, fingerprint, photosPass } from "../scripts/parity/photos.mjs";
+import upscaleReference from "../scripts/parity/upscale-reference.json" with { type: "json" };
+import { recordEnv, sameEncoderInput, watchEncoder } from "../scripts/parity/encoder.mjs";
+import { CLOCK, cropOf, editSpans, framingProblems, reframeReportProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
 import { runPackage } from "../scripts/parity/package.mjs";
 import { sampleTrack } from "../src/tools/edit-video/sample.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
@@ -29,21 +33,23 @@ test("every tool on two or more surfaces has a parity case covering exactly its 
   for (const [tool, c] of Object.entries(SECOND_CASES))
     assert.deepEqual(c.surfaces, c.pageOnly ? ["web", "panel", "directory"] : PARITY_CASES[tool].surfaces, tool);
   assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.pageOnly).map(c => c.id), ["edit-video+second"]);
-  assert.equal(multiSurface(matrix).length, 6, "the matrix reads the whole catalog");
+  assert.equal(multiSurface(matrix).length, 8, "the matrix reads the whole catalog");
 });
 
 test("the matrix comes from the surfaces' own code", () => {
   // Every package tool is a CLI command and a registered stdio tool.
   const names = localMcpNames();
-  assert.deepEqual([...names].sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());
+  assert.deepEqual([...names].sort(), [...LOCAL_TOOLS.map(t => t.mcpName), "run_batch"].sort());
   for (const t of LOCAL_TOOLS) assert.ok(matrix.some(r => r.surfaces.cli === t.cliName && r.surfaces["local-mcp"] === t.mcpName), t.id);
   // A package tool sits on the web tool whose local command runs it.
   assert.equal(cliForWebTool().voice, "speak");
   assert.equal(cliForWebTool().cutout, "cutout");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "directory", "cli", "local-mcp"]);
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "upscale")), ["web", "panel", "directory", "cli", "local-mcp"]);
-  // The package edits video in the Chrome it finds, so the sixth tool has all five surfaces too.
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "add-captions")), ["web", "panel", "directory"]);
+  // The package edits video in the Chrome it finds, so the video tools have all five surfaces too.
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "edit-video")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "reframe-video")), ["web", "panel", "directory", "cli", "local-mcp"]);
   // The hosted lists, when the UI build exists, are each edition's real tools/list.
   if (hosted) for (const r of matrix) {
     if (r.surfaces.panel) assert.ok(hosted.panel.includes(r.surfaces.panel), r.tool);
@@ -64,7 +70,7 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.equal(inDirectory.length, 6, "the directory edition's tools");
+  assert.equal(inDirectory.length, 8, "the directory edition's tools");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
 });
 
@@ -161,6 +167,79 @@ test("compare: images by size, pixels and alpha", async () => {
   assert.deepEqual(off.pairs[0].failing, ["pixel_mae", "alpha_iou", "alpha_mae"]);
 });
 
+test("the upscaler uses the same text pixels as the three released reference images", async () => {
+  const { readImage } = await import("../scripts/parity/media.mjs");
+  const { path } = (await buildInputs(["upscale.png"], tmp()))["upscale.png"];
+  const input = fingerprint(await readImage(readFileSync(path)));
+  assert.deepEqual(input, upscaleReference.input);
+  for (const [surface, scale] of [["web", 4], ["panel", 3], ["package", 3]]) {
+    const ref = upscaleReference[surface];
+    assert.deepEqual([ref.width, ref.height], [input.width * scale, input.height * scale]);
+    assert.match(ref.sha256, /^[a-f0-9]{64}$/);
+  }
+});
+
+test("web vs 3× needs both releases and the default save, while the 3× pairs still compare pixels", () => {
+  const ok = () => ({ sizeMatch: true, pixelMatch: true });
+  const outputs = { web: ok(), cli: ok(), panel: ok() }, photos = { outputs, webDefault: { ok: true } };
+  const checks = () => {
+    const f = { hash_equal: 0, size_equal: 0 };
+    assert.equal(checkPhotoPair("upscale", photos, "web", "cli", f), "shipped-models");
+    return f;
+  };
+  assert.deepEqual(checks(), { hash_equal: 0, reference_size_equal: 1, reference_pixels_equal: 1, web_default_equal: 1 });
+  outputs.web.pixelMatch = false;
+  outputs.cli.sizeMatch = false;
+  photos.webDefault.ok = false;
+  for (const field of ["reference_size_equal", "reference_pixels_equal", "web_default_equal"]) {
+    assert.equal(checks()[field], 0);
+    assert.equal(limitFor("upscale", "web:cli", field), 1);
+  }
+  const f = { size_equal: 1, pixel_mae: 0.002 };
+  assert.equal(checkPhotoPair("upscale", photos, "panel", "cli", f), undefined);
+  assert.equal(f.size_equal, 1);
+  assert.ok(f.pixel_mae > limitFor("upscale", "panel:cli", "pixel_mae"));
+});
+
+test("matching blank saves cannot replace shipped results, even when checking just one tool on one surface", async () => {
+  const { sharp } = await import("../scripts/parity/media.mjs");
+  const png = width => sharp({ create: { width, height: 3 * width / 4, channels: 4, background: "white" } }).png().toBuffer();
+  const web = await png(960), small = await png(720), meta = JSON.stringify({ backend: "wasm" });
+  const dir = results({ "web.png": web, "web.meta.json": meta, "panel.png": small, "cli.png": small, "local-mcp.png": small });
+  const c = { ...PARITY_CASES.upscale, surfaces: ["web", "panel", "cli", "local-mcp"] };
+  const missing = await compareCase(c, dir);
+  assert.ok(missing.pairs[0].failing.includes("web_default_equal"));
+  writeFileSync(join(dir, "web-default.png"), web);
+  writeFileSync(join(dir, "web-default.meta.json"), meta);
+  const wrong = await compareCase(c, dir);
+  assert.ok(wrong.photos.webDefault.ok);
+  for (const p of wrong.pairs) assert.deepEqual(p.failing, ["reference_pixels_equal"]);
+  writeFileSync(join(dir, "web.png"), small);
+  const resized = await compareCase(c, dir);
+  assert.ok(resized.pairs[0].failing.includes("reference_size_equal"));
+  const single = await compareCase({ ...c, surfaces: ["cli"] }, dir);
+  assert.equal(photosPass(single), false);
+  const scores = parityScores({ cases: [single] }, { git });
+  assert.equal(scores.find(s => s.metric === "photo_outputs").verdict, "fail");
+});
+
+test("default website checks catch changed alpha, color, size, missing backend and excessive GPU differences", () => {
+  const cpu = { width: 20, height: 10, rgba: Buffer.alloc(800, 255) };
+  const delta = (x, value) => ({ ...cpu, rgba: Buffer.from(cpu.rgba).fill(255 - value, x, x + 1) });
+  const ok = (normal, backend = "webgpu") => checkDefault("upscale", cpu, normal, backend).ok;
+  assert.ok(ok(cpu, "wasm"));
+  assert.ok(ok(delta(0, 2)));
+  assert.ok(!ok(delta(0, 3)));
+  assert.ok(!ok(delta(0, 1), "wasm"));
+  assert.ok(!ok(delta(3, 1)));
+  assert.ok(!ok({ ...cpu, rgba: Buffer.from(cpu.rgba).fill(254, 0, 40) }));
+  assert.ok(!ok({ ...cpu, width: 21 }));
+  assert.ok(!ok(cpu, "unknown"));
+  const cutout = delta(3, 255);
+  assert.ok(checkDefault("cutout", cutout, cutout, "webgpu", TOLERANCES.cutout).ok);
+  assert.ok(!checkDefault("cutout", cutout, cpu, "webgpu", TOLERANCES.cutout).ok);
+});
+
 // A decoded video as readVideo returns it, made from stretches of an original (6 seconds unless
 // `length` says so) whose picture shows its clock and whose sound is noise, so every moment is its
 // own. No ffmpeg needed.
@@ -235,6 +314,134 @@ test("a command's report on its edited video has to match the file it saved", ()
     assert.ok(check({ [field]: value }).some(p => pattern.test(p)), field);
     assert.ok(check({ [field]: undefined }).some(p => pattern.test(p)), field + " missing");
   }
+});
+
+test("a vertical copy has to be an undistorted cut of the original around the person", () => {
+  const { framing } = PARITY_CASES["reframe-video"];
+  // A picture without repeats: 320 x 180, and the part of it a 9:16 cut shows.
+  const wide = { width: 320, height: 180, gray: Uint8Array.from({ length: 320 * 180 }, (_, i) => ((i % 320) * 7 + ((i / 320) | 0) * 13 + ((i % 320) ** 2 >> 5)) % 256) };
+  const cut = (at, scale = 1) => ({ width: 101, height: 180, gray: Uint8Array.from({ length: 101 * 180 }, (_, i) => wide.gray[((i / 101) | 0) * 320 + at + Math.floor((i % 101) * scale)]) });
+  const right = cropOf(wide, cut(100));
+  assert.deepEqual([right.middle, right.error], [150.5 / 320, 0]);
+  const original = { tracks: "2 h264 640 360 aac 48000 2", duration: 8, samples: new Int16Array(128000), times: [0, 4, 7.97] };
+  const made = { ...original, tracks: "2 h264 720 1280 aac 48000 2" };
+  const check = (crops, change) => framingProblems({ ...made, ...change }, original, crops, framing).join("; ");
+  assert.equal(check([right]), "");
+  assert.match(check([cropOf(wide, cut(0))]), /^the framing misses the person \(0\.16 across\)$/);
+  assert.match(check([cropOf(wide, cut(0, 3.1))]), /not an undistorted part/, "a squeezed picture");
+  assert.match(check([right], { tracks: original.tracks }), /it is 640x360, not 720x1280/);
+  assert.match(check([right], { duration: 5 }), /it lasts 5 s and the original 8 s/);
+  assert.match(check([right], { samples: new Int16Array(16000) }), /do not cover the same time/);
+
+  const bytes = Buffer.from("tall"), input = "/in/reframe-video.mp4", out = "/out/cli.mp4";
+  const good = { tool: "reframe-video", inputPath: input, path: out, width: 720, height: 1280, originalWidth: 640, originalHeight: 360, durationSec: 8,
+    shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0, analysisCached: false, bytes: bytes.length, sha256: sha256(bytes) };
+  const report = change => reframeReportProblems({ ...good, ...change }, { input, out, bytes, made, original });
+  assert.deepEqual(report({}), []);
+  for (const field of Object.keys(good).filter(field => field !== "analysisCached")) for (const value of [undefined, "other", -1])
+    assert.ok(report({ [field]: value }).some(p => p.startsWith(`the result's ${field} is wrong`)), `${field}: ${value}`);
+  for (const analysisCached of [true, undefined]) assert.match(report({ analysisCached }).join(), /reused an earlier analysis/);
+});
+
+test("caption references must be exact and every normal export must preserve timing, sound and frame quality", async () => {
+  const c = PARITY_CASES["add-captions"];
+  assert.ok(c.softwareReference && c.encoder);
+  for (const pair of pairsOf(c.surfaces)) {
+    assert.equal(limitFor(c.id, pair, "pixel_mae"), 0);
+    assert.equal(limitFor(c.id, pair, "encoder_input_equal"), 1);
+    assert.equal(limitFor(c.id, pair, "default_export_ok"), 1);
+  }
+  const samples = new Int16Array([0, 1, 2]);
+  const video = { times: [0, 0.5], tracks: "2 h264 640 360 aac 48000 2", duration: 1, samples };
+  const frames = [0, 500000].map(at => ({ at, duration: 500000, options: "{}", width: 640, height: 360, sha256: "a" }));
+  const ref = { video, encoder: { encoders: [{ settings: ['{"bitrate":600000}'], frames }] } };
+  const check = async (normal, values = [Infinity, 44]) => (await checkDefaultExport(ref, normal, async () => values)).ok;
+  assert.equal(await check(ref), true);
+  assert.equal(await check(ref, [Infinity, Infinity]), true);
+  assert.equal(await check(undefined), false);
+  assert.equal(await check({ video }), false);
+  for (const values of [[44], [44, 44, 44], [Infinity, 39.99], [NaN, 44]]) assert.equal(await check(ref, values), false);
+  for (const change of [{ times: [0, 0.51] }, { samples: new Int16Array([0, 1, 1]) }, { tracks: "2 h264 320 180 aac 48000 2" }, { duration: 1.01 }])
+    assert.equal(await check({ ...ref, video: { ...video, ...change } }), false);
+  const other = structuredClone(ref);
+  other.encoder.encoders[0].frames[1].sha256 = "b";
+  assert.equal(sameEncoderInput(ref, other), 0, "even one changed reference frame fails");
+  assert.equal(await check(other), true, "software and accelerated renderers can draw letters differently");
+  other.encoder.encoders[0].settings = ['{"bitrate":599999}'];
+  assert.equal(await check(other), false);
+});
+
+test("a vertical copy is exact in what the encoder gets and in what it saves", async () => {
+  const c = PARITY_CASES["reframe-video"], settings = ['{"bitrateMode":"quantizer","codec":"avc1.64001f"}'];
+  const saved = (encoder, gray = 100) => ({ type: "video", sha: String(gray), encoder,
+    video: { tracks: "2 h264 720 1280 aac 48000 2", duration: 1, times: [0, 0.5], frames: Buffer.alloc(30, gray), samples: new Int16Array(9) } });
+  const frame = (sha256, change) => ({ at: 0, duration: 500000, width: 720, height: 1280, options: '{"avc":{"quantizer":24}}', sha256, ...change });
+  const first = frame("a"), second = frame("b", { at: 500000 });
+  // What the tool encodes first, to see whether H.264 follows a chosen quality: random dots, never the same twice.
+  const dots = (quantizer = 20, change) => ({ settings: ['{"bitrateMode":"quantizer","codec":"avc1.640028"}'],
+    frames: [frame(Math.random().toString(), { duration: null, options: `{"keyFrame":true,"avc":{"quantizer":${quantizer}}}`, ...change })] });
+  const record = (frames = [first, second], { tests = [dots(20), dots(44)], ...change } = {}) => ({ encoders: [...tests, { settings, frames, ...change }] });
+  const failing = async (a, b) => Object.entries(await fieldDiff(a, b, { encoder: c.encoder })).filter(([field, value]) => {
+    const limit = limitFor(c.id, "web:panel", field);
+    return limit != null && (field.endsWith("_equal") ? value < limit : value > limit);
+  }).map(([field]) => field);
+  assert.deepEqual(await failing(saved(record()), saved(record())), [], "only the random dots differ");
+  assert.deepEqual(await failing(saved(record()), saved(record(), 101)), ["pixel_mae"], "the same frames in, and another picture out");
+  for (const [what, other] of Object.entries({
+    "another picture": record([first, frame("c", { at: 500000 })]),
+    "another time": record([first, frame("b", { at: 500001 })]),
+    "another quality for one frame": record([first, { ...second, options: '{"avc":{"quantizer":25}}' }]),
+    "another setting": record(undefined, { settings: ['{"bitrate":700000,"codec":"avc1.64001f"}'] }),
+    "a frame that could not be read": record([first, null]),
+    "fewer frames than the file": record([first]),
+    "no quality test": record(undefined, { tests: [] }),
+    "one quality test": record(undefined, { tests: [dots(20)] }),
+    "a quality test at another quality": record(undefined, { tests: [dots(20), dots(40)] }),
+    "a quality test with other settings": record(undefined, { tests: [dots(20), { ...dots(44), settings: ["{}"] }] }),
+    "a quality test that could not be read": record(undefined, { tests: [dots(20), { ...dots(44), frames: [null] }] }),
+    "a picture with a length, in an encoder of its own": record(undefined, { tests: [dots(20), dots(44), dots(20, { duration: 500000 })] }),
+    "a second try at saving": record(undefined, { tests: [dots(20), dots(44), { settings, frames: [first, second] }] }),
+    "no record": null,
+  })) {
+    assert.deepEqual(await failing(saved(record()), saved(other)), ["encoder_input_equal"], what);
+    assert.deepEqual(await failing(saved(other), saved(record())), ["encoder_input_equal"], what + ", the other way round");
+  }
+  for (const broken of [null, {}, { encoders: [] }, { encoders: [dots(20), dots(44)] }, record([]), record([first]), record([first, null]), record(undefined, { settings: [] }),
+    { encoders: [null] }, record([{}, {}]), record([first, { ...second, sha256: undefined }]),
+    record(undefined, { tests: [{ settings, frames: [first, second] }] })])
+    assert.equal(sameEncoderInput(saved(broken), saved(broken)), 0, "two broken records are not equal");
+
+  for (const id of ["reframe-video", "edit-video"]) for (const pair of ["web:panel", "web:cli"]) assert.equal(limitFor(id, pair, "pixel_mae"), 0);
+  assert.ok(c.cli({ input: "a.mp4", out: "b.mp4" }).includes("--no-analysis-cache"));
+  assert.match(recordEnv({ NODE_OPTIONS: "--no-warnings" }, "/out/cli.encoder.json").NODE_OPTIONS, /^--no-warnings --import=file:.*\/scripts\/parity\/encoder\.mjs$/);
+});
+
+test("the encoder record holds every setting, option, time and pixel, and passes them on unchanged", async t => {
+  const passed = [];
+  globalThis.VideoEncoder = class { configure(config) { passed.push(config); } encode(frame, options) { passed.push(frame, options); } };
+  t.after(() => { delete globalThis.VideoEncoder; delete globalThis.parityEncoder; });
+  const frame = (pixel, timestamp = 0) => ({ timestamp, duration: 40, displayWidth: 2, displayHeight: 2, allocationSize: () => 16,
+    async copyTo(out) { if (pixel === null) throw Error("unreadable"); out.fill(pixel); }, clone() { return this; }, close() {} });
+  const plain = Object.getOwnPropertyDescriptors(VideoEncoder.prototype);
+  const record = async (...encoders) => {
+    Object.defineProperties(VideoEncoder.prototype, plain);
+    watchEncoder();
+    for (const [config, shown, options] of encoders) {
+      const encoder = new VideoEncoder();
+      encoder.configure(config);
+      encoder.encode(shown, options);
+    }
+    return JSON.stringify(await globalThis.parityEncoder());
+  };
+  const config = { codec: "avc1.64001f", avc: { format: "avc" } }, first = frame(1), options = { avc: { quantizer: 24 } }, usual = await record([config, first, options]);
+  assert.deepEqual(passed, [config, first, options]);
+  assert.equal(passed[2], options, "the very same options, not a copy");
+  assert.equal(await record([config, frame(1), { avc: { quantizer: 24 } }]), usual);
+  for (const other of [[{ ...config, avc: { format: "annexb" } }, frame(1), options], [config, frame(2), options], [config, frame(1, 1), options],
+    [config, frame(1), { ...options, keyFrame: true }], [config, frame(1), { avc: { quantizer: 25 } }], [config, frame(1)]])
+    assert.notEqual(await record(other), usual);
+  assert.deepEqual(JSON.parse(await record([config, frame(null)])).encoders[0].frames, [null], "an unreadable frame leaves a hole");
+  assert.deepEqual(JSON.parse(await record([config, frame(1)], [config, frame(2)])).encoders.map(({ frames }) => frames.length), [1, 1], "each encoder has its own list");
 });
 
 test("the package runs the automatic cleanup with its defaults, and a wrong video is a problem even when it was saved", async () => {

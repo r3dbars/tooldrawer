@@ -34,6 +34,76 @@ export function line(...children) {
   return node;
 }
 
+// Keep the safe action first. Native confirm is often blocked in chat, and
+// switching tools closes this kind of dialog without discarding anything.
+export function editGuard(id) {
+  let active;
+  return function ask(prompt, go, replaceLabel = "Discard edits") {
+    // Escape clears .open immediately. Its close event can arrive after
+    // the next file selection, so it must not block or clear a new prompt.
+    if (active?.open) return;
+    const dialog = el("dialog", "host-save"), content = el("div", "studio"),
+      message = el("div", "note", prompt);
+    active = dialog;
+    dialog.setAttribute("aria-label", "Unsaved edits");
+    message.id = id + "-unsaved";
+    dialog.setAttribute("aria-describedby", message.id);
+    content.append(message, line(button("Keep editing", () => dialog.close()), button(replaceLabel, () => dialog.close("discard"))));
+    dialog.append(content);
+    dialog.addEventListener("close", () => {
+      if (active === dialog) active = null;
+      dialog.remove();
+      if (dialog.returnValue === "discard") go();
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  };
+}
+
+// Let the page draw and take input, then carry on at once. A chained setTimeout(0) waits at least
+// 4 ms after a few rounds (far longer in a hidden tab), which made long files take half as long
+// again. scheduler.yield() runs ahead of the page's frames in Chrome, so it would stall the page.
+export function nextTask() {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(null);
+  });
+}
+
+// Encode a canvas as PNG in a worker, to the same bytes as its own toBlob. In Safari toBlob holds
+// the page: a third of a second for a 12 megapixel photo on a laptop, longer on a phone. Resolves
+// to null where a worker cannot do it (an older browser, a strict chat host), so use toBlob then.
+// Chrome and Firefox copy the picture at once and encode it off the page, so theirs is better:
+// a GPU restart cannot reach the copy, and it left the worker without an answer.
+export async function encodePng(canvas) {
+  if (/Chrom(e|ium)\/|Firefox\//.test(navigator.userAgent)) return null;
+  let worker, timer;
+  try {
+    const image = await createImageBitmap(canvas);
+    const source = URL.createObjectURL(new Blob([`onmessage = async ({ data }) => {
+      try {
+        const canvas = new OffscreenCanvas(data.width, data.height);
+        canvas.getContext("bitmaprenderer").transferFromImageBitmap(data);
+        postMessage(await canvas.convertToBlob({ type: "image/png" }));
+      } catch { postMessage(null); }
+    }`], { type: "text/javascript" }));
+    try { worker = new Worker(source); } finally { URL.revokeObjectURL(source); }
+    const blob = await new Promise((resolve) => {
+      worker.onmessage = ({ data }) => resolve(data);
+      worker.onerror = (event) => { event.preventDefault?.(); resolve(null); };
+      timer = setTimeout(resolve, 10000, null);
+      worker.postMessage(image, [image]);
+    });
+    return blob instanceof Blob && blob.size ? blob : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+  }
+}
+
 // Keep the current word in view during playback, but never fight a reader's
 // swipe, including the momentum after they lift their finger.
 export function followWords(scroller) {
@@ -96,6 +166,7 @@ function showSave(ok) {
 export function outputName(source, ending, fallback = ending) {
   const base = String(source || "")
     .replace(/\.[^.]+$/, "")
+    .normalize("NFD").replace(/\p{M}/gu, "")
     .replace(/[^\w.-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
@@ -243,6 +314,21 @@ export function actions(ctx, area, name) {
   } };
 }
 
+// Without an openLink method a sandbox can silently block normal links.
+// Allow navigation and offer help only if the card still has focus.
+export function watchNavigation(explain) {
+  const watch = new AbortController(), { signal } = watch;
+  const left = () => watch.abort();
+  globalThis.addEventListener?.("blur", left, { signal });
+  document.addEventListener?.("visibilitychange", left, { signal });
+  setTimeout(() => {
+    if (signal.aborted) return;
+    left();
+    explain();
+  }, 1000);
+  return watch;
+}
+
 // Only pass a tool path to the host, never the selected file or editor contents.
 export function browserLink(app, id) {
   const link = el("a", "note", "tooldrawer.app/" + (directoryBuild ? "claude/" : "") + id);
@@ -250,23 +336,38 @@ export function browserLink(app, id) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   const toolUrl = link.href;
+  let help, watch;
+  // Keep the link and its sentence. Add an address one tap can select.
+  function explain() {
+    help?.remove();
+    help = el("span", "note");
+    const address = el("span", "", link.href);
+    address.style.cssText = "-webkit-user-select:all;user-select:all;overflow-wrap:anywhere";
+    help.append(" Nothing opened? Copy this address into your browser. ", address);
+    help.setAttribute("role", "status");
+    const after = link.nextSibling;
+    if (after?.nodeType === 3) after.after(help);
+    else link.parentElement?.append(help);
+  }
   link.onclick = async event => {
-    if (!app?.getHostCapabilities()?.openLinks) return;
+    if (!app) return;
+    watch?.abort();
+    if (!app.getHostCapabilities()?.openLinks) {
+      watch = watchNavigation(explain);
+      return;
+    }
     event.preventDefault();
     // Callers that reuse this link for another address or tag it count the press themselves.
     if (link.href === toolUrl && !link.dataset?.tdControl) control("host.open_link", { tool: id });
     try {
       const result = await app.openLink({ url: link.href }, { timeout: 8000 });
-      if (!result.isError) return;
+      if (!result.isError) return help?.remove();
       reportError("host", { name: "Error", message: "open link refused", code: "host_refused" });
     } catch (err) {
       // Sandboxes can deny navigation. Leave a selectable URL.
       reportError("host", err);
     }
-    const address = el("span", "note", "Copy this address into your browser. " + link.href);
-    address.setAttribute("role", "status");
-    address.style.userSelect = "text";
-    link.replaceWith(address);
+    explain();
   };
   return link;
 }

@@ -62,7 +62,15 @@ function mug(pattern) {
 // guard: build the task's guard set (scripts/bench/guards.mjs) instead of its tuning cases.
 export async function fixtures(task, { guard = false } = {}) {
   // First, so a run does not load the other tools' fixtures.
+  if (task === "add-captions") {
+    const { cases, words } = await (await fetch("/references/add-captions.json")).json();
+    const reference = { events: words.map(([text, start, end]) => ({ text, start, end })) };
+    const context = new OfflineAudioContext(1, 1, 16000);
+    const pcm = (await context.decodeAudioData(await (await fetch("/podcast.mp3")).arrayBuffer())).getChannelData(0);
+    return cases.map(({ name, db, seed }) => ({ name, seed, input: noisy(pcm, db, seed), reference }));
+  }
   if (task === "edit-video") return (await import("./tasks/edit-video.mjs")).editVideoCases();
+  if (task === "reframe-video") return (await import("./tasks/reframe-video.mjs")).reframeVideoCases();
   const tool = await toolFixtures(task, { guard });
   if (tool) return tool;
   // The first fixed cases stay, so their scores continue; seeded tiers follow (tasks/legacy.mjs).

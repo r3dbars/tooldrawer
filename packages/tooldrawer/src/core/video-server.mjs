@@ -31,7 +31,7 @@ const RUNTIME = {
 };
 const runtimePath = name => fileURLToPath(new URL("../video-runtime/" + name, import.meta.url));
 const INDEX = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>ToolDrawer Edit Video</title><link rel="icon" href="data:,"></head>
+<html lang="en"><head><meta charset="utf-8"><title>ToolDrawer Remove Fillers &amp; Pauses</title><link rel="icon" href="data:,"></head>
 <body><input type="file" aria-label="Video"></body></html>
 `;
 

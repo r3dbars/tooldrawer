@@ -185,12 +185,21 @@ export function createTranscript(node, pieces, { onCut, onRestore, onSeek, onPla
     // A finger has no Delete key, so pick the word up for the Delete button.
     if (touch && !cut) choose(i, i);
   });
-  // Finish a drag on whole words, which is what will be cut.
-  on(document, "pointerup", () => setTimeout(() => {
-    if (signal.aborted || touch || !node.contains(document.activeElement)) return;
-    const picked = range();
-    if (picked) choose(...picked);
-  }));
+  // Snap to whole words after the browser finishes selecting. A new drag
+  // must keep its own anchor even if the previous release was delayed.
+  let snap;
+  const cancelSnap = () => clearTimeout(snap);
+  on(document, "pointerdown", cancelSnap);
+  signal.addEventListener("abort", cancelSnap, { once: true });
+  on(document, "pointerup", () => {
+    cancelSnap();
+    if (touch || !node.contains(document.activeElement)) return;
+    snap = setTimeout(() => {
+      if (!node.contains(document.activeElement)) return;
+      const picked = range();
+      if (picked) choose(...picked);
+    });
+  });
   on(document, "selectionchange", () => onSelect(range()));
   render();
 

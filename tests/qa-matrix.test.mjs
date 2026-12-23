@@ -96,6 +96,7 @@ test("stdio receipts track the current package tests and reject duplicate result
     "runs cutout on a synthetic PNG",
     "runs clean_audio on a synthetic noisy WAV with pause shortening",
     "runs edit_video and transcribes its saved MP4",
+    "runs reframe_video and saves a vertical MP4 beside the video",
   ].map((name, i) => `    ok ${i + 1} - ${name}`);
   const rows = stdioMatrix(tap.join("\n")).rows;
   assert.deepEqual(rows.map(r => r.tool).sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());

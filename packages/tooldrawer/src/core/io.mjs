@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { createReadStream, statSync } from "node:fs";
 import { access, constants, link, lstat, mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { inputError } from "./errors.mjs";
 import { step } from "./stage.mjs";
@@ -17,7 +18,25 @@ export function sha256(data) {
   return createHash("sha256").update(input).digest("hex");
 }
 
-export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false } = {}) {
+/** Hash a whole file in pieces, so a long video never fills the memory. */
+export async function hashFile(path, signal) {
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const piece of createReadStream(path, { highWaterMark: 2 ** 20, signal })) {
+    hash.update(piece);
+    bytes += piece.length;
+  }
+  return { sha256: hash.digest("hex"), bytes };
+}
+
+// A synchronous inference can keep a cancellation waiting in the job worker's
+// message queue. Let it run while the result is still a private temporary file.
+async function beforePublish(signal) {
+  await nextTurn();
+  signal.throwIfAborted();
+}
+
+export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit } = {}) {
   const target = resolve(filePath);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
@@ -32,6 +51,8 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
     } finally {
       await file.close();
     }
+    if (signal) await beforePublish(signal);
+    if (beforeCommit) await beforeCommit();
     await rename(tmp, target);
     renamed = true;
     return target;
@@ -45,7 +66,16 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
 /** A path as people and agents write it: relative, from the home folder (~/), or a file:// link. */
 export function localPath(value) {
   if (/^~[\\/]/.test(value)) return join(homedir(), value.slice(2));
-  if (!/^file:\/\//i.test(value)) return resolve(value);
+  if (!/^file:\/\//i.test(value)) {
+    // A long-lived agent can outlive the folder it launched us from. Never
+    // guess a replacement directory, which might contain a different file.
+    try {
+      return resolve(value);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      throw inputError("The start folder is no longer available.", "Use an absolute path or restart ToolDrawer in the new folder.");
+    }
+  }
   try {
     return fileURLToPath(value);
   } catch {
@@ -131,13 +161,16 @@ export async function assertOutputPathAllowed(filePath, { overwrite = false, inp
 
 /**
  * Write a tool's result file with the same guards as assertOutputPathAllowed.
+ * beforeCommit can publish a primary result while this companion is still
+ * staged. If that fails the companion never appears under its final name.
  */
-export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600 } = {}) {
+export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600, signal, beforeCommit } = {}) {
   // A failure here reports stage `output` in diagnostics (stage.mjs).
   return step("output", async () => {
+    signal?.throwIfAborted();
     const target = await assertOutputPathAllowed(filePath, { overwrite, inputPaths });
     try {
-      return await (overwrite ? atomicWriteFile : atomicCreateFile)(target, data, { mode });
+      return await (overwrite ? atomicWriteFile : atomicCreateFile)(target, data, { mode, signal, beforeCommit });
     } catch (err) {
       // Access checks can be wrong on network and sandboxed folders.
       throw folderError(err, dirname(target));
@@ -147,18 +180,21 @@ export function writeOutputFile(filePath, data, { overwrite = false, inputPaths 
 
 // Like atomicWriteFile, but fails with EEXIST-style input error instead of
 // replacing a file that appears between the existence check and the write.
-async function atomicCreateFile(target, data, { mode }) {
+async function atomicCreateFile(target, data, { mode, signal, beforeCommit }) {
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
   const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
   try {
     await writeFile(tmp, data, { flag: "wx", mode });
+    if (signal) await beforePublish(signal);
+    if (beforeCommit) await beforeCommit();
     try {
       await link(tmp, target);
     } catch (err) {
       if (err?.code === "EEXIST") throw outputExistsError(target);
       // Filesystems without hard links: fall back to check-then-rename.
       if (await lstat(target).then(() => true, () => false)) throw outputExistsError(target);
+      signal?.throwIfAborted();
       await rename(tmp, target);
     }
     return target;

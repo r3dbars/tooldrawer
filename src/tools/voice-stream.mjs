@@ -107,12 +107,18 @@ function stretch(input,rate){
   return output;
 }
 
+// Seconds of speech kept on the clock ahead of the listener. A long script
+// renders far faster than it plays, and every waiting source holds a decoded
+// copy of its audio and costs the audio thread a little on each block.
+const AHEAD=30;
+
 // Queue PCM directly on one clock. No src changes, decoder startup, or
 // reliance on a main-thread ended event between neighboring phrases.
 export class SpeechQueue {
   constructor(onDrain){
     this.onDrain=onDrain;
     this.sources=new Set();
+    this.waiting=[];
     this.offset=0;
     this.playing=false;
     this.resetGaps();
@@ -176,6 +182,7 @@ export class SpeechQueue {
   pause(){
     this.offset=this.time;
     this.playing=false;
+    this.waiting=[];
     for(const node of this.sources){node.onended=null;node.stop();node.disconnect()}
     this.sources.clear();
   }
@@ -186,14 +193,12 @@ export class SpeechQueue {
       this.cursor=this.origin;
       this.playing=true;
       this.joined=0;
-      for(const part of parts)this.schedule(part);
+      this.waiting=parts.filter(part=>part.end>this.offset);
+      this.fill();
       // Nothing left to play from here: drain now, as the last source would,
       // so the caller can stall or finish instead of waiting on silence.
       if(!this.sources.size)this.drainEmpty();
     }catch(error){
-      this.playing=false;
-      for(const node of this.sources){node.onended=null;try{node.stop();node.disconnect()}catch{}}
-      this.sources.clear();
       report(error);
       this.halt();
       throw error;
@@ -205,6 +210,7 @@ export class SpeechQueue {
   }
   halt(){
     this.playing=false;
+    this.waiting=[];
     for(const node of this.sources){
       node.onended=null;
       try{node.stop()}catch{}
@@ -213,17 +219,26 @@ export class SpeechQueue {
     this.sources.clear();
   }
   append(part){
+    if(!this.playing)return;
+    this.waiting.push(part);
     try{
-      this.schedule(part);
+      this.fill();
     }catch(error){
       report(error);
       throw error;
     }
   }
+  // Each phrase that ends makes room for more. Two always follow the one that
+  // is playing, however long it is, so a late ended event cannot leave a gap.
+  fill(){
+    while(this.waiting.length && (this.sources.size<3 || this.cursor-this.ctx.currentTime<AHEAD))this.schedule(this.waiting.shift());
+  }
   schedule(part){
     if(!this.playing || part.end<=this.offset)return;
     const ctx=this.ctx;
-    const pcm=Float32Array.from(new Int16Array(part.bytes.buffer,part.bytes.byteOffset,part.bytes.byteLength/2),x=>x/32768);
+    const samples=new Int16Array(part.bytes.buffer,part.bytes.byteOffset,part.bytes.byteLength/2);
+    const pcm=new Float32Array(samples.length);
+    for(let i=0;i<pcm.length;i++)pcm[i]=samples[i]/32768;
     const data=stretch(pcm,this.rate);
     if(!data.length)return; // AudioBuffer cannot be empty.
     const buf=ctx.createBuffer(1,data.length,24000);
@@ -235,7 +250,9 @@ export class SpeechQueue {
     this.sources.add(node);
     node.onended=()=>{
       node.disconnect();
-      if(!this.sources.delete(node)||this.sources.size)return;
+      if(!this.sources.delete(node))return;
+      try{this.fill()}catch(error){this.waiting=[];report(error)}
+      if(this.sources.size)return;
       this.offset=this.end;
       this.playing=false;
       this.onDrain();

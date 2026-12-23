@@ -337,6 +337,26 @@ async function ready(root, timeout = 180_000) {
 }
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
 
+if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a saved 3× card image", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const asked = [];
+  await page.route(/^https:\/\/(cdn|fastly)\.jsdelivr\.net\/npm\/onnxruntime-web@[^/]+\/dist\/ort\.wasm\.min\.mjs$/, route => {
+    const host = new URL(route.request().url()).hostname;
+    asked.push(host);
+    if (host === "fastly.jsdelivr.net") return route.fallback();
+    // Hold the primary request open. A prompt rejection already took the fallback path.
+  });
+  const surf = await card(page, request, "upscale", "upscale");
+  const root = await surf.open();
+  await btn(root, "Try a sample").click();
+  await ready(root, 90_000);
+  expect(asked).toContain("cdn.jsdelivr.net");
+  expect(asked).toContain("fastly.jsdelivr.net");
+  const saved = await surf.save(btn(root, "Save PNG"), /\.png$/);
+  expect(pngSize(saved)).toEqual({ width: 768, height: 513 });
+  await surf.log.settle(events => events.some(e => e.event === "export" && e.action === "host_confirmed"), "saved after a stall");
+});
+
 // Sample, start over, choose through the picker, cancel and retry. Leaves the
 // chosen files loaded and the first result showing.
 async function intake(page, root, files) {
@@ -424,6 +444,7 @@ const TOOLS = {
       await nudge(detail, ["ArrowLeft", "ArrowLeft"]);
       const box = await detail.boundingBox();
       await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+      await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
       if (surface === "web") {
         const compare = root.getByRole("slider", { name: "Compare original and enhanced" });
         await compare.press("End");
@@ -727,5 +748,35 @@ for (const id of Object.keys(TOOLS)) {
     expect(ended.map((e) => e.action)).toContain("failed");
     expect(events.some((e) => e.event === "model_load" && e.action === "failed"), "failed load").toBe(true);
     leaks(surf.log.reports.map((r) => r.raw));
+  });
+
+  test(`@e2e @${id} @error a PNG that is still copying is refused, and Retry takes the finished file`, async ({ page, request }) => {
+    test.skip(PROD, "local only");
+    test.setTimeout(300_000);
+    const [whole] = await tool.files(page);
+    const half = { ...whole, buffer: whole.buffer.subarray(0, whole.buffer.length >> 1) };
+    // Offer half the file, read the message, and come back with the file picker open.
+    const refused = async (surf) => {
+      const root = await surf.open();
+      await root.locator('input[type="file"]').setInputFiles(half);
+      await expect(root.locator(".readout")).toContainText("This PNG is incomplete");
+      await expect(root.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+      const chooser = page.waitForEvent("filechooser");
+      await btn(root, "Retry").click();
+      return { root, chooser: await chooser };
+    };
+    const web = await website(page, id);
+    const { root, chooser } = await refused(web);
+    await chooser.setFiles(whole);
+    await ready(root);
+    const { width, height } = pngSize(whole.buffer), scale = id === "upscale" ? 4 : 1;
+    const saved = await web.save(root.getByRole("button", { name: /^Save (transparent )?PNG$/ }), /\.png$/);
+    expect(pngSize(saved)).toEqual({ width: width * scale, height: height * scale });
+    await web.log.settle((ev) => ev.some((e) => e.event === "error"), "error report");
+    const errors = web.log.events().filter((e) => e.event === "error");
+    expect(errors.map((e) => [e.tool, e.action, e.err_code])).toEqual([[id, "input_decode", "truncated"]]);
+    leaks(web.log.reports.map((r) => r.raw));
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await refused(await card(page, request, id, tool.mcp));
   });
 }

@@ -1,6 +1,7 @@
 import { previewDigest } from "./clean-preview.mjs";
 import { test, expect, download, wav } from "./fixture.mjs";
 import { standInRnnoise } from "./rnnoise-stand-in.mjs";
+import { writeFile } from "node:fs/promises";
 import { wavFile } from "./helpers/audio.mjs";
 
 // Clean Audio is a comparison. Someone stops at a moment, switches between
@@ -28,7 +29,7 @@ async function standInModel(page, voice = "() => undefined") {
             held = next;
             return (${voice})(call++);
           },
-          destroy() {},
+          destroy() { window.denoised = (window.denoised || 0) + 1; },
         };
       },
     }) };`);
@@ -484,3 +485,44 @@ test("@clean-audio streaming preserves every sample through chunk boundaries and
   const clean = pcm(await download(page, get("Save clean WAV"), /-clean\.wav$/));
   expect(worst(clean, samples.map(s => exported(s, 0.5)))).toBeLessThanOrEqual(1);
 });
+
+// After the denoiser, a long recording still gets its voice mix and loudness
+// passes. The page keeps taking input meanwhile, so someone can stop there.
+for (const [name, stop] of [
+  ["Cancel and Start over", async ({ get }) => {
+    await get("Cancel").click();
+    await expect(get("Cleaned")).toHaveCount(0);
+    await get("Start over").click();
+  }],
+  // Choosing a second recording replaces the job without pressing anything first.
+  ["another recording", async () => {}],
+]) {
+  test(`@clean-audio ${name} while a long recording finishes leaves only the next result`, async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "The slower CPU needs Chrome's debugger");
+    await standInModel(page, "() => 0.9");
+    await page.goto("/clean-audio");
+    const { studio, get, audio, settled } = studioOf(page);
+    const first = recording(540, 0x5eed), second = recording(8, 0xcafe);
+    const input = studio.locator('input[type="file"]');
+    const cpu = await page.context().newCDPSession(page);
+    await cpu.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    // Playwright sends large buffers through the page, so write this one to disk.
+    const path = test.info().outputPath("fictional-council.wav");
+    await writeFile(path, first.buffer);
+    await input.setInputFiles(path);
+    await page.waitForFunction(() => window.denoised === 1, null, { timeout: 120_000 });
+    await expect(get("Cleaned")).toHaveCount(0);
+    await stop({ get });
+    await input.setInputFiles({ name: "kitchen-interview.wav", mimeType: "audio/wav", buffer: second.buffer });
+    await cpu.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await expect(get("Cleaned")).toBeVisible({ timeout: 60_000 });
+    await settled();
+    // Long enough for the first job to have finished, had it carried on.
+    await page.waitForTimeout(3000);
+    expect(await audio.evaluate(a => a.duration)).toBeCloseTo(8, 2);
+    await get("Original").click();
+    await settled();
+    const saved = pcm(await download(page, get("Save original WAV"), /-original\.wav$/));
+    expect(worst(saved, second.samples)).toBeLessThanOrEqual(1);
+  });
+}

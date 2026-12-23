@@ -2,9 +2,13 @@
 
 How ToolDrawer gets model files to the browser, checks them and keeps them. For making files smaller, see [model compression](model-compression.md).
 
-## Edit Video
+## Remove Fillers & Pauses
 
 The [video models](edit-video.md#model-files) come directly from pinned Hugging Face and PyPI revisions. The local agent command uses the same pins, copied by `node scripts/sync-cli-shared.mjs`. Its model cache is separate from the website. `npm run build:video-cli` packages only the browser runtime and notices. Preparing the models downloads about 580 MB. Run `npm run verify:local-package` with ffmpeg and desktop Chrome to test a fresh install, an offline edit and its saved MP4.
+
+## Reframe Video
+
+The [reframing models](reframe-video.md#model-files) come from pinned Hugging Face revisions, about 23 MB in six files. The browser keeps them in the `td-reframe-video-v1` cache and rebuilds LR-ASD as ONNX on the device from its checked original. The local agent command uses the same pins and keeps the files in its own subfolder of the CLI cache.
 
 ## Summary
 
@@ -16,7 +20,14 @@ The [video models](edit-video.md#model-files) come directly from pinned Hugging 
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
 - A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Audio Enhancer) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
 
-Image Upscaler uses a [separate browser worker](../src/tools/compact-worker.js). Its 240 KB model comes only from a pinned Hugging Face revision, because the mirror has no copy yet. A failed request is tried once more. The bytes are checked against the pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them. This guide covers the shared manifest path.
+Image Upscaler has its own loaders and two models. Both are checked against a pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again.
+
+- **Website, 4x.** The 4.9 MB model is pinned in [`upscale-model.json`](../src/tools/upscale-model.json). The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js) workers share [`downloadPinned`](../src/tools/pinned-download.js), which uses the order above: gzip copy, original copy, then the pinned Hugging Face revision. A 404, a 5xx, a lost connection, 12 seconds without data or wrong bytes moves on to the next. It checks the whole file before handing it over, so unlike `installDelivery` it can still switch hosts when the second block is bad. The saved copy is keyed by the Hugging Face URL in `tooldrawer-compact-v1`, whichever host it came from. A switch is reported as `mirror_fallback` and `fallback_reason` on the load's `ready` mark.
+- **Chat panels and the CLI, 3x.** The 240 KB model comes only from a pinned Hugging Face revision. In a panel the browser verifies the whole response before exposing bytes. Allow 30 seconds per attempt and retry once on timeout, a network error or a server error. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them.
+
+The [CPU upscaler worker](../src/tools/compact-worker.js) uses the same pinned ONNX Runtime version on the website and in chat. After 12 seconds without progress loading the runtime it can switch once from jsDelivr to its Fastly endpoint, taking the module and WASM together. Each new chunk restarts the WASM timer. The worker stops timing once it has all the bytes, so slow compilation does not count as a stalled download.
+
+The rest of this guide covers the shared manifest path.
 
 ## Adding a model
 
@@ -46,7 +57,7 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
    ```bash
    node scripts/models.mjs --verify   # sizes, CORS and cache headers of every object (HEAD)
    npm run models                     # downloads the preferred copies, checks every block and file hash
-   npm run models -- --cache          # same, and keeps the files in dist/qa-models/, with Edit Video's
+   npm run models -- --cache          # same, and keeps the files in dist/qa-models/, with Remove Fillers & Pauses’
    npm run check
    ```
 
@@ -104,7 +115,13 @@ Order for one file, in `download()` in `delivery.js`:
 
 The last host for the original file is tried once more, after 500 ms, when it answers 5xx or the request fails or times out before its headers. A 404, bad bytes or the compact file is not retried. Each attempt has 12 s for its headers, so four attempts stay inside the engine's 60 s stall limit. When every host fails, the error reported is the most severe one (`hash_mismatch`, then `size_mismatch`, then `truncated`, then the latest network or HTTP error). A header timeout reports `timeout`. A caller's signal cancels the transfer without trying another host.
 
-Hosts switch only before the response reaches the model loader. Once a stream is handed over, a later bad block fails the load rather than switching hosts, so a partial file is never saved. A failed load can be retried cleanly. `stats.mirror_fallback` records that a host switch happened, and `stats.fallback_reason` records why the first switch happened: `mirror_http_4xx`, `mirror_http_5xx`, `mirror_timeout`, `mirror_network`, `hash_mismatch`, `size_mismatch`, `truncated` or `other` (from status, code and error name only, never the message). Each worker that uses delivery sends both on its load's `ready` mark. See [Fallback reasons](telemetry-reference.md#fallback-reasons).
+Delivery can switch hosts until it hands the response to the model loader. If a later block fails verification, the load fails and the partial file is discarded.
+
+For Background Remover, Voice and Speech to Text, the page remembers interrupted downloads in [host-choice.js](../src/tools/host-choice.js) after the worker closes. After two interrupted loads, the next attempt requests the original file from its pinned source first, then tries the compressed and original mirror copies. A compact file still goes first where available. The same pins and checks apply. This can download more data because the source file may be larger. Each try starts at the beginning.
+
+The count resets after a successful load, a page reload or an interrupted attempt on the backup route. Cancelling a download does not count. Restricted chat panels that run Voice in a separate frame lose the count when the frame closes.
+
+`stats.dropped` holds the reason for an interruption. The page passes that reason back in `stats.backup` when it changes the order. Only the existing `stats.mirror_fallback` and `stats.fallback_reason` go on the worker's `ready` mark. The reason for the first switch comes from the status, code and error name alone. See [Fallback reasons](telemetry-reference.md#fallback-reasons) for the fixed labels.
 
 Other limits: the engine stops after 60 s without progress and each inference step has 90 s (`createEngine` in [`engine.js`](../src/tools/engine.js)). `cachedModel` waits at most 30 s for another tab's download lock, then loads on its own. `npm run models` runs three downloads at once. Its metadata HEADs time out after 10 s and retry up to 3 times. Full downloads time out after 300 s and never retry. A failed hash is never retried.
 

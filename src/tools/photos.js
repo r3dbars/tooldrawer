@@ -1,13 +1,14 @@
 import { imageCompare } from "../ui/components/image-compare.js";
-import { el, button, line, outputName, save, scrollSafe } from "./controls.js";
+import { el, button, encodePng, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { applyDetail, lumaDiff, UPSCALE_DETAIL } from "./photo-detail.js";
-import { infer } from "./inference.js";
-
+import { enlargePhoto } from "./inference.js";
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
+// Pixels redrawn before checking the clock: well under a millisecond on a computer.
+const SLICE = 1 << 17;
 
 function canvas(w, h) {
   const c = el("canvas", "photo-preview");
@@ -84,6 +85,17 @@ function pixels(c) {
   }
   return img;
 }
+// The website's model returns finished RGB. Mix it over the smoothly enlarged photo, less where the
+// photo is see-through, and keep the photo's own transparency.
+function blend(base, rgb, amount, out) {
+  for (let k = 0, i = 0; k < base.length; k += 4, i += 3) {
+    const r = base[k], g = base[k + 1], b = base[k + 2], a = base[k + 3], weight = amount * a / 255;
+    out[k] = r + weight * (rgb[i] - r);
+    out[k + 1] = g + weight * (rgb[i + 1] - g);
+    out[k + 2] = b + weight * (rgb[i + 2] - b);
+    out[k + 3] = a;
+  }
+}
 
 export async function upscale(ctx, file) {
   let stage = "input_read";
@@ -116,7 +128,7 @@ async function enlarge(ctx, file, step) {
     const web = typeof __SITE_BUILD__ !== "undefined";
     const scale = web ? 4 : 3;
     const expected = width * height * (web ? 48 : 9);
-    const enhanced = await infer(ctx, "upscale", { width, height, rgb: rgba });
+    const enhanced = await enlargePhoto(ctx, { width, height, rgb: rgba });
     ctx.signal.throwIfAborted();
     step("output");
     ctx.measure?.("upscale_invalid_detail", 1, enhanced?.length === expected ? 0 : 1);
@@ -131,7 +143,6 @@ async function enlarge(ctx, file, step) {
     const base = pixels(photo);
     const adjusted = g.createImageData(photo.width, photo.height);
     const p = base.data, q = adjusted.data;
-
     const viewport = el("div", alpha ? "enlargement alpha" : "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
@@ -149,7 +160,8 @@ async function enlarge(ctx, file, step) {
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
       viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
     });
-    const comparison = web && imageCompare(source, photo, alpha, on => tap(ctx, "photos.upscale_zoom", { on }));
+    // Written out, not `web`, so the build can leave the view out of chat panels.
+    const comparison = typeof __SITE_BUILD__ !== "undefined" && imageCompare(source, photo, alpha, on => tap(ctx, "photos.upscale_zoom", { on }));
     const dimensions = el("label", "photo-range", "Export width");
     const widthField = el("input");
     widthField.type = "number";
@@ -166,18 +178,23 @@ async function enlarge(ctx, file, step) {
           throw Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
         }
         job.status?.("Saving PNG...");
+        // Save the detail the slider shows, not the redraw before it.
+        await redrawing;
+        job.signal.throwIfAborted();
         const w = widthField.valueAsNumber;
         let result;
-        if (w === photo.width) result = await png(photo);
+        if (w === photo.width) result = await encodePng(photo) ?? await png(photo);
         else {
           resized = canvas(w, outputHeight());
           const context = context2d(resized);
           context.imageSmoothingQuality = "high";
           context.drawImage(photo, 0, 0, w, resized.height);
-          result = await png(resized, true);
+          result = await encodePng(resized) ?? await png(resized);
+          vision.release(resized);
           resized = null;
         }
         job.signal.throwIfAborted();
+        job.exportReady();
         await save(result, outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png"));
       } catch (err) {
         if (resized) vision.release(resized);
@@ -195,36 +212,52 @@ async function enlarge(ctx, file, step) {
       saveButton.disabled = widthField.disabled || !widthField.validity.valid;
       heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";
     };
-    function show(original) {
+    let original = false, drawn, redrawing, baseDiff;
+    function show(next) {
+      original = next;
       before.setAttribute("aria-pressed", original);
       after.setAttribute("aria-pressed", !original);
       widthField.disabled = detail.field.disabled = original;
       widthField.oninput();
-      g.putImageData(original ? base : adjusted, 0, 0);
+      // A redraw in progress paints the enhanced photo when it is whole.
+      if (original || !redrawing) g.putImageData(original ? base : adjusted, 0, 0);
     }
-    let baseDiff;
-    function draw() {
-      const amount = Number(detail.field.value) / 100;
-      if (!web) {
-        baseDiff ??= lumaDiff(p, enhanced);
-        applyDetail(p, baseDiff, amount, q);
-      } else for (let k = 0, i = 0; k < p.length; k += 4) {
-        const weight = amount * p[k+3] / 255;
-        for (let c = 0; c < 3; c++) q[k+c] = p[k+c] + weight * (enhanced[i++] - p[k+c]);
-        q[k+3] = p[k+3];
+    // A whole photo takes longer than a frame, several on a phone, so work in slices of a few
+    // milliseconds and let the thumb move between them. Positions passed meanwhile are skipped.
+    async function redraw() {
+      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
+      if (!web) baseDiff ??= lumaDiff(p, enhanced);
+      while (!disposed && drawn !== detail.field.value) {
+        drawn = detail.field.value;
+        const amount = Number(drawn) / 100;
+        let slice = performance.now();
+        for (let i = 0; i < width * height * scale * scale; i += SLICE) {
+          const end = i + SLICE, from = p.subarray(4 * i, 4 * end), to = q.subarray(4 * i, 4 * end);
+          if (web) blend(from, enhanced.subarray(3 * i, 3 * end), amount, to);
+          else applyDetail(from, baseDiff.subarray(i, end), amount, to);
+          if (performance.now() - slice > 6) {
+            await nextTask();
+            if (disposed) return;
+            slice = performance.now();
+          }
+        }
+        if (!original) g.putImageData(adjusted, 0, 0);
       }
-      show(false);
     }
-    draw();
+    function draw() {
+      return redrawing ??= redraw().finally(() => { redrawing = undefined; });
+    }
+    await draw();
+    ctx.signal.throwIfAborted();
+    show(false);
     ctx.show(...(web ? [comparison] : [line(before, after), viewport]), detail.wrap,
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
-        (web ? " px. Drag the line to compare. Zoom in and drag the photo to move around." : " px. Check fine edges and lettering at full size.")),
+        (web ? " px. Drag the line to compare. Zoom in to check small text. Lower Detail if letters change." : " px. Check fine edges and lettering at full size. Lower Detail if letters change.")),
       dimensions, web ? line(saveButton) : line(zoom, saveButton));
     ctx.cleanup(() => {
       disposed = true;
       if (web) vision.release(source);
       vision.release(photo);
-
     });
     retained = true;
   } finally {

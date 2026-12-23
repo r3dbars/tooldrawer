@@ -174,11 +174,92 @@ function alphasToUint8Mask(alphaFloat) {
   return mask;
 }
 
+// For flat artwork a logo inside the product can look like the entire subject.
+// Flood from the outside only, leaving even matching colors inside an outline.
+function outerMask(rgba, width, height) {
+  const count = width * height;
+  const similar = (i) => {
+    const at = i * 4;
+    return rgba[at + 3] === 255 && Math.max(
+      Math.abs(rgba[at] - rgba[0]), Math.abs(rgba[at + 1] - rgba[1]), Math.abs(rgba[at + 2] - rgba[2]),
+    ) <= 16;
+  };
+  if (![0, width - 1, count - width, count - 1].every(similar)) {
+    throw inputError("The corners need the same solid background.", "Use regular cutout for photos or keep existing transparency.");
+  }
+  const mask = new Uint8Array(count).fill(255);
+  const queue = new Uint32Array(count);
+  let end = 0;
+  function visit(i) {
+    if (mask[i] && similar(i)) {
+      mask[i] = 0;
+      queue[end++] = i;
+    }
+  }
+  for (let x = 0; x < width; x++) { visit(x); visit(count - width + x); }
+  for (let y = 0; y < count; y += width) { visit(y); visit(y + width - 1); }
+  for (let j = 0; j < end; j++) {
+    const i = queue[j];
+    if (i % width) visit(i - 1);
+    if (i % width !== width - 1) visit(i + 1);
+    if (i >= width) visit(i - width);
+    if (i + width < count) visit(i + width);
+  }
+  if (end === count) throw inputError("No distinct outline was found.", "Try regular cutout.");
+  return mask;
+}
+
+async function subjectMask(origRgba, width, height, { offline, signal, onProgress }) {
+  const [{ session, cachedModel }, rgb1024] = await Promise.all([
+    getSession({ offline, signal, onProgress }),
+    sharp(origRgba, { raw: { width, height, channels: 4 } })
+      .removeAlpha()
+      .resize(MODEL_SIZE, MODEL_SIZE, { fit: "fill", kernel: "cubic" })
+      .raw()
+      .toBuffer(),
+  ]);
+  signal?.throwIfAborted();
+
+  emitProgress(onProgress, {
+    stage: "infer",
+    message: "Separating subject from background",
+    progress: 0.55,
+  });
+
+  const inputName = session.inputNames[0] || "pixel_values";
+  const outputName = session.outputNames[0] || "alphas";
+  const inputTensor = buildInputTensor(rgb1024);
+  const outputs = await stageStep("model_infer", () => session.run({ [inputName]: inputTensor }));
+  signal?.throwIfAborted();
+
+  const alphaTensor = outputs[outputName];
+  if (!alphaTensor?.data || alphaTensor.data.length < PLANE_SIZE) {
+    throw new Error("Unexpected background-removal model output tensor.");
+  }
+
+  const mask1024 = alphasToUint8Mask(alphaTensor.data);
+  const maskFull =
+    width === MODEL_SIZE && height === MODEL_SIZE
+      ? mask1024
+      : await sharp(mask1024, {
+          raw: { width: MODEL_SIZE, height: MODEL_SIZE, channels: 1 },
+        })
+          .resize(width, height, { fit: "fill" })
+          .extractChannel(0)
+          .raw()
+          .toBuffer();
+  if (maskFull.length !== width * height) {
+    throw new Error(`Unexpected resized alpha mask byte length: ${maskFull.length}`);
+  }
+  return { maskFull, cachedModel };
+}
+
 export async function cutout({
   inputPath,
   outputPath,
   background = "transparent",
   trim = false,
+  solidBackground = false,
   square,
   offline = false,
   overwrite = false,
@@ -228,47 +309,9 @@ export async function cutout({
     });
   }
 
-  const [{ session, cachedModel }, rgb1024] = await Promise.all([
-    getSession({ offline, signal, onProgress }),
-    sharp(origRgba, { raw: { width, height, channels: 4 } })
-      .removeAlpha()
-      .resize(MODEL_SIZE, MODEL_SIZE, { fit: "fill", kernel: "cubic" })
-      .raw()
-      .toBuffer(),
-  ]);
-  signal?.throwIfAborted();
-
-  emitProgress(onProgress, {
-    stage: "infer",
-    message: "Separating subject from background",
-    progress: 0.55,
-  });
-
-  const inputName = session.inputNames[0] || "pixel_values";
-  const outputName = session.outputNames[0] || "alphas";
-  const inputTensor = buildInputTensor(rgb1024);
-  const outputs = await stageStep("model_infer", () => session.run({ [inputName]: inputTensor }));
-  signal?.throwIfAborted();
-
-  const alphaTensor = outputs[outputName];
-  if (!alphaTensor?.data || alphaTensor.data.length < PLANE_SIZE) {
-    throw new Error("Unexpected background-removal model output tensor.");
-  }
-
-  const mask1024 = alphasToUint8Mask(alphaTensor.data);
-  const maskFull =
-    width === MODEL_SIZE && height === MODEL_SIZE
-      ? mask1024
-      : await sharp(mask1024, {
-          raw: { width: MODEL_SIZE, height: MODEL_SIZE, channels: 1 },
-        })
-          .resize(width, height, { fit: "fill" })
-          .extractChannel(0)
-          .raw()
-          .toBuffer();
-  if (maskFull.length !== width * height) {
-    throw new Error(`Unexpected resized alpha mask byte length: ${maskFull.length}`);
-  }
+  const { maskFull, cachedModel } = solidBackground
+    ? { maskFull: outerMask(origRgba, width, height), cachedModel: false }
+    : await subjectMask(origRgba, width, height, { offline, signal, onProgress });
   signal?.throwIfAborted();
 
   emitProgress(onProgress, {
@@ -429,7 +472,7 @@ export async function cutout({
 
   signal?.throwIfAborted();
 
-  const outPath = await writeOutputFile(targetPath, pngBuf, { overwrite, inputPaths: [absInput] });
+  const outPath = await writeOutputFile(targetPath, pngBuf, { overwrite, inputPaths: [absInput], signal });
 
   emitProgress(onProgress, {
     stage: "done",

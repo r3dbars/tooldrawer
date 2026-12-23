@@ -222,6 +222,8 @@ export async function detectCuts(pcm, words, { acoustic, voice, laughter, overla
   const candidates = [], gaps = [], events = [], blocked = [];
   words.forEach((word, i) => {
     const next = words[i + 1];
+    // A pause needs a word on both sides. The start and end of the video may be
+    // an intro, music or a shot somebody wants, so nothing here ever cuts them.
     // "Uh huh" is a reply, and a long sound may be more than a hesitation.
     if (HESITATION.test(word.text) && !/^huh/i.test(next?.text ?? "") && word.end - word.start <= 0.95) candidates.push(i);
     const gap = next ? ms(next.start - word.end) : 0;

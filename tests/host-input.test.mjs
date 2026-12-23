@@ -97,6 +97,42 @@ test("after A and B, retain B when its result arrives first and A is delayed", t
   assert.deepEqual(inputs.map(item => item.text), ["A", "B", "A"]);
 });
 
+for (const repeat of [false, true]) {
+  test(`a fresh photo request works after an earlier input was ${repeat ? "replayed" : "left unanswered"}`, t => {
+    const { app, state } = simulate(t);
+    const pick = id => app.ontoolinput({ arguments: { tool_id: id } });
+    const result = tab => app.ontoolresult({ structuredContent: { tab } });
+    pick("cutout");
+    if (repeat) {
+      result("cutout");
+      pick("cutout");
+    }
+    pick("home");
+    result("home");
+    assert.equal(state.activeTab, "home");
+    app.ontoolinput({ arguments: {} });
+    result("cutout");
+    assert.equal(state.activeTab, "cutout");
+    pick("upscale");
+    result("upscale");
+    result("cutout");
+    assert.equal(state.activeTab, "upscale", "the older result cannot steal the panel");
+  });
+}
+
+test("a cancelled or superseded empty request cannot redirect the panel", t => {
+  const { app, state } = simulate(t);
+  app.ontoolinput({ arguments: {} });
+  app.dispatchEvent(new Event("toolcancelled"));
+  app.ontoolresult({ structuredContent: { tab: "cutout" } });
+  assert.equal(state.activeTab, "voice");
+  app.ontoolinput({ arguments: {} });
+  state.panelRevision = 1;
+  state.activeTab = "transcribe";
+  app.ontoolresult({ structuredContent: { tab: "cutout" } });
+  assert.equal(state.activeTab, "transcribe");
+});
+
 test("a manually chosen panel wins while an ambiguous text result is outstanding", t => {
   const { app, state, inputs } = simulate(t);
   app.ontoolinput({ arguments: { text: "Unidentified" } });
@@ -315,4 +351,16 @@ test("chat panel forwards unhandled file drops to the active drawer without doub
   const behindDialog = fireDrop(false);
   assert.equal(behindDialog.defaultPrevented, true);
   assert.equal(dropped.length, 1);
+});
+
+test("a repeated input cannot consume the current result's call reference", t => {
+  const { app, state } = simulate(t);
+  const { consent, started } = panelMetrics(t);
+  consent(true);
+  const args = { tool_id: "cutout" };
+  app.ontoolinput({ arguments: args });
+  app.ontoolinput({ arguments: args });
+  app.ontoolresult({ structuredContent: { tab: "cutout" }, _meta: { "tooldrawer/call": CALL_B } });
+  assert.equal(state.activeTab, "cutout");
+  assert.equal(started("cutout"), CALL_B);
 });

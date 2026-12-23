@@ -1,0 +1,23 @@
+{
+  "tool": "reframe-video",
+  "about": "Made-up conversations for the Reframe Video task. scripts/bench/tasks/reframe-video-refs.mjs draws who talks when, where each face sits and how sure the speaker scores are from the seed, so the true speaker is known at every moment. It feeds the app's own planner and scores the framing. No face, voice or model is involved: the finders and the speaker model are not measured here.",
+  "cases": [
+    {
+      "name": "clean", "seed": 4101, "seconds": 90, "width": 1920, "height": 1080,
+      "people": [{ "x": 460, "size": 170 }, { "x": 1450, "size": 170 }],
+      "turn": [3, 9], "gap": [0.15, 0.6],
+      "talking": 0.9, "quiet": 0.08, "noise": 0.08, "jitter": 3
+    },
+    {
+      "name": "hard", "seed": 4202, "seconds": 120, "width": 1920, "height": 1080,
+      "people": [{ "x": 320, "size": 120 }, { "x": 960, "size": 130 }, { "x": 1600, "size": 120 }],
+      "turn": [1.2, 6], "gap": [-0.3, 0.5], "remarks": 10, "hidden": 5,
+      "talking": 0.68, "quiet": 0.2, "noise": 0.25, "jitter": 8
+    },
+    {
+      "name": "walk", "seed": 4303, "seconds": 60, "width": 1920, "height": 1080,
+      "people": [{ "x": 500, "size": 150, "walk": [260, 1660], "speed": [120, 420] }],
+      "talking": 0.9, "quiet": 0.08, "noise": 0.08, "jitter": 5
+    }
+  ]
+}

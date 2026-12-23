@@ -65,7 +65,7 @@ test("docs list the featured tools and every listed tool is offered by the hoste
   const body = JSON.parse(text.startsWith("{") ? text : text.slice(text.indexOf("{")));
   const served = new Set(body.result.tools.map((t) => t.name));
   const listed = [...pages["/docs"].matchAll(/<span class="tag">([^<]+)<\/span>/g)].map((m) => m[1]).sort();
-  const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video"].sort();
+  const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video"].sort();
   assert.deepEqual(listed, expected);
   for (const name of listed) assert.ok(served.has(name), `/docs tool ${name} missing from tools/list`);
 });

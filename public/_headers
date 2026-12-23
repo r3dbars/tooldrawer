@@ -16,7 +16,7 @@
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
 
-/examples/speech/v1/*
+/examples/speech/*
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 

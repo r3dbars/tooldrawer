@@ -14,6 +14,13 @@
 // docs/model-benchmarks.md#tool-quality-metrics). Move one only with a new measured run.
 
 export const TOOL_METRICS = {
+  "add-captions": {
+    tasks: ["add-captions"], reference: "scripts/bench/references/add-captions.json",
+    thresholds: { "add-captions": {
+      "transcript_wer.clean": { op: "<=", value: 0.1 },
+      "phrase_edge_ms.clean": { op: "<=", value: 120 },
+    } },
+  },
   transcribe: {
     tasks: ["transcribe", "transcribe-hard"], reference: "scripts/bench/references.mjs",
     // Measured WER: clean 0%; harder tier 13.9% (two voices, 5 dB), 72.2% (babble) and 141.7%
@@ -55,6 +62,21 @@ export const TOOL_METRICS = {
       "speech_cut_ms.leave-alone": { op: "<=", value: 60 },
     } },
   },
+  // Measures the planner only, on made-up face boxes and speaker scores. It says nothing about
+  // how well the models find faces or speakers. Measured: the speaker's whole face is shown 100%
+  // of the time in the clean and walking talks and 96.4% in the hard one, with no false cut.
+  "reframe-video": {
+    tasks: ["reframe-video"], reference: "scripts/bench/references/reframe-video.json",
+    thresholds: { "reframe-video": {
+      "speaker_shown.clean": { op: ">=", value: 0.98 },
+      "speaker_shown.hard": { op: ">=", value: 0.9 },
+      "speaker_shown.walk": { op: ">=", value: 0.97 },
+      "false_cuts.clean": { op: "<=", value: 0 },
+      "false_cuts.hard": { op: "<=", value: 1 },
+      "cut_late_ms.clean": { op: "<=", value: 100 },
+      "cut_late_ms.hard": { op: "<=", value: 300 },
+    } },
+  },
   // Earlier tasks: thresholds from the proposed swap gates and the December 11 and 17 runs.
   // Text to Speech through the app's engine worker and compact Kokoro, graded by the app's
   // Moonshine. Measured round-trip WER: the three fixed sentences 0; a seeded everyday passage 0;
@@ -78,7 +100,8 @@ export const PENDING = [
 // The adapter in scripts/bench/run.mjs that matches what each task's tool ships.
 export const SHIPPED = {
   voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise",
-  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano",
+  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano", "add-captions": "cohere-words",
+  "reframe-video": "framing-planner",
 };
 
 // The tool a task's scores belong to.

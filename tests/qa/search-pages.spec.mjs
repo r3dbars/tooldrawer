@@ -1,4 +1,5 @@
 import { SEARCH_PATHS } from "../../src/search-paths.js";
+import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { test, expect, download } from "./fixture.mjs";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -16,7 +17,7 @@ for (const [path, [id]] of Object.entries(SEARCH_PATHS)) {
   });
 }
 
-test("@site @search-pages @upscale a transparent 128 px icon saves at 384 px", async ({ page }) => {
+test("@site @search-pages @upscale a transparent 128 px icon saves at 512 px", async ({ page }) => {
   await page.goto("/upscale-small-image");
   const panel = page.locator('main[data-panel="upscale"]:visible');
   const icon = await page.evaluate(() => {
@@ -37,16 +38,17 @@ test("@site @search-pages @upscale a transparent 128 px icon saves at 384 px", a
     const image = await createImageBitmap(await (await fetch("data:image/png;base64," + data)).blob());
     const g = new OffscreenCanvas(image.width, image.height).getContext("2d");
     g.drawImage(image, 0, 0);
-    return [image.width, image.height, g.getImageData(0, 0, 1, 1).data[3], g.getImageData(192, 192, 1, 1).data[3]];
+    return [image.width, image.height, g.getImageData(0, 0, 1, 1).data[3], g.getImageData(256, 256, 1, 1).data[3]];
   }, png.toString("base64"));
-  expect(result).toEqual([384, 384, 0, 255]);
+  expect(result).toEqual([512, 512, 0, 255]);
 });
 
 test("@site @search-pages benchmark links to each working tool at narrow and desktop widths", async ({ page }) => {
   const response = await page.goto("/local-model-benchmarks.html?td_probe=audit");
   expect(response.status()).toBe(200);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("local AI models");
-  for (const id of new Set(Object.values(SEARCH_PATHS).map(([id]) => id))) {
+  // The page measures speech and photo models. It has no video results.
+  for (const { id } of TOOL_REGISTRY.filter(t => t.category === "images" || t.category === "audio")) {
     await expect(page.locator('main a[href="/' + id + '"]')).toBeVisible();
   }
   for (const width of [320, 390, 1280]) {

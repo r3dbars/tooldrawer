@@ -1,3 +1,4 @@
+import { createDrawer } from "../drawer.js";
 import "../craft/pages.js";
 import { formatTime } from "../components/clock.js";
 import { makeArt } from "./sample-art.js";
@@ -8,9 +9,9 @@ const one = (selector, parent = document) => parent.querySelector(selector);
 const many = (selector, parent = document) => [...parent.querySelectorAll(selector)];
 const views = many(".picture"),
   choices = many(".sequence button"),
-  links = choices.map((b) => one('#drawer [data-tool="' + b.dataset.sample + '"]'));
+  links = choices.map((b) => one('#sample-links [data-tool="' + b.dataset.sample + '"]'));
 const stage = one(".stage"),
-  chooser = one("#chooser"),
+  chooser = { activeTab: null, drawerOpen: false },
   browse = one(".browse"),
   rotate = one(".rotate");
 const play = one(".listen"),
@@ -34,7 +35,8 @@ const descriptions = [
   { sound: "transcribe", seconds: 4.575, split: 3, lines: ["We started this podcast in a closet.", "Now we have a studio."] },
   { image: "Before / After" },
   { sound: "cleaned" },
-  { image: "1× / 3×" },
+  { image: "1× / 4×" },
+  { image: "Words on screen" },
   { image: "Crossed-out parts are cut" },
 ];
 let index = 0,
@@ -80,7 +82,7 @@ function syncRotation() {
     hover ||
     !visible ||
     document.hidden ||
-    chooser.open ||
+    chooser.drawerOpen ||
     one(".dock").matches(":focus-within") ||
     one(".showcase").matches(":focus-within") ||
     (track && !track.paused);
@@ -268,31 +270,25 @@ dock.addEventListener("pointerleave", () => {
 });
 dock.addEventListener("focusin", syncRotation);
 dock.addEventListener("focusout", () => setTimeout(syncRotation, 0));
-function openDrawer() {
-  track?.pause();
-  chooser.showModal();
-  browse.setAttribute("aria-expanded", "true");
-  syncRotation();
-}
+const { setupDrawer, openDrawer } = createDrawer(chooser, {
+  canWriteUrl: () => true,
+  tick: () => {},
+  chooseTool(id) {
+    location.assign(one(`#sample-links [data-tool="${id}"]`).href);
+  },
+  onToggle(open) {
+    if (open) track?.pause();
+    syncRotation();
+  },
+});
+setupDrawer();
+browse.setAttribute("aria-haspopup", "dialog");
+browse.setAttribute("aria-controls", "toolDrawer");
+browse.setAttribute("aria-expanded", "false");
 function checkDrawer() {
-  if (location.hash === "#drawer" && !chooser.open) openDrawer();
+  if (location.hash === "#drawer") openDrawer(browse);
 }
 window.addEventListener("hashchange", checkDrawer);
-browse.onclick = (e) => {
-  if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !chooser.showModal) return;
-  e.preventDefault();
-  openDrawer();
-};
-chooser.querySelector("button").onclick = () => chooser.close();
-chooser.addEventListener("click", (e) => {
-  if (e.target === chooser) chooser.close();
-});
-chooser.onclose = () => {
-  if (location.hash === "#drawer") history.replaceState(null, "", location.pathname + location.search);
-  browse.setAttribute("aria-expanded", "false");
-  browse.focus({ preventScroll: true });
-  syncRotation();
-};
 new ResizeObserver(() => art.resize()).observe(stage);
 rotate.onclick = () => {
   stopped = !stopped;

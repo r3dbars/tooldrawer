@@ -268,7 +268,7 @@ export function makeArt(comparison, mixPlayer, motion, views, descriptions, choo
     const canvases = view.querySelectorAll("canvas");
     const ratio = max(1, Math.min(2, window.devicePixelRatio || 1));
     for (const [i, el] of canvases.entries()) {
-      const density = cutout ? ratio : (i === 1 ? 108 : 324) / el.clientHeight;
+      const density = cutout ? ratio : (i === 1 ? 108 : 432) / el.clientHeight;
       const { c, w, h } = size(el, density);
       if (!c || !w || !h) continue;
       c.clearRect(0, 0, w, h);
@@ -329,7 +329,7 @@ export function makeArt(comparison, mixPlayer, motion, views, descriptions, choo
   }
   function animate() {
     cancelAnimationFrame(frame);
-    if (!canvas || !state.visible || document.hidden || chooser.open) return;
+    if (!canvas || !state.visible || document.hidden || chooser.drawerOpen) return;
     const moving = () =>
       !motion.matches &&
       (item === 3 ? !!transition || !mixPlayer.paused : !state.stopped || (state.track && !state.track.paused));

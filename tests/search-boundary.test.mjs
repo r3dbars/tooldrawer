@@ -13,6 +13,20 @@ const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
+  "make a video vertical and follow the speaker": "reframe-video",
+  "make a video of my interview vertical": "reframe-video",
+  "make a video about gardening show captions": "add-captions",
+  "create a clip of my video without ums": "edit-video",
+  "add captions to a short film about trains": "add-captions",
+  "transcribe a video about making a film": "transcribe",
+  "make the video vertical and follow who is speaking": "reframe-video",
+  "transcribe an interview with two speakers": "transcribe",
+  "make a transcript without speaker labels": "transcribe",
+  "transcribe an English interview about Japanese food": "transcribe",
+  "remove background noise from a Spanish recording": "clean-audio",
+  "show word by word captions on my video": "add-captions",
+  "put the words on my video as I talk": "add-captions",
+  "make subtitles for my mp4": "transcribe",
   "clean up a voice memo": "clean-audio",
   "remove background noise from my recording": "clean-audio",
   "make this photo bigger": "upscale",
@@ -35,6 +49,15 @@ test("a voice memo cleanup never suggests the contacts tool", () => {
 // Jobs no tool can finish. Each lists no tools, names the limit and offers
 // only a tool that does a related part of the job.
 const unsupported = {
+  "make a short film about a dragon": ["make-video", []],
+  "create a video of a cat on a skateboard": ["make-video", []],
+  "generate a movie from this prompt": ["make-video", []],
+  "label who is speaking in a meeting recording": ["speaker-labels", ["transcribe"]],
+  "transcript with speaker names": ["speaker-labels", ["transcribe"]],
+  "who said what in my podcast": ["speaker-labels", ["transcribe"]],
+  "speaker diarization": ["speaker-labels", ["transcribe"]],
+  "transcribe Japanese audio": ["english-only", []],
+  "a transcript of my Spanish interview": ["english-only", []],
   "convert a PDF to Word": ["word-file", []],
   "I have French subtitles for a short film and need them in German": ["translate", []],
   "pdf to word": ["word-file", []],
@@ -56,10 +79,22 @@ const unsupported = {
   "translate a document": ["translate", []],
   "translate this pdf into french": ["translate", []],
   "translate english srt subtitles to german": ["translate", []],
+  // Next to Add Captions, so the search box names these limits too.
+  "add spanish captions to my english video": ["translate", []],
+  "remove the existing captions from this video": ["remove-captions", []],
+  "remove hardcoded subtitles from this clip": ["remove-captions", []],
+  "write a caption for my instagram photo": ["photo-caption", []],
+  "add captions to a photo": ["photo-caption", []],
+  "burn my SRT into an MP4": ["import-subtitles", ["add-captions"]],
+  "put my existing srt on the video": ["import-subtitles", ["add-captions"]],
+  "make my video square": ["video-shape", ["reframe-video"]],
+  "turn my vertical video into a horizontal one": ["video-shape", ["reframe-video"]],
+  "reframe my interview video to 4:5": ["video-shape", ["reframe-video"]],
 };
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
 const unsupportedFindTool = {
+  "reframe this photo to focus on my dog": ["photo-edit", []],
   "Back up my receipts to the cloud": ["external-action", []],
   "Get the creation date of this screenshot": ["metadata", []],
   "Count the words in this contract": ["document-statistics", []],
@@ -115,7 +150,6 @@ const unsupportedFindTool = {
   "remove a stranger from my beach photo": ["object-removal", []],
   "make an ai version of my grandfather's voice": ["make-audio", []],
   "make it sound like a famous actor is talking": ["make-audio", []],
-  "burn the captions into my video": ["captions-in-video", ["transcribe"]],
   "make this video hd": ["video-upscale", ["upscale"]],
   "remove the background from a talking head video": ["video-background", ["cutout"]],
   "image to text": ["image-text", []],
@@ -188,6 +222,9 @@ const supported = {
   "jpg to png with a transparent background": "cutout",
   "shrink the long pauses in my lecture": "clean-audio",
   "make this image 3x larger": "upscale",
+  "burn the captions into my video": "add-captions",
+  "burn in subtitles, not a separate srt": "add-captions",
+  "I want the text of my speech visible in the video itself": "add-captions",
   "cut the first two ums from my video": "edit-video",
   "remove the hesitations from the last 5 minutes of my mp4": "edit-video",
   // Near the rules for video, web links, object removal and voice imitation.
@@ -228,6 +265,87 @@ for (const query of ["book a flight to Denver", "what is the weather this weeken
   });
 }
 
+// "Vertical" describes a video that is already upright as often as the shape someone wants.
+test("Reframe Video takes a change to vertical, and leaves upright videos to the other tools", () => {
+  for (const query of ["convert video 16x9 to 9x16", "vertical video converter", "turn my landscape mp4 into portrait",
+    "crop landscape recording ./shoot/talk.mp4 into portrait", "Make this video vertical, not horizontal"]) {
+    assert.equal(mcp(query)[0], "reframe-video", `find_tool: ${query} -> [${mcp(query)}]`);
+    assert.equal(web(query)[0], "reframe-video", `site search: ${query} -> [${web(query)}]`);
+  }
+  for (const [query, id] of Object.entries({
+    "add captions to my vertical video": "add-captions",
+    "transcribe my vertical video": "transcribe",
+    "remove noise from my vertical mp4": "clean-audio",
+    "cut the ums out of my vertical video": "edit-video",
+    "shorten the pauses in my 9:16 video": "edit-video",
+    "take the ums out of my wide interview video for Reels": "edit-video",
+    "make my portrait photo sharper": "upscale",
+  })) assert.equal(mcp(query)[0], id, `${query} -> [${mcp(query)}]`);
+  for (const query of ["shoot a vertical video", "make my vertical video horizontal", "convert 9:16 video to 16:9",
+    "flip my video vertically", "resize my image to 9:16", "make my vertical video without the ums"]) {
+    assert.ok(!mcp(query).includes("reframe-video"), `${query} -> [${mcp(query)}]`);
+  }
+});
+
+// Both searches read the same two job rules in src/worker/catalog.js, so each case runs on both.
+const first = (cases) => {
+  for (const [id, queries] of Object.entries(cases)) for (const query of queries) {
+    assert.equal(mcp(query)[0], id, `find_tool: ${query} -> [${mcp(query)}] ${searchCatalog(query).boundary?.id ?? ""}`);
+    assert.equal(web(query)[0], id, `site search: ${query} -> [${web(query)}]`);
+    assert.equal(rankTools(query, startingTools).message, "", query);
+  }
+};
+
+test("words on the picture, a text file, a cut and a cleanup are different jobs", () => {
+  first({
+    "add-captions": [
+      "I want what I'm saying to show up as text on the video", "text at the bottom of my video of what I'm saying",
+      "people scroll past with the sound off, can the words appear on my clip", "closed captions baked into the picture",
+      "highlight each word in the video as it is spoken", "subtitle my interview footage",
+      "generate captions and put them on my clip", "put subtitles on screen instead of making a text file",
+    ],
+    transcribe: [
+      "make an srt from my video", "write down what he says on this video", "convert my vertical video to text",
+      "separate subtitle file I can upload with my video", "I need a transcript for muted viewers of my video",
+    ],
+    "edit-video": ["cut the words I say twice from the video", "take filler words out of my captioned video"],
+    "clean-audio": ["make the voice in my captioned video clearer", "the voice is hard to hear over traffic in my clip"],
+  });
+});
+
+test("a new shape, a new length and a still photo are different jobs", () => {
+  first({
+    "reframe-video": [
+      "fit my youtube video on a phone screen without black bars", "crop my wide clip so the presenter stays in the middle",
+      "crop my clip to portrait", "turn my 1920x1080 recording into 1080x1920", "change this video to 1080 by 1920",
+      "I need this clip in portrait mode", "make my video verticle", "video too wide for reels",
+      "convert my wide clip to vertical and keep me in the picture", "my keynote is 16:9, make a 9:16 cut that follows me on stage",
+    ],
+    "edit-video": ["tighten the pauses in my vertical video", "remove the pauses from my landscape interview video"],
+    "clean-audio": ["adjust the hiss in my video for shorts"],
+    upscale: ["make this vertical photo bigger"],
+  });
+  for (const query of ["cut my video down to fit the 60 second limit on shorts", "make my video smaller to fit on my phone",
+    "stack two videos vertically into one file", "convert my slides from 16:9 to 9:16", "crop my photo to 9:16",
+    "resize video to 720p", "vertical blinds for a wide window"]) {
+    assert.deepEqual(mcp(query), [], `find_tool: ${query} -> [${mcp(query)}]`);
+    assert.ok(!web(query).includes("reframe-video"), `site search: ${query} -> [${web(query)}]`);
+  }
+});
+
+test("a request with two readings or two jobs lists both tools", () => {
+  for (const [query, ids] of Object.entries({
+    "subtitles for my mp4": ["transcribe", "add-captions"],
+    "make my video vertical and add captions": ["add-captions", "reframe-video"],
+    "cut the ums and make my video vertical": ["edit-video", "reframe-video"],
+  })) {
+    assert.deepEqual(mcp(query).slice(0, 2).sort(), [...ids].sort(), `find_tool: ${query}`);
+    assert.deepEqual(web(query).slice(0, 2).sort(), [...ids].sort(), `site search: ${query}`);
+  }
+  // Naming the file settles it.
+  assert.ok(!mcp("make an srt from my mp4").includes("add-captions"));
+});
+
 test("a one-word or browse request still lists tools", () => {
   for (const query of ["photo", "audio tools", "video"]) assert.ok(mcp(query).length, query);
 });
@@ -244,7 +362,7 @@ test("no supported request in the tuned discovery sets is treated as unsupported
     }
   }
   const phrases = JSON.parse(fs.readFileSync(new URL("./fixtures/search-phrases.json", import.meta.url), "utf8"));
-  for (const [, query] of phrases) assert.equal(searchBoundary(query)?.id ?? null, null, `search-phrases: ${query}`);
+  for (const [, query, limit = null] of phrases) assert.equal(searchBoundary(query)?.id ?? null, limit, `search-phrases: ${query}`);
 });
 
 test("searchBoundary ignores blank and non-string input", () => {

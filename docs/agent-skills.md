@@ -2,6 +2,12 @@
 
 Try “Turn my finished interview into SRT and WebVTT, then check the first and last cue.” The subtitle skill explains which files to create and how to verify them. A connected client decides whether to load the skill. The hosted panel lets the person choose the recording. The terminal workflow writes both subtitle formats.
 
+## When to write a skill
+
+Follow the [agent-first product rules](app-design.md#agent-first-product-rules). Keep reusable judgment in the skill, such as when to clean up an interview, which file to caption and how to check the last cue. Let local code handle repetition and retries. An agent should also be able to discover a new combination without installing a recipe for it. In this source checkout, [`list` and `schema`](agent-cli.md#find-the-next-step) say what each tool opens, saves and pairs well with.
+
+Don't write a skill to loop over a folder. [`batch` and `run_batch`](agent-cli.md#many-files-in-one-command) repeat the steps, skip finished files and retry failures. A skill can say which steps to choose and which results to check.
+
 ## Browse before installing
 
 From a checkout, list skills with `npx skills add . --list`. To install only one in a project, inspect its Markdown and run `npx skills add . --skill subtitle-generator`. For the public mirror replace the dot with `r3dbars/tooldrawer` once the wanted skill appears in its list. A listing in a repository does not imply inclusion in a searchable directory.
@@ -22,11 +28,19 @@ From a checkout, list skills with `npx skills add . --list`. To install only one
 
 Try “Take the ums and dead air out of talk.mp4, then make subtitles for the new video.” The agent needs three things from the [talking-head video skill](../public/.well-known/agent-skills/talking-head-video/SKILL.md):
 
-1. **Check that this copy can do it.** Published versions may not have the video command, and this checkout can carry the same version number as one that doesn't. `tooldrawer schema edit-video` fails when it is missing. The command also needs desktop Chrome and downloads about 580 MB the first time. [Set it up from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) until a release has it.
-2. **Pass on the returned path.** The result's `path` is the saved MP4. It goes straight into `transcribe` as the input. Transcribing an MP4 needs ffmpeg.
+1. **Check that this copy can do it.** The npm package has the video command from 0.8.0. `tooldrawer schema edit-video` fails when it is missing. The command also needs desktop Chrome and downloads about 580 MB the first time. [See the setup and options](agent-cli.md#remove-fillers-and-pauses-locally).
+2. **Pass on the returned path.** The result's `path` is the saved MP4. It goes straight into `transcribe` as the input. Transcribing an MP4 needs ffmpeg. In 0.9.0 or later the reply is a short receipt, so open the saved SRT to check the first and last cue.
 3. **Send word-by-word edits to the editor.** The local command cuts fillers and long pauses only. Cutting a chosen sentence happens in the browser or the hosted panel. The hosted `edit_video` call opens that panel and returns no file.
 
 The subtitles are a separate SRT made from the edited video. Nothing is added to the picture.
+
+For a folder of videos, use one command. It needs 0.9.0 or later, and `npx -y tooldrawer batch --help` fails when it is missing:
+
+```sh
+npx -y tooldrawer batch talks/ --steps edit-video,transcribe -o finished --format srt --json
+```
+
+If it stops or some files fail, run the same command again. Read the manifest at `manifestPath` for the files that need attention, then check a few of the finished videos and subtitles.
 
 ## Protocol walkthrough
 

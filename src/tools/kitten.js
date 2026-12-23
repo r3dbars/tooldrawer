@@ -102,7 +102,7 @@ export function kittenRuntime(persist = false, report) {
     return [[root + "kitten_tts_nano_v0_" + tag + ".onnx", d1], [root + "voices.npz", d2]];
   }
 
-  // Token order and 24 kHz trim from KittenML/KittenTTS 0.1, kittentts/onnx_model.py (Apache-2.0).
+  // Token order and 24 kHz lead trim from KittenML/KittenTTS 0.1, kittentts/onnx_model.py (Apache-2.0).
   async function kitten(nano08 = false, count) {
     const began = now();
     let open = true;
@@ -193,7 +193,13 @@ export function kittenRuntime(persist = false, report) {
         style: f32(new Float32Array(u ? voices.slice(off, off + 1024) : voices, u ? 0 : off, 256), [1, 256]),
         speed: voice === "4-m" ? speed4m : speedDef,
       }))[outName].data;
-      return nano08 ? audio.slice(0, -5000) : audio.slice(5000, -10000);
+      if (nano08) return audio.slice(0, -5000);
+      // Nano 0.2 speaks almost to the end of its output, so the reference code's
+      // 10,000-sample end trim cut off the last word. Only the final 5 ms are not
+      // speech: a click, the same in every take. Drop it and fade out the 10 ms before.
+      const pcm = audio.slice(5000, -120);
+      for (let i = 0; i < Math.min(240, pcm.length); i++) pcm[pcm.length - 1 - i] *= i / 240;
+      return pcm;
     };
     let inferred = false;
     return async (text, voice = "2-f", current = () => true) => {

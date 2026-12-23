@@ -12,9 +12,10 @@
 //   3b. `npx -y <tarball>` and `npx -y <tarball> mcp` from an empty npm cache,
 //      the way agents and MCP clients start it
 //   5. every tool through the CLI and through a real stdio MCP connection,
-//      with the network blocked, checking the output files themselves. Edit Video
-//      needs Google Chrome on a Mac or Windows computer. Anywhere else this
-//      checks that the tool says so.
+//      with the network blocked, checking the output files themselves. The
+//      video tools need Google Chrome on a Mac or Windows computer. Anywhere
+//      else this checks that they say so. A saved file must answer with a short
+//      receipt, and a batch must survive a bad file and resume.
 //   6. timings against budgets
 //
 // Usage:
@@ -31,8 +32,8 @@
 //   --allow-host <host>       Extra host model downloads may contact (repeatable)
 //   --allow-missing-fixtures  Warn instead of failing when a tool has no fixture
 //   --allow-unsupported-video Warn instead of failing when this computer cannot run
-//                             Edit Video: no Google Chrome, or Linux, where Chrome
-//                             cannot save an MP4. Its scenarios are then skipped.
+//                             the video tools: no Google Chrome, or Linux, where Chrome
+//                             cannot save an MP4. Their scenarios are then skipped.
 //   --npm-cache <dir>         npm cache for the install (use an empty dir for a cold install)
 //   --work-dir <dir>          Scratch directory (default: a new temp directory)
 //   --keep                    Keep the scratch directory (it is kept on failure)
@@ -54,10 +55,13 @@ import {
   DEFAULT_BUDGETS,
   classifyPrepareProbe,
   coverageProblems,
+  encodeWav16,
   evaluateBudget,
   hostOf,
+  parseWav,
   readTarGz,
   sha256Hex,
+  syntheticVoice,
   tarballProblems,
   unexpectedHosts,
   versionProblems,
@@ -68,11 +72,15 @@ import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PRELOAD = fileURLToPath(new URL("../tests/local-package/no-network.mjs", import.meta.url));
 const MODEL_HOSTS = ["models.tooldrawer.app"];
-// 3.6 MB with the bundled MCP SDK and zod, plus 4.2 MB for the Edit Video runtime.
-const MAX_TARBALL_BYTES = 8.5 * 1024 * 1024;
-// Publishers of the Edit Video models, and where each may redirect a download.
+// Publishers of the video tools' models, and where each may redirect a download.
 const VIDEO_HOSTS = new Map([["huggingface.co", ".hf.co"], ["files.pythonhosted.org", null]]);
 const IS_WINDOWS = process.platform === "win32";
+// MCP tools beside the catalog. run_batch runs catalog tools over many files.
+const BATCH_TOOL = "run_batch";
+const mcpNames = (catalog) => [...catalog.map((tool) => tool.mcpName), BATCH_TOOL].sort();
+// What a saved file says stays in the file unless the caller asks for the full result.
+const CONTENT_FIELDS = ["text", "segments", "srt", "vtt"];
+const MAX_RECEIPT_CHARS = 4000;
 
 // ------------------------------------------------------------------ options
 
@@ -329,8 +337,7 @@ async function main() {
   });
 
   await check("pack", "tarball contents", () => {
-    const problems = tarballProblems(entries);
-    if (tarBytes.length > MAX_TARBALL_BYTES) problems.push(`Tarball is ${tarBytes.length} bytes, over ${MAX_TARBALL_BYTES}.`);
+    const problems = tarballProblems(entries, { packedBytes: tarBytes.length });
     if (problems.length) throw new Error(problems.join("\n"));
     return { files: report.package.fileCount, bytes: tarBytes.length };
   });
@@ -438,6 +445,7 @@ async function main() {
     if (json && expectExit !== 0 && (json.ok !== false || json.error?.exitCode !== expectExit)) {
       throw new Error(`Error JSON does not match exit ${expectExit}: ${trimmed.slice(0, 2000)}`);
     }
+    if (typeof json?.path === "string" && args.includes("--json") && !args.includes("--full")) assertReceipt(args[0], json);
     if (budget) measure(budget, result.ms);
     return { ...result, json };
   };
@@ -478,8 +486,8 @@ async function main() {
   await check("cli", "--help names every command", async () => {
     const { stdout, ms } = await cli(["--help"]);
     measure("cli.help", ms);
-    const missing = catalog.filter((tool) => !stdout.includes(tool.cliName));
-    if (missing.length) throw new Error(`Help omits ${missing.map((tool) => tool.cliName).join(", ")}.`);
+    const missing = [...catalog.map((tool) => tool.cliName), "batch"].filter((name) => !stdout.includes(name));
+    if (missing.length) throw new Error(`Help omits ${missing.join(", ")}.`);
   });
 
   await check("cli", "schema prints every tool's contract", async () => {
@@ -500,6 +508,8 @@ async function main() {
       const bad = await cli([tool.cliName, "--definitely-not-a-flag", "--json"], { expectExit: 2 });
       if (bad.json.error.code !== "invalid_input") throw new Error(`${tool.cliName}: error code ${bad.json.error.code}.`);
     }
+    const noSteps = await cli(["batch", "recordings", "-o", "finished", "--json"], { expectExit: 2 });
+    if (noSteps.json.error.code !== "invalid_input") throw new Error(`batch without steps: error code ${noSteps.json.error.code}.`);
     const unknown = await cli(["no-such-command", "--json"], { expectExit: 2 });
     if (!unknown.json.error.message) throw new Error("Unknown command has no message.");
   });
@@ -517,7 +527,7 @@ async function main() {
       `const main = await import(${JSON.stringify(packedPkg.name)});`,
       `const mcp = await import(${JSON.stringify(packedPkg.name + "/mcp")});`,
       `const cli = await import(${JSON.stringify(packedPkg.name + "/cli")});`,
-      "const fns = ['upscale','editVideo','runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
+      "const fns = ['upscale','editVideo','reframeVideo','runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
       "if (fns.length) throw new Error('missing exports: ' + fns.join(', '));",
       "if (typeof mcp.startMcpServer !== 'function' || typeof cli.runCli !== 'function') throw new Error('subpath exports are incomplete');",
       "console.log(JSON.stringify({ tools: main.LOCAL_TOOLS.length }));",
@@ -568,7 +578,7 @@ async function main() {
       const init = await npxClient.initialize({ timeoutMs: 180_000 });
       if (init.serverInfo?.version !== packedPkg.version) throw new Error(`serverInfo.version is ${init.serverInfo?.version}.`);
       const names = (await npxClient.listTools()).map((tool) => tool.name).sort();
-      const expected = catalog.map((tool) => tool.mcpName).sort();
+      const expected = mcpNames(catalog);
       if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`npx mcp lists ${names.join(", ")}.`);
       if (npxClient.stdoutNoise.length) throw new Error(`Non-protocol lines on stdout:\n${npxClient.stdoutNoise.slice(0, 10).join("\n")}`);
       return { tools: names.length, protocolVersion: init.protocolVersion };
@@ -598,7 +608,7 @@ async function main() {
   for (const fixture of fixtures) {
     if (!fixture.blocker) continue;
     const { json } = await cli(["doctor", "--offline", "--json"]);
-    const blocker = fixture.blocker(json.checks.video.chrome);
+    const blocker = fixture.blocker(json.checks.video.chrome, json.checks.video);
     if (blocker) blockers.set(fixture.cliName, blocker);
   }
 
@@ -698,32 +708,37 @@ async function main() {
     report.package.cache = { files: cacheStatus.fileCount, bytes: cacheStatus.totalBytes };
 
     // Read in a process of its own, with the network blocked, so installed code never runs in this one.
-    const videoModels = await check("models", "edit-video prepares every file it pins, about 580 MB", async () => {
-      const source = pathToFileURL(path.join(installedDir, "src/core/video-assets.mjs")).href;
-      const script = `console.log(JSON.stringify((await import(${JSON.stringify(source)})).VIDEO_MODELS))`;
+    // `folder` is where a tool keeps its files inside the cache. A file both tools use is saved once. `about` is what the tool tells people.
+    const videoModels = [];
+    for (const { tool, source: file, list, folder, about } of [
+      { tool: "edit-video", source: "video-assets.mjs", list: "VIDEO_MODELS", folder: "", about: 580e6 },
+      { tool: "reframe-video", source: "reframe-assets.mjs", list: "reframeModels()", folder: "reframe-video/", about: 23e6 },
+    ]) videoModels.push(...await check("models", `${tool} prepares every file it pins, about ${about / 1e6} MB`, async () => {
+      const source = pathToFileURL(path.join(installedDir, "src/core", file)).href;
+      const script = `console.log(JSON.stringify(await (await import(${JSON.stringify(source)})).${list}))`;
       const result = await run(process.execPath, ["--input-type=module", "-e", script], { cwd: dirs.project, env: envFor("block") });
       if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
       const models = JSON.parse(result.stdout);
       const cached = new Map(cacheStatus.files.map((file) => [file.name, file.bytes]));
-      const missing = models.filter((model) => cached.get(model.sha256 + ".bin") !== model.bytes);
+      const missing = models.filter((model) => ![folder, ""].some((place) => cached.get(place + model.sha256 + ".bin") === model.bytes));
       if (missing.length) throw new Error(`Not in the cache after prepare:\n${missing.map((model) => model.url).join("\n")}`);
       const bytes = models.reduce((sum, model) => sum + model.bytes, 0);
-      if (Math.abs(bytes - 580e6) > 10e6) throw new Error(`The files add up to ${bytes} bytes, but the tool tells people about 580 MB.`);
+      if (Math.abs(bytes - about) > 0.02 * about) throw new Error(`The files add up to ${bytes} bytes, but the tool tells people about ${about / 1e6} MB.`);
       return models;
-    });
+    }) ?? []);
 
     await check("models", "downloads contact only pinned model hosts", async () => {
       const log = (await readNetLog(netLog)).filter(e => e.mode === "observe");
-      // The upscaler and Edit Video have no mirror. Allow their exact pinned files
+      // The upscaler and the video tools have no mirror. Allow their exact pinned files
       // and the hosts those redirect to, for the processes that ask for them. All
       // other downloads still require the mirror. The CLI follows redirects itself
       // (redirect: "manual"), so the CDN hop shows up as a fetch of its own.
       const origins = JSON.parse(await readFile(path.join(installedDir, "src/core/origin-models.json"), "utf8"));
       const model = origins["super-resolution-10"];
       const pinned = [{ url: `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`, redirects: ".cdn.hf.co" }];
-      for (const { url } of videoModels ?? []) {
+      for (const { url } of videoModels) {
         const host = new URL(url).hostname;
-        if (!VIDEO_HOSTS.has(host)) throw new Error(`Edit Video pins a file on ${host}. Expected ${[...VIDEO_HOSTS.keys()].join(" or ")}.`);
+        if (!VIDEO_HOSTS.has(host)) throw new Error(`A video tool pins a file on ${host}. Expected ${[...VIDEO_HOSTS.keys()].join(" or ")}.`);
         pinned.push({ url, redirects: VIDEO_HOSTS.get(host) });
       }
       const hosts = new Set(log.map(e => hostOf(e.target)).filter(Boolean));
@@ -781,6 +796,33 @@ async function main() {
     await check("tools", `${fixture.cliName} CLI output is correct`, () => fixture.cli(ctx));
   }
 
+  // Clean Audio needs no download, so a batch runs even with --skip-models.
+  const batchDir = path.join(dirs.files, "batch");
+  const batchOut = path.join(work, "batch-out");
+  const batchReady = await check("tools", "batch keeps good files, reports a bad one and retries only that one", async () => {
+    await mkdir(batchDir, { recursive: true });
+    const voice = Buffer.from(encodeWav16(syntheticVoice(48000, 1.2), 48000));
+    for (const name of ["one.wav", "two.wav"]) await writeFile(path.join(batchDir, name), voice);
+    await writeFile(path.join(batchDir, "bad.wav"), "not audio");
+    const args = ["batch", batchDir, "--steps", "clean-audio", "-o", batchOut, "--offline", "--json"];
+
+    const first = (await cli(args, { expectExit: 1 })).json;
+    assertBatch(first, { total: 3, succeeded: 2, failed: 1, skipped: 0 }, batchOut);
+    const before = await savedWavs(batchOut);
+    if (before.size !== 2) throw new Error(`Expected 2 saved WAV files, found ${before.size}.`);
+
+    await writeFile(path.join(batchDir, "bad.wav"), voice);
+    const second = (await cli(args)).json;
+    // succeeded counts every finished file, including the ones skipped this time.
+    assertBatch(second, { total: 3, succeeded: 3, failed: 0, skipped: 2 }, batchOut);
+    const after = await savedWavs(batchOut);
+    if (after.size !== 3) throw new Error(`Expected 3 saved WAV files after the retry, found ${after.size}.`);
+    for (const [file, saved] of before) {
+      if (after.get(file)?.mtimeMs !== saved.mtimeMs || after.get(file)?.sha256 !== saved.sha256) throw new Error(`The retry rewrote ${file}.`);
+    }
+    return { files: after.size };
+  });
+
   // ---------------------------------------------------------------- 7. MCP
   log("\n7. Tools through stdio MCP (network blocked)");
   const client = new StdioMcpClient({ command: process.execPath, args: [bin, "mcp"], cwd: dirs.run, env: envFor("block") });
@@ -801,10 +843,16 @@ async function main() {
       const tools = await client.listTools();
       measure("mcp.tools-list", performance.now() - start);
       const names = tools.map((tool) => tool.name).sort();
-      const expected = catalog.map((tool) => tool.mcpName).sort();
-      if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`MCP lists ${names.join(", ")}; catalog has ${expected.join(", ")}.`);
+      const expected = mcpNames(catalog);
+      if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`MCP lists ${names.join(", ")}; expected ${expected.join(", ")}.`);
       const problems = [];
       for (const tool of tools) {
+        if (!tool.description) problems.push(`${tool.name}: no description`);
+        if (tool.name === BATCH_TOOL) {
+          const required = [...(tool.inputSchema.required ?? [])].sort().join(",");
+          if (required !== "inputs,outputDir,steps") problems.push(`${tool.name}: required ${required}`);
+          continue;
+        }
         const { jsonSchema, mcpEmptyInput } = catalog.find((item) => item.mcpName === tool.name);
         const entry = jsonSchema.input;
         const keys = (schema) => Object.keys(schema.properties ?? {}).sort().join(",");
@@ -821,16 +869,15 @@ async function main() {
               data.webUrl !== mcpEmptyInput.webUrl || !data.webUrl?.startsWith("https://tooldrawer.app/") || data.path)
             problems.push(`${tool.name}: empty input must return only guidance for the advertised browser tool`);
         }
-        if (!tool.description) problems.push(`${tool.name}: no description`);
       }
       if (problems.length) throw new Error(problems.join("\n"));
     });
 
     await check("mcp", "every tool rejects unknown arguments without crashing", async () => {
-      for (const tool of catalog) {
-        const outcome = await client.callTool(tool.mcpName, { definitelyNotAnArgument: true }, { timeoutMs: 30_000 })
+      for (const name of mcpNames(catalog)) {
+        const outcome = await client.callTool(name, { definitelyNotAnArgument: true }, { timeoutMs: 30_000 })
           .then((result) => (result.isError ? "isError" : "accepted"), (error) => (error.rpc ? "rpc-error" : Promise.reject(error)));
-        if (outcome === "accepted") throw new Error(`${tool.mcpName} accepted an unknown argument.`);
+        if (outcome === "accepted") throw new Error(`${name} accepted an unknown argument.`);
       }
     });
 
@@ -844,6 +891,7 @@ async function main() {
       if (JSON.stringify(JSON.parse(result.content[0].text)) !== JSON.stringify(result.structuredContent)) {
         throw new Error(`${name}: text content and structuredContent differ.`);
       }
+      if (typeof result.structuredContent.path === "string" && !args.full) assertReceipt(name, result.structuredContent);
       if (budget) measure(budget, ms);
       return { result, data: result.structuredContent, ms };
     };
@@ -858,6 +906,12 @@ async function main() {
       }
       await check("mcp", `${fixture.mcpName} MCP output is correct`, () => fixture.mcp(ctx));
     }
+
+    if (!batchReady) skip("mcp", "run_batch resumes a batch the CLI started", "the CLI batch failed");
+    else await check("mcp", "run_batch resumes a batch the CLI started", async () => {
+      const { data } = await ctx.mcp(BATCH_TOOL, { inputs: [batchDir], steps: ["clean-audio"], outputDir: batchOut, offline: true });
+      assertBatch(data, { total: 3, succeeded: 3, failed: 0, skipped: 3 }, batchOut);
+    });
 
     await check("mcp", "stdout carries only JSON-RPC", () => {
       if (client.stdoutNoise.length) throw new Error(`Non-protocol lines on stdout:\n${client.stdoutNoise.slice(0, 10).join("\n")}`);
@@ -897,6 +951,33 @@ async function main() {
 }
 
 // ------------------------------------------------------------------ helpers
+
+function assertReceipt(name, reply) {
+  const leaked = CONTENT_FIELDS.filter((field) => field in reply);
+  if (leaked.length) throw new Error(`${name} saved a file but also returned ${leaked.join(", ")}.`);
+  const size = JSON.stringify(reply).length;
+  if (size > MAX_RECEIPT_CHARS) throw new Error(`${name} returned ${size} characters for a saved file, over ${MAX_RECEIPT_CHARS}.`);
+}
+
+function assertBatch(reply, counts, outputDir) {
+  for (const [key, value] of Object.entries({ ok: counts.failed === 0, ...counts })) {
+    if (reply[key] !== value) throw new Error(`Batch reports ${key} ${reply[key]}, expected ${value}: ${JSON.stringify(reply).slice(0, 1000)}`);
+  }
+  if (path.resolve(reply.outputDir) !== path.resolve(outputDir)) throw new Error(`outputDir is ${reply.outputDir}.`);
+  if (!reply.manifestPath || !existsSync(reply.manifestPath)) throw new Error(`No manifest at ${reply.manifestPath}.`);
+}
+
+// Every WAV under a folder, checked for sound, with what a rewrite would change.
+async function savedWavs(dir) {
+  const found = new Map();
+  for (const file of (await listFiles(dir)).filter((name) => name.endsWith(".wav"))) {
+    const full = path.join(dir, file);
+    const bytes = await readFile(full);
+    if (!(parseWav(bytes).sampleCount > 0)) throw new Error(`${file} holds no audio.`);
+    found.set(file, { mtimeMs: (await stat(full)).mtimeMs, sha256: sha256Hex(bytes) });
+  }
+  return found;
+}
 
 async function listFiles(dir, prefix = "") {
   const out = [];

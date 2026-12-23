@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import { wavHeader } from "../shared/encode-wav.js";
+import { missingWavFrames, wavHeader } from "../shared/encode-wav.js";
 import { inputError, unsupportedError } from "./errors.mjs";
 import { ensureReadableFile, writeOutputFile } from "./io.mjs";
+import { step } from "./stage.mjs";
+import { incompleteAudio } from "./incomplete-audio.mjs";
 
 // The longest recording one command reads. A 48 kHz mono WAV of 12 hours is
 // the last whole hour that fits the format's 4 GB size field.
@@ -11,23 +13,32 @@ export const MAX_AUDIO_HOURS = 12;
 
 const WAV_READ_FRAMES = 65536;
 
+const CUT_HINT = "If it is still copying or downloading, run this again when that finishes. If the rest is lost, open the file in an audio app, save it as a new WAV and use that.";
+const cutShort = (kind) => inputError(`This ${kind} is incomplete. The end of its sound is missing.`, CUT_HINT);
+
 // Walk a WAV file's chunks without reading its samples. Returns null for any
-// other file.
+// other file, after checking that it was not cut short.
 async function wavFormat(path) {
   const file = await open(path, "r");
-  try {
-    return await wavChunks(file, (await file.stat()).size);
-  } finally {
-    await file.close();
-  }
-}
-
-async function wavChunks(file, size) {
   const read = async (offset, length) => {
     const bytes = Buffer.alloc(length);
     const { bytesRead } = await file.read(bytes, 0, length, offset);
     return bytes.subarray(0, bytesRead);
   };
+  try {
+    const { size } = await file.stat();
+    const wav = await wavChunks(read, size);
+    if (!wav) {
+      const kind = await incompleteAudio(read, size);
+      if (kind) throw cutShort(kind);
+    }
+    return wav;
+  } finally {
+    await file.close();
+  }
+}
+
+async function wavChunks(read, size) {
   const riff = await read(0, 12);
   if (riff.length < 12 || riff.toString("latin1", 0, 4) !== "RIFF" || riff.toString("latin1", 8, 12) !== "WAVE") return null;
 
@@ -35,6 +46,7 @@ async function wavChunks(file, size) {
   let data = null;
   for (let offset = 12; offset + 8 <= size; ) {
     const head = await read(offset, 8);
+    if (head.length < 8) throw cutShort("WAV file");
     const id = head.toString("latin1", 0, 4), length = head.readUInt32LE(4), start = offset + 8;
     if (id === "fmt ") {
       const bytes = await read(start, Math.min(length, size - start, 40));
@@ -51,7 +63,7 @@ async function wavChunks(file, size) {
         fmt.encoding = bytes.readUInt16LE(24);
       }
     } else if (id === "data") {
-      data = { start, bytes: Math.min(length, size - start) };
+      data = { start, bytes: Math.min(length, size - start), stated: length };
     }
     // A recorder that streams its output leaves the last size unset.
     if (length === 0xffffffff) break;
@@ -63,6 +75,20 @@ async function wavChunks(file, size) {
   if (fmt.channels < 1 || fmt.sampleRate < 1 || fmt.sampleRate > 768000) {
     throw inputError("Invalid WAV file: invalid channels or sample rate.");
   }
+  const sampleBytes = fmt.bits / 8;
+  const frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels, 1);
+  const frames = Math.floor(data.bytes / frameBytes);
+  // A copy or download that stopped early. What is there would play, so nothing
+  // later could tell that the end of the recording is missing.
+  if (missingWavFrames(data.stated, data.bytes, frameBytes)) {
+    throw inputError(
+      `This WAV file is incomplete. It has ${data.bytes} of the ${data.stated} bytes of sound it should.`,
+      CUT_HINT,
+    );
+  }
+  if (!data.stated) {
+    throw inputError("Input audio contains no readable samples.", "If the recording is still saving or copying, wait for it to finish and try again.");
+  }
   const pcm = fmt.encoding === 1 && [8, 16, 24, 32].includes(fmt.bits);
   const float = fmt.encoding === 3 && [32, 64].includes(fmt.bits);
   // Phone and voicemail systems save WAV files in other encodings, which ffmpeg reads.
@@ -70,9 +96,7 @@ async function wavChunks(file, size) {
     `Unsupported WAV encoding (format=${fmt.encoding}, bits=${fmt.bits}).`,
     "Install ffmpeg, or convert the WAV file to 8/16/24/32-bit PCM or 32-bit IEEE float.",
   ) };
-  const sampleBytes = fmt.bits / 8;
-  const frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels);
-  return { ...fmt, float, sampleBytes, frameBytes, start: data.start, frames: Math.floor(data.bytes / frameBytes) };
+  return { ...fmt, float, sampleBytes, frameBytes, start: data.start, frames };
 }
 
 const READERS = {
@@ -95,7 +119,7 @@ async function* wavBlocks(path, wav) {
       const want = Math.min(WAV_READ_FRAMES, wav.frames - done) * wav.frameBytes;
       const { bytesRead } = await file.read(bytes, 0, want, wav.start + done * wav.frameBytes);
       const frames = Math.floor(bytesRead / wav.frameBytes);
-      if (!frames) return;
+      if (!frames) throw cutShort("WAV file");
       const mono = new Float32Array(frames);
       for (let f = 0; f < frames; f++) {
         let sum = 0;
@@ -181,15 +205,19 @@ async function* ffmpegBlocks(audio, path, rate, signal, unsupported) {
     "-nostdin", "-hide_banner", "-nostats", "-loglevel", "level+info",
     "-i", path, "-vn", "-map_metadata", "-1", "-fflags", "+bitexact", "-ar", String(rate), "-f", "wav", "-acodec", "pcm_f32le", "pipe:1",
   ], { stdio: ["ignore", "pipe", "pipe"], signal });
-  let log = "", errors = "", failure;
+  let log = "", noAudio = false, failure, partial = false;
   child.stderr.setEncoding("utf8").on("data", (text) => {
     const lines = (log + text).split("\n");
     log = lines.pop();
     for (const line of lines) {
       const length = /^\[info\]\s+Duration: (\d+):(\d+):([\d.]+)/.exec(line);
       if (length) audio.seconds ??= length[1] * 3600 + length[2] * 60 + Number(length[3]);
-      const problem = /\[(?:error|fatal)\] (.*)/.exec(line);
-      if (problem && errors.length < 1000) errors += (errors && " ") + problem[1].trim();
+      // An indexed MP4 or M4A can decode with exit 0 even when the
+      // demuxer reports a missing packet for the requested audio stream.
+      if (/\[error\] stream \d+, offset 0x[0-9a-f]+: partial file\s*$/i.test(line)) partial = true;
+      // With video disabled, ffmpeg has nothing to write for a video-only file.
+      // Other decoder errors can include file paths and multiple lines of logs.
+      if (/\[(?:error|fatal)\] Output file .*does not contain any stream/i.test(line)) noAudio = true;
     }
   });
   const ended = new Promise((resolve) => {
@@ -238,17 +266,19 @@ async function* ffmpegBlocks(audio, path, rate, signal, unsupported) {
   if (failure?.code === "ENOENT") {
     throw unsupportedError("Non-WAV audio requires ffmpeg on PATH.", "Convert to WAV or install ffmpeg.");
   }
-  if (failure) {
+  if (partial || failure) await step("input_read", () => {
+    if (partial) throw cutShort("file");
+    if (noAudio) throw inputError("This file has no audio track.", "Choose a video with sound or an audio file.");
     throw inputError(
-      `Failed to decode audio file${errors ? `: ${errors}` : "."}`,
-      "Verify the file is a valid audio or video file.",
-      { path },
+      "Could not read the audio in this file.",
+      "Check that the file has finished copying and plays on this computer, or export it as a WAV.",
     );
-  }
+  });
 }
 
 async function* limited(blocks, rate, signal) {
-  let left = MAX_AUDIO_HOURS * 3600 * rate;
+  const limit = MAX_AUDIO_HOURS * 3600 * rate;
+  let left = limit;
   for await (const block of blocks) {
     signal?.throwIfAborted();
     if ((left -= block.length) < 0) {
@@ -260,6 +290,14 @@ async function* limited(blocks, rate, signal) {
     }
     yield block;
   }
+  // Silence has samples. An empty or unfinished recording has none, so
+  // saving an empty transcript would incorrectly mark a batch item done.
+  signal?.throwIfAborted();
+  if (left === limit) {
+    await step("input_read", () => {
+      throw inputError("Input audio contains no readable samples.", "Check that the recording has finished saving and contains an audio track.");
+    });
+  }
 }
 
 // Open a recording as mono blocks at `rate`, decoded as they are read, so its
@@ -268,7 +306,7 @@ async function* limited(blocks, rate, signal) {
 export async function openAudio(inputPath, rate, { signal } = {}) {
   const path = await ensureReadableFile(inputPath);
   signal?.throwIfAborted();
-  const wav = await wavFormat(path);
+  const wav = await step("input_read", () => wavFormat(path));
   const audio = { seconds: wav?.frames ? wav.frames / wav.sampleRate : null };
   audio.blocks = limited(
     wav?.frames !== undefined

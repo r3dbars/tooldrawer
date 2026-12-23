@@ -28,17 +28,20 @@ registerHooks({
         source: `export const Rnnoise = { load: async () => ({
           frameSize: 480,
           createDenoiseState() {
-            let held = new Float32Array(480), delayed = new Float32Array(480);
+            let held = new Float32Array(480), delayed = new Float32Array(480), broken = false;
             return {
               processFrame(frame) {
                 const mode = globalThis.__cleanAudioMock ?? { scale: 0.5, voice: 0.9 };
+                // Like the real model, never recover from a sample that is not finite.
+                broken ||= !frame.every(Number.isFinite);
+                if (broken) return frame.fill(NaN), NaN;
                 const next = Float32Array.from(frame, (v) => v * mode.scale);
                 frame.set(delayed);
                 delayed = held;
                 held = next;
                 return mode.voice;
               },
-              destroy() {},
+              destroy() { globalThis.__cleanAudioMock?.finished?.(); },
             };
           },
         }) };`,
@@ -117,6 +120,7 @@ globalThis.requestAnimationFrame ??= () => 0;
 globalThis.cancelAnimationFrame ??= () => {};
 
 const { mono, compareGain, soundTool, MAX_AUDIO_FILE_BYTES } = await import("../src/tools/sound.js");
+const { keepVoice } = await import("../src/tools/voice-mix.js");
 
 const cameraClip = readFileSync(new URL("./fixtures/camera-clip.mov", import.meta.url));
 
@@ -136,7 +140,7 @@ test("mono rejects files over 200 MB before reading file bytes", async () => {
   assert.equal(reads, 0, "huge file must not be read into memory");
 });
 
-test("mono falls back to mp4AudioToAdts on .mov/.mp4 decode failure without eager buffer doubling", async () => {
+test("mono falls back to audioFallback on .mov/.mp4 decode failure without eager buffer doubling", async () => {
   let reads = 0;
   const decodedInputs = [];
   const sampleOut = new Float32Array(1600).fill(0.2);
@@ -294,7 +298,7 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
 
   // Switching to Original builds comparison, revokes old clean.src, attaches
   // onloadedmetadata BEFORE swapping src, and applies equal-loudness gain.
-  beforeBtn.onclick();
+  await beforeBtn.onclick();
   assert.equal(revoked.includes("blob:url-1"), true, "superseded mono clean blob URL is revoked");
   const swap = player.srcEvents.at(-1);
   assert.equal(swap.src, "blob:url-2");
@@ -309,7 +313,7 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
   assert.ok(gains[1].gain.value > 0.5 && gains[1].gain.value < 0.7, `expected matched gain ~0.6, got ${gains[1].gain.value}`);
 
   // Shorten pauses shows "X.X s saved", then clears it on Cleaned/Original and restores on Shortened.
-  editBtn.onclick();
+  await editBtn.onclick();
   assert.match(resultNote.textContent, /\d+\.\d s saved/);
   const savedText = resultNote.textContent;
   const shorterBtn = compare.children[2];
@@ -333,7 +337,130 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
   silentCleanBtn.onclick();
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
-  silentEditBtn.onclick();
+  await silentEditBtn.onclick();
   assert.match(silentNote.textContent, /cleaned track sounds silent/, "silent warning is preserved when no long pauses found");
   assert.match(silentNote.textContent, /No long pauses found/);
+});
+
+// Hum under speech with a pause, ending part way through a frame.
+function speechWithHum(seconds, pitch = 20) {
+  return Float32Array.from({ length: 48000 * seconds + 173 }, (_, i) =>
+    0.1 * Math.sin(2 * Math.PI * 60 * i / 48000) + (i % 96000 < 60000 ? 0.4 * Math.sin(i / pitch) * Math.sin(i / 3000) : 0));
+}
+
+// One job with its own signal, as studio.js gives each file.
+function job(pcm) {
+  const controller = new AbortController(), files = [], shown = [];
+  let decoded = false;
+  globalThis.OfflineAudioContext = class {
+    decodeAudioData() {
+      const samples = decoded ? null : pcm.slice();
+      decoded = true;
+      return Promise.resolve({ numberOfChannels: 1, length: pcm.length, getChannelData: () => samples });
+    }
+  };
+  const ctx = {
+    tool: { id: "clean-audio" },
+    signal: controller.signal,
+    status() { controller.signal.throwIfAborted(); },
+    measure() {},
+    url(file) { controller.signal.throwIfAborted(); files.push(file); return "blob:" + files.length; },
+    show(...nodes) { controller.signal.throwIfAborted(); shown.push(nodes); },
+    openLocal() {},
+    cleanup() {},
+  };
+  return { controller, files, shown, done: soundTool(ctx, new File([new Uint8Array(16)], "fictional-porch.wav")) };
+}
+const wavBytes = async file => Buffer.from(await file.arrayBuffer());
+
+// What the whole recording gives when the mix runs in one go.
+function wantedSamples(pcm, scale, voice) {
+  const out = Float32Array.from(pcm, v => Math.fround(Math.fround(Math.fround(v * 32768) * scale) / 32768));
+  keepVoice(out, pcm, new Float32Array(Math.ceil(pcm.length / 480)).fill(voice), 480);
+  return Buffer.from(Int16Array.from(out, v => Math.round(Math.max(-1, Math.min(1, v)) * 32767)).buffer);
+}
+
+// Make every step look slow, so the page gets a turn after each one.
+function slowClock(t, onTurn) {
+  const now = performance.now, Channel = globalThis.MessageChannel;
+  let clock = 0;
+  performance.now = () => clock += 10;
+  globalThis.MessageChannel = class extends Channel {
+    constructor() { super(); onTurn(); }
+  };
+  const restore = () => {
+    performance.now = now;
+    globalThis.MessageChannel = Channel;
+    delete globalThis.__cleanAudioMock;
+  };
+  t.after(restore);
+  return restore;
+}
+
+test("the finishing passes give the page turns and write the same WAV as one long pass", async (t) => {
+  let turns = 0, mixing = false;
+  globalThis.__cleanAudioMock = { scale: 0.5, voice: 0.9, finished: () => (mixing = true) };
+  slowClock(t, () => { if (mixing) turns++; });
+  const pcm = speechWithHum(12);
+  const run = job(pcm);
+  await run.done;
+  // Thirteen steps of up to a second: two passes of the mix, then loudness.
+  assert.ok(turns >= 39, `only ${turns} turns`);
+  assert.equal(run.shown.length, 1);
+  assert.ok((await wavBytes(run.files[0])).subarray(44).equals(wantedSamples(pcm, 0.5, 0.9)));
+});
+
+test("cancelling during the finishing passes stops the work at that turn", async (t) => {
+  for (const turn of [2, 14, 27, 39]) {
+    let turns = 0, mixing = false;
+    globalThis.__cleanAudioMock = { scale: 0.5, voice: 0.9, finished: () => (mixing = true) };
+    const restore = slowClock(t, () => { if (mixing && ++turns === turn) run.controller.abort(new DOMException("Stopped", "AbortError")); });
+    const run = job(speechWithHum(12));
+    await assert.rejects(run.done, { name: "AbortError" });
+    restore();
+    assert.equal(turns, turn, "it carried on after Cancel");
+  }
+});
+
+for (const turn of [2, 14, 27, 39]) {
+  test(`a job stopped at turn ${turn} of its finishing passes leaves the next file alone`, async (t) => {
+    let turns = 0, mixing = 0, next;
+    const first = speechWithHum(12), second = speechWithHum(12, 33);
+    globalThis.__cleanAudioMock = { scale: 0.5, voice: 0.9, finished: () => mixing++ };
+    slowClock(t, () => {
+      // Cancel or Start over, then another file straight away.
+      if (mixing && ++turns === turn) {
+        run.controller.abort(new DOMException("Stopped", "AbortError"));
+        next = job(second);
+      }
+    });
+    const run = job(first);
+    await assert.rejects(run.done, { name: "AbortError" });
+    assert.ok(next, "the job ended before the turn that stops it");
+    assert.equal(run.files.length + run.shown.length, 0, "a stopped job made a result");
+    await next.done;
+    assert.equal(run.files.length + run.shown.length, 0, "a stopped job came back");
+    assert.equal(next.shown.length, 1);
+    assert.ok((await wavBytes(next.files[0])).subarray(44).equals(wantedSamples(second, 0.5, 0.9)));
+  });
+}
+
+test("infinite and missing samples in a float file count as silence, not the end of the voice", async (t) => {
+  globalThis.__cleanAudioMock = { scale: 0.5, voice: 0.9 };
+  t.after(() => delete globalThis.__cleanAudioMock);
+  const pcm = speechWithHum(2), quiet = pcm.slice();
+  for (const [at, value] of [[5000, Infinity], [20000, -Infinity], [30001, NaN]]) {
+    pcm[at] = value;
+    quiet[at] = 0;
+  }
+  const damaged = job(pcm);
+  await damaged.done;
+  const silenced = job(quiet);
+  await silenced.done;
+  const got = await wavBytes(damaged.files[0]), wanted = await wavBytes(silenced.files[0]);
+  // The hum measure skips a bad sample instead of counting it as zero, so allow one step of 16 bits.
+  let most = 0;
+  for (let i = 44; i < wanted.length; i += 2) most = Math.max(most, Math.abs(got.readInt16LE(i) - wanted.readInt16LE(i)));
+  assert.ok(most <= 1, `samples differ by up to ${most}`);
+  assert.ok(wanted.subarray(-96000).some(v => v), "speech must follow the damage");
 });

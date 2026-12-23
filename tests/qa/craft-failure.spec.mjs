@@ -76,6 +76,8 @@ test("@craft @cutout @error failed tool load keeps the file and offers a plain r
 // no message and no Retry. Running the tool asks for the library again.
 test("@craft @cutout @error a warm-up that cannot load its library stays quiet and the job loads it again", async ({ page, context }) => {
   const library = [], weights = [];
+  // The CPU pipeline. cutout-gpu.spec.mjs blocks the GPU's runtime.
+  await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { configurable: true, value: undefined }));
   await context.route(/^https:\/\/(?:cdn|fastly)\.jsdelivr\.net\/npm\/@huggingface\/transformers@/, route => {
     library.push(route.request().url());
     return route.abort("internetdisconnected");

@@ -1,0 +1,80 @@
+{
+  "LeanScene": {
+    "revision": "dd250bec9619b1561579c73a6f62a32f0aee1b78",
+    "repo": "lucasjacks0n/LeanScene",
+    "files": {
+      "onnx/features.onnx": {
+        "bytes": 279293,
+        "parts": [
+          "tHGP+fFT+cN30lyieEbaS91qagsOhP2aWKHtT8gizuU="
+        ],
+        "sha256": "b4718ff9f153f9c377d25ca27846da4bdd6a6a0b0e84fd9a58a1ed4fc822cee5"
+      },
+      "onnx/head.onnx": {
+        "bytes": 1308625,
+        "parts": [
+          "oGS6rijnLE+KjrXg38hEn/647x2tKWi8pO23K3I7m0E="
+        ],
+        "sha256": "a064baae28e72c4f8a8eb5e0dfc8449ffeb8ef1dad2968bca4edb72b723b9b41",
+        "gzip": 1210341
+      }
+    }
+  },
+  "face_detection_yunet_2026may": {
+    "revision": "2b8e922362946a0db67e861bae0f77826980effd",
+    "repo": "pollen-robotics/face_detection_yunet_2026may",
+    "files": {
+      "face_detection_yunet_2026may.onnx": {
+        "bytes": 229738,
+        "parts": [
+          "66/OTjwRjWVUY0vlwnqzM7TAR6mow/rx18+TEBwi8PA="
+        ],
+        "sha256": "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0"
+      }
+    }
+  },
+  "dfine-nano-coco-ONNX": {
+    "revision": "89df95b0e8575ff9879f13351bafe69bbe8e6823",
+    "files": {
+      "onnx/model.onnx": {
+        "bytes": 15434994,
+        "parts": [
+          "ToT57w9hWantUNdqm1y+5v/P9hPeue4kdPdwWXRZtQ8=",
+          "ooqGtJSwChcoNl8RYU9rI5riM8xOMvzdI3MVnd+33Ek=",
+          "rHCVuovEUKYYkw/fIt0XsYJV62n3PbGQsZT+Xx2cDm8=",
+          "WcG4+Uu3vttWcb/2B9KK/4DIaTT25vVkTqH3OkzHYVo="
+        ],
+        "sha256": "f7febe9695cd6f71120abbeb0642d3d6b6c6bcc36f0ba1d79b66d302b5860814",
+        "gzip": 13980502
+      }
+    }
+  },
+  "lr-asd-talkset": {
+    "revision": "9a8dadaaf5ef502b562dbf40e5205109753a03b1",
+    "repo": "saracen9/lr-asd-talkset",
+    "files": {
+      "finetuning_TalkSet.model": {
+        "bytes": 3426337,
+        "parts": [
+          "a071NpTodOls9jAZjcR5x4rrs5k7vxZq7j2Sbf59k0I="
+        ],
+        "sha256": "6b4ef53694e874e96cf630198dc479c78aebb3993bbf166aee3d926dfe7d9342",
+        "gzip": 3139172
+      }
+    }
+  },
+  "silero-vad-onnx": {
+    "revision": "4eb445749f1adca3812a6a971e870c7d344d733d",
+    "repo": "istupakov/silero-vad-onnx",
+    "files": {
+      "silero_vad.onnx": {
+        "bytes": 2204103,
+        "parts": [
+          "9vRAe0HgXid+f1z9m5rpV7Hf52PGB2qTRzTAtEjgmzE="
+        ],
+        "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+        "gzip": 1934421
+      }
+    }
+  }
+}

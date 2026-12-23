@@ -1,15 +1,15 @@
-// Package the editor with the local command. Only the page entry differs from
-// the website. The installed command needs neither this checkout nor a build.
+// Package both video tools with the local command. Only the page entries differ
+// from the website: runtimeFiles() brings both workers and their libraries. The installed command needs neither this checkout nor a build.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { runtimeFiles, bundleWorker, writeRuntime } from "./edit-video-runtime.mjs";
 
 const root = new URL("../", import.meta.url);
-const [files, agent] = await Promise.all([
-  runtimeFiles(), bundleWorker(fileURLToPath(new URL("src/tools/edit-video/agent.js", root))),
-]);
+const page = tool => bundleWorker(fileURLToPath(new URL(`src/tools/${tool}/agent.js`, root)));
+const [files, agent, reframe] = await Promise.all([runtimeFiles(), page("edit-video"), page("reframe-video")]);
 files["agent.js"] = agent;
-for (const name of ["edit-video", "clarity", "nvidia-open-model-license", "onnxruntime-web-third-party", "kokoro"]) {
+files["reframe-agent.js"] = reframe;
+for (const name of ["edit-video", "reframe-video", "clarity", "nvidia-open-model-license", "onnxruntime-web-third-party", "kokoro"]) {
   files[name + ".txt"] = readFileSync(new URL("public/licenses/" + name + ".txt", root));
 }
 files["mediabunny.txt"] = readFileSync(new URL("node_modules/mediabunny/LICENSE", root));

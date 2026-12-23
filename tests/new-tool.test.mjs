@@ -43,6 +43,9 @@ test("a drawer lands in every contract list and --remove restores each file byte
     assert.equal(made.status, 0, made.out);
     assert.match(made.out, /TODO\(new-tool paper-lantern\)/);
     assert.match(made.out, /UPDATE_MCP_SNAPSHOT=1/);
+    const [required, optional] = made.out.split("Next steps")[1].split("Optional:");
+    assert.match(required, /CLI command and local MCP/);
+    assert.doesNotMatch(optional, /\bCLI\b/);
 
     const { DRAWERS } = await import(join(root, "src/tools/drawers.js"));
     const entry = DRAWERS.find((t) => t.id === "paper-lantern");

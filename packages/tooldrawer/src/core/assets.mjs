@@ -9,6 +9,7 @@ import { decodeKokoroCompact } from "../shared/kokoro-compact.js";
 import originModels from "./origin-models.json" with { type: "json" };
 import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
 import videoOrigins from "../shared/edit-video-origins.json" with { type: "json" };
+import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
@@ -20,6 +21,16 @@ const videoModels = { ...videoOrigins, ...clarityOrigin };
 const upstreamModel = key => originModels[key] ?? videoModels[key];
 const modelFor = key => upstreamModel(key) ?? manifest[key];
 
+// Model files each tool needs, by manifest key. `tooldrawer doctor` checks the same list.
+// The video tools use several models, listed in video-assets.mjs and reframe-assets.mjs.
+export const PREPARE_TARGETS = {
+  speak: ["Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "tokenizer.json"],
+  transcribe: ["moonshine-tiny-ONNX", "config.json", "tokenizer.json",
+    "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"],
+  cutout: ["ormbg-ONNX", "onnx/model_quantized.onnx"],
+  upscale: ["super-resolution-10", "super-resolution-10.onnx"],
+};
+
 // Where a model's publisher keeps one pinned file. Null for a file pinned by npm version.
 export function originUrl(modelKey, fileName) {
   const { base, repo = `onnx-community/${modelKey}`, revision } = modelFor(modelKey);
@@ -28,6 +39,10 @@ export function originUrl(modelKey, fileName) {
 }
 
 export const MODEL_ORIGIN = "https://models.tooldrawer.app";
+// Reframe Video keeps its models in this folder of the cache (reframe-assets.mjs).
+export const REFRAME_FOLDER = "reframe-video";
+// Reframe Video keeps its cached ML scene/speaker analyses here (reframe-analysis-cache.mjs).
+export const REFRAME_ANALYSIS_FOLDER = "reframe-analysis";
 
 const INACTIVITY_TIMEOUT_MS = 30_000;
 // Smaller files are quicker to fetch again than to continue.
@@ -92,11 +107,19 @@ async function keepModel(dir, digest, bytes) {
 }
 
 export function getFallbackCacheDirs() {
-  const candidates = [];
   const qaDir = process.env.QA_MODEL_DIR?.trim();
-  if (qaDir) candidates.push(resolve(qaDir));
-  candidates.push(resolve(REPO_QA_MODELS_DIR));
-  candidates.push(resolve(process.cwd(), "dist/qa-models"));
+  // An explicit QA directory replaces the automatic fallbacks. Otherwise
+  // an intentionally empty cache can pick up a previous browser run's files.
+  const candidates = qaDir ? [resolve(qaDir)] : [resolve(REPO_QA_MODELS_DIR)];
+  if (!qaDir) {
+    // A long-lived MCP server can outlive its original project folder.
+    // Its optional browser cache must not prevent jobs with absolute paths.
+    try {
+      candidates.push(resolve(process.cwd(), "dist/qa-models"));
+    } catch (err) {
+      if (err?.code !== "ENOENT" && err?.code !== "EACCES") throw err;
+    }
+  }
 
   const seen = new Set();
   const existing = [];
@@ -415,7 +438,7 @@ export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, {
 async function fetchAssetImpl(
   modelKey,
   fileName,
-  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true } = {},
+  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true, voiceId } = {},
 ) {
   signal?.throwIfAborted();
   const file = modelFor(modelKey)?.files?.[fileName];
@@ -436,9 +459,15 @@ async function fetchAssetImpl(
   if (cached) return cached;
 
   if (offline) {
+    const tool = videoModels[modelKey] ? "edit-video" :
+      Object.keys(PREPARE_TARGETS).find(name => PREPARE_TARGETS[name][0] === modelKey);
+    // The caller resolves voice names and descriptions to a supported ID.
+    const voice = tool === "speak" && voiceId ? ` --voice ${voiceId}` : "";
+    const full = tool === "speak" && !preferCompact ? " --no-compact" : "";
     throw coded(networkError(
       "This tool's model is not on this computer yet, and offline mode is on.",
-      `Run it once with offline mode off, or prepare the model first with \`tooldrawer cache prepare ${videoModels[modelKey] ? "edit-video" : "<tool>"}\`.`,
+      tool ? `While online, run \`tooldrawer cache prepare ${tool}${voice}${full}\`, then try again offline.`
+        : "Run it once with offline mode off.",
       { modelKey, fileName, sha256: file.sha256 },
     ), "offline");
   }
@@ -549,9 +578,17 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
 
 // A user-configured cache directory may also contain unrelated files.
 // Inventory and remove only the precise model names in this release.
-async function modelFiles(cacheDir, { partial = false } = {}) {
+async function modelFiles(cacheDir, options) {
+  const [files, reframe] = await Promise.all([
+    filesIn(cacheDir, [manifest, originModels, videoModels], options),
+    filesIn(join(cacheDir, REFRAME_FOLDER), [reframeOrigins], options),
+  ]);
+  return [...files, ...reframe.map(({ name, bytes }) => ({ name: `${REFRAME_FOLDER}/${name}`, bytes }))];
+}
+
+async function filesIn(cacheDir, manifests, { partial = false } = {}) {
   const names = new Set();
-  for (const model of [manifest, originModels, videoModels].flatMap(Object.values)) {
+  for (const model of manifests.flatMap(Object.values)) {
     for (const file of Object.values(model.files)) {
       names.add(file.sha256 + ".bin");
       if (file.compact?.decoded) names.add(file.compact.decoded + ".bin");
@@ -576,10 +613,31 @@ async function modelFiles(cacheDir, { partial = false } = {}) {
   return files;
 }
 
+async function reframeAnalysisFiles(cacheDir) {
+  const analysisDir = join(cacheDir, REFRAME_ANALYSIS_FOLDER);
+  const analysisEntries = await readdir(analysisDir, { withFileTypes: true }).catch(e => {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return [];
+    throw e;
+  });
+  const files = [];
+  for (const entry of analysisEntries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json.gz")) continue;
+    const fullPath = join(analysisDir, entry.name);
+    try {
+      const info = await lstat(fullPath);
+      if (info.isFile()) files.push({ name: `${REFRAME_ANALYSIS_FOLDER}/${entry.name}`, fullPath, bytes: info.size });
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  return files;
+}
+
 export async function listCache() {
   const cacheDir = getCacheDir();
   const fallbackDirs = getFallbackCacheDirs();
-  const files = await modelFiles(cacheDir);
+  const analysis = (await reframeAnalysisFiles(cacheDir)).map(({ name, bytes }) => ({ name, bytes }));
+  const files = [...await modelFiles(cacheDir), ...analysis];
   files.sort((a, b) => a.name.localeCompare(b.name));
   const totalBytes = files.reduce((sum, entry) => sum + entry.bytes, 0);
   return {
@@ -597,6 +655,15 @@ export async function clearCache() {
   for (const file of await modelFiles(cacheDir, { partial: true })) {
     try {
       await unlink(join(cacheDir, file.name));
+      removedFiles++;
+      freedBytes += file.bytes;
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  for (const file of await reframeAnalysisFiles(cacheDir)) {
+    try {
+      await unlink(file.fullPath);
       removedFiles++;
       freedBytes += file.bytes;
     } catch (e) {

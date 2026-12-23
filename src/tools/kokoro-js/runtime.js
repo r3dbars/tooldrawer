@@ -268,9 +268,10 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
       voices.set(voice, floats(voiceBytes));
     }
     const styles = voices.get(voice);
+    const spelled = new Map();
     let parts;
     try {
-      parts = groups(phonemes(text, dictionary, voice[0] === "b"), vocab);
+      parts = groups(phonemes(text, dictionary, voice[0] === "b", spelled), vocab);
     } catch (error) {
       throw tagError(error, "run");
     }
@@ -308,6 +309,10 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
       inferred = true;
       load?.mark("first_infer", compact ? {compact} : {}, performance.now() - began - (weightWait?.() ?? 0));
     }
-    return packVoice(samples, 24000);
+    const result = packVoice(samples, 24000);
+    // Words read letter by letter, for the card to show beside the script.
+    // They go to the card only, never into a telemetry record.
+    if (spelled.size) result.spelled = [...spelled.values()];
+    return result;
   }
 }

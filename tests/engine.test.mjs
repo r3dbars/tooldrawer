@@ -146,6 +146,26 @@ for (const early of [false, true]) {
   });
 }
 
+test("choosing a recording during a stalled download keeps the last byte count visible", async t => {
+  const progress = { phase: "download", transfer: { loaded: 512, total: 1024 } };
+  const { requests, workers } = harness(t, (w, { input }) => {
+    if (input.prepare) w.reply({ progress });
+    else w.reply({ result: { text: "hello" } });
+  });
+  const engine = createEngine("transcribe");
+  await new Promise(resolve => engine.preload(true, resolve, { background: true }));
+  engine.preload();
+  const events = [];
+  const job = engine.run(new Float32Array(4), e => events.push(e));
+  const initial = events.slice();
+  workers[0].reply({ progress: { phase: "ready" } });
+  workers[0].reply({ result: {} });
+  assert.deepEqual(await job, { text: "hello" });
+  assert.deepEqual(initial, [progress]);
+  assert.deepEqual(events.map(e => e.phase), ["download", "ready"]);
+  assert.deepEqual(requests.map(r => !!r.input.prepare), [true, false]);
+});
+
 for (const joined of [false, true]) {
   test(`a background load failure is recoverable only before the file joins (joined=${joined})`, async t => {
     const reports = [];
@@ -180,6 +200,37 @@ test("cancelling a preload stops its worker and the next job loads again", async
   assert.equal(workers[0].stopped, true);
   assert.deepEqual(await engine.run(new Float32Array(4)), { text: "fresh", samples: 4 });
   assert.equal(requests.length, 2);
+});
+
+// Opening Speech to Text or Text to Speech reads a saved model into memory.
+async function savedModel(t, name) {
+  const { models } = await import("../src/tools/model-manifest.js"), before = globalThis.caches;
+  const urls = Object.keys(models[name].files).map(file => ({ url: `https://huggingface.co/onnx-community/${name}/resolve/main/${file}` }));
+  globalThis.caches = { open: async () => ({ keys: async () => urls }) };
+  globalThis.document = { hidden: false };
+  t.after(() => { globalThis.caches = before; delete globalThis.document; delete globalThis.__SITE_BUILD__; });
+}
+for (const site of [false, true]) {
+  test("a saved model read on open " + (site ? "stays while a website tool is open" : "leaves a chat after a minute"), async t => {
+    const { workers } = harness(t, w => w.reply({ result: {} }));
+    await savedModel(t, "moonshine-tiny-ONNX");
+    if (site) globalThis.__SITE_BUILD__ = true;
+    const engine = createEngine("transcribe");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    assert.equal(await engine.warm(), true);
+    t.mock.timers.tick(61_000);
+    assert.deepEqual([engine.ready, !!workers[0].stopped], [site, !site]);
+    engine.clear();
+  });
+}
+
+test("reading a saved model says whether it started, and says nothing when it did not try", async t => {
+  harness(t, w => w.reply({ error: "Could not start", errorStage: "model_session" }));
+  const engine = createEngine("transcribe");
+  await savedModel(t, "moonshine-tiny-ONNX");
+  assert.equal(await engine.warm(), false);
+  navigator.connection = { saveData: true };
+  assert.equal(await engine.warm(), undefined);
 });
 
 for (const device of [{ gpu: null }, { connection: { saveData: true } }, { userAgent: "Android" },

@@ -2,7 +2,7 @@
 // the CLI and the website pin the same models? Every check is read-only. The
 // only requests are one HEAD to the model host, one GET of the site's
 // /api/status and one GET of the latest version on npm; all are skipped with
-// --offline. Nothing about the person's files is read or sent. For Edit Video it
+// --offline. Nothing about the person's files is read or sent. For the video tools it
 // opens Chrome in the background for a moment, with the network blocked.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -11,8 +11,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import manifestFile from "../shared/model-files.json" with { type: "json" };
 import { MODEL_ORIGIN, findCachedAsset, getCacheDir } from "./assets.mjs";
+import { qaHeaders } from "./diagnostics.mjs";
 import { EXIT_CODES, inputError } from "./errors.mjs";
 import { PREPARE_TARGETS } from "./prepare.mjs";
+import { reframeCacheStatus } from "./reframe-assets.mjs";
 import { VIDEO_FILES, VIDEO_MODELS } from "./video-assets.mjs";
 import { MIN_NODE, compareVersions } from "../version.mjs";
 
@@ -22,6 +24,7 @@ export const SUPPORTED_PLATFORMS = ["darwin-arm64", "linux-x64", "linux-arm64", 
 const NPM_LATEST = "https://registry.npmjs.org/tooldrawer/latest";
 const GB = 1024 ** 3;
 const DEFAULT_VOICE_FILE = "voices/af_heart.bin";
+const VIDEO_TOOLS = "edit-video and reframe-video";
 const VIDEO_MB = Math.round(VIDEO_MODELS.reduce((sum, { bytes }) => sum + bytes, 0) / 1e7) * 10;
 
 // SHA-256 of the lock's compact JSON; /api/status reports the same digest.
@@ -112,6 +115,7 @@ export async function runDoctor({
   fs = { mkdir, writeFile, unlink, statfs },
   cacheDir = getCacheDir(),
   findAsset = findCachedAsset,
+  reframeStatus = reframeCacheStatus,
   manifest = manifestFile,
   nodeVersion = process.versions.node,
   platform = process.platform,
@@ -158,11 +162,12 @@ export async function runDoctor({
   const disk = { status: band === "unknown" ? "skipped" : band === "under_1gb" ? "warn" : "ok", free_band: band };
   if (band === "under_1gb") note("disk", "warn", "Less than 1 GB free for model files.", "Free some space before the first download.");
 
-  // Whether Chrome can save Edit Video's MP4, whatever is in the cache. Never a
+  // Whether Chrome can save the video tools' MP4, whatever is in the cache. Never a
   // failure: every other tool works without Chrome.
   const support = checkVideo ? await checkVideo() : null;
   const video = { status: !support ? "skipped" : support.error ? "warn" : "ok", chrome: support?.chrome ?? "unknown" };
-  if (support?.error) note("video", "warn", `edit-video: ${support.error.message}`, support.error.hint);
+  if (support?.canReframeAac) video.canReframeAac = true;
+  if (support?.error) note("video", "warn", video.canReframeAac ? support.error.message : `${VIDEO_TOOLS}: ${support.error.message}`, support.error.hint);
 
   // Verified model files per tool
   const tools = [];
@@ -184,15 +189,19 @@ export async function runDoctor({
   }
   tools.push({ tool: "edit-video", model: null, status: found === VIDEO_FILES.length ? "ready" : "missing",
     files: VIDEO_FILES.length, verified: null, found });
+  const reframe = (await reframeStatus()).files, saved = reframe.filter(file => file.cached).length;
+  tools.push({ tool: "reframe-video", model: null, status: saved === reframe.length ? "ready" : "missing",
+    files: reframe.length, verified: null, found: saved });
+  const videoMb = { "edit-video": VIDEO_MB, "reframe-video": Math.round(reframe.reduce((sum, { bytes }) => sum + bytes, 0) / 1e6) };
   const missing = tools.filter(t => t.status === "missing");
-  // Edit Video's models come from their publishers, not from the model host below.
-  const needsHost = missing.some(t => t.tool !== "edit-video");
+  // The video tools' models come from their publishers, not from the model host below.
+  const needsHost = missing.some(t => !Object.hasOwn(videoMb, t.tool));
   const models = { status: missing.length ? "warn" : "ok", tools };
   for (const t of missing) {
-    const isVideo = t.tool === "edit-video";
+    const mb = videoMb[t.tool], isVideo = mb !== undefined;
     note("models", "warn", `${t.tool}: ${isVideo ? t.found : t.verified} of ${t.files} model files ${isVideo ? "found" : "verified"} in the cache.`,
-      isVideo && support?.error ? `Sort out Chrome before downloading them (about ${VIDEO_MB} MB in all).`
-        : `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now${isVideo ? ` (about ${VIDEO_MB} MB in all)` : ""}.`);
+      isVideo && support?.error && !(t.tool === "reframe-video" && video.canReframeAac) ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
+        : `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now${isVideo ? ` (about ${mb} MB in all)` : ""}.`);
   }
 
   // Model host
@@ -220,7 +229,8 @@ export async function runDoctor({
     manifest_match: null, mismatches: [] };
   if (!offline) {
     const result = await timed(async () => {
-      const res = await fetchImpl(siteCheck.url, { headers: { accept: "application/json" }, redirect: "error",
+      const headers = { accept: "application/json", ...(site === DEFAULT_SITE ? qaHeaders() : {}) };
+      const res = await fetchImpl(siteCheck.url, { headers, redirect: "error",
         signal: AbortSignal.timeout(timeoutMs) });
       if (res.status !== 200 && res.status !== 503) throw Object.assign(Error("HTTP " + res.status), { status: res.status });
       return res.json();
@@ -295,7 +305,9 @@ export function formatDoctor(report) {
       : t.verified === null ? `${t.tool}: ${t.found} of ${t.files} model files found (hashes are checked when it runs)`
       : `${t.tool}: ${t.verified} of ${t.files} model files verified`));
   }
-  lines.push(line(c.video.status, `edit-video: Google Chrome ${CHROME_TEXT[c.video.chrome]}`));
+  lines.push(line(c.video.status, c.video.canReframeAac
+    ? "Chrome lacks the AAC encoder for edit-video. reframe-video can copy compatible AAC sound or save a silent video."
+    : `${VIDEO_TOOLS}: Google Chrome ${CHROME_TEXT[c.video.chrome]}`));
   lines.push(line(c.network.status, c.network.status === "skipped" ? `Model host ${c.network.host}: skipped (--offline)`
     : `Model host ${c.network.host}${c.network.status === "ok" ? " reachable" : " unreachable"} (${c.network.ms} ms)`));
   lines.push(line(c.site.status, c.site.status === "skipped" ? `Site status: skipped (--offline)`

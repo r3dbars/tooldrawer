@@ -1,3 +1,5 @@
+import { diagnosticSummary } from "../metrics.js";
+
 // Use decimal MB like the first-use note. Never round a partial transfer up
 // to its final size, or announce each network chunk as a live status.
 export function modelProgress({ received, total, unpacking, runtime }) {
@@ -32,6 +34,9 @@ function renderMeter(host, kind, { title, text, fraction, estimated }) {
   if (label.textContent !== title) label.textContent = title;
   if (amount.textContent !== text) amount.textContent = text;
   track.setAttribute("aria-label", title);
+  // A class, not :has(…[aria-valuenow]): the voice waveform changes that
+  // attribute many times a second, and each change restyled every word.
+  meter.classList.toggle("is-open", fraction == null);
   if (fraction == null) {
     track.removeAttribute("aria-valuenow");
     track.removeAttribute("aria-valuetext");
@@ -54,9 +59,15 @@ export function workProgress(title, fraction, elapsed, complete = false) {
   return { title, text: Math.floor(100 * value) + "%", fraction: value };
 }
 
-// Warm browser sample timings in ms per text character, second of speech, fixed-size
-// cutout, or 256 × 256 image tile. Refine in memory for this tab only.
-const msPerUnit = { voice: 18, transcribe: 25, cutout: 5100, upscale: 4400 };
+// Warm timings from a laptop in ms per text character, second of speech, cutout or
+// 256 × 256 image tile. Refine in memory for this tab only.
+const msPerUnit = {
+  voice: 50, "voice on GPU": 8, transcribe: 13, cutout: 2700, "cutout on GPU": 90, upscale: 950,
+};
+function paceOf(tool) {
+  const onGpu = tool + " on GPU";
+  return diagnosticSummary().backend === "webgpu" && msPerUnit[onGpu] ? onGpu : tool;
+}
 
 export function estimatedProgress(title, elapsed, expected) {
   // Keep moving beyond the expected time without implying completion.
@@ -77,7 +88,10 @@ export function processingMeter(host, tool) {
     const title = message.replace(/(?:…|\.\.\.)$/, "");
     clearInterval(clock);
     if (!Number.isFinite(fraction) && units > 0 && msPerUnit[tool]) {
-      estimate ??= { start: now, units, expected: Math.max(250, units * msPerUnit[tool]) };
+      if (!estimate) {
+        const pace = paceOf(tool);
+        estimate = { start: now, units, pace, expected: Math.max(250, units * msPerUnit[pace]) };
+      }
       const draw = () => renderMeter(host, "work-progress",
         estimatedProgress(title, performance.now() - estimate.start, estimate.expected));
       draw();
@@ -92,16 +106,12 @@ export function processingMeter(host, tool) {
   function finish() {
     if (estimate && !document.hidden) {
       const rate = (performance.now() - estimate.start) / estimate.units;
-      const prior = msPerUnit[tool];
+      const prior = msPerUnit[estimate.pace];
       // Limit the influence of a stalled run or a very short clip.
-      msPerUnit[tool] = (prior + Math.max(prior / 2, Math.min(prior * 2, rate))) / 2;
+      msPerUnit[estimate.pace] = (prior + Math.max(prior / 2, Math.min(prior * 2, rate))) / 2;
     }
-    const animate = started != null && performance.now() - started > 450 &&
-      !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     reset();
     renderMeter(host, "work-progress", workProgress("Done", 1, 0, true));
-    // Let the last stretch of the fill paint on longer runs.
-    if (animate) return new Promise(resolve => setTimeout(resolve, 180));
   }
   return { update, reset, finish };
 }

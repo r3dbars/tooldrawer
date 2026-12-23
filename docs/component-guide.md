@@ -16,9 +16,10 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Registry | `src/tools/registry.js` | Only for a tool with its own panel, like Text to Speech or Transcribe. | `{ id, mcpToolName, label, path, model, size, mount }` in `TOOL_REGISTRY`. |
 | Drawer shell | `src/tools/studio.js` | Default for file tools. You get the file picker, Try a sample, drop and paste routing, Cancel, Retry, Start over, the status line and URL cleanup for free. | `mountDrawer(tool, options)`. Your code receives `ctx`. |
 | Job context | `ctx` from `mountDrawer` | Inside your tool function. | `ctx.status(text, fraction?)`, `ctx.show(...nodes)`, `ctx.url(blob)`, `ctx.cleanup(fn)`, `ctx.guard(unsaved)` to ask before Start over or a new file discards edits, `ctx.signal`, `ctx.run(work)` for a later step, `ctx.measure(check, items, issues)`. |
+| Protect corrections | `src/tools/controls.js` | A custom panel holds edits that a new input could replace. | Create `ask = editGuard(id)` once. Call `ask(message, replace, label)` for a changed result. Keep editing and Escape preserve the work. Keep the original available if processing the new file fails. |
 | Mount contract | `src/ui/app.js` (`def.mount`) | A custom panel. The shell calls these hooks if they exist. | Return `{ onActivate, onDeactivate, dispose, acceptFiles, applyInput({ text }), onHostConnected, onHashChange }`. |
 | Workflow steps | `src/tools/workflows.js`, `src/tools/workflow-kit.js` | Multi-file or multi-step tools with `workflow: true`. Each step reports its own failure once. | `runWorkflow(ctx, files, sample)`. Helpers: `note`, `field`, `check`, `report(ctx, text, review)`, `ordered(rows, render)`, `downloadBatch(job, items, name)`. Telemetry: `ctl`, `coded`, `editSession`, `trackEdits`, `markReported`. |
-| Warm model | `src/tools/warm.js` and the `warm` table in `studio.js` | A model that should start loading when the panel opens. Skipped on slow connections and data saver. | `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
+| Warm model | `src/tools/warm.js`, `inference.js` and the `warm` table in `studio.js`; on the website also `src/ui/model-note.js` | A model that should be ready before the job. In a chat, opening the panel loads only a saved copy. On the website the model line loads it on open, or on Choose if opening did not, and shows any download. Both skip slow connections and data saver. | The drawer shell does this for you: `prepareModel(type, tool)` in a chat, `preloadModel(report, signal, savedOnly)` for the model line. Underneath: `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
 
 ### Controls and output
 
@@ -28,6 +29,8 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Privacy and download line | `src/tools/studio.js` | Say what stays on the device. On the standalone site, use the shared model line below for download details. | `privacyLine(tool)` gives "Your photo stays on this device". `downloadHint(tool)` gives "First use downloads about 44 MB". Add a noun to `INPUT_NOUN` when the accepted types do not name the input well. |
 | Website model download | `src/ui/model-note.js`, `src/tools/model-storage.js` | Show the model link, download size, progress, cancellation and removal on the open tool. | Register the model and its cache keys, set `downloadMB` and expose `preloadModel(report, signal)` on the tool. |
 | Save a file | `src/tools/controls.js` | Every download. It counts the export, handles chat hosts that save for us and shows Saved or Download started. | `save(blob, name)` |
+| Encode a picture | `src/tools/controls.js` | Any PNG made from a large canvas. In Safari it works in a worker, because Safari's own encoder holds the page. Returns `null` in Chrome and Firefox, whose own encoder does not, and where a worker cannot do it. | `await encodePng(canvas) ?? await png(canvas)` |
+| Let the page breathe | `src/tools/controls.js` | Page work longer than a frame. Do a few milliseconds, then wait. It also keeps its speed in a hidden tab. | `await nextTask()` |
 | Copy, Save TXT, Send to chat | `src/tools/controls.js` | Any text result in a drawer. Handles Copied, a blocked clipboard and a late host connection. | `actions(ctx, textarea, name)` returns `{ bar, resetFeedback }`. Use `appendShare(ctx, bar, button)` for another Send button. |
 | Text result with review gate | `src/tools/workflow-kit.js` | Editable text people should check before it leaves. | `report(ctx, text, review)` |
 | Slider and picker safety | `src/tools/controls.js` | Any range input. Any reused file input. | `scrollSafe(input)`, `resetPicker(input)` |
@@ -37,7 +40,7 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Chapter that plays while it renders | `src/tools/chapter-stream.js` | Long narration whose player must start before its WAV exists. Audiobook and Listening Queue. | `new ChapterStream(media, sentenceLengths, { })` before `transport(media)`, then `add(pcm, seconds, renderSeconds)` per sentence and `finish(url)`. It uses the Text to Speech forecast and sentence queue, then hands the element its WAV once paused or ended. Run the work with `ctx.run(work, "step", undefined, { live: true })` so the player stays usable, and lock your own inputs. |
 | Images and PDFs | `src/tools/local-vision.js` | Decode an image, read PDF pages, encode a PNG, run OCR. | `raster(source)`, `png(canvas)`, `readPDF(file, ctx, visit)`, `scanFiles(ctx, files, visit)` |
 | File formats | `src/tools/formats.js`, `src/tools/encode-wav.js` | CSV, SRT, VTT, timestamps, WAV. | `csv(rows)`, `subtitles(rows, vtt)`, `timestamp(seconds)`, `encodeWav(chunks, sampleRate)` |
-| Open in the browser | `src/tools/controls.js` | When a chat host blocks something. Gives one working way forward. | `options.browserLink()` inside a drawer. |
+| Open in the browser | `src/tools/controls.js` | When a chat host blocks something. Gives one working way forward. If a press opens nothing, it adds the address to copy. | `options.browserLink()` inside a drawer. |
 
 ### Keys, progress and review (the speech-app pack)
 
@@ -55,7 +58,7 @@ These carry the physical key feel. Text to Speech and Transcribe use most of the
 | Original audio | `src/ui/components/review.js` | Let people hear the source beside the result. | `reviewPlayer(prefix)`, `bindReviewPlayer(node, onError)` returns `{ load, waveform, clearAudio }`. |
 | Header | `src/ui/components/header.js` | Built once by the shell. Do not add another. | `toolSwitch`, `soundSwitch` |
 | Sound button | `src/ui/components/header.js` | The one sound effects button for any page: app header, home and craft pages. Style it per page. | `soundButton({ className, title, text, solid })`, then `setupSound()` from `src/ui/sfx.js`. |
-| Media clock | `src/ui/components/clock.js` | Any minutes and seconds readout: players, recording timers, sample countdowns. | `formatTime(seconds)` gives `1:05`, and `0:00` for missing values. |
+| Media clock | `src/ui/components/clock.js` | Any minutes and seconds readout: players, recording timers, sample countdowns. | `formatTime(seconds)` gives `1:05`, and `0:00` for missing values. To compare two lengths, `formatTenths(seconds)` gives `1:05.3`. |
 | Key feel and sound | `src/ui/tape-keys.js`, `src/ui/sfx.js` | Installed once by the shell for every `[data-key]` button. | `setupSpeedKey(button)`, `tick()`, `cue(kind)` |
 
 ### Things a new tool must also touch
@@ -63,7 +66,7 @@ These carry the physical key feel. Text to Speech and Transcribe use most of the
 `npm run new-tool` makes these edits for you and marks what is left with `TODO(new-tool <id>)`. See [stage 6 of the playbook](new-tool-playbook.md#6-build-the-panel-from-shared-components).
 
 - **Website model downloads.** Count the initial transfer in decimal MB, including required runtime files. At 1,000 MB or more, or when size is unknown, call `allowDownload(key)` before any user action can start the download. Use the same guard for smaller models so a model upgrade also respects the limit. The shared model line waits for a visible tool, skips slow connections and Data Saver, and remembers cancellation or deletion. Reuse any in-flight download when the person starts a job. Test a fresh visit, cancel, reload and first use.
-- **WASM tools.** If your tool needs WebAssembly, add its `id` to the list in `canOpen` in `src/tools/studio.js`. Tools missing from that list are treated as safe to run where WASM is blocked.
+- **WASM tools.** `canOpen` in `src/tools/studio.js` refuses every file tool in a chat that blocks WebAssembly and links to the website. There is no list to update. A custom panel makes its own `canCompile()` check.
 - **Dispatch.** A non-workflow drawer needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. A workflow needs an entry in `RUNNERS` in `src/tools/workflows.js`; a missing one fails at load. Inner routers (`textWorkflow`, `audioWorkflow`, `images`) throw a coded error for an id they do not handle.
 - **Page load.** The server sends the tool's heading, an empty panel and its example result, so the page has its final shape before any script runs. If the panel is not about 191 px tall, give it a height next to `main:empty` in `src/ui/template.html`. `npm run qa -- page-load.spec.mjs` fails when something jumps.
 - **Samples.** Add the sample to `src/tools/examples.js` or to `SAMPLES` in `src/tools/workflows.js`, which every workflow needs. Text tools with a paste box are listed in `studio.js`.
@@ -137,7 +140,7 @@ Use 44 × 44 CSS pixels as the default hit area for custom touch controls. A sma
 ## Design for waiting, interruption and failure
 
 - **Waiting.** Acknowledge the tap now. Show what is happening. Only show a percentage when the app can measure progress. Keep the draft readable. Announce stage changes without reading out every chunk.
-- **Interrupted.** Stop the microphone when capture ends. Distinguish discarding a live take from cancelling work on a finished one. Aim to keep a recoverable take in the tab until the person uses or discards it. Offer “Transcribe again” when they can reuse the same audio.
+- **Interrupted.** Stop the microphone when capture ends. Distinguish discarding a live take from cancelling work on a finished one. Aim to keep a recoverable take in the tab until the person uses or discards it. Offer “Transcribe again” when they can reuse the same audio. After a failed model download, offer Retry for a chosen file or the sample too, but not for a file that cannot be read.
 - **Empty.** Explain what to try. Never let “No speech detected” become the text someone copies.
 - **Replaced.** Start A, cancel it, then finish B. A late response from A must never change B’s display, playback or download.
 - **Restricted.** If recording is blocked, keep Choose file in reach. If a host cannot run the tool, give one working way to open it. Share only on an explicit tap. A late host connection must never turn Copy into Send.

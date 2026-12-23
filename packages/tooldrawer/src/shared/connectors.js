@@ -92,7 +92,7 @@ export const CLIENT_COMMANDS = Object.freeze({
   },
   codex: { remote: "codex mcp add " + REMOTE_NAME + " --url " + HOSTED_MCP_URL, local: "codex mcp add " + LOCAL_NAME + " -- " + LOCAL_MCP_COMMAND },
   gemini: { remote: "gemini mcp add -s user --transport http " + REMOTE_NAME + " " + HOSTED_MCP_URL, local: "gemini mcp add -s user " + LOCAL_NAME + " " + LOCAL_MCP_COMMAND },
-  openclaw: { local: "openclaw mcp add " + LOCAL_NAME + " --command npx" + LOCAL_STDIO.args.map(arg => " --arg " + arg).join("") + " --connect-timeout 60" },
+  openclaw: { local: "openclaw mcp add " + LOCAL_NAME + " --command npx" + LOCAL_STDIO.args.map(arg => " --arg " + arg).join("") + " --connect-timeout 60 --timeout 1800" },
 });
 const cliRow = (id, name, side) => ({ id, name, cmd: CLIENT_COMMANDS[id][side] });
 export const CLI_COMMANDS = [
@@ -114,6 +114,8 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
   cutout: "npx -y tooldrawer cutout ./photo.png -o cutout.png --json",
   "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
   upscale: "npx -y tooldrawer upscale ./photo.png -o enlarged.png --json",
+  "edit-video": "npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json",
+  "reframe-video": "npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json",
 });
 
 // Coding agents run the published package on the person's computer, so files never leave it.

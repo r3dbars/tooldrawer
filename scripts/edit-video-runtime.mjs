@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Builds public/edit-video-runtime/: Edit Video's analysis worker and the two
-// libraries it loads by name. Run by `npm run build:ui`; the folder is ignored
+// Builds public/edit-video-runtime/: the analysis workers of Edit Video and
+// Reframe Video, and the two libraries they load by name. Run by `npm run build:ui`; the folder is ignored
 // by Git. src/worker/video-runtime.js serves it.
 //
 // Cohere Transcribe 2 Nano with verbatim word timing is not in a published
@@ -24,13 +24,17 @@ const ORT = path.join(ROOT, "node_modules/onnxruntime-web/dist");
 export const OUT = path.join(ROOT, "public/edit-video-runtime");
 
 export const TRANSFORMERS_COMMIT = "6ba6832863ce831e0b0fd357ff93e8f92232efc8";
-export const BUNDLE_SHA256 = "d8ece089f35e6a04cee463af4f88a977f33fad75a8d4ba5b5d8c065e1513a02c";
+export const BUNDLE_SHA256 = "c899359a67d5054f9bc4b6430ee5cd9e867f10b2a69c66c385e7bf73787372ea";
 const SOURCE = "https://codeload.github.com/huggingface/transformers.js/tar.gz/" + TRANSFORMERS_COMMIT;
 
-// The processor-only build. The asyncify and jsep ones are over Cloudflare's
-// limit for one asset, and nothing here runs on the graphics card yet.
-export const ORT_FILES = ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
-export const FILES = ["worker.js", "transformers.min.js", ...ORT_FILES];
+// The processor-only build, for both tools. Then the JSPI build, which Reframe Video
+// loads instead where it may use the graphics card. The asyncify and jsep ones are
+// over Cloudflare's limit for one asset. ort.webgpu.min.mjs asks for asyncify by
+// itself, so the worker names the .jspi files (startRuntime in
+// src/tools/reframe-video/worker.js). Edit Video loads none of these three.
+export const JSPI_FILES = ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", "ort-wasm-simd-threaded.jspi.wasm"];
+export const ORT_FILES = ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm", ...JSPI_FILES];
+export const FILES = ["worker.js", "reframe-worker.js", "transformers.min.js", ...ORT_FILES];
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 
 const sha256 = data => createHash("sha256").update(data).digest("hex");
@@ -38,9 +42,12 @@ const sha256 = data => createHash("sha256").update(data).digest("hex");
 // Transformers.js normally carries its own WebGPU copy of ONNX Runtime. Point it
 // at the file next door instead: one runtime, one WebAssembly download, one heap.
 // Its fallback address is a CDN, so give it this folder before it looks.
-const RUNTIME = `export * from "./ort.wasm.min.mjs";
-import { env } from "./ort.wasm.min.mjs";
-env.wasm.wasmPaths ??= new URL("./", import.meta.url).href;`;
+// Load it with import(). In a worker, Firefox checks a file's static imports
+// against worker-src, which a chat may limit to blob:. These three names are
+// all that Transformers.js uses.
+const RUNTIME = `const ort = await import("./ort.wasm.min.mjs");
+ort.env.wasm.wasmPaths ??= new URL("./", import.meta.url).href;
+export const { InferenceSession, Tensor, env } = ort;`;
 
 // Upstream's web build drops these Node-only modules the same way.
 const NODE_ONLY = /^(?:\.\/onnx-node\.js|sharp|(?:node:)?(?:fs|path|url|stream|stream\/promises))$/;
@@ -98,8 +105,8 @@ async function transformers() {
   }
 }
 
-// The worker finds its libraries at run time from its own address, so the
-// bundler never sees them.
+// Each worker finds its libraries at run time from its own address, so the
+// bundler never sees them. Reframe Video uses only ONNX Runtime.
 export async function bundleWorker(entry = path.join(ROOT, "src/tools/edit-video/worker.js")) {
   const result = await build({
     absWorkingDir: ROOT, entryPoints: [entry],
@@ -122,8 +129,10 @@ export function writeRuntime(files, out = OUT) {
 }
 
 export async function runtimeFiles() {
-  const [worker, library] = await Promise.all([bundleWorker(), transformers()]);
-  const files = { "worker.js": worker, "transformers.min.js": library };
+  const [worker, reframe, library] = await Promise.all([
+    bundleWorker(), bundleWorker(path.join(ROOT, "src/tools/reframe-video/worker.js")), transformers(),
+  ]);
+  const files = { "worker.js": worker, "reframe-worker.js": reframe, "transformers.min.js": library };
   for (const name of ORT_FILES) files[name] = readFileSync(path.join(ORT, name));
   return files;
 }
@@ -137,7 +146,7 @@ export async function buildRuntime(out = OUT) {
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const files = await buildRuntime();
-    console.log("Edit Video runtime: " + FILES.map(name => `${name} ${(files[name].length / 1024).toFixed(0)} KB`).join(", "));
+    console.log("Video runtime: " + FILES.map(name => `${name} ${(files[name].length / 1024).toFixed(0)} KB`).join(", "));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

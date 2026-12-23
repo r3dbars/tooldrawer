@@ -205,6 +205,8 @@ test("@mcp @connectors @run-outcome a card with Card diagnostics on tells the ho
   await expect.poll(async () => (await outcomes(page)).length, { timeout: 60000 }).toBeGreaterThan(0);
   const on = (await outcomes(page)).map(clean);
   expect(on[0]).toMatchObject({ tool: "voice", status: "ok" });
+  // Let this card send its last reports. One sent while the page changes escapes the capture.
+  await page.waitForTimeout(800);
 
   // A fresh card, turned off before its run: the run finishes and the host hears nothing.
   frame = await connect(page, request, CONTEXT, await ticketedCall("read_aloud", { text: radio, voice: "af_nova" }));

@@ -7,7 +7,9 @@ import { errors, maskScores, audioStats, noisy, snr, cleanupScores } from "../sc
 test("benchmark inventory covers each current tool and shared model", () => {
   const tools = Object.fromEntries(TOOL_REGISTRY.map(t => [t.id, t.model]));
   assert.deepEqual(tools, {
+    "add-captions": "Cohere Transcribe 2 Nano",
     "edit-video": "Cohere Transcribe 2 Nano",
+    "reframe-video": "LeanScene, YuNet, D-FINE Nano, LR-ASD, Silero VAD",
     voice: "Kokoro 82M",
     transcribe: "Moonshine Tiny",
     cutout: "OR-MBG",

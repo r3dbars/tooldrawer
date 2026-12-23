@@ -14,6 +14,7 @@ import { MODEL_IDS, MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemet
 import { validEvent } from "../src/worker/observability.js";
 import { LABELS_OF as INFER_LABELS, TIMED } from "../src/tools/inference.js";
 import { LABELS_OF as VIDEO_LABELS, MODEL_OF as VIDEO_MODELS } from "../src/tools/edit-video/loads.js";
+import { LABELS_OF as REFRAME_LABELS, MODEL_OF as REFRAME_MODELS } from "../src/tools/reframe-video/loads.js";
 import { CHECKS as VIDEO_CHECKS } from "../src/tools/edit-video/precise.js";
 import { LABELS as FORWARD_LABELS, KITTEN_LABELS } from "../src/tools/kokoro-js/forward.js";
 
@@ -46,9 +47,15 @@ const LOAD_SITES = {
   "src/tools/kokoro-js/telemetry.js": { loaders: 1, labels: "the recorder itself; records go through forward.js LABELS" },
   "src/tools/moonshine-js/runtime.js": { loaders: 1, labels: "forward.js LABELS.moonshine (q8, tooldrawer-js)" },
   "src/tools/inference.js": { loaders: 1, labels: "LABELS_OF.cutout" },
+  "src/tools/cutout-gpu.js": { loaders: 1, labels: "inference.js LABELS_OF: cutout-gpu fp16, cutout-gpu32 fp32" },
   "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF.upscale" },
-  "src/tools/sound.js": { loaders: 1, labels: "DENOISE_LABELS: RNNoise weights bundled in the package" },
+  "src/tools/upscale-gpu.js": { loaders: 1, labels: "inference.js LABELS_OF[\"upscale-gpu\"]" },
+  "src/tools/denoise-simd.js": { loaders: 2, labels: "sound.js DENOISE_LABELS: RNNoise weights bundled in the package" },
   "src/tools/edit-video/precise.js": { loaders: 2, labels: "loads.js LABELS_OF: the transcriber q4 transformers, each detector onnxruntime" },
+  "src/tools/reframe-video/accelerate.js": { loaders: 2, labels: "loads.js LABELS_OF: dfine and lr-asd GPU/CPU wrapper" },
+  "src/tools/reframe-video/asd.js": { loaders: 3, labels: "loads.js LABELS_OF: lr-asd (two halves of one model) and silero" },
+  "src/tools/reframe-video/detectors.js": { loaders: 2, labels: "loads.js LABELS_OF: yunet and dfine" },
+  "src/tools/reframe-video/shots.js": { loaders: 2, labels: "loads.js LABELS_OF: leanscene (two files of one model)" },
 };
 
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.
@@ -56,6 +63,7 @@ const TIMERS = {
   "src/tools/edit-video/loads.js": 1,
   "src/tools/engine.js": 1,
   "src/tools/inference.js": 3,
+  "src/tools/reframe-video/loads.js": 1,
   "src/tools/sound.js": 2,
 };
 const SPREADS = /\.\.\.(?:modelLabels\(|LABELS_OF[[.]|WORKFLOW_LABELS\[|DENOISE_LABELS\b|labels\b)/;
@@ -163,7 +171,7 @@ test("every pinned model file is named by a modelLabels call", () => {
 });
 
 test("every infer() job type has labels and a load timer", () => {
-  const types = ["upscale", "cutout"];
+  const types = ["upscale", "upscale-gpu", "cutout", "cutout-gpu", "cutout-gpu32"];
   for (const type of types) {
     assert.deepEqual(Object.keys(INFER_LABELS[type] ?? {}).sort(), [...KEYS].sort(), `${type} labels`);
     assert.ok(TIMED.has(type), `${type}: infer() has no load timer for it`);
@@ -182,6 +190,21 @@ test("every model the Edit Video worker starts has a model ID and labels", () =>
   const runtime = read("src/tools/edit-video/loads.js");
   const ort = JSON.parse(read("node_modules/onnxruntime-web/package.json")).version;
   assert.ok(runtime.includes(`"onnxruntime-web@${ort}"`), `onnxruntime-web is ${ort}`);
+});
+
+test("every model the Reframe Video worker starts has a model ID and labels", () => {
+  // The worker names each model in the notes it posts, and loads.js turns the names into reports.
+  const pinned = Object.keys(JSON.parse(read("src/tools/reframe-video/origins.json")));
+  assert.deepEqual(Object.keys(REFRAME_LABELS).sort(), Object.keys(REFRAME_MODELS).sort());
+  assert.equal(Object.keys(REFRAME_MODELS).length, pinned.length, "one name for each pinned model");
+  const worker = files.filter(f => /^src\/tools\/reframe-video\/(?!loads\.js|analyze\.js)/.test(f.rel)).map(f => code(f.src)).join("\n");
+  for (const name of Object.keys(REFRAME_MODELS)) {
+    assert.ok(worker.includes(`"${name}"`), `the worker never says ${name}`);
+    assert.deepEqual(Object.keys(REFRAME_LABELS[name]).sort(), [...KEYS].sort(), name);
+    assert.ok(MODEL_IDS.includes(REFRAME_MODELS[name]) && REFRAME_MODELS[name] !== "other", name);
+  }
+  const ort = JSON.parse(read("node_modules/onnxruntime-web/package.json")).version;
+  assert.ok(read("src/tools/reframe-video/loads.js").includes(`"onnxruntime-web@${ort}"`), `onnxruntime-web is ${ort}`);
 });
 
 test("every forwarded worker record's model has labels", () => {
@@ -208,10 +231,11 @@ test("every label set passes the collector, and the coverage table prints", () =
     assert.equal(validEvent(e), true, `${where} ${JSON.stringify(labels)}`);
     rows.push([where, model_id === "other" ? "-" : model_id, labels.model_rev, labels.model_variant, labels.runtime]);
   };
-  const INFER_IDS = { cutout: "segment", upscale: "upscale" };
+  const INFER_IDS = { cutout: "segment", "cutout-gpu": "segment", "cutout-gpu32": "segment", upscale: "upscale", "upscale-gpu": "upscale" };
   for (const [t, l] of Object.entries(INFER_LABELS)) add(`infer:${t}`, INFER_IDS[t], l);
   for (const [t, l] of Object.entries(FORWARD_LABELS)) add(`worker:${t}`, t, l);
   for (const [t, l] of Object.entries(VIDEO_LABELS)) add(`edit-video:${t}`, VIDEO_MODELS[t], l);
+  for (const [t, l] of Object.entries(REFRAME_LABELS)) add(`reframe-video:${t}`, REFRAME_MODELS[t], l);
   add("worker:kitten:0.8", "kitten", KITTEN_LABELS["0.8"]);
   for (const { rel, src, args, at } of labelCalls) {
     const [repos, variants, libs] = splitArgs(args).map(p => options(p, src));

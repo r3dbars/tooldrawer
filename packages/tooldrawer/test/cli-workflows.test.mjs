@@ -1,0 +1,231 @@
+// What the CLI hands an agent after a job: a short receipt for a saved file,
+// everything with --full, and one summary for a batch. The tools are stand-ins,
+// so no model is downloaded.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { encodeWav } from "../src/shared/encode-wav.js";
+
+process.env.TOOLDRAWER_DIAGNOSTICS = "0";
+
+const LONG = "The harbor opens at nine and the ferry leaves at ten. ".repeat(2000);
+const RESULTS = {
+  speak: { tool: "speak", voice: "af_heart", voiceName: "Heart", speed: 1, durationSec: 2, sampleRate: 24000, bytes: 96044, sha256: "a".repeat(64), cachedModel: true, characters: 12 },
+  transcribe: { tool: "transcribe", inputPath: "/in/memo.wav", outputPath: null, model: "moonshine", durationSec: 9000, text: LONG, segments: [{ start: 0, end: 9000, text: LONG }], srt: LONG, vtt: LONG, bytes: 108000, sha256: "b".repeat(64) },
+  upscale: { tool: "upscale", inputPath: "/in/photo.png", width: 300, height: 300, detail: 50, bytes: 5000, sha256: "c".repeat(64) },
+  cutout: { tool: "cutout", inputPath: "/in/photo.png", width: 100, height: 100, originalWidth: 100, originalHeight: 100, background: "transparent", transparentRatio: 0.4, trimmed: false, square: null, bytes: 4000, sha256: "d".repeat(64), cachedModel: true },
+  "clean-audio": { tool: "clean-audio", inputPath: "/in/memo.wav", sampleRate: 48000, originalDurationSec: 3, durationSec: 3, shortenedPauses: false, pauseCuts: 0, removedSec: 0, inputRmsDb: -20, outputRmsDb: -22, bytes: 288044, sha256: "e".repeat(64) },
+  "edit-video": { tool: "edit-video", inputPath: "/in/update.mp4", durationSec: 50, originalDurationSec: 60, fillerCuts: 4, pauseCuts: 3, removedSec: 10, held: 1, bytes: 900000, sha256: "f".repeat(64) },
+};
+const EXPORTS = { speak: "speak", transcribe: "transcribe", upscale: "upscale", cutout: "cutout", "clean-audio": "cleanAudio", "edit-video": "editVideo" };
+
+globalThis.standIn = (name, { outputPath }) =>
+  name === "transcribe" ? { ...RESULTS[name], outputPath: outputPath ?? null } : { ...RESULTS[name], path: outputPath };
+registerHooks({
+  load(url, context, next) {
+    const name = /\/src\/tools\/([a-z-]+)\.mjs$/.exec(url)?.[1];
+    if (!Object.hasOwn(EXPORTS, name ?? "")) return next(url, context);
+    return {
+      format: "module", shortCircuit: true,
+      source: `export const ${EXPORTS[name]} = async (options) => globalThis.standIn(${JSON.stringify(name)}, options);`,
+    };
+  },
+});
+
+const { runCli } = await import("../src/cli.mjs");
+
+async function run(args, io = {}) {
+  const out = [], err = [];
+  const code = await runCli(args, {
+    ...io,
+    stdin: { isTTY: true },
+    stdout: { write: (text) => out.push(text) },
+    stderr: { write: (text) => err.push(text) },
+  });
+  return { code, stdout: out.join(""), stderr: err.join("") };
+}
+const json = async (args, io) => {
+  const result = await run(args, io);
+  return { ...result, body: JSON.parse(result.stdout) };
+};
+
+describe("saved results", () => {
+  const saved = {
+    speak: ["speak", "Hello there", "-o", "/out/a.wav"],
+    transcribe: ["transcribe", "memo.wav", "-o", "/out/a.srt"],
+    upscale: ["upscale", "photo.png", "-o", "/out/a.png"],
+    cutout: ["cutout", "photo.png", "-o", "/out/b.png"],
+    "clean-audio": ["clean-audio", "memo.wav", "-o", "/out/b.wav"],
+    "edit-video": ["edit-video", "update.mp4", "-o", "/out/a.mp4"],
+  };
+  for (const [name, args] of Object.entries(saved)) {
+    it(`${name} --json is a short receipt with the path, and --full has every field`, async () => {
+      const short = await json([...args, "--json"]);
+      assert.equal(short.code, 0, short.stdout);
+      assert.equal(short.body.ok, true);
+      assert.equal(short.body.path, args.at(-1));
+      assert.ok(short.stdout.length < 1000, `${name} receipt is ${short.stdout.length} characters`);
+
+      const full = await json([...args, "--json", "--full"]);
+      assert.equal(full.code, 0, full.stdout);
+      assert.equal(full.body.path, args.at(-1));
+      assert.equal(full.body.outputPath, args.at(-1));
+      for (const [key, value] of Object.entries(RESULTS[name])) {
+        if (key !== "outputPath") assert.deepEqual(full.body[key], value, `${name} --full ${key}`);
+      }
+    });
+  }
+
+  it("keeps the transcript in the reply when nothing was saved", async () => {
+    const { body } = await json(["transcribe", "memo.wav", "--json"]);
+    assert.equal(body.text, LONG);
+    assert.equal(body.srt, LONG);
+    assert.equal(body.path, null);
+  });
+
+  it("still prints the transcript to people", async () => {
+    assert.equal((await run(["transcribe", "memo.wav", "-q"])).stdout.trim(), LONG.trim());
+  });
+});
+
+describe("composition", () => {
+  it("is in list and both schema forms for every tool", async () => {
+    const { compositionFor } = await import("../src/core/composition.mjs");
+    const { tools } = (await json(["list", "--json"])).body;
+    const all = (await json(["schema"])).body.tools;
+    assert.equal(tools.length, 7);
+    const batch = (await json(["list", "--json"])).body.batch;
+    assert.equal(batch.mcpName, "run_batch");
+    assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, tools.map(t => t.cliName));
+    assert.deepEqual((await json(["schema", "batch"])).body.jsonSchema, batch.jsonSchema);
+    for (const tool of tools) {
+      const expected = compositionFor(tool.cliName);
+      assert.ok(expected, tool.cliName);
+      assert.deepEqual(tool.composition, expected);
+      assert.deepEqual(all[tool.id].composition, expected);
+      assert.deepEqual((await json(["schema", tool.cliName])).body.composition, expected);
+    }
+  });
+});
+
+describe("batch", () => {
+  const summary = { ok: true, total: 100, succeeded: 100, failed: 0, skipped: 0, manifestPath: "/out/manifest.json", outputDir: "/out" };
+  const batch = (args, result = summary) => {
+    const calls = [];
+    return json(["batch", ...args, "--json"], { runBatch: async (options) => { calls.push(options); return result; } })
+      .then((done) => ({ ...done, calls }));
+  };
+
+  it("passes one plan for many inputs and returns only the summary", async () => {
+    const { code, body, calls } = await batch(
+      ["one.mp4", "videos", "--steps", "edit_video, transcribe", "-o", "/out", "--format", "srt", "--offline"],
+      { ...summary, items: Array(100).fill({ text: LONG }) },
+    );
+    assert.equal(code, 0);
+    assert.deepEqual(body, summary);
+    assert.equal(calls.length, 1);
+    const { signal, onProgress, ...options } = calls[0];
+    assert.equal(typeof onProgress, "function");
+    assert.ok(signal instanceof AbortSignal);
+    assert.deepEqual(options, { inputs: ["one.mp4", "videos"], steps: ["edit-video", "transcribe"], outputDir: "/out", format: "srt", offline: true });
+  });
+
+  it("exits nonzero when a file failed, and keeps the counts", async () => {
+    const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out"], { ...summary, ok: false, succeeded: 99, failed: 1 });
+    assert.equal(code, 1);
+    assert.equal(body.ok, false);
+    assert.equal(body.succeeded, 99);
+    assert.equal(body.failed, 1);
+    assert.match(body.error.message, /1 of 100 files failed/);
+    assert.match(body.error.hint, /manifest\.json/);
+  });
+
+  it("never reports success for a failed file, whatever ok says", async () => {
+    const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out"], { ...summary, succeeded: 99, failed: 1 });
+    assert.equal(code, 1);
+    assert.equal(body.ok, false);
+  });
+
+  it("counts files an earlier run finished once in the summary for people", async () => {
+    const { stdout } = await run(["batch", "videos", "--steps", "transcribe", "-o", "/out"], { runBatch: async () => ({ ...summary, skipped: 98 }) });
+    assert.match(stdout, /^\/out\n100 of 100 done · 98 already finished\nManifest: \/out\/manifest\.json\n$/);
+  });
+
+  it("says what a folder scan left out and passes on a warning", async () => {
+    const extra = { ...summary, omitted: { files: 3, folders: 2 }, warning: "Check the manifest." };
+    const { body } = await batch(["videos", "--steps", "transcribe", "-o", "/out"], extra);
+    assert.deepEqual(body, extra);
+    const { stdout } = await run(["batch", "videos", "--steps", "transcribe", "-o", "/out"], { runBatch: async () => extra });
+    assert.match(stdout, /3 unsupported files and 2 subfolders left out/);
+    assert.match(stdout, /Check the manifest\./);
+  });
+
+  it("tells someone who stopped a batch how to continue", async () => {
+    const stop = AbortSignal.abort();
+    const { code, body } = await json(["batch", "videos", "--steps", "transcribe", "-o", "/out", "--json"],
+      { signal: stop, runBatch: async ({ signal }) => signal.throwIfAborted() });
+    assert.equal(code, 1);
+    assert.equal(body.error.code, "aborted");
+    assert.match(body.error.hint, /same command again/);
+  });
+
+  it("cleans real files through the real runner, reports one bad file and resumes", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "tooldrawer-cli-batch-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const inputs = join(dir, "in"), out = join(dir, "out");
+    await mkdir(inputs);
+    const samples = Float32Array.from({ length: 48000 }, (_, i) => 0.2 * Math.sin(i / 20));
+    const recording = Buffer.from(await encodeWav([samples], 48000).arrayBuffer());
+    await writeFile(join(inputs, "good.wav"), recording);
+    await writeFile(join(inputs, "bad.wav"), "not a recording");
+    // A separate process: the stand-ins above would replace the real tool here.
+    const bin = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
+    const go = () => new Promise((done) => execFile(process.execPath,
+      [bin, "batch", inputs, "--steps", "clean-audio", "-o", out, "--offline", "--json"],
+      { env: { ...process.env, TOOLDRAWER_CACHE_DIR: join(dir, "cache") } },
+      (error, stdout, stderr) => done({ code: error?.code ?? 0, body: JSON.parse(stdout), stderr })));
+
+    const first = await go();
+    assert.equal(first.code, 1);
+    assert.deepEqual([first.body.ok, first.body.total, first.body.succeeded, first.body.failed, first.body.skipped], [false, 2, 1, 1, 0]);
+    assert.match(first.stderr, /good\.wav/);
+    const manifest = JSON.parse(await readFile(first.body.manifestPath, "utf8"));
+    const saved = manifest.items.find((item) => item.status === "succeeded").outputs[0].path;
+    assert.equal((await readFile(saved)).toString("latin1", 0, 4), "RIFF");
+
+    await writeFile(join(inputs, "bad.wav"), recording);
+    const second = await go();
+    assert.equal(second.code, 0, JSON.stringify(second.body));
+    assert.deepEqual([second.body.ok, second.body.succeeded, second.body.failed, second.body.skipped], [true, 2, 0, 1]);
+  });
+
+  it("rejects an incomplete or unknown plan before any work", async () => {
+    for (const [args, message] of [
+      [["--steps", "transcribe", "-o", "/out"], /Missing files/],
+      [["a.wav", "-o", "/out"], /Missing --steps/],
+      [["a.wav", "--steps", "transcribe"], /Missing output folder/],
+      [["a.wav", "--steps", "transcribe,", "-o", "/out"], /empty step/],
+      [["a.wav", "--steps", "translate", "-o", "/out"], /Unknown tool "translate"/],
+      [["a.wav", "--steps", "transcribe", "-o", "/out", "--format", "pdf"], /Unsupported --format/],
+    ]) {
+      const { code, body, calls } = await batch(args);
+      assert.equal(code, 2, args.join(" "));
+      assert.match(body.error.message, message);
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  it("has help, and the main help lists it", async () => {
+    for (const args of [["batch", "--help"], ["help", "batch"]]) {
+      const { code, stdout } = await run(args);
+      assert.equal(code, 0);
+      for (const flag of ["--steps", "--out", "--format", "--offline", "--json"]) assert.ok(stdout.includes(flag), flag);
+    }
+    assert.match((await run(["--help"])).stdout, /^ {2}batch /m);
+  });
+});

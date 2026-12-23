@@ -8,6 +8,8 @@
 // these steps", "look up a line"): find_tool lets a strong sign of a tool's own
 // job win over it when the word model agrees (src/worker/find-tool-search.js).
 
+import { wantsCaptionedVideo, wantsVerticalVideo } from "./video-intent.js";
+
 // Words that show a request is about a file or recording the person has.
 const boundaryHasInput = /\b(?:photos?|pictures?|pics?|images?|pdfs?|files?|recordings?|audio|video|screenshots?|scans?|documents?|transcripts?|clips?|attached|uploaded|mp3|mp4|wav|png|jpe?g|csv|srt|notes|survey|feedback|draft)\b/;
 const boundaryVideo = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|film|movie|reels?|vlogs?)\b/;
@@ -20,7 +22,9 @@ export const toolResults = {
   "clean-audio": "A WAV of a recording with less background noise or shorter pauses",
   cutout: "A transparent PNG of the main subject of one photo, or of one video frame saved as an image",
   upscale: "A PNG up to three times larger of one small image, or of one video frame saved as an image",
+  "add-captions": "An English video with permanent captions",
   "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
+  "reframe-video": "A vertical 9:16 copy of a wide video that follows the speaker",
 };
 
 // One frame of a video is an image, and the image tools take those.
@@ -65,6 +69,8 @@ export const moreBoundaryRules = [
     instead: ["upscale"],
     test: (q) =>
       boundaryVideo.test(q) && !boundaryStill.test(q) && !boundarySound.test(q) &&
+      // "Make this video 1080p vertical" is a change of shape, which Reframe Video does.
+      !((/\b(?:vertical|portrait)\b/.test(q) || wantsVerticalVideo(q)) && !/\b(?:upscal\w*|enlarge\w*|sharpen\w*)\b/.test(q)) &&
       /\b(?:upscal\w*|enlarge\w*|sharpen\w*|unblur|super ?resolution|(?:increase|improve|raise|boost) (?:\w+ ){0,3}resolution|(?:(?:to|in|into)|make (?:\w+ ){0,2}(?:videos?|footage|film|movie|reel)) (?:hd|4k|8k|1080p?|2160p?)|higher res\w*)\b/.test(q),
   },
   {
@@ -85,13 +91,6 @@ export const moreBoundaryRules = [
       !/\b(?:background (?:of|from|behind)|backdrop|transparent|cutout|everything (?:else|behind)|sticker)\b/.test(q),
   },
   {
-    id: "captions-in-video",
-    message: "ToolDrawer can't burn captions into a video.",
-    instead: ["transcribe"],
-    test: (q) =>
-      /\b(?:captions?|subtitles?|subs)\b/.test(q) && /\b(?:burn\w*|hard ?cod\w*|embed\w*|permanently|overlay)\b/.test(q),
-  },
-  {
     id: "video-record",
     message: "ToolDrawer can't record video or your screen.",
     test: (q) => /^ (?:(?:please|can you|could you|help me|how do i|i want to) ){0,2}(?:record|film|capture) (?:(?:a|my|the|short|quick|new) ){0,3}(?:videos?|screen|webcam)\b/.test(q) &&
@@ -102,6 +101,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't add titles, text or logos to a video.",
     test: (q) =>
       boundaryVideo.test(q) &&
+      !wantsCaptionedVideo(q) &&
       /\b(?:add|adding|put|insert|overlay) (?:\w+ ){0,3}(?:titles?|title card|text|logos?|watermarks?|lower thirds?|emojis?)\b/.test(q),
   },
   {
@@ -148,7 +148,9 @@ export const moreBoundaryRules = [
     sideJob: true,
     message: "ToolDrawer can't resize, crop, filter or retouch photos.",
     test: (q) =>
-      /\b(?:resiz\w*|crop|rotate|flip (?:it|this|the|them|horizontally|vertically|image|photo|picture)|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|white balance|exposure|brightness|contrast|saturation|make (?:it|the \w+) (?:blue|brighter|darker|warmer|cooler|pop)|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
+      /\b(?:resiz\w*|crop|re ?fram\w*|rotate|flip (?:it|this|the|them|horizontally|vertically|image|photo|picture)|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|white balance|exposure|brightness|contrast|saturation|make (?:it|the \w+) (?:blue|brighter|darker|warmer|cooler|pop)|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
+      // "Landscape", "portrait" and "in the picture" are also said of a video, which Reframe Video changes.
+      !wantsVerticalVideo(q) && !(boundaryVideo.test(q) && !boundaryStill.test(q) && /\b(?:landscape|portrait)\b/.test(q)) &&
       /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|selfies?|portraits?|landscape)\b/.test(q) &&
       !/\b(?:white ?board|board|product|listing|shop|store|marketplace|square|corners|upscal\w*|enlarge|bigger|larger|\d ?x|double|triple|times|pdfs?|figures?|charts?|exhibits|tables|graphs|transparent|background|cut ?out|isolate|sticker)\b/.test(q),
   },
@@ -193,6 +195,11 @@ export const moreBoundaryRules = [
     id: "file-repair",
     message: "ToolDrawer can't repair or recover damaged files.",
     test: (q) => /\b(?:(?:repair|recover|fix|restore|rescue) (?:\w+ ){0,3}(?:corrupt\w*|broken|damaged|truncated)|corrupt(?:ed)? (?:\w+ )?(?:file|video|mov|mp4|pdf|zip|archive|photo))\b/.test(q),
+  },
+  {
+    id: "subtitle-track",
+    message: "ToolDrawer can't add a selectable subtitle track to a video.",
+    test: q => /\b(?:srt|vtt|webvtt|subtitles?|captions?)\b/.test(q) && /\b(?:selectable|optional|switchable) (?:subtitle |caption )?track\b/.test(q),
   },
   {
     id: "subtitle-timing",

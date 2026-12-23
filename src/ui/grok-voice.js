@@ -135,6 +135,22 @@ const voice = engineScript({
 export const hintVoice = voice.hint;
 export const localWorker = voice.localWorker;
 
+// This engine reads a word its dictionary lacks letter by letter. The website's
+// voices sound such words out, so only this one names them. Shown in the card only.
+export function spelledNote(words) {
+  if (!words.length) return "";
+  const seen = new Set(), shown = [];
+  for (const word of words) {
+    const key = word.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (shown.length < 3) shown.push(word.length > 20 ? word.slice(0, 20) + "…" : word);
+  }
+  if (seen.size > shown.length) shown.push(`${seen.size - shown.length} more`);
+  const names = new Intl.ListFormat("en").format(shown);
+  return `This voice spelled out ${names}. Try writing ${seen.size > 1 ? "them the way they sound" : "it the way it sounds"}.`;
+}
+
 // Transcribe's Moonshine model, the same way: a blob Worker on desktop, the
 // card itself on iPhone. Nothing is requested until a person starts a job.
 const speech = engineScript({

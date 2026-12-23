@@ -39,9 +39,9 @@ Agents with device tools can open an iOS Simulator or Android Emulator and drive
 - [ ] **Android Chrome, local.** Run `npm run dev` on the computer. Enable USB debugging, connect by data cable, unlock and authorize. In desktop Chrome open `chrome://inspect/#devices` → **Discover USB devices** → **Port forwarding**. Map phone port `8787` to `127.0.0.1:8787` (use Wrangler’s port on the right). Enable forwarding → **Done**. Open `http://localhost:8787/voice` on the phone. Check `/health` reports `local`. Remove forwarding and restore debugging settings afterward. [Chrome guide](https://developer.chrome.com/docs/devtools/remote-debugging/local-server)
 - [ ] **Android Chrome and iPhone Safari, hosted.** Match [health](https://tooldrawer.app/health) → `release` to the intended SHA. Open [Text to Speech](https://tooldrawer.app/voice) on each phone. For diagnostics use [Safari Web Inspector](https://webkit.org/web-inspector/enabling-web-inspector/).
 
-## The six tools on a physical iPhone
+## The website's tools on a physical iPhone
 
-`npm run proof -- --only iphone-six` runs Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Image Upscaler and Edit Video on the phone in Safari against https://tooldrawer.app. Each tool uses its own page and its built-in sample. Each tap is a trusted activation, and each result is saved with the tool's own Save. The page catches the saved file before iOS shows a download sheet. The Mac then checks it:
+`npm run proof -- --only iphone-six` runs Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Image Upscaler, Remove Fillers & Pauses and Reframe Video on the phone in Safari against https://tooldrawer.app. Each tool uses its own page and its built-in sample. Each tap is a trusted activation, and each result is saved with the tool's own Save. The page catches the saved file before iOS shows a download sheet. The Mac then checks it:
 
 | Tool | Checked in the saved file |
 | --- | --- |
@@ -50,24 +50,27 @@ Agents with device tools can open an iOS Simulator or Android Emulator and drive
 | Background Remover | PNG at the photo's size, transparent corners, plausible clear and solid fractions, no backdrop color in the subject |
 | Clean Up Audio | Clean WAV as long as the input, not silent, speech level kept, noise floor at least 10 dB under the original |
 | Image Upscaler | Exactly 3× the input, and shrunk back it matches the input (PSNR ≥ 30 dB) |
-| Edit Video | MP4 as long as the panel says and at least 1.5 s shorter than the sample, picture and sound ending together, no quiet stretch of 1.5 s, both “ums” gone and all four spoken lines whole |
+| Remove Fillers & Pauses | MP4 as long as the panel says and at least 1.5 s shorter than the sample, picture and sound ending together, no quiet stretch of 1.5 s, both “ums” gone and all four spoken lines whole |
+| Reframe Video | MP4 at 720 × 1280 and the sample's full 10 seconds, with audible sound, showing only the right person at three moments: one scene changed by a tap and two framed automatically |
 
-The Edit Video run also checks the transcript on screen (WER ≤ 0.15), that **Remove fillers** cuts the two “ums” and no other word, that **Shorten pauses** adds a pause, and that the preview plays to its end. The Mac decodes the saved sound with `afconvert`, which comes with macOS, and searches it for each line and “um” of the sample. Safari reopens the file to check that the picture is not blank.
+The Remove Fillers & Pauses run also checks the transcript on screen (WER ≤ 0.15), that **Remove fillers** cuts the two “ums” and no other word, that **Shorten pauses** adds a pause, and that the preview plays to its end. The Mac decodes the saved sound with `afconvert`, which comes with macOS, and searches it for each line and “um” of the sample. Safari reopens the file to check that the picture is not blank.
 
-Edit Video has not been run on a physical iPhone. Its first use downloads about 580 MB, and a phone may run out of memory. If the page reloads or the panel stops with a message, the receipt says so and the check fails. Until `/edit-video` is released, the run fails at `open`.
+Remove Fillers & Pauses has not been run on a physical iPhone. Its first use downloads about 580 MB, and a phone may run out of memory. If the page reloads or the panel stops with a message, the receipt says so and the check fails. Until `/edit-video` is released, the run fails at `open`.
+
+Reframe Video has not been run on a physical iPhone either, and fails at `open` until `/reframe-video` is released. Its sample opens without the models, so this checks the preview, the encoder and the save on the phone. Finding people in a chosen video needs a separate run.
 
 Set up the phone as for the check above, and leave it unlocked with Safari able to open. Then run:
 
 ```sh
 npm ci --prefix packages/tooldrawer        # once: the local transcriber for the voice check
 export QA_IPHONE_UDID=<paired id>          # never commit it or put it in a receipt
-npm run proof -- --only iphone-six --timeout-min 90   # Edit Video alone can wait 15 minutes for its models
+npm run proof -- --only iphone-six --timeout-min 90   # Remove Fillers & Pauses alone can wait 15 minutes for its models
 npm run proof -- --mutate-only --only iphone-six
 ```
 
 The proof starts its own `safaridriver -p 51963` and stops only that process. Set `QA_SAFARIDRIVER_URL` to use a driver that is already running. Only one session can drive the phone at a time. If the phone is locked or Remote Automation is off, the session is refused and the proof fails with the driver's message. Unlock the phone and run it again.
 
-The run marks its tab with `td_probe=audit` and a QA run id. It opts in to detailed reports only when the browser sends neither GPC nor Do Not Track. It holds back any report without the audit mark and counts it. A check fails on any unmarked report. Production cannot be patched, so each mutation injects a script into the tool page before the first tap. The script zeroes the WAV PCM, encodes blank canvases, keeps only the first word of each model result, or saves the video that was opened in place of the edited one. Each one must fail its tool's output checks.
+The run marks its tab with `td_probe=audit` and a QA run id. It opts in to detailed reports only when the browser sends neither GPC nor Do Not Track. It holds back any report without the audit mark and counts it. A check fails on any unmarked report. Production cannot be patched, so each mutation injects a script into the tool page before the first tap. The script zeroes the WAV PCM, encodes blank canvases, keeps only the first word of each model result, or saves the video that was opened in place of the new one. Each one must fail its tool's output checks.
 
 The receipt (`dist/proof/<stamp>/iphone-six/receipt.json`) records each tool's pass or fail, the step where it stopped, time from tap to saved file, `data-backend` where the tool exposes it, the production release before and after the run, and the iOS version. The saved files sit next to the receipt, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-six.mjs`; `IPHONE_SIX_ONLY=voice,cutout` runs a subset.
 

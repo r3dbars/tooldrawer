@@ -26,7 +26,7 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
   const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1].trim());
   const paths = [
     "/", ...Object.keys(websiteApps).map(id => "/" + id), ...Object.keys(SEARCH_PATHS),
-    "/install", "/support", "/local-model-benchmarks.html",
+    "/install", "/support", "/local-model-benchmarks.html", "/local-models.html",
   ];
   expect(new Set(urls).size).toBe(paths.length);
   expect(urls.sort()).toEqual(paths.map(path => new URL(path, baseURL).href).sort());
@@ -39,7 +39,7 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
     const html = await response.text();
     const links = html.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi) ?? [];
     expect(links, url).toHaveLength(1);
-    // The benchmark page is a plain file, so its address is always the public one.
+    // These two pages are plain files, so their address is always the public one.
     const canonical = url.endsWith(".html") ? new URL(new URL(url).pathname, "https://tooldrawer.app").href : url;
     expect(links[0].match(/\bhref=["']([^"']+)["']/i)?.[1], url).toBe(canonical);
   }

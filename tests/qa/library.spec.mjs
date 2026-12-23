@@ -75,7 +75,7 @@ for (const focused of [true, false]) {
     }, { html: ui.text, result });
     const app = page.frameLocator("iframe"), main = app.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", "home");
-    const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"];
+    const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"];
     await expect(main.locator(".lib-open")).toHaveCount(featured.length);
     const icon = main.locator(".lib-open img").first();
     await expect(icon).toHaveAttribute("src", /\/art\/flat\/[^/]+\.svg$/);

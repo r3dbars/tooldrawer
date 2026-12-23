@@ -5,12 +5,16 @@ import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { devices } from "@playwright/test";
+import { canvasLook, checkReframed, chooseRight, reframeReady, savedVideo, who, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
+import { routeVideoRuntime } from "./helpers/video.mjs";
 import { standInSpeech } from "./helpers/video-stand-in.mjs";
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
-  ["edit_video", "edit-video", "Edit Video", "Choose a video"],
+  ["add_captions", "add-captions", "Add Captions", "Choose a video"],
+  ["edit_video", "edit-video", "Remove Fillers & Pauses", "Choose a video"],
+  ["reframe_video", "reframe-video", "Reframe Video", "Choose a video"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
@@ -65,7 +69,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
       if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
       if (method === "ui/update-model-context" && window.delaySend && !params?._meta?.["tooldrawer/run-outcome"]) {
-        window.confirmSend = () => event.source.postMessage({ jsonrpc: "2.0", id, result: {} }, "*");
+        window.confirmSend = (result = {}) => event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
         return;
       }
       if (method === "ui/initialize" && earlyOutput) {
@@ -75,10 +79,10 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
       }
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: host, version: "1" },
-        hostCapabilities: host === "File links" ? { openLinks: {}, downloadFile: {} } :
+        hostCapabilities: window.hostAbilities || (host === "File links" ? { openLinks: {}, downloadFile: {} } :
           ["Grok Bot", "Links only"].includes(host) ? { openLinks: {} } :
-          { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
-      } : {};
+          { updateModelContext: { structuredContent: {} }, downloadFile: {} }), hostContext: {},
+      } : method === "ui/open-link" && window.refuseLinks ? { isError: true } : {};
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     });
     frame.srcdoc = html;
@@ -244,9 +248,37 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
   });
 }
 
+test("@mcp @connectors a fresh call reopens a tool after a repeated or unanswered input", async ({ page, request }) => {
+  await connect(page, request, true);
+  const notify = (notification, params) => page.evaluate(({ notification, params }) => {
+    document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/" + notification, params,
+    }, "*");
+  }, { notification, params });
+  const input = args => notify("tool-input", { arguments: args });
+  const result = async (name, args = {}) =>
+    notify("tool-result", await rpc(request, "tools/call", { name, arguments: args }));
+  const app = page.frameLocator("iframe");
+  for (const id of ["cutout", "upscale"]) {
+    const args = { tool_id: id };
+    await input(args);
+    await expect(app.getByRole("main")).toHaveAttribute("data-panel", id);
+    if (id === "cutout") {
+      await result("open_tool", args);
+      await input(args);
+    }
+    await input({ tool_id: "home" });
+    await result("open_tool", { tool_id: "home" });
+    await expect(app.getByRole("main")).toHaveAttribute("data-panel", "home");
+    await input({});
+    await result(id);
+    await expect(app.getByRole("main")).toHaveAttribute("data-panel", id);
+  }
+});
+
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-// Edit Video downloads far more than the others and has its own tests below.
-for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video"].includes(id))) {
+// The video tools save a new video instead, so they have their own tests below.
+for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video", "add-captions", "reframe-video"].includes(id))) {
   test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
@@ -286,6 +318,12 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
         ["transcribe.edit_cancel", "transcribe.edit_save"].includes(e.action)).map(e => e.action))
         .toEqual(["transcribe.edit_cancel", "transcribe.edit_save"]);
       expect(JSON.stringify(events)).not.toContain("synthetic-cedar");
+      const replacement = page.waitForEvent("filechooser");
+      await panel.locator("#tx-pickBtn").click();
+      await (await replacement).setFiles("public/examples/jfk.wav");
+      const guard = app.getByRole("dialog", { name: "Unsaved edits" });
+      await guard.getByRole("button", { name: "Keep editing" }).click();
+      await expect(panel.locator("#tx-output")).toContainText("Added after review.");
       await panel.locator("#tx-txtBtn").click();
     } else {
       const ready = async () => {
@@ -304,6 +342,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
         })).toBe(true);
       }
       const save = {
+        "add-captions": "Save video",
         "clean-audio": "Save clean WAV",
         cutout: "Save transparent PNG",
         upscale: "Save PNG",
@@ -314,6 +353,8 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
     await app.getByRole("button", { name: "Save via chat app" }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
     await expect.poll(() => events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.outcomes?.at(-1)?.structuredContent?.tooldrawer_run))
+      .toMatchObject({ tool: id, status: "ok", saved: "yes", output_kind: id === "transcribe" ? "text" : id === "clean-audio" ? "audio" : "image" });
     for (const event of events) expect(validEvent(event), JSON.stringify(event)).toBe(true);
     const start = events.find(e => e.event === "run_started" && e.tool === id);
     expect(start?.call_id).toBe(call);
@@ -371,6 +412,14 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
       await page.evaluate(() => window.confirmSend());
       await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
       expect(await page.evaluate(() => window.sent.length)).toBe(1);
+      await page.locator("iframe").evaluate(frame => { frame.style.height = "420px"; });
+      await click("Send to chat");
+      await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(2);
+      await page.evaluate(() => window.confirmSend({ isError: true }));
+      await expect(panel.locator("#tx-err")).toContainText("Could not send to chat");
+      await expect(panel.locator("#tx-err")).toBeInViewport({ ratio: 1 });
+      await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
+      await expect(panel.locator("#tx-output")).toContainText("Reviewed.");
     }
   });
 }
@@ -435,8 +484,19 @@ test("@mcp @edit-video a chat fetches the editor once, after a video is chosen",
   expect(editors()).toEqual([{ pathname: editors()[0].pathname, status: 200, cors: "*" }]);
 });
 
+test("@mcp @edit-video a failed editor download explains Retry and keeps the chosen video", async ({ page, request }) => {
+  const { panel } = await openEditVideo(page, request);
+  await standInSpeech(page.context());
+  const editor = /\/edit-video-local-[a-f0-9]+\.js$/;
+  await page.route(editor, route => route.abort("internetdisconnected"), { times: 1 });
+  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect(panel.locator(".readout")).toContainText("Check your connection, then choose Retry.");
+  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
+});
+
 test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4", async ({ page, request }) => {
-  test.skip(process.env.QA_MODEL_CACHE !== "1", "needs the cached Edit Video models");
+  test.skip(process.env.QA_MODEL_CACHE !== "1", "needs the cached Remove Fillers & Pauses models");
   test.setTimeout(900_000);
   const uploads = [];
   page.on("request", req => {
@@ -471,6 +531,59 @@ test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4
   // No video, words or file name leaves the panel on its own.
   expect(uploads).toEqual([]);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// The sample needs no model, so this is the whole job in a panel on every machine.
+test("@mcp @embedded @host-output @reframe-video reframes the sample and tells the chat only how the run ended", { tag: "@required" }, async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const uploads = [];
+  page.on("request", req => {
+    if (req.method() !== "GET" && !/\/(?:mcp|api\/panel-events)$/.test(new URL(req.url()).pathname)) uploads.push(req.method() + " " + req.url());
+  });
+  await routeVideoRuntime(page.context(), request);
+  await connect(page, request, true);
+  const result = await rpc(request, "tools/call", { name: "reframe_video", arguments: {} });
+  expect(result.structuredContent).toMatchObject({ tab: "reframe-video" });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const app = page.frameLocator("iframe"), panel = app.getByRole("main"), note = panel.locator(".rf-note");
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await expect(panel).toHaveAttribute("data-panel", "reframe-video");
+  await expect(button("Choose a video")).toBeVisible();
+  const outcomes = () => page.evaluate(() => window.outcomes ?? []);
+  expect(await outcomes(), "opening the panel tells the chat nothing").toEqual([]);
+  await button("Try a sample").click();
+  await reframeReady(panel);
+  await expect(note).toHaveText(SAMPLE_NOTE);
+  await expect.poll(async () => (await outcomes()).length).toBeGreaterThan(0);
+
+  await button("Split screen").click();
+  await expect(note).toHaveText("Section 1 now shows two people, one above the other.");
+  await expect.poll(async () => who(await canvasLook(panel.locator(".rf-stage canvas")))).toBe("both");
+  await button("Follow speaker").click();
+  await expect(note).toHaveText("Section 1 now follows the person on the left.");
+  await chooseRight(panel);
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await button("Save video").click();
+  await app.getByRole("button", { name: "Save via chat app" }).click({ timeout: REFRAME_SAVE });
+  await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(1);
+  const { uri, blob } = await page.evaluate(() => window.saves[0]);
+  expect(uri).toMatch(VERTICAL_NAME);
+  checkReframed(await savedVideo(page, Buffer.from(blob, "base64"), [1, 6.9, 9]), ["right", "left", "right"]);
+  await expect.poll(async () => (await outcomes()).at(-1).structuredContent?.tooldrawer_run?.saved).toBe("yes");
+
+  // Fixed labels only: which tool, how it ended, roughly how long, the kind of file and whether it was saved.
+  for (const update of await outcomes()) {
+    const { tooldrawer_run, ...rest } = update.structuredContent;
+    expect(rest).toEqual({});
+    expect(Object.keys(tooldrawer_run).filter(key => !["tool", "status", "err_code", "stage", "ms_band", "output_kind", "saved"].includes(key))).toEqual([]);
+    for (const value of Object.values(tooldrawer_run)) expect(value).toMatch(/^[a-z0-9][a-z0-9_-]{0,39}$/);
+    expect(tooldrawer_run).toMatchObject({ tool: "reframe-video", status: "ok" });
+    expect(JSON.stringify(update)).not.toMatch(/sample|vertical|\.mp4|\.webm|scene|speaker|frame[^-]|left|right|face|\b(?:x|y|w|h)"?:/i);
+  }
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+  expect(uploads).toEqual([]);
 });
 
 for (const host of ["Claude", "ChatGPT"]) {
@@ -526,6 +639,122 @@ test("Restricted @mcp @transcribe @connectors WebAssembly blocked by chat offers
   expect(await panel.evaluate(() => window.intake)).toEqual([]);
   expect(requests).toEqual([]);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// No model runs in these. They check what the card promises before a download.
+const NO_WASM = "script-src 'unsafe-inline' https:; worker-src blob:; frame-src 'none'";
+async function callTool(page, request, name, args = {}) {
+  const result = await rpc(request, "tools/call", { name, arguments: args });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+}
+
+test("@mcp @connectors @restricted-copy Grok Bot says what plays here, its real download and where to get a WAV", async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await connect(page, request, false, "Grok Bot", null, NO_WASM, true);
+  const frame = page.frameLocator("iframe"), keep = frame.locator("#v-keep");
+  await callTool(page, request, "read_aloud", { text: "The red kite sailed over the dunes.", voice: "am_michael" });
+  await expect(frame.locator("#v-reader")).toHaveText("The red kite sailed over the dunes.");
+  await expect(keep).toHaveText("This chat can’t save audio. For a WAV, open tooldrawer.app/voice in your browser and paste your script.");
+  await expect(keep).toBeVisible();
+  await expect(frame.locator("#v-wavBtn")).toBeHidden();
+  // Below Play, so it never moves a control.
+  const [play, note] = [await frame.locator("#v-playBtn").boundingBox(), await keep.boundingBox()];
+  expect(note.y).toBeGreaterThanOrEqual(play.y + play.height);
+  expect(await frame.locator("body").evaluate(body => body.scrollWidth - body.clientWidth)).toBeLessThanOrEqual(0);
+  await test.info().attach("voice.png", { body: await page.screenshot(), contentType: "image/png" });
+  await keep.getByRole("link").click();
+  // The script stays in the card.
+  await expect.poll(() => page.evaluate(() => window.opened)).toEqual(["https://tooldrawer.app/voice"]);
+
+  await frame.locator("#toolSwitch").click();
+  await expect(frame.locator("#drawer-voice em")).toHaveText("Kokoro 82M · 62 MB");
+  await expect(frame.locator("#drawer-cutout em")).toHaveText("On the website");
+  await frame.getByRole("button", { name: "Open ToolDrawer home library" }).click();
+  const library = frame.locator('main[data-panel="home"]');
+  await expect(library).toContainText("Text to Speech and Speech to Text work in this chat.");
+  const row = id => library.locator(".lib-row", { has: frame.locator(`[data-pin="${id}"]`) }).locator(".lib-open");
+  await expect(row("voice")).toContainText("Listen here · WAV on the website");
+  await expect(row("voice")).toContainText("First use downloads about 62 MB");
+  await expect(row("transcribe")).toContainText("Text to copy");
+  await expect(row("transcribe")).toContainText("First use downloads about 21 MB");
+  await expect(row("cutout")).toContainText("Runs on the website");
+  await expect(row("cutout")).not.toContainText("MB");
+  await test.info().attach("library.png", { body: await page.screenshot(), contentType: "image/png" });
+
+  // Leaving and returning keeps the explanation.
+  for (const visit of [1, 2]) {
+    await callTool(page, request, visit === 1 ? "cutout" : "clean_audio");
+    const panel = frame.locator(`main[data-panel="${visit === 1 ? "cutout" : "clean-audio"}"]`);
+    await expect(panel.locator(".readout"), "said before any press").toContainText("This chat blocks on-device processing. Open tooldrawer.app/");
+    await expect(panel).not.toContainText("First use downloads");
+  }
+  await frame.locator("#toolSwitch").click();
+  await frame.locator("#drawer-cutout").click();
+  await expect(frame.locator('main[data-panel="cutout"] .readout')).toContainText("This chat blocks on-device processing.");
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+for (const missing of [false, true]) test("@mcp @connectors @restricted-copy Grok Bot shows an address to copy when the chat " +
+  (missing ? "has no way to open links" : "refuses a link"), async ({ page, request }) => {
+  if (missing) await page.addInitScript(() => { window.hostAbilities = {}; });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await connect(page, request, false, "Grok Bot", null, NO_WASM, true);
+  if (!missing) await page.evaluate(() => { window.refuseLinks = true; });
+  const tabs = [];
+  page.context().on("page", tab => tabs.push(tab.url()));
+  const frame = page.frameLocator("iframe");
+  const help = address => "Nothing opened? Copy this address into your browser. " + address;
+
+  await callTool(page, request, "cutout");
+  const notice = frame.locator('main[data-panel="cutout"] .readout .note').first();
+  const link = notice.getByRole("link", { name: "tooldrawer.app/cutout" });
+  const sentence = "This chat blocks on-device processing. Open tooldrawer.app/cutout in your browser. " + help("https://tooldrawer.app/cutout");
+  await link.click();
+  await expect(notice).toHaveText(sentence);
+  // A second press repeats the attempt, not the words.
+  await link.click();
+  await page.waitForTimeout(1200);
+  await expect(notice).toHaveText(sentence);
+  await expect(link).toBeVisible();
+  const address = notice.getByText("https://tooldrawer.app/cutout", { exact: true });
+  await address.click();
+  expect(await address.evaluate(() => String(getSelection()))).toBe("https://tooldrawer.app/cutout");
+  expect(await frame.locator("body").evaluate(body => body.scrollWidth - body.clientWidth)).toBeLessThanOrEqual(0);
+  await test.info().attach("address.png", { body: await page.screenshot(), contentType: "image/png" });
+
+  await callTool(page, request, "read_aloud", { text: "A private draft for the kite club.", voice: "af_heart" });
+  const keep = frame.locator("#v-keep");
+  await keep.getByRole("link").click();
+  await expect(keep).toContainText(help("https://tooldrawer.app/voice"));
+  await expect(keep).not.toContainText("kite");
+  await frame.locator("#toolSwitch").click();
+  const browse = frame.locator("#drawerBrowse");
+  await browse.click();
+  await expect(browse).toHaveText("https://tooldrawer.app/");
+  await expect(browse).toHaveCSS("user-select", "all");
+  expect(tabs).toEqual([]);
+  expect(await page.evaluate(() => window.opened)).toEqual(missing ? [] :
+    ["https://tooldrawer.app/cutout", "https://tooldrawer.app/cutout", "https://tooldrawer.app/voice", "https://tooldrawer.app/"]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@mcp @connectors @restricted-copy a chat that runs the models keeps its download sizes and file promises", async ({ page, request }) => {
+  await connect(page, request, false, "Claude");
+  const frame = page.frameLocator("iframe");
+  await callTool(page, request, "read_aloud", { text: "The red kite sailed over the dunes.", voice: "af_nova" });
+  await expect(frame.locator("#v-wavBtn")).toBeVisible();
+  await expect(frame.locator("#v-keep")).toHaveCount(0);
+  await openVoiceLibrary(frame);
+  const library = frame.locator('main[data-panel="home"]');
+  await expect(library).toContainText("Text to Speech · English voices · WAV");
+  await expect(library).toContainText("First use downloads about 32–35 MB");
+  await expect(library).not.toContainText("not in this chat");
+  await callTool(page, request, "cutout");
+  const panel = frame.locator('main[data-panel="cutout"]');
+  await expect(panel).toContainText("First use downloads about 30 MB");
+  await expect(panel.locator(".readout .note").first()).toHaveText("");
 });
 
 // Grok Bot cards cannot compile WebAssembly. Transcribe runs the same pinned
@@ -944,7 +1173,7 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
     // Capture the actual buffer scheduled on the browser's audio graph, excluding UI sounds.
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
-      if (this.buffer.duration > 1) window.speech = this.buffer;
+      if (this.buffer.duration > 1) window.speech = this.buffer, window.parts?.push(this.buffer);
       return start.apply(this, args);
     };
     document.addEventListener("securitypolicyviolation", e => {
@@ -986,6 +1215,7 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   await expect(frame.locator("#v-speed")).toHaveAccessibleName("Playback speed: 1×");
   await frame.locator("#v-reader").click();
   await frame.locator("#v-editor").fill("The red kite sailed over the dunes. It landed beside a blue bicycle.");
+  await play.evaluate(() => { window.parts = []; });
   await play.click();
   await expect(play).toHaveAccessibleName("Pause", { timeout: 30_000 });
   await expect.poll(position).toBeGreaterThan(.1);
@@ -1001,9 +1231,15 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   const bytes = Buffer.from(file.blob, "base64");
   expect(wav(bytes)).toBeGreaterThan(3);
   const scheduled = await play.evaluate(async () => {
-    const samples = Int16Array.from(window.speech.getChannelData(0), x => x * 32768);
-    const hash = await crypto.subtle.digest("SHA-256", samples);
-    return { hash: Array.from(new Uint8Array(hash)), rate: window.speech.sampleRate };
+    // Speech is scheduled by sentence, and a seek schedules some of it again.
+    // Each different piece once, joined in order, must be the whole WAV.
+    const digest = async data => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
+    const pieces = new Map();
+    for (const part of window.parts) {
+      const samples = Int16Array.from(part.getChannelData(0), x => x * 32768), key = String(await digest(samples));
+      if (!pieces.has(key)) pieces.set(key, samples);
+    }
+    return { hash: await digest(await new Blob([...pieces.values()]).arrayBuffer()), rate: window.speech.sampleRate };
   });
   expect(scheduled.rate).toBe(bytes.readUInt32LE(24));
   expect(scheduled.hash).toEqual([...createHash("sha256").update(bytes.subarray(44)).digest()]);
@@ -1131,6 +1367,56 @@ for (const article of [false, true]) test("@voice @mcp @connectors Grok Bot play
   await expect(frame.locator("#v-stageLabel")).toHaveText("Follow along");
   await expect(frame.locator("iframe")).toHaveCount(0);
   expect(calls.some(url => url.includes("voice-engine") || url.includes(".wasm"))).toBe(false);
+  expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
+});
+
+// This card's voice spells out names missing from its dictionary. The
+// person hears letters, so the panel names the word to rewrite.
+for (const phone of [false, true]) test("@voice @mcp @connectors Grok Bot names the words it read letter by letter" +
+  (phone ? " on an iPhone" : ""), async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: phone ? 320 : 390, height: 844 });
+  if (phone) await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+    Object.defineProperty(navigator, "gpu", { value: undefined });
+  });
+  await page.context().route("https://models.tooldrawer.app/v1/*.bin*", route => route.continue());
+  await page.context().route("https://tooldrawer.app/kokoro-local-*.js", async route =>
+    route.fulfill({ response: await request.get(new URL(route.request().url()).pathname) }));
+  const posts = [];
+  page.context().on("request", req => { if (req.method() === "POST") posts.push(req.postData() || ""); });
+  const domains = "https://tooldrawer.app https://models.tooldrawer.app https://cdn.jsdelivr.net https://fastly.jsdelivr.net";
+  await connect(page, request, true, "Grok Bot", null,
+    `default-src 'none'; script-src 'unsafe-inline' ${domains}; style-src 'unsafe-inline' ${domains}; connect-src 'self' ${domains}; img-src data: ${domains}; media-src data:; worker-src ${phone ? "'none'" : "blob:"}; frame-src 'none'`, true);
+  const text = "Tell Zyntrix about Kubernetes. The red kite sailed over the dunes.";
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "am_michael" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe"), note = frame.locator("#v-skips"), play = frame.locator("#v-playBtn");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(note).toBeHidden();
+  await play.click();
+  await expect(note).toHaveText("This voice spelled out Zyntrix and Kubernetes. Try writing them the way they sound.", { timeout: 220_000 });
+  await expect(frame.locator("#v-waveBox")).toBeVisible({ timeout: 120_000 });
+  expect(await frame.locator("body").evaluate(body => body.scrollWidth - body.clientWidth)).toBeLessThanOrEqual(0);
+  // The note can grow as later sentences arrive. It must not shift the player.
+  expect(await note.evaluate(node => {
+    const button = node.ownerDocument.getElementById("v-playBtn");
+    const y = button.getBoundingClientRect().top;
+    node.hidden = true;
+    const delta = button.getBoundingClientRect().top - y;
+    node.hidden = false;
+    return delta;
+  })).toBe(0);
+  await test.info().attach("note.png", { body: await page.screenshot(), contentType: "image/png" });
+  // Fix one word. The next take names only what is left, and the last sentence is reused.
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-editor").fill("Tell Zin Tricks about Kubernetes. The red kite sailed over the dunes.");
+  await expect(note).toBeHidden();
+  await play.click();
+  await expect(note).toHaveText("This voice spelled out Zin and Kubernetes. Try writing them the way they sound.", { timeout: 120_000 });
+  expect(posts.join("\n")).not.toMatch(/letter by letter|spelled/i);
   expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
 });
 

@@ -6,7 +6,18 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 
 ## Release verification
 
-Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. Both hosted endpoints expose the same five tools plus search and routing. The local server built from this checkout has five calls. The [published package](agent-cli.md#which-tools-are-installed) at 0.6.0 has ten. Directory approval is a separate check.
+Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. For this build, each hosted endpoint has ten calls. Eight open panels, and the other two are `find_tool` and `open_tool`. The local CLI lists seven media tools. The local MCP server exposes those seven plus `run_batch`, eight calls in all. Add Captions currently needs a browser or chat panel. Directory approval is a separate check.
+
+### Order for a combined release
+
+The owner approves the public mirror, npm, website and registry separately or together. Finish QA and any requested preview first. When the site advertises new package files, use the same approved development commit throughout.
+
+1. Qualify the clean, pushed `dev` commit that contains `origin/main`. Check the version, the results of `npm run score:candidate` and the package verifier. Record the full commit ID and the SHA-512 integrity from `npm pack --json` in `packages/tooldrawer`. Recheck the candidate if it changes.
+2. [Mirror the approved source](#github). The public commit has a different ID. Use its ID for the [npm workflow](#publish-the-cli-from-an-agent). Rehearse with the reviewed integrity, publish, then verify the installed files against the candidate.
+3. Return to the private checkout. Run `npm run release` and use the exact publish command it prints for that development commit. The check requires an installable version on npm. Verify the live release tag, health and server card. Check audit-marked tool calls and `npm run verify:connectors -- --status` separately.
+4. [Publish and verify the MCP Registry entry](#official-mcp-registry) from private `main` after the site is live.
+
+A mirror-only refresh after a site release can use the already released commit. For a new package, private `main` still points to the previous release until step 3.
 
 ## Listing copy
 
@@ -26,17 +37,39 @@ Public since December 18, 2026. [r3dbars/tooldrawer](https://github.com/r3dbars/
 
 The public repository refuses every branch except `main`, every tag, and any push that is not a fast-forward of `main`. This stops a stale clone from publishing the private history. Do not loosen those rules or add the public repository as a remote of a development checkout.
 
-Update the mirror after a release, only when Justin asks:
+Only update the mirror when Justin asks. Start in the development checkout. Set `APPROVED_SHA` to the full approved development commit and `PUBLIC_CHECKOUT` to a separate clean checkout of the public repo. For the combined release, check the candidate before copying it.
 
-```sh
-sha=$(git rev-parse origin/main)                      # the released commit, in the development checkout
-cd <public checkout> && git pull --ff-only
-git rm -rq . && git -C <development checkout> archive "$sha" | tar -x -C .
-gitleaks dir --redact .                               # then search for names that must stay private
-git add -A && git commit -m "ToolDrawer <version>" && git push origin main
+```bash
+set -euo pipefail
+dev=$(git rev-parse --show-toplevel)
+sha=$(git rev-parse --verify "${APPROVED_SHA:?}^{commit}")
+git fetch origin dev main
+test "$sha" = "$APPROVED_SHA"
+test "$sha" = "$(git rev-parse origin/dev)"
+git merge-base --is-ancestor origin/main "$sha"
+cd "${PUBLIC_CHECKOUT:?}"
+test "$(git rev-parse --show-toplevel)" != "$dev"
+test "$(git branch --show-current)" = main
+test -z "$(git status --porcelain)"
+git remote get-url origin | grep -Eq 'github[.]com[:/]r3dbars/tooldrawer(\.git)?$'
+git pull --ff-only origin main
+test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+git rm -rq .
+git -C "$dev" archive "$sha" | tar -x -C .
 ```
 
-Keep the list of names to search for outside Git. Author the commit with a GitHub no-reply address. Fix anything the scan finds in the development repository first, release again, then mirror.
+Scan the exported files with `gitleaks dir --redact .` and check for private names with a list kept outside Git. Investigate every match before staging. Test fixtures, model identifiers and response hashes can trigger a warning. Verify each one against the source. Resolve any real exposure in development and recheck the candidate before copying it again.
+
+After review, stage the snapshot in the same shell and compare the complete file tree, including executable bits. The two repositories use different commit IDs.
+
+```bash
+git add -A
+test "$(git write-tree)" = "$(git -C "$dev" rev-parse "$sha^{tree}")"
+git diff --cached --check
+git diff --cached --stat
+```
+
+Inspect the staged changes, including any files unique to the mirror and the npm workflow. Commit the reviewed snapshot with a GitHub no-reply address, then fast-forward only the public `main`. Never transfer private history or tags.
 
 ### Publishing workflows and the two repositories
 
@@ -83,7 +116,7 @@ The registry stores metadata only. It checks that the publisher controls the `io
 
 `.github/workflows/publish-mcp.yml` publishes on manual dispatch from `main`. It checks that `/health` reports the workflow's commit, that `/mcp/server-card` matches `server.json` and that npm has the version with the right `mcpName`. It downloads `mcp-publisher` 1.8.36 with a pinned SHA-256, which matches the official checksum file. It signs in with GitHub OIDC and publishes with `--skip-existing`.
 
-1. Bump the versions on `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card matches `server.json`.
+1. Verify the approved version has been published to npm and the site release is live. The workflow refuses to run until the live server card matches `server.json`.
 2. Dispatch [Publish ToolDrawer to the MCP Registry](https://github.com/r3dbars/tooldrawer-dev/actions/workflows/publish-mcp.yml) on the private repository's `main` after the release. The workflow checks the public registry after publishing. If verification fails, check the listing before retrying. A retry skips a version that already exists.
 3. Verify the listing from a signed-out shell:
 

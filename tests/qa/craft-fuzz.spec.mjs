@@ -1,5 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 import { siteTools } from "../../src/worker/site-tools.js";
+import { expectLiveRoutes, liveTools } from "./live-tools.mjs";
 
 // Seeded queries for every tool: each exact name must lead to its tool, and
 // every query must be answered without an error.
@@ -28,7 +29,8 @@ function seededQueries(seed = 0xb186199) {
 
 test("@craft seeded search finds each tool by name in the switcher", async ({ page }) => {
   const cases = seededQueries(Number(process.env.QA_SEED ?? 0xb186199));
-  expect(siteTools).toHaveLength(6);
+  expectLiveRoutes();
+  expect(siteTools.map(t => t.id).sort()).toEqual(liveTools.map(t => t.id).sort());
   await page.goto("/voice");
   await page.locator("#toolSwitch").click();
   const box = page.locator("#drawerSearch");

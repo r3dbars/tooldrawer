@@ -238,7 +238,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     progress({ phase: "ready", gpu, ...timing(began, gpu ? 0 : wasm?.numThreads) });
   }
 
-  async function run({ kind, gpu, input }, progress, current, note) {
+  async function run({ kind, gpu, input, backup }, progress, current, note) {
     if (kind === "voice" && input?.phonon) {
       if (!model) {
         const began = now();
@@ -256,6 +256,11 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     const streams = new Map();
     let latest;
     function count(name, bytes, size, expanded) {
+      // Speech to Text fetches three large files, not all at once. Count them
+      // all from the start, or the total grows and the bar steps back.
+      if (kind === "transcribe" && !streams.size)
+        for (const [file, { bytes }] of Object.entries(files["moonshine-tiny-ONNX"].files))
+          if (bytes >= 1e6) streams.set(file, { bytes: 0, size: bytes });
       streams.set(name, { bytes, size, expanded });
       let received = 0, total = 0, unpacking = false;
       for (const file of streams.values()) {
@@ -278,6 +283,8 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     if (!model) {
       const began = now();
       for (const key in stats) delete stats[key];
+      // Earlier loads lost their download halfway (host-choice.js).
+      if (backup) stats.backup = backup;
       // Overlap the selected weights with the library import on explicit Play.
       if (startTransfer) startTransfer.onBytes = count;
       const release = kind === "voice" && input?.prepare && startTransfer
@@ -314,6 +321,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
           if (!error.stage) error.stage = stage;
           // Which download failed: the library code or the model weights.
           if (stage === "model_fetch" && !error.asset) error.asset = asset;
+          if (stage === "model_fetch" && stats.dropped) error.dropped = stats.dropped;
         }
       } catch {}
       throw error;
@@ -335,6 +343,7 @@ function serve(run) {
         errorCode: typeof err?.code === "string" ? err.code : undefined,
         errorStatus: Number.isInteger(err?.status) ? err.status : undefined,
         errorAsset: typeof err?.asset === "string" ? err.asset : undefined,
+        errorDropped: err?.dropped,
       });
     }
   };

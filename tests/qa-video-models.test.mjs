@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { VIDEO_PINS, cacheVideoModels } from "../scripts/qa/video-models.mjs";
 import { routeModels } from "../scripts/bench/mcp-perf-serve.mjs";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
+import { REFRAME_ASSETS } from "../src/tools/reframe-video/assets.js";
 import { CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 
 async function folder(t) {
@@ -18,8 +19,9 @@ async function folder(t) {
 const pinned = (name, text) => ({ name, url: "https://example.com/" + name, bytes: text.length, sha256: createHash("sha256").update(text).digest("hex") });
 const quiet = { log() {} };
 
-test("the cache knows every address Edit Video downloads, and no others", () => {
-  const asked = [...VIDEO_ASSETS.map(a => a.url), CLARITY_URL];
+test("the cache knows every download for the video tools, with one entry per address", () => {
+  const asked = [...VIDEO_ASSETS, ...REFRAME_ASSETS].map(a => a.url).concat(CLARITY_URL);
+  assert.equal(VIDEO_PINS.length, new Set(asked).size);
   assert.deepEqual([...new Set(VIDEO_PINS.map(p => p.url))].sort(), [...new Set(asked)].sort());
   for (const { sha256, bytes } of VIDEO_PINS) {
     assert.match(sha256, /^[0-9a-f]{64}$/);

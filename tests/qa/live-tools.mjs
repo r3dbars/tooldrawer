@@ -6,7 +6,7 @@ export const liveTools = TOOLS_CATALOG.filter(tool => tool.status === "live");
 
 export function expectLiveRoutes() {
   const routes = tools => tools.map(({ id, path }) => [id, path]).sort(([a], [b]) => a.localeCompare(b));
-  expect(liveTools.map(tool => tool.id).sort()).toEqual(["clean-audio", "cutout", "edit-video", "transcribe", "upscale", "voice"]);
+  expect(liveTools.map(tool => tool.id).sort()).toEqual(["add-captions", "clean-audio", "cutout", "edit-video", "reframe-video", "transcribe", "upscale", "voice"]);
   expect(routes(liveTools)).toEqual(routes(TOOL_REGISTRY));
   expect(new Set(liveTools.map(tool => tool.path)).size).toBe(liveTools.length);
 }

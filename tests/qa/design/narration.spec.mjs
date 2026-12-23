@@ -39,7 +39,7 @@ test("@voice all twelve previews play without starting a model download", async 
     await expect(sample).toHaveAccessibleName("Hear " + name);
     await sample.click();
     await expect.poll(() => page.evaluate(() => window.player.currentTime)).toBeGreaterThan(0.05);
-    await expect.poll(() => page.evaluate(() => window.player.currentSrc)).toContain("/voices/names/" + name.toLowerCase().replaceAll(" ", "-") + "-name.mp3");
+    await expect.poll(() => page.evaluate(() => window.player.currentSrc)).toContain("/voices/names/" + name.toLowerCase().replaceAll(" ", "-") + (/^(Rosie|Bruno)$/.test(name) ? "-2" : "") + "-name.mp3");
     await sample.click();
     expect(await page.evaluate(() => window.player.paused)).toBe(true);
   }
@@ -94,7 +94,9 @@ test("@voice all 48 built-in takes play while inference is stalled and survive r
       }
     };
   });
-  const timing = await (await page.request.get("/examples/speech/v1/timing.json")).json();
+  // Rosie and Bruno play from v2. Their v1 files stay for chat panels opened before it.
+  const timing = Object.assign({}, ...await Promise.all(["v1", "v2"].map(async v =>
+    (await page.request.get("/examples/speech/" + v + "/timing.json")).json())));
   await page.goto("/voice");
   await page.locator(".voices summary").click();
   await page.locator("#v-examples").click();

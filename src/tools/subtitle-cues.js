@@ -8,6 +8,9 @@ import { continuesSentence } from "./voice-boundary.js";
 // Two lines of 42 characters, on screen for at most seconds enough to read them.
 export const MAX_LINE = 42, MAX_CUE_CHARS = 84, MAX_CUE_SECONDS = 7;
 const LINGER = 0.25, SHORTEST = 1;
+// Words said after a silence this long start a cue of their own, even without a
+// full stop. In one cue they would be on screen before they are said.
+const LONG_PAUSE = 1;
 const FRAME = 100; // per second
 // Splitting right after one of these leaves it hanging at the end of a cue.
 const HANGING = /^(?:an?|and|as|at|but|by|for|from|her|his|if|in|is|its|my|of|on|or|our|so|that|the|their|this|to|was|were|will|with|your)$/i;
@@ -83,11 +86,15 @@ function timeWords(words, heard) {
       if (score > node.score) Object.assign(node, { score, from });
     }
   }
+  const breaks = heard.pauses.filter(p => p.to - p.from >= LONG_PAUSE);
   for (let node = nodes.at(-1); node.from; node = node.from) {
     const { from } = node, share = (node.at - from.at) / (spoken[node.word] - spoken[from.word]);
     for (let k = from.word; k < node.word; k++) {
-      words[k].start = heard.time(from.at + (spoken[k] - spoken[from.word]) * share, true);
-      words[k].end = heard.time(from.at + (spoken[k + 1] - spoken[from.word]) * share, false);
+      let a = from.at + (spoken[k] - spoken[from.word]) * share, b = from.at + (spoken[k + 1] - spoken[from.word]) * share;
+      // Nobody stops this long inside a word. Keep the side that holds more of it.
+      for (const { at } of breaks) if (a < at && at < b) at - a < b - at ? a = at : b = at;
+      words[k].start = heard.time(a, true);
+      words[k].end = heard.time(b, false);
     }
   }
 }
@@ -130,7 +137,8 @@ export function subtitleCues(text, pcm, rate) {
   const groups = [];
   let from = 0;
   for (let k = 0; k < words.length; k++) {
-    if (words[k].stop !== 2 && k < words.length - 1) continue;
+    const next = words[k + 1];
+    if (next && words[k].stop !== 2 && next.start - words[k].end < LONG_PAUSE) continue;
     for (const part of split(words.slice(from, k + 1))) {
       // Do not flash a one-word answer on its own.
       const last = groups.at(-1);

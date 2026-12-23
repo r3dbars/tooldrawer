@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
+import { getToolById } from "../src/worker/catalog.js";
 
 async function listTools(path) {
   const res = await worker.fetch(new Request("https://tooldrawer.app" + path, {
@@ -19,6 +20,15 @@ const full = await listTools("/mcp");
 const focused = await listTools("/mcp/claude");
 const editions = [["/mcp", full], ["/mcp/claude", focused]];
 const ALL_CALLS = new Set(full.map(t => t.name));
+
+for (const [path, tools] of editions) {
+  test(`${path} uses the same tool names as the catalog`, () => {
+    for (const tool of tools) {
+      if (tool.name === "find_tool" || tool.name === "open_tool") continue;
+      assert.equal(tool.title, getToolById(tool.name).name, tool.name);
+    }
+  });
+}
 
 const sentences = text => text.split(/(?<=[.?]) (?=[A-Z])/);
 const siblings = text => [...text.matchAll(/\buse ([a-z_]+)\b/g)].map(m => m[1]).filter(name => ALL_CALLS.has(name));
@@ -35,8 +45,8 @@ const overlap = (a, b) => {
 // Jobs a model could confuse. Each member names at least one sibling to use instead.
 const FAMILIES = {
   audio: ["read_aloud", "transcribe_audio", "clean_audio"],
-  // The three calls that take a video of someone talking.
-  footage: ["edit_video", "transcribe_audio", "clean_audio"],
+  // The four calls that take a video of someone talking.
+  footage: ["add_captions", "edit_video", "reframe_video", "transcribe_audio", "clean_audio"],
   images: ["cutout", "upscale"],
   meta: ["find_tool", "open_tool"],
 };

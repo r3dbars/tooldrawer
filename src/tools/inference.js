@@ -1,9 +1,12 @@
 import { compactScript } from "./compact-worker.js";
+import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed } from "./cutout-gpu.js";
+import { gpuUpscaleFailed, upscaleGpuScript, upscaleRunner } from "./upscale-gpu.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
+import { hostChoice } from "./host-choice.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
-import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, modelLabels } from "../telemetry/vocab.js";
+import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, classifyError, gpuReason, modelLabels } from "../telemetry/vocab.js";
 
 // A worker's delivery switched download hosts: the fixed reason, for the
 // load's ready mark. Anything unexpected becomes "other".
@@ -11,16 +14,31 @@ export const fallbackFields = reason => reason === undefined ? {}
   : { mirror_fallback: true, fallback_reason: FALLBACK_REASONS.includes(reason) ? reason : "other" };
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
-const MODEL_OF = { cutout: "segment", upscale: "upscale" };
+const MODEL_OF = { cutout: "segment", "cutout-gpu": "segment", "cutout-gpu32": "segment", upscale: "upscale", "upscale-gpu": "upscale" };
 const modelOf = type => MODEL_OF[type] || "other";
-const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2";
+const backendOf = type => type.includes("-gpu") ? "webgpu" : "wasm";
+// The warm worker a photo tool's CPU and GPU kinds share. A page runs one kind.
+const slotOf = type => type.replace(/-gpu.*/, "");
+// The photo tools that can use a GPU: which worker this page runs, and what to
+// call when the GPU fails.
+const GPU = {
+  cutout: { runner: cutoutRunner, failed: gpuCutoutFailed },
+  upscale: { runner: upscaleRunner, failed: gpuUpscaleFailed },
+};
+// The Background Remover's CPU and GPU workers download the same file.
+const cutoutHost = hostChoice();
+const kinds = new WeakMap();
+const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2", ORT_GPU = "onnxruntime-web@1.31.0-dev.20260914";
 export const LABELS_OF = {
   cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
+  "cutout-gpu": modelLabels("ormbg-ONNX", "fp16", ORT_GPU),
+  "cutout-gpu32": modelLabels("ormbg-ONNX", "fp32", ORT_GPU),
   upscale: typeof __SITE_BUILD__ !== "undefined"
     ? modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT)
     : modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
+  "upscale-gpu": modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT_GPU),
 };
-export const TIMED = new Set(["cutout", "upscale"]);
+export const TIMED = new Set(["cutout", "cutout-gpu", "cutout-gpu32", "upscale", "upscale-gpu"]);
 // A delivered file's variant, from the worker's `compact` note.
 const variantOf = compact => compact === true ? { model_variant: "compact" } : {};
 const REPORTED = Symbol.for("td.reported");
@@ -230,10 +248,11 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", repaired: true });
     throw e;
   });
-  self.onmessage = async ({ data: { input, first, length, cached, prepare, preload } }) => {
+  self.onmessage = async ({ data: { input, first, length, cached, prepare, preload, backup } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
     let stage = ready ? "model_infer" : "model_fetch";
     try {
+      if (backup) self.tdDelivery.backup = backup;
       // A helper worker only reads weights that another worker already saved.
       if (cached) self.onlyCachedModels = helper = true;
       if (prepare) {
@@ -268,7 +287,8 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       const net = self.tdDelivery;
       // A host switch says why, for photo and speech loads alike.
       const why = net?.mirror_fallback ? { fallback_reason: net.fallback_reason || "other" } : {};
-      if (fresh && (photo || why.fallback_reason))
+      // A preload waits for this answer, even from a worker that is ready.
+      if (preload || (fresh && (photo || why.fallback_reason)))
         self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined, ...why });
       if (preload) return;
       stage = "model_infer";
@@ -304,24 +324,31 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       }
     } catch (e) {
       self.postMessage({ errorName: e.name, errorStage: stage, errorCode: typeof e.code === "string" ? e.code : undefined,
-        errorStatus: e.status, error: e.message || "The local model stopped." });
+        errorStatus: e.status, dropped: ready ? undefined : self.tdDelivery?.dropped, error: e.message || "The local model stopped." });
     }
   };
 }
 const scripts = new Map();
 function workerScript(type, models) {
-  if (type !== "cutout") {
-    return new Blob([compactScript()], { type: "text/javascript" });
+  if (slotOf(type) !== "cutout") {
+    // Chat panels never pick a GPU (upscaleRunner), so their file leaves its program out.
+    return new Blob([typeof __SITE_BUILD__ !== "undefined" && type === "upscale-gpu" ? upscaleGpuScript() : compactScript(upscaleThreads())],
+      { type: "text/javascript" });
   }
-  const key = "ormbg-ONNX";
-  if (!scripts.has(key)) scripts.set(key, new Blob([pipelineScript(type, models)], { type: "text/javascript" }));
-  return scripts.get(key);
+  // Chat panels never pick a GPU (cutoutRunner), so their file leaves its program out.
+  if (!scripts.has(type)) scripts.set(type, new Blob([
+    typeof __SITE_BUILD__ === "undefined" || type === "cutout" ? pipelineScript(type, models)
+      : cutoutGpuScript(models, type === "cutout-gpu"),
+  ], { type: "text/javascript" }));
+  return scripts.get(type);
 }
+const handheld = n => /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1);
 // Threads for an isolated page: up to 4, leaving half the cores free. Phones and
 // tablets stay at 2 until more is tested on a physical one.
 export const cutoutThreads = (n = navigator) =>
-  /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1) ? 2
-    : Math.min(4, Math.max(2, Math.ceil((n.hardwareConcurrency || 2) / 2)));
+  handheld(n) ? 2 : Math.min(4, Math.max(2, Math.ceil((n.hardwareConcurrency || 2) / 2)));
+// The Upscaler has not run with threads on a physical phone at all yet.
+export const upscaleThreads = (n = navigator) => handheld(n) ? 1 : cutoutThreads(n);
 // The worker program for the cutout pipeline, through verified delivery.
 export function pipelineScript(type, models) {
   const key = "ormbg-ONNX";
@@ -345,7 +372,9 @@ export function executionBlocked(error) {
 function spawn(type, models, tool) {
   const source = URL.createObjectURL(workerScript(type, models));
   try {
-    return watchWorker(new Worker(source, { type: "module" }), type, tool);
+    const worker = watchWorker(new Worker(source, { type: "module" }), type, tool);
+    kinds.set(worker, type);
+    return worker;
   } finally {
     URL.revokeObjectURL(source);
   }
@@ -364,14 +393,14 @@ function watchWorker(worker, type, tool) {
       if (!note || typeof note !== "object") return;
       report(RECOVERED_STAGES.includes(note.stage) ? note.stage : "model_cache",
         { name: typeof note.name === "string" ? note.name : "Error", code: RECOVERED_CODES.includes(note.code) ? note.code : "cache_unavailable" },
-        { tool, model_id: modelOf(type), backend: "wasm", fallback: true });
+        { tool, model_id: modelOf(type), backend: backendOf(type), fallback: true });
     });
   } catch {}
   return worker;
 }
 
 // Workers that download through verified delivery need the pinned hashes.
-const manifest = type => type === "cutout"
+const manifest = type => slotOf(type) === "cutout"
   ? import("./model-manifest.js").then(m => m.models) : null;
 
 // `tool` is the open tool that asked, for its reports.
@@ -379,6 +408,10 @@ export function prepareModel(type, tool) {
   prepare(type, async () => spawn(type, await manifest(type), tool), { type, prepare: true },
     { watch: preparedLoad(type, tool), tags: { tool, model_id: modelOf(type), backend: "wasm" } });
 }
+
+// When each worker got its latest job. A model can be ready long before there
+// is a file, and that wait is not part of the first result.
+const sentAt = new WeakMap();
 
 // The model_load timeline of a preparation, from the worker's {prepare: true}
 // note. A preparation reads only cached weights, so a ready one is a cache hit
@@ -389,7 +422,7 @@ export function prepareModel(type, tool) {
 // from the prepared worker marks first_infer. Never throws.
 function preparedLoad(type, tool) {
   return (worker, discard) => {
-    let clock, state = "open";
+    let clock, state = "open", readyAt;
     const began = performance.now();
     const safe = f => { try { f(); } catch {} };
     safe(() => { clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] }); });
@@ -406,10 +439,11 @@ function preparedLoad(type, tool) {
         clock.mark("cache_hit", { tool });
         clock.mark("session_created", { tool, ms: Math.round(performance.now() - began) });
         clock.done({ tool, ...variantOf(data.compact) });
+        readyAt = performance.now();
         state = "ready";
       } else if (state === "ready" && !data.prepare && data.result !== undefined) {
         state = "closed";
-        clock.mark("first_infer", { tool });
+        clock.mark("first_infer", { tool, ms: performance.now() - Math.max(readyAt, sentAt.get(worker) ?? 0) });
       }
     }));
   };
@@ -465,9 +499,11 @@ function loadClock(ctx, type) {
     start() {
       safe(() => {
         if (!on || clock) return;
-        setBackend("wasm", undefined, tool);
-        clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] });
+        setBackend(backendOf(type), undefined, tool);
+        clock = modelTimer(modelOf(type), { backend: backendOf(type), ...LABELS_OF[type] });
         clock.mark("start", { tool });
+        // The CPU taking over from a GPU that failed on this photo.
+        if (ctx.gpuFailed) clock.mark("fallback", { tool, attempt: 2, fallback: true, fallback_reason: ctx.gpuFailed });
         state = "loading";
       });
     },
@@ -491,22 +527,23 @@ function loadClock(ctx, type) {
         state = "ready";
       });
     },
-    result() {
+    result(since) {
       api.loaded();
       safe(() => {
         if (state !== "ready") return;
-        clock.mark("first_infer", { tool });
+        clock.mark("first_infer", { tool, ...(since && { ms: performance.now() - since }) });
         state = "closed";
       });
     },
     // A failure before the model was ready: report it once, at the worker's
-    // stage, and mark it so callers do not report it again.
+    // stage, and mark it so callers do not report it again. One before there
+    // was a job is a recovery: the job loads the model again.
     fail(error, stage) {
       if (state !== "loading") return false;
       state = "closed";
       safe(() => {
         const named = /^model_(fetch|cache|verify|decode|session|infer)$|^worker$/.test(error?.stage) && error.stage;
-        clock.fail(error, stage || named || "model_fetch", { tool });
+        clock.fail(error, stage || named || "model_fetch", { tool, ...((ctx.preloadOnly || gpuRecovers(type, error)) && { fallback: true }) });
         if (error && typeof error === "object" && !error[REPORTED]) Object.defineProperty(error, REPORTED, { value: true });
       });
       return true;
@@ -525,7 +562,7 @@ function loadClock(ctx, type) {
 // A model that could not load, already reported, in the words the speech tools
 // use instead of the browser's or the runtime's own. studio.js reads the raw
 // words of a blocked runtime, and of missing code on the website.
-async function wordLoadFailure(error) {
+export async function wordLoadFailure(error) {
   try {
     const { failureCode, modelError } = await import("./engine.js");
     const code = failureCode(error), site = typeof __SITE_BUILD__ !== "undefined";
@@ -539,11 +576,15 @@ export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   const models = await manifest(type);
   ctx.signal.throwIfAborted();
-  let main = claim(type);
+  let main = claim(slotOf(type));
+  if (main && (kinds.get(main) ?? type) !== type) {
+    main.terminate();
+    main = undefined;
+  }
   ctx.warm ??= !!main;
-  // Every worker type runs on Wasm. A claimed, prepared worker skips the load
-  // clock, so name the backend here for the run either way.
-  setBackend("wasm", undefined, ctx?.tool?.id);
+  // A claimed, prepared worker skips the load clock, so name the backend here
+  // for the run either way.
+  setBackend(backendOf(type), undefined, ctx?.tool?.id);
   // A claimed worker whose preparation found nothing cached still loads:
   // its first "Loading" status starts the timeline then.
   let load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
@@ -552,6 +593,7 @@ export async function infer(ctx, type, input) {
   if (!main) cold?.start();
   main ??= spawn(type, models, ctx.tool?.id);
   const workers = [main];
+  const host = slotOf(type) === "cutout" ? cutoutHost : null, backup = host?.backup;
   // Why the speech worker's download switched hosts, if it did.
   let timer, abort, kept, hostSwitch;
   return new Promise((resolve, reject) => {
@@ -568,7 +610,7 @@ export async function infer(ctx, type, input) {
       }, 120000);
     };
     ctx.signal.addEventListener("abort", abort, { once: true });
-    const tags = { tool: ctx.tool?.id, model_id: modelOf(type), backend: "wasm" };
+    const tags = { tool: ctx.tool?.id, model_id: modelOf(type), backend: backendOf(type) };
     // The worded SecurityError hides the worker's own error. Report that first.
     const blocked = event => {
       event.preventDefault();
@@ -578,7 +620,10 @@ export async function infer(ctx, type, input) {
     };
     const failed = async data => {
       const error = workerError(data);
-      cold?.fail(error);
+      host?.failed(data.dropped);
+      // The saved copy was incomplete. Nothing failed for anyone.
+      if (ctx.savedOnly && error.stage === "model_fetch") cold?.cancel();
+      else cold?.fail(error);
       if (/^model_(fetch|session)$/.test(error.stage)) await wordLoadFailure(error);
       reject(error);
     };
@@ -595,16 +640,19 @@ export async function infer(ctx, type, input) {
       main.onerror = blocked;
       main.onmessageerror = unreadable;
       main.onmessage = ({ data }) => {
+        // This job waited for a preparation to finish, so it did not start warm.
+        if (data?.prepare && data.loaded) ctx.warm = false;
         // Preparation and storage notes belong to their listeners, not this job.
         if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
         if (data.error) failed(data);
         else if (data.loaded) {
+          host?.loaded();
           if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
           if (ctx.preloadOnly) {
             const first = ({ data }) => {
               if (data?.result === undefined) return;
               main.removeEventListener("message", first);
-              cold?.result();
+              cold?.result(sentAt.get(main));
             };
             main.addEventListener("message", first);
             return resolve();
@@ -621,7 +669,10 @@ export async function infer(ctx, type, input) {
           resolve(data.result);
         }
       };
-      return main.postMessage(ctx.preloadOnly ? { type, preload: true } : { type, input });
+      if (ctx.preloadOnly) return main.postMessage({ type, preload: true, ...(ctx.savedOnly && { cached: true }), ...(backup && { backup }) });
+      sentAt.set(main, performance.now());
+      // A cutout's bitmap moves to its GPU worker without a copy.
+      return main.postMessage({ type, input, ...(backup && { backup }) }, type.startsWith("cutout-gpu") ? [input] : []);
     }
     // Overlapping windows (speechWindows). Windows are independent, so helper workers can
     // take later ones. Joining them in order gives the same words as one worker.
@@ -689,14 +740,64 @@ export async function infer(ctx, type, input) {
     attach(main);
   }).then((result) => {
     load?.done(hostSwitch);
-    kept = !ctx.signal.aborted && keep(type, main, { tool: ctx.tool?.id, model_id: modelOf(type), backend: "wasm" });
+    kept = !ctx.signal.aborted && keep(slotOf(type), main, { tool: ctx.tool?.id, model_id: modelOf(type), backend: backendOf(type) });
     return result;
   }, (error) => {
     load?.failed(error, ctx.signal.aborted);
+    if (claimed) reused.add(error);
     throw error;
   }).finally(() => {
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", abort);
     if (!kept) for (const w of workers) w.terminate();
   });
+}
+
+// Errors from a worker that had been waiting since an earlier load.
+const reused = new WeakSet();
+// The CPU can take over after any GPU failure except a weights download, which
+// it would need too.
+const gpuRecovers = (type, error) => backendOf(type) === "webgpu" && error?.stage !== "model_fetch";
+
+// Load a photo tool's model before there is a photo (preloadModel in
+// studio.js), in the kind of worker this page's jobs use.
+export async function preload(ctx, type) {
+  if (GPU[type]) {
+    await onGpu(ctx, type);
+    if (await GPU[type].runner(ctx.tool?.id) !== type) return;
+  }
+  return infer(ctx, type);
+}
+
+// Remove a background on the GPU. Resolves the finished ImageBitmap, or
+// undefined when this photo should go through the CPU pipeline instead. The
+// canvas is only read.
+export const cutoutOnGpu = (ctx, canvas) => onGpu(ctx, "cutout", () => createImageBitmap(canvas));
+
+// Enlarge a photo, on the GPU where this computer has a suitable one.
+export const enlargePhoto = async (ctx, input) => await onGpu(ctx, "upscale", () => input) ?? infer(ctx, "upscale", input);
+
+// A photo tool's job on the GPU, or undefined when the CPU should do it: no
+// suitable GPU, or one that failed. `input` makes the job's input for each
+// try, and a preload has none.
+async function onGpu(ctx, cpu, input) {
+  const tool = ctx.tool?.id, { runner, failed } = GPU[cpu];
+  for (;;) {
+    const type = await runner(tool);
+    ctx.signal.throwIfAborted();
+    if (type === cpu) return;
+    try {
+      return await infer(ctx, type, await input?.());
+    } catch (error) {
+      if (ctx.signal.aborted || !gpuRecovers(type, error)) throw error;
+      const stage = ERROR_STAGES.includes(error?.stage) ? error.stage : "model_infer";
+      if (!error?.[REPORTED]) report(stage, error, { tool, model_id: modelOf(type), backend: "webgpu", fallback: true });
+      ctx.warm = false;
+      // A waiting session can lose its device, for example while a laptop
+      // sleeps. Start a new one before giving up on this GPU.
+      if (reused.has(error)) continue;
+      ctx.gpuFailed = gpuReason(classifyError(error), stage === "model_infer");
+      failed(tool);
+    }
+  }
 }

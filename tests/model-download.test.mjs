@@ -29,13 +29,15 @@ test("a large model needs approval before use and again after removal", t => {
   assert.equal(allowDownload("test"), false);
 });
 
-test("Edit Video downloads only once someone starts a job, without a second question", () => {
-  for (const connection of [undefined, {}, { effectiveType: "4g" }]) assert.equal(automatic("edit-video", connection), false);
-  assert.equal(allowDownload("edit-video"), true);
+test("Video tools download only once someone starts a job, without a second question", () => {
+  for (const key of ["edit-video", "reframe-video"]) {
+    for (const connection of [undefined, {}, { effectiveType: "4g" }]) assert.equal(automatic(key, connection), false);
+    assert.equal(allowDownload(key), true);
+  }
 });
 
 test("auto-load respects connection, offline mode and per-model cancellation", () => {
-  for (const key of Object.keys(downloadMB).filter(key => key !== "edit-video")) {
+  for (const key of Object.keys(downloadMB).filter(key => key !== "edit-video" && key !== "reframe-video")) {
     assert.equal(automatic(key, undefined), true);
     assert.equal(automatic(key, { effectiveType: "4g" }), true);
     assert.equal(automatic(key, { saveData: true }), false);

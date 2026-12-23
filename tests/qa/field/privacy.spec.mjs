@@ -1,6 +1,6 @@
 import { test, expect } from "../fixture.mjs";
 
-test("@privacy Voice keeps typed content out of requests, URLs and web storage", async ({ page, context }) => {
+test("@privacy @voice Voice keeps typed content out of requests, URLs and web storage", async ({ page, context }) => {
   // An alphanumeric marker survives URL and form encoding.
   const voice = "coppermeadow8264";
   const leaks = new Set();

@@ -1,4 +1,4 @@
-Edit Video: hesitation model
+Remove Fillers & Pauses: hesitation model
 
 Clarity Filler Detector 3.1.0 (ark-tech/filler-detector-coreml), MIT
 https://huggingface.co/ark-tech/filler-detector-coreml/tree/6feebc3c0bc98d47f33f493cc71916dc909b4048

@@ -69,19 +69,19 @@ export function forgetImport(model) {
   loaded.delete("https://cdn.jsdelivr.net/npm/" + model.npm + "/" + Object.keys(model.files)[0]);
 }
 
-export function deliveredImport(model, stats, onBytes, persist = false, signal) {
+export function deliveredImport(model, stats, onBytes, persist = false, signal, savedOnly) {
   const [[name, file]] = Object.entries(model.files);
   const url = "https://cdn.jsdelivr.net/npm/" + model.npm + "/" + name;
   let module = loaded.get(url);
   if (!module) {
-    module = deliver(url, model, file, stats, onBytes, persist, signal);
+    module = deliver(url, model, file, stats, onBytes, persist, signal, savedOnly);
     loaded.set(url, module);
     module.catch(() => loaded.delete(url));
   }
   return module;
 }
 
-async function deliver(url, model, file, stats, onBytes, persist, signal) {
+async function deliver(url, model, file, stats, onBytes, persist, signal, savedOnly) {
   // The website keeps a removable copy of the bundled RNNoise weights.
   // Check cached code against the pin before importing it, just like a fresh copy.
   let cache, key;
@@ -97,6 +97,7 @@ async function deliver(url, model, file, stats, onBytes, persist, signal) {
       }
     } catch { /* Storage unavailable or corrupt. Fetch the pinned copy. */ }
   }
+  if (savedOnly) throw Object.assign(new Error("Skipped uncached model download"), { code: "cancelled" });
   // The host that answered last served the verified bytes: hosts are tried
   // one at a time. With no Cache Storage here, the first attempt may use the
   // HTTP cache, so a later direct import of that URL is normally a cache hit.

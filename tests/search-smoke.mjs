@@ -107,7 +107,7 @@ for (const bot of ["Googlebot", "Bingbot", "OAI-SearchBot", "Claude-SearchBot", 
 const xml = await discovery("/sitemap.xml", "application/xml");
 const urls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
 const tasks = Object.keys(SEARCH_PATHS);
-const toolPages = ["/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video"];
+const toolPages = ["/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video"];
 const pages = ["/", ...toolPages, ...tasks, "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
 assert.deepEqual(urls.sort(), pages.map(path => new URL(path, base).href).sort());
 const benchmark = await discovery("/local-model-benchmarks.html", "text/html");

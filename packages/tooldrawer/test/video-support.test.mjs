@@ -44,6 +44,19 @@ test("names the missing encoder, whatever the system", async () => {
   }
 });
 
+test("Reframe can copy compatible AAC sound when the browser can only encode the picture", async () => {
+  const { chromium } = browser({ found: { h264: true, aac: false } });
+  const edit = await checkVideoSupport({ chromium, tool: "edit-video" });
+  assert.equal(edit.error.exitCode, EXIT_CODES.UNSUPPORTED);
+  assert.equal(edit.canReframeAac, true);
+  assert.match(edit.error.hint, /reframe-video.*AAC/);
+  const reframe = await checkVideoSupport({ chromium, tool: "reframe-video" });
+  assert.equal(reframe.error, null);
+  assert.equal(reframe.canReframeAac, true);
+  const noPicture = browser({ found: { h264: false, aac: true } });
+  assert.equal((await checkVideoSupport({ chromium: noPicture.chromium, tool: "reframe-video" })).error.exitCode, EXIT_CODES.UNSUPPORTED);
+});
+
 test("tells no Chrome from a Chrome that did not start", async () => {
   const missing = await checkVideoSupport(browser({ launch: "Chromium distribution 'chrome' is not found at /opt/google/chrome/chrome" }));
   assert.equal(missing.chrome, "missing");
@@ -51,7 +64,30 @@ test("tells no Chrome from a Chrome that did not start", async () => {
   const failed = await checkVideoSupport(browser({ launch: "Target closed" }));
   assert.equal(failed.chrome, "failed");
   assert.match(failed.error.message, /could not start/);
+  const reframe = await checkVideoSupport({ ...browser({ launch: "Chromium distribution 'chrome' is not found at /x" }), tool: "reframe-video" });
+  assert.equal(reframe.chrome, "missing");
+  assert.match(`${reframe.error.message} ${reframe.error.hint}`, /Reframe Video.*tooldrawer\.app\/reframe-video/, "the error names the tool that was asked for");
   await assert.rejects(checkVideoSupport({ ...browser(), signal: AbortSignal.abort() }), { name: "AbortError" });
+});
+
+test("a missing Linux Chrome leaves no profile and explains the AAC requirement for both tools", async () => {
+  const { loadChrome } = await import("../src/core/chrome.mjs");
+  for (const tool of ["edit-video", "reframe-video"]) {
+    await assert.rejects(loadChrome(tool, "linux", (path) => {
+      assert.equal(path, "/opt/google/chrome/chrome");
+      return false;
+    }), (error) => {
+      assert.equal(error.code, "unsupported");
+      assert.match(error.message, tool === "edit-video" ? /Remove Fillers & Pauses/ : /Reframe Video/);
+      assert.match(error.hint, /Linux.*AAC/);
+      assert.match(error.hint, /Mac or Windows/);
+      assert.ok(error.hint.includes("https://tooldrawer.app/" + tool));
+      return true;
+    });
+  }
+  // A real Linux installation still gets to prove whether it can encode.
+  const available = await loadChrome("edit-video", "linux", () => true);
+  assert.equal(typeof available.launchPersistentContext, "function");
 });
 
 test("cache prepare edit-video asks Chrome before downloading, unless told not to", async (t) => {
@@ -88,7 +124,13 @@ test("cache prepare edit-video asks Chrome before downloading, unless told not t
   assert.equal((await prepare("edit-video", "--skip-check")).code, EXIT_CODES.NETWORK);
   assert.ok(fetched.mock.callCount() > 0, "the download went ahead");
 
+  // Reframe Video asks the same question before its own, smaller download.
+  const reframe = await prepare("reframe-video");
+  assert.equal(reframe.code, EXIT_CODES.UNSUPPORTED);
+  assert.match(reframe.error.message, /Nothing was downloaded/);
+  assert.equal(asked, 2);
+
   // Any tool takes the flag, so a script can use one command for all of them.
   assert.equal((await prepare("clean-audio", "--skip-check")).code, 0);
-  assert.equal(asked, 1);
+  assert.equal(asked, 2);
 });

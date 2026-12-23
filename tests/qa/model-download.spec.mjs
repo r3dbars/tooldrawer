@@ -1,4 +1,5 @@
 import { test, expect } from "./fixture.mjs";
+import { webUpscaler } from "../../src/tools/real-upscale.js";
 
 for (const id of ["voice", "transcribe", "clean-audio", "cutout", "upscale"]) {
   test(`@site @${id} model is ready before the first input`, async ({ page }) => {
@@ -13,7 +14,7 @@ test("@site @upscale cancel stops automatic loading across reloads", async ({ pa
   let requests = 0;
   let resume;
   const gate = new Promise(resolve => { resume = resolve; });
-  await page.route("**/realesr-general-x4v3.onnx", async route => {
+  await page.route(webUpscaler.object + ".gz", async route => {
     requests++;
     await gate;
     await route.abort().catch(() => {});
@@ -66,6 +67,21 @@ test("@site @clean-audio processing has one measured bar after the download", as
 });
 
 test("@site @upscale single-pass progress shows a percentage, announces estimates and stops on cancel", async ({ page }) => {
+  // On the CPU path. The GPU counts real steps, so it shows no estimate.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
+  // The sample can finish between two looks at the page. Hold each result back for a moment.
+  await page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          if (!event.data?.result || !event.isTrusted) return;
+          event.stopImmediatePropagation();
+          setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: event.data })), 2500);
+        });
+      }
+    };
+  });
   await page.goto("/upscale");
   await expect(page.locator(".model-note .ready")).toBeVisible({ timeout: 90000 });
   const studio = page.locator('main[data-panel="upscale"] .studio');
@@ -83,6 +99,8 @@ test("@site @upscale single-pass progress shows a percentage, announces estimate
 });
 
 test("@site @voice single sentence shows a plain percentage and returns to the waveform", async ({ page }) => {
+  // On the CPU. A GPU reads this sentence in the pause before Play, or too fast to see.
+  await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
   await page.goto("/voice");
   await expect(page.locator(".model-note .ready")).toBeVisible({ timeout: 90000 });
   await page.locator("#v-editBtn").click();

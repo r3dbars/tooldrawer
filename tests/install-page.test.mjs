@@ -155,6 +155,10 @@ test("the terminal and agent examples produce the same recording", () => {
   }
   assert.match(html, /Play <code>hello\.wav/);
   for (const id of Object.keys(websiteApps)) {
+    if (id === "add-captions") {
+      assert.equal(LOCAL_TOOLS.some(t => t.id === id), false);
+      continue;
+    }
     const cli = id === "voice" ? "speak" : id;
     assert.equal(LOCAL_TOOLS.find(t => t.cliName === cli)?.mcpName, cli.replaceAll("-", "_"));
   }
@@ -234,8 +238,8 @@ test("the tool table matches both servers' catalogs", () => {
     .map(([, path, name, result, hosted, local = null]) => ({ name, path, result, hosted, local }));
   assert.deepEqual(rows, INSTALL_TOOLS);
   assert.deepEqual(rows.map((row) => row.path.slice(1)).sort(), Object.keys(websiteApps).sort());
-  // The install page only lists commands available in the published package.
-  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/edit-video"]);
+  // Only Add Captions runs just in chat and on the website.
+  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/add-captions"]);
   assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName).sort());
 });
 

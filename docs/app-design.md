@@ -6,6 +6,48 @@ That replay explains our taste. **Play the recording** and **Read aloud** both m
 
 **Every control should help someone produce, check or keep the result.** If removing a control makes a task easier, take it out. If someone loses the ability to trust their result, restore that ability.
 
+## Agent-first product rules
+
+Build a library of local capabilities that people can use directly and their agents can combine. The person describes the outcome. The agent chooses the steps. A skill can teach a useful sequence once. Each tool stays simple even when it takes several models to do the job well.
+
+Use these seven questions to decide what to build and [how to check it](tool-quality.md#agent-execution-and-handoff).
+
+1. **Can we explain the job in one sentence?** Name the input and the useful result. “Shorten long pauses and remove ums from a talking-head video, then save an edited copy.”
+2. **Can a person use it without knowing the model?** Give them an obvious start, a way to check the work and a result to keep. Choose the model and hardware for them.
+3. **Can an agent finish without a graphical interface?** Given authorized inputs, the CLI and local MCP must let an agent run the job, detect failure and verify the result. The website and chat panel are for people. Opening a panel, sending a link or scripting clicks never counts as agent execution.
+4. **Can another tool use the output directly?** Describe accepted inputs and produced formats. Save a file the next tool can open unchanged. By default, return a short result with the file path, status and useful counts. Let the agent explicitly request excerpts or the full contents. Saving a transcript should never force the agent to read it.
+5. **Can one decision cover hundreds of files?** Let local code repeat the work, keep track of successes and retry failures safely. Ask for judgment only when the job actually changes. Keep batch controls out of the single-file experience.
+6. **Can it run locally for free?** Use the person's CPU or a tested GPU path without an account, API key or per-file fee. Never silently switch to a hosted model. The [Pro exception](../AGENTS.md#pro-hosted-large-models) requires evidence that local execution falls short and explicit approval.
+7. **What new outcome does it unlock with another tool?** Name one useful combination a person would ask for. Make the descriptions and input and output formats clear enough for an agent to discover the steps from the goal alone. One good pairing is enough.
+
+### What that looks like
+
+“Clean up this interview and give me subtitles that match.” An agent can run Remove Fillers & Pauses, then pass the saved MP4 to Speech to Text for an SRT file. The captions follow the shorter timeline. The person never has to specify the order or move files between tools.
+
+“Transcribe the last 18 months of meetings.” The target is one local job for 100 recordings. Save the transcripts, report which files need attention and stop there. If the person later asks when a deadline changed, the agent can request just the relevant passages. This keeps hours of speech and text out of the agent's context until needed.
+
+These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. Remove Fillers & Pauses needs 0.8.0 or later. Reframe Video, batches and short replies need 0.9.0 or later.
+
+### The six local tools against these rules
+
+This is an audit of the source checkout on December 22, 2026, from its code and schemas. It isn't a record of test runs. All six run locally for free, save a file another tool can open and work as a CLI `batch` step.
+
+| Tool | Job in one sentence | Useful next step | Limits to plan around |
+| --- | --- | --- | --- |
+| Text to Speech<br>`speak` | Read an English script aloud and save a WAV. | `transcribe` for subtitles that match the voiceover | 30,000 characters. Preset voices only. A batch reads UTF-8 `.txt` files. |
+| Speech to Text<br>`transcribe` | Turn an English recording into a transcript or timed subtitles. | `speak` to hear a plain text transcript in a clear voice | 12 hours. No speaker labels or translation. Anything but WAV needs ffmpeg. |
+| Background Remover<br>`cutout` | Remove the background from a photo and save the subject as a PNG. | `upscale` to enlarge a small cutout | One main subject. HEIC isn't supported. A large cutout is over the upscaler's limit. |
+| Clean Up Audio<br>`clean-audio` | Reduce background noise in a voice recording and save a WAV. | `transcribe` for text that matches the cleaned recording | 12 hours. Saves sound only, even from a video. Anything but WAV needs ffmpeg. |
+| Image Upscaler<br>`upscale` | Enlarge a small image up to 3× and save a PNG. | `cutout` to isolate the subject at the larger size | 12 MB, 1,024 pixels per side and 600,000 pixels in total. |
+| Remove Fillers & Pauses<br>`edit-video` | Cut filler words and long pauses from an English talking-head video and save an MP4. | `transcribe` for subtitles that match the edit | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 580 MB download. Choosing which words to cut needs the browser editor. |
+
+What the audit leaves open:
+
+- **A batch shares settings.** A folder can use one voice, target image width, solid background option or video pause policy. For different settings, group the files or use individual calls.
+- **Matching file types aren't enough.** The agent has to compare lengths and image sizes with the limits above before it joins two tools.
+- **Permanent captions need a person.** Add Captions currently runs on the website and in hosted panels. A local agent can deliver a separate SRT or VTT. Only promise a video with captions on the picture when a person can finish the export.
+- **Check the files.** Follow the [composition trials](agent-trials.md#testing-whether-an-agent-can-combine-local-tools) and [quality checklist](tool-quality.md#agent-execution-and-handoff). A successful call can still produce an unusable result.
+
 ## What we aim for
 
 > The accessibility of Wikipedia. The craftsmanship of Linear. The simplicity of a calculator. The intelligence of modern AI.

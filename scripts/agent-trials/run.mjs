@@ -74,7 +74,7 @@ if (opt.summary) {
   process.exit(0);
 }
 
-const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio", "edit_video"]);
+const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio", "edit_video", "reframe_video", "run_batch"]);
 // An oracle is one command, or a list of commands to run in order.
 const oracleSteps = task => !task.oracle ? [] : Array.isArray(task.oracle[0]) ? task.oracle : [task.oracle];
 
@@ -314,14 +314,14 @@ if (!opt.rescore) {
     execFileSync(process.execPath, [CLI, "cache", "prepare", t, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
   await buildFixtures(ctx.fixtures, { cacheDir: ctx.cacheDir, log });
-  // Edit Video's model files are about 580 MB, so only a run with a video task fetches them.
+  // The video tools' model files are about 600 MB, so only a run with a video task fetches them.
   const setups = opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS);
   if (setups.some(id => tasksFor(parseSetup(id)).some(({ task }) => task.fixtures?.includes(VIDEO)))) {
-    log("preparing Edit Video (about 580 MB the first time)");
+    log("preparing the video tools (about 600 MB the first time)");
     // The browser code is built, not committed. Without it every video task would fail.
     if (!existsSync(join(ROOT, "packages/tooldrawer/src/video-runtime/agent.js"))) throw Error("Run npm run build:video-cli first, or name the other tasks with --only.");
     buildVideoFixture(ctx.fixtures);
-    execFileSync(process.execPath, [CLI, "cache", "prepare", "edit-video", "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
+    for (const tool of ["edit-video", "reframe-video"]) execFileSync(process.execPath, [CLI, "cache", "prepare", tool, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
 }
 let failing = 0;

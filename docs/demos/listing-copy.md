@@ -24,9 +24,9 @@ Field limits from [OpenAI submission](https://developers.openai.com/plugins/depl
 
 **Display name** (10) · ToolDrawer
 
-**Short description** (30) · Transcribe, redact and narrate
+**Short description** (28) · Audio, photo and video tools
 
-The current `shortDescription`, "Voiceovers and photo edits" (26), is also accepted. The new one names the three most used jobs. Changing it also means updating `tests/plugin.test.mjs` and [directory submission](../connector-submission.md), which must contain the short description.
+Keep this in sync with `plugin/plugin.json` and the [directory submission](../connector-submission.md).
 
 **Long description** (1,015)
 

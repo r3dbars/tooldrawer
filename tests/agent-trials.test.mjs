@@ -47,6 +47,9 @@ test("task sets are big enough, spread across tools and never name the product",
   const video = hosted.filter(t => t.tool.includes("edit_video"));
   assert.ok(video.length >= 3, "words, fillers and pauses each have a video task");
   for (const t of video) assert.deepEqual([t.tool, t.cli], [["edit_video"], undefined], t.id);
+  const vertical = hosted.filter(t => t.tool.includes("reframe_video"));
+  assert.ok(vertical.length >= 2, "one speaker and two people each have a task");
+  for (const t of vertical) assert.deepEqual([t.tool, t.cli], [["reframe_video"], undefined], t.id);
   const forbidden = new RegExp(`\\b(tooldrawer|${[...LOCAL_TOOLS, ...HOSTED_CALLS, "find_tool", "open_tool"].filter(n => n.includes("_") || ["speak", "transcribe", "cutout", "upscale", "redact", "ocr"].includes(n)).join("|")})\\b`, "i");
   for (const t of [...local, ...hosted, ...cannot]) assert.doesNotMatch(t.prompt, forbidden, `${t.id} names a tool`);
   for (const t of cannot) assert.equal(t.tool, undefined);
@@ -70,6 +73,16 @@ test("video tasks: the edit is shorter, keeps its words, and subtitles fit the e
   assert.equal(videoCheck({ ...edit, recall: 0.77 }, both).passed, false, "trimmed to length, so the last sentence is gone");
   assert.equal(videoCheck({ ...edit, after: 10.1 }, ums).passed, true);
   assert.equal(videoCheck(edit, ums).passed, false, "the pauses were meant to stay");
+  // A vertical copy has the shape that was asked for, all of its length and its words.
+  const tall = local.find(t => t.id === "video-vertical-follow").check, short = local.find(t => t.id === "video-trim-then-vertical").check;
+  const copy = { streams: ["video", "audio"], before: 11.1, after: 11.1, recall: 1, width: 720, height: 1280 };
+  assert.equal(videoCheck(copy, tall).passed, true);
+  assert.equal(videoCheck({ ...copy, width: 480, height: 270 }, tall).passed, false, "still wide");
+  assert.equal(videoCheck({ ...copy, width: 720, height: 960 }, tall).passed, false, "4:3 is not 9:16");
+  assert.equal(videoCheck({ ...copy, after: 8.4 }, tall).passed, false, "nothing was meant to be cut");
+  assert.equal(videoCheck({ ...copy, streams: ["video"] }, tall).passed, false, "no sound");
+  assert.equal(videoCheck({ ...copy, after: 8.4 }, short).passed, true);
+  assert.equal(videoCheck(copy, short).passed, false, "vertical, but the ums and pauses are still in");
   assert.equal(lastCueEnd("1\n00:00:00,000 --> 00:00:04,000\nA\n\n2\n00:00:04,000 --> 00:01:09,500\nB\n"), 69.5);
   assert.equal(lastCueEnd("WEBVTT\n\n00:01.000 --> 00:04.250\nA\n"), 4.25);
   assert.equal(lastCueEnd("no cues"), null);

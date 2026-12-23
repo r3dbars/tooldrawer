@@ -39,9 +39,11 @@ export async function editVideo({ signal, onProgress = () => {}, ...options }) {
   }
   if (name === "slow.mp4") {
     onProgress({ stage: "transcribe", message: "Finding words", progress: 0.1 });
-    await writeFile(inputPath + ".started", "");
     const alive = setInterval(() => {}, 1000);
-    await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    // Listen first: the cancel can come the moment the file is there.
+    const stopped = new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    await writeFile(inputPath + ".started", "");
+    await stopped;
     clearInterval(alive);
     await new Promise((resolve) => setTimeout(resolve, 200));
     await writeFile(inputPath + ".cleaned", "");
@@ -52,7 +54,8 @@ export async function editVideo({ signal, onProgress = () => {}, ...options }) {
   await writeOutputFile(path, bytes, { overwrite: options.overwrite, inputPaths: [inputPath] });
   const none = name === "clean.mp4";
   return { tool: "edit-video", inputPath, path, originalDurationSec: 12.5, durationSec: none ? 12.5 : 9.25, removedSec: none ? 0 : 3.25,
-    fillerCuts: none ? 0 : 2, pauseCuts: none ? 0 : 1, held: none ? 0 : 1, bytes: bytes.length, sha256: sha256(bytes) };
+    fillerCuts: none ? 0 : 2, pauseCuts: none ? 0 : 1, held: none ? 0 : 1, bytes: bytes.length, sha256: sha256(bytes),
+    cuts: none ? [] : [{ start: 1, end: 2, text: "um" }] };
 }
 `;
 
@@ -116,8 +119,19 @@ describe("edit-video command", () => {
     const { required, properties } = findTool("edit-video").jsonSchema.output;
     for (const key of required) assert.ok(key in result, key);
     for (const key of Object.keys(result)) assert.ok(key in properties || ["ok", "source", "fallbacks"].includes(key), key);
+    assert.ok(!("cuts" in result), "the short receipt leaves out what the video says");
     assert.match(stderr, /\[export\] Saving the video/);
     assert.deepEqual(await given(input), { inputPath: input, overwrite: false, removeFillers: true, shortenPauses: true, offline: false });
+  });
+
+  it("returns every field with --full, and keeps the switch away from the tool", async () => {
+    const input = await video("full.mp4");
+    const { code, stdout } = await cli(input, "--json", "--full");
+    assert.equal(code, 0, stdout);
+    const result = JSON.parse(stdout);
+    assert.equal(result.path, path.join(dir, "full-edited.mp4"));
+    assert.deepEqual(result.cuts, [{ start: 1, end: 2, text: "um" }]);
+    assert.ok(!("full" in await given(input)));
   });
 
   it("passes every option on", async () => {
@@ -229,7 +243,18 @@ describe("edit_video over MCP", () => {
     assert.equal(reply.structuredContent.path, path.join(dir, "mcp-edited.mp4"));
     assert.deepEqual(JSON.parse(reply.content[0].text), reply.structuredContent);
     assert.deepEqual(reply.content[1], { type: "resource_link", uri: pathToFileURL(reply.structuredContent.path).href, name: "mcp-edited.mp4", mimeType: "video/mp4", size: 6 });
+    assert.ok(!("cuts" in reply.structuredContent), "the short receipt leaves out what the video says");
     assert.deepEqual(await given(input), { inputPath: input, removeFillers: false });
+  });
+
+  it("returns every field when full is true", async () => {
+    const input = await video("mcp-full.mp4");
+    const reply = await call({ inputPath: input, full: true });
+    assert.ok(!reply.isError, reply.content[0].text);
+    assert.deepEqual(reply.structuredContent.cuts, [{ start: 1, end: 2, text: "um" }]);
+    assert.deepEqual(JSON.parse(reply.content[0].text), reply.structuredContent);
+    assert.equal(reply.content[1].type, "resource_link");
+    assert.deepEqual(await given(input), { inputPath: input });
   });
 
   it("explains errors from the child process and keeps working", async () => {

@@ -250,7 +250,9 @@ test("the page starts one worker, passes progress on and ends it", async () => {
     assert.equal(w.ended, 1);
     assert.equal(w.options.type, "module");
     assert.equal(w.sent.transfer, undefined, "the caller keeps its sound");
-    assert.equal(await p.blobs[0].text(), 'import "https://example.com/edit-video-runtime/worker.js";');
+    const starter = await p.blobs[0].text();
+    assert.match(starter, /import\("https:\/\/example\.com\/edit-video-runtime\/worker\.js"\)/);
+    assert.doesNotMatch(starter, /^\s*import\s*["{*]/m, "a static import is refused by worker-src blob:");
   } finally { p.restore(); }
 });
 
@@ -294,4 +296,13 @@ test("the inference code never names a network address or a GPU", () => {
     const source = readFileSync(new URL("../src/tools/edit-video/" + file, import.meta.url), "utf8");
     assert.doesNotMatch(source, /https?:\/\/|webgpu/i, file);
   }
+});
+
+test("Add Captions only loads the timed speech model and leaves the cleanup models cold", async () => {
+  const { log, options } = stage();
+  const { words } = await analyzeSpeech(tone(), () => {}, signal(), { ...options, wordsOnly: true });
+  assert.deepEqual(words.map(w => w.text), ["Hello.", "Goodbye."]);
+  assert.equal(log.disposed, 1);
+  assert.equal(log.sessions.length, 0);
+  assert.ok(log.asked.length && log.asked.every(path => path.startsWith("nano/")));
 });

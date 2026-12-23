@@ -101,6 +101,15 @@ test("the drawer's site link reports a refused or failed openLink and the press"
 
 const panel = (entries, action) => entries.filter(e => e.event === "panel" && e.action === action);
 
+test("the drawer offers a selectable address if normal navigation does nothing", t => {
+  const { click, link } = simulate(t, { caps: {} });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(click(), true);
+  t.mock.timers.tick(1000);
+  assert.equal(link.textContent, "https://tooldrawer.app/");
+  assert.equal(link.style.userSelect, "all");
+});
+
 test("a failed handshake is reported once, with panel timing and the host failure", async t => {
   const mark = diagnosticLog().length;
   simulate(t, { connect: () => Promise.reject(Object.assign(new SyntaxError("Method not found"), { code: -32601 })) });

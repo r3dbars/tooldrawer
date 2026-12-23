@@ -1,6 +1,6 @@
 # Surface parity
 
-A tool can run in five places: the website, the chat panel (the hosted MCP resource inside a chat app), the directory edition's panel, the `tooldrawer` CLI and the local stdio MCP server. Given the same input, each should give the same result. `npm run parity` checks that by running every tool on every surface it has and comparing the saved results. If two surfaces drift apart, a `parity.<tool>` score goes red.
+A tool can run in five places: the website, the chat panel (the hosted MCP resource inside a chat app), the directory edition's panel, the `tooldrawer` CLI and the local stdio MCP server. Given the same input and model, each should give the same result. Image Upscaler uses two models. Each must still reproduce the pixels it shipped with. `npm run parity` checks that by running every tool on every surface it has and comparing the saved results. If two surfaces drift apart, a `parity.<tool>` score goes red.
 
 ## Run it
 
@@ -15,7 +15,7 @@ npm run parity -- --port 9371 --variants second        # only the second cases
 
 It exits 0 when every pair matches, 1 when a pair differs or a surface saved nothing, and 2 on bad arguments or when they select no case. The report is `dist/parity-<port>/report.json`. Inputs and saved results are deleted at the end unless you pass `--keep`; `--compare-only` then compares a kept run again without running the surfaces, for example after changing a tolerance. `--no-scores` compares without writing records.
 
-The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the package and the browser both read (`QA_MODEL_CACHE=1` is set when that folder exists). Edit Video also needs Google Chrome, and its models are about 580 MB.
+The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the package and the browser both read (`QA_MODEL_CACHE=1` is set when that folder exists). Remove Fillers & Pauses and Reframe Video also need Google Chrome. Their models are about 580 MB and 23 MB.
 
 ## Which tools, on which surfaces
 
@@ -31,16 +31,16 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-All six tools run on all five surfaces. Edit Video's command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
+Seven of the eight tools run on all five surfaces (Add Captions runs on the three browser surfaces). Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that covers exactly its surfaces. `tests/parity.test.mjs` fails when one does not, so a tool that gains a surface needs a case before `npm run check` passes.
 
-Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. Inputs are built at run time (`scripts/parity/inputs.mjs`). Nothing binary is committed.
+Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. The runner builds the inputs at run time (`scripts/parity/inputs.mjs`) except for one fixed synthetic PNG.
 
 There are two sets of cases:
 
-- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Edit Video cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay.
-- **Second cases**, for the three audio tools and Edit Video. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Edit Video gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case is marked `pageOnly` and leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
+- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Remove Fillers & Pauses cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay. Reframe Video gets a wide picture of one person at a microphone, left of the middle. Each saved file has to be 720 × 1280, as long as the original, and an undistorted cut of it around that person.
+- **Second cases**, for the three audio tools and Remove Fillers & Pauses. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Remove Fillers & Pauses gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case is marked `pageOnly` and leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
 
 ## What is compared
 
@@ -49,13 +49,39 @@ Every pair of a case's surfaces is compared. `hash_equal` says whether the saved
 | Result | Fields |
 | --- | --- |
 | WAV | `rate_equal`, `duration_diff_ms`, `pcm_mae` (mean absolute sample difference over full scale); for speech, `heard_wer` (word error rate between what the package's Speech to Text hears in each file) |
-| Video | `tracks_equal`, `duration_diff_ms`, `frames_diff`, `pixel_mae` across decoded frames, `pcm_mae` and `heard_wer` |
+| Video | `tracks_equal`, `duration_diff_ms`, `frames_diff`, `pixel_mae` across decoded frames, `pcm_mae` and `heard_wer`. Reframe Video and Add Captions also check `encoder_input_equal`. Add Captions checks `default_export_ok` on each surface. |
 | PNG and other images | `size_equal`, `pixel_mae` (mean absolute RGBA difference over 255), `alpha_iou` and `alpha_mae` when a result has transparency |
 | Text | `text_equal`, `wer`, `cer` over the words. The website's TXT starts each part of a recording over 25 seconds with its time (`[00:24]`) in a new paragraph. The CLI and local MCP return the words alone, so times and line breaks are left out of the comparison |
 
 Surfaces that agree can still agree on a wrong video, so each saved video is also checked on its own (`editedProblems` in `scripts/parity/media.mjs`). The clock in each frame and the sound say which moments of the original are left. The check fails when a filler or a deleted sentence is still there, a sentence that should stay is missing, the pause is too long or gone entirely, or the sound is more than 60 ms off the picture. For the CLI and local MCP, the reported paths, lengths, cut counts, bytes and SHA-256 must match the saved file. A video that fails is kept for the comparison, but the run exits 1 and its totals go under `parity.partial`.
 
-`match` is 1 when every field is within its limit. Pairs on the same runtime (`web`, `panel` and `directory` with each other; `cli:local-mcp`) run the same code and must agree exactly. Pairs that cross from the browser to Node get the case's measured tolerance in `TOLERANCES` (`scripts/parity/compare.mjs`). Edit Video has no tolerance: the package runs the page's own code in Chrome, so all ten pairs must agree exactly in tracks, length, frames, picture, sound and words. Only the bytes may differ.
+`match` is 1 when every field is within its limit. Pairs using the same runtime and model must agree exactly. Pairs that cross from the browser to Node get the case's measured tolerance in `TOLERANCES` (`scripts/parity/compare.mjs`). The video tools have no tolerance: the package runs the page's own code in Chrome, so all ten pairs must agree exactly in tracks, length, frames, picture, sound and words. Only the bytes may differ.
+
+### Checking the photo tools
+
+The website saves twice. The first run uses the normal defaults, including WebGPU when available. The second uses the CPU for a repeatable comparison with the other surfaces. The browser checks the actual backend on both finished jobs. The report records the default backend, dimensions and error under `photos.webDefault`. A CPU-only run requires exact agreement and provides no evidence about the GPU.
+
+For Background Remover the CPU comparisons keep their original limits. The GPU comparison uses the same pixel and mask limits as the browser-to-package check below. Image Upscaler uses its GPU suite's limits of identical alpha, a maximum color difference of 2 levels out of 255 and a mean below 0.01. A missing default save fails either tool.
+
+For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 synthetic text input from the seeded benchmark. Keeping that input fixed removes differences in fonts across computers. The content of `scripts/parity/upscale-reference.json` comes from the following saved PNGs, decoded to RGBA with `readImage` and measured with `fingerprint` in `photos.mjs`.
+
+| Surface | Model | Expected picture | Source |
+| --- | --- | --- | --- |
+| Website CPU | Real-ESRGAN 4× | 960 × 720 | Released website at `1f1fc6cf`, Chrome |
+| Both chat panels | ESPCN 3× | 720 × 540 | Both hosted resources at `1f1fc6cf`, Chrome |
+| CLI and local MCP | ESPCN 3× | 720 × 540 | Published npm package 0.8.1 |
+
+Each save must match its own dimensions and decoded pixel hash exactly. The six 3× pairs also keep their existing pixel checks. For the four pairs across models, the report records `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes. These pairs have different pixel grids. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
+
+For Reframe Video and Add Captions each surface also records what it gives the encoder ([encoder.mjs](../scripts/parity/encoder.mjs)), including the settings, time, quality and SHA-256 of every full-size frame. `encoder_input_equal` is 1 only when all of it is identical, and a missing or incomplete record fails. This catches a crop that is 0.03 pixels off, which `pixel_mae` on scaled-down frames can hide.
+
+Before saving, Reframe Video encodes random dots twice to see whether H.264 follows a chosen quality. Those dots are never the same, so only their hash is left out. The number of tests, their settings and their quality still have to match. The command and the MCP tool each find the scenes themselves, without the saved analysis, so that pair proves something too.
+
+Add Captions saves twice on each surface. In four runs on an Apple Silicon Mac, Chrome sometimes encoded identical pictures differently. Accelerated canvas also varied at the edge of a letter. The exact comparison uses software canvas and software H.264 in a separate browser. All 12 reference saves matched across all 335 frames.
+
+The other save uses normal Chrome settings. Each surface must match its own reference on encoder settings, frame options and times, tracks, duration and decoded audio. FFmpeg checks every full-size decoded frame against its reference. Each must reach 40 dB PSNR (at most 1% RMS error on the full scale). The worst frame in 12 normal saves measured 43.69 dB. A missing or unreadable default export fails the run.
+
+All five surfaces round the analysis the same way before they plan a crop (`src/tools/reframe-video/settle.js`). On a computer the website and the package may use the graphics card, while panels always use the processor. The clip here gives the same crop on both. A long real video may not ([same framing, almost](local-runtime-plan.md#how-reframe-video-picks-gpu-or-cpu-exists)).
 
 ## Score records
 
@@ -82,18 +108,18 @@ On December 21, 2026, on an M5 Mac (macOS, Node 24, Chrome), `QA_PORT` 9377, in 
 | `cutout` | exact bytes | `pixel_mae` 0.00298, `alpha_iou` 0.99823, `alpha_mae` 0.00130 (limits 0.0031, 0.998, 0.0014) |
 | `upscale` | exact bytes | `pixel_mae` 0.00136 (limit 0.0014) |
 
-Edit Video is not in this table. Its cleanup case has not been measured on the CLI and local MCP yet. If a pair differs there, find out why before adding a limit.
+The video tools are not in this table. Remove Fillers & Pauses’ cleanup case has not been measured on the CLI and local MCP yet, and Reframe Video's case has run only there, not on the pages. If a pair differs there, find out why before adding a limit.
 
 Why four of the tools are not exact between the browser and Node:
 
 - **Text to Speech.** The website's CPU voice runs Kokoro in the app's own graph engine (`src/tools/kokoro-js`); the package runs the same Q8 model in onnxruntime-node, on a Mac with its [convolutions in float](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path). The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so a take is about 4% longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead. Both split the script into the same sentences, so the pauses fall in the same places.
 - **Clean Up Audio.** The same RNNoise build (same SHA-256) gets the same samples in Chrome and in Node and still returns slightly different output. Our code around it matches, including the plain average of the channels.
 - **Background Remover.** The website resizes the photo to the model's 1024 square, and the mask back, with canvas; the package uses sharp. Only edge pixels differ.
-- **Image Upscaler.** The model's tiles are shared code and agree. The smooth 3x base the detail is added to is canvas in the browser and a bicubic sharp affine in Node.
+- **Image Upscaler.** The panels and package share the 3× model. The smooth base under the detail comes from canvas in the browser and a bicubic sharp affine in Node. The website has its own 4× reference.
 
 ## Subtitle timing
 
-Moonshine returns words without times. The CLI and local MCP time each subtitle cue from the audio (`src/tools/subtitle-cues.js`), matching punctuation to pauses. Subtitle files come from the CLI and local MCP only: the website saves TXT.
+Moonshine returns words without times. The CLI and local MCP time each subtitle cue from the audio (`src/tools/subtitle-cues.js`), matching punctuation to pauses. A silence of a second or more also ends a cue, because the recognizer can leave out the full stop there. Subtitle files come from the CLI and local MCP only: the website saves TXT.
 
 On December 21, 2026, on 15 synthesized recordings whose sentence times are known, some with added noise, the start of a cue was off by 7 ms at the median, 31 ms at the 90th percentile and 750 ms at worst (196 starts). Cues ran 1.3 to 6.1 seconds and at most 83 characters, with every word kept and no overlap. That is synthetic speech with clear pauses. Expect larger errors in fast or overlapping talk.
 

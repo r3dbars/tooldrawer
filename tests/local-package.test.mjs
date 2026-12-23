@@ -20,13 +20,14 @@ import {
   parseWav,
   readTarGz,
   syntheticVoice,
+  MAX_TARBALL_BYTES,
   tarballProblems,
   unexpectedHosts,
   versionProblems,
 } from "./local-package/checks.mjs";
 import { FIXTURES, REQUIRED_TOOLS } from "./local-package/fixtures.mjs";
 import { StdioMcpClient } from "./local-package/stdio-client.mjs";
-import { VIDEO, checkEditedVideo, checkEditedWords, parseMp4, videoBlocker } from "./local-package/video.mjs";
+import { VIDEO, checkEditedVideo, checkEditedWords, checkReframedVideo, parseMp4, videoBlocker } from "./local-package/video.mjs";
 import { launchError, pageError } from "../packages/tooldrawer/src/tools/edit-video.mjs";
 
 const PRELOAD = fileURLToPath(new URL("./local-package/no-network.mjs", import.meta.url));
@@ -74,6 +75,9 @@ describe("tarball checks", () => {
     const entries = readTarGz(tarGz(GOOD_PACKAGE));
     assert.deepEqual(entries.map((entry) => entry.path).sort(), Object.keys(GOOD_PACKAGE).sort());
     assert.deepEqual(tarballProblems(entries), []);
+    // Files can each be small enough and still add up to a slow install.
+    assert.deepEqual(tarballProblems(entries, { packedBytes: MAX_TARBALL_BYTES }), []);
+    assert.deepEqual(tarballProblems(entries, { packedBytes: MAX_TARBALL_BYTES + 1 }), ["The tarball is 15728641 bytes, over the 15728640-byte limit."]);
   });
 
   it("flags tests, secrets, weights, missing imports and a broken bin", () => {
@@ -123,16 +127,18 @@ describe("bundled dependencies", () => {
   });
 });
 
-describe("Edit Video runtime in the tarball", () => {
+describe("video runtime in the tarball", () => {
   const runtime = "package/src/video-runtime/";
   const good = {
     ...GOOD_PACKAGE,
     "package/src/tools/edit-video.mjs": "export const editVideo = 1;\n",
     ...Object.fromEntries(VIDEO_RUNTIME_FILES.map((name) => [runtime + name, "export {};\n"])),
     [runtime + "ort-wasm-simd-threaded.wasm"]: "\0asm" + "x".repeat(2 * 1024 * 1024),
+    [runtime + "ort-wasm-simd-threaded.jspi.wasm"]: "\0asm" + "x".repeat(2 * 1024 * 1024),
     [runtime + "edit-video.txt"]: "Transformers.js (Apache-2.0)\nONNX Runtime (MIT)\nMediabunny (MPL-2.0)\nPermission is hereby granted, free of charge\n",
     [runtime + "apache.txt"]: "Apache License\n   Version 2.0, January 2004\n",
     [runtime + "mediabunny.txt"]: "Mozilla Public License Version 2.0\n",
+    [runtime + "reframe-video.txt"]: "Reframe Video: model and library notices\nCopyright (c) 2020 Example Author\n",
   };
   const problems = (files) => tarballProblems(readTarGz(tarGz(files)));
   const without = (...names) => Object.fromEntries(Object.entries(good).filter(([name]) => !names.includes(name)));
@@ -150,18 +156,19 @@ describe("Edit Video runtime in the tarball", () => {
   });
 
   it("flags one missing file, an empty file, a damaged WebAssembly file and anything extra", () => {
-    assert.deepEqual(problems(without(runtime + "agent.js")), ["src/video-runtime/agent.js is missing. Build the Edit Video runtime before packing."]);
+    assert.deepEqual(problems(without(runtime + "agent.js")), ["src/video-runtime/agent.js is missing. Build the video runtime before packing."]);
     assert.deepEqual(problems({ ...good, [runtime + "worker.js"]: "" }), ["src/video-runtime/worker.js is empty."]);
     assert.match(problems({ ...good, [runtime + "ort-wasm-simd-threaded.wasm"]: "<html>" }).join("\n"), /is not WebAssembly/);
     const extra = problems({ ...good, [runtime + "silero.onnx"]: "x", [runtime + "weights.dat"]: "x" }).join("\n");
     assert.match(extra, /silero\.onnx looks like model weights/);
-    assert.match(extra, /weights\.dat is not part of the Edit Video runtime/);
+    assert.match(extra, /weights\.dat is not part of the video runtime/);
   });
 
   it("asks for every bundled project's license notice", () => {
     assert.match(problems(without(runtime + "edit-video.txt")).join("\n"), /no license notice for Transformers\.js[^]*no license notice for ONNX Runtime/);
     assert.deepEqual(problems(without(runtime + "mediabunny.txt")), ["src/video-runtime/ ships without the license text for Mediabunny."]);
     assert.deepEqual(problems(without(runtime + "apache.txt")), ["src/video-runtime/ ships without the license text for Transformers.js."]);
+    assert.deepEqual(problems(without(runtime + "reframe-video.txt")), ["src/video-runtime/ has no license notice for the Reframe Video models."]);
   });
 });
 
@@ -185,6 +192,10 @@ describe("model hosts", () => {
 
 describe("Edit Video on this computer", () => {
   it("checks actual encoder support and refuses an inconclusive probe", () => {
+    const fit = FIXTURES.find(f => f.cliName === "reframe-video"), cut = FIXTURES.find(f => f.cliName === "edit-video");
+    assert.equal(fit.blocker("no_mp4", { canReframeAac: true }), null, "the test clip already has AAC sound");
+    assert.ok(cut.blocker("no_mp4", { canReframeAac: true }));
+    assert.ok(fit.blocker("no_mp4", {}));
     assert.equal(videoBlocker("ready"), null);
     assert.throws(() => videoBlocker("failed"), /Could not determine/);
     assert.throws(() => videoBlocker(undefined), /Could not determine/);
@@ -208,12 +219,12 @@ describe("edited video checks", () => {
     return Buffer.concat([head, body]);
   };
   const u32 = (...values) => Buffer.concat(values.map((value) => { const out = Buffer.alloc(4); out.writeUInt32BE(value); return out; }));
-  function mp4({ seconds = 8.5, codec = "avc1", fps = 24, at = 0, width = VIDEO.width } = {}) {
+  function mp4({ seconds = 8.5, codec = "avc1", fps = 24, at = 0, width = VIDEO.width, height = VIDEO.height } = {}) {
     const ftyp = box("ftyp", Buffer.from("isom"), u32(0)), mdat = box("mdat", Buffer.alloc(4096));
     const track = (handler, entryType, samples, scale, ticks) => {
       const entry = Buffer.alloc(28 + 50);
       entry.writeUInt16BE(width, 24);
-      entry.writeUInt16BE(VIDEO.height, 26);
+      entry.writeUInt16BE(height, 26);
       return box("trak", box("mdia", box("mdhd", u32(0, 0, 0, scale, samples * ticks, 0)), box("hdlr", u32(0, 0), Buffer.from(handler), u32(0, 0, 0)),
         box("minf", box("stbl", box("stsd", u32(0, 1), box(entryType, entry)), box("stts", u32(0, 1, samples, ticks)),
           box("stsc", u32(0, 1, 1, samples, 1)), box("stsz", u32(0, 1, samples)), box("stco", u32(0, 1, ftyp.length + 8 + at))))));
@@ -247,6 +258,26 @@ describe("edited video checks", () => {
     rejects(/H\.264/, {}, { codec: "vp09" });
     rejects(/changed size/, {}, { width: 100 });
     rejects(/frames a second/, {}, { fps: 4 });
+  });
+
+  it("accepts a vertical copy, and rejects a wide one, a cut one and a report that differs from the file", () => {
+    const tall = { seconds: VIDEO.durationSec, width: 720, height: 1280 };
+    const good = { tool: "reframe-video", width: 720, height: 1280, originalWidth: VIDEO.width, originalHeight: VIDEO.height,
+      durationSec: VIDEO.durationSec, shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0 };
+    assert.equal(checkReframedVideo(good, mp4(tall)).layout, "follow");
+    const fit = { ...good, layout: "fit", wholePictureScenes: 1 };
+    assert.equal(checkReframedVideo(fit, mp4(tall), { layout: "fit" }).layout, "fit");
+    const rejects = (pattern, change, file, options) => assert.throws(() => checkReframedVideo({ ...good, ...change }, mp4({ ...tall, ...file }), options), pattern);
+    rejects(/not 720 x 1280/, {}, { width: VIDEO.width, height: VIDEO.height });
+    rejects(/reported size/, { width: 1080, height: 1920 });
+    rejects(/original's size/, { originalWidth: 270 });
+    rejects(/expected 11\.137/, {}, { seconds: 8 });
+    rejects(/expected 11\.137/, { durationSec: 8 });
+    rejects(/frames, expected/, {}, { fps: 12 });
+    rejects(/H\.264/, {}, { codec: "vp09" });
+    rejects(/expected kind/, { layout: "fit", wholePictureScenes: 1 });
+    rejects(/expected kind/, {}, {}, { layout: "fit" });
+    rejects(/scene counts/, { wholePictureScenes: 1 });
   });
 
   it("rejects a cut off file and samples outside the media data", () => {

@@ -5,7 +5,7 @@
 import { el, button, line, followWords, outputName, save, scrollSafe } from "./controls.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
-import { formatTime } from "../ui/components/clock.js";
+import { formatTenths, formatTime } from "../ui/components/clock.js";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { control, reportError } from "../ui/metrics.js";
 import { precisePieces, keptLength } from "./edit-video/cuts.js";
@@ -108,9 +108,19 @@ export function foundLine(fillers, pauses) {
   const parts = [fillers && count(fillers, "filler"), pauses && count(pauses, "long pause")].filter(Boolean);
   return parts.length ? "Found " + parts.join(" and ") + "." : "No fillers or long pauses found.";
 }
-export function changeLine(verb, { words, pauses }, seconds, noun = "word") {
+// One um is often under a second, so whole seconds can read as no change.
+// Phones have no room for the size beside the buttons, so this says both lengths.
+export function lengthLine(before, after) {
+  const was = formatTenths(before), now = formatTenths(after);
+  return was === now ? `Now ${now}.` : `Now ${now} (was ${was}).`;
+}
+export function changeLine(verb, { words, pauses }, before, after, noun = "word") {
   const what = [words && count(words, noun), pauses && count(pauses, "pause")].filter(Boolean).join(" and ");
-  return `${verb} ${what}. Your video is now ${formatTime(seconds)}.`;
+  return `${verb} ${what}. ${lengthLine(before, after)}`;
+}
+export function sizeLine(length, now) {
+  const from = formatTenths(length), to = formatTenths(now);
+  return from === to ? from : from + " → " + to;
 }
 function hintLine(review, held) {
   const touch = matchMedia("(pointer: coarse)").matches;
@@ -205,6 +215,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
     onRedo: redo,
     onSelect: choice,
   });
+  let lastLength = edits.now;
   // Fixed names and counts only, never the words.
   function edited(name, count) {
     control("edit_video." + name, { tool: "edit-video", ...(count && { count }) });
@@ -223,8 +234,8 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
     if (focused) play.focus({ preventScroll: true });
   }
   function show(verb, result, noun) {
-    apply();
-    say(edits.empty ? "Nothing left to save. Put some words back." : changeLine(verb, result, edits.now, noun));
+    const before = apply();
+    say(edits.empty ? "Nothing left to save. Put some words back." : changeLine(verb, result, before, edits.now, noun));
   }
   function undo() {
     if (edits.undo()) moved("Undone.", "undo");
@@ -234,13 +245,16 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   }
   function moved(label, name) {
     edited(name);
-    apply();
-    say(`${label} Your video is now ${formatTime(edits.now)}.`);
+    const before = apply();
+    say(`${label} ${lengthLine(before, edits.now)}`);
   }
   function apply() {
+    const before = lastLength;
+    lastLength = edits.now;
     text.paint();
     player.cut(edits.kept);
     refresh();
+    return before;
   }
 
   const clean = button("Clean up video", cleanUp, true),
@@ -282,7 +296,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
       node.disabled = list.every(piece => piece.cut);
     }
     keep.disabled = edits.empty;
-    size.textContent = length - edits.now > 0.001 ? formatTime(length) + " → " + formatTime(edits.now) : formatTime(length);
+    size.textContent = sizeLine(length, edits.now);
   }
   root.addEventListener("keydown", event => {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && /^[zy]$/i.test(event.key)) {
@@ -333,7 +347,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
       const ok = await saving;
       if (life.signal.aborted) return;
       if (ok) saved = wanted;
-      say(ok ? `${name} is ${formatTime(keptLength(JSON.parse(wanted)))} long.` : "Not saved yet. Press Save video to try again.");
+      say(ok ? `${name} is ${formatTenths(keptLength(JSON.parse(wanted)))} long.` : "Not saved yet. Press Save video to try again.");
     } catch {
       // save() has already reported why.
       if (!life.signal.aborted) say("The download was blocked. Press Save video to try again.");
@@ -357,7 +371,10 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   tools.setAttribute("aria-label", "Edit");
   tools.append(remove, back, again, keys);
   root.append(stage, deck, helpers, note, words, tools, hint);
-  hint.textContent = hintLine(pieces.filter(piece => piece.manual).length, held);
+  // Say so only when there is a second or more somebody might expect to go.
+  const ends = pieces[0]?.cutStart >= 1 || length - pieces.at(-1)?.cutEnd >= 1;
+  hint.textContent = hintLine(pieces.filter(piece => piece.manual).length, held) +
+    (ends ? " Only pauses between words are shortened." : "");
   say(foundLine(edits.fillers().length, edits.pauses().length));
   player.load(ctx.url(file));
   apply();

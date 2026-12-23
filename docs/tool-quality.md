@@ -15,8 +15,18 @@ Run these from the repository root on your working branch. Use synthetic or publ
 7. The [human review](#human-review-for-each-tool) below passes.
 8. If the tool adds or changes a model, also meet [Models](#models).
 9. If the change touches Text to Speech, run `npm run qa:voice:loop` on a clean commit. It runs the check, quick, sweep and benchmark phases and the receipt gate ([scripts/voice/loop.mjs](../scripts/voice/loop.mjs)).
+10. [Agent execution and handoff](#agent-execution-and-handoff) passes for the new tool. Repeat the affected checks when changing an existing contract.
 
 Only one Playwright run can use a port. The default is 8937 and the server is never reused. Give parallel runs their own port, for example `QA_PORT=8941 npm run qa -- ...`. Results then go to `dist/qa-8941/`.
+
+### Agent execution and handoff
+
+Test the [seven product rules](app-design.md#agent-first-product-rules) with synthetic files. Record what ran, which outputs you inspected and what remains unverified.
+
+- **Run without a UI.** Complete the job through both the CLI and local MCP. Verify the saved contents and a clear failure on invalid input. For free tools confirm local execution without credentials or a paid service.
+- **Give the agent only the goal.** In an [agent trial](agent-trials.md), omit tool names and the recipe. Verify that the agent chooses a useful sequence and the next tool opens the first tool's output unchanged. Inspect the final result. A correct recommendation alone proves discovery.
+- **Check what the agent receives.** Compare a short input with a long one. Both saved-file replies should stay small and identify the result. Check that large text or media comes back only on request. Keep paths and contents out of telemetry.
+- **Try 100 inputs under one plan.** Include one unreadable file. Interrupt the run, resume it and reconcile the results. Expect 99 valid outputs, one clear failure and no repeated decisions or overwritten successes. Correct the bad input and retry only that item.
 
 ### Models
 

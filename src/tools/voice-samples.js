@@ -11,7 +11,10 @@ let cacheFailed = false;
 // Only bundled scripts have a recording. Never send a draft or its hash.
 // Keep sentence boundaries from the original Kokoro output for seek and replay.
 export async function recordedSpeech(voice, script, count, controller) {
-  const base = assetBase + "/examples/speech/v1/";
+  // Rosie and Bruno were recorded again to keep their last words. Browsers hold these
+  // files for a year, so new audio needs a new folder. Panels already open still use v1.
+  const v2 = voice === "quick_rosie" || voice === "quick_bruno";
+  const base = assetBase + "/examples/speech/" + (v2 ? "v2/" : "v1/");
   const key = voice + "-" + script;
   let timedOut = false, stage = "network";
   const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 1800);
@@ -35,7 +38,7 @@ export async function recordedSpeech(voice, script, count, controller) {
       cacheFailed = true;
     }
     const [timings, bytes] = await Promise.all([
-      load(voice.startsWith("quick_") ? "timing.json?quick=1" : "timing.json").then(r => r.json()),
+      load(!v2 && voice.startsWith("quick_") ? "timing.json?quick=1" : "timing.json").then(r => r.json()),
       load(key + ".mp3").then(r => r.arrayBuffer()),
     ]);
     const lengths = timings[key];

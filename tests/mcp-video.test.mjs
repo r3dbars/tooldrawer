@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { videoRuntime } from "../src/worker/video-runtime.js";
+import { LOCAL_CLI_EXAMPLES } from "../src/connectors.js";
 import { canEditVideo } from "../src/tools/edit-video/support.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 
@@ -28,9 +29,31 @@ test("edit_video opens its panel and says nothing has run", async () => {
     assert.match(note, /580 MB/);
     assert.match(note, /Save video/);
     assert.match(note, /desktop browser/);
-    assert.ok(!("localCli" in rest), "no command line version to offer");
+    // An agent that follows localCli must know it can't cut the words a person chose.
+    assert.equal(rest.localCli, LOCAL_CLI_EXAMPLES["edit-video"]);
+    assert.match(note, /local command cuts ums and long pauses only\. To cut chosen words, use the panel or the browser\..*run localCli instead\.$/);
     assert.ok(result._meta.ui.resourceUri);
     assert.deepEqual((await call("open_tool", { tool_id: "edit-video" }, path)).result.structuredContent, result.structuredContent);
+  }
+});
+
+test("reframe_video names the version and browser its local command needs, and batch has a version too", async () => {
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    const { note, localCli } = (await call("reframe_video", {}, path)).result.structuredContent;
+    assert.equal(localCli, LOCAL_CLI_EXAMPLES["reframe-video"]);
+    assert.match(note, /No file has been processed yet/);
+    assert.match(note, /local command needs tooldrawer 0\.9\.0 or later and Google Chrome.*run localCli instead\.$/);
+    assert.doesNotMatch(note, /batch --help/);
+    const single = (await call("find_tool", { query: "make a wide video vertical" }, path)).result.structuredContent;
+    assert.doesNotMatch(single.note, /batch --help/);
+    // Add Captions has nothing to run locally, so its reply offers no command at all.
+    const captions = (await call("add_captions", {}, path)).result.structuredContent;
+    assert.equal(captions.localCli, undefined);
+    assert.doesNotMatch(captions.note, /localCli|npx/);
+    const found = (await call("find_tool", { query: "make a folder of wide videos vertical" }, path)).result.structuredContent;
+    assert.equal(found.readyNow[0].id, "reframe-video");
+    assert.match(found.readyNow[0].howToOpen, /0\.9\.0 or later/);
+    assert.match(found.note, /tooldrawer batch --help \(0\.9\.0 or later\)/);
   }
 });
 
@@ -43,10 +66,11 @@ test("edit_video takes no file, path or link, and never repeats one", async () =
   }
 });
 
-test("a mistaken call name gets advice with no missing command", async () => {
+test("a mistaken call name gets the hosted call and the local command", async () => {
   const { error } = await call("edit-video", {});
   assert.match(error.message, /the call is edit_video/);
-  assert.doesNotMatch(error.message, /undefined|terminal/);
+  assert.ok(error.message.endsWith("run " + LOCAL_CLI_EXAMPLES["edit-video"]), error.message);
+  assert.doesNotMatch(error.message, /undefined/);
 });
 
 test("panels may load the worker and its models, and PyPI only as data", async () => {

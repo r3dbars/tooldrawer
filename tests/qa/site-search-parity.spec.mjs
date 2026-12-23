@@ -1,4 +1,5 @@
 import { test, expect } from "./fixture.mjs";
+import { liveTools } from "./live-tools.mjs";
 
 // The first match for common phrases in the tool switcher. null means the
 // phrase is ambiguous, so any match will do.
@@ -28,7 +29,7 @@ test("@site search puts the right tool first in the switcher", async ({ page }) 
   // A job no tool does gets a plain answer above the full list, and Enter opens nothing.
   await search.fill("translate this pdf into french");
   await expect(page.locator("#drawerList h3")).toHaveText("ToolDrawer can't translate documents, text or subtitles.");
-  await expect(page.locator("button.dr-item:visible")).toHaveCount(6);
+  await expect(page.locator("button.dr-item:visible")).toHaveCount(liveTools.length);
   await search.press("Enter");
   await expect(search).toBeFocused();
   await expect(page).toHaveURL(/\/voice$/);
@@ -50,7 +51,7 @@ test("@site pressing Enter while search loads uses the final match", async ({ pa
   await page.locator("#toolSwitch").click();
   const search = page.locator("#drawerSearch");
   await search.fill("transcirbe");
-  await expect(page.locator("button.dr-item:visible")).toHaveCount(6);
+  await expect(page.locator("button.dr-item:visible")).toHaveCount(liveTools.length);
   await search.press("Enter");
   release();
   await expect(page).toHaveURL(/\/transcribe$/);

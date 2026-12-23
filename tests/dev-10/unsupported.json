@@ -13,8 +13,8 @@
   "erase the power lines from a landscape photo",
   "say it in the voice of a famous singer",
   "an ai copy of my mother's voice",
-  "burn the subtitles into my video",
-  "hardcode captions on an mp4",
+  "remove subtitles baked into my video",
+  "turn a sidecar srt into a selectable track in a movie",
   "write a caption for my beach photo",
   "add a watermark with my studio name to a photo",
   "redact names from a pdf",
@@ -23,5 +23,7 @@
   "turn a photo into a coloring page",
   "make a spreadsheet from a photo of a table",
   "read a pdf page and give me its text",
-  "translate the captions to Italian"
+  "translate the captions to Italian",
+  "vertical video to horizontal",
+  "make a vertical pdf"
 ]

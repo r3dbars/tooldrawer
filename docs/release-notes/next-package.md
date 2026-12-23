@@ -1,8 +1,19 @@
-# Next `tooldrawer` package release (draft)
+# ToolDrawer 0.9.0
 
-Draft notes for the npm release after 0.6.0. The version is not set. Some changes break scripts, so a minor bump fits. It covers the package and speech work. Changes merged from other branches may need their own lines before publishing.
+## Moving from 0.8.1
 
-## Breaking changes
+- **Make a wide video vertical.** `reframe-video` and the local MCP call `reframe_video` follow the speaker, stack two people or keep the whole frame in a vertical MP4. Use `--analyze-only` to review the sections before exporting. The two video commands need Google Chrome on the computer.
+- **Run a folder through several steps.** `batch` and `run_batch` can clean recordings and produce subtitles in one pass. Run the same job again to retry failed files. The manifest lists each result, and the first failure includes its input path so you can tell identical filenames apart.
+- **Update scripts that read saved results.** A command with `--json` and an output file now gives a short receipt. Read the saved file or request the full response with `--full`. Local MCP callers can set `full` to `true`. Look at `composition` in the JSON tool list or schema to see which formats can pass between tools.
+- **Check the cut and the timing.** The hosted editor is called Remove Fillers & Pauses. The command stays `edit-video` and makes automatic cuts only. Long silences split local subtitle cues even without punctuation. Word timing is estimated, so play the saved subtitles with the recording.
+- **Wait for file copies to finish.** The audio reader now rejects incomplete WAV sound data when the header gives a known length. A recording in another format may still play as a shorter file.
+- **Install or update.** The installer keeps existing tool limits and respects custom Copilot and Gemini configuration folders. The main ToolDrawer skill now installs alongside the eight focused skills.
+
+See the [command reference](../agent-cli.md) for the full list, limits and examples. Add Captions opens in the browser or in a supported chat panel. Local transcription can save separate SRT and VTT files.
+
+## Earlier changes for people upgrading from 0.6.0
+
+### Breaking changes
 
 - **Five commands are gone:** `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Their MCP tools (`ocr`, `redact`, `convert_image`, `image_info`, `youtube_transcript`) and Node.js exports (`extractText`, `redact`, `convertImage`, `imageInfo`, `youtubeTranscript`) are gone too. The 0.6.0 release keeps them: `npx -y tooldrawer@0.6.0 ocr scan.png`. The new release prints that command when you use an old name.
 - **Existing files are safe by default.** 0.6.0 replaced an output file without asking. A command now stops with exit code `2` unless you pass `--overwrite` (MCP: `overwrite: true`). It never writes over its own input.
@@ -13,7 +24,7 @@ Draft notes for the npm release after 0.6.0. The version is not set. Some change
 - **Output files must have the right type.** `speak -o talk.mp3` used to write a WAV under that name. It now stops with exit code `2` and names `talk.wav`. This applies to `speak`, `clean-audio` (WAV) and `cutout` (PNG), as it did to `upscale`. A path without a file type gets the right one.
 - **`segments` are now subtitle cues** of at most 84 characters and 7 seconds. Each was a whole chunk of up to 25 seconds.
 
-## New
+### New
 
 - **`tooldrawer install`** adds the local MCP server to Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It shows each change, asks first, keeps your other servers and starts the server once to check it. An older ToolDrawer entry is updated and keeps its environment. Use `--dry-run` to only look.
 - **MCP progress.** Clients that ask for progress hear from a running call about once a second, including during the first model download.
@@ -27,7 +38,7 @@ Draft notes for the npm release after 0.6.0. The version is not set. Some change
 - **A second source for models.** If `models.tooldrawer.app` is down, the CLI and the local server get the pinned file from Hugging Face. Image Upscaler already came from there and has no second source.
 - **`~/` and `file://` paths** work for input and output files, and `--json` and `--quiet` work before the command.
 
-## Fixed
+### Fixed
 
 - **Speech after a few seconds of room noise is no longer missed.** Such a recording could return an empty transcript. The website had the same fault and the same fix.
 - **A killed first run no longer blocks the next one for up to 90 seconds.** On the same computer the wait is now about 2 seconds, and a command that waits for another download says so.
@@ -43,9 +54,3 @@ Draft notes for the npm release after 0.6.0. The version is not set. Some change
 - `cache prepare` shows its downloads.
 - `clean_audio` accepts `offline` over MCP. A saved transcript returns `path`, like the other tools, and still returns `outputPath`.
 - Calling a hosted or older tool name on the local server names the right call.
-
-## Before publishing
-
-1. Set the version in `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`.
-2. Run `npm ci --prefix packages/tooldrawer`, then `node scripts/verify-local-package.mjs --release`.
-3. After publishing, update the text that describes 0.6.0 as the current package in [the CLI reference](../agent-cli.md#which-tools-are-installed).

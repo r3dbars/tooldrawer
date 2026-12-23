@@ -7,7 +7,8 @@ import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { editedProblems } from "./media.mjs";
+import { savedVideoProblems } from "./media.mjs";
+import { recordEnv } from "./encoder.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BIN = ROOT + "packages/tooldrawer/bin/tooldrawer.mjs";
@@ -53,14 +54,20 @@ export async function stdioClient(env) {
 // Runs one case on one package surface. Writes the result to <dir>/<surface><ext> and returns
 // { file, ms, problems }. Text results are written as the text itself. `problems` says what is wrong
 // with a saved video on its own, as the browser run checks its videos. The file stays for the comparison.
-export async function runPackage(c, surface, { inputs, dir, env, mcp, check = editedProblems }) {
+export async function runPackage(c, surface, { inputs, dir, env, mcp, check = savedVideoProblems }) {
   await mkdir(dir, { recursive: true });
   const input = c.input.file ? join(inputs, c.input.file) : null;
   const file = join(dir, surface + ext[c.output]);
   // Audio and pictures go next to the result; text is read from the reply.
   const out = c.output === "text" ? undefined : file;
+  if (c.encoder) env = recordEnv(env, join(dir, surface + ".encoder.json"));
+  // The recorder is loaded when a process starts, so a recorded call gets a server of its own.
+  const own = c.encoder && surface === "local-mcp" ? await stdioClient(env) : null;
   const started = performance.now();
-  const json = surface === "cli" ? await cli(c.cli({ input, out }), env, c.timeout) : await mcp.call(...c.mcp({ input, out }), c.timeout);
+  let json;
+  try {
+    json = surface === "cli" ? await cli(c.cli({ input, out }), env, c.timeout) : await (own ?? mcp).call(...c.mcp({ input, out }), c.timeout);
+  } finally { await own?.close(); }
   const ms = performance.now() - started;
   if (c.output === "text") {
     const text = c.pick(json);

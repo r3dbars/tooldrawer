@@ -1,3 +1,10 @@
+// Streamed WAVs can use a placeholder near 2 or 4 GB. For known lengths
+// compare whole frames, so an unused padding byte never counts as audio.
+export function missingWavFrames(stated, available, frameBytes) {
+  if (stated >= 0xfffff000 || (stated >= 0x7ffff000 && stated <= 0x80000000)) return false;
+  return Math.floor(available / frameBytes) < Math.floor(stated / frameBytes);
+}
+
 // The 44-byte header of a 16-bit PCM WAV that holds `bytes` of samples.
 export function wavHeader(bytes, sampleRate, channels = 1) {
   const buffer = new ArrayBuffer(44);

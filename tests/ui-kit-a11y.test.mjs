@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { formatTime } from "../src/ui/components/clock.js";
+import { formatTenths, formatTime } from "../src/ui/components/clock.js";
 import { soundButton, soundSwitch } from "../src/ui/components/header.js";
 import { ariaKeys } from "../src/ui/craft/shortcuts.js";
 
@@ -14,6 +14,10 @@ test("one media clock formats minutes and seconds", () => {
   assert.equal(formatTime(4320), "72:00");
   assert.equal(formatTime(-3), "0:00");
   assert.equal(formatTime(NaN), "0:00");
+  for (const [sec, text] of [[0, "0:00.0"], [18.925708, "0:18.9"], [59.999, "0:59.9"], [60, "1:00.0"], [0.1 + 0.2, "0:00.3"], [1799.96, "29:59.9"], [-3, "0:00.0"], [NaN, "0:00.0"]])
+    assert.equal(formatTenths(sec), text);
+  // A player beside it shows the same second.
+  for (let sec = 0; sec < 130; sec += 0.037) assert.ok(formatTenths(sec).startsWith(formatTime(sec) + "."), String(sec));
   for (const file of ["src/tools/transport.js", "src/ui/components/review.js"]) {
     assert.match(read(file), /components\/clock\.js|"\.\/clock\.js"/, file);
     assert.doesNotMatch(read(file), /padStart\(2, "0"\)/, file + " has its own clock");
@@ -42,7 +46,7 @@ test("removed outlines keep a visible keyboard focus", () => {
   const template = read("src/ui/template.html");
   assert.match(template, /:focus\{outline:none\}\n:focus-visible\{outline:2px solid/);
   assert.match(template, /\.editor:focus-visible[^{]*\{outline:2px solid/);
-  assert.match(template, /\.dr-search:focus-within\{\n  box-shadow:var\(--inset\),inset 0 0 0 1\.5px var\(--purple\);/);
+  assert.match(read("src/ui/drawer.css"), /\.dr-search:focus-within\{\n  box-shadow:var\(--inset\),inset 0 0 0 1\.5px var\(--purple\);/);
   assert.match(read("src/ui/craft/commands.css"), /#td-commands \.td-filter:focus-within \{\n  border-color: var\(--td-gold\);/);
 });
 

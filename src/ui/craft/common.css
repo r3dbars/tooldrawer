@@ -57,12 +57,6 @@ button.td-sound {
   body.standalone #app:has([data-panel="voice"]:not([hidden])) .tool-info:not(:has(> :not(.status, [hidden]))) {
     display: none;
   }
-  body.standalone:has([data-panel="voice"]:not([hidden])) .topbar {
-    margin-bottom: 4px;
-  }
-  body.standalone:has([data-panel="voice"]:not([hidden])) #app .hd {
-    padding-top: 10px;
-  }
   body.standalone #app [data-panel="voice"] .stage {
     padding-block: 6px;
   }
@@ -71,9 +65,6 @@ button.td-sound {
   }
   body.standalone #tool-guide[data-tool="voice"] {
     margin-top: 4px;
-  }
-  body.standalone:has([data-panel="voice"]:not([hidden])) .standalone-bar {
-    margin-top: 2px;
   }
 }
 @media screen and (pointer: coarse) and (max-height: 520px) {

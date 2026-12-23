@@ -103,7 +103,12 @@ export async function load(id, task) {
   }
   if (id === "rnnoise" || id === "jitsi") return denoiser(id === "jitsi");
   if (id === "espcn") return upscaler();
+  if (id === "cohere-words") {
+    const { analyze } = await import("/edit-video/analyze.js");
+    return pcm => analyze(pcm, () => {}, new AbortController().signal, { wordsOnly: true });
+  }
   if (id === "cohere-nano") return (await import("./tasks/edit-video.mjs")).editVideoAdapter();
+  if (id === "framing-planner") return (await import("./tasks/reframe-video.mjs")).reframeVideoAdapter();
   // Once per page: a fixture or grader may load a second model after the first.
   delivered ||= (installDelivery(files, self), true);
   // The audio tasks' fixtures, narrator and grader (tasks/audio.mjs) keep the page loaders they

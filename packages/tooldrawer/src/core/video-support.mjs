@@ -1,10 +1,10 @@
-// Can Google Chrome on this computer save the MP4 that Edit Video makes? Chrome
+// Can Google Chrome on this computer save the MP4 the video tools make? Chrome
 // is asked directly, because the answer depends on the encoders in that copy and
 // not only on the system: Chrome for Linux usually has no AAC encoder. It opens
 // with no window, an empty temporary profile and no way to reach the network.
 // No model and no video is involved.
-import { ToolError, unsupportedError } from "./errors.mjs";
-import { launchError } from "../tools/edit-video.mjs";
+import { unsupportedError } from "./errors.mjs";
+import { chromeLaunchError, loadChrome } from "./chrome.mjs";
 
 const PAGE = "https://localhost/"; // Answered below. Encoders need a secure address.
 const START_MS = 12_000, ASK_MS = 5000, CLOSE_MS = 3000;
@@ -34,13 +34,15 @@ async function within(ms, work) {
  * { chrome, error }. `chrome` is "ready", "missing" (not installed), "no_mp4"
  * (it has no H.264 or AAC encoder) or "failed" (it did not start or answer, so
  * nothing is known about its encoders). `error` says what to do, or is null.
- * `chromium` replaces the browser in tests.
+ * canReframeAac marks the partial case where Reframe can still copy existing
+ * AAC packets or save a silent video (src/tools/reframe-video/media.js).
+ * `tool` is the one the error should name. `chromium` replaces the browser in tests.
  */
-export async function checkVideoSupport({ signal, chromium } = {}) {
+export async function checkVideoSupport({ signal, chromium, tool = "edit-video" } = {}) {
   signal?.throwIfAborted();
   let context;
   try {
-    chromium ??= (await import("playwright-core")).chromium;
+    chromium ??= await loadChrome(tool);
     context = await chromium.launchPersistentContext("", {
       channel: "chrome", headless: true, chromiumSandbox: true, serviceWorkers: "block", timeout: START_MS,
       args: ["--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND"],
@@ -54,15 +56,16 @@ export async function checkVideoSupport({ signal, chromium } = {}) {
     })());
     signal?.throwIfAborted();
     if (found.h264 && found.aac) return { chrome: "ready", error: null };
-    const lacks = [!found.h264 && "H.264 video", !found.aac && "AAC sound"].filter(Boolean).join(" or ");
-    return { chrome: "no_mp4", error: unsupportedError(`Chrome on this computer cannot save an MP4 video: it cannot make ${lacks}.`,
-      "Run edit-video with Google Chrome on a Mac or Windows computer.") };
+    if (found.h264) {
+      const error = tool === "reframe-video" ? null : unsupportedError("Chrome cannot make new AAC sound for edit-video.",
+        "Use a Mac or Windows computer for edit-video. Here, reframe-video can copy compatible AAC audio or save a silent video.");
+      return { chrome: "no_mp4", canReframeAac: true, error };
+    }
+    return { chrome: "no_mp4", error: unsupportedError("Chrome on this computer cannot make H.264 video.",
+      "Run the video commands with Google Chrome on a Mac or Windows computer.") };
   } catch (cause) {
     signal?.throwIfAborted();
-    if (cause?.code === "ERR_MODULE_NOT_FOUND") {
-      return { chrome: "failed", error: new ToolError("The video editor is not installed completely.", { hint: "Reinstall the tooldrawer package.", cause }) };
-    }
-    const error = launchError(cause);
+    const error = chromeLaunchError(tool, cause);
     return { chrome: error.code === "unsupported" ? "missing" : "failed", error };
   } finally {
     if (context) await within(CLOSE_MS, context.close()).catch(() => {});

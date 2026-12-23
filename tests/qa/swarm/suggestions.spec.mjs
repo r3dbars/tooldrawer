@@ -4,7 +4,7 @@ import { test, expect } from "../fixture.mjs";
 // Five synthetic requests for each of 50 scenarios. Measures whether the
 // intended live tool comes first, independently of successful use.
 const cases = JSON.parse(readFileSync(new URL("../../fixtures/search-phrases.json", import.meta.url)));
-const live = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"];
+const live = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"];
 
 const items = "#drawerList button[data-tool]";
 
@@ -35,6 +35,9 @@ test("@site the switcher puts the asked-for tool first and restores the original
   const first = featuredRows.filter(row => row.matches[0] === row.expected).length;
   await info.attach("discovery.json", { contentType: "application/json", body: JSON.stringify({ first, results }) });
   expect(first).toBeGreaterThanOrEqual(88);
+  await search.fill("Burn an SRT file into my video");
+  await expect(page.locator("#drawerList h3")).toContainText("can't burn an existing SRT");
+  expect(await visible()).toEqual(initial);
   await search.fill("");
   expect(await visible()).toEqual(initial);
 });

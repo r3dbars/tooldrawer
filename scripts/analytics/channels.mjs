@@ -191,7 +191,7 @@ export function summarize(rows, { by = "channel", source, tools = false } = {}) 
 
 const toolRank = t => (WEBSITE_TOOLS.includes(t) ? WEBSITE_TOOLS.indexOf(t) : WEBSITE_TOOLS.length);
 
-// Runs for the website's six tools by channel, with a row for each tool even
+// Runs for the website's seven tools by channel, with a row for each tool even
 // when it had no runs, so a silent tool shows as zero, not as missing.
 export function websiteToolRuns(rows, opts = {}) {
   const summary = summarize(rows, { ...opts, source: "web", tools: true });

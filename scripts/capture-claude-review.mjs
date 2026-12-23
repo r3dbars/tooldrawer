@@ -66,6 +66,15 @@ const STEPS = {
   "clean-audio": sample,
   cutout: sample,
   upscale: sample,
+  async "add-captions"(panel) {
+    await button(panel, "Try a sample").click();
+    await ready(panel, 900_000);
+    await button(panel, "Highlight").click();
+    await panel.locator("video").evaluate(video => new Promise(resolve => {
+      video.onseeked = resolve;
+      video.currentTime = 1.12;
+    }));
+  },
   async "edit-video"(panel) {
     // The first run downloads about 580 MB and reads the words on the CPU.
     await button(panel, "Try a sample").click();
@@ -77,6 +86,16 @@ const STEPS = {
     const video = panel.locator(".ev-stage video.on");
     for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
       if (Date.now() > end) throw Error("the video preview has no picture");
+  },
+  async "reframe-video"(panel) {
+    // The sample's scenes were found ahead of time, so no model is downloaded here.
+    await button(panel, "Try a sample").click();
+    await ready(panel, 600_000);
+    await button(panel, "Save video").waitFor({ timeout: 600_000 });
+    // Wait for a decoded frame, or the preview is black.
+    const video = panel.locator(".rf-source");
+    for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
+      if (Date.now() > end) throw Error("the vertical preview has no picture");
   },
 };
 

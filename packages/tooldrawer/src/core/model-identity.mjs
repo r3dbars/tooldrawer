@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import originModels from "./origin-models.json" with { type: "json" };
 import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
 import videoOrigins from "../shared/edit-video-origins.json" with { type: "json" };
+import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
 
 // Which pinned model file, weight variant and library a command ran, as the
@@ -15,7 +16,7 @@ import manifest from "../shared/model-files.json" with { type: "json" };
 //                  RNNoise's weights compiled into its package, else fp32.
 //                  Edit Video's transcriber is q4
 //   runtime        <library>-<version> of the pinned inference package, or of
-//                  the browser library in Edit Video's page
+//                  the browser library in a video tool's page
 
 const LABEL = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -40,9 +41,10 @@ export const RUNTIMES = Object.freeze({
   videoChecks: "ort-1-31-1",
 });
 
-// Edit Video's models run in a browser page. Its transcriber is by far the
-// largest, so it names the run.
-const videoModels = { ...videoOrigins, ...clarityOrigin };
+// The video tools' models run in a browser page. Edit Video's transcriber is by
+// far its largest, so it names the run. For Reframe Video that is the finder of
+// people. Both pin the same speech detector.
+const videoModels = { ...reframeOrigins, ...videoOrigins, ...clarityOrigin };
 const VIDEO_VARIANTS = { "cohere-transcribe-2.0-nano-ONNX": "q4", "ced-tiny": "q8" };
 const videoLabels = (key) => ({
   model_variant: VIDEO_VARIANTS[key] ?? "fp32",

@@ -27,16 +27,19 @@ const groups = {
   "transcribe-hard": ["moonshine", "whisper"],
   "cutout-hard": ["ormbg", "modnet"],
   upscale: ["espcn"],
+  "add-captions": ["cohere-words"],
   "edit-video": ["cohere-nano"],
+  "reframe-video": ["framing-planner"],
 };
 // Tasks that download far more than the rest. `all` leaves them out: name one to run it.
-const BY_NAME = { "edit-video": "downloads about 600 MB of speech models for each repeat" };
-const BUDGET_BYTES = { "edit-video": 640e6 };
+const BY_NAME = { "add-captions": "downloads about 547 MB of speech models for each repeat", "edit-video": "downloads about 600 MB of speech models for each repeat" };
+const BUDGET_BYTES = { "add-captions": 600e6, "edit-video": 640e6 };
 // The panel's own modules, each bundled with whatever it imports, by the address the page uses.
 const PANEL_MODULES = {
   "edit-video/analyze.js": "src/tools/edit-video/analyze.js",
   "edit-video/cuts.js": "src/tools/edit-video/cuts.js",
   "edit-video/edits.js": "src/tools/edit-video/edits.js",
+  "reframe-video/planner.js": "src/tools/reframe-video/planner.js",
 };
 async function bundlePanel() {
   const { build } = await import("esbuild");
@@ -54,11 +57,12 @@ const CONTEXT = { serviceWorkers: "block", viewport: { width: 390, height: 844 }
 // A private context cannot save this tool's 423 MB encoder, so every warm run would download it
 // again. These tasks get a new, empty profile on disk for each repeat. Playwright makes it in the
 // system's temporary folder and deletes it on close. The other tasks keep a private context.
-const OWN_PROFILE = new Set(["edit-video"]);
+const OWN_PROFILE = new Set(["edit-video", "add-captions"]);
 // Text to Speech reads about three minutes of seeded passages on one CPU thread. Edit Video starts
 // its models again for each recording, as the panel does for each video.
 const DEADLINES = { ...AUDIO_DEADLINES, voice: 480000, "edit-video": 1800000 };
-const OFFLINE = new Set();
+// Reframe Video measures its planner on made-up boxes and scores, so it downloads nothing.
+const OFFLINE = new Set(["reframe-video"]);
 const NODE = {};
 // --repeat N runs the selected tasks N times in a row at one commit, each candidate in a fresh
 // browser, so every key gets N repeated score records for `npm run score -- noise build`.
@@ -81,11 +85,11 @@ if ((guard && (candidatesOnly || tasks.some(t => t !== "all" && !GUARD_TASKS.inc
   console.log("--guard scores the guard set of a hill-climb target's task instead: " + (GUARD_TASKS ?? []).join(" | "));
   process.exit(flag && flag !== "--help" ? 1 : 0);
 }
-if (tasks.includes("edit-video") && !existsSync(RUNTIME + "worker.js")) {
+if (tasks.some(t => OWN_PROFILE.has(t)) && !existsSync(RUNTIME + "worker.js")) {
   console.error("Edit Video's analysis worker is not built. Run npm run build:ui first.");
   process.exit(1);
 }
-const panelModules = tasks.includes("edit-video") ? await bundlePanel() : {};
+const panelModules = tasks.some(t => OWN_PROFILE.has(t) || t === "all" || t === "reframe-video") ? await bundlePanel() : {};
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;
@@ -122,7 +126,7 @@ async function measure(browser, row, voice, profile) {
   // A virtual loopback origin supplies only the benchmark and synthetic fixture. No listener.
   await page.route(origin + "/**", route => {
     const path = new URL(route.request().url()).pathname.slice(1);
-    const headers = row.task === "edit-video" ? ISOLATED : {};
+    const headers = OWN_PROFILE.has(row.task) ? ISOLATED : {};
     if (!path) return route.fulfill({ headers, contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
     // /verified-import.js imports this shared, side-effect-free reason mapper.
     if (path === "telemetry/fallback.js") return route.fulfill({ path: "src/telemetry/fallback.js" });
@@ -130,6 +134,7 @@ async function measure(browser, row, voice, profile) {
     // The analysis worker and its libraries, as the build wrote them. Its models come from their public hosts.
     if (/^edit-video-runtime\/[a-z0-9.-]+\.(?:m?js|wasm)$/.test(path)) return route.fulfill({ headers, path: RUNTIME + path.split("/")[1],
       contentType: path.endsWith(".wasm") ? "application/wasm" : "text/javascript" });
+    if (path === "podcast.mp3") return route.fulfill({ path: "public/examples/podcast.mp3" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
     if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });

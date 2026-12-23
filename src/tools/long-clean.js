@@ -1,5 +1,5 @@
 import { Input, BlobSource, ALL_FORMATS, AudioBufferSink, EncodedPacketSink } from "mediabunny";
-import { mixMono } from "./mono.js";
+import { mixMono, resampleMono } from "./mono.js";
 import { encodeWav } from "./encode-wav.js";
 import { keepVoice } from "./voice-mix.js";
 
@@ -32,13 +32,7 @@ async function* blocks(track, signal, limit, padding) {
   let block, rate, origin, used = 0, total = 0;
   async function convert() {
     if (rate === RATE) return block.subarray(0, used);
-    const context = new OfflineAudioContext(1, Math.max(1, Math.round(used * RATE / rate)), RATE);
-    const source = context.createBufferSource();
-    source.buffer = context.createBuffer(1, used, rate);
-    source.buffer.copyToChannel(block.subarray(0, used), 0);
-    source.connect(context.destination);
-    source.start();
-    return (await context.startRendering()).getChannelData(0);
+    return (await resampleMono(block.subarray(0, used), rate, RATE)).getChannelData(0);
   }
   for await (const { buffer, timestamp } of timedBuffers(track)) {
     signal.throwIfAborted();
@@ -138,7 +132,11 @@ export async function longClean(ctx, file, model, limit, nextTask, markFirst, co
       const out = new Float32Array(length), voice = new Float32Array(Math.ceil(length / size));
       let slice = performance.now();
       for (let i = 0; i < pcm.length + (flush ? delay : 0); i += size) {
-        for (let j = 0; j < size; j++) frame[j] = (pcm[i + j] || 0) * 32768;
+        for (let j = 0; j < size; j++) {
+          // One infinite sample in a damaged file would silence the model for the rest of it.
+          const sample = pcm[i + j] || 0;
+          frame[j] = Number.isFinite(sample) ? sample * 32768 : 0;
+        }
         const heard = state.processFrame(frame);
         if (markFirst) { markFirst(); markFirst = null; }
         const at = i + tail.length - delay;

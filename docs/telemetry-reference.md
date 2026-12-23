@@ -123,7 +123,7 @@ Read the gaps before the rates:
 * MCP discovery and activation join only within a session. A client that does not echo the signed session header gets a new session per request, so its activation rate reads low. Check `session_evidence` on `$mcp_*` events first.
 * Server activation and card activation are separate evidence. A host can offer a panel and never render it. Cards report only with a ticket, an accepted origin and basic diagnostics left on.
 * Result means a finished run, a first value or a started save. It does not prove that someone kept or read the result.
-* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. For `speak`, `session_failed` there means the float version of the voice model could not start and the run used the verified Q8 file. A run that loaded a model names it with `model_rev`, `model_variant` and `runtime` ([model-identity.mjs](../packages/tooldrawer/src/core/model-identity.mjs)): the same labels as the website for files in the shared manifest, `super-resolution-10-395472c` for Upscale, `rnnoise-weights-<version>` with variant `bundled` for Clean Audio's weights inside the RNNoise package, `cohere-transcribe-2-0-nano-onnx-772ddbc` with variant `q4` and runtime `transformers-4-4-0-next-1` for Edit Video, and `ort-node-<version>`, `tesseract-<version>` or `rnnoise-<version>` for the library. The label of the command's largest model file wins, so a tokenizer or voice file never names the run. Every row also carries cohort labels ([diagnostics.mjs](../packages/tooldrawer/src/core/diagnostics.mjs)): `arch` (`x64`, `arm64` or `other`), `node_major`, `os_major` (the kernel major from `os.release()`, so 24 on macOS 15, 6 on a current Linux and 10 on Windows) and `process`, a random UUID made once per package process, so one CLI run or one stdio MCP server's rows group together and one looping process reads as one. It is never stored or reused. A failed run also names its `stage` ([stage.mjs](../packages/tooldrawer/src/core/stage.mjs)), the step under way when it failed: `model_fetch` (model lookup and download), `model_session` (onnxruntime session), `model_infer`, `input_read`, `output`, `network` (the YouTube caption lookup) or `run` (anything else). An error keeps the step it came out of, even when steps ran side by side. All of these are optional, so older packages keep working, and the collector stores a well-formed label it does not list yet as `other`. The collector accepts a row of up to 768 bytes; the largest row a current package can send is under 600. These labels reach people only with the next package release.
+* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. For `speak`, `session_failed` there means the float version of the voice model could not start and the run used the verified Q8 file. A run that loaded a model names it with `model_rev`, `model_variant` and `runtime` ([model-identity.mjs](../packages/tooldrawer/src/core/model-identity.mjs)): the same labels as the website for files in the shared manifest, `super-resolution-10-395472c` for Upscale, `rnnoise-weights-<version>` with variant `bundled` for Clean Audio's weights inside the RNNoise package, `cohere-transcribe-2-0-nano-onnx-772ddbc` with variant `q4` and runtime `transformers-4-4-0-next-1` for Remove Fillers & Pauses, and `ort-node-<version>`, `tesseract-<version>` or `rnnoise-<version>` for the library. The label of the command's largest model file wins, so a tokenizer or voice file never names the run. Every row also carries cohort labels ([diagnostics.mjs](../packages/tooldrawer/src/core/diagnostics.mjs)): `arch` (`x64`, `arm64` or `other`), `node_major`, `os_major` (the kernel major from `os.release()`, so 24 on macOS 15, 6 on a current Linux and 10 on Windows) and `process`, a random UUID made once per package process, so one CLI run or one stdio MCP server's rows group together and one looping process reads as one. It is never stored or reused. A failed run also names its `stage` ([stage.mjs](../packages/tooldrawer/src/core/stage.mjs)), the step under way when it failed: `model_fetch` (model lookup and download), `model_session` (onnxruntime session), `model_infer`, `input_read`, `output`, `network` (the YouTube caption lookup) or `run` (anything else). An error keeps the step it came out of, even when steps ran side by side. All of these are optional, so older packages keep working, and the collector stores a well-formed label it does not list yet as `other`. The collector accepts a row of up to 768 bytes; the largest row a current package can send is under 600. These labels reach people only with the next package release.
 
 ### Return within seven days
 
@@ -412,7 +412,7 @@ One timeline per cold model load. See [Model loading](#model-loading) for each e
 | Field | Values |
 | --- | --- |
 | action | `start`, `fetch_start`, `fetch_done`, `cache_hit`, `cache_miss`, `verify_done`, `decode_done`, `session_created`, `first_infer`, `ready`, `failed`, `fallback`, `cancelled` |
-| `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `cohere`, `filler`, `marblenet_vad`, `firered_vad`, `ced`, `other` |
+| `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `cohere`, `filler`, `marblenet_vad`, `firered_vad`, `ced`, `leanscene`, `yunet`, `dfine`, `lr-asd`, `other` |
 | `backend` | `javascript`, `webgpu`, `wasm`, `webgl`, `other`; `none` only on a run that computed nothing (a cached or recorded take, or a run with no model load whose tool has no backend yet) |
 | `load` | A random UUID for this one load. Every stage of the load carries it, including a `fallback` that retries on another backend. |
 | `model_rev`, `model_variant`, `runtime` | Which pinned file, weight variant and library version the load used. See [Which model and runtime ran](#which-model-and-runtime-ran). |
@@ -444,7 +444,7 @@ Chat panel lifecycle. See [Panel lifecycle](#panel-lifecycle).
 
 ### `td_control`
 
-One event per press, committed edit or finished gesture. Detailed reports only. Basic reports reject it. The action is a control ID `<area>.<name>`. The full list is in [src/telemetry/controls/](../src/telemetry/controls/index.js), about 113 IDs.
+One event per press, committed edit or finished gesture. Detailed reports only. Basic reports reject it. The action is a control ID `<area>.<name>`. The full list is in [src/telemetry/controls/](../src/telemetry/controls/index.js), about 135 IDs.
 
 A control is sent one of two ways, never both for one gesture: a `data-td-control="<id>"` attribute, which [interaction.js](../src/ui/interaction.js) sends on a trusted click, or an explicit `control(id, data)` call. An empty `data-td-control=""` blocks a parent tag from counting the same press.
 
@@ -455,7 +455,8 @@ Allowed data: `tool`, `on`, `rate_pct` (≤ 200), `position_s`, `jump_s`, `direc
 | `voice` | [voice.js](../src/telemetry/controls/voice.js) | Text to Speech: play, pause, replay, generate, speed, scrub and seek, sentence jump, voice picker, audition, samples, edits, model, save, copy, send, device-voice fallback buttons |
 | `transcribe` | [transcribe.js](../src/telemetry/controls/transcribe.js) | Speech to Text: edit save and cancel, handoffs to Voice, Redact and Sort notes |
 | `clean_audio` | [clean_audio.js](../src/telemetry/controls/clean_audio.js) | Empty on purpose. Clean Audio presses stay in `td_audio_control`. |
-| `edit_video` | [edit_video.js](../src/telemetry/controls/edit_video.js) | Edit Video: clean up video in one step, cut, put back, remove fillers, shorten pauses, undo, redo, seek by word. `count` is how many words and pauses changed |
+| `edit_video` | [edit_video.js](../src/telemetry/controls/edit_video.js) | Remove Fillers & Pauses: clean up video in one step, cut, put back, remove fillers, shorten pauses, undo, redo, seek by word. `count` is how many words and pauses changed |
+| `reframe_video` | [reframe_video.js](../src/telemetry/controls/reframe_video.js) | Reframe Video: play, pause, speed, jump to a cut, pick a face, nudge, layout, scope, show framing, undo, redo, reset, sample, cancel, save. No counts or positions, and never who or what is in the picture |
 | `player` | [player.js](../src/telemetry/controls/player.js) | Shared audio transport: play, pause, scrub drag, seek, key seek, speed |
 | `studio` | [studio.js](../src/telemetry/controls/studio.js) | File tool shell: pick, sample, cancel, retry, start over |
 | `documents` | [documents.js](../src/telemetry/controls/documents.js) | Quote check and review player |
@@ -481,7 +482,7 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 | `ttfv_ms` | Input to value, page clock, 0 to 86,400,000 |
 | `setup_ms` | Audiobook and Listening Queue: input to the first shown step, page clock, 0 to 86,400,000 |
 | `input_kind` | `file`, `drop`, `text`, `sample`, `prefill`, `mic`, `tab`, `link`, `paste`, `other` |
-| `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input; omitted when unknown |
+| `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input, or the input waited for one already running; omitted when unknown |
 | `cache`, `transfer` | From a model load after the input. Omitted on warm values. |
 | `model_id`, `backend`, `run` | When known |
 
@@ -531,7 +532,7 @@ Values:
 * `rec_mp4`, `rec_webm`: `MediaRecorder.isTypeSupported` for the two types video export tries (`src/tools/video.js` (retired)). `rec_audio`: MediaRecorder exists, which Speech to Text and tab capture need. `canvas_stream`: `canvas.captureStream` exists.
 * `cpu_reason`, first match wins: `save_data`, `slow_net` (2G or 3G), `low_ram` (under 8 GB), `ipad`, `mobile` (Android, iPhone, iPod; the voice player may use an iPhone GPU), `linux` (Linux and ChromeOS, where Mesa GPUs garble Kokoro) from the page; `no_webgpu` (no `navigator.gpu`), `no_adapter` (null, timed out, rejected or software adapter); `gpu_failed` (the GPU run failed and retried on the CPU); `small_model` (the small voice was chosen); `cpu_only` (the model runs only on the CPU here: Moonshine, the quick voices); `policy_other` (anything else).
 
-Today the shared engine ([engine.js](../src/tools/engine.js)) records `backend` for Text to Speech, Audiobook, Speech to Text and the voice frame, which relays its choice and adapter summary to the outer page as `capability` notes. The `model_load` `fallback` for missing WebGPU now carries the calling tool and model instead of always `voice` and `kokoro`. Engines that always run on the CPU and never choose (the image, vision, Whisper and workflow workers) send no `backend` record yet; their `model_load` events already say `wasm`.
+Today the shared engine ([engine.js](../src/tools/engine.js)) records `backend` for Text to Speech, Audiobook, Speech to Text and the voice frame, which relays its choice and adapter summary to the outer page as `capability` notes. The `model_load` `fallback` for missing WebGPU now carries the calling tool and model instead of always `voice` and `kokoro`. Cutout records its choice too: `webgpu`, or `wasm` with the reason (`cpu_only` in a chat panel, where the GPU is not tried yet). Engines that always run on the CPU and never choose (the other image, vision, Whisper and workflow workers) send no `backend` record yet; their `model_load` events already say `wasm`.
 
 Why these are basic. Every value is a yes/no flag or one of at most seven bands, and the visit ID that groups them lasts 30 minutes at most, so they cannot follow a person between visits. Most flags follow from the browser and major version that basic already sends. The bands are coarse on purpose: browsers already round adapter limits into a few tiers, and the quota bands are a factor of ten wide because quota tracks free disk space. Nothing here sends an adapter's description, architecture or exact limits, an exact quota or usage, a codec list or a feature list beyond the two named features.
 
@@ -583,7 +584,7 @@ An unknown stage becomes `ui`. For model failures the engine picks the stage fro
 | Integrity and parsing | `hash_mismatch`, `size_mismatch`, `truncated`, `bad_format`, `decompress_failed`, `parse_failed` |
 | Storage | `quota_exceeded`, `cache_unavailable`, `opfs_unavailable`, `idb_failed`, `storage_blocked` |
 | Compute | `wasm_compile`, `wasm_memory`, `wasm_unsupported`, `simd_unsupported`, `threads_unsupported`, `webgpu_unavailable`, `webgpu_no_adapter`, `webgpu_device_lost`, `webgpu_oom`, `webgpu_validation`, `webgl_unavailable`, `webgl_context_lost`, `shader_compile`, `out_of_memory`, `worker_failed`, `worker_crashed`, `session_failed`, `inference_failed` |
-| Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `seek_failed`, `media_failed` |
+| Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `seek_failed`, `media_failed`, `canvas_lost` (the browser dropped a 2D canvas, as when its graphics process crashes) |
 | Host | `host_timeout`, `host_refused`, `host_unsupported`, `sandbox_blocked`, `download_blocked` |
 | Captions | `lookup_blocked`, `video_unavailable` |
 | Generic | `cancelled`, `busy`, `empty_input`, `too_large`, `permission_denied`, `security_error`, `not_supported`, `invalid_state`, `unknown` |
@@ -610,8 +611,9 @@ Where each one is sent:
 
 | Fallback | Event | Fields |
 | --- | --- | --- |
-| Download host switch in verified delivery ([delivery.js](../src/tools/delivery.js)): Voice, Speech to Text, the Whisper speech worker, Cutout, Erase, Handwriting, and Clean Audio's RNNoise module (mirror to jsDelivr) | `td_model_load` `ready` | `mirror_fallback: true`, `fallback_reason` (the first switch in the load). Voice and Speech to Text detailed run events also carry both. |
+| Download host switch in verified delivery ([delivery.js](../src/tools/delivery.js)): Voice, Speech to Text, the Whisper speech worker, Cutout, Erase, Handwriting, and Clean Audio's RNNoise module (mirror to jsDelivr) | `td_model_load` `ready` | `mirror_fallback: true`, `fallback_reason` (the first switch in the load, or why earlier loads died halfway when that made this one ask the pinned source first). Voice and Speech to Text detailed run events also carry both. |
 | GPU to CPU retry in the shared engine | `td_model_load` `fallback` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The paired `td_error` keeps `err_code`. |
+| Cutout from the GPU to the CPU ([inference.js](../src/tools/inference.js)) | `td_model_load` `fallback`, on the CPU's own `load` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The GPU's `failed` and its `td_error` have `fallback: true` and keep `err_code`. A `td_capability` `backend` record follows with `cpu_reason: gpu_failed`. |
 | Retry of a cold download the network dropped, in the shared engine | `td_model_load` `fallback` | same `backend`, `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_network` or `truncated`). The paired `td_error` has `fallback: true` and keeps `err_code`. |
 | Grab's lighter segmenter after a failed session | `td_model_load` `fallback` | `fallback: true`, `fallback_reason` (`out_of_memory` or `session_failed`) |
 | OCR's pinned language file to the library's source | `td_model_load` `fallback` | `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_*` or a bytes reason). The paired `td_error` keeps `err_code`. |
@@ -667,7 +669,7 @@ Frame errors and stall messages keep their own wording with no code. Retry and G
 
 ## Model loading
 
-Each cold load sends one `td_model_load` timeline. Warm loads send nothing. `ms` on each mark is the time since the previous mark. Stage totals carry forward:
+Each cold load sends one `td_model_load` timeline. Warm loads send nothing. On the website most loads start before the person gives any input: see [Loads that start before the input](#loads-that-start-before-the-input). `ms` on each mark is the time since the previous mark. Stage totals carry forward:
 
 | Field | Meaning |
 | --- | --- |
@@ -685,17 +687,42 @@ Do not add stages together. Work in parallel can overlap.
 | Shared engine ([engine.js](../src/tools/engine.js)) for Voice, Speech to Text and the voice frame | `kokoro`, `kitten` or `moonshine`; `webgpu` or `wasm` | `start` → `fetch_start` → `fetch_done` → `cache_hit`/`cache_miss` → `session_created` → `ready` → `first_infer` | `fetch_start` ms is worker spawn and boot. `fetch_done` includes the library import from the CDN. A GPU failure that retries on CPU sends `fallback` with `backend: wasm`, `attempt: 2` and a `gpu_*` `fallback_reason` on the same timer. A download host switch puts `mirror_fallback` and its `fallback_reason` on `ready`, also through the voice frame. A background warm-up from fully cached weights is timed but has no `first_infer`. Helper engines that split a long transcript are not timed. |
 | JavaScript Kokoro worker ([kokoro-js](../src/tools/kokoro-js/)) | `kokoro`, `javascript` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done` → `verify_done` → `decode_done` → `session_created` → `ready` → `first_infer` | Timed in the worker and forwarded unchanged. `fetch_done` carries `bytes_mb`, `status`, `cache`, `asset` and `transfer`. `verify_done` is the streaming SHA-256 time. `decode_done` is weight parsing. `session_created` is the wait for the tokenizer and dictionary. `fallback` means the WebGL 2 accelerator broke and the engine moved to CPU. Weights from the in-card retry map arrive as `cache_hit` with `transfer: cache`. A Q8 model rebuilt from cached weights is `cache_miss` with `transfer: cache`. The forwarder has its own budget of 120 per page. |
 | Kitten quick voices | `kitten`, `wasm` | `start`, `fetch_start`, `cache_hit`/`cache_miss`, `fetch_done`, `verify_done`, `session_created`, `ready`, `first_infer` | No abort signal, so no `cancelled`. |
-| Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. The load starts when a file is chosen or a recording starts, alongside reading, decoding or capture, so it has no `first_infer`. For a recording, `start` comes before `td_run_started`. |
+| Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. On the website it starts [before the input](#loads-that-start-before-the-input). Otherwise it starts when a file is chosen or a recording starts, alongside reading, decoding or capture. `first_infer` is the first job alone. For a recording, `start` comes before `td_run_started`. |
 | Visual worker (Grab, Takes, Attention, Charts, Whiteboard) | `segment`, `vision`, `detect`; `wasm` | `start` → `cache_hit` or (`cache_miss` → `fetch_start`) → `fetch_done` → `verify_done` → `session_created` → `ready` → `first_infer` | Marks also cover warm prepares. `attempt` counts loads in one worker. A worker crash or 90 s silence fails the load at the stage after the last mark. |
 | OCR (Tesseract) | `ocr`, `wasm` | `start`, `fetch_start`/`cache_hit`, `fetch_done`, `session_created`, `ready`, `first_infer` | Middle stages come from the library's status strings. If the pinned language file fails, a `td_error` with `fallback: true` and a `fallback` mark at `attempt: 2` come before the backup source. |
 | Whisper speech worker (Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio) | `whisper`, `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold workers only. Stages come from the worker's loading statuses and its first window, so `fetch_done` includes the runtime import and `session_created` has no time of its own. A cancel before `ready` sends `cancelled`. |
 | Workflow worker models | `ocr` (Handwriting), `segment` (Product Photos cutout), `translate`, `diarize`; `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Stages come from the worker's status messages, so `fetch_done` through `ready` land at once. No cache or byte information. |
-| Image, embedding and name workers ([inference.js](../src/tools/inference.js)) | `segment` (Cutout), `upscale`, `vision` (Trace, Erase), `embed` (Note Sorter, related-wording search, What Changed?, Fit This Thread), `ner` (Wrong Client Check, Private Copy); `wasm` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done`, `session_created`, `ready` together → `first_infer` | A job that spawns its worker starts the clock; a reused idle worker that still has to load starts it at its first "Loading" status and makes the run cold. `cache_hit` means every model file came from browser storage. A failure before `ready` is reported once at the worker's stage (`model_fetch` for a blocked download, `model_session` when the session cannot start). A prepared load (below) has its own timeline. |
-| Prepared loads ([warm.js](../src/tools/warm.js), `prepareModel`) for the image, embedding, name, Whisper and workflow workers | As the worker type; `wasm` | `start` → `cache_hit` → `session_created` → `ready` → `first_infer`, sent together when the worker reports | A preparation reads only cached weights while the tool is open. It sends nothing until the worker says how it went, and nothing at all when the model was not cached. `session_created` carries the whole preparation time. The first result of the job that claims the worker marks `first_infer` on the same `load`. A preparation that fails (the library, a cache read, the session) sends `failed` and a `td_error` at its stage with `fallback: true`, and the worker is dropped, so the next job starts a fresh one instead of stalling on a broken one. A parked worker that crashes or posts a message the page cannot read is a `worker` error (`worker_crashed`, `worker_failed`) with its `tool` and `model_id` and `fallback: true`. |
+| Image, embedding and name workers ([inference.js](../src/tools/inference.js)) | `segment` (Cutout), `upscale`, `vision` (Trace, Erase), `embed` (Note Sorter, related-wording search, What Changed?, Fit This Thread), `ner` (Wrong Client Check, Private Copy); `wasm`, or `webgpu` for Cutout on the website where the computer has a real GPU ([cutout-gpu.js](../src/tools/cutout-gpu.js)) | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done`, `session_created`, `ready` together → `first_infer` | A job that spawns its worker starts the clock; a reused idle worker that still has to load starts it at its first "Loading" status and makes the run cold. `cache_hit` means every model file came from browser storage. A failure before `ready` is reported once at the worker's stage (`model_fetch` for a blocked download, `model_session` when the session cannot start). A Cutout load that fails on the GPU ends with `failed` and `fallback: true`. The CPU then has its own `load`, with a `fallback` mark after `start`. The GPU load checks one test picture before `ready`, inside `fetch_ms`. A prepared load (below) has its own timeline. |
+| Prepared loads ([warm.js](../src/tools/warm.js), `prepareModel`) for the image, embedding, name, Whisper and workflow workers | As the worker type; `wasm` | `start` → `cache_hit` → `session_created` → `ready` → `first_infer`, sent together when the worker reports | Chat panels only for Cutout and Upscale; the website uses [the load below](#loads-that-start-before-the-input). A preparation reads only cached weights while the tool is open. It sends nothing until the worker says how it went, and nothing at all when the model was not cached. `session_created` carries the whole preparation time. The first result of the job that claims the worker marks `first_infer` on the same `load`. A preparation that fails (the library, a cache read, the session) sends `failed` and a `td_error` at its stage with `fallback: true`, and the worker is dropped, so the next job starts a fresh one instead of stalling on a broken one. A parked worker that crashes or posts a message the page cannot read is a `worker` error (`worker_crashed`, `worker_failed`) with its `tool` and `model_id` and `fallback: true`. |
 | Blur Faces (BlazeFace) | `detect`, `wasm` | `start`, `fetch_start`, `fetch_done`, `session_created`, `ready`, `first_infer` | Main thread. |
-| Denoiser (Clean Audio) | `denoise`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` | `fetch_done` is the module download from the model mirror and its import. A switch to the jsDelivr copy puts `mirror_fallback` and `fallback_reason` on `ready`. `session_created` is Wasm compile and instantiate. `first_infer` comes from a separate timer around the first frame, so it has no `load_ms`. |
+| Denoiser (Clean Audio) | `denoise`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` | `fetch_done` is the module download from the model mirror and its import. A switch to the jsDelivr copy puts `mirror_fallback` and `fallback_reason` on `ready`. `session_created` is Wasm compile and instantiate. `first_infer` comes from a separate timer around the first frame, so it has no `load_ms`. On the website the module is also saved on the device, but no `cache_hit` or `cache_miss` is sent. The faster denoiser layer has no label of its own: it runs where the visit's `td_capability` snapshot has `wasm_simd: true`. |
 | YAMNet (Find Sound) | `yamnet`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the runtime, Wasm files and weights (`bytes_mb: 4`). `first_infer` is the first 1 s frame. |
 | Face Landmarker (sticker) | `vision`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the bundle, Wasm and the 3.6 MB task file. |
+
+### Loads that start before the input
+
+A website tool loads its model when it opens. With no copy on this device it downloads one. With a saved copy it reads that and downloads nothing, so the load has `cache_hit`. Data Saver, 2G and 3G stop both. A remembered Cancel or Delete stops only the download. Speech to Text and Text to Speech do not read a saved copy early on phones, tablets, touch screens or with less than 8 GB of memory, and Text to Speech does so only for the Kokoro voices. Pressing Choose on a computer loads the model if opening did not, for example after a failed load or a cancelled job. Chat panels never download early.
+
+An early load is an ordinary timeline with these differences:
+
+* It has no `run`, and no `td_run_started`, `td_ttfv` or `td_run_finished` goes with it. Only the visit's `td_capability` records may, where the tool picks a backend. A visit whose only model events are a load never used the tool. Do not count loads as use or activation.
+* A job that starts during the load waits for it. There is still one `load`, the job's `td_ttfv` and `td_run_finished` name it, and both say `warm: false`. A job that starts after the load has `warm: true` on its `td_ttfv`.
+* Cancel in the model line, or opening another tool, ends the load with `cancelled` and no error. The next job sends a new `load`.
+* A saved copy that turns out to be damaged or incomplete ends the load of a drawer with `cancelled`. Nothing downloads until Choose or a file.
+* A failed early load of a drawer has `fallback: true`, also on its `td_error`, because the job tries again. If that fails too, the job's own `failed` has no `fallback`.
+* A failed early load of Speech to Text or Text to Speech has no `fallback`, though the next job tries again. A model `td_error` with no `run` was early.
+* Speech rendered before Play sends no run, first value or playback until Play. It does mark the load's `first_infer`. The run's `compute_ms` counts it, and its `first_ms` is near 0.
+
+How long people waited, and what the early start saved, comes from existing fields. Join `td_ttfv` to `td_model_load` on `view_id` and `load`. All times are `elapsed_ms`, one clock per page:
+
+| Question | Answer |
+| --- | --- |
+| When did the person give the input? | `ttfv.elapsed_ms - ttfv.ttfv_ms` = `input` |
+| Did the load start early? | `start.elapsed_ms < input` |
+| How long did they still wait for the model? | `max(0, ready.elapsed_ms - input)` |
+| How much of the load was hidden? | `min(ready.elapsed_ms, input) - start.elapsed_ms` |
+
+Compare `ttfv_ms` between early and late loads with the same `model_id`, `backend`, `cache` and `device_class`. Late loads come from slower connections and people who pressed Cancel, and Data Saver also keeps Cutout on the CPU, so the hidden time is the fairer measure.
 
 ### Which model and runtime ran
 
@@ -721,13 +748,15 @@ The precision of a file whose name does not state it was read from the file once
 | Shared engine, Moonshine | Moonshine | `q8` | `transformers-4-3-2` |
 | Shared engine and forwarded records, Kitten | Kitten Nano 0.8 int8 or Nano 0.2 (the worker's record says which) | `q8` | `ort-1-22-0` |
 | JavaScript Kokoro and Moonshine workers | Kokoro, Moonshine | `q8` | `tooldrawer-js` |
-| Whisper speech worker, Cutout | Whisper, ormbg | `q8` | `transformers-4-3-2` |
+| Whisper speech worker, Cutout on the CPU | Whisper, ormbg | `q8` | `transformers-4-3-2` |
+| Cutout on the GPU | ormbg | `fp16`, or `fp32` on a GPU without `shader-f16`. The same `q8` file downloads and the worker widens it, so this is what ran, not what was downloaded. | `ort-1-31-0-dev-20260914` |
 | Workflow models (Handwriting, Product Photos cutout, translate, diarize) | TrOCR, ormbg, opus-mt-es-en, pyannote-segmentation-3.0 | `q8` | `transformers-4-3-2` |
 | Note Sorter and related-wording search (`cluster`) | bge-micro-v2 | `q8` | `ort-1-23-2` |
 | What Changed? (`compare`) | all-MiniLM-L6-v2 | `q8` | `ort-1-23-2` |
 | Fit This Thread | granite-embedding-30m-english | `q8` | `ort-1-23-2` |
 | Wrong Client Check, Private Copy | ettin-32m-nemotron-pii | `fp16` | `ort-1-23-2` |
-| Upscale, Trace | super-resolution-10, teed | `fp32` | `ort-1-23-2` |
+| Upscale on the website | realesr-general-x4v3 | `fp32` | `ort-1-31-0-dev-20260914` on the GPU, `ort-1-23-2` on the CPU |
+| Upscale in chat panels, Trace | super-resolution-10, teed | `fp32` | `ort-1-23-2` |
 | Erase | migan | `fp32`, or `compact` when the worker read the decoded compact file | `ort-1-23-2` |
 | Visual worker: Grab | EdgeTAM; MagicTouch after a `fallback` | `mixed` (FP16 encoder, Q4F16 decoder); MagicTouch `q8` | `ort-1-23-2`; MagicTouch `mediapipe-vision-1-4-0` |
 | Visual worker: Takes | Gesture Recognizer | `fp16` | `mediapipe-vision-1-4-0` |
@@ -737,8 +766,9 @@ The precision of a file whose name does not state it was read from the file once
 | Blur Faces | BlazeFace short range | `fp16` | `mediapipe-vision-0-10-21` |
 | Face Landmarker (Dumpling) | Face Landmarker | `fp16` | `mediapipe-vision-0-10-21` |
 | YAMNet | YAMNet | `fp32` | `mediapipe-audio-0-10-21` |
-| Edit Video, words | Cohere Transcribe 2 Nano | `q4` | `transformers-4-4-0-next-1`, built from a pinned commit |
-| Edit Video, sound checks | filler-detector, silero-vad, marblenet-vad, firered-vad, pyannote-segmentation-3.0, and the two sound preprocessors from onnx-asr; ced-tiny | `fp32`; ced-tiny `q8` | `ort-1-31-1` |
+| Remove Fillers & Pauses, words | Cohere Transcribe 2 Nano | `q4` | `transformers-4-4-0-next-1`, built from a pinned commit |
+| Remove Fillers & Pauses, sound checks | filler-detector, silero-vad, marblenet-vad, firered-vad, pyannote-segmentation-3.0, and the two sound preprocessors from onnx-asr; ced-tiny | `fp32`; ced-tiny `q8` | `ort-1-31-1` |
+| Reframe Video | dfine-nano-coco, leanscene, face-detection-yunet-2026may, lr-asd-talkset, silero-vad | `fp32` | `ort-1-31-1` |
 | Denoiser | `rnnoise-weights-2025-1-5` | `bundled` | `rnnoise-2025-1-5` |
 
 The Erase worker tells the page whether the graph it opened was the decoded compact file. A cache entry saved by this build records which file it holds. An entry saved by an older build is hashed once and compared with the compact file's decoded SHA-256.
@@ -755,14 +785,23 @@ Related errors outside the timeline:
 * Worker messages that cannot be read (`messageerror`): the job fails at once with `worker_failed` at stage `worker`, instead of waiting out the 90 or 120 second stall timer. Image, embedding, name, Whisper and visual workers, and the shared engine.
 * WebGPU device lost: the shared engine watches each device the model library asks for during a GPU load. A lost device fails the load (`model_session`) or the job in progress (`model_infer`) at once with `webgpu_device_lost`, and the CPU retry follows as for any GPU failure, so the error has `fallback: true` when the retry runs. A device lost while idle fails the next job the same way.
 * Cancels and skipped uncached downloads are never errors.
-* Edit Video: its worker posts fixed notes and the page reports them ([loads.js](../src/tools/edit-video/loads.js)). The transcriber has the full timeline. Each sound check has only `start` and `ready` (with `cache`), when its session is made, and a run keeps the transcriber as its model and load. A sound check that cannot download adds `start` and `failed`. Browser storage failures are sent once per kind per job. Failures to read the video are `input_decode` or `input_read`, and failures to save it are `export`.
+* Remove Fillers & Pauses: its worker posts fixed notes and the page reports them ([loads.js](../src/tools/edit-video/loads.js)). The transcriber has the full timeline. Each sound check has only `start` and `ready` (with `cache`), when its session is made, and a run keeps the transcriber as its model and load. A sound check that cannot download adds `start` and `failed`. Browser storage failures are sent once per kind per job. Failures to read the video are `input_decode` or `input_read`, and failures to save it are `export`.
+* Reframe Video: the same arrangement ([loads.js](../src/tools/reframe-video/loads.js)). D-FINE Nano has the main timeline because it is most of the download, and the other models are helpers. If the speaker check fails, the job goes on without it and the error has `fallback: true`.
+  * Two workers can load the same model. That is one load, and each stage is sent once.
+  * Each load has the backend its model ran on. Only D-FINE Nano and LR-ASD can say `webgpu`. When one leaves the GPU, its error has `backend: webgpu` and `fallback: true`: `model_session` while it was loading, `model_infer` after that. If it was still loading, a `fallback` with a [GPU reason](#fallback-reasons) comes first and the load goes on as `wasm`.
+  * A failed job starts again once, in one worker on the CPU. The first try's error has `fallback: true`, its unfinished loads end as `cancelled`, and the second try has loads of its own. If the cause was a lost GPU, which the model has already reported as `webgpu_device_lost`, it is not sent again.
+  * A lost canvas is `input_decode` with `canvas_lost`, because it spoils the pictures and not a model.
 
 Known gaps:
 
 * The shared engine never marks `verify_done` or `decode_done`. Delivery verifies while streaming.
 * Forwarded worker notes in the shared engine carry main-thread arrival time.
 * There is no worker spawn stage. It shows as the `ms` of `fetch_start`.
-* Shared-engine warm-ups (Voice, Speech to Text) have no `first_infer`. Prepared loads of the other workers do.
+* `first_infer_ms` of an early or prepared Cutout or Upscale load counts from the start of the first job. Releases up to 0.7.0 counted from `ready`, so there it includes the time the person spent finding a file.
+* When Cutout moves from the GPU to the CPU, the CPU's load says `cache_miss` although it reuses the saved weights: two config files of 310 bytes in all still download.
+* A load with a `start` and no ending was cut off when the page closed. `cancelled` is marked too late to be sent then.
+* Cancel in the model line and opening another tool both read as `cancelled`. Detailed reports have no control for Cancel, only an unnamed button press.
+* Delete in the model line sends the same `app.clear_cache` control and `cache_clear` action as clearing every model, in detailed reports only.
 * The reason a WebGPU device was lost (`destroyed` or `unknown`) is not sent; only the code and stage are.
 * `face` and `handwriting` are in the vocabulary but unused. Face Landmarker reports `vision`, and Handwriting reports `ocr`, shared with Tesseract; `model_rev` tells them apart.
 * Native fetch integrity in cards without Web Crypto cannot tell an integrity failure from a network failure. Both read as `fetch_failed`.
@@ -770,7 +809,7 @@ Known gaps:
 * A Kokoro model read from browser storage (`compact: cached`) keeps its dtype variant, since storage can hold either file.
 * The tokenizer library that the embedding and name workers load (`@huggingface/tokenizers`) and the JavaScript Kokoro's dictionary are not named; `runtime` names the library that runs the model.
 * The local CLI (`packages/tooldrawer`) sends `tooldrawer_local_run`, not `td_model_load`, so it has no load stages. Its row names the model with the same `model_rev`, `model_variant` and `runtime` labels.
-* Local Edit Video (`edit-video`, `edit_video`) sends that one row and nothing else. Chrome runs the editor in a page that can reach only the command's own local server, and the page has no reports of its own. Node looks up and downloads the models, so `hits`, `attempts`, `bytes` and `download_ms` count them as for any command. Files download side by side and `download_ms` adds up each one, so it can be longer than `ms`. The page answers a failure with a fixed code, and the row takes its `stage` from that code: `decode_failed` and `too_large` are `input_read`, `session_failed`, `wasm_compile` and `wasm_unsupported` are `model_session`, `inference_failed` is `model_infer`, `encode_failed` is `output`, and any other is `run`. How long the video is and what was cut are never sent.
+* Local Remove Fillers & Pauses (`edit-video`, `edit_video`) sends that one row and nothing else. Chrome runs the editor in a page that can reach only the command's own local server, and the page has no reports of its own. Node looks up and downloads the models, so `hits`, `attempts`, `bytes` and `download_ms` count them as for any command. Files download side by side and `download_ms` adds up each one, so it can be longer than `ms`. The page answers a failure with a fixed code, and the row takes its `stage` from that code: `decode_failed` and `too_large` are `input_read`, `session_failed`, `wasm_compile` and `wasm_unsupported` are `model_session`, `inference_failed` is `model_infer`, `encode_failed` is `output`, and any other is `run`. How long the video is and what was cut are never sent.
 
 ## Panel lifecycle
 
@@ -847,7 +886,7 @@ Known gaps:
 
 * Device-voice fallback and the restricted in-card audition do not report a first value.
 * A drawer's first shown result can be a question step, such as choosing a column. It still counts.
-* `warm` for drawers depends on model timers or the drawer's own flag. Every `infer()` job type now has a load timer. A job that has to load a model is never warm, even on a reused worker.
+* `warm` for drawers depends on model timers or the drawer's own flag. Every `infer()` job type now has a load timer. A job that has to load a model, or waits for an early load to finish, is never warm, even on a reused worker.
 * On the iPhone native queue in Grok, only stalls count as gaps. There is no phrase-join timing.
 
 ## See your own sessions

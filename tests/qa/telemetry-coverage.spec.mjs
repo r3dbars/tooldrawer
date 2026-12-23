@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { cardHost } from "./coverage-card.mjs";
 import { cleanUp, savedLength, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE } from "./helpers/video.mjs";
+import { reframeReady, REFRAME_READY, REFRAME_SAVE, WIDE_CLIP } from "./helpers/reframe.mjs";
 import { readFile } from "node:fs/promises";
 import { serveModels, routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
 import { cardTools, judgeCard, judgeWeb, pickTools, report, settledWeb, writeMatrix, writeScores } from "../../scripts/qa/telemetry-coverage.mjs";
@@ -37,7 +38,7 @@ async function drawerReady(root, timeout = 240_000) {
 }
 
 // Time each tool may take. Edit Video can download about 580 MB and reads the words on the CPU.
-const TOOL_MS = { "edit-video": EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000 };
+const TOOL_MS = { "add-captions": EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000, "edit-video": EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000, "reframe-video": REFRAME_READY + REFRAME_SAVE + 120_000 };
 const budget = TOOLS.reduce((sum, t) => sum + (TOOL_MS[t.id] ?? 360_000), 60_000);
 
 // How to run each tool's own sample. Drawers share one path; the rest have their own page.
@@ -69,12 +70,28 @@ const FLOWS = {
     await expect(page.locator("#tx-output")).toContainText(/\w{4,}/, { timeout: 240_000 });
   },
   // Saving encodes the video in a second run, which must report its own start and ending.
+  async "add-captions"(page) {
+    const root = await drawer(page, "add-captions", EDIT_VIDEO_READY);
+    await button(root, "Save video").click();
+    if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
+    await expect(root.locator(".cc-note")).toContainText("ready", { timeout: EDIT_VIDEO_SAVE });
+  },
   async "edit-video"(page) {
     const root = await drawer(page, "edit-video", EDIT_VIDEO_READY);
     await cleanUp(root);
     await button(root, "Save video").click();
     if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
     await savedLength(root);
+  },
+  // Its sample opens without the models, so a wide clip from the site's own examples runs them.
+  async "reframe-video"(page) {
+    if (!CARD) await page.goto("/reframe-video");
+    const root = panelOf(page, "reframe-video");
+    await root.locator("input[type=file]").setInputFiles(WIDE_CLIP);
+    await reframeReady(root);
+    await button(root, "Save video").click();
+    if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: REFRAME_SAVE });
+    await expect(root.locator(".rf-note")).toHaveText(/ is \d+:\d\d long\.$/, { timeout: REFRAME_SAVE });
   },
 };
 

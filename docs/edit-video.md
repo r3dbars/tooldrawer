@@ -1,10 +1,10 @@
 # Cut words out of a video
 
-You have a recorded interview. You want it without the ums, the long silences and the answer that went nowhere. [Edit Video](https://tooldrawer.app/edit-video) turns the speech into a transcript. Delete words there and the picture and sound go with them. You check the cuts by playing them and leave with a new video file.
+You have a recorded interview. You want it without the ums, the long silences and the answer that went nowhere. [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) turns the speech into a transcript. Delete words there and the picture and sound go with them. You check the cuts by playing them and leave with a new video file.
 
 If you only want the ums and long pauses gone, **Clean up video** does that in one press. A local agent can [do the same to a file](#clean-up-a-file-from-an-agent-or-terminal).
 
-Use Chrome on a computer. Choose an English MP4, MOV or WebM up to 30 minutes long. The first use downloads about 580 MB of model files. The models run on the processor, so a long video takes a while. Keep the tab open.
+Use Chrome on a computer. Choose an English MP4, MOV or WebM up to 30 minutes long. If a copy or download stopped early, it usually says the end of the video is missing instead of saving a shorter one. Copy or download the file again. The first use downloads about 580 MB of model files. The models run on the processor, so a long video takes a while. Keep the tab open.
 
 ## Edit a video
 
@@ -19,16 +19,18 @@ The sample says “Quick update before Friday. The launch is still on track, um,
 ## What it leaves for you
 
 - The transcript can miss or mishear a word. Check names and numbers against the sound.
+- It leaves the start and end alone. **Clean up video** and **Shorten pauses** only cut between words. Anything before the first word or after the last stays, even if it is quiet, because it may be an intro, music or a shot you want. To shorten it, trim the video in another app.
 - Some ums stay in. The tool leaves a sound alone if cutting it could damage a word, or if two people talk at once.
 - It checks pauses for laughter. Shorten pauses skips gaps marked **review** when it detects a picture change or cannot check the picture. Delete it yourself if you don't need it.
 - Saving encodes the picture and sound again. Compare fine detail with the original.
 - It only removes parts. It does not add captions, music or new footage. For subtitles, save the video first and [make an SRT file](https://tooldrawer.app/local-subtitles) from it, so the times match the edit.
+- It keeps the picture's shape. For a 9:16 copy, save the edit first and open that file in [Reframe Video](reframe-video.md).
 
 ## Clean up a file from an agent or terminal
 
 `edit-video` makes the same two cuts as **Clean up video** and saves an MP4. A local agent calls it as `edit_video` and can pass the result to `transcribe` for a separate SRT file. It never draws captions on the picture. There is no transcript to edit here, so use the browser when you want to choose the words.
 
-It is not in the published npm package yet. [Set it up from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) on a Mac or Windows computer with Google Chrome and H.264 and AAC encoding. The editor re-encodes the MP4, so large or HDR videos can change size or color range.
+It needs tooldrawer 0.8.0 or later from npm. [Run it](agent-cli.md#remove-fillers-and-pauses-locally) on a Mac or Windows computer with Google Chrome and H.264 and AAC encoding. The editor re-encodes the MP4, so large or HDR videos can change size or color range.
 
 The hosted `edit_video` call in Claude and ChatGPT is different. It opens the editor described above, and the person chooses the video there.
 

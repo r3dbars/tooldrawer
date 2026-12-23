@@ -37,7 +37,7 @@ import {
   upsample2x,
 } from "./checks.mjs";
 import { makeEditVideo } from "./make-edit-video.mjs";
-import { VIDEO, parseMp4, checkEditedVideo, checkEditedWords, videoBlocker } from "./video.mjs";
+import { VIDEO, parseMp4, checkEditedVideo, checkEditedWords, checkReframedVideo, videoBlocker } from "./video.mjs";
 
 // The tools every release must keep. More may be added.
 export const REQUIRED_TOOLS = Object.freeze([
@@ -47,6 +47,7 @@ export const REQUIRED_TOOLS = Object.freeze([
   "upscale",
   "clean_audio",
   "edit_video",
+  "reframe_video",
 ]);
 
 const KITE = "The red kite sailed over the dunes.";
@@ -214,7 +215,7 @@ export const FIXTURES = Object.freeze([
     async cli(ctx) {
       assert.ok(ctx.state.kite, "speak must run first");
       const out = path.join(ctx.dir, "kite.srt");
-      const { json, ms } = await ctx.cli(["transcribe", ctx.state.kite.path, "--format", "srt", "-o", out, "--offline", "--json"], { budget: "transcribe.cli" });
+      const { json, ms } = await ctx.cli(["transcribe", ctx.state.kite.path, "--format", "srt", "-o", out, "--offline", "--json", "--full"], { budget: "transcribe.cli" });
       assert.equal(json.tool, "transcribe");
       assert.match(json.text, /kite/i, `Transcript missed "kite": ${json.text}`);
       assert.match(json.text, /dunes/i, `Transcript missed "dunes": ${json.text}`);
@@ -229,7 +230,7 @@ export const FIXTURES = Object.freeze([
     async mcp(ctx) {
       assert.ok(ctx.state.mcpKite, "MCP speak must run first");
       const out = path.join(ctx.dir, "mcp-kite.vtt");
-      const { data } = await ctx.mcp("transcribe", { inputPath: ctx.state.mcpKite, format: "vtt", outputPath: out, offline: true });
+      const { data } = await ctx.mcp("transcribe", { inputPath: ctx.state.mcpKite, format: "vtt", outputPath: out, offline: true, full: true });
       assert.match(data.text, /kite/i, `Transcript missed "kite": ${data.text}`);
       const saved = await readFile(out, "utf8");
       assert.match(saved, /^WEBVTT/);
@@ -423,6 +424,69 @@ export const FIXTURES = Object.freeze([
       assertResourceLink(second, "video/mp4");
       await assertInputKept(ctx);
       return { both, fillersOnly };
+    },
+  },
+  {
+    cliName: "reframe-video",
+    mcpName: "reframe_video",
+    dependsOnModels: true,
+    // The fixture contains compatible AAC. Test actual exports even when the
+    // platform cannot encode replacement audio for the cleanup tool.
+    blocker: (chrome, video) => chrome === "no_mp4" && video?.canReframeAac ? null : videoBlocker(chrome),
+    async refusal(ctx, { says }) {
+      const out = path.join(ctx.dir, "refused-vertical.mp4");
+      const { json } = await ctx.cli(["reframe-video", await updateMp4(ctx), "-o", out, "--mode", "fit", "--offline", "--json"], { expectExit: 4 });
+      assert.equal(json.error.code, "unsupported");
+      assert.match(`${json.error.message} ${json.error.hint}`, says, "The error does not say what is missing");
+      assert.ok(!existsSync(out), "A refused video left an output file");
+    },
+    // Opens Chrome before it needs a model.
+    offlineMiss: async (ctx) => ["reframe-video", await updateMp4(ctx), "-o", path.join(ctx.dir, "never-vertical.mp4"), "--offline", "--json"],
+    // Refused before Chrome opens, so this runs everywhere.
+    async offline(ctx) {
+      const input = await updateMp4(ctx);
+      const refuse = async (args, message) => {
+        const { json } = await ctx.cli(["reframe-video", ...args, "--offline", "--json"], { expectExit: 2 });
+        assert.equal(json.error.code, "invalid_input");
+        assert.match(json.error.message, message);
+      };
+      await refuse([input, "--mode", "wide"], /unknown mode/i);
+      await refuse([input, "-o", input, "--overwrite"], /./);
+      await refuse([path.join(ctx.dir, "no-such-video.mp4")], /./);
+      const taken = path.join(ctx.dir, "taken-vertical.mp4");
+      await writeFile(taken, "keep me");
+      await refuse([input, "-o", taken], /exists/i);
+      assert.equal(await readFile(taken, "utf8"), "keep me", "An existing file was replaced without --overwrite");
+      assert.ok(!existsSync(path.join(ctx.dir, "never-vertical.mp4")), "A failed run left an output file");
+      await assertInputKept(ctx);
+    },
+    async cli(ctx) {
+      const input = await updateMp4(ctx), run = { timeoutMs: VIDEO_TIMEOUT_MS };
+      const out = path.join(ctx.dir, "update-tall.mp4");
+      const { json } = await ctx.cli(["reframe-video", input, "-o", out, "--offline", "--json"], { ...run, budget: "reframe-video.cli" });
+      const follow = checkReframedVideo(json, await readWritten(json, out));
+
+      const whole = path.join(ctx.dir, "update-whole.mp4");
+      const kept = await ctx.cli(["reframe-video", input, "--mode", "fit", "-o", whole, "--offline", "--json"], run);
+      const fit = checkReframedVideo(kept.json, await readWritten(kept.json, whole), { layout: "fit" });
+      assert.notEqual(json.sha256, kept.json.sha256, "Both modes saved the same picture");
+      await assertInputKept(ctx);
+      return { follow, fit };
+    },
+    async mcp(ctx) {
+      const input = await updateMp4(ctx);
+      const options = { timeoutMs: VIDEO_TIMEOUT_MS };
+      // No outputPath and no mode: follows the speaker, saved beside the input.
+      const first = await ctx.mcp("reframe_video", { inputPath: input, offline: true }, options);
+      const follow = checkReframedVideo(first.data, await readWritten(first.data, path.join(ctx.dir, "update-vertical.mp4")));
+      assertResourceLink(first, "video/mp4");
+
+      const out = path.join(ctx.dir, "mcp-whole.mp4");
+      const second = await ctx.mcp("reframe_video", { inputPath: input, outputPath: out, mode: "fit", offline: true }, options);
+      const fit = checkReframedVideo(second.data, await readWritten(second.data, out), { layout: "fit" });
+      assertResourceLink(second, "video/mp4");
+      await assertInputKept(ctx);
+      return { follow, fit };
     },
   },
 ]);

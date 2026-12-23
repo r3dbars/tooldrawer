@@ -4,6 +4,7 @@ export { upscale } from "./tools/upscale.mjs";
 export { cutout } from "./tools/cutout.mjs";
 export { cleanAudio } from "./tools/clean-audio.mjs";
 export { editVideo } from "./tools/edit-video.mjs";
+export { reframeVideo } from "./tools/reframe-video.mjs";
 export { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 export { runCli } from "./cli.mjs";
 export { createMcpServer, startMcpServer } from "./mcp-server.mjs";

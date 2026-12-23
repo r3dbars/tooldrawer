@@ -43,13 +43,43 @@ function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [], 
   };
 }
 const allCached = async (key, file) => ({ path: "/cache/" + key + "/" + file, sha256: "a", source: "cache" });
+// Reframe Video keeps its files in a folder of its own, so it reports them itself.
+const reframeStatus = (cached) => async () => ({ files: Array.from({ length: 6 }, (_, i) => ({ name: "m/" + i, bytes: 5e6, cached })) });
 const options = (over = {}) => ({
-  version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached,
+  version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached, reframeStatus: reframeStatus(true),
   nodeVersion: "22.3.0", platform: "darwin", arch: "arm64", site: "https://example.com",
   checkVideo: async () => ({ chrome: "ready", error: null }), ...over,
 });
 
 describe("doctor checks", () => {
+  it("marks a QA status check only on ToolDrawer's own site", async t => {
+    const saved = {...process.env};
+    process.env.TOOLDRAWER_DIAGNOSTICS = "1";
+    t.after(() => {
+      for (const key of ["TOOLDRAWER_QA_RUN", "TOOLDRAWER_DIAGNOSTICS"]) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    });
+    const response = fakeFetch();
+    for (const site of ["https://tooldrawer.app", "https://example.com"]) {
+      for (const id of ["abcd123456", "invalid probe"]) {
+        process.env.TOOLDRAWER_QA_RUN = id;
+        const seen = [];
+        await runDoctor(options({site, fetch: (url, init) => {
+          seen.push([String(url), new Headers(init?.headers)]);
+          return response(url, init);
+        }}));
+        assert.equal(seen.length, 3);
+        for (const [url, headers] of seen) {
+          const own = url === "https://tooldrawer.app/api/status";
+          assert.equal(headers.get("X-ToolDrawer-Probe"), own ? "audit" : null);
+          assert.equal(headers.get("X-ToolDrawer-QA-Run"), own && id === "abcd123456" ? id : null);
+        }
+      }
+    }
+  });
+
   it("reports ready when every check passes", async () => {
     const calls = [];
     const report = await runDoctor(options({ fetch: fakeFetch({ calls }) }));
@@ -63,10 +93,10 @@ describe("doctor checks", () => {
     assert.equal(c.cache.writable, true);
     assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
     assert.deepEqual(c.models.tools.map(t => t.tool),
-      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "edit-video"]);
+      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "edit-video", "reframe-video"]);
     assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
     assert.deepEqual(c.video, { status: "ok", chrome: "ready" });
-    assert.match(formatDoctor(report), /\[ok {2}\] edit-video: Google Chrome can save an H\.264\/AAC MP4/);
+    assert.match(formatDoctor(report), /\[ok {2}\] edit-video and reframe-video: Google Chrome can save an H\.264\/AAC MP4/);
     assert.equal(c.network.status, "ok");
     assert.equal(c.site.status, "ok");
     assert.equal(c.site.manifest_match, true);
@@ -138,15 +168,36 @@ describe("doctor checks", () => {
     assert.equal(cached.exitCode, EXIT_CODES.OK);
     assert.deepEqual(cached.checks.video, { status: "warn", chrome: "no_mp4" });
     assert.equal(cached.checks.models.status, "ok", "the files are there all the same");
-    assert.match(formatDoctor(cached), /\[warn\] edit-video: Google Chrome cannot save an H\.264\/AAC MP4/);
+    assert.match(formatDoctor(cached), /\[warn\] edit-video and reframe-video: Google Chrome cannot save an H\.264\/AAC MP4/);
 
-    const empty = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null }));
-    const hint = empty.problems.find(p => p.check === "models" && p.message.startsWith("edit-video")).hint;
-    assert.doesNotMatch(hint, /cache prepare/, "no advice to download 580 MB that this Chrome cannot use");
+    const empty = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));
+    for (const tool of ["edit-video", "reframe-video"]) {
+      const hint = empty.problems.find(p => p.check === "models" && p.message.startsWith(tool)).hint;
+      assert.doesNotMatch(hint, /cache prepare/, tool + ": no advice to download files that this Chrome cannot use");
+    }
 
     const unasked = await runDoctor(options({ offline: true, checkVideo: null }));
     assert.deepEqual(unasked.checks.video, { status: "skipped", chrome: "unknown" });
     assert.deepEqual(unasked.problems, []);
+  });
+
+  it("suggests preparing Reframe alone on a browser that can copy AAC but cannot make it", async () => {
+    const checkVideo = async () => ({ chrome: "no_mp4", canReframeAac: true, error: unsupportedError("No AAC encoder.", "Try a Mac.") });
+    const report = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));
+    assert.equal(report.checks.video.canReframeAac, true);
+    assert.match(formatDoctor(report), /reframe-video can copy.*AAC/);
+    const advice = name => report.problems.find(p => p.check === "models" && p.message.startsWith(name)).hint;
+    assert.match(advice("reframe-video"), /cache prepare reframe-video/);
+    assert.doesNotMatch(advice("edit-video"), /cache prepare/);
+  });
+
+  it("counts Reframe Video's own files, and a miss there never fails the network check", async () => {
+    const report = await runDoctor(options({ reframeStatus: reframeStatus(false), fetch: fakeFetch({ mirror: "down" }) }));
+    assert.deepEqual(report.checks.models.tools.at(-1),
+      { tool: "reframe-video", model: null, status: "missing", files: 6, verified: null, found: 0 });
+    assert.match(formatDoctor(report), /reframe-video: 0 of 6 model files found in the cache\. Run `tooldrawer cache prepare reframe-video` .*about 30 MB/);
+    assert.equal(report.checks.network.status, "warn", "its files are not on the model host");
+    assert.equal(report.exitCode, EXIT_CODES.OK);
   });
 
   it("asks the asset lookup for compact Kokoro only for speak", async () => {

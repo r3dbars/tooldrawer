@@ -1,35 +1,59 @@
 ---
 name: batch-image-processing
-description: Cut out a selected folder of PNG product images locally. Keep one transparent output per original and identify failed items.
+description: Run background removal, enlargement or both over a folder of product images locally with one command. Keep a PNG for every original, skip finished files on a rerun and identify failed items.
 ---
 
 # Batch Image Processing
 
-For advice, link to [the working example](https://tooldrawer.app/remove-background). For a connected chat panel, use cutout for one image at a time. Use the CLI for a folder. The person picks files in the panel. Keep private inputs out of chat. A panel opening is only the first step.
+For advice, link to [the working example](https://tooldrawer.app/remove-background). The hosted chat panel handles one image at a time and the person picks the file there. For a folder, use the local MCP server or the CLI. Opening a panel is only the first step.
 
-## Run locally
+Use only the chosen files. Confirm the output folder and permission to run downloaded code first. The first run downloads the package and model.
 
-Use only the chosen files. Confirm the destination and permission to run downloaded code first. The shell example needs Node 24, npm and a fresh output directory. The first run downloads the package and model. Substitute the approved file paths, quoting each path.
+## Pick the steps
+
+- `cutout` removes the background.
+- `upscale,cutout` enlarges small images up to 3×, then removes the background. Each input must fit within 1,024 pixels per side and 600,000 pixels in total. Leave larger images out of this run.
+
+## Use the local MCP tool
+
+Batch needs 0.9.0 or later. If the server lists `run_batch`, make one call:
+
+`{"inputs":["/full/path/selected"],"steps":["cutout"],"outputDir":"/full/path/result"}`
+
+`inputs` takes files or folders. A folder means the supported images directly inside it, not in its subfolders. `steps` takes CLI names. If `run_batch` is missing, use the terminal.
+
+## Or run it from a terminal
+
+The shell example needs Node.js 20.12 or later and npm. Put only the approved images in `selected`, and save outside it. It uses `batch` when the installed version has it (0.9.0 or later). Otherwise it cuts out the lowercase `.png` files one by one into a fresh `result` folder.
 
 ```sh
 set -eu
-mkdir result
-td() { npx -y --package=tooldrawer@0.6.0 tooldrawer "$@"; }
-count=0
-failed=0
-for input in ./selected/*.png; do
-  [ -f "$input" ] || continue
-  count=$((count+1))
-  td cutout "$input" --bg transparent -o "result/${input##*/}" || {
-    printf 'Failed %s\n' "$input" >&2
-    failed=$((failed+1))
-  }
-done
-[ "$count" -gt 0 ] && [ "$failed" -eq 0 ] || exit 1
+td() { if command -v tooldrawer >/dev/null; then tooldrawer "$@"; else npx -y tooldrawer@latest "$@"; fi; }
+if td batch --help >/dev/null 2>&1; then
+  td batch ./selected --steps cutout -o result --json
+else
+  mkdir result
+  count=0
+  failed=0
+  for input in ./selected/*.png; do
+    [ -f "$input" ] || continue
+    count=$((count+1))
+    td cutout "$input" --bg transparent -o "result/${input##*/}" || {
+      printf 'Failed %s\n' "$input" >&2
+      failed=$((failed+1))
+    }
+  done
+  [ "$count" -gt 0 ] && [ "$failed" -eq 0 ] || exit 1
+fi
 ```
+
+To enlarge as well, use `--steps upscale,cutout`. Without `batch`, follow the product-photography skill for each image.
 
 ## Check the result
 
-Use a folder called selected containing only the approved lowercase .png files. Compare file counts and inspect a fine edge on the first and last cutouts.
+1. Compare `total` with the number of approved images. A lower number means some files were in a subfolder or an unsupported format such as HEIC. `succeeded` and `failed` add up to `total`. `skipped` counts successes already finished in an earlier run. A nonzero exit can still leave good files.
+2. If `failed` is above 0, open the file at `manifestPath` to see which images failed and why. Fix those, then run the same command with the same output folder. Finished files are skipped.
+3. Take file paths from the manifest. Each entry in `items` lists its `outputs` in step order, and the last one is the final image. Names include a short code, so do not guess them. With two steps the enlarged image is saved as well.
+4. Inspect a fine edge on the first and last cutouts. Counts do not prove an edge looks right.
 
-If one file fails, keep the successes and retry only the failed files in a fresh folder. Never overwrite originals. If result already exists, choose a fresh destination. Report saved paths and any checks that still need a person.
+The one-by-one fallback cannot resume. Keep its successes and retry only the failed files in a fresh folder. Never overwrite originals. Report `outputDir`, the counts, any failed files and any checks that still need a person.

@@ -5,7 +5,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 ## How it works
 
 - One Worker serves MCP at `/mcp` (full) and `/mcp/claude` (focused). Both are in [src/worker/index.js](../src/worker/index.js). Both are anonymous Streamable HTTP over JSON-RPC.
-- Each endpoint lists eight calls. Six open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
+- Each endpoint lists ten calls. Eight open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
 - A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`, and every tool declares that shape as its `outputSchema`. The host then shows the panel. The person chooses files in the panel and the work runs on their device. When a run ends, the panel tells the host how it ended ([run outcomes](#run-outcomes)), never what it produced.
 - There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint serves a smaller build, `ui://tooldrawer/claude-<hash>.html`.
 
@@ -152,26 +152,37 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 
 `?check=mirror` sends one `HEAD` for the smallest pinned object, with a 2.5-second timeout. Each isolate caches the result for five minutes and shares it between callers, so `age_s` says how old it is. Requests with the check count against the collector's per-address limit (`EVENT_IP_LIMIT`, key `status|<address>`) and get a 429 when over it. The payload never includes bindings, secrets, tokens or internal URLs. [tests/status-api.test.mjs](../tests/status-api.test.mjs) pins the shape. [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) (`npm run test:live`) checks it against a running Worker, and that its `manifest_sha` matches the checkout. Server errors on this route count under the `health` route category.
 
-### Edit Video in chat
+<a id="edit-video-in-chat"></a>
 
-`edit_video` takes `{}` and opens the Edit Video panel. The person picks an English video up to 30 minutes long there. **Clean up video** cuts the fillers and shortens the long pauses in one press. **Remove fillers**, **Shorten pauses** and the transcript do it piece by piece. The video, its transcript and the cut copy stay on the device: the Worker has no route that accepts them, and [tests/mcp-video.test.mjs](../tests/mcp-video.test.mjs) checks that the runtime route refuses a POST.
+### Remove Fillers & Pauses in chat
+
+`edit_video` takes `{}` and opens the Remove Fillers & Pauses panel. The person picks an English video up to 30 minutes long there. **Clean up video** cuts the fillers and shortens the long pauses in one press. **Remove fillers**, **Shorten pauses** and the transcript do it piece by piece. The video, its transcript and the cut copy stay on the device: the Worker has no route that accepts them, and [tests/mcp-video.test.mjs](../tests/mcp-video.test.mjs) checks that the runtime route refuses a POST.
 
 The local stdio server has a call with the same name and a different job:
 
 | Server | Arguments | What comes back |
 | --- | --- | --- |
 | Hosted (`/mcp`, `/mcp/claude`) | `{}` only. It takes no file or path. | A panel, or a `webUrl`. Nothing has been edited yet. |
-| Local stdio, [from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline` | A finished MP4 at `path`. Pass it to the local `transcribe` for a separate SRT file. |
+| Local stdio, [0.8.0 or later](agent-cli.md#remove-fillers-and-pauses-locally) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline`. 0.9.0 or later adds `full`. | A finished MP4 at `path`. Pass it to the local `transcribe` for a separate SRT file. |
 
-With `{}`, the local call returns the web link and makes no file. The local call is not in the published npm package yet. Neither one adds captions to the picture.
+With `{}`, the local call returns the web link and makes no file. The local call cuts fillers and long pauses only. Cutting chosen words needs the panel or the website. The hosted result also carries `localCli`, and its note says the same. Neither one adds captions to the picture.
 
 - **Two downloads on first use.** The editor is one file, `/edit-video-local-<hash>.js`, imported with a pinned SHA-256. The analysis worker, its libraries and their WebAssembly are in `/edit-video-runtime/`. The models are about 580 MB in all. They come from Hugging Face, except two small sound preprocessors inside a Python package on `https://files.pythonhosted.org`. That host is in `connectDomains` only, because the file is read as data and never run.
 - **Headers on `/edit-video-runtime/`.** [video-runtime.js](../src/worker/video-runtime.js) serves these files through the Worker (`run_worker_first` in `wrangler.toml`). Panels are on another origin, so they need `Access-Control-Allow-Origin: *`. The website page is cross-origin isolated, so the scripts it starts as threads need `Cross-Origin-Embedder-Policy: require-corp`. Only `?v=<this build>` is cached for good. The other names have no hash, so they revalidate with an ETag.
-- **Starting the worker.** A panel can't start a worker from another origin. It starts a small `blob:` module worker that imports the absolute address. Panels are not cross-origin isolated, so WebAssembly runs on one thread there and takes longer than on the website.
+- **Starting the worker.** A panel starts a small `blob:` module worker. Some hosts only allow our origin in `script-src`. The worker waits for the first message, loads the code with `import()`, then passes that message to the installed handler. This works with a blob-only `worker-src` in Chrome. Firefox also applies that rule to static imports in the files the worker loads, so the Transformers.js bundle loads ONNX Runtime with `import()` too. If startup fails, the panel offers Retry and a link to the same tool in the browser. Panels lack cross-origin isolation, so WebAssembly runs on one thread there and takes longer than on the website.
 - **Hosts without video codecs.** The panel needs `VideoDecoder`, `VideoEncoder`, `AudioDecoder` and `AudioEncoder` ([support.js](../src/tools/edit-video/support.js)). If one is missing it says "This chat can't edit video" and links to the website before the file picker opens or anything downloads.
 - **Saving.** Up to 200 MiB, a video can go through the host's save request after the person allows it. Above that the save dialog offers a direct browser download, as Clean Up Audio does, because the host requires one base64 string.
 
 Run `QA_PORT=9456 npm run qa -- embedded.spec.mjs --grep '@edit-video'`. The full job in a panel also needs `QA_MODEL_CACHE=1` and the cached models, and skips without them. Real signed-in hosts have not been checked.
+
+### Reframe Video in chat
+
+`reframe_video` takes `{}` and opens the Reframe Video panel. The person picks a wide video up to 30 minutes long, checks the vertical preview and saves it there. The hosted call returns a panel or a `webUrl`, and nothing has been reframed yet. The local stdio call has the same name. It takes `inputPath`, with [optional framing and output settings](agent-cli.md#reframe-video-local), and returns a finished MP4 at `path`. It needs tooldrawer 0.9.0 or later.
+
+- **Shared files.** It uses the same `/edit-video-local-<hash>.js` file, `/edit-video-runtime/` folder and `blob:` worker as Remove Fillers & Pauses, so the notes above apply. Its own models are about 23 MB, all from Hugging Face.
+- **Hosts without video codecs.** The panel needs `VideoDecoder`, `VideoEncoder` and `OffscreenCanvas` ([support.js](../src/tools/reframe-video/support.js)). If one is missing it says so and links to the website before the file picker opens.
+
+Real signed-in hosts have not been checked.
 
 ### Long recordings in Clean Up Audio
 

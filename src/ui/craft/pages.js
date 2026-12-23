@@ -24,11 +24,11 @@ if (["tools","docs","support","terms","privacy","pro"].includes(page)) {
 
 if (page === "") {
   startMetrics("home");
-  const list = document.querySelector(".tool-shortcuts");
+  const list = document.querySelector("#drawerList");
   list?.addEventListener("click", event => {
-    const card = event.target.closest("a[data-tool-card]");
+    const card = event.target.closest("button[data-tool]");
     if (event.isTrusted && card) {
-      control("atelier.featured_tool", { tool: card.dataset.tool, index: [...list.children].indexOf(card) + 1 });
+      control("atelier.featured_tool", { tool: card.dataset.tool, index: Number(card.dataset.i) + 1 });
     }
   });
 }

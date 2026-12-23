@@ -19,8 +19,9 @@
 //   4. Find and triage: `scripts/loop/triage.mjs --exports --out` with TOOLDRAWER_LOOP_HOME set to
 //      a folder seeded with a copy of the real ledger. It exits 0 or 1, every finding passes an
 //      independent field check, each edge reader reports no invalid findings, and every ledger
-//      entry keeps its status unless this run's data moved it. ctx.root's validateFinding must
-//      reject corrupted copies of a real finding.
+//      entry keeps its status unless this run's data moved it, or a live-* tag this file checks
+//      in Git itself released it. ctx.root's validateFinding must reject corrupted copies of a
+//      real finding.
 //
 // Credentials come from the environment or the Keychain items telemetry:pull uses. They go only
 // into Authorization headers; nothing here prints or writes them. Evidence holds labels, counts,
@@ -192,6 +193,62 @@ function ledgerStatuses(file) {
     try { const r = JSON.parse(line); if (r?.id) byId.set(r.id, r); } catch { /* the runner skips it too */ }
   }
   return byId;
+}
+
+// ---- Releases, read from Git here, without the loop's own lookup ----
+
+// Every live-* tag with the commit an annotated tag points at (empty for a lightweight one). Read
+// before triage runs, so triage cannot make the tag it cites. No tags, or no Git, back nothing.
+export function releaseTags(root) {
+  try {
+    return execFileSync("git", ["for-each-ref", "refs/tags/live-*",
+      "--format=%(refname:strip=2) %(creatordate:unix) %(*objectname)"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      .split("\n").filter(Boolean).map(l => { const [tag, at, commit] = l.split(" "); return { tag, at: Number(at) * 1000, commit }; });
+  } catch { return []; }
+}
+
+// Why the ledger's move out of `merged` is not backed by a release, or null when it is. The entry
+// must name the same fix as before, and the tag must be the first release that contains that fix.
+export function releaseProblem(was, now, { tags, root, from, to }) {
+  if (was.status !== "merged") return "was not merged";
+  for (const k of ["kind", "pr", "merge_commit", "fix_commit", "base_commit", "merged_at"]) if (was[k] !== now[k]) return k + " changed";
+  const steps = now.status === "released" ? ["released"] : ["released", "verified_in_field"];
+  const past = was.history ?? [], added = (now.history ?? []).slice(past.length);
+  if (JSON.stringify((now.history ?? []).slice(0, past.length)) !== JSON.stringify(past)) return "earlier history changed";
+  if (added.map(h => h.status).join() !== steps.join() || added[0].ref !== now.release) return "history does not record the release";
+  if (added.some(h => h.by !== "triage" || !(Date.parse(h.at) >= from && Date.parse(h.at) <= to))) return "not moved by this run";
+
+  // npm run release tags the commit it deployed, after its live checks: annotated, live-<date>-<sha7>.
+  const tag = tags.find(t => t.tag === now.release);
+  if (!tag) return "no such live tag before triage ran";
+  if (!/^live-\d{8}-[0-9a-f]{7}$/.test(tag.tag) || !tag.commit.startsWith(tag.tag.slice(-7))) return "not a release tag for its commit";
+  if (Date.parse(now.release_at) !== tag.at || tag.at > from) return "release time does not match the tag";
+  if (now.release_commit != null && !tag.commit.startsWith(now.release_commit)) return "release commit does not match the tag";
+  const fix = was.merge_commit ?? was.fix_commit;
+  if (!/^[0-9a-f]{7,40}$/.test(fix || "")) return "no fix commit";
+  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const full = git("rev-parse", "--verify", "--quiet", fix + "^{commit}").stdout?.trim();
+  if (!full?.startsWith(fix)) return "fix commit not found";
+  const contains = t => git("merge-base", "--is-ancestor", full, t.commit).status === 0;
+  if (!contains(tag)) return "tag does not contain the fix";
+  if (tags.some(t => t.at < tag.at && t.commit && contains(t))) return "an earlier release contains the fix";
+  return null;
+}
+
+// Status changes nothing in this run explains. A regressed finding may move its entry, and triage
+// may verify one it lists. Leaving `merged` for a release always needs the release itself.
+export function ledgerMoves({ before, after, regressed, verified, ...release }) {
+  const changed = [...before.values()].filter(r => after.get(r.id)?.status !== r.status);
+  const unexplained = [], released = [];
+  for (const was of changed) {
+    const now = after.get(was.id);
+    const claimed = now?.status === "released" || was.status === "merged" && now?.status === "verified_in_field";
+    const problem = claimed ? releaseProblem(was, now, release) : null;
+    if (claimed && !problem) released.push({ id: was.id, tag: now.release });
+    const explained = !problem && (now?.status === "released" || regressed.has(was.id) || verified.has(was.id) && now?.status === "verified_in_field");
+    if (!explained) unexplained.push(`${was.id}: ${was.status} -> ${now?.status}${problem ? ` (${problem})` : ""}`);
+  }
+  return { changed, unexplained, released };
 }
 
 // Every field a finding must carry, checked here without the repo's validator.
@@ -466,8 +523,11 @@ export const proof = {
       if (bu.status !== 0) throw Error("npm run build:ui failed: " + String(bu.stderr).trim().split("\n").slice(-2).join(" | "));
     }
     const out = join(work, "loop");
+    const tags = releaseTags(ctx.root);
+    const triageFrom = Date.now();
     const tr = spawnSync(process.execPath, ["scripts/loop/triage.mjs", "--json", "--exports", exportsDir, "--out", out],
       { cwd: ctx.root, env: { ...env, TOOLDRAWER_LOOP_HOME: home }, encoding: "utf8", timeout: 15 * 60000, maxBuffer: 64 << 20 });
+    const triageTo = Date.now();
     if (tr.error) throw Error("Could not run triage: " + tr.error.message);
     let tj = null;
     try { tj = JSON.parse(tr.stdout); } catch {}
@@ -528,16 +588,17 @@ export const proof = {
       add("a well-formed sample exists to probe validateFinding with", false, "at least one finding", findings.length + " findings, none well-formed");
     }
 
-    // The ledger: every entry from the real one keeps its status unless this run's data moved it.
+    // The ledger: every entry from the real one keeps its status unless this run's data or a release moved it.
     const after = ledgerStatuses(seeded);
     const regressedIds = new Set(findings.filter(f => f?.direction === "regressed").map(f => f.id));
     const verifiedIds = new Set(tj?.verified || []);
-    const changed = [...before.values()].filter(r => after.get(r.id)?.status !== r.status);
-    const unexplained = changed.filter(r => !(regressedIds.has(r.id) || verifiedIds.has(r.id) && after.get(r.id)?.status === "verified_in_field"));
+    const { changed, unexplained, released } = ledgerMoves({ before, after, regressed: regressedIds, verified: verifiedIds,
+      tags, root: ctx.root, from: triageFrom, to: triageTo });
     evidence.ledger = { seeded_from: existsSync(realLedger) ? realLedger : "none (empty)", entries: before.size, changed: changed.length,
-      statuses: countBy([...before.values()], r => r.status) };
+      released, statuses: countBy([...before.values()], r => r.status) };
     add("every real ledger entry keeps its status unless this run's data moved it", unexplained.length === 0,
-      "0 unexplained changes", unexplained.length ? unexplained.map(r => r.id + ": " + r.status + " -> " + after.get(r.id)?.status).join("; ") : `0 of ${before.size} entries (${changed.length} moved by data)`);
+      "0 unexplained changes", unexplained.length ? unexplained.join("; ")
+        : `0 of ${before.size} entries (${changed.length} moved, ${released.length} of them by a release tag checked in Git)`);
     // The real ledger gained nothing from this run (another thread may still append its own lines).
     const realAfter = existsSync(realLedger) ? readFileSync(realLedger, "utf8") : "";
     const added = realAfter.startsWith(realBefore) ? realAfter.slice(realBefore.length).split("\n").filter(Boolean) : null;

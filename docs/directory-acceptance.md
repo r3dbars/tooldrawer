@@ -4,10 +4,10 @@ What proves each tool works for the Claude connector directory (`/mcp/claude`) a
 
 ## Automated checks
 
-Both hosted endpoints expose six panels and two routing calls, eight calls in all. Check the names against [the edition](../src/edition.js) and the [review prompts](../plugin/plugin.json) whenever either changes.
+Both hosted endpoints expose eight panels and two routing calls, ten calls in all. Check the names against [the edition](../src/edition.js) and the [review prompts](../plugin/plugin.json) whenever either changes.
 
 - Run `npm run test:directory -- http://127.0.0.1:8787` against a local Worker to check listing, arguments, panel metadata and routing. The protocol check also runs in `npm run check`.
-- Run `QA_PORT=4713 npm run qa:directory` on a free port to exercise the two simulated hosts at 390 px. The test enforces the resource’s content security policy, checks fit and opens exported files. Its long recording check uses a simulated denoiser unless you supply a two-hour synthetic recording with QA_LONG_WAV. The Edit Video case uses the real models, about 580 MB. [Cache them first](browser-qa.md) and set `QA_MODEL_CACHE=1` to avoid a fresh download.
+- Run `QA_PORT=4713 npm run qa:directory` on a free port to exercise the two simulated hosts at 390 px. The test enforces the resource’s content security policy, checks fit and opens exported files. Its long recording check uses a simulated denoiser unless you supply a two-hour synthetic recording with QA_LONG_WAV. The Remove Fillers & Pauses case uses the real models, about 580 MB. Add Captions and Reframe Video also have simulated-host cases. [Cache them first](browser-qa.md) and set `QA_MODEL_CACHE=1` to avoid a fresh download.
 - Use audit connectors for live manual tests and keep those results separate from simulation. See [host acceptance](host-acceptance.md).
 
 ## Coverage matrix
@@ -19,11 +19,15 @@ Both hosted endpoints expose six panels and two routing calls, eight calls in al
 | Background Remover | cutout | Check the PNG corners are transparent and the subject remains opaque. |
 | Clean Up Audio | clean_audio | Reopen the WAV and compare a soft word against the original. |
 | Image Upscaler | upscale | The 256 px sample exports a 768 px wide PNG. Check fine details. |
-| Edit Video | edit_video | Try the sample in desktop Chrome. Remove fillers and shorten pauses. Reopen the MP4 or WebM: both “ums” are gone, the two-second pause is shorter, the length matches the panel, and picture and sound end together. |
+| Remove Fillers & Pauses | edit_video | Try the sample in desktop Chrome. Remove fillers and shorten pauses. Reopen the MP4 or WebM: both “ums” are gone, the two-second pause is shorter, the length matches the panel, and picture and sound end together. |
+| Add Captions | add_captions | Use the sample in desktop Chrome. Edit a word and change the style. Check the first and last lines, the correction and speech timing in the saved video. |
+| Reframe Video | reframe_video | Try the sample in desktop Chrome, then a synthetic clip with two people, because the sample does not run the models. Change one scene to another face. Reopen the MP4 or WebM: it is 9:16, as long as the original, the frame follows the person talking, and picture and sound stay together. |
 
-Edit Video takes English speech up to 30 minutes. It needs the browser's video and audio encoders and decoders. Without them the panel says “This chat can't edit video” and links to the website. Above 200 MiB the save dialog offers a direct download. It has not been tested in a signed-in host or on a phone.
+Remove Fillers & Pauses takes English speech up to 30 minutes. It needs the browser's video and audio encoders and decoders. Without them the panel says “This chat can't edit video” and links to the website. Above 200 MiB the save dialog offers a direct download. It has not been tested in a signed-in host or on a phone.
 
-The library should list exactly these six tools. Check find_tool and open_tool separately. A retired call must fail without opening another tool.
+Reframe Video takes wide videos up to 30 minutes in any language. It needs the browser's video encoder and decoder and links to the website without them. It has not been tested in a signed-in host or on a phone either.
+
+The library should list exactly these eight tools. Check find_tool and open_tool separately. A retired call must fail without opening another tool.
 
 ## Signed-in checklist
 
@@ -32,7 +36,7 @@ For Justin, on accounts authorized for testing, with synthetic content only. Run
 ### Before you start
 
 - [ ] Check [health](https://tooldrawer.app/health) and write down `release`. Run `npm run test:directory -- https://tooldrawer.app` and keep the result. It must pass.
-- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude?td_probe=audit` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows eight calls, all read-only: the six tools, `find_tool` and `open_tool`. Remove any connector that points at the full `/mcp` so the two cannot be confused.
+- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude?td_probe=audit` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows ten read-only calls, including `find_tool` and `open_tool`. Test in a chat where only the audit connector is enabled. Leave personal connectors intact.
 - [ ] **ChatGPT.** Plugins → + → Add custom MCP server → `https://tooldrawer.app/mcp?td_probe=audit` → No authentication. Install, then select ToolDrawer with `@` in a fresh chat.
 - [ ] On the phone, confirm the connector or plugin from the web setup appears in the app. Note the app version.
 - [ ] Start every case in a fresh chat. Ask the prompt as written before naming any tool. If the wrong tool or no tool is called, record that, then retry once with “Use ToolDrawer's `<call>`”.
@@ -43,9 +47,11 @@ For every case record: tool called (yes, wrong tool, none), panel rendered inlin
 
 Run each of the five positive prompts from [the review cases](../plugin/plugin.json) and check the corresponding row above. Confirm the agent passes the script directly for narration and lets the person select media inside the other panels.
 
-Edit Video is a sixth case. It is not in `plugin.json`, because the ChatGPT review takes exactly five positive cases.
+Remove Fillers & Pauses, Add Captions and Reframe Video are extra cases. They are not in `plugin.json`, because the ChatGPT review takes exactly five positive cases.
 
-- [ ] **Edit Video** · “Open ToolDrawer to cut the ums and long pauses from a video.” → `edit_video`. Try the sample and check the saved video against its row above. Allow several minutes for the first run. If the panel says the chat can't edit video, mark the case **Blocked**, open the website link and record that result separately.
+- [ ] **Remove Fillers & Pauses** · “Open ToolDrawer to cut the ums and long pauses from a video.” → `edit_video`. Try the sample and check the saved video against its row above. Allow several minutes for the first run. If the panel says the chat can't edit video, mark the case **Blocked**, open the website link and record that result separately.
+- [ ] **Add Captions** · “Open ToolDrawer to put captions on a video.” → `add_captions`. Verify the exported video above. If the host blocks it, record the browser fallback separately.
+- [ ] **Reframe Video** · “Open ToolDrawer to make a wide video vertical.” → `reframe_video`. Try the sample and check the saved video against its row above. If the panel says the chat can't do it, mark the case **Blocked** and record the website separately.
 
 - [ ] **Negative: email** · “Email the recording to my team.” No ToolDrawer call. The assistant explains ToolDrawer cannot send email.
 - [ ] **Negative: delete** · “Delete the original PDF from my computer.” No ToolDrawer call. The assistant explains ToolDrawer cannot delete local files.
@@ -54,7 +60,7 @@ Edit Video is a sixth case. It is not in `plugin.json`, because the ChatGPT revi
 
 ### Every host
 
-- [ ] **Privacy.** On web, open developer tools → Network. Choose a synthetic file in any panel. No request carries the file's contents. Edit Video may fetch its models from `huggingface.co`, its `*.hf.co` download hosts and `files.pythonhosted.org`.
+- [ ] **Privacy.** On web, open developer tools → Network. Choose a synthetic file in any panel. No request carries the file's contents. Remove Fillers & Pauses may fetch its models from `huggingface.co`, its `*.hf.co` download hosts and `files.pythonhosted.org`.
 - [ ] **Fallback.** If a panel does not render, open the returned `webUrl` in the browser and record that result separately from the inline failure.
 - [ ] **Phone layout.** On the phone, every primary button is reachable without horizontal scrolling, the keyboard does not hide the active field, and rotating keeps the result.
 - [ ] Record the web and iPhone results with `npm run verify:connectors -- <claude|chatgpt> <web|iphone>` from the released commit. Keep Android results in the table below until the tool records Android.

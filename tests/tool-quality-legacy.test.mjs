@@ -18,7 +18,7 @@ const bench = "scripts/bench/tasks/legacy.mjs", run = "scripts/bench/run.mjs";
 
 test("Text to Speech: the bench runs the engine worker engine.js starts, on the panel's sentences and voice", () => {
   // engine-runtime.js: one worker program, with verified and compact Kokoro delivery.
-  has("src/tools/engine.js", 'import("./engine-runtime.js")', "worker = runtime.makeWorker(compact);", "worker.postMessage({ kind, gpu, input, td: 1 }");
+  has("src/tools/engine.js", 'import("./engine-runtime.js")', "worker = runtime.makeWorker(compact);", "worker.postMessage({ kind, gpu, input, td: 1, ");
   has("src/tools/engine-runtime.js", "new Blob([engineScript(compact)]", "${decodeKokoroCompact.toString()}", "${cachedKokoroQ8.toString()}",
     '"npm/kokoro-js@1.2.1/dist/kokoro.web.js"', 'dtype: gpu ? "fp32" : "q8"', "await guarded(gpu, model.generate(input.text, { voice: input.voice }))",
     "return pack(result.audio, result.sampling_rate);");
@@ -42,9 +42,11 @@ test("Text to Speech: the bench runs the engine worker engine.js starts, on the 
 });
 
 test("Transcribe: the bench runs the panel's cuts and the same engine worker for Moonshine", () => {
-  has("src/tools/transcribe.js", 'from "./transcribe-chunks.js"', 'createEngine("transcribe"', "const cuts = speechCuts(pcm, TARGET_SR);",
+  has("src/tools/transcribe.js", 'from "./transcribe-chunks.js"', 'createEngine("transcribe"', "const all = await cutsInSteps(whole, TARGET_SR, breathe);",
     "texts[i] = res.text.trim()");
   assert.match(read("src/tools/transcribe.js"), /const TARGET_SR = 16000;/);
+  // tests/transcribe-chunks.test.mjs holds cutsInSteps to the cuts of speechCuts.
+  has("src/tools/transcribe-chunks.js", "speechCuts(pcm.subarray(at, at + window), rate)[1]");
   has("src/tools/engine-runtime.js", 'lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options)',
     "const output = await model(input);", 'return { text: output.text || "" };');
   has(run, 'import { speechCuts } from "../../src/tools/transcribe-chunks.js";', "speechCuts: speechCuts.toString()");
@@ -57,10 +59,12 @@ test("Transcribe: the bench runs the panel's cuts and the same engine worker for
     assert.ok(read(bench).includes('"' + SHIPPED[task] + '"'), task + ": its shipped adapter is one of tasks/legacy.mjs ADAPTERS");
 });
 
-test("Background Remover: the bench runs the cutout worker the panel runs, and reads the PNG it returns", () => {
-  has("src/tools/local-vision.js", 'import { infer } from "./inference.js"', "const input = await png(original, true);",
-    'const blob = await infer(ctx, "cutout", input);');
-  has("src/tools/inference.js", 'scripts.set(key, new Blob([pipelineScript(type, models)]', "let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];");
+// Chat panels, phones and computers without a usable GPU run this worker. The
+// website's GPU worker has its own tests (tests/cutout-gpu.test.mjs).
+test("Background Remover: the bench runs the panel's CPU cutout worker, and reads the PNG it returns", () => {
+  has("src/tools/local-vision.js", 'import { cutoutOnGpu, infer } from "./inference.js"', "input = await png(original, true);",
+    'blob = await infer(ctx, "cutout", input);');
+  has("src/tools/inference.js", 'type === "cutout" ? pipelineScript(type, models)', "let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];");
   has(run, "cutout: pipelineScript(\"cutout\", modelFiles)");
   has(bench, 'const run = appWorker("cutout");', "const png = await run(typeof input === \"string\" ? await (await fetch(input)).blob() : await toPng(input));");
   assert.ok(!read("scripts/bench/models.mjs").includes("onnx-community/ormbg-ONNX"), "no second copy of the pipeline");

@@ -84,6 +84,36 @@ export async function readVideo(path) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
+// Per-frame, full-size YUV differences between two H.264 encoders. Only compare
+// files after checking their presentation times. An identical picture has infinite PSNR.
+export async function framePsnr(a, b) {
+  const { stdout } = await exec("ffmpeg", ["-nostdin", "-v", "error", "-i", a, "-i", b,
+    "-filter_complex", "[0:v][1:v]psnr=stats_file=-", "-an", "-f", "null", "-"]);
+  return [...stdout.matchAll(/psnr_avg:([\d.]+|inf)\b/g)].map(([, db]) => db === "inf" ? Infinity : Number(db));
+}
+
+// One moment of a video as gray levels, scaled to `height` rows.
+async function grayAt(path, seconds, height) {
+  const { stdout } = await exec("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", path, "-frames:v", "1", "-vf", `scale=-2:${height}:flags=area`,
+    "-pix_fmt", "gray", "-f", "rawvideo", "-"], { encoding: "buffer", maxBuffer: 1 << 26 });
+  if (!stdout.length || stdout.length % height) throw Error("Could not decode the picture");
+  return { width: stdout.length / height, height, gray: stdout };
+}
+
+// Where in the wide picture the tall one was cut from: `middle` across the width (0 left, 1 right),
+// and how far the two still differ there (mean difference over 255, 0 is identical).
+export function cropOf(wide, tall) {
+  let best = { middle: null, error: 1 };
+  for (let x = 0; x + tall.width <= wide.width; x++) {
+    let sum = 0;
+    for (let row = 0; row < tall.height; row += 2) for (let i = 0; i < tall.width; i += 2)
+      sum += Math.abs(wide.gray[row * wide.width + x + i] - tall.gray[row * tall.width + i]);
+    const error = sum / (Math.ceil(tall.height / 2) * Math.ceil(tall.width / 2)) / 255;
+    if (error < best.error) best = { middle: (x + tall.width / 2) / wide.width, error };
+  }
+  return best;
+}
+
 // The Edit Video input shows its own clock: a light area that grows from CLOCK[0] of the width at
 // the start to CLOCK[0] + CLOCK[1] at the end (scripts/parity/inputs.mjs). So each frame of an
 // edited copy says which moment of the original it came from, in seconds.
@@ -175,3 +205,50 @@ export async function editedProblems(c, file, inputs, json) {
   return [...videoProblems(edited, original, editSpans(marks, c.edit)),
     ...(json ? reportProblems(json, { input, out: file, bytes: await readFile(file), edited, original, cuts: c.edit.cuts }) : [])];
 }
+
+// What is wrong with a vertical copy, as sentences. `crops` is cropOf at a few moments. A squeezed
+// picture, the whole picture over a blur and a crop of the wrong place all fail.
+export function framingProblems(made, original, crops, { width, height, middle: [from, to] }) {
+  const out = [], [count, codec, w, h, sound] = made.tracks.split(" ");
+  if (count !== "2" || codec !== "h264" || sound !== "aac") out.push(`it is not an H.264 and AAC video (${made.tracks})`);
+  if (Number(w) !== width || Number(h) !== height) out.push(`it is ${w}x${h}, not ${width}x${height}`);
+  if (Math.abs(made.duration - original.duration) > 0.1) out.push(`it lasts ${made.duration} s and the original ${original.duration} s`);
+  if (Math.abs(made.samples.length / HEAR - made.duration) > 0.1 || made.duration - made.times.at(-1) > 0.2 || made.times[0] > 0.05)
+    out.push("the picture and the sound do not cover the same time");
+  for (const { middle, error } of crops) {
+    if (error > 0.03) out.push("the picture is not an undistorted part of the original");
+    else if (middle < from || middle > to) out.push(`the framing misses the person (${middle.toFixed(2)} across)`);
+  }
+  return [...new Set(out)];
+}
+
+// The same for what a command or MCP call reports for one person in one scene.
+export function reframeReportProblems(json, { input, out, bytes, made, original }) {
+  const problems = [], near = (a, b) => Number.isFinite(a) && Math.abs(a - b) <= 0.1;
+  const expect = (ok, field) => { if (!ok) problems.push(`the result's ${field} is wrong (${JSON.stringify(json[field])})`); };
+  const [size, before] = [made, original].map(video => video.tracks.split(" ").slice(2, 4).map(Number));
+  expect(json.tool === "reframe-video", "tool");
+  expect(typeof json.inputPath === "string" && resolve(json.inputPath) === resolve(input), "inputPath");
+  expect(typeof json.path === "string" && resolve(json.path) === resolve(out), "path");
+  expect(json.bytes === bytes.length, "bytes");
+  expect(json.sha256 === sha256(bytes), "sha256");
+  ["width", "height"].forEach((field, i) => expect(json[field] === size[i], field));
+  ["originalWidth", "originalHeight"].forEach((field, i) => expect(json[field] === before[i], field));
+  expect(near(json.durationSec, made.duration), "durationSec");
+  if (json.analysisCached !== false) problems.push("it reused an earlier analysis, or did not say");
+  for (const [field, value] of Object.entries({ shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0 })) expect(json[field] === value, field);
+  return problems;
+}
+
+export async function reframedProblems(c, file, inputs, json) {
+  const input = join(inputs, c.input.file), [made, original] = [await readVideo(file), await readVideo(input)], crops = [];
+  for (const part of [0.05, 0.5, 0.9]) {
+    const at = part * original.duration;
+    crops.push(cropOf(await grayAt(input, at, 180), await grayAt(file, at, 180)));
+  }
+  return [...framingProblems(made, original, crops, c.framing),
+    ...(json ? reframeReportProblems(json, { input, out: file, bytes: await readFile(file), made, original }) : [])];
+}
+
+// The check for each video tool's saved file.
+export const savedVideoProblems = (c, ...rest) => (c.framing ? reframedProblems : editedProblems)(c, ...rest);

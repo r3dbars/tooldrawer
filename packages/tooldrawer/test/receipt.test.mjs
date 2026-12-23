@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { receiptFor } from "../src/core/receipt.mjs";
+
+const SECRET = "marmalade";
+const saved = { bytes: 1234, sha256: "a".repeat(64) };
+// The scalar fields each tool returns today. A receipt keeps all of them.
+const RESULTS = {
+  speak: {
+    tool: "speak", path: "/out/a.wav", voice: "af_heart", voiceName: "Heart", speed: 1, durationSec: 2.5,
+    sampleRate: 24000, ...saved, cachedModel: true, characters: 40,
+  },
+  transcribe: {
+    tool: "transcribe", inputPath: "/in/a.wav", outputPath: "/out/a.srt", model: "moonshine-tiny", durationSec: 9.1, ...saved,
+  },
+  cutout: {
+    tool: "cutout", inputPath: "/in/a.jpg", path: "/out/a.png", width: 512, height: 512, originalWidth: 800, originalHeight: 600,
+    background: "transparent", transparentRatio: 0.4, trimmed: false, square: 512, ...saved, cachedModel: false,
+  },
+  "clean-audio": {
+    tool: "clean-audio", inputPath: "/in/a.wav", path: "/out/a.wav", sampleRate: 48000, originalDurationSec: 9, durationSec: 8,
+    shortenedPauses: true, pauseCuts: 0, removedSec: 1, inputRmsDb: -20, outputRmsDb: -22, ...saved,
+  },
+  upscale: { tool: "upscale", inputPath: "/in/a.png", path: "/out/a.png", width: 150, height: 100, detail: 0, ...saved },
+  "edit-video": {
+    tool: "edit-video", inputPath: "/in/a.mp4", path: "/out/a.mp4", originalDurationSec: 60, durationSec: 55, removedSec: 5,
+    fillerCuts: 3, pauseCuts: 0, held: 0, ...saved,
+  },
+  "reframe-video": {
+    tool: "reframe-video", inputPath: "/in/a.mp4", path: "/out/a-vertical.mp4", width: 720, height: 1280,
+    originalWidth: 1280, originalHeight: 720, durationSec: 60, shots: 3, speakerCuts: 2, layout: "mixed",
+    wholePictureScenes: 1, sceneCount: 3, analysisCached: false, ...saved,
+  },
+};
+
+const transcript = (lines) => {
+  const segments = Array.from({ length: lines }, (_, i) => ({ start: i, end: i + 1, text: `${SECRET} two` }));
+  const text = segments.map((s) => s.text).join(" ");
+  return { ...RESULTS.transcribe, text, segments, srt: text, vtt: `WEBVTT\n${text}` };
+};
+
+test("every local tool has a receipt", () => {
+  assert.deepEqual(LOCAL_TOOLS.map((tool) => tool.cliName).sort(), Object.keys(RESULTS).sort());
+});
+
+for (const [name, raw] of Object.entries(RESULTS)) {
+  test(`${name}: keeps the saved path and every small fact`, () => {
+    const path = raw.path ?? raw.outputPath;
+    assert.deepEqual(receiptFor(name, raw), { ...raw, path, outputPath: path });
+  });
+
+  test(`${name}: drops contents, media and fields it does not know`, () => {
+    const bulky = {
+      text: SECRET, srt: SECRET, vtt: SECRET, formatted: SECRET, base64: SECRET, somethingNew: SECRET,
+      segments: [{ start: 0, end: 1, text: SECRET }], timings: [1, 2], words: [SECRET], cuts: [{ text: SECRET }],
+      buffer: Buffer.from(SECRET), wav: new Uint8Array(8), nested: { text: SECRET },
+    };
+    const receipt = receiptFor(name, { ...raw, ...bulky });
+    assert.doesNotMatch(JSON.stringify(receipt), new RegExp(SECRET));
+    for (const [key, value] of Object.entries(receipt)) assert.notEqual(typeof value, "object", key);
+    for (const key of Object.keys(bulky)) assert.ok(!(key in receipt), key);
+  });
+
+  test(`${name}: a known field holding the wrong type is left out`, () => {
+    const receipt = receiptFor(name, { ...raw, bytes: [SECRET], sha256: { text: SECRET } });
+    assert.ok(!("bytes" in receipt) && !("sha256" in receipt));
+  });
+
+  test(`${name}: has the fields the catalog requires of a saved file`, () => {
+    const { required, oneOf } = LOCAL_TOOLS.find((tool) => tool.cliName === name).jsonSchema.output;
+    const receipt = receiptFor(name, raw);
+    const short = oneOf?.find((branch) => branch.title === "Short receipt");
+    for (const key of [...required, ...(short?.required ?? [])]) assert.ok(key in receipt, key);
+  });
+}
+
+test("the vertical video receipt counts scenes without returning the full list", () => {
+  const scenes = [{ scene: null }, { scene: null }, { scene: 2 }];
+  const { sceneCount: _, ...raw } = RESULTS["reframe-video"];
+  const receipt = receiptFor("reframe-video", { ...raw, scenes });
+  assert.equal(receipt.sceneCount, 3);
+  assert.ok(!("scenes" in receipt));
+});
+
+test("a long transcript gives counts, and its receipt is no longer than a short one", () => {
+  const short = receiptFor("transcribe", transcript(1));
+  const long = receiptFor("transcribe", transcript(20_000));
+  assert.deepEqual([short.segmentCount, short.wordCount], [1, 2]);
+  assert.deepEqual([long.segmentCount, long.wordCount], [20_000, 40_000]);
+  assert.ok(JSON.stringify(long).length - JSON.stringify(short).length < 10);
+  assert.ok(JSON.stringify(long).length < 500);
+});
+
+test("a recording without speech says zero", () => {
+  const receipt = receiptFor("transcribe", { ...RESULTS.transcribe, text: "", segments: [], srt: "", vtt: "WEBVTT\n" });
+  assert.deepEqual([receipt.segmentCount, receipt.wordCount], [0, 0]);
+});
+
+test("speech keeps its take ID, and its warning does not quote the script", () => {
+  const receipt = receiptFor("speak", {
+    ...RESULTS.speak, takeId: "take-1", warning: `This voice reads English text only. It skips ${SECRET}.`,
+  });
+  assert.equal(receipt.takeId, "take-1");
+  assert.equal(receipt.warning, "This voice reads English text only. Some words were left out.");
+  assert.ok(!("warning" in receiptFor("speak", RESULTS.speak)));
+});
+
+test("path wins over outputPath, and both name the same file", () => {
+  const receipt = receiptFor("cutout", { ...RESULTS.cutout, path: "/out/real.png", outputPath: "/out/old.png" });
+  assert.deepEqual([receipt.path, receipt.outputPath], ["/out/real.png", "/out/real.png"]);
+});
+
+test("the raw result is unchanged, and a receipt's receipt is the same", () => {
+  const raw = transcript(3), before = structuredClone(raw);
+  const receipt = receiptFor("transcribe", raw);
+  assert.deepEqual(raw, before);
+  assert.deepEqual(receiptFor("transcribe", receipt), receipt);
+});
+
+test("an unknown tool or an unsaved result is a caller mistake", () => {
+  assert.throws(() => receiptFor("toString", RESULTS.speak), TypeError);
+  for (const raw of [undefined, null, {}, { ...RESULTS.transcribe, outputPath: null }]) {
+    assert.throws(() => receiptFor("transcribe", raw), TypeError);
+  }
+});

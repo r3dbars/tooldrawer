@@ -31,7 +31,8 @@ For a script, run `npx -y tooldrawer transcribe kite.wav --format srt -o kite.sr
 | Text to Speech | [Kokoro 82M](../public/licenses/kokoro.txt) | Change one sentence. Listen across the edit and check the end of the WAV. |
 | Speech to Text | [Moonshine Tiny](../public/licenses/moonshine.txt) | Replay a name or a date. English speech is the target. |
 | Clean Up Audio | [RNNoise](../public/licenses/compact.txt) | Switch versions during a quiet syllable. A quieter recording can still lose speech. |
-| Edit Video | [Cohere Transcribe 2 Nano and smaller sound models](edit-video.md#model-files) | Play across each cut. Listen for a clipped word and watch for a jump in the picture. |
+| Remove Fillers & Pauses | [Cohere Transcribe 2 Nano and smaller sound models](edit-video.md#model-files) | Play across each cut. Listen for a clipped word and watch for a jump in the picture. |
+| Reframe Video | [LR-ASD and smaller picture models](reframe-video.md#model-files) | Step through the cuts. Check that the frame follows the person who is talking. |
 | Background Remover | [OR-MBG](../src/tools/model-files.json) | Check hair or a thin cable over white and dark backgrounds. |
 | Image Upscaler | [Super Resolution 10](../src/tools/compact-worker.js) | Compare small lettering at 100%. Added detail can change a letter. |
 
@@ -41,7 +42,7 @@ For files in the [model manifest](../src/tools/model-files.json), [delivery](../
 
 Image Upscaler takes a different path. Its [browser worker](../src/tools/compact-worker.js) caches by a URL pinned to a Hugging Face revision. Its [Node loader](../packages/tooldrawer/src/core/assets.mjs) has a [separate digest pin](../packages/tooldrawer/src/core/origin-models.json). See [model delivery](model-delivery.md) before changing either.
 
-Edit Video keeps its own pins. Its [worker](../src/tools/edit-video/worker.js) fetches each model from Hugging Face or PyPI, checks the hash and saves it in the browser. There is no mirror copy and no CLI command. See [how it finds a cut](edit-video.md#how-it-finds-a-cut).
+Remove Fillers & Pauses keeps its own pins. Its [worker](../src/tools/edit-video/worker.js) fetches each model from Hugging Face or PyPI, checks the hash and saves it in the browser. There is no mirror copy. The [`edit-video` command](agent-cli.md#remove-fillers-and-pauses-locally) uses the same pins and makes the automatic cuts only. See [how it finds a cut](edit-video.md#how-it-finds-a-cut). Reframe Video works the same way with [its own pins](reframe-video.md#model-files).
 
 ## Why a sample can play so quickly
 

@@ -1,0 +1,12 @@
+[
+  "reframe ./rec/standup_demo_wide.mp4 to 9:16, output mp4, offline",
+  "AI vertical video: detect speaker, crop landscape source, free",
+  "16:9 to 9:16 conversion for talking-head .mov, smooth camera, no upload",
+  "Convert ./clips/roundtable.mp4 to vertical and show the active speaker in each shot.",
+  "landscape to portrait video with letterbox-free crop, preview before export",
+  "crop a short spokesperson video to vertical around the face, private browser tool",
+  "vertical video maker that follows the speaker in wide footage",
+  "batch of one: ./course/intro_wide.mov to 1080x1920 vertical, save locally",
+  "user filmed two people in a single wide shot, wants a vertical split screen video",
+  "need auto-reframing on interview video, manual override per scene"
+]

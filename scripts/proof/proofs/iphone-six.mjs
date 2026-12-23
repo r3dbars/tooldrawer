@@ -1,4 +1,4 @@
-// The six tools run on the paired physical iPhone in Safari against production, each
+// The website's tools run on the paired physical iPhone in Safari against production, each
 // from a real tap through to its saved file, and each saved file is checked: decoded PCM,
 // PNG pixels, transcript words, video tracks and cuts. scripts/qa-iphone-six.mjs drives the phone and measures;
 // this file judges. The voice WAV is also transcribed on this Mac with the local CLI, so the
@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { check } from "../contract.mjs";
-import { MUTATIONS, TOOLS, VOICE_TEXT, wer } from "../../qa-iphone-six.mjs";
+import { MUTATIONS, REFRAME_LOOKS, TOOLS, VOICE_TEXT, wer } from "../../qa-iphone-six.mjs";
 
 function run(cmd, args, { cwd, env, timeoutMs }) {
   return new Promise((done, fail) => {
@@ -84,6 +84,11 @@ export const JUDGE = {
   // The sample has two "ums" and a two-second pause. The bars for lines and ums were set on the
   // sample itself, cut at its known marks on a Mac: a whole line matches at 0.92 or more and an um
   // that is still there at 0.98 or more. With both ums gone, the closest other sound reaches 0.66.
+  "add-captions": r => [
+    check("add-captions: captioned MP4 with sound", !!r.video?.name_ok && r.video.mp4 && r.video.audio === "aac" &&
+      r.video.video === "avc" && within(r.video.video_s, 4.4, 4.8) && Math.abs(r.video.video_s - r.video.audio_s) < 0.15, "4.6 s MP4", r.video),
+    check("add-captions: gold highlight in saved picture", r.gold > 100, "over 100 gold pixels", r.gold),
+  ],
   "edit-video": r => {
     const v = r.video, a = r.sound, f = r.after_fillers, p = r.after_pauses;
     return [
@@ -92,33 +97,48 @@ export const JUDGE = {
         "2 of 2 fillers, 0 words, 0 pauses", f && `${f.cut_fillers} of ${f.fillers} fillers, ${f.cut_words} words, ${f.cut_pauses} pauses`),
       check("edit-video: Shorten pauses adds a pause and no word", p?.cut_pauses >= 1 && p.cut_fillers === 2 && p.cut_words === 0,
         ">= 1 pause, 2 fillers, 0 words", p && `${p.cut_pauses} pauses, ${p.cut_fillers} fillers, ${p.cut_words} words`),
-      check("edit-video: preview plays the edit to its end", r.preview?.total_s > 0 && r.preview.total_s === r.shown_s && r.preview.at_s >= r.preview.total_s - 1,
+      check("edit-video: preview plays the edit to its end", r.preview?.total_s > 0 && r.preview.total_s === Math.floor(r.shown_s) && r.preview.at_s >= r.preview.total_s - 1,
         `ends at ${r.shown_s} s`, r.preview && `${r.preview.at_s} of ${r.preview.total_s} s`),
       check("edit-video: saved MP4 with picture and sound", !!v?.name_ok && v.mp4 && v.video === "avc" && v.audio === "aac" && Math.min(v.width, v.height) > 100 && v.frames > 24,
         "*-edited.mp4, avc + aac", v && `${v.mp4 ? "mp4" : "not mp4"}, ${v.video} + ${v.audio}, ${v.width}x${v.height}, ${v.frames} frames`),
       check("edit-video: picture is not blank", r.picture?.contrast > 5, "gray level spread > 5", r.picture?.contrast),
       check("edit-video: picture and sound end together", within(v?.video_s, 3, 60) && Math.abs(v.video_s - v.audio_s) <= 0.25,
         "within 0.25 s", v && `${v.video_s} and ${v.audio_s} s`),
-      // The panel rounds down to a whole second.
-      check("edit-video: as long as the panel says", within(v?.video_s - r.shown_s, -0.25, 1.25), `${r.shown_s} s`, v?.video_s),
+      // Older panels showed whole seconds. Use the tighter tolerance for tenths.
+      check("edit-video: as long as the panel says", within(v?.video_s - r.shown_s, -0.25, r.shown_tenths ? 0.35 : 1.25), `${r.shown_s} s`, v?.video_s),
       check("edit-video: shorter than the original", a?.duration_s <= a?.original_s - 1.5, "at least 1.5 s shorter", a && `${a.original_s} -> ${a.duration_s} s`),
       check("edit-video: long pause gone from the file", within(a?.longest_quiet_s, 0, 1.5), "< 1.5 s of quiet", a?.longest_quiet_s),
       check("edit-video: ums gone from the file", within(a?.strongest_um, 0, 0.8), "match <= 0.8", a?.strongest_um),
       check("edit-video: every spoken line is whole", a?.weakest_line >= 0.85, "match >= 0.85", a?.weakest_line),
     ];
   },
+  // The sample is ten drawn seconds of two people. Nothing is cut, so the length stays.
+  "reframe-video": r => {
+    const v = r.video, a = r.sound;
+    return [
+      check("reframe-video: a tapped face is followed", r.picked, "the first scene follows the person on the right", r.picked),
+      check("reframe-video: preview plays to its end", r.preview?.total_s === 10 && r.preview.at_s >= 9, "ends at 10 s", r.preview && `${r.preview.at_s} of ${r.preview.total_s} s`),
+      check("reframe-video: saved MP4 with picture and sound", !!v?.name_ok && v.mp4 && v.video === "avc" && v.audio === "aac" && v.frames >= 200,
+        "*-vertical.mp4, avc + aac, >= 200 frames", v && `${v.mp4 ? "mp4" : "not mp4"}, ${v.video} + ${v.audio}, ${v.frames} frames`),
+      check("reframe-video: vertical 720 x 1280", v?.width === 720 && v.height === 1280, "720x1280", v && `${v.width}x${v.height}`),
+      check("reframe-video: the whole length, picture and sound", within(v?.video_s, 9.8, 10.2) && Math.abs(v.video_s - v.audio_s) <= 0.25,
+        "10 s, within 0.25 s", v && `${v.video_s} and ${v.audio_s} s`),
+      check("reframe-video: the voices are audible", a?.rms_dbfs > -40 && a.nonzero_fraction >= 0.2, "rms > -40 dBFS", a && `rms ${a.rms_dbfs}, nonzero ${a.nonzero_fraction}`),
+      ...REFRAME_LOOKS.map(([t, who]) => check(`reframe-video: shows only the person on the ${who} at ${t} s`, r.shows?.[t] === who, who, r.shows?.[t])),
+    ];
+  },
 };
 
-// The Edit Video mutation leaves the run able to finish, so a run that stops early (no release yet, a
+// The video mutations leave the run able to finish, so a run that stops early (no release yet, a
 // phone out of memory) is a failed run and never counts as catching it.
 export function savedCheck(tool, r, mutation = null) {
   const saved = check(tool + ": result saved on the phone", r?.ok, "saved file", r ? (r.ok ? "saved in " + r.ms + " ms" : "failed at " + r.step + ": " + r.error) : "not run");
-  return mutation && tool === "edit-video" ? { ...saved, infra: true } : saved;
+  return mutation && ["edit-video", "add-captions", "reframe-video"].includes(tool) ? { ...saved, infra: true } : saved;
 }
 
 export const proof = {
   id: "iphone-six",
-  title: "The six tools on a physical iPhone against production",
+  title: "The website's tools on a physical iPhone against production",
   needs: ["iphone", "production", "network"],
   mutations: Object.entries(MUTATIONS).map(([id, m]) => ({ id, describe: m.describe, env: { IPHONE_SIX_MUTATION: id } })),
   async run(ctx) {
