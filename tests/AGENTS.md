@@ -7,6 +7,7 @@
 - `mcp-smoke.mjs`, `mcp-client.mjs`, `directory-acceptance.mjs`, `search-smoke.mjs` and `agent-smoke.mjs` check a running Worker. `npm run check` starts one for them.
 - The folders of `<tool id>.json` files, such as `queries/`, hold search phrases for `find_tool`. `discovery-sets.mjs` lists them. Read [search measurement](../docs/search-measurement.md) before you change one.
 - `fixtures/` holds saved replies and made-up data. `local-package/` helps test the packed npm package. `agent-trials/` holds the tasks for agent trials.
+- `source-rules.test.mjs` is the linter. In three seconds it finds names that do not exist or are never used, imports across the wrong folders, code a worker cannot reach, and guides that point at something gone.
 - `helpers.mjs` reads files and shows differences. `build-output.mjs` reads the built pages.
 
 ## Run them
