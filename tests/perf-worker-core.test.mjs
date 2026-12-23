@@ -280,11 +280,11 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   const devRobots = await (await worker.fetch(new Request("https://preview.workers.dev/robots.txt"), {})).text();
   assert.ok(devRobots.includes("Sitemap: https://tooldrawer.app/sitemap.xml"));
 
-  // Server card ETag variants (exact, weak, multi-tag, wildcard, mismatch)
+  // Server card ETag variants (exact, strong, multi-tag, wildcard, mismatch)
   const cardRes = await worker.fetch(new Request(origin + "/mcp/server-card"), {});
   const etag = cardRes.headers.get("etag");
-  assert.ok(etag && etag.startsWith('"') && etag.endsWith('"'));
-  for (const inm of [etag, `W/${etag}`, `"other", W/${etag}`, "*"]) {
+  assert.match(etag, /^W\/"[0-9a-f]{16}"$/);
+  for (const inm of [etag, etag.slice(2), `"other", ${etag}`, "*"]) {
     const r = await worker.fetch(new Request(origin + "/mcp/server-card", { headers: { "if-none-match": inm } }), {});
     assert.equal(r.status, 304, `If-None-Match: ${inm}`);
     assert.equal(await r.text(), "");

@@ -3,6 +3,7 @@ import { guides, guideFacts } from "../guides.js";
 import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
+import { bytesEtag, cachedPage } from "./etag.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { websiteApps } from "../website.js";
@@ -453,70 +454,16 @@ export function agentLinks(path) {
   return `<https://tooldrawer.app${path}>; rel="canonical", <${path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`;
 }
 
-let cachedCatalogCard = null;
-let cachedServerCard = null;
-let pendingCatalogCard = null;
-let pendingServerCard = null;
-
-async function buildCardEntry(catalog) {
-  const body = catalog ? aiCatalogJson : serverCardJson;
-  const bodyBytes = encoder.encode(body);
-  const hash = await crypto.subtle.digest("SHA-256", bodyBytes);
-  const hashBytes = new Uint8Array(hash);
-  let hex = '"';
-  for (let i = 0; i < hashBytes.length; i++) {
-    const b = hashBytes[i];
-    hex += (b < 16 ? "0" : "") + b.toString(16);
-  }
-  hex += '"';
-  const headers = new Headers({
-    "content-type": catalog ? "application/ai-catalog+json" : "application/mcp-server-card+json",
-    "cache-control": "public, max-age=3600",
-    "access-control-allow-origin": "*",
-    "access-control-expose-headers": "etag",
-    etag: hex,
-  });
-  const entry = {
-    bodyBytes,
-    etag: hex,
-    init200: Object.freeze({ status: 200, headers }),
-    init304: Object.freeze({ status: 304, headers }),
-  };
-  if (catalog) {
-    cachedCatalogCard = entry;
-    pendingCatalogCard = null;
-  } else {
-    cachedServerCard = entry;
-    pendingServerCard = null;
-  }
-  return entry;
-}
-
-function etagMatches(header, etag) {
-  if (!header) return false;
-  if (header === etag || header === "*") return true;
-  const parts = header.split(",");
-  for (let i = 0; i < parts.length; i++) {
-    const trimmed = parts[i].trim();
-    if (trimmed === "*" || (trimmed.startsWith("W/") ? trimmed.slice(2) : trimmed) === etag) {
-      return true;
-    }
-  }
-  return false;
-}
+const cardInit = (type) => ({ headers: {
+  "content-type": type,
+  "cache-control": "public, max-age=3600",
+  "access-control-allow-origin": "*",
+  "access-control-expose-headers": "etag",
+} });
+const CATALOG_CARD = [encoder.encode(aiCatalogJson), cardInit("application/ai-catalog+json")];
+const SERVER_CARD = [encoder.encode(serverCardJson), cardInit("application/mcp-server-card+json")];
 
 export async function cardResponse(request, catalog) {
-  let entry = catalog ? cachedCatalogCard : cachedServerCard;
-  if (!entry) {
-    if (catalog) {
-      entry = await (pendingCatalogCard ??= buildCardEntry(true));
-    } else {
-      entry = await (pendingServerCard ??= buildCardEntry(false));
-    }
-  }
-  const matches = etagMatches(request.headers.get("if-none-match"), entry.etag);
-  return new Response(
-    matches || request.method === "HEAD" ? null : entry.bodyBytes,
-    matches ? entry.init304 : entry.init200
-  );
+  const [bytes, init] = catalog ? CATALOG_CARD : SERVER_CARD;
+  return cachedPage(request, request.method === "HEAD", bytes, await bytesEtag(bytes), init);
 }
