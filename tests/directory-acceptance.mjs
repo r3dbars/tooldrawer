@@ -45,19 +45,12 @@ async function rpc(path, method, params, ua) {
 const byId = id => TOOL_REGISTRY.find(t => t.id === id);
 const claudeDomain = path => createHash("sha256").update(ORIGIN + path).digest("hex").slice(0, 32) + ".claudemcpcontent.com";
 
-// Prompts mirror the review table in docs/connector-submission.md. They check
+// The prompts a Claude reviewer types, read from the table that asks for them. They check
 // ToolDrawer's own search, which a host may call when unsure. They do not
 // predict which tool a chat model chooses.
-const CLAUDE_CASES = {
-  voice: { prompt: "Read this paragraph aloud for me.", args: { text: "The red kite sailed over the dunes." } },
-  transcribe: { prompt: "Open ToolDrawer to transcribe a voice memo." },
-  cutout: { prompt: "Remove the background from a product photo." },
-  "clean-audio": { prompt: "Remove background noise from an audio recording." },
-  upscale: { prompt: "Enlarge a blurry small image." },
-  "add-captions": { prompt: "Add word-by-word captions to my video." },
-  "edit-video": { prompt: "Remove the ums and long pauses from my interview video." },
-  "reframe-video": { prompt: "Turn my wide interview video into a vertical one that follows the speaker." },
-};
+const REVIEW_TABLE = readFileSync(new URL("../docs/connector-submission.md", import.meta.url), "utf8")
+  .split("| App and expected call | Prompt |")[1].split("\n\n")[0];
+const REVIEW_PROMPTS = Object.fromEntries([...REVIEW_TABLE.matchAll(/· `(\w+)` \| ([^|]+) \|/g)].map(([, call, prompt]) => [call, prompt]));
 
 function checkAnnotations(tool, label) {
   const a = tool.annotations || {};
@@ -153,8 +146,10 @@ async function claudeEdition() {
   deepStrictEqual(all.readyNow.map(t => t.id).sort(), [...directoryIds].sort(), `${label}: find_tool lists exactly the edition`);
   const rows = [];
   for (const id of directoryIds) {
-    const { prompt, args = {} } = CLAUDE_CASES[id];
     const name = byId(id).mcpToolName;
+    const prompt = REVIEW_PROMPTS[name];
+    const args = id === "voice" ? { text: "The red kite sailed over the dunes." } : {};
+    check(prompt, `docs/connector-submission.md has no review prompt for ${name}`);
     const direct = await rpc(path, "tools/call", { name, arguments: args }, UA.claude);
     checkPanel(direct, `${label} ${name}`, uri, id, path, { text: args.text });
     const routed = await rpc(path, "tools/call", { name: "open_tool", arguments: { tool_id: id, ...(args.text && { text: args.text }) } }, UA.claude);
