@@ -22,7 +22,6 @@ import { pathToFileURL } from "node:url";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 import { qaRunHeaders, qaRunUrl } from "./qa-run.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-import { hostedMcpOmits } from "../../src/edition.js";
 import { loopHome } from "./history.mjs";
 import { acquireSlot, waitingFor } from "./slots.mjs";
 
@@ -37,7 +36,7 @@ export const OUT_ROOT = "dist/audit-traffic";
 export const UA = "tooldrawer-audit-traffic/1";
 
 // A session calls find_tool, then every live tool once. A file tool with no arguments opens an empty panel.
-const TOOL_CALLS = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName);
+const TOOL_CALLS = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.mcpToolName);
 const CALLS = ["find_tool", ...TOOL_CALLS];
 const ARGS = { read_aloud: { text: "Welcome to the Example Bakery newsletter. Fresh rye bread is back on Friday." } };
 const QUERIES = ["read this paragraph aloud", "turn a voice memo into text", "clean up a noisy recording", "remove the background from a product photo",
