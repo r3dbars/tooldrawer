@@ -241,7 +241,8 @@ export async function publishRelease(sha, tag, {
       ...(secrets ? ["--secrets-file", secrets] : []));
   } catch (error) { throw stopped("Cloudflare deploy failed: " + error.message, false); }
 
-  // Someone who stops the wait below must still learn what is live and how to go back.
+  // Someone who stops the wait below must still learn what is live and how to go back. Only the wait: a
+  // handler delays a signal until a blocking step ends, so a stopped release would go on to the next one.
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   const interrupted = signal => { console.error(stopped("Stopped by " + signal + ".").message); process.exit(1); };
   for (const signal of signals) process.on(signal, interrupted);
@@ -267,10 +268,11 @@ export async function publishRelease(sha, tag, {
     gate.failing.map(r => r.status + " " + r.key).join("\n") : "";
   const drifted = allowDrift ? "\n\nThe npm package differs from this commit, allowed by the owner: " + allowDrift : "";
   exec("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString() + allowed + drifted);
-  recordPublished(sha);
-  try { exec("git", "push", "origin", "refs/tags/" + tag); }
-  catch (error) {
-    throw Error("Pushing the tag failed: " + error.message + "\nThe release itself is done: production and main are at " +
+  let untagged;
+  try { exec("git", "push", "origin", "refs/tags/" + tag); } catch (error) { untagged = error; }
+  recordPublished(sha); // Also without the tag: the next release is compared with this one.
+  if (untagged) {
+    throw Error("Pushing the tag failed: " + untagged.message + "\nThe release itself is done: production and main are at " +
       sha.slice(0, 7) + ". Finish it with:\n  git push origin refs/tags/" + tag);
   }
   log("Health and MCP checks passed for " + tag + ". Still on dev.");

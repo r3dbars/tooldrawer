@@ -46,8 +46,8 @@ export const isUnitTest = f => UNIT_TESTS.some(r => r.test(f));
 // The CLI package's own tests. The package-tests check runs them all; --direct picks from them.
 const PACKAGE = "packages/tooldrawer/";
 const isPackageTest = f => /^packages\/tooldrawer\/test\/[^/]+\.test\.mjs$/.test(f);
-// No unit test takes near five minutes, so a hang ends as a failure that names the test. test-end.mjs
-// then ends the file. package.json has the same flags.
+// No unit test takes near five minutes, so a wait that never ends fails and names the test. A loop that never
+// gives control back does not end: the reporter names its file every minute. package.json has the same flags.
 export const TEST_FLAGS = ["--test", "--test-timeout=300000"];
 // These hold for the whole repo, so the scan ties no single change to them.
 export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs", "tests/source-rules.test.mjs", "tests/tool-facts.test.mjs"];
