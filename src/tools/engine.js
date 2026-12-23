@@ -557,7 +557,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   let capability, decision, cpuWhy, smallChosen = false;
   // A load started by preload() before its job's audio was ready. run() takes
   // over its progress, including the ready event if the load already finished.
-  let listener, loadedEvent, preloadError, speculative = false;
+  let listener, lastTransfer, loadedEvent, preloadError, speculative = false;
   // In a relay frame the missing-WebGPU note travels as a model_load fallback
   // (the engine runs on the CPU instead), so the outer engine records it on
   // its own and never as an error or failure of the load in progress.
@@ -586,7 +586,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   const cancel = () => {
     generation++;
     speculative = false;
-    warming = listener = loadedEvent = preloadError = null;
+    warming = listener = lastTransfer = loadedEvent = preloadError = null;
     if (pending) pending(aborted());
   };
   return {
@@ -649,13 +649,16 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       if (ready || pending || warming || (preloadError && !again)) return;
       const revision = generation;
       speculative = background;
-      preloadError = loadedEvent = null;
+      preloadError = loadedEvent = lastTransfer = null;
       const task = warming = (async () => {
         const gpu = useGPU ?? await canAccelerate();
         if (revision !== generation) return;
         useGPU = gpu;
         clear(idleTimer);
         await attempt({ prepare: true }, gpu, event => {
+          // The file can arrive between chunks. Keep the measured progress
+          // when the job takes over the download, even on a stalled link.
+          lastTransfer = event.transfer ? event : null;
           if (event.phase === "ready") loadedEvent = event;
           if (!listener) report?.(event);
           if (listener) {
@@ -668,7 +671,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         preloadError = error;
         return false;
       }).finally(() => {
-        if (warming === task) { warming = null; speculative = false; }
+        if (warming === task) { warming = lastTransfer = null; speculative = false; }
       });
       return task;
     },
@@ -678,7 +681,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       const tell = phase => onProgress({ phase, gpu: useGPU });
       if (warming) {
         const ticket = generation;
-        tell("loading");
+        if (lastTransfer) onProgress(lastTransfer);
+        else tell("loading");
         listener = onProgress;
         try { await warming; }
         finally { if (listener === onProgress) listener = null; }
