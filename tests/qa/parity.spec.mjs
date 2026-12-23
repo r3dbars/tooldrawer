@@ -6,7 +6,8 @@ import { extname, join } from "node:path";
 import { KOKORO_VOICES } from "../../src/tools/kokoro-voices.js";
 import { ENDPOINTS } from "../../scripts/bench/mcp-perf-server.mjs";
 import { VARIANTS } from "../../scripts/parity/cases.mjs";
-import { editedProblems } from "../../scripts/parity/media.mjs";
+import { editedProblems, reframedProblems } from "../../scripts/parity/media.mjs";
+import { encoderRecord, watchEncoder } from "../../scripts/parity/encoder.mjs";
 
 // The browser half of `npm run parity` (scripts/parity/run.mjs). Each case runs on the standalone
 // page, in the real MCP resource from /mcp inside a simulated host (panel) and, for the tools it
@@ -159,6 +160,9 @@ const RUN = {
       await ready(root);
       return save(btn(root, "Save video"));
     },
+    async check(file, c) {
+      expect(await reframedProblems(c, file, join(DIR, "in"))).toEqual([]);
+    },
   },
   "add-captions": {
     timeout: 900_000,
@@ -227,6 +231,7 @@ for (const pc of plan.cases) {
       const photo = surface === "web" && c.photo;
       if (photo) await saveDefaultPhoto(page, tool, c, dir, events);
       await page.addInitScript(() => { try { localStorage.setItem("tooldrawer:voice-model", "small"); } catch {} });
+      if (c.encoder) await page.addInitScript(watchEncoder);
       const { run, args, check } = RUN[tool];
       const mcpName = plan.mcp[tool];
       const started = Date.now();
@@ -239,6 +244,8 @@ for (const pc of plan.cases) {
       if (photo) await expect.poll(() => events.filter(e => e.event === "run_finished")[1]?.backend).toBe("wasm");
       const ext = extname(out.name).toLowerCase() || ".bin";
       await writeFile(join(dir, surface + ext), out.bytes);
+      const encoder = c.encoder && await encoderRecord(page.frames());
+      if (encoder) await writeFile(join(dir, surface + ".encoder.json"), JSON.stringify(encoder));
       await writeFile(join(dir, surface + ".meta.json"), JSON.stringify({ ext, ms: Date.now() - started, ...(photo && { backend: "wasm" }) }));
       // After saving, so a wrong file is still there to look at. The run then never counts as evidence.
       await check?.(join(dir, surface + ext), c);

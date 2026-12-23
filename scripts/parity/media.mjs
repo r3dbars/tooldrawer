@@ -227,6 +227,7 @@ export function reframeReportProblems(json, { input, out, bytes, made, original 
   ["width", "height"].forEach((field, i) => expect(json[field] === size[i], field));
   ["originalWidth", "originalHeight"].forEach((field, i) => expect(json[field] === before[i], field));
   expect(near(json.durationSec, made.duration), "durationSec");
+  if (json.analysisCached !== false) problems.push("it reused an earlier analysis, or did not say");
   for (const [field, value] of Object.entries({ shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0 })) expect(json[field] === value, field);
   return problems;
 }

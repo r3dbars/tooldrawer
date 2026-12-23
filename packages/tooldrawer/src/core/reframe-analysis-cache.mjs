@@ -119,7 +119,7 @@ export const speakerCheckFailed = (analysis) => analysis?.speakerChecked === fal
 // Half an hour of two people is 32 MB of plain JSON, nearly all of it the same few
 // numbers for every tracked frame. Here each of those numbers is a column of whole
 // steps from the value before. The page rounds what it saves (settle() in the
-// website's src/tools/reframe-video/agent.js), which keeps the steps short.
+// website's src/tools/reframe-video/settle.js), which keeps the steps short.
 // Nothing is rounded here: what does not fit is kept as it is.
 const UNITS = [1, 10, 100, 1e3, 1e4, 1e5, 1e6];
 

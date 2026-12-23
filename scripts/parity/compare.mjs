@@ -12,6 +12,7 @@ import { score, validateScore } from "../loop/contracts.mjs";
 import { readImage, readVideo, readWav, sha256 } from "./media.mjs";
 import { checkPhotoPair, inspectPhotos, photosPass, pngDiff } from "./photos.mjs";
 import { SAME_RUNTIME, pairsOf } from "./cases.mjs";
+import { sameEncoderInput } from "./encoder.mjs";
 
 // Cross-runtime limits, measured from repeated runs (docs/parity.md has the numbers and why each
 // is not exact). A field without an entry here must be exact on every pair; null reports the
@@ -20,7 +21,7 @@ import { SAME_RUNTIME, pairsOf } from "./cases.mjs";
 //   png: pixel_mae (mean |a-b| over RGBA / 255), alpha_iou (alpha >= 128), alpha_mae
 //   text: wer, cer
 //   video: tracks_equal (codecs, picture size, sample rate, channels), duration_diff_ms, frames_diff,
-//     pixel_mae (over every frame, scaled down), pcm_mae, heard_wer
+//     pixel_mae (over every frame, scaled down), pcm_mae, heard_wer; encoder_input_equal for a case with `encoder`
 //
 // Each limit is the largest value measured in repeated runs at one commit (docs/parity.md, "Measured").
 // Every surface is deterministic, so the runs agree exactly and the limit is that value, rounded
@@ -49,14 +50,14 @@ export const TOLERANCES = {
 };
 
 const EXACT = { reference_size_equal: 1, reference_pixels_equal: 1, web_default_equal: 1, pcm_mae: 0, duration_diff_ms: 0, rate_equal: 1, heard_wer: 0, size_equal: 1, pixel_mae: 0, alpha_iou: 1, alpha_mae: 0,
-  text_equal: 1, wer: 0, cer: 0, tracks_equal: 1, frames_diff: 0 };
+  text_equal: 1, wer: 0, cer: 0, tracks_equal: 1, frames_diff: 0, encoder_input_equal: 1 };
 // The direction a field improves in, and its unit.
 const FIELDS = {
   hash_equal: ["bool", "none"],
   reference_size_equal: ["bool", "higher"], reference_pixels_equal: ["bool", "higher"], web_default_equal: ["bool", "higher"],
   rate_equal: ["bool", "higher"], duration_diff_ms: ["ms", "lower"], pcm_mae: ["ratio", "lower"], heard_wer: ["ratio", "lower"],
   size_equal: ["bool", "higher"], pixel_mae: ["ratio", "lower"], alpha_iou: ["ratio", "higher"], alpha_mae: ["ratio", "lower"],
-  tracks_equal: ["bool", "higher"], frames_diff: ["count", "lower"],
+  encoder_input_equal: ["bool", "higher"], tracks_equal: ["bool", "higher"], frames_diff: ["count", "lower"],
   text_equal: ["bool", "higher"], wer: ["ratio", "lower"], cer: ["ratio", "lower"],
 };
 const opFor = better => (better === "higher" ? ">=" : "<=");
@@ -81,6 +82,7 @@ export async function readResults(dir) {
     const result = { type: TYPES[ext], bytes, sha: sha256(bytes) };
     if (result.type === "video") {
       try { result.video = await readVideo(join(dir, name)); } catch { continue; }
+      result.encoder = await readFile(join(dir, surface + ".encoder.json"), "utf8").then(JSON.parse).catch(() => null);
     }
     out[surface] = result;
   }
@@ -100,7 +102,7 @@ async function heardWer(a, b, hear) {
 
 // Field differences between two results of the same type. `hear` turns a WAV into words, for
 // audio that two engines render with different timing (speech): the words should still agree.
-export async function fieldDiff(a, b, { hear } = {}) {
+export async function fieldDiff(a, b, { hear, encoder } = {}) {
   const f = { hash_equal: a.sha === b.sha ? 1 : 0 };
   if (a.type !== b.type) return { ...f, size_equal: 0 };
   if (a.type === "wav") {
@@ -113,6 +115,7 @@ export async function fieldDiff(a, b, { hear } = {}) {
     Object.assign(f, pngDiff(a.image ?? await readImage(a.bytes), b.image ?? await readImage(b.bytes)));
   } else if (a.type === "video") {
     const x = a.video, y = b.video;
+    if (encoder) f.encoder_input_equal = sameEncoderInput(a, b);
     f.tracks_equal = x.tracks === y.tracks ? 1 : 0;
     f.duration_diff_ms = Math.abs(x.duration - y.duration) * 1000;
     f.frames_diff = Math.abs(x.times.length - y.times.length);
@@ -152,7 +155,7 @@ export async function compareCase(c, dir, { hear } = {}) {
     const [a, b] = pair.split(":");
     if (!results[a] || !results[b]) { pairs.push({ pair, missing: [a, b].filter(s => !results[s]), fields: {}, match: null }); continue; }
     const heard = c.heard && hear ? memo(hear) : undefined;
-    const fields = await fieldDiff(results[a], results[b], { hear: heard });
+    const fields = await fieldDiff(results[a], results[b], { hear: heard, encoder: c.encoder });
     const basis = photos && checkPhotoPair(c.tool, photos, a, b, fields);
     const failing = Object.entries(fields).filter(([k, v]) => {
       const limit = limitFor(c.id ?? c.tool, pair, k);

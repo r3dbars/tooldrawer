@@ -76,7 +76,10 @@ export const PARITY_CASES = named("first", {
   "reframe-video": {
     ...VIDEO, input: { file: "reframe-video.mp4" }, surfaces: five,
     framing: { width: 720, height: 1280, middle: [0.36, 0.6] },
-    cli: ({ input, out }) => ["reframe-video", input, "-o", out],
+    // Compares the frames given to the encoder, which has to be exact (scripts/parity/encoder.mjs).
+    encoder: true,
+    // Without this the MCP tool would reuse the scenes the command just found, and prove nothing.
+    cli: ({ input, out }) => ["reframe-video", input, "-o", out, "--no-analysis-cache"],
     mcp: ({ input, out }) => ["reframe_video", { inputPath: input, outputPath: out }],
   },
 });
@@ -102,5 +105,6 @@ export const VARIANTS = Object.freeze({ first: PARITY_CASES, second: SECOND_CASE
 // any difference is a bug. The other pairs cross from the browser (onnxruntime-web, Web Audio,
 // canvas) to Node (onnxruntime-node, sharp, ffmpeg) and get a measured tolerance (TOLERANCES).
 // The video tools have none: the package runs the page's own code in Chrome, so every pair is held to exact.
+// Reframe Video also has to give the encoder exactly the same frames (encoder.mjs).
 export const SAME_RUNTIME = new Set(["web:panel", "web:directory", "panel:directory", "cli:local-mcp"]);
 export const pairsOf = surfaces => surfaces.flatMap((a, i) => surfaces.slice(i + 1).map(b => a + ":" + b));

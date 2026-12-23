@@ -710,6 +710,37 @@ describe("reframe video in the page", () => {
     }));
   });
 
+  it("plans the crop a person previews on the website from the same numbers as the command", async (t) => {
+    // The panel checks which way up a spare <video> shows the file. It loads at once here.
+    globalThis.document = { visibilityState: "visible", addEventListener() {}, createElement: () => ({ append() {}, removeAttribute() {}, load() { this.onloadeddata?.(); } }) };
+    t.after(() => { delete globalThis.document; });
+    scene.opened.length = 16;
+    scene.analysis = makeNoisyAnalysis();
+    const raw = structuredClone(scene.analysis), { analysis, plan } = await run({}, { size: 1080 });
+    // The real panel, up to where it starts planning. That step only hands over what it was given.
+    const { outputFiles: [{ text }] } = await build({
+      stdin: { contents: 'export { runReframe } from "./src/tools/reframe-video.js";', resolveDir: fileURLToPath(new URL("../", import.meta.url)) },
+      bundle: true, write: false, format: "esm", platform: "browser", logLevel: "error", loader: { ".css": "empty" },
+      plugins: [{ name: "stand-ins", setup(b) {
+        b.onResolve({ filter: /^\.\/reframe-video\/(media|analyze|edits)\.js$/ }, ({ path }) => ({ path, namespace: "stand-in" }));
+        b.onLoad({ filter: /.*/, namespace: "stand-in" }, () => ({ contents: `const s = globalThis.reframeStandIn;
+          export const openVideo = async () => ({ ...s.opened, input: { dispose() {} } });
+          export const analyzeVideo = async () => s.analysis;
+          export const createEdits = analysis => { throw Object.assign(new Error("planning"), { analysis }); };
+          export const checkPreviewOrientation = async () => true;` }));
+      } }],
+    });
+    const { runReframe } = await import("data:text/javascript;base64," + Buffer.from(text).toString("base64"));
+    scene.analysis = raw;
+    const ctx = { signal: new AbortController().signal, status() {}, show() {}, cleanup() {} };
+    const { analysis: shown } = await runReframe(ctx, [new Blob(["x"])]).then(() => assert.fail("it never planned"), (error) => { if (!error.analysis) throw error; return error; });
+    assert.deepEqual(shown, analysis);
+    const panel = planVideo(shown, { v: 1, mode: "auto", autoSplit: true, overrides: [] });
+    assert.deepEqual(panel.segments.map(({ start, end, layout }) => [start, end, layout]), plan.segments.map(({ start, end, layout }) => [start, end, layout]));
+    const sent = planForAgent(analysis, { size: 1080 }).plan;
+    for (let t = 0; t < 16; t += 0.4) assert.deepEqual(cameraAt(panel, t).views, cameraAt(sent, t).views, `the crop at ${t} s`);
+  });
+
   it("brings no panel, style or report code with it", async () => {
     const { metafile } = await build({
       entryPoints: [AGENT], bundle: true, write: false, format: "esm", platform: "browser", metafile: true, logLevel: "silent",
