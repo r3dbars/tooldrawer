@@ -39,15 +39,13 @@ The first cancellation in the retry recipe can land after audio starts. Keep it 
 
 ## Read back what arrived
 
-`node scripts/loop/qa-run.mjs --query <id>` prints the query for everything one run sent. `scripts/analytics/voice.mjs` can score a recipe, but it reads only rows without an audit mark. So it can't score an audit run yet, and neither can `qa:voice:live`, which needs those scores. Don't run a recipe through an unmarked connector to satisfy them.
-
-The scorer takes the full Worker SHA and half-open UTC bounds of at most one hour.
+`node scripts/loop/qa-run.mjs --query <id>` prints the query for everything one run sent. `scripts/analytics/voice.mjs` scores one recipe. It takes the full Worker SHA, half-open UTC bounds of at most one hour and the run id from the connector's address. Without `--qa-run` it reads only rows with no audit mark.
 
 ```sh
 SHA=<full Worker commit>
 FROM=2026-12-14T20:14:30Z
 TO=2026-12-14T20:16:55Z
-node scripts/analytics/voice.mjs --query "$SHA" "$FROM" "$TO"
+node scripts/analytics/voice.mjs --query "$SHA" "$FROM" "$TO" --qa-run <id>
 ```
 
 Run that read-only HogQL in the ToolDrawer PostHog connector for project 817129. Keep the exact response with its pipe-delimited results or a flat JSON array of the projected objects in private temporary storage. Pipe it to the checker. The checker emits local visit ordinals and timing, never raw IDs. Use `inspect` for an unscored timeline.
