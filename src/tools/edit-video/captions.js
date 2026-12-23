@@ -2,6 +2,7 @@
 import { el, button, line, outputName, save } from "../controls.js";
 import { transport } from "../transport.js";
 import { transcript } from "./caption-editor.js";
+import { finishCaption } from "./caption-text.js";
 import { actionKey, glyph } from "../../ui/components/controls.js";
 import { finishedFiles, readSound } from "../edit-video.js";
 import { analyze } from "./analyze.js";
@@ -41,6 +42,7 @@ export async function runCaptions(ctx, files) {
       if (data.type === "words") ctx.status("Timing the words…", 0.1 + (data.fraction - 0.08) * 1.48);
       else ctx.status(data.label, 0.04 + data.fraction * 0.75, data.transfer);
     }, signal, { wordsOnly: true, held: ctx.takeSpeech?.() }));
+    words = finishCaption(words, sound.pcm);
   }
   signal.throwIfAborted();
   if (!words.length) throw fail("No speech found. Try a video with a clear voice.", "empty_input");
@@ -62,7 +64,7 @@ function editor(ctx, file, words, length) {
   let saved = version();
   function painter() {
     const timed = cues, kind = styles[style][0], color = colors[tints[style]][1];
-    return (context, time) => paint(context, cueAt(timed, time), time, kind, color, motion);
+    return (context, time) => paint(context, cueAt(timed, time, kind), time, kind, color, motion);
   }
   let draw = painter();
   function preview() {
