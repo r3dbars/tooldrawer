@@ -19,6 +19,15 @@ const get = async (path, type = "text") => (await worker.fetch(new Request("http
 const sent = file => file.compact?.bytes ?? file.gzip ?? file.bytes;
 const total = id => Object.values(models[id].files).reduce((sum, file) => sum + sent(file), 0) / 1e6;
 
+test("the website offers 4× and discovery distinguishes the chat and local 3× results", async () => {
+  const { tools } = await get("/tools.json", "json");
+  const upscale = tools.find(t => t.id === "upscale");
+  assert.match(upscale.tagline, /4× on the web.*3× in chat.*command line/);
+  assert.match(TOOLS_CATALOG.find(t => t.id === "upscale").tagline, /three times/);
+  assert.match(await get("/tools"), /Image Upscaler<\/h2><p>Enlarge a small photo to four times/);
+  assert.match(await get("/"), /Compare the illustration at original and four times the resolution/);
+});
+
 test("published download sizes match the pinned model files", () => {
   const kokoro = models["Kokoro-82M-v1.0-ONNX"].files;
   const range = [kokoro["onnx/model.onnx"], kokoro["onnx/model_quantized.onnx"]].map(file => Math.round(sent(file) / 1e6));

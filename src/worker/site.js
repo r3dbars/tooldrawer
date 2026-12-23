@@ -64,7 +64,7 @@ export function homepage(site) {
     <span class="needle" aria-hidden="true"></span>
     <input type="range" min="0" max="1" step="0.005" value="0" aria-label="Seek in Clean Up Audio sample">
   </div>
-  ${compare('detail','Compare the illustration at original and three times the resolution')}
+  ${compare('detail','Compare the illustration at original and four times the resolution')}
   <div class="picture caption-preview">
     <img src="/art/tools/add-captions.svg" alt="Video frame with a highlighted caption">
   </div>

@@ -1648,6 +1648,7 @@ function toolDirectory(origin) {
       const cliCommand = LOCAL_CLI_EXAMPLES[tool.id];
       return {
         ...summarizeLiveTool(tool, origin),
+        ...(tool.id === "upscale" ? { tagline: "Enlarge a small image up to 4× on the web or 3× in chat and on the command line." } : {}),
         ...(cliCommand ? { cliCommand } : {}),
         ...(CLI_SINCE[tool.id] ? { cliMinVersion: CLI_SINCE[tool.id] } : {}),
         ...(localRecipes[tool.id] ? { localRecipe: localRecipes[tool.id] } : {}),

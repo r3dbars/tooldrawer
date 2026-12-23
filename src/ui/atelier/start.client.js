@@ -35,7 +35,7 @@ const descriptions = [
   { sound: "transcribe", seconds: 4.575, split: 3, lines: ["We started this podcast in a closet.", "Now we have a studio."] },
   { image: "Before / After" },
   { sound: "cleaned" },
-  { image: "1× / 3×" },
+  { image: "1× / 4×" },
   { image: "Words on screen" },
   { image: "Crossed-out parts are cut" },
 ];
