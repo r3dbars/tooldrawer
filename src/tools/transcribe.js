@@ -1,6 +1,6 @@
 import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
-import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
+import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon, revealSendError } from "../ui/components/controls.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult } from "./controls.js";
@@ -1252,6 +1252,7 @@ export function createTranscribeTool({
     else {
       if (ok !== null) reportError("host", { name: "Error", message: "Send to chat refused", code: "host_refused" }, { tool: toolId });
       showError("Could not send to chat. Use Copy and paste the transcript into chat.");
+      revealSendError(errEl);
     }
   });
 

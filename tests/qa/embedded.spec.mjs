@@ -69,7 +69,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
       if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
       if (method === "ui/update-model-context" && window.delaySend && !params?._meta?.["tooldrawer/run-outcome"]) {
-        window.confirmSend = () => event.source.postMessage({ jsonrpc: "2.0", id, result: {} }, "*");
+        window.confirmSend = (result = {}) => event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
         return;
       }
       if (method === "ui/initialize" && earlyOutput) {
@@ -376,6 +376,14 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
       await page.evaluate(() => window.confirmSend());
       await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
       expect(await page.evaluate(() => window.sent.length)).toBe(1);
+      await page.locator("iframe").evaluate(frame => { frame.style.height = "420px"; });
+      await click("Send to chat");
+      await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(2);
+      await page.evaluate(() => window.confirmSend({ isError: true }));
+      await expect(panel.locator("#tx-err")).toContainText("Could not send to chat");
+      await expect(panel.locator("#tx-err")).toBeInViewport({ ratio: 1 });
+      await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
+      await expect(panel.locator("#tx-output")).toContainText("Reviewed.");
     }
   });
 }

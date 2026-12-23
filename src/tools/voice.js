@@ -1,6 +1,6 @@
 import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
-import { playbackKeys, progressTrack, setProgressFill, flashDone } from "../ui/components/controls.js";
+import { playbackKeys, progressTrack, setProgressFill, flashDone, revealSendError } from "../ui/components/controls.js";
 import { ENGLISH_ONLY, canRead, normalizeText, readable, splitSentences, splitOpeningClause, unreadableNote, voiceParts } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { PHONON_VOICES } from "./phonon-voices.js";
@@ -2447,6 +2447,7 @@ export function createVoiceTool({
       } else {
         failed("host", Object.assign(new Error("send to chat was not accepted"), { code: "host_refused" }));
         showError("Couldn’t send to chat. Try again or copy the script.");
+        revealSendError(errEl);
       }
     }
   });
