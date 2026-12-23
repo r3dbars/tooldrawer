@@ -51,7 +51,8 @@ const isPackageTest = f => /^packages\/tooldrawer\/test\/[^/]+\.test\.mjs$/.test
 // No unit test takes near five minutes, so a hang ends as a failure that names the test. test-end.mjs
 // then ends the file. package.json has the same flags.
 export const TEST_FLAGS = ["--test", "--test-timeout=300000"];
-export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs"];
+// These hold for the whole repo, so the scan ties no single change to them.
+export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs", "tests/tool-facts.test.mjs"];
 // Changes the map cannot judge: dependencies, the build itself. Run every unit test.
 export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", ".bun-version"];
 // Generated outputs and the inputs that produce them. The scan follows these like imports, and

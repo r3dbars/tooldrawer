@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
   extractRefs, resolveRef, makeIndex, buildGraph, affected, plan, staleBuild, runUnitTests, execute, gaps, changedFiles, runScores,
-  parseArgs, isUnitTest, loadGraph, repoFiles, CHECKS, FULL_TRIGGERS, PANELS, ROOT, TEST_FLAGS,
+  parseArgs, isUnitTest, loadGraph, repoFiles, ALWAYS_TESTS, CHECKS, FULL_TRIGGERS, PANELS, ROOT, TEST_FLAGS,
 } from "../scripts/check-fast.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
@@ -34,7 +34,7 @@ const REPO = {
   "tests/reads-tests.test.mjs": `readFileSync("tests/a.test.mjs");`,
   "scripts/places.mjs": `export const PLACES = ["tests/", "src/"];`,
   "tests/places.test.mjs": `import { PLACES } from "../scripts/places.mjs";`,
-  "tests/loop-contracts.test.mjs": ``,
+  ...Object.fromEntries(ALWAYS_TESTS.map(f => [f, ""])),
 };
 const files = Object.keys(REPO);
 const graph = buildGraph(files, f => extractRefs(REPO[f]));
@@ -78,9 +78,9 @@ test("strings resolve to repo files and folders, never to URLs, packages or the 
 test("a test covers what it imports, transitively", () => {
   const p = run(["src/b.js"]);
   assert.equal(p.mode, "selected");
-  assert.deepEqual(testFiles(p), ["tests/join.test.mjs", "tests/a.test.mjs", "tests/worker.test.mjs", "tests/loop-contracts.test.mjs"], "nearest first");
+  assert.deepEqual(testFiles(p), ["tests/join.test.mjs", "tests/a.test.mjs", "tests/worker.test.mjs", ...ALWAYS_TESTS], "nearest first");
   assert.match(p.tests.find(t => t.file === "tests/a.test.mjs").why, /src\/b\.js via src\/a\.js/);
-  assert.equal(p.tests.find(t => t.file === "tests/loop-contracts.test.mjs").why, "always run");
+  assert.equal(p.tests.at(-1).why, "always run");
 });
 
 test("a change that feeds the UI build rebuilds first and reaches tests of the generated file", () => {
@@ -106,19 +106,19 @@ test("a UI build that is missing, or older than a file it reads, is made again f
 });
 
 test("folder references cover every file inside, except the referrer's own folder", () => {
-  assert.deepEqual(testFiles(run(["src/data/list.json"])), ["tests/dir.test.mjs", "tests/loop-contracts.test.mjs"]);
+  assert.deepEqual(testFiles(run(["src/data/list.json"])), ["tests/dir.test.mjs", ...ALWAYS_TESTS]);
   const p = run(["tests/fixtures/sample.json"]);
-  assert.deepEqual(testFiles(p), ["tests/fixture.test.mjs", "tests/loop-contracts.test.mjs"]);
+  assert.deepEqual(testFiles(p), ["tests/fixture.test.mjs", ...ALWAYS_TESTS]);
 });
 
 test("a changed test runs itself and a deleted file maps to its importers", () => {
-  assert.deepEqual(testFiles(run(["tests/own.test.mjs"])), ["tests/own.test.mjs", "tests/loop-contracts.test.mjs"]);
+  assert.deepEqual(testFiles(run(["tests/own.test.mjs"])), ["tests/own.test.mjs", ...ALWAYS_TESTS]);
   assert.equal(run(["tests/own.test.mjs"]).tests[0].why, "changed");
   assert.ok(testFiles(run(["src/gone.js"])).includes("tests/deleted.test.mjs"));
 });
 
 test("an import with a query string is still that file", () => {
-  assert.deepEqual(testFiles(run(["src/lonely.js"])), ["tests/fresh.test.mjs", "tests/loop-contracts.test.mjs"]);
+  assert.deepEqual(testFiles(run(["src/lonely.js"])), ["tests/fresh.test.mjs", ...ALWAYS_TESTS]);
 });
 
 test("a script that only lists top-level folders does not depend on what is in them", () => {
@@ -145,7 +145,7 @@ test("--direct keeps the tests that name the change and the quick checks", () =>
 
 test("uncovered files are reported, not silently passed", () => {
   const p = run(["src/untested.js"]);
-  assert.deepEqual(testFiles(p), ["tests/loop-contracts.test.mjs"]);
+  assert.deepEqual(testFiles(p), ALWAYS_TESTS);
   assert.deepEqual(p.uncovered, ["src/untested.js"]);
   assert.deepEqual(run(["src/b.js"]).uncovered, []);
   assert.match(gaps(p).join("\n"), /No unit test or check covers src\/untested\.js/);

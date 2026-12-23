@@ -215,7 +215,7 @@ It takes the files changed since the merge base with `origin/dev`, plus the work
 
 - A test covers a file when it imports it or names its path in a string, directly or through other files. A string naming a folder covers the files in it. Outside a test, a whole top-level folder (`tests/`, `src/`) does not count: it is nearly always a list of places. The scan is cached in `dist/check-fast/graph.json`.
 - `CHECKS` in `scripts/check-fast.mjs` adds what imports cannot show: catalog and query files run the discovery bench, `src/worker/**` runs the Wrangler dry run and the MCP smoke against a local Worker, shared CLI files and `packages/tooldrawer/**` run the sync check and package tests, and `src/tools/model-files.json` runs the add-model check.
-- A change that reaches the UI build rebuilds it first. A change to `package.json`, the lockfile, `.bun-version` or `scripts/build-html.mjs` runs every unit test. `tests/loop-contracts.test.mjs` always runs.
+- A change that reaches the UI build rebuilds it first. So does a build that is older than a file it reads, for example after a pull. A change to `package.json`, the lockfile, `.bun-version` or `scripts/build-html.mjs` runs every unit test. The tests in `ALWAYS_TESTS` always run.
 - It prints each choice with the reason, nearest tests first. It ends with what it did not prove: changed files nothing covers, skipped tests, and the browser tests to run for a tool, panel or page.
 - Exit code 0 means every step passed, 1 means a step failed and 2 means it could not run, such as a `--base` that does not exist. With `--direct` the last line can also say `ran nothing`.
 - `npm run check:fast -- --help` lists the options.
