@@ -4,6 +4,8 @@ import { verifyTicket } from "./panel-ticket.js";
 import { clients, ids, isUuidV4, live, stripUnsafeFields, validEvent } from "./event-schema.js";
 import { errorName, classifyError } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
+import { SEARCH_PATHS } from "../search-paths.js";
+import { limited } from "./rate-limit.js";
 
 // The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
 // by the router only on audit traffic. Never present on real traffic.
@@ -588,13 +590,13 @@ export const SERVER_ROUTES = [
 ];
 const SERVER_ROUTE_SET = new Set(SERVER_ROUTES);
 const toolPaths = new Set(live.map((t) => t.path).filter((p) => typeof p === "string"));
-const sitePages = new Set(["/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/voice-engine.html"]);
+const sitePages = new Set([...Object.keys(SEARCH_PATHS), "/install", "/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/voice-engine.html"]);
 
 // A bounded route category from a pathname. The pathname itself is never kept.
 export function serverRoute(pathname) {
   if (typeof pathname !== "string") return "other";
   if (pathname === "/") return "home";
-  if (pathname === "/api/events") return "events";
+  if (pathname === "/api/events" || pathname === "/api/local-events") return "events";
   if (pathname === "/api/panel-events") return "panel_events";
   if (pathname === "/mcp" || pathname === "/mcp/claude") return "mcp";
   if (pathname === "/health" || pathname === "/api/status") return "health";
@@ -1028,11 +1030,16 @@ export async function collect(request, env, ctx, card = false) {
   // the address cap, EVENT_LIMIT keys on the address alone, as before.
   const ip = request.headers.get("CF-Connecting-IP") || "local";
   const perVisit = !!(env.EVENT_LIMIT && env.EVENT_IP_LIMIT);
-  if (env.EVENT_LIMIT) {
+  // A limiter that fails is not a refused report. worker.fetch reports the 503 and the page sends the batch again.
+  const overLimit = async (limiter, key) => {
     const waitStart = Date.now();
-    const { success } = await (perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT).limit({ key: ip });
-    noteUpstream(card ? "panel_events" : "events", "ratelimit", "2xx", Date.now() - waitStart);
-    if (!success) return reject(env, ctx, card, "rate", 429, headers);
+    const status = await limited(limiter, key);
+    noteUpstream(card ? "panel_events" : "events", "ratelimit", status === 503 ? "transport" : "2xx", Date.now() - waitStart);
+    if (status) return status === 503 ? new Response(null, { status, headers }) : reject(env, ctx, card, "rate", status, headers);
+  };
+  if (env.EVENT_LIMIT) {
+    const refused = await overLimit(perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT, ip);
+    if (refused) return refused;
   }
   if (!request.body) return reject(env, ctx, card, "schema", 400, headers);
   const reader = request.body.getReader();
@@ -1079,10 +1086,8 @@ export async function collect(request, env, ctx, card = false) {
     if (!Array.isArray(events) || !events.length || events.length > 8) return reject(env, ctx, card, "schema", 400, headers);
     if (perVisit) {
       const visit = isUuidV4(events[0]?.visit) ? events[0].visit : "none";
-      const waitStart = Date.now();
-      const { success } = await env.EVENT_LIMIT.limit({ key: ip + "|" + visit });
-      noteUpstream(card ? "panel_events" : "events", "ratelimit", "2xx", Date.now() - waitStart);
-      if (!success) return reject(env, ctx, card, "rate", 429, headers);
+      const refused = await overLimit(env.EVENT_LIMIT, ip + "|" + visit);
+      if (refused) return refused;
     }
     // A page that learned it is an audit probe marks its events, because a report
     // sent while the page closes can lose the probe header. Like the header, the
