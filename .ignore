@@ -1,0 +1,8 @@
+# Generated and recorded data. rg and agent search tools that use it skip these files, so a search
+# shows code and guides instead of data. To search them too: rg -u
+*.generated.js
+*.generated.json
+scripts/loop/gate-keys.json
+scripts/loop/noise.json
+tests/fixtures/mcp-responses.json
+tests/fixtures/telemetry/*.json
