@@ -1,4 +1,4 @@
-import { captionsOrFile, cutsVideoSpeech, otherVideoJob, wantsCaptionedVideo, wantsVerticalVideo } from "../tools/video-intent.js";
+import { captionsOrFile, cutsVideoSpeech, otherVideoJob, plainCaptions, wantsCaptionedVideo, wantsVerticalVideo } from "../tools/video-intent.js";
 import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
@@ -238,11 +238,6 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   if ((entry.id === "edit-video" || entry.id === "add-captions" || entry.id === "reframe-video") && !outcome) score = Math.min(score, 3);
   return { entry, index, score, firstHit };
 }
-
-// "Caption generator" can mean words on a video or a file of them. A file, a sound or a still
-// image settles which.
-const plainCaptions = (phrase) => /\bcaption(?:s|ed|ing)?\b/.test(phrase) &&
-  !/\b(?:srt|vtt|webvtt|txt|text|files?|download|extract|transcripts?|closed|audio|podcast|mp3|wav|recordings?|voice memos?|(?:in)?to speech|photos?|images?|pictures?|memes?)\b/.test(phrase);
 
 // Search found no sign of any tool's job. Not proof that none does it, so
 // find_tool lists what every tool makes and lets the agent judge.
