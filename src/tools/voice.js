@@ -125,6 +125,8 @@ function computePcmPeaks(pcm, barCount) {
   return peaks;
 }
 
+// One closure, so every function below shares its state. List the sections with
+// grep -n "^  // ---" src/tools/voice.js
 export function createVoiceTool({
   container,
   appEl,
@@ -142,6 +144,7 @@ export function createVoiceTool({
   canDownload,
   voiceLinkOpener,
 }) {
+  // ---------- Host, voices and engine ----------
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
   // Embedded cards without a tab hint mount Voice as a placeholder before the
   // host names the requested tool. Defer WebGPU adapter probing until the route
@@ -176,7 +179,11 @@ export function createVoiceTool({
     } : null,
   });
 
+  // ---------- Shared state ----------
   const takeCache = new Map();
+  // `revision` moves with every run and cancel, `playRevision` with every play,
+  // pause, seek and new take. After an await, compare the number you started
+  // with before you touch the page. If it moved, something newer owns the page.
   let revision = 0, playRevision = 0;
   let progressTimer;
   let pendingTouch = null;
@@ -226,6 +233,8 @@ export function createVoiceTool({
   const played = new WeakSet();
   let mediaStart;
   let dragFrom, dragStarted;
+
+  // ---------- Usage and error reports ----------
   const seconds = value => Math.min(86400, Math.round(Math.abs(value)));
   function playbackStats() {
     return { rate_pct: Math.round(playSpeed * 100), position_s:seconds(playT) };
@@ -272,6 +281,8 @@ export function createVoiceTool({
     reportError(stage, err, { tool: "voice", model_id: modelId(), backend: knownBackend, ...extra });
     try { if (err && typeof err === "object") err[REPORTED] = true; } catch {}
   }
+
+  // ---------- Streamed playback ----------
   function drained() {
     if (!stream) return;
     if (isSynth) {
@@ -305,6 +316,7 @@ export function createVoiceTool({
   audio.preload = "auto";
   audio.preservesPitch = true;
 
+  // ---------- Markup ----------
   // Restricted chat voices may discover a pronunciation problem mid-sentence.
   // Leave room for the note to grow below Play without moving the controls.
   const voiceNote = '<p class="note" id="v-skips" role="status" hidden></p>';
@@ -391,6 +403,10 @@ export function createVoiceTool({
   function scriptId(text = curText.trim()) {
     return text === DEFAULT_TEXT ? "radio" : SAMPLES.find(s => s.text === text)?.id;
   }
+
+  // ---------- Model choice ----------
+  // `modelSelect.value` is also the state: the model in use, "fast" on the GPU
+  // or "small" on the CPU, whether the menu shows or not.
   const modelSelect = $("#v-model");
   const autoOpt = modelSelect.querySelector('[value="auto"]');
   const options = $("#v-options");
@@ -447,6 +463,8 @@ export function createVoiceTool({
     invalidateTake();
     prepareOnOpen();
   });
+
+  // ---------- Elements and the chat layout ----------
   const progEl = $("#v-prog");
   const progFill = $("#v-progFill");
   const curEl = $("#v-cur");
@@ -533,6 +551,7 @@ export function createVoiceTool({
   });
   const chipPairs = Array.from(container.querySelectorAll(".chip[data-sample]"), c => [c, SAMPLES.find(x => x.id === c.dataset.sample), "false"]);
 
+  // ---------- When a chat cannot play the voice ----------
   const alternate = $("#v-alternate");
   const altReason = $("#v-alternate .reason");
   const altRetry = alternate.querySelector(".retry");
@@ -597,6 +616,7 @@ export function createVoiceTool({
     buildReader();
   }
 
+  // ---------- Messages and progress ----------
   function syncChips(cur = normalizeText(curText)) {
     for (let i = 0; i < chipPairs.length; i++) {
       const pair = chipPairs[i];
@@ -842,6 +862,7 @@ export function createVoiceTool({
     lastOn = on;
   }
 
+  // ---------- Clock, keys and header line ----------
   let lastCurSec = -1, lastTotSec = -1, lastApprox = null, lastAriaNow = NaN, lastCurStr = "", lastTotStr = "";
   function updatePosition() {
     const curSec = wholeSec(playT);
@@ -916,6 +937,7 @@ export function createVoiceTool({
     }
   }
 
+  // ---------- Play a finished take ----------
   async function playTake(start, action = "started") {
     stopAudition();
     const take = activeTake;
@@ -1236,6 +1258,7 @@ export function createVoiceTool({
     if (again) requestFrame();
   }
 
+  // ---------- Playing and generating states ----------
   function setPlayingVisual(on) {
     if (on && !queue.playing && (isSynth || audio.src !== activeTake?.url || audio.paused)) return;
     isPlaying = on;
@@ -1278,6 +1301,7 @@ export function createVoiceTool({
     cancelSynthesis();
   });
 
+  // ---------- Loading the model ----------
   // Keep one script-free model load across quick sample changes. Actual
   // synthesis and explicit cancellation never wait for the next interaction.
   let preparation, releaseTimer, clipRequest, warmTimer, aheadTimer;
@@ -1364,6 +1388,8 @@ export function createVoiceTool({
     modelSelect.value = "small";
     recordVoiceSpeed("fallback");
   }
+
+  // ---------- Early render (before Play) ----------
   // The script to render before Play. In a chat it is the text the chat sent.
   // On the website it is whatever the person has written, on a computer whose
   // GPU reads a sentence in a fraction of a second. Phones and CPUs wait for
@@ -1439,6 +1465,8 @@ export function createVoiceTool({
       }
     });
   }
+
+  // ---------- Load on open, and cancel ----------
   function finishPreparation() {
     cancelBtn.hidden = true;
     setProgress(null);
@@ -1493,6 +1521,7 @@ export function createVoiceTool({
     showVoiceStatus();
   }
 
+  // ---------- Takes ----------
   function applyTake(key, take, morphWave = true) {
     playRevision++;
     activeTakeKey = key;
@@ -1533,6 +1562,7 @@ export function createVoiceTool({
     takeCache.set(key, take);
   }
 
+  // ---------- Synthesis ----------
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
     stopAudition();
     const raw = curText.trim();
@@ -1993,6 +2023,7 @@ export function createVoiceTool({
     }
   }
 
+  // ---------- New text, voice or model ----------
   function invalidateTake(morphWave = true, keepLoad = false, preloadAllowed = true) {
     discardRecording();
     device?.reset();
@@ -2043,6 +2074,7 @@ export function createVoiceTool({
     lookAheadSoon();
   }
 
+  // ---------- Play, pause and seek ----------
   function seek(t, play = false, user = true) {
     const from = playT;
     playRevision++;
@@ -2131,6 +2163,7 @@ export function createVoiceTool({
     syncUI();
   });
 
+  // ---------- Voice picker ----------
   const picker = keysEl.closest("details");
   const pickerSummary = picker.querySelector("summary");
   const voiceTone = voiceMeta.nextElementSibling;
@@ -2764,6 +2797,7 @@ export function createVoiceTool({
     resize();
   });
 
+  // ---------- What app.js calls ----------
   return {
     id: "voice",
     get modelReady() { return engine.ready; },
