@@ -11,11 +11,8 @@ import { actionKey } from "../ui/components/controls.js";
 import { wasReported } from "../telemetry/reported.js";
 
 // Plain words for the entry screen. Model names belong in How it works.
-export function downloadHint(tool) {
-  const size = String(tool.size || "");
-  if (!size) return undefined;
-  if (!/\d/.test(size)) return "No download needed";
-  return "First use downloads about " + size;
+export function downloadHint({ size }) {
+  return /\d/.test(size) ? "First use downloads about " + size : size;
 }
 
 // What the person hands over, in their own words.
@@ -45,8 +42,6 @@ async function clearLeftovers([name, clear]) {
 // What each tool in drawers.js needs from this drawer.
 // open: load the tool's code and start on the files. scripts/build-html.mjs
 //   looks for the first three by their exact text.
-// noDownload: true for a tool that fetches no model. Every other tool asks
-//   before a download of 1 GB or more, or of unknown size.
 // warm: the worker its jobs use. While the tool is open, it loads the runtime
 //   and, from weights this device already cached, the model itself.
 // promised: the sample that homepage demo links (#example) name.
@@ -86,7 +81,7 @@ export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
   let preparation, heldSpeech;
   let pick = el("input"), pickerTimer, warmTimer;
-  const { open, noDownload, warm: key, promised, supported: videoTool, verb, leftovers } = needs[tool.id];
+  const { open, warm: key, promised, supported: videoTool, verb, leftovers } = needs[tool.id];
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
   const clean = tool.id === "clean-audio";
   // Telemetry: fixed control labels and counts only, never text. Never throws.
@@ -459,7 +454,7 @@ export function mountDrawer(tool, options) {
   // via: how the files arrived when the caller knows (drop, paste, other).
   const acceptFiles = (files, { sample, again, via } = {}) => {
     if (!canOpen()) return;
-    if (typeof __SITE_BUILD__ !== "undefined" && !noDownload && !allowDownload(tool.id)) return;
+    if (typeof __SITE_BUILD__ !== "undefined" && tool.id in downloadMB && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");

@@ -39,7 +39,7 @@ export function plan(o) {
 
   const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
   add("src/tools/drawers.js", "after", "export const DOWNLOAD_SIZE = Object.freeze({\n",
-    `  // ${todo}: the size of its pinned files, here and in downloadMB in src/tools/model-storage.js.
+    `  // ${todo}: the size of its pinned files, here and in downloadMB in src/tools/model-storage.js. Without a model write "No download needed".
   ${q(o.id)}: "TODO",
 `, "download size");
   add("src/tools/drawers.js", "before", "  {\n    ...drawer({\n      id: \"upscale\",",
@@ -63,10 +63,8 @@ export function plan(o) {
   // A video tool gets the codec check now. Only its author knows where it keeps a finished video.
   const video = o.category === "Video";
   add("src/tools/studio.js", "after", "export const needs = {\n",
-    `  // ${todo}: delete noDownload once it downloads a model.${video ? " Add leftovers, as the other video tools do." : ""}
-  ${q(o.id)}: {
-    open: async (ctx, files) => (await import("./${o.id}.js")).run(ctx, files),
-    noDownload: true,${video ? '\n    supported: canEditVideo, verb: "edit",' : ""}
+    `${video ? `  // ${todo}: add leftovers, as the other video tools do.\n` : ""}  ${q(o.id)}: {
+    open: async (ctx, files) => (await import("./${o.id}.js")).run(ctx, files),${video ? '\n    supported: canEditVideo, verb: "edit",' : ""}
   },
 `, "needs");
   const sample = borrowed

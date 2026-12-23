@@ -10,9 +10,10 @@ export const FORMER_NAMES = Object.freeze({
   "edit-video": ["Edit Video"],
 });
 
-// What the first use of each tool downloads. tests/tool-facts.test.mjs and
-// tests/model-note-video.test.mjs hold these to the pinned bytes, and to the
-// sentences in the npm package, skills and guides that type them.
+// What the first use of each tool downloads, or "No download needed".
+// tests/tool-facts.test.mjs and tests/model-note-video.test.mjs hold these to the
+// pinned bytes, and to the sentences in the npm package, skills and guides that
+// type them.
 // Text to Speech uses the smaller file on a GPU and the larger one on a CPU.
 export const DOWNLOAD_SIZE = Object.freeze({
   voice: "32–35 MB",

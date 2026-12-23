@@ -297,13 +297,14 @@ const guideHtmlCache = Object.create(null);
 /** The facts about a tool as [label, value] rows, for the page, its Markdown and its schema. */
 export function guideFacts(id) {
   const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guides[id];
+  const size = websiteFacts[id]?.size ?? DOWNLOAD_SIZE[id];
   return [
     ["Input", input],
     ["Output", output],
     ...extra,
     ["Limits", limit],
     ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
-    ["Download", `About ${websiteFacts[id]?.size ?? DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
+    ["Download", /\d/.test(size) ? `About ${size} on first use, then kept in the browser${downloadNote}` : size],
   ];
 }
 

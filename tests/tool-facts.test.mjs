@@ -81,19 +81,19 @@ test("published download sizes match the pinned model files", () => {
   assert.equal(downloadMB.upscale, Math.round(total("realesr-general-x4v3-onnx") + 3));
 });
 
-test("both size tables agree where they mean the same files", () => {
+test("every tool says what it downloads, the same in both size tables", () => {
   // Text to Speech is a range in one table, and Image Upscaler another model.
-  for (const id of Object.keys(DOWNLOAD_SIZE).filter(id => !["voice", "upscale"].includes(id)))
-    assert.equal(DOWNLOAD_SIZE[id], Math.round(downloadMB[id]) + " MB", `${id}: DOWNLOAD_SIZE in src/tools/drawers.js says ${DOWNLOAD_SIZE[id]}, downloadMB in src/tools/model-storage.js says ${downloadMB[id]}`);
+  for (const { id } of TOOL_REGISTRY.filter(tool => !["voice", "upscale"].includes(tool.id))) {
+    const mb = downloadMB[id];
+    assert.equal(DOWNLOAD_SIZE[id], mb ? Math.round(mb) + " MB" : "No download needed",
+      `${id}: DOWNLOAD_SIZE in src/tools/drawers.js says ${DOWNLOAD_SIZE[id]}, downloadMB in src/tools/model-storage.js says ${mb}. Give both the size, or leave it out of downloadMB and write "No download needed".`);
+  }
 });
 
 test("studio.js says what every file tool needs", () => {
   assert.deepEqual(Object.keys(needs).sort(), DRAWERS.map(tool => tool.id).sort());
-  for (const { id, category } of DRAWERS) {
-    assert.notEqual(!!needs[id].noDownload, id in DOWNLOAD_SIZE, `${id}: give it a size in DOWNLOAD_SIZE (src/tools/drawers.js) or noDownload in src/tools/studio.js, not both`);
-    if (category === "Video") for (const field of ["supported", "verb", "leftovers"])
-      assert.ok(needs[id][field], `${id}: a video tool needs ${field} in src/tools/studio.js`);
-  }
+  for (const { id } of DRAWERS.filter(tool => tool.category === "Video")) for (const field of ["supported", "verb", "leftovers"])
+    assert.ok(needs[id][field], `${id}: a video tool needs ${field} in src/tools/studio.js`);
 });
 
 test("every sentence about a download names a size some tool has", () => {
@@ -113,8 +113,9 @@ test("every surface names the same download size", async () => {
   }
   assert.ok(firstRun("claude").includes(`about ${DOWNLOAD_SIZE.transcribe}`));
   for (const path of Object.keys(guides)) {
-    assert.ok(!guideFacts(path).join().includes("undefined"), `${path}: its guide has no license (LICENSES in src/guides.js) or download size`);
-    for (const url of ["/" + path, `/${path}.md`]) assert.ok((await get(url)).includes(`About ${path === "upscale" ? downloadMB.upscale + " MB" : DOWNLOAD_SIZE[path]} on first use`), url);
+    assert.ok(!guideFacts(path).join().includes("undefined"), `${path}: its guide has no license (LICENSES in src/guides.js)`);
+    const size = path === "upscale" ? downloadMB.upscale + " MB" : DOWNLOAD_SIZE[path];
+    for (const url of ["/" + path, `/${path}.md`]) assert.ok((await get(url)).includes(/\d/.test(size) ? `About ${size} on first use` : size), url);
   }
   // The sizes before the files were compressed.
   for (const page of [...DRAWERS.map(tool => tool.path), "/voice", "/transcribe", "/free-transcription", "/remove-background", "/docs"])
