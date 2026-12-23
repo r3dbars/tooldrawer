@@ -40,18 +40,24 @@ export function faceAt(faces, x, y, least = TAP) {
  * refuse. onDrag(shift) is how far the gold box moved, in box widths, right positive.
  */
 export function createReframePlayer({ video, output, guide, faceButtonsHost, planAt, facesAt, activePanel = () => 0, onTime = () => {}, onState = () => {},
-  onError = () => {}, onPickFace = () => {}, onDragStart = () => {}, onDrag = () => {}, onDragEnd = () => {} }) {
+  onError = () => {}, onPickFace = () => {}, onSelectPanel = () => {}, onDragStart = () => {}, onDrag = () => {}, onDragEnd = () => {} }) {
   const life = new AbortController(), scratch = createScratch(), buttons = [];
   const main = output.getContext("2d", { alpha: false }), wide = guide.getContext("2d", { alpha: false });
   const byFrame = typeof video.requestVideoFrameCallback === "function";
   // `want` is the newest seek while an older one is still on its way.
-  let wanted = false, failed = false, framing = false, want = null, frame = 0, painted = -1, turn = 0, shown = [], drag = null, moved = false;
+  let wanted = false, failed = false, want = null, frame = 0, painted = -1, turn = 0, shown = [], drag = null, moved = false;
+  let hoveredIdx = -1, focusedIdx = -1, hoverSource = null;
   // Set when the browser would play this file the wrong way round. Then every
   // picture comes from the decoder, one at a time, and playing is off.
   let stills = null, still = null, at = 0, asking = false;
   const on = (node, type, act, options) => node.addEventListener(type, act, { signal: life.signal, ...options });
   const time = () => stills ? at : want ?? video.currentTime;
   const length = () => Number.isFinite(video.duration) ? video.duration : 0;
+  const hoveredTrack = () => {
+    const idx = hoverSource === "focus" ? (focusedIdx >= 0 ? focusedIdx : hoveredIdx) : (hoveredIdx >= 0 ? hoveredIdx : focusedIdx);
+    return idx >= 0 && idx < shown.length ? shown[idx].trackId : null;
+  };
+  const setDraggingClass = active => { guide.parentElement?.classList?.toggle("dragging", active); };
 
   // CSS size times the screen's density, within reason. Zero while hidden.
   function fit(canvas) {
@@ -71,11 +77,22 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
     const cam = planAt(t);
     if (!cam) return;
     if (fit(output)) paintFrame(main, source, cam, output.width, output.height, scratch);
-    if (framing && fit(guide)) {
+    if (fit(guide)) {
       shown = facesAt(t);
+      if (hoveredIdx >= shown.length) hoveredIdx = -1;
+      if (focusedIdx >= shown.length) focusedIdx = -1;
       const { targets = [] } = cam.segment ?? {};
-      paintGuide(wide, source, cam, shown, guide.width, guide.height, { selectedTrackIds: targets, activePanel: activePanel() });
+      paintGuide(wide, source, cam, shown, guide.width, guide.height, {
+        selectedTrackIds: targets,
+        activePanel: activePanel(),
+        hoveredTrackId: hoveredTrack(),
+        dragging: !!drag?.live,
+        draggingPanel: drag?.live ? drag.panel : -1,
+        showFaceLabels: true,
+      });
       place(cam, targets);
+    } else {
+      hoveredIdx = focusedIdx = -1;
     }
   }
   // Real buttons, so the faces can be reached and read without seeing the canvas.
@@ -92,12 +109,34 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
   function faceButton(i) {
     const node = button("", null);
     node.className = "rf-face";
-    node.addEventListener("click", event => {
+    on(node, "click", event => {
       event.stopPropagation();
       if (moved && event.detail) return;
       // A key press has no point. A tap on two overlapping faces takes the nearer one.
       const face = event.detail ? hit(event) ?? shown[i] : shown[i];
       if (face) onPickFace(face.trackId, time());
+    });
+    on(node, "pointerenter", () => {
+      if (hoveredIdx === i && hoverSource === "pointer") return;
+      hoveredIdx = i;
+      hoverSource = "pointer";
+      redraw();
+    });
+    on(node, "pointerleave", () => {
+      if (hoveredIdx !== i) return;
+      hoveredIdx = -1;
+      redraw();
+    });
+    on(node, "focus", () => {
+      if (focusedIdx === i && hoverSource === "focus") return;
+      focusedIdx = i;
+      hoverSource = "focus";
+      redraw();
+    });
+    on(node, "blur", () => {
+      if (focusedIdx !== i) return;
+      focusedIdx = -1;
+      redraw();
     });
     faceButtonsHost.append(node);
     return node;
@@ -131,7 +170,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
   function stopped() {
     turn++;
     wanted = false;
-    if (!byFrame) cancelAnimationFrame(frame);
+    if (!byFrame) globalThis.cancelAnimationFrame?.(frame);
     video.pause();
     onState(false);
   }
@@ -219,7 +258,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
       const far = Math.abs(from.x - src.x - src.w / 2);
       if (kind === "crop" && from.x >= src.x && from.x <= src.x + src.w && from.y >= src.y && from.y <= src.y + src.h && far < near) { near = far; panel = i; }
     });
-    if (panel >= 0) drag = { id: event.pointerId, x, panel, box: cam.views[panel].src.w * map.scale, live: false };
+    if (panel >= 0) drag = { id: event.pointerId, x, panel, box: cam.views[panel].src.w * map.scale, live: false, fromFace: !!event.target?.closest?.(".rf-face") };
   });
   on(faceButtonsHost, "pointermove", event => {
     if (event.pointerId !== drag?.id) return;
@@ -229,16 +268,28 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
       if (wanted) stopped();
       if (onDragStart(time(), drag.panel) === false) return void (drag = null);
       drag.live = moved = true;
+      setDraggingClass(true);
       // Keeps the drag when the pointer leaves the picture.
       try { faceButtonsHost.setPointerCapture(event.pointerId); } catch {}
+      redraw();
     }
     onDrag(by / drag.box);
   });
   const drop = cancelled => event => {
     if (event.pointerId !== drag?.id) return;
-    const { live } = drag;
+    const { live, panel, fromFace } = drag;
     drag = null;
-    if (live) onDragEnd(cancelled);
+    setDraggingClass(false);
+    if (live) {
+      onDragEnd(cancelled);
+      redraw();
+    } else if (!cancelled && !fromFace && !event.target?.closest?.(".rf-face") && panel >= 0) {
+      const cam = planAt(time());
+      if (cam?.layout === "split") {
+        onSelectPanel(panel);
+        redraw();
+      }
+    }
   };
   on(faceButtonsHost, "pointerup", drop(false));
   // The page took the touch for a scroll, so nothing was meant.
@@ -247,7 +298,9 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
     if (event.key !== "Escape" || !drag?.live) return;
     event.preventDefault();
     drag = null;
+    setDraggingClass(false);
     onDragEnd(true);
+    redraw();
   });
 
   if (byFrame) next();
@@ -283,7 +336,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
     seek, redraw,
     speed(rate) { video.playbackRate = video.defaultPlaybackRate = rate; },
     framing(open) {
-      framing = open;
+      if (!open) hoveredIdx = focusedIdx = -1;
       redraw();
     },
     /** Paint decoded pictures from getSample(seconds) instead of the <video>. */
@@ -298,8 +351,11 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
       life.abort();
       watch?.disconnect();
       if (byFrame) video.cancelVideoFrameCallback?.(frame);
-      else cancelAnimationFrame(frame);
+      else globalThis.cancelAnimationFrame?.(frame);
       wanted = false;
+      drag = null;
+      hoveredIdx = focusedIdx = -1;
+      setDraggingClass(false);
       video.pause();
       video.removeAttribute("src");
       video.load();

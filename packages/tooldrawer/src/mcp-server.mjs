@@ -209,7 +209,7 @@ export const LOCAL_INSTRUCTIONS = [
   "- upscale adds detail when enlarging a small image up to 3x. https://tooldrawer.app/upscale",
   "Video",
   "- edit_video cuts filler words and shortens long pauses in a local English video up to 30 minutes and saves a re-encoded H.264/AAC MP4. It needs Google Chrome on a Mac or Windows computer, because Chrome on Linux usually cannot make AAC sound. It downloads about 580 MB once. To choose which words to cut, use https://tooldrawer.app/edit-video in desktop Chrome.",
-  "- reframe_video crops a local wide video up to 30 minutes to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. It needs the same Chrome and downloads about 23 MB once. The choice of speaker can be wrong, so ask the person to watch the result. To change single scenes, use https://tooldrawer.app/reframe-video in desktop Chrome.",
+  "- reframe_video crops a local wide video up to 30 minutes to a vertical 9:16 MP4 (720x1280 or 1080x1920) that follows whoever is speaking. Pass analyzeOnly=true to inspect scenes first, then pass overrides to adjust single scenes or ranges quickly from local cache. It needs the same Chrome and downloads about 23 MB once. The choice of speaker can be wrong, so check scenes and watch the result. For a visual preview, use https://tooldrawer.app/reframe-video in desktop Chrome.",
   "A result's path can be the inputPath of another tool. For example, pass the MP4 from edit_video to transcribe for subtitles that match the edit. For a shorter vertical video, run edit_video, then reframe_video.",
   "These tools cannot generate music, convert office documents or write new content.",
 ].join("\n");
@@ -719,46 +719,64 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
   );
 
   // reframe_video (wide to vertical in a headless Chrome)
+  const reframeOverrideSchema = z.strictObject({
+    scene: z.number().int().min(1).optional()
+      .describe("1-based scene number from scenes. Omit when using start and end."),
+    start: z.number().min(0).optional()
+      .describe("Range start time in seconds. Required with end when scene is omitted."),
+    end: z.number().gt(0).optional()
+      .describe("Range end time in seconds, greater than start. Required with start when scene is omitted."),
+    layout: z.enum(["follow", "split", "fit"]).optional()
+      .describe("Override layout for this section: follow, split or fit."),
+    speaker: z.string().trim().min(1).optional()
+      .describe("Person to follow: left, right, middle, or a track id such as s0p2."),
+    offsetX: z.number().min(-1).max(1).optional()
+      .describe("Horizontal crop nudge as a fraction of crop width from -1 (left) to 1 (right), default 0."),
+    panel: z.literal([0, 1]).optional()
+      .describe("Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom."),
+  });
+
   server.registerTool(
     "reframe_video",
     {
       title: "Reframe Video",
       description:
-        "Crop a local wide video to vertical 9:16 so it follows whoever is speaking, and save a new H.264/AAC MP4 (up to 1080x1920). " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for interviews, podcasts and calls up to 30 minutes. Not for photos, trimming or captions. To cut fillers or pauses first use edit_video. " +
-        "Made for Mac and Windows; Chrome on Linux usually cannot make AAC. Needs Google Chrome installed. The first call downloads ~23 MB once; the video is never uploaded. " +
-        "The choice of speaker can be wrong, so check wholePictureScenes and watch the result. " +
-        "Writes <name>-vertical.mp4 beside the input, or outputPath, replacing a file only when overwrite is true, and returns path, size, duration, scene counts, bytes and sha256.",
+        "Crop a local wide video to vertical 9:16 so it follows whoever is speaking, and save a new H.264/AAC MP4 (720x1280 or 1080x1920). " +
+        "For how-to questions or missing input, call with {} for a free browser tool and instructions. " +
+        "Use it for interviews, podcasts and calls up to 30 minutes; pass analyzeOnly=true to inspect scenes first, then pass overrides to re-export quickly from local cache. " +
+        "Not for photos, trimming or captions. To cut fillers or pauses first use edit_video. " +
+        "Needs Google Chrome installed. The first call downloads ~23 MB once; the video is never uploaded. " +
+        "The choice of speaker can be wrong, so check scenes and wholePictureScenes. " +
+        "Writes <name>-vertical.mp4 beside the input unless overwrite=false blocks it or analyzeOnly=true, and returns path, size, scenes, counts, bytes and sha256.",
       inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        inputPath: z.string().trim().min(1).optional()
           .describe("Path to a local wide video up to 30 minutes long, e.g. interview.mp4 (MP4, MOV or WebM)."),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Optional destination MP4 path, e.g. interview-vertical.mp4. Default: <name>-vertical.mp4 beside the input. Refuses an existing file unless overwrite is true."),
-        mode: z
-          .enum(["auto", "split", "fit"])
-          .optional()
-          .describe("How to frame it: auto follows the speaker (default), split stacks two people, fit keeps the whole picture over a blurred copy."),
-        overwrite: z
-          .boolean()
-          .optional()
+        outputPath: z.string().trim().min(1).optional()
+          .describe("Optional destination MP4 path, e.g. interview-vertical.mp4. Default: <name>-vertical.mp4 beside the input. Omit with analyzeOnly=true."),
+        mode: z.enum(["auto", "split", "fit"]).optional()
+          .describe("Whole-video layout: auto follows the speaker (default), split stacks two people, fit keeps the whole picture over a blurred copy."),
+        size: z.literal([720, 1080]).optional()
+          .describe("Output width in pixels: 720 (720x1280) or 1080 (1080x1920). Default: 720 for 720p sources, 1080 for 1080p or larger."),
+        autoSplit: z.boolean().optional()
+          .describe("Automatically switch to split screen during crosstalk in auto mode (default true)."),
+        analyzeOnly: z.boolean().optional()
+          .describe("Inspect detected scenes and speakers without encoding an MP4 (default false). Caches analysis locally for fast re-export."),
+        overrides: z.array(reframeOverrideSchema).max(100).optional()
+          .describe('Per-scene or time-range framing overrides (up to 100 items), e.g. [{ scene: 2, speaker: "right" }] or [{ start: 10, end: 15, layout: "split" }].'),
+        overwrite: z.boolean().optional()
           .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
-        offline: z
-          .boolean()
-          .optional()
+        offline: z.boolean().optional()
           .describe("Fail instead of downloading missing model assets (default false)."),
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("reframe-video", async (args, { signal, onProgress }) => {
+      if (args.analyzeOnly && args.outputPath) {
+        throw inputError(
+          "Cannot combine outputPath with analyzeOnly.",
+          "Omit outputPath to inspect scenes, or omit analyzeOnly to save the MP4.",
+        );
+      }
       return await enqueueInference(async () => {
         const result = await jobs.run("reframe-video", args, { signal, onProgress });
         return await toolReply(result, "video/mp4");

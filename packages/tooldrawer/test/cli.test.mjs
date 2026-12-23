@@ -337,4 +337,33 @@ describe("tooldrawer CLI contract", () => {
       assert.match(payload.error.message, /not found/i, `${command}: --offline must parse, then fail on the file`);
     }
   });
+
+  it("validates reframe-video agent-control flags and exposes new fields in schema", async () => {
+    const dummyVideo = path.join(tmpDir, "clip.mp4");
+    const dummyOverrides = path.join(tmpDir, "overrides.json");
+    await writeFile(dummyVideo, "video");
+    await writeFile(dummyOverrides, '[{"scene":1,"layout":"fit"}]');
+
+    const badCases = [
+      { label: "bad --size", args: ["reframe-video", dummyVideo, "--size", "500", "--json"] },
+      { label: "--analyze-only with -o", args: ["reframe-video", dummyVideo, "--analyze-only", "-o", path.join(tmpDir, "out.mp4"), "--json"] },
+      { label: "--overrides with --overrides-file", args: ["reframe-video", dummyVideo, "--overrides", "[]", "--overrides-file", dummyOverrides, "--json"] },
+      { label: "malformed --overrides JSON", args: ["reframe-video", dummyVideo, "--overrides", "{bad", "--json"] },
+      { label: "invalid override scene 0", args: ["reframe-video", dummyVideo, "--overrides", '[{"scene":0,"layout":"fit"}]', "--json"] },
+    ];
+    for (const tc of badCases) {
+      const res = await runCli(tc.args);
+      assert.equal(res.code, 2, `${tc.label}: expected exit code 2, got ${res.code}\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
+      assertValidJsonError(res, tc.label);
+    }
+
+    const schemaRes = await runCli(["schema", "reframe-video"]);
+    assert.equal(schemaRes.code, 0, schemaRes.stderr);
+    const schema = parseCleanJsonStdout(schemaRes.stdout, "schema reframe-video");
+    for (const prop of ["size", "autoSplit", "analyzeOnly", "overrides"]) {
+      assert.ok(prop in schema.input.properties, `schema reframe-video input missing ${prop}`);
+    }
+    assert.ok("scenes" in schema.output.properties, "schema reframe-video output missing scenes");
+    assert.ok(schema.output.required.includes("scenes"), "schema reframe-video output requires scenes");
+  });
 });

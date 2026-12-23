@@ -57,7 +57,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 
 `edit-video` needs English speech and downloads about 580 MB on first use. Add `--keep-fillers` or `--keep-pauses` to skip one cleanup. For a video that also needs subtitles, edit first, then transcribe the `path` the edit returned.
 
-`reframe-video` works in any language and downloads about 23 MB on first use. A 720p source saves at 720x1280, and 1080p or larger at 1080x1920. Add `--mode split` to stack two people or `--mode fit` to keep the whole picture over a blurred copy. The choice of speaker can be wrong, so ask the person to watch the result. To change single scenes they need the panel or browser. When a video needs both, run `edit-video` first and pass its `path` to `reframe-video`.
+`reframe-video` works in any language and downloads about 23 MB on first use. A 720p source saves at 720x1280, and 1080p or larger at 1080x1920 (override with `--size 720` or `--size 1080`). Add `--mode split` to stack two people, `--mode fit` to keep the whole picture over a blurred copy, or `--no-auto-split` to stay on single-speaker framing during crosstalk. Pass `--analyze-only` to inspect detected `scenes` and speakers first, then pass `--overrides` to change single scenes or time ranges quickly from the automatic local analysis cache. The choice of speaker can be wrong, so check `scenes` and ask the person to watch the result, or open the panel or browser for a visual preview. When a video needs both, run `edit-video` first and pass its `path` to `reframe-video`.
 
 Why use these over a quick script or a hand edit, even for small jobs:
 

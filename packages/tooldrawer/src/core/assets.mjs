@@ -31,6 +31,8 @@ export function originUrl(modelKey, fileName) {
 export const MODEL_ORIGIN = "https://models.tooldrawer.app";
 // Reframe Video keeps its models in this folder of the cache (reframe-assets.mjs).
 export const REFRAME_FOLDER = "reframe-video";
+// Reframe Video keeps its cached ML scene/speaker analyses here (reframe-analysis-cache.mjs).
+export const REFRAME_ANALYSIS_FOLDER = "reframe-analysis";
 
 const INACTIVITY_TIMEOUT_MS = 30_000;
 // Smaller files are quicker to fetch again than to continue.
@@ -587,10 +589,31 @@ async function filesIn(cacheDir, manifests, { partial = false } = {}) {
   return files;
 }
 
+async function reframeAnalysisFiles(cacheDir) {
+  const analysisDir = join(cacheDir, REFRAME_ANALYSIS_FOLDER);
+  const analysisEntries = await readdir(analysisDir, { withFileTypes: true }).catch(e => {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return [];
+    throw e;
+  });
+  const files = [];
+  for (const entry of analysisEntries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json.gz")) continue;
+    const fullPath = join(analysisDir, entry.name);
+    try {
+      const info = await lstat(fullPath);
+      if (info.isFile()) files.push({ name: `${REFRAME_ANALYSIS_FOLDER}/${entry.name}`, fullPath, bytes: info.size });
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  return files;
+}
+
 export async function listCache() {
   const cacheDir = getCacheDir();
   const fallbackDirs = getFallbackCacheDirs();
-  const files = await modelFiles(cacheDir);
+  const analysis = (await reframeAnalysisFiles(cacheDir)).map(({ name, bytes }) => ({ name, bytes }));
+  const files = [...await modelFiles(cacheDir), ...analysis];
   files.sort((a, b) => a.name.localeCompare(b.name));
   const totalBytes = files.reduce((sum, entry) => sum + entry.bytes, 0);
   return {
@@ -608,6 +631,15 @@ export async function clearCache() {
   for (const file of await modelFiles(cacheDir, { partial: true })) {
     try {
       await unlink(join(cacheDir, file.name));
+      removedFiles++;
+      freedBytes += file.bytes;
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  for (const file of await reframeAnalysisFiles(cacheDir)) {
+    try {
+      await unlink(file.fullPath);
       removedFiles++;
       freedBytes += file.bytes;
     } catch (e) {

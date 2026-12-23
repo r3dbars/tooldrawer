@@ -502,9 +502,10 @@ test("@mcp @embedded @host-output @reframe-video reframes the sample and tells t
   await expect.poll(async () => (await outcomes()).length).toBeGreaterThan(0);
 
   await button("Split screen").click();
-  await expect(note).toContainText("1 scene now uses Split screen.");
+  await expect(note).toHaveText("Section 1 now shows two people, one above the other.");
   await expect.poll(async () => who(await canvasLook(panel.locator(".rf-stage canvas")))).toBe("both");
   await button("Follow speaker").click();
+  await expect(note).toHaveText("Section 1 now follows the person on the left.");
   await chooseRight(panel);
   await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   await button("Save video").click();

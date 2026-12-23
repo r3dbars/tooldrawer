@@ -104,6 +104,8 @@ export function createEdits(source, saved) {
     },
     /** Layout for the whole video. Hand-made parts stay until Reset. */
     setMode(mode) { api.endDrag(); known(mode, MODES); return change({ ...state, mode }); },
+    /** Apply one layout across the whole video, clearing per-section overrides as one Undo step. */
+    applyAll(mode) { api.endDrag(); known(mode, MODES); return change({ ...state, mode, overrides: [] }); },
     setAutoSplit(on) { api.endDrag(); return change({ ...state, autoSplit: !!on }); },
     /** Moves the crop by a share of its width: negative is left, 0 returns to automatic. */
     nudge(t, deltaX, panel = 0) {

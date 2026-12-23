@@ -393,8 +393,8 @@ describe("tooldrawer stdio MCP server", () => {
     checkEditedWords(subtitles.data.text, data);
   });
 
-  it("runs reframe_video and saves a vertical MP4 beside the video", async t => {
-    const { videoBlocker, checkReframedVideo } = await import("../../../tests/local-package/video.mjs");
+  it("runs reframe_video analyzeOnly, then re-exports from local cache with size and overrides", async t => {
+    const { videoBlocker, checkReframedVideo, parseMp4 } = await import("../../../tests/local-package/video.mjs");
     const { checkVideoSupport } = await import("../src/core/video-support.mjs");
     const blocker = videoBlocker((await checkVideoSupport()).chrome);
     if (blocker) return t.skip(blocker.reason);
@@ -406,8 +406,47 @@ describe("tooldrawer stdio MCP server", () => {
     const inputPath = path.join(tmpDir, "Wide talk.mp4");
     makeEditVideo(inputPath);
     const original = sha256Hex(await readFile(inputPath));
+
+    // Rejects analyzeOnly + outputPath upfront.
+    const conflict = await client.callTool({
+      name: "reframe_video",
+      arguments: { inputPath, analyzeOnly: true, outputPath: path.join(tmpDir, "conflict.mp4") },
+    });
+    assert.equal(conflict.isError, true);
+
+    // Step 1: Inspect scenes without encoding an MP4.
+    const inspected = await callToolOk(client, "reframe_video", { inputPath, analyzeOnly: true });
+    assert.equal(inspected.data.analyzedOnly, true);
+    assert.equal(inspected.data.analysisCached, false);
+    assert.equal(inspected.data.path, undefined);
+    assert.ok(Array.isArray(inspected.data.scenes) && inspected.data.scenes.length >= 1);
+    assert.equal(inspected.result.content.find(item => item.type === "resource_link"), undefined);
+    assert.equal(existsSync(path.join(tmpDir, "Wide talk-vertical.mp4")), false);
+
+    // Step 2: Re-export with size: 720 and scene 1 override, hitting automatic local analysis cache.
+    const overridePath = path.join(tmpDir, "Wide talk-fit.mp4");
+    const overridden = await callToolOk(client, "reframe_video", {
+      inputPath,
+      outputPath: overridePath,
+      size: 720,
+      overrides: [{ scene: 1, layout: "fit" }],
+    });
+    assert.equal(overridden.data.path, overridePath);
+    assert.equal(overridden.data.analysisCached, true);
+    assert.equal(overridden.data.width, 720);
+    assert.equal(overridden.data.height, 1280);
+    assert.equal(overridden.data.layout, "fit");
+    assert.equal(overridden.data.scenes[0].layout, "fit");
+    assert.equal(overridden.data.scenes[0].edited, true);
+    const overrideBytes = await readFile(overridePath);
+    assert.equal(sha256Hex(overrideBytes), overridden.data.sha256);
+    const mp4 = parseMp4(overrideBytes);
+    assert.deepEqual(mp4.tracks.map(tr => `${tr.kind} ${tr.codec}`).sort(), ["audio mp4a", "video avc1"]);
+
+    // Step 3: Default export beside the video still hits cache and matches checkReframedVideo.
     const { data, result } = await callToolOk(client, "reframe_video", { inputPath });
     assert.equal(data.path, path.join(tmpDir, "Wide talk-vertical.mp4"));
+    assert.equal(data.analysisCached, true);
     assert.equal(result.content.find(item => item.type === "resource_link")?.mimeType, "video/mp4");
     const bytes = await readFile(data.path);
     assert.equal(sha256Hex(bytes), data.sha256);

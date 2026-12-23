@@ -208,8 +208,60 @@ test("automatic split can be turned off for the whole video", () => {
 test("an unknown layout is refused", () => {
   const e = ed();
   assert.throws(() => e.setMode("single"), RangeError);
+  assert.throws(() => e.applyAll("single"), RangeError);
   assert.throws(() => e.setLayout(2, "whole"), RangeError);
   assert.equal(e.changed, false);
+});
+test("applyAll sets one layout across all sections, clears overrides, and undoes in one step", () => {
+  const e = createEdits(scenes());
+  assert.ok(e.pickFace(2, "B"));
+  assert.ok(e.nudge(2, 0.1));
+  assert.ok(e.setLayout(22, "fit"));
+  const before = text(e), beforeState = e.state;
+  assert.ok(beforeState.overrides.length > 0);
+
+  // Applying split clears overrides so every eligible section uses split cleanly.
+  assert.ok(e.applyAll("split"));
+  assert.equal(e.state.mode, "split");
+  assert.deepEqual(e.state.overrides, []);
+  assert.equal(e.at(2).layout, "split");
+  assert.equal(e.at(22).layout, "single");
+  // Already matched with no overrides is a no-op.
+  assert.equal(e.applyAll("split"), false);
+
+  // Single undo restores all previous per-section overrides and nudges.
+  assert.ok(e.undo());
+  assert.equal(text(e), before);
+  assert.deepEqual(e.state, beforeState);
+
+  // Redo re-applies cleanly.
+  assert.ok(e.redo());
+  assert.equal(e.state.mode, "split");
+  assert.deepEqual(e.state.overrides, []);
+
+  // applyAll("fit") switches every section to whole picture.
+  assert.ok(e.applyAll("fit"));
+  assert.ok(e.segments.every(s => s.layout === "fit"));
+  assert.equal(e.applyAll("fit"), false);
+
+  // applyAll("auto") returns to automatic speaker following cleanly, even when overrides exist in auto mode.
+  assert.ok(e.applyAll("auto"));
+  assert.equal(e.changed, false);
+  assert.equal(e.applyAll("auto"), false);
+  assert.ok(e.setLayout(2, "fit"));
+  assert.ok(e.applyAll("auto"));
+  assert.deepEqual(e.state.overrides, []);
+  assert.equal(e.at(2).layout, "single");
+});
+test("applyAll finishes any in-progress drag first", () => {
+  const e = ed();
+  assert.ok(e.startDrag(2));
+  assert.ok(e.drag(0.15));
+  const afterDrag = text(e);
+  assert.ok(e.applyAll("fit"));
+  assert.ok(e.segments.every(s => s.layout === "fit"));
+  assert.ok(e.undo());
+  assert.equal(text(e), afterDrag);
 });
 test("a video that is already vertical has nothing to edit", () => {
   const e = createEdits({ ...two(), width: 1080, height: 1920 });

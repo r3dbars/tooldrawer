@@ -2,27 +2,55 @@
 // command around it, its loopback server and its model cache. Chrome, the video
 // and the models are stand-ins, so this says nothing about how a real video looks.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { link, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
+import { clearCache, listCache } from "../packages/tooldrawer/src/core/assets.mjs";
 import { EXIT_CODES, networkError } from "../packages/tooldrawer/src/core/errors.mjs";
 import { errorCode } from "../packages/tooldrawer/src/core/reasons.mjs";
+import {
+  computeAnalysisKey,
+  encodeCacheEnvelope,
+  readCachedAnalysis,
+  readExternalAnalysis,
+  reframeAnalysisCacheDir,
+  writeCachedAnalysis,
+  writeExternalAnalysis,
+} from "../packages/tooldrawer/src/core/reframe-analysis-cache.mjs";
 import { prepareReframeModels, reframeCacheStatus, reframeModels } from "../packages/tooldrawer/src/core/reframe-assets.mjs";
 import { startReframeServer } from "../packages/tooldrawer/src/core/reframe-server.mjs";
 import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo } from "../packages/tooldrawer/src/tools/reframe-video.mjs";
+import {
+  buildScenes,
+  describeScenes,
+  overridesNeedAnalysis,
+  planForAgent,
+  resolveOverrides,
+  validateOverrides,
+} from "../src/tools/reframe-video/agent-plan.js";
+import { createEdits } from "../src/tools/reframe-video/edits.js";
+import { cameraAt, planVideo } from "../src/tools/reframe-video/planner.js";
 
 const AGENT = fileURLToPath(new URL("../src/tools/reframe-video/agent.js", import.meta.url));
+const CLI_BIN = fileURLToPath(new URL("../packages/tooldrawer/bin/tooldrawer.mjs", import.meta.url));
 const BASE = "http://127.0.0.1:4100/secret/";
+const SAMPLE_SCENES = [
+  { scene: 1, start: 0, end: 4, layout: "follow", speaker: "left", people: [{ id: "s0p1", side: "left", speaking: true }], why: "speaker" },
+  { scene: 2, start: 4, end: 8, layout: "split", speaker: null, people: [{ id: "s0p1", side: "left", speaking: true }, { id: "s0p2", side: "right", speaking: true }], why: "crosstalk" },
+  { scene: 3, start: 8, end: 12.346, layout: "fit", speaker: null, people: [], why: "no-subject" },
+];
 const FACTS = {
   width: 1080, height: 1920, originalWidth: 1920, originalHeight: 1080, durationSec: 12.34567,
-  shots: 3, speakerCuts: 2, layout: "mixed", wholePictureScenes: 1,
+  shots: 3, speakerCuts: 2, layout: "mixed", wholePictureScenes: 1, scenes: SAMPLE_SCENES,
 };
 const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(3 * 2 ** 20, 7)]);
 const hash = (data, as = "hex") => createHash("sha256").update(data).digest(as);
@@ -146,11 +174,11 @@ describe("reframe video command", () => {
     const events = [], result = await reframeVideo({ inputPath: clip, onProgress: (event) => events.push(event) }, parts);
     const saved = path.join(dir, "interview-vertical.mp4");
     assert.deepEqual(result, {
-      tool: "reframe-video", inputPath: clip, path: saved, ...FACTS, durationSec: 12.346, bytes: MP4.length, sha256: hash(MP4),
+      tool: "reframe-video", inputPath: clip, path: saved, ...FACTS, durationSec: 12.346, analysisCached: false, bytes: MP4.length, sha256: hash(MP4),
     });
     assert.deepEqual(await readFile(saved), MP4);
     assert.equal(seen.input, clip);
-    assert.deepEqual(seen.options, { agent: `${BASE}reframe-agent.js`, options: { mode: "auto" } });
+    assert.deepEqual(seen.options, { agent: `${BASE}reframe-agent.js`, options: { mode: "auto" }, captureAnalysis: true });
     assert.deepEqual([seen.server.mode, seen.server.offline], ["auto", false]);
     assert.deepEqual([seen.closed, seen.serverClosed], [1, 1]);
     assert.deepEqual(events.filter(({ stage }) => stage === "edit").map(({ message }) => message),
@@ -422,11 +450,13 @@ describe("reframe video in the page", () => {
   const names = () => scene.calls.map(([name]) => name);
 
   it("fit skips the analysis and shows the whole picture throughout", async () => {
-    const told = [], { blob, plan, ...facts } = await run({}, { mode: "fit" }, (fraction) => told.push(fraction));
+    const told = [], { blob, plan, analysis, ...facts } = await run({}, { mode: "fit" }, (fraction) => told.push(fraction));
     assert.deepEqual(names(), ["open", "export"]);
+    assert.equal(analysis, null);
     assert.deepEqual(facts, {
       width: 1080, height: 1920, originalWidth: 1920, originalHeight: 1080, durationSec: 10,
       shots: 1, speakerCuts: 0, layout: "fit", wholePictureScenes: 1,
+      scenes: [{ scene: 1, start: 0, end: 10, layout: "fit", speaker: null, people: [], why: "chosen" }],
     });
     assert.deepEqual(checkReframeFacts(facts), facts, "the command accepts what the page returns");
     assert.ok(blob.size);
@@ -481,5 +511,561 @@ describe("reframe video in the page", () => {
     const inputs = Object.keys(metafile.inputs);
     assert.ok(inputs.some((name) => name.endsWith("reframe-video/media.js")));
     assert.deepEqual(inputs.filter((name) => /src\/(ui|telemetry)\/|reframe-video\.js$|loads\.js$|\.css$/.test(name)), []);
+  });
+
+  it("analyzeOnly skips export even when mp4 encoding is unsupported, and reuses precomputed analysis", async () => {
+    scene.opened.format = { mp4: false };
+    scene.analysis = {
+      width: 1920, height: 1080, duration: 10,
+      shots: [{ id: "s0", start: 0, end: 10 }],
+      tracks: [
+        makeTrack("s0p1", "s0", 480, 0, 10, (t) => (t < 5 ? 0.95 : 0.05)),
+        makeTrack("s0p2", "s0", 1440, 0, 10, (t) => (t >= 5 ? 0.95 : 0.05)),
+      ],
+      audio: { hop: 0.04, vad: new Array(250).fill(0.9) },
+    };
+    const inspected = await run({}, { analyzeOnly: true });
+    assert.deepEqual(names(), ["open", "analyze"]);
+    assert.equal(inspected.analyzedOnly, true);
+    assert.equal(inspected.blob, undefined);
+    assert.ok(inspected.analysis, "fresh analysis is returned for caching");
+    assert.ok(inspected.scenes.length >= 2);
+    assert.equal(inspected.scenes[0].speaker, "left");
+    assert.equal(inspected.scenes[1].speaker, "right");
+
+    // Re-run with precomputed analysis, different size, and an override: skips analyzeVideo!
+    scene.calls.length = 0;
+    scene.opened.format = { mp4: true, width: 720, height: 1280 };
+    scene.exported = { width: 720, height: 1280 };
+    const overridden = await run({}, {
+      size: 720,
+      analysis: inspected.analysis,
+      overrides: [{ scene: 1, speaker: "right" }],
+    });
+    assert.deepEqual(names(), ["open", "export"]);
+    assert.equal(overridden.analysis, null);
+    assert.equal(overridden.plan.out.w, 720);
+    assert.equal(overridden.plan.out.h, 1280);
+    assert.equal(overridden.scenes[0].speaker, "right");
+    assert.equal(overridden.scenes[0].edited, true);
+
+    // Dimension mismatch fails loudly with invalid_input.
+    await assert.rejects(
+      run({}, { analysis: { ...inspected.analysis, width: 1280, height: 720 } }),
+      { code: "invalid_input", plain: true },
+    );
+  });
+});
+
+// ---- Synthetic analysis builder for agent-plan & cache tests ----
+function makeTrack(id, shot, cx, start, end, scoreFn, { fw = 180, fh = 220, cy = 420 } = {}) {
+  const frames = [];
+  for (let t = start; t <= end + 1e-6; t += 0.2) {
+    const tt = Number(t.toFixed(3));
+    frames.push({
+      t: tt,
+      faceBox: { x: cx - fw / 2, y: cy - fh / 2, w: fw, h: fh },
+      personBox: { x: cx - fw * 1.1, y: cy - fh * 0.7, w: fw * 2.2, h: fh * 3.0 },
+      asdScore: scoreFn(tt),
+    });
+  }
+  return { id, shot, kind: "person", score: 1, frames };
+}
+
+function makeInterviewAnalysis() {
+  // 16s single shot, two speakers: left talks 0-5s, both talk 5-9s (crosstalk split), right talks 9-16s.
+  return {
+    width: 1920,
+    height: 1080,
+    duration: 16,
+    shots: [{ id: "s0", start: 0, end: 16 }],
+    tracks: [
+      makeTrack("s0p1", "s0", 480, 0, 16, (t) => (t < 9 ? 0.95 : 0.05)),
+      makeTrack("s0p2", "s0", 1440, 0, 16, (t) => (t >= 5 ? 0.95 : 0.05)),
+    ],
+    audio: { hop: 0.04, vad: new Array(400).fill(0.95) },
+  };
+}
+
+describe("agent-plan: scenes, override validation & compilation", () => {
+  it("builds accurate 1-based scenes for 1, 2, 3, 4 people, slides+webcam and fit", () => {
+    assert.equal(describeScenes, buildScenes);
+
+    // 1 person on left / middle / right
+    for (const [cx, expectedSide] of [[300, "left"], [960, "middle"], [1620, "right"]]) {
+      const a = {
+        width: 1920, height: 1080, duration: 6,
+        shots: [{ id: "s0", start: 0, end: 6 }],
+        tracks: [makeTrack("s0p1", "s0", cx, 0, 6, () => 0.9)],
+        audio: { hop: 0.04, vad: new Array(150).fill(0.9) },
+      };
+      const { scenes } = planForAgent(a);
+      assert.equal(scenes.length, 1);
+      assert.deepEqual(scenes[0], {
+        scene: 1, start: 0, end: 6, layout: "follow", speaker: expectedSide,
+        people: [{ id: "s0p1", side: expectedSide, speaking: true }], why: "person",
+      });
+    }
+
+    // 2 people with speaker cut + crosstalk split
+    const interview = makeInterviewAnalysis();
+    const { scenes: twoScenes } = planForAgent(interview);
+    assert.ok(twoScenes.length >= 3, `expected >= 3 scenes, got ${twoScenes.length}`);
+    assert.equal(twoScenes[0].layout, "follow");
+    assert.equal(twoScenes[0].speaker, "left");
+    assert.deepEqual(twoScenes[0].people.map((p) => [p.id, p.side]), [["s0p1", "left"], ["s0p2", "right"]]);
+    const splitScene = twoScenes.find((s) => s.layout === "split");
+    assert.ok(splitScene, "expected a crosstalk split scene");
+    assert.equal(splitScene.speaker, null);
+    assert.equal(splitScene.why, "crosstalk");
+    assert.deepEqual(splitScene.people.map((p) => p.speaking), [true, true]);
+
+    // autoSplit: false prevents crosstalk split
+    const { scenes: noSplitScenes } = planForAgent(interview, { autoSplit: false });
+    assert.ok(noSplitScenes.every((s) => s.layout !== "split"));
+
+    // 3 people: left, middle, right
+    const three = {
+      width: 1920, height: 1080, duration: 6,
+      shots: [{ id: "s0", start: 0, end: 6 }],
+      tracks: [
+        makeTrack("pA", "s0", 300, 0, 6, () => 0.9),
+        makeTrack("pB", "s0", 960, 0, 6, () => 0.1),
+        makeTrack("pC", "s0", 1620, 0, 6, () => 0.1),
+      ],
+      audio: { hop: 0.04, vad: new Array(150).fill(0.9) },
+    };
+    const { scenes: threeScenes } = planForAgent(three);
+    assert.deepEqual(threeScenes[0].people.map((p) => [p.id, p.side]), [["pA", "left"], ["pB", "middle"], ["pC", "right"]]);
+
+    // 4 people: two "middle" candidates — speaker: "middle" picks closest to active-area center (960)
+    const four = {
+      width: 1920, height: 1080, duration: 6,
+      shots: [{ id: "s0", start: 0, end: 6 }],
+      tracks: [
+        makeTrack("p1", "s0", 240, 0, 6, () => 0.9),
+        makeTrack("p2", "s0", 740, 0, 6, () => 0.1),
+        makeTrack("p3", "s0", 1000, 0, 6, () => 0.1),
+        makeTrack("p4", "s0", 1680, 0, 6, () => 0.1),
+      ],
+      audio: { hop: 0.04, vad: new Array(150).fill(0.9) },
+    };
+    const fourInternal = resolveOverrides(four, { overrides: [{ scene: 1, speaker: "middle" }] });
+    assert.equal(fourInternal[0].targetTrackId, "p3", "1000 is closer to 960 than 740");
+
+    // Slides + webcam
+    const slides = {
+      width: 1920, height: 1080, duration: 8,
+      shots: [{
+        id: "s0", start: 0, end: 8,
+        content: {
+          screen: { rect: { x: 0, y: 0, w: 1920, h: 1080 } },
+          webcam: { trackId: "cam1", rect: { x: 1500, y: 700, w: 380, h: 320 } },
+        },
+      }],
+      tracks: [makeTrack("cam1", "s0", 1690, 0, 8, () => 0.9, { fw: 120, fh: 150, cy: 840 })],
+      audio: { hop: 0.04, vad: new Array(200).fill(0.9) },
+    };
+    const { scenes: slideScenes } = planForAgent(slides);
+    assert.equal(slideScenes[0].layout, "slides");
+    assert.equal(slideScenes[0].speaker, "right");
+    assert.equal(slideScenes[0].why, "slides");
+
+    // Fit unseen
+    const unseenFit = { width: 1920, height: 1080, length: 16, shots: [{ id: "0", start: 0, end: 16 }], tracks: [] };
+    const { scenes: fitScenes } = planForAgent(unseenFit, { mode: "fit" });
+    assert.deepEqual(fitScenes, [{ scene: 1, start: 0, end: 16, layout: "fit", speaker: null, people: [], why: "chosen" }]);
+  });
+
+  it("validateOverrides rejects every malformed or conflicting override upfront", () => {
+    assert.deepEqual(validateOverrides(undefined), []);
+    assert.deepEqual(validateOverrides([]), []);
+    for (const [bad, pattern] of [
+      ["not-an-array", /must be an array/],
+      [Array.from({ length: 101 }, () => ({ scene: 1, layout: "fit" })), /at most 100/],
+      [[null], /must be an object/],
+      [[{ scene: 1, layout: "fit", extra: true }], /unknown field "extra"/],
+      [[{ layout: "fit" }], /either scene or start and end/],
+      [[{ scene: 1, start: 0, end: 5, layout: "fit" }], /cannot combine scene/],
+      [[{ scene: 0, layout: "fit" }], /integer >= 1/],
+      [[{ scene: 1.5, layout: "fit" }], /integer >= 1/],
+      [[{ start: -1, end: 5, layout: "fit" }], /start must be/],
+      [[{ start: 5, end: 5, layout: "fit" }], /end must be/],
+      [[{ start: 5, end: 3, layout: "fit" }], /end must be/],
+      [[{ scene: 1 }], /at least one of layout, speaker, or offsetX/],
+      [[{ scene: 1, layout: "single" }], /layout must be follow, split, or fit/],
+      [[{ scene: 1, speaker: "   " }], /non-empty string/],
+      [[{ scene: 1, layout: "split", speaker: "left" }], /speaker cannot be combined/],
+      [[{ scene: 1, layout: "fit", speaker: "left" }], /speaker cannot be combined/],
+      [[{ scene: 1, offsetX: 1.5 }], /between -1 and 1/],
+      [[{ scene: 1, offsetX: -1.5 }], /between -1 and 1/],
+      [[{ scene: 1, layout: "fit", offsetX: 0.2 }], /offsetX cannot be combined/],
+      [[{ scene: 1, panel: 1 }], /at least one of/],
+      [[{ scene: 1, layout: "split", panel: 1 }], /panel requires offsetX/],
+      [[{ scene: 1, offsetX: 0.1, panel: 2 }], /panel must be 0 or 1/],
+      [[{ scene: 1, layout: "follow", offsetX: 0.1, panel: 1 }], /panel 1 cannot be combined/],
+    ]) {
+      assert.throws(() => validateOverrides(bad), (e) => e.code === "invalid_input" && pattern.test(e.message), JSON.stringify(bad));
+    }
+  });
+
+  it("resolveOverrides produces byte-identical cameraAt() framing to createEdits()", () => {
+    const analysis = makeInterviewAnalysis();
+    const basePlan = planVideo(analysis, { v: 1, mode: "auto", autoSplit: true, overrides: [] });
+    const seg1Mid = (basePlan.segments[0].start + basePlan.segments[0].end) / 2;
+    const splitSeg = basePlan.segments.find((s) => s.layout === "split");
+    const splitIdx = basePlan.segments.indexOf(splitSeg) + 1;
+    const splitMid = (splitSeg.start + splitSeg.end) / 2;
+
+    // Apply via UI edits.js
+    const ui = createEdits(analysis);
+    ui.pickFace(seg1Mid, "s0p2");
+    ui.nudge(splitMid, -0.1, 0);
+    ui.nudge(splitMid, 0.1, 1);
+
+    // Apply equivalent declarative overrides via agent-plan.js
+    const { plan: agentPlan, scenes } = planForAgent(analysis, {
+      overrides: [
+        { scene: 1, speaker: "right" },
+        { scene: splitIdx, panel: 0, offsetX: -0.1 },
+        { scene: splitIdx, panel: 1, offsetX: 0.1 },
+      ],
+    });
+
+    assert.equal(scenes[0].speaker, "right");
+    assert.equal(scenes[0].edited, true);
+    assert.equal(scenes[splitIdx - 1].edited, true);
+
+    for (let t = 0; t <= 16; t = Number((t + 0.2).toFixed(2))) {
+      assert.deepEqual(
+        cameraAt(agentPlan, t).views,
+        cameraAt(ui.plan, t).views,
+        `cameraAt views diverged at t=${t}s`,
+      );
+    }
+  });
+
+  it("mode fit with follow override requires analysis and follows only inside that range", () => {
+    const overrides = [{ start: 0, end: 4, layout: "follow" }];
+    assert.equal(overridesNeedAnalysis(overrides), true);
+    assert.equal(overridesNeedAnalysis([{ start: 0, end: 4, layout: "fit" }]), false);
+
+    const analysis = makeInterviewAnalysis();
+    const { scenes } = planForAgent(analysis, { mode: "fit", overrides });
+    assert.equal(scenes[0].layout, "follow");
+    assert.equal(scenes[0].start, 0);
+    assert.equal(scenes[0].end, 4);
+    assert.equal(scenes[0].edited, true);
+    assert.equal(scenes[1].layout, "fit");
+    assert.equal(scenes[1].start, 4);
+    assert.equal(scenes[1].end, 16);
+  });
+});
+
+describe("reframe analysis cache, server analysis.json & zero-Chrome fast path", () => {
+  it("serves analysis.json over loopback without touching models, and returns 404 when absent", async (t) => {
+    const { origins } = pins();
+    const runtime = await fakeRuntime(["reframe-agent.js"]);
+    const payload = Buffer.from(JSON.stringify(makeInterviewAnalysis()), "utf8");
+
+    const server = await startReframeServer({
+      mode: "auto",
+      needsAnalysis: true,
+      analysisBytes: payload,
+      offline: true,
+      origins,
+      runtimeDirs: [runtime],
+      onFailure: assert.fail,
+    });
+    t.after(() => server.close());
+
+    const res = await fetch(server.url + "analysis.json");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
+    assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin");
+    assert.equal(res.headers.get("cross-origin-embedder-policy"), "require-corp");
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), payload);
+    assert.equal((await fetch(server.url + "analysis.json", { method: "POST" })).status, 405);
+    assert.equal((await fetch(server.url + "models/faces/onnx/model.onnx")).status, 404);
+    assert.equal((await fetch(server.url + "reframe-worker.js")).status, 404);
+
+    // Without analysisBytes, analysis.json is 404
+    const noAnalysis = await startReframeServer({
+      mode: "fit",
+      runtimeDirs: [runtime],
+      onFailure: assert.fail,
+    });
+    t.after(() => noAnalysis.close());
+    assert.equal((await fetch(noAnalysis.url + "analysis.json")).status, 404);
+  });
+
+  it("fingerprints files accurately, enforces 0700/0600 modes, TTL/LRU eviction, and clears via clearCache", async () => {
+    const { origins } = pins();
+    const bigFile = path.join(dir, "long.mp4");
+    const content = Buffer.alloc(200_000, 1);
+    await writeFile(bigFile, content);
+
+    const k1 = await computeAnalysisKey(bigFile, origins);
+    const kSame = await computeAnalysisKey(bigFile, origins);
+    assert.equal(k1.key, kSame.key);
+
+    // Changing first 64 KiB changes key
+    const headMod = Buffer.from(content);
+    headMod[100] ^= 1;
+    await writeFile(bigFile, headMod);
+    const kHead = await computeAnalysisKey(bigFile, origins);
+    assert.notEqual(kHead.key, k1.key);
+
+    // Changing last 64 KiB changes key
+    const tailMod = Buffer.from(content);
+    tailMod[tailMod.length - 100] ^= 1;
+    await writeFile(bigFile, tailMod);
+    const kTail = await computeAnalysisKey(bigFile, origins);
+    assert.notEqual(kTail.key, k1.key);
+
+    // Changing mtime changes key
+    const prevStat = await stat(bigFile);
+    await utimes(bigFile, new Date(prevStat.atimeMs), new Date(prevStat.mtimeMs + 5000));
+    const kMtime = await computeAnalysisKey(bigFile, origins);
+    assert.notEqual(kMtime.key, kTail.key);
+
+    // Changing file size changes key
+    await writeFile(bigFile, Buffer.concat([tailMod, Buffer.from([9])]));
+    const kSize = await computeAnalysisKey(bigFile, origins);
+    assert.notEqual(kSize.key, kMtime.key);
+
+    // Changing model pins changes key
+    const otherOrigins = {
+      ...origins,
+      voices: { ...origins.voices, revision: "c".repeat(40) },
+    };
+    const kPin = await computeAnalysisKey(bigFile, otherOrigins);
+    assert.notEqual(kPin.key, kSize.key);
+
+    // Write cache entry and verify permissions (0700 dir, 0600 file)
+    const analysis = makeInterviewAnalysis();
+    const gz = encodeCacheEnvelope(analysis, kTail);
+    assert.equal(await writeCachedAnalysis(kTail.key, gz), true);
+    const cacheSubdir = reframeAnalysisCacheDir();
+    const filePath = path.join(cacheSubdir, `${kTail.key}.json.gz`);
+    if (process.platform !== "win32") {
+      assert.equal((await stat(cacheSubdir)).mode & 0o777, 0o700);
+      assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+    }
+
+    // Cache hit returns analysis; wrong pin misses and deletes
+    const hit = await readCachedAnalysis(kTail.key, { expectedPinHash: kTail.modelPinHash });
+    assert.equal(hit.width, 1920);
+    assert.equal(await readCachedAnalysis(kTail.key, { expectedPinHash: "0".repeat(64) }), null);
+    assert.equal(existsSync(filePath), false, "mismatched entry is pruned");
+
+    // Corrupt entry is treated as miss and deleted
+    await mkdir(cacheSubdir, { recursive: true, mode: 0o700 });
+    await writeFile(filePath, "corrupt bytes");
+    assert.equal(await readCachedAnalysis(kTail.key), null);
+    assert.equal(existsSync(filePath), false);
+
+    // LRU eviction enforces maxEntries
+    const baseNow = Date.now();
+    for (let i = 0; i < 4; i++) {
+      const k = hash(`entry-${i}`);
+      await writeCachedAnalysis(k, gz, { maxEntries: 2, now: baseNow + i * 1000 });
+    }
+    const remaining = (await readdir(cacheSubdir)).filter((n) => n.endsWith(".json.gz"));
+    assert.equal(remaining.length, 2, "LRU caps entries to maxEntries");
+
+    // TTL expiry deletes expired file on read
+    const expiredKey = hash("expired");
+    await writeCachedAnalysis(expiredKey, gz, { now: baseNow - 10_000 });
+    const expiredPath = path.join(cacheSubdir, `${expiredKey}.json.gz`);
+    await utimes(expiredPath, new Date(baseNow - 8 * 86_400_000), new Date(baseNow - 8 * 86_400_000));
+    assert.equal(await readCachedAnalysis(expiredKey, { now: baseNow }), null);
+    assert.equal(existsSync(expiredPath), false);
+
+    // listCache includes analysis files so status and clearCache counts agree
+    const listed = await listCache();
+    assert.equal(listed.fileCount, 2);
+    const cleared = await clearCache();
+    assert.equal(cleared.removedFiles, 2);
+    assert.equal(cleared.freedBytes, listed.totalBytes);
+    assert.deepEqual(await readdir(cacheSubdir), []);
+  });
+
+  it("runs analyzeOnly directly in Node (<10 ms, zero Chrome) on cache hit or --analysis-in", async () => {
+    const { origins } = pins();
+    const analysis = makeInterviewAnalysis();
+    const keyMeta = await computeAnalysisKey(clip, origins);
+    await writeCachedAnalysis(keyMeta.key, encodeCacheEnvelope(analysis, keyMeta));
+
+    let chromeCalled = false;
+    const parts = {
+      origins,
+      chromium: { launchPersistentContext: async () => { chromeCalled = true; throw Error("should not launch Chrome"); } },
+    };
+
+    const analysisOut = path.join(dir, "dumped-analysis.json");
+    const inspected = await reframeVideo({
+      inputPath: clip,
+      analyzeOnly: true,
+      overrides: [{ scene: 1, speaker: "right" }],
+      analysisOut,
+    }, parts);
+    assert.equal(chromeCalled, false, "Chrome must not launch on cached analyzeOnly");
+    assert.equal(inspected.analyzedOnly, true);
+    assert.equal(inspected.analysisCached, true);
+    assert.equal(inspected.path, undefined);
+    assert.equal(inspected.analysisPath, analysisOut);
+    assert.equal(inspected.scenes[0].speaker, "right");
+    assert.equal(inspected.scenes[0].edited, true);
+
+    // External --analysis-in also skips Chrome even with useAnalysisCache: false
+    const loaded = await readExternalAnalysis(analysisOut);
+    assert.equal(loaded.analysis.width, 1920);
+    const fromExt = await reframeVideo({
+      inputPath: clip,
+      analyzeOnly: true,
+      analysisIn: analysisOut,
+      useAnalysisCache: false,
+      autoSplit: false,
+    }, parts);
+    assert.equal(chromeCalled, false);
+    assert.equal(fromExt.analysisCached, true);
+    assert.ok(fromExt.scenes.every((s) => s.layout !== "split"));
+  });
+
+  it("downloads fresh analysis from page to populate cache and reuses it on next export", async () => {
+    const { origins } = pins();
+    const analysis = makeInterviewAnalysis();
+    const gzPayload = gzipSync(Buffer.from(JSON.stringify(analysis), "utf8"));
+
+    let downloadIndex = 0;
+    const seen = { serverCalls: [] };
+    const makeParts = () => {
+      const page = {
+        on: () => {},
+        exposeFunction: async () => {},
+        goto: async () => {},
+        locator: () => ({ setInputFiles: async () => {} }),
+        evaluate: async (_fn, arg) => {
+          if (!arg) return;
+          seen.lastEval = arg;
+          return {
+            facts: { ...FACTS, scenes: SAMPLE_SCENES },
+            size: MP4.length,
+            hasAnalysis: Boolean(arg.captureAnalysis),
+          };
+        },
+        waitForEvent: async () => ({
+          path: async () => {
+            const idx = downloadIndex++;
+            const f = path.join(dir, `dl-${idx}.tmp`);
+            await writeFile(f, idx === 0 ? gzPayload : MP4);
+            return f;
+          },
+        }),
+      };
+      const context = { on: () => {}, route: async () => {}, pages: () => [page], close: async () => {} };
+      return {
+        origins,
+        chromium: { launchPersistentContext: async () => context },
+        startReframeServer: async (opts) => {
+          seen.serverCalls.push(opts);
+          return { url: BASE, close: async () => {} };
+        },
+      };
+    };
+
+    const out1 = path.join(dir, "pass1.mp4");
+    const first = await reframeVideo({ inputPath: clip, outputPath: out1 }, makeParts());
+    assert.equal(first.analysisCached, false);
+    assert.equal(seen.serverCalls[0].analysisBytes, null);
+
+    // Second run hits cache: passes analysisBytes to server, skips captureAnalysis
+    downloadIndex = 1; // Only MP4 download happens
+    const out2 = path.join(dir, "pass2.mp4");
+    const second = await reframeVideo({
+      inputPath: clip,
+      outputPath: out2,
+      size: 720,
+      overrides: [{ scene: 1, layout: "fit" }],
+    }, makeParts());
+    assert.equal(second.analysisCached, true);
+    assert.ok(Buffer.isBuffer(seen.serverCalls[1].analysisBytes));
+    assert.equal(seen.lastEval.options.analysisUrl, `${BASE}analysis.json`);
+    assert.equal(seen.lastEval.options.size, 720);
+    assert.equal(seen.lastEval.captureAnalysis, undefined);
+
+    // writeExternalAnalysis refuses overwriting input file
+    await assert.rejects(writeExternalAnalysis(clip, analysis, { overwrite: true, inputPaths: [clip] }), /is the input file/);
+  });
+
+  it("never leaks inputPath, scenes, overrides or analysisPath into lab diagnostics", async () => {
+    const fakeHome = path.join(dir, "home");
+    const labDir = path.join(fakeHome, ".local", "share", "tooldrawer-qa");
+    await mkdir(labDir, { recursive: true });
+    const canaryInput = path.join(dir, "CANARY_SECRET_INTERVIEW_NAME.mp4");
+    await writeFile(canaryInput, "video");
+    const canaryAnalysis = path.join(dir, "CANARY_ANALYSIS_FILE.json");
+    await writeExternalAnalysis(canaryAnalysis, makeInterviewAnalysis(), { inputPaths: [canaryInput] });
+
+    const runResult = await new Promise((resolve, reject) => {
+      execFile(
+        process.execPath,
+        [
+          CLI_BIN, "reframe-video", canaryInput,
+          "--analyze-only",
+          "--analysis-in", canaryAnalysis,
+          "--overrides", JSON.stringify([{ scene: 1, speaker: "CANARY_SPEAKER_ID" }]),
+          "--json",
+        ],
+        {
+          env: {
+            ...process.env,
+            HOME: fakeHome,
+            USERPROFILE: fakeHome,
+            TOOLDRAWER_CACHE_DIR: path.join(fakeHome, "cache"),
+            TOOLDRAWER_DIAGNOSTICS: "lab",
+          },
+        },
+        (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
+      );
+    });
+    assert.equal(runResult.code, 2, "invalid speaker exits 2");
+
+    // Also run a valid cached analyze-only call to record a successful diagnostics row
+    const okResult = await new Promise((resolve) => {
+      execFile(
+        process.execPath,
+        [
+          CLI_BIN, "reframe-video", canaryInput,
+          "--analyze-only",
+          "--analysis-in", canaryAnalysis,
+          "--overrides", JSON.stringify([{ scene: 1, speaker: "right" }]),
+          "--json",
+        ],
+        {
+          env: {
+            ...process.env,
+            HOME: fakeHome,
+            USERPROFILE: fakeHome,
+            TOOLDRAWER_CACHE_DIR: path.join(fakeHome, "cache"),
+            TOOLDRAWER_DIAGNOSTICS: "lab",
+          },
+        },
+        (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
+      );
+    });
+    assert.equal(okResult.code, 0, okResult.stderr);
+
+    const labLog = await readFile(path.join(labDir, "cli-lab.jsonl"), "utf8");
+    const rows = labLog.trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(rows.length, 2);
+    assert.equal(labLog.includes("CANARY_"), false, "no canary string may appear in diagnostics");
+    for (const row of rows) {
+      for (const forbidden of ["scenes", "overrides", "analysisPath", "inputPath"]) {
+        assert.equal(Object.hasOwn(row, forbidden), false, `diagnostics must not contain ${forbidden}`);
+      }
+    }
   });
 });

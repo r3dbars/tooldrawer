@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { compactBucket, downloadMB, videoBucket } from "../src/tools/model-storage.js";
+import { compactBucket, downloadMB, reframeBucket, videoBucket } from "../src/tools/model-storage.js";
 import { CLARITY_BYTES, CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import { VIDEO_ASSETS, VIDEO_CACHE } from "../src/tools/edit-video/assets.js";
 import { DOWNLOAD_SIZE } from "../src/tools/drawers.js";
@@ -30,13 +30,14 @@ class Element extends EventTarget {
   focus() {}
 }
 
-function page(t, saved, tool = {}) {
+function page(t, saved, tool = {}, id = "edit-video") {
+  const bucket = id === "reframe-video" ? reframeBucket : videoBucket;
   const buckets = new Map([[compactBucket, new Set(["https://example.com/other-tool.onnx"])]]);
-  if (saved) buckets.set(videoBucket, new Set(saved));
+  if (saved) buckets.set(bucket, new Set(saved));
   const globals = {
     document: Object.assign(new EventTarget(), { createElement: tag => new Element(tag), hidden: true }),
     window: Object.assign(new EventTarget(), { confirm: () => true }),
-    location: new URL("https://tooldrawer.app/edit-video"),
+    location: new URL("https://tooldrawer.app/" + id),
     navigator: { onLine: true },
     MutationObserver: class { observe() {} disconnect() {} },
     caches: {
@@ -52,7 +53,7 @@ function page(t, saved, tool = {}) {
   });
   const bar = new Element("div");
   bar.app = new Element("div");
-  showModelNote("edit-video", bar, () => tool);
+  showModelNote(id, bar, () => tool);
   const [note, remove] = bar.children;
   return { buckets, note, remove };
 }
@@ -102,4 +103,27 @@ test("the file list is never part of a page's first load", () => {
     const source = readFileSync(new URL("../" + file, import.meta.url), "utf8");
     assert.doesNotMatch(source, /^import[^\n]*edit-video/m, file);
   }
+});
+
+test("Reframe Video footer renders all 5 Hugging Face model links and 23 MB on first use", async t => {
+  const { note, remove } = page(t, null, {}, "reframe-video");
+  await new Promise(r => setTimeout(r, 20));
+  const links = note.children.filter(c => typeof c === "object" && c.tag === "a");
+  assert.deepEqual(
+    links.map(a => [a.textContent, a.href]),
+    [
+      ["LeanScene", "https://huggingface.co/lucasjacks0n/LeanScene"],
+      ["YuNet", "https://huggingface.co/pollen-robotics/face_detection_yunet_2026may"],
+      ["D-FINE Nano", "https://huggingface.co/onnx-community/dfine-nano-coco-ONNX"],
+      ["LR-ASD", "https://huggingface.co/saracen9/lr-asd-talkset"],
+      ["Silero VAD", "https://huggingface.co/istupakov/silero-vad-onnx"],
+    ],
+  );
+  for (const a of links) {
+    assert.equal(a.target, "_blank");
+    assert.equal(a.rel, "noopener noreferrer");
+    assert.match(a.title, /on Hugging Face$/);
+  }
+  assert.equal(note.textContent, "LeanScene, YuNet, D-FINE Nano, LR-ASD, Silero VAD · 23 MB on first use");
+  assert.equal(remove.hidden, true);
 });

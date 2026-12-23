@@ -26,7 +26,7 @@ If the video still has ums, pauses or mistakes in it, [cut those first in Edit V
 
 ## Reframe a file from an agent or terminal
 
-`reframe-video` makes the automatic version and saves a vertical 9:16 MP4 (up to 1080x1920). A local agent calls it as `reframe_video`. You can choose a layout for the whole video there, but not for one scene.
+`reframe-video` makes the vertical 9:16 MP4 (720x1280 or 1080x1920) and returns the detected `scenes` list. A local agent calls it as `reframe_video`. Pass `--analyze-only` (MCP: `analyzeOnly: true`) to inspect scenes and speakers without encoding, then pass `--overrides` (MCP: `overrides`) to change single scenes or time ranges (layout, speaker, or horizontal crop nudge) while reusing the automatic local analysis cache. You can also set `--size 720|1080` and `--no-auto-split`.
 
 It is not in the published npm package yet. [Set it up from a source checkout](agent-cli.md#7-reframe-video--reframe-video--mcp-reframe_video-source-checkout) on a Mac or Windows computer with Google Chrome and H.264 and AAC encoding.
 

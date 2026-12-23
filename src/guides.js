@@ -12,6 +12,7 @@ const MODELS = {
   transcribe: "Moonshine Tiny",
   ...Object.fromEntries(DRAWERS.map(d => [d.id, d.model])),
   upscale: "Real-ESRGAN General x4v3",
+  "reframe-video": "LR-ASD",
 };
 const LICENSES = {
   voice: "Apache 2.0",

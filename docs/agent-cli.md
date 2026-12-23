@@ -437,22 +437,54 @@ node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 -o inter
   "speakerCuts": 2,
   "layout": "mixed",
   "wholePictureScenes": 0,
+  "scenes": [
+    {
+      "scene": 1,
+      "start": 0,
+      "end": 5.2,
+      "layout": "follow",
+      "speaker": "left",
+      "people": [
+        { "id": "s0p1", "side": "left", "speaking": true },
+        { "id": "s0p2", "side": "right", "speaking": false }
+      ],
+      "why": "speaker"
+    }
+  ],
+  "analysisCached": false,
   "bytes": 5242880,
   "sha256": "..."
 }
 ```
 
-A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
+A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unless `--size` (`720` or `1080`) overrides it. `scenes` lists each 1-based scene with its timing, layout (`follow`, `split`, `slides`, `fit`), framed `speaker` side (`left`, `right`, `middle` or `null`), present `people`, planner reason (`why`), and `edited: true` when modified by an override. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
 
 | CLI | Local MCP | What it does |
 | --- | --- | --- |
 | `<file>` | `inputPath` | The wide video. A vertical one exits `2`. |
-| `-o`, `--out` | `outputPath` | Where to save the MP4. The default is `<name>-vertical.mp4` beside the input. |
+| `-o`, `--out` | `outputPath` | Where to save the MP4. The default is `<name>-vertical.mp4` beside the input. Cannot be combined with `--analyze-only`. |
 | `--mode auto` | `mode: "auto"` | Follow the speaker. This is the default. |
 | `--mode split` | `mode: "split"` | Stack two people. A scene with one person keeps following them. |
 | `--mode fit` | `mode: "fit"` | Keep the whole picture over a blurred copy. It needs no models. |
+| `--size <720\|1080>` | `size: 720 \| 1080` | Force output width (`720x1280` or `1080x1920`). Default matches source resolution. |
+| `--no-auto-split` | `autoSplit: false` | Disable automatic split screen during crosstalk in `auto` mode. |
+| `--analyze-only` | `analyzeOnly: true` | Inspect detected `scenes` and speakers without encoding an MP4. |
+| `--overrides <json>` / `--overrides-file <path>` | `overrides: [...]` | Per-scene (`scene`) or time-range (`start`, `end`) overrides with `layout`, `speaker`, `offsetX` (`-1` to `1`) and `panel` (`0` top, `1` bottom). |
+| `--analysis-out <path>` / `--analysis-in <path>` | *(automatic cache)* | Save raw analysis JSON or reuse a saved analysis file without re-running ML. |
+| `--no-analysis-cache` | *(cache always on)* | Bypass reading and writing the automatic local analysis cache. |
 | `--overwrite` | `overwrite: true` | Replace an existing output. It never replaces the input. |
 | `--offline` | `offline: true` | Fail instead of downloading missing models |
+
+#### Inspect scenes first, then override quickly from cache
+
+Reframe Video automatically caches its gzipped ML analysis under `~/.cache/tooldrawer/reframe-analysis/` (owner-only permissions, cleared by `tooldrawer cache clear`). Inspect scenes once with `--analyze-only`, then apply `--overrides` to re-export without re-running the 23 MB ML worker:
+
+```sh
+node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 --analyze-only --json
+node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 --overrides '[{"scene":2,"speaker":"right"},{"start":10,"end":15,"layout":"split"}]' --size 1080 -o interview-vertical.mp4 --json
+```
+
+Repeated `--analyze-only` calls on a cached video plan directly in Node without launching Chrome.
 
 Cut the words first, then change the shape. Pass the `path` from each result to the next step:
 
@@ -461,7 +493,7 @@ node packages/tooldrawer/bin/tooldrawer.mjs edit-video talk.mp4 -o talk-edited.m
 node packages/tooldrawer/bin/tooldrawer.mjs reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json
 ```
 
-The choice of speaker can be wrong. Watch the MP4 before you share it. To change single scenes, use the [browser tool](reframe-video.md). From Node.js, call `reframeVideo({ inputPath, outputPath, mode })`.
+The choice of speaker can be wrong. Check `scenes` and watch the MP4 before you share it. For a visual preview, use the [browser tool](reframe-video.md). From Node.js, call `reframeVideo({ inputPath, outputPath, mode, size, autoSplit, analyzeOnly, overrides })`.
 
 ## Model caching and SHA-256 verification
 

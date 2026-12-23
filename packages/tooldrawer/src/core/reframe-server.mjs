@@ -112,10 +112,15 @@ async function findRuntime(names, dirs) {
  * replace the built files and the pins in tests.
  */
 export async function startReframeServer({
-  mode = "auto", offline = false, signal, onProgress, onFailure = () => {}, runtimeDirs = RUNTIME_DIRS, origins,
+  mode = "auto", needsAnalysis = mode !== "fit", analysisBytes = null, offline = false, signal, onProgress, onFailure = () => {}, runtimeDirs = RUNTIME_DIRS, origins,
 } = {}) {
   signal?.throwIfAborted();
-  const inJob = AsyncLocalStorage.snapshot(), analyze = mode !== "fit";
+  const analysisBuf = Buffer.isBuffer(analysisBytes)
+    ? analysisBytes
+    : ArrayBuffer.isView(analysisBytes)
+      ? Buffer.from(analysisBytes.buffer, analysisBytes.byteOffset, analysisBytes.byteLength)
+      : null;
+  const inJob = AsyncLocalStorage.snapshot(), analyze = Boolean(needsAnalysis) && !analysisBuf;
   const served = analyze ? Object.keys(RUNTIME) : [AGENT];
   const dir = await findRuntime(served, runtimeDirs);
   if (analyze && offline) await prepareReframeModels({ offline, signal, onProgress, origins });
@@ -197,6 +202,9 @@ export async function startReframeServer({
       return refuse(res, 400, { connection: "close" });
     }
     if (name === "") return sendBytes(res, "text/html; charset=utf-8", Buffer.from(INDEX));
+    if (name === "analysis.json") {
+      return analysisBuf ? sendBytes(res, "application/json; charset=utf-8", analysisBuf) : refuse(res, 404);
+    }
     if (served.includes(name)) {
       return name === WORKER ? sendBytes(res, SCRIPT, workerBytes) : sendFile(res, RUNTIME[name], join(dir, name));
     }

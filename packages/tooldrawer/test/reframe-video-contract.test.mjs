@@ -15,7 +15,12 @@ import { prepareReframeModels, reframeCacheStatus, reframeModel, reframeModels }
 import { suggestCommand } from "../src/suggest.mjs";
 import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo } from "../src/tools/reframe-video.mjs";
 
-const FACTS = { width: 720, height: 1280, originalWidth: 1280, originalHeight: 720, durationSec: 12.34567, shots: 3, speakerCuts: 2, layout: "mixed", wholePictureScenes: 1 };
+const SCENES = [
+  { scene: 1, start: 0, end: 4, layout: "follow", speaker: "left", people: [{ id: "s0p1", side: "left", speaking: true }], why: "speaker" },
+  { scene: 2, start: 4, end: 8, layout: "split", speaker: null, people: [{ id: "s0p1", side: "left", speaking: true }, { id: "s0p2", side: "right", speaking: true }], why: "crosstalk" },
+  { scene: 3, start: 8, end: 12.346, layout: "fit", speaker: null, people: [], why: "no-subject" },
+];
+const FACTS = { width: 720, height: 1280, originalWidth: 1280, originalHeight: 720, durationSec: 12.34567, shots: 3, speakerCuts: 2, layout: "mixed", wholePictureScenes: 1, scenes: SCENES };
 let dir;
 before(async () => { dir = await mkdtemp(path.join(tmpdir(), "td-reframe-video-")); });
 after(() => rm(dir, { recursive: true, force: true }));
@@ -117,8 +122,8 @@ describe("reframeVideo", () => {
   });
 
   it("accepts only facts that can be true", () => {
-    assert.deepEqual(Object.keys(checkReframeFacts({ ...FACTS, extra: 1 })), Object.keys({ width: 0, height: 0, originalWidth: 0, originalHeight: 0, durationSec: 0, shots: 0, speakerCuts: 0, layout: 0, wholePictureScenes: 0 }));
-    for (const change of [{ width: 721 }, { height: 0 }, { shots: 0 }, { speakerCuts: -1 }, { wholePictureScenes: 0.5 }, { durationSec: 0 }, { layout: "wide" }, { originalWidth: undefined }])
+    assert.deepEqual(Object.keys(checkReframeFacts({ ...FACTS, extra: 1 })), Object.keys({ width: 0, height: 0, originalWidth: 0, originalHeight: 0, durationSec: 0, shots: 0, speakerCuts: 0, layout: 0, wholePictureScenes: 0, scenes: 0 }));
+    for (const change of [{ width: 721 }, { height: 0 }, { shots: 0 }, { speakerCuts: -1 }, { wholePictureScenes: 0.5 }, { durationSec: 0 }, { layout: "wide" }, { originalWidth: undefined }, { scenes: [] }])
       assert.throws(() => checkReframeFacts({ ...FACTS, ...change }), /did not come out right/, JSON.stringify(change));
   });
 

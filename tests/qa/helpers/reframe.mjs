@@ -46,13 +46,11 @@ export function who({ teal, amber }) {
   return left && right ? "both" : left ? "left" : right ? "right" : "nobody";
 }
 
-/** Give the first scene of the sample to the person on the right, by tapping their face. */
+/** Give the first section of the sample to the person on the right using the speaker chip. */
 export async function chooseRight(panel) {
   const button = name => panel.getByRole("button", { name, exact: true });
-  await button("Show framing").click();
-  await button("Follow the person on the right").click();
-  await expect(panel.locator(".rf-note")).toHaveText("This scene now follows the person on the right.");
-  await button("Show framing").click();
+  await button("Person on right").click();
+  await expect(panel.locator(".rf-note")).toHaveText("Section 1 now follows the person on the right.");
 }
 
 /**

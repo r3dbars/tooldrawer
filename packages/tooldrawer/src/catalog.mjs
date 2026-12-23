@@ -441,7 +441,7 @@ export const LOCAL_TOOLS = Object.freeze([
     approxSize: "~23 MB, one time",
     summary: "Crop a wide video locally to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking.",
     input: "Local wide video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
-    output: "Vertical 9:16 H.264/AAC MP4 file (up to 1080x1920; 720x1280 from a 720p source), its size, length, scene counts, bytes and SHA-256.",
+    output: "Vertical 9:16 H.264/AAC MP4 file (720x1280 or 1080x1920), its size, length, detected scenes, counts, bytes and SHA-256 (or scenes only with --analyze-only).",
     exampleCli: "tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
     jsonSchema: Object.freeze({
       input: {
@@ -457,13 +457,75 @@ export const LOCAL_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Destination MP4 file path. Defaults to <name>-vertical.mp4 beside the input.",
+            description: "Destination MP4 file path. Defaults to <name>-vertical.mp4 beside the input. Omit with analyzeOnly=true.",
           },
           mode: {
             type: "string",
             enum: ["auto", "split", "fit"],
             default: "auto",
             description: "auto follows the speaker. split stacks two people. fit keeps the whole picture over a blurred copy and needs no models.",
+          },
+          size: {
+            type: "number",
+            enum: [720, 1080],
+            description: "Output width in pixels: 720 (720x1280) or 1080 (1080x1920). Default: 720 for 720p sources, 1080 for 1080p or larger.",
+          },
+          autoSplit: {
+            type: "boolean",
+            default: true,
+            description: "Automatically switch to split screen during crosstalk in auto mode (CLI: --no-auto-split disables).",
+          },
+          analyzeOnly: {
+            type: "boolean",
+            default: false,
+            description: "Inspect detected scenes and speakers without encoding an MP4 (CLI: --analyze-only). Caches analysis locally for fast re-export.",
+          },
+          overrides: {
+            type: "array",
+            maxItems: 100,
+            description: "Per-scene or time-range framing overrides (up to 100 items).",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                scene: {
+                  type: "integer",
+                  minimum: 1,
+                  description: "1-based scene number from scenes. Omit when using start and end.",
+                },
+                start: {
+                  type: "number",
+                  minimum: 0,
+                  description: "Range start time in seconds. Required with end when scene is omitted.",
+                },
+                end: {
+                  type: "number",
+                  exclusiveMinimum: 0,
+                  description: "Range end time in seconds, greater than start. Required with start when scene is omitted.",
+                },
+                layout: {
+                  type: "string",
+                  enum: ["follow", "split", "fit"],
+                  description: "Override layout for this section: follow, split or fit.",
+                },
+                speaker: {
+                  type: "string",
+                  minLength: 1,
+                  description: "Person to follow: left, right, middle, or a track id such as s0p2.",
+                },
+                offsetX: {
+                  type: "number",
+                  minimum: -1,
+                  maximum: 1,
+                  description: "Horizontal crop nudge as a fraction of crop width from -1 (left) to 1 (right), default 0.",
+                },
+                panel: {
+                  type: "number",
+                  enum: [0, 1],
+                  description: "Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom.",
+                },
+              },
+            },
           },
           overwrite: {
             type: "boolean",
@@ -482,9 +544,10 @@ export const LOCAL_TOOLS = Object.freeze([
         properties: {
           tool: { type: "string", const: "reframe-video" },
           inputPath: { type: "string" },
-          path: { type: "string", description: "Absolute path to the vertical MP4. Pass it to another tool as its input." },
-          width: { type: "integer", description: "720 or 1080." },
-          height: { type: "integer", description: "1280 or 1920." },
+          path: { type: "string", description: "Absolute path to the vertical MP4 (omitted when analyzeOnly=true). Pass it to another tool as its input." },
+          analyzedOnly: { type: "boolean", description: "True when analyzeOnly=true inspected scenes without encoding an MP4." },
+          width: { type: "integer", description: "720 or 1080 (omitted when analyzeOnly=true)." },
+          height: { type: "integer", description: "1280 or 1920 (omitted when analyzeOnly=true)." },
           originalWidth: { type: "integer" },
           originalHeight: { type: "integer" },
           durationSec: { type: "number" },
@@ -492,10 +555,41 @@ export const LOCAL_TOOLS = Object.freeze([
           speakerCuts: { type: "integer", description: "Times the frame moved to another person inside a shot." },
           layout: { type: "string", enum: ["follow", "split", "fit", "mixed"], description: "What the result uses. It can differ from mode, for example when no face was found." },
           wholePictureScenes: { type: "integer", description: "Scenes shown whole because there was no one to follow. Check these before sharing." },
+          scenes: {
+            type: "array",
+            description: "1-based ordered scene list with timing, layout, framed speaker side, present people and planner reason.",
+            items: {
+              type: "object",
+              properties: {
+                scene: { type: "integer", minimum: 1 },
+                start: { type: "number" },
+                end: { type: "number" },
+                layout: { type: "string", enum: ["follow", "split", "slides", "fit"] },
+                speaker: { type: ["string", "null"], enum: ["left", "right", "middle", null] },
+                people: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      id: { type: "string" },
+                      side: { type: "string", enum: ["left", "right", "middle"] },
+                      speaking: { type: "boolean" },
+                    },
+                    required: ["id", "side", "speaking"],
+                  },
+                },
+                why: { type: "string" },
+                edited: { type: "boolean" },
+              },
+              required: ["scene", "start", "end", "layout", "speaker", "people", "why"],
+            },
+          },
+          analysisCached: { type: "boolean", description: "True when cached or supplied analysis was reused without re-running ML." },
+          analysisPath: { type: "string", description: "Saved raw analysis JSON path when CLI --analysis-out is passed." },
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-        required: ["path", "width", "height", "originalWidth", "originalHeight", "durationSec", "shots", "speakerCuts", "layout", "wholePictureScenes", "bytes", "sha256"],
+        required: ["tool", "inputPath", "originalWidth", "originalHeight", "durationSec", "shots", "speakerCuts", "layout", "wholePictureScenes", "scenes"],
       },
     }),
   }),

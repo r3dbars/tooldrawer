@@ -42,7 +42,14 @@ const models = {
     name: "Cohere Transcribe 2 Nano", repo: "onnx-community/cohere-transcribe-2.0-nano-ONNX",
   },
   "reframe-video": {
-    name: "LR-ASD", repo: "saracen9/lr-asd-talkset",
+    name: "Reframe Video models",
+    list: [
+      { name: "LeanScene", repo: "lucasjacks0n/LeanScene" },
+      { name: "YuNet", repo: "pollen-robotics/face_detection_yunet_2026may" },
+      { name: "D-FINE Nano", repo: "onnx-community/dfine-nano-coco-ONNX" },
+      { name: "LR-ASD", repo: "saracen9/lr-asd-talkset" },
+      { name: "Silero VAD", repo: "istupakov/silero-vad-onnx" },
+    ],
   },
 };
 
@@ -91,10 +98,15 @@ async function stored(model, remove = false) {
   return { ready, any: urls.length > 0 };
 }
 
-function modelLink() {
+function modelLink(item, label) {
   const a = document.createElement("a");
   a.target = "_blank";
   a.rel = "noopener noreferrer";
+  if (item) {
+    a.textContent = label || item.name;
+    a.href = item.source || "https://huggingface.co/" + item.repo;
+    a.title = item.name + (item.source ? " on GitHub" : " on Hugging Face");
+  }
   return a;
 }
 
@@ -135,7 +147,7 @@ export function showModelNote(id, bar, instance) {
   panel.append(meter, cancel);
   panel.hidden = true;
   bar.before(panel);
-  let current, selected, deleting = false, revision = 0;
+  let current, selected, deleting = false, revision = 0, firstLink = title;
   let timer, running, attempted = false, prepared = false;
   function end() {
     clearTimeout(timer);
@@ -153,7 +165,7 @@ export function showModelNote(id, bar, instance) {
   };
   cancel.onclick = () => {
     cancelOpen();
-    title.focus({ preventScroll: true });
+    firstLink.focus({ preventScroll: true });
   };
   async function start() {
     const tool = instance();
@@ -211,7 +223,7 @@ export function showModelNote(id, bar, instance) {
     } finally {
       deleting = false;
       app.inert = false;
-      (remove.hidden ? title : remove).focus({ preventScroll: true });
+      (remove.hidden ? firstLink : remove).focus({ preventScroll: true });
     }
   };
   refresh = async () => {
@@ -231,12 +243,23 @@ export function showModelNote(id, bar, instance) {
       remove.hidden = true;
       remove.title = "Delete " + model.name;
       remove.setAttribute("aria-label", remove.title);
-      title.textContent = id === "upscale" ? "Real-ESRGAN" : model.name;
-      title.href = model.source || "https://huggingface.co/" + model.repo;
-      title.title = model.name + (model.source ? " on GitHub" : " on Hugging Face");
       status.classList.remove("ready");
       status.textContent = initial;
-      note.replaceChildren(title, " ", status);
+      if (model.list) {
+        const items = [];
+        model.list.forEach((item, i) => {
+          if (i) items.push(", ");
+          items.push(modelLink(item));
+        });
+        firstLink = items[0];
+        note.replaceChildren(...items, " ", status);
+      } else {
+        title.textContent = id === "upscale" ? "Real-ESRGAN" : model.name;
+        title.href = model.source || "https://huggingface.co/" + model.repo;
+        title.title = model.name + (model.source ? " on GitHub" : " on Hugging Face");
+        firstLink = title;
+        note.replaceChildren(title, " ", status);
+      }
     }
     const files = await stored(model).catch(() => ({}));
     if (revision !== request) return;

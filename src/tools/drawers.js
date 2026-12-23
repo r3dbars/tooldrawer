@@ -105,7 +105,7 @@ export const DRAWERS = [
       id: "reframe-video",
       name: "Reframe Video",
       category: "Video",
-      model: "LR-ASD",
+      model: "LeanScene, YuNet, D-FINE Nano, LR-ASD, Silero VAD",
       tagline: "Turn a wide video into a vertical one that follows the speaker.",
       keywords: "video reframe vertical portrait 9:16 16:9 horizontal landscape widescreen crop resize split",
       examplePrompt: "Make my wide interview video vertical and follow the speaker",

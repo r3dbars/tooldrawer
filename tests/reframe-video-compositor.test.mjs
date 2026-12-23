@@ -9,13 +9,14 @@ import {
 } from "mediabunny";
 import { MAX_REFRAME_MINUTES, canReframeVideo } from "../src/tools/reframe-video/support.js";
 import { createScratch, drawRegion, guideTransform, paintFrame, paintGuide } from "../src/tools/reframe-video/compositor.js";
+import { createReframePlayer, faceAt, frameTime, pickLabel, placeName } from "../src/tools/reframe-video/player.js";
 import { cellStats, checkSaved, joinRanges, openVideo, outputSize, readAudioPcm, readFaceCrops, readPass1, ticker } from "../src/tools/reframe-video/media.js";
 
 // ---- A canvas ----
 const colorOf = style => style[0] === "#" ? [1, 3, 5].map(i => parseInt(style.slice(i, i + 2), 16)).concat(1) : [...style.match(/[\d.]+/g).map(Number), 1].slice(0, 4);
 class Canvas {
   constructor(width, height) {
-    Object.assign(this, { width, height, data: new Uint8ClampedArray(width * height * 4), clips: [], box: null, calls: [], labels: [], strokes: [] });
+    Object.assign(this, { width, height, data: new Uint8ClampedArray(width * height * 4), clips: [], box: null, calls: [], fills: [], labels: [], strokes: [] });
   }
   getContext() { return this; }
   get canvas() { return this; }
@@ -27,7 +28,7 @@ class Canvas {
   setLineDash(dash) { this.dash = dash; }
   strokeRect(x, y, w, h) { this.strokes.push({ x, y, w, h, color: this.strokeStyle, dashed: this.dash.length > 0, width: this.lineWidth }); }
   measureText(text) { return { width: text.length * 7 }; }
-  fillText(text, x, y) { this.labels.push({ text, x, y }); }
+  fillText(text, x, y) { this.labels.push({ text, x, y, color: this.fillStyle }); }
   paint(x, y, w, h, color) {
     const c = this.box ?? { x: 0, y: 0, w: this.width, h: this.height };
     for (let py = Math.max(0, Math.floor(Math.max(y, c.y))); py < Math.min(this.height, y + h, c.y + c.h); py++) for (let px = Math.max(0, Math.floor(Math.max(x, c.x))); px < Math.min(this.width, x + w, c.x + c.w); px++) {
@@ -38,7 +39,7 @@ class Canvas {
       this.data[i + 3] = 255;
     }
   }
-  fillRect(x, y, w, h) { const color = colorOf(this.fillStyle); this.paint(x, y, w, h, () => color); }
+  fillRect(x, y, w, h) { this.fills.push({ x, y, w, h, color: this.fillStyle }); const color = colorOf(this.fillStyle); this.paint(x, y, w, h, () => color); }
   drawImage(source, ...at) {
     this.calls.push(at);
     assert.equal(at.length, 4, "never draw with a source box");
@@ -184,6 +185,355 @@ test("the framing guide dims what is left out and outlines what is kept", () => 
   assert.deepEqual(split.labels.map(l => l.text), ["Top", "Bottom"]);
   assert.equal(split.strokes.filter(s => s.color === "#f5cc58" && !s.dashed).length, 3, "both split faces and the active crop are solid gold");
   near(split.at(500, 200).slice(0, 2), from(1001, 401), 1, "where crops overlap stays bright");
+});
+
+class RichCanvas extends Canvas {
+  constructor(width, height) {
+    super(width, height);
+    this.rounded = [];
+    this.lines = [];
+    this.path = null;
+  }
+  beginPath() { this.path = null; }
+  roundRect(x, y, w, h, r) { this.path = { kind: "roundRect", x, y, w, h, r }; }
+  fill() {
+    if (this.path?.kind === "roundRect") {
+      this.rounded.push({ ...this.path, color: this.fillStyle });
+      this.fillRect(this.path.x, this.path.y, this.path.w, this.path.h);
+    }
+  }
+  moveTo(x, y) { this.path = { kind: "line", x1: x, y1: y }; }
+  lineTo(x, y) { if (this.path?.kind === "line") Object.assign(this.path, { x2: x, y2: y }); }
+  stroke() {
+    if (this.path?.kind === "line") {
+      this.lines.push({ ...this.path, color: this.strokeStyle, width: this.lineWidth, dashed: this.dash.length > 0 });
+    }
+  }
+}
+
+test("paintGuide draws tactile crop grips, drag hairline, and stays backward compatible", () => {
+  const faces = [{ trackId: "a", box: { x: 1200, y: 200, w: 200, h: 260 } }];
+  // Backward compatibility: omitting options object entirely works.
+  const bare = new Canvas(960, 540);
+  const place = paintGuide(bare, sample, LAYOUTS.single, faces, 960, 540);
+  assert.equal(place.scale, 0.5);
+  assert.equal(bare.labels.length, 0);
+
+  // Active crop gets left and right gold grip pills (both on fallback Canvas and RichCanvas).
+  const goldGrips = bare.fills.filter(f => f.color === "#f5cc58");
+  assert.equal(goldGrips.length, 2, "left and right gold grip pills on crop");
+  const cropLeft = 1056.25 / 2, cropRight = (1056.25 + 607.5) / 2;
+  near(goldGrips[0].x + goldGrips[0].w / 2, cropLeft + (2.5 * 1.5) / 2, 1, "left grip centered on left crop edge");
+  near(goldGrips[1].x + goldGrips[1].w / 2, cropRight - (2.5 * 1.5) / 2, 1, "right grip centered on right crop edge");
+
+  // Non-crop view (fit / contain) has no grip pills and no drag hairline even when dragging is true.
+  const fit = new RichCanvas(960, 540);
+  paintGuide(fit, sample, LAYOUTS.fit, faces, 960, 540, { selectedTrackId: "a", dragging: true });
+  assert.equal(fit.rounded.filter(r => r.color === "#f5cc58").length, 0, "contain view has no crop grips");
+  assert.equal(fit.lines.length, 0, "contain view has no drag center hairline");
+
+  // Dragging a crop thickens the gold border and draws a dashed vertical center hairline.
+  const rich = new RichCanvas(960, 540);
+  paintGuide(rich, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackId: "a", dragging: true });
+  const cropStroke = rich.strokes.at(-1);
+  assert.equal(cropStroke.color, "#f5cc58");
+  near(cropStroke.width, 3 * (960 / 640), 0.01, "thicker gold border while dragging");
+  assert.equal(rich.lines.length, 1, "center hairline drawn while dragging");
+  assert.equal(rich.lines[0].color, "rgba(245,204,88,0.45)");
+  assert.equal(rich.lines[0].dashed, true);
+  near(rich.lines[0].x1, (cropLeft + cropRight) / 2, 0.01, "hairline centered in crop");
+  assert.equal(rich.lines[0].x1, rich.lines[0].x2);
+  assert.equal(rich.rounded.filter(r => r.color === "#f5cc58").length, 2, "uses roundRect when available");
+
+  // Software canvas fallback (no moveTo/roundRect) still draws dashed hairline ticks without throwing.
+  const fallbackDrag = new Canvas(960, 540);
+  paintGuide(fallbackDrag, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackId: "a", dragging: true });
+  const ticks = fallbackDrag.fills.filter(f => f.color === "rgba(245,204,88,0.45)");
+  assert.ok(ticks.length > 10, "fallback hairline ticks drawn on software canvas");
+
+  // Edge-flush crop clamps its left grip inside the picture.
+  const flush = new Canvas(960, 540);
+  const edgeCam = cam("single", [crop(0, 0, 607.5, 1080, tall)]);
+  paintGuide(flush, sample, edgeCam, faces, 960, 540);
+  const edgeGrips = flush.fills.filter(f => f.color === "#f5cc58");
+  assert.equal(edgeGrips.length, 2);
+  assert.ok(edgeGrips[0].x >= 0, "left grip stays inside canvas");
+});
+
+test("paintGuide distinguishes active and inactive Split screen panels cleanly", () => {
+  const faces = [
+    { trackId: "a", box: { x: 300, y: 200, w: 200, h: 260 }, active: true },
+    { trackId: "b", box: { x: 1200, y: 200, w: 200, h: 260 }, active: false },
+  ];
+  for (const activePanel of [0, 1]) {
+    const ctx = new RichCanvas(960, 540);
+    paintGuide(ctx, sample, LAYOUTS.split, faces, 960, 540, {
+      selectedTrackIds: ["a", "b"],
+      activePanel,
+      draggingPanel: activePanel,
+      showFaceLabels: true,
+    });
+    // Labels stay ["Top", "Bottom"] (no face pills cluttering Split screen).
+    assert.deepEqual(ctx.labels.map(l => l.text), ["Top", "Bottom"]);
+    assert.equal(ctx.labels[activePanel].color, "#0d0d0f", "active badge uses dark text on gold");
+    assert.equal(ctx.labels[1 - activePanel].color, "rgba(255,255,255,0.85)", "inactive badge uses muted light text");
+
+    // Inactive crop gets thinner dashed muted gold border; active crop gets solid gold border on top.
+    const muted = ctx.strokes.filter(s => s.color === "rgba(245,204,88,0.55)");
+    assert.equal(muted.length, 1);
+    assert.equal(muted[0].dashed, true, "inactive split border is dashed");
+    near(muted[0].width, 1.5 * (960 / 640), 0.01, "inactive split border is thinner");
+
+    const lastStroke = ctx.strokes.at(-1);
+    assert.equal(lastStroke.color, "#f5cc58", "active crop border paints on top of inactive crop");
+    assert.equal(lastStroke.dashed, false);
+
+    // Only the active split crop gets left/right gold grips + solid gold badge (2 grips + 1 badge = 3 gold rounded rects).
+    const goldRects = ctx.rounded.filter(r => r.color === "#f5cc58");
+    assert.equal(goldRects.length, 3, "active split panel has 2 grips + 1 gold label badge");
+    assert.equal(ctx.lines.length, 1, "drag hairline appears only on the active dragging split panel");
+  }
+});
+
+test("paintGuide highlights hovered faces and draws face label pills safely", () => {
+  const twoFaces = [
+    { trackId: "a", box: { x: 300, y: 200, w: 200, h: 260 }, active: true },
+    { trackId: "b", box: { x: 1200, y: 200, w: 200, h: 260 }, active: false },
+  ];
+  // Hovering an unselected face turns its outline solid white + translucent tint.
+  const hovered = new Canvas(960, 540);
+  paintGuide(hovered, sample, LAYOUTS.single, twoFaces, 960, 540, {
+    selectedTrackId: "a",
+    hoveredTrackId: "b",
+    showFaceLabels: true,
+  });
+  const whiteSolid = hovered.strokes.filter(s => s.color === "#ffffff" && !s.dashed);
+  assert.equal(whiteSolid.length, 1, "hovered unselected face uses solid white outline");
+  assert.equal(hovered.strokes.filter(s => s.color === "#ffffff" && s.dashed).length, 0);
+  assert.ok(hovered.fills.some(f => f.color === "rgba(255,255,255,0.14)"), "hovered unselected face gets subtle white tint");
+  assert.deepEqual(hovered.labels.map(l => l.text), ["Left", "Right"]);
+  // Speaking face ("a") gets a gold speaking dot inside its dark pill (in addition to 2 gold crop grips).
+  assert.equal(hovered.fills.filter(f => f.color === "#f5cc58").length, 3, "2 crop grips + 1 speaking dot");
+
+  // Hovering the active speaker appends " · Speaking" and uses a gold tint.
+  const hoveredSpeaker = new RichCanvas(960, 540);
+  paintGuide(hoveredSpeaker, sample, LAYOUTS.single, twoFaces, 960, 540, {
+    selectedTrackId: "a",
+    hoveredTrackId: "a",
+    showFaceLabels: true,
+  });
+  assert.ok(hoveredSpeaker.fills.some(f => f.color === "rgba(245,204,88,0.16)"), "hovered chosen face gets gold tint");
+  assert.deepEqual(hoveredSpeaker.labels.map(l => l.text), ["Left · Speaking", "Right"]);
+
+  // 3 faces and 4 faces positional pills.
+  const three = new Canvas(960, 540);
+  const threeFaces = [
+    { trackId: "a", box: { x: 200, y: 200, w: 180, h: 220 } },
+    { trackId: "b", box: { x: 860, y: 200, w: 180, h: 220 } },
+    { trackId: "c", box: { x: 1500, y: 200, w: 180, h: 220 } },
+  ];
+  paintGuide(three, sample, LAYOUTS.single, threeFaces, 960, 540, { selectedTrackId: "b", showFaceLabels: true });
+  assert.deepEqual(three.labels.map(l => l.text), ["Left", "Middle", "Right"]);
+
+  const four = new Canvas(960, 540);
+  const fourFaces = [
+    { trackId: "a", box: { x: 100, y: 200, w: 150, h: 200 } },
+    { trackId: "b", box: { x: 550, y: 200, w: 150, h: 200 } },
+    { trackId: "c", box: { x: 1050, y: 200, w: 150, h: 200 } },
+    { trackId: "d", box: { x: 1550, y: 200, w: 150, h: 200 } },
+  ];
+  paintGuide(four, sample, LAYOUTS.single, fourFaces, 960, 540, { selectedTrackId: "a", showFaceLabels: true });
+  assert.deepEqual(four.labels.map(l => l.text), ["Left", "#2", "#3", "Right"]);
+
+  // Single face shows no pill unless hovered; when hovered shows Speaking / Following / Person; flips above near bottom.
+  const solo = [{ trackId: "a", box: { x: 800, y: 800, w: 200, h: 260 }, active: false }];
+  const soloIdle = new Canvas(960, 540);
+  paintGuide(soloIdle, sample, LAYOUTS.single, solo, 960, 540, { selectedTrackId: "a", showFaceLabels: true });
+  assert.equal(soloIdle.labels.length, 0, "solo face stays uncluttered until hovered");
+
+  const soloHover = new Canvas(960, 540);
+  paintGuide(soloHover, sample, LAYOUTS.single, solo, 960, 540, { selectedTrackId: "a", hoveredTrackId: "a", showFaceLabels: true });
+  assert.deepEqual(soloHover.labels.map(l => l.text), ["Following"]);
+  assert.ok(soloHover.labels[0].y < 400, "pill flips above face box near bottom edge");
+
+  const soloSpeak = new Canvas(960, 540);
+  paintGuide(soloSpeak, sample, LAYOUTS.single, [{ ...solo[0], active: true }], 960, 540, { selectedTrackId: "a", hoveredTrackId: "a", showFaceLabels: true });
+  assert.deepEqual(soloSpeak.labels.map(l => l.text), ["Speaking"]);
+});
+
+test("createReframePlayer paints visible guide by default, tracks face hover, selects split panels, and cleans up drags", () => {
+  // Minimal DOM harness for player.js unit testing.
+  class FakeNode {
+    constructor(tag = "div") {
+      this.tag = tag;
+      this.className = "";
+      this.style = {};
+      this.attrs = new Map();
+      this.children = [];
+      this.parentElement = null;
+      this.hidden = false;
+      this.listeners = new Map();
+      const classes = new Set();
+      this.classList = {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : force ? classes.add(c) : classes.delete(c)),
+        contains: c => classes.has(c),
+      };
+    }
+    addEventListener(type, fn, options = {}) {
+      if (options.signal?.aborted) return;
+      const list = this.listeners.get(type) ?? [];
+      list.push(fn);
+      this.listeners.set(type, list);
+      options.signal?.addEventListener("abort", () => {
+        const cur = this.listeners.get(type);
+        if (cur) this.listeners.set(type, cur.filter(f => f !== fn));
+      }, { once: true });
+    }
+    dispatch(type, event = {}) {
+      const ev = { type, target: this, stopPropagation() {}, preventDefault() {}, ...event };
+      for (const fn of [...(this.listeners.get(type) ?? [])]) fn(ev);
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    removeAttribute(k) { this.attrs.delete(k); }
+    append(...nodes) { for (const n of nodes) { n.parentElement = this; this.children.push(n); } }
+    remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this); this.parentElement = null; }
+    closest(sel) {
+      for (let cur = this; cur; cur = cur.parentElement) {
+        if (sel.startsWith(".") && cur.className.split(/\s+/).includes(sel.slice(1))) return cur;
+      }
+      return null;
+    }
+    setPointerCapture() {}
+  }
+
+  const prevDoc = globalThis.document, prevDpr = globalThis.devicePixelRatio, prevCaf = globalThis.cancelAnimationFrame;
+  const fakeDoc = new FakeNode("document");
+  fakeDoc.hidden = false;
+  fakeDoc.createElement = tag => new FakeNode(tag);
+  globalThis.document = fakeDoc;
+  globalThis.devicePixelRatio = 1;
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    assert.equal(frameTime(1.05, 1.0, true), 1.05);
+    assert.equal(placeName(0, 2), "on the left");
+    assert.equal(pickLabel(1, 2), "Follow the person on the right");
+    assert.equal(faceAt([{ trackId: "a", box: { x: 10, y: 10, w: 20, h: 20 } }], 20, 20).trackId, "a");
+
+    const video = Object.assign(new FakeNode("video"), {
+      readyState: 4, videoWidth: W, videoHeight: H, currentTime: 1, duration: 10, paused: true, ended: false,
+      color: ramp,
+      load() {}, pause() { this.paused = true; },
+    });
+    const output = Object.assign(new Canvas(270, 480), { getBoundingClientRect: () => ({ left: 0, top: 0, width: 270, height: 480 }) });
+    const wideBox = new FakeNode("div");
+    let guideVisible = true;
+    const guide = Object.assign(new RichCanvas(640, 360), {
+      parentElement: wideBox,
+      getBoundingClientRect: () => guideVisible ? { left: 0, top: 0, width: 640, height: 360 } : { left: 0, top: 0, width: 0, height: 0 },
+    });
+    const host = new FakeNode("div");
+    wideBox.append(host);
+
+    const faces = [
+      { trackId: "a", box: { x: 250, y: 200, w: 200, h: 260 }, active: true },
+      { trackId: "b", box: { x: 1200, y: 200, w: 200, h: 260 }, active: false },
+    ];
+    let currentCam = { ...LAYOUTS.single, segment: { targets: ["a"] } };
+    let panel = 0;
+    const picked = [], selectedPanels = [], dragEvents = [];
+
+    const player = createReframePlayer({
+      video, output, guide, faceButtonsHost: host,
+      planAt: () => currentCam,
+      facesAt: () => faces,
+      activePanel: () => panel,
+      onPickFace: (id, t) => picked.push([id, t]),
+      onSelectPanel: p => { panel = p; selectedPanels.push(p); },
+      onDragStart: (t, p) => { dragEvents.push(["start", p]); },
+      onDrag: shift => { dragEvents.push(["move", Number(shift.toFixed(2))]); },
+      onDragEnd: cancelled => { dragEvents.push(["end", cancelled]); },
+    });
+
+    // 1. Guide paints immediately when visible in layout without calling player.framing(true).
+    player.redraw();
+    assert.equal(host.children.length, 2, "face buttons placed automatically when guide is visible");
+    assert.deepEqual(guide.labels.map(l => l.text), ["Left", "Right"], "showFaceLabels enabled from player");
+
+    // 2. Hovering and focusing a face button updates hoveredTrackId and redraws guide.
+    guide.labels.length = 0;
+    guide.strokes.length = 0;
+    host.children[1].dispatch("pointerenter");
+    assert.equal(guide.strokes.filter(s => s.color === "#ffffff" && !s.dashed).length, 1, "hovered face highlighted solid white");
+    guide.strokes.length = 0;
+    host.children[1].dispatch("pointerleave");
+    assert.equal(guide.strokes.filter(s => s.color === "#ffffff" && s.dashed).length, 1, "pointerleave restores dashed face");
+    guide.labels.length = 0;
+    host.children[0].dispatch("focus");
+    assert.deepEqual(guide.labels.map(l => l.text), ["Left · Speaking", "Right"], "focus highlights active speaker label");
+    guide.labels.length = 0;
+    host.children[0].dispatch("blur");
+    assert.deepEqual(guide.labels.map(l => l.text), ["Left", "Right"], "blur clears focus highlight");
+
+    // 3. Split screen click on inactive crop box (outside face button) selects that panel and redraws immediately.
+    currentCam = { ...LAYOUTS.split, segment: { targets: ["a", "b"] } };
+    player.redraw();
+    guide.labels.length = 0;
+    // Bottom crop src is x: 900..1900, y: 100..987 -> on 640x360 (scale 1/3): x: 300..633, y: 33..329. Click at (560, 260) (away from face b at x: 400..467, y: 67..153).
+    host.dispatch("pointerdown", { button: 0, pointerId: 1, clientX: 560, clientY: 260, target: host });
+    host.dispatch("pointerup", { button: 0, pointerId: 1, clientX: 560, clientY: 260, target: host });
+    assert.deepEqual(selectedPanels, [1], "clicking bottom split crop selects panel 1");
+    assert.equal(guide.labels[1].color, "#0d0d0f", "guide redrew immediately with Bottom badge active");
+
+    // Clicking a face button in Split screen does NOT trigger onSelectPanel, calls onPickFace instead.
+    host.dispatch("pointerdown", { button: 0, pointerId: 2, clientX: 430, clientY: 110, target: host.children[1] });
+    host.dispatch("pointerup", { button: 0, pointerId: 2, clientX: 430, clientY: 110, target: host.children[1] });
+    host.children[1].dispatch("click", { detail: 1, clientX: 430, clientY: 110 });
+    assert.deepEqual(selectedPanels, [1], "clicking a face button does not select panel via crop click");
+    assert.deepEqual(picked, [["b", 1]]);
+
+    // 4. Dragging toggles .dragging on guide.parentElement, draws hairline, and Escape cancels cleanly.
+    guide.lines.length = 0;
+    host.dispatch("pointerdown", { button: 0, pointerId: 3, clientX: 560, clientY: 260, target: host });
+    host.dispatch("pointermove", { pointerId: 3, clientX: 600, clientY: 260, target: host });
+    assert.equal(wideBox.classList.contains("dragging"), true, ".dragging class added during drag");
+    assert.ok(guide.lines.length >= 1, "drag alignment hairline drawn during active drag");
+    fakeDoc.dispatch("keydown", { key: "Escape" });
+    assert.equal(wideBox.classList.contains("dragging"), false, "Escape removes .dragging class");
+    assert.deepEqual(dragEvents.at(-1), ["end", true], "Escape cancels drag");
+
+    // 5. pointercancel also cleans up .dragging class.
+    host.dispatch("pointerdown", { button: 0, pointerId: 4, clientX: 560, clientY: 260, target: host });
+    host.dispatch("pointermove", { pointerId: 4, clientX: 600, clientY: 260, target: host });
+    assert.equal(wideBox.classList.contains("dragging"), true);
+    host.dispatch("pointercancel", { pointerId: 4, target: host });
+    assert.equal(wideBox.classList.contains("dragging"), false);
+    assert.deepEqual(dragEvents.at(-1), ["end", true]);
+
+    // 6. Hidden guide (0x0 rect, e.g. mobile Preview) skips painting guide cleanly.
+    guideVisible = false;
+    guide.labels.length = 0;
+    player.framing(false);
+    assert.equal(guide.labels.length, 0, "hidden guide skips painting");
+
+    // 7. dispose() removes buttons and clears .dragging.
+    guideVisible = true;
+    player.redraw();
+    host.dispatch("pointerdown", { button: 0, pointerId: 5, clientX: 560, clientY: 260, target: host });
+    host.dispatch("pointermove", { pointerId: 5, clientX: 600, clientY: 260, target: host });
+    assert.equal(wideBox.classList.contains("dragging"), true);
+    player.dispose();
+    assert.equal(wideBox.classList.contains("dragging"), false, "dispose clears .dragging");
+    assert.equal(host.children.length, 0, "dispose removes face buttons");
+    assert.equal(guide.width, 0);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.devicePixelRatio = prevDpr;
+    globalThis.cancelAnimationFrame = prevCaf;
+  }
 });
 
 // ---- Files ----

@@ -91,8 +91,31 @@ export function guideTransform(srcW, srcH, canvasW, canvasH) {
 }
 
 // The wide picture with what the vertical video leaves out dimmed. `faces` is
-// [{ trackId, box }], in source pixels. Returns the guideTransform it used.
-export function paintGuide(ctx, source, cam, faces, canvasW, canvasH, { selectedTrackId, selectedTrackIds, activePanel } = {}) {
+// [{ trackId, box, active? }], in source pixels. Returns the guideTransform it used.
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+function fillRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  if (radius > 0 && typeof ctx.roundRect === "function" && typeof ctx.fill === "function") {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, radius);
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, w, h);
+  }
+}
+function faceLabel(index, count, { active, chosen, hovered }) {
+  if (count >= 2) {
+    const place = index === 0 ? "Left" : index === count - 1 ? "Right" : count === 3 ? "Middle" : `#${index + 1}`;
+    return active && hovered ? `${place} · Speaking` : place;
+  }
+  if (active) return "Speaking";
+  return chosen ? "Following" : "Person";
+}
+
+export function paintGuide(
+  ctx, source, cam, faces, canvasW, canvasH,
+  { selectedTrackId, selectedTrackIds, activePanel, hoveredTrackId = null, dragging = false, draggingPanel = -1, showFaceLabels = false } = {},
+) {
   const place = guideTransform(cam.width, cam.height, canvasW, canvasH), k = Math.max(1, canvasW / 640);
   const outline = (box, color, width) => {
     // Kept inside the box, so a crop at the very edge still shows its whole border.
@@ -113,30 +136,123 @@ export function paintGuide(ctx, source, cam, faces, canvasW, canvasH, { selected
   cam.views.forEach((view, i) => drawRegion(ctx, source, view.src, crops[i], cam.width, cam.height));
 
   const chosenSet = new Set(selectedTrackIds ?? (selectedTrackId ? [selectedTrackId] : []));
-  for (const { trackId, box } of faces ?? []) {
-    const face = place.toCanvas(box), chosen = chosenSet.has(trackId);
-    ctx.setLineDash(chosen ? [] : [5 * k, 4 * k]);
-    outline(face, "rgba(0,0,0,0.6)", 3 * k);
-    outline(face, chosen ? GOLD : "#ffffff", 1.5 * k);
+  const placedFaces = (faces ?? []).map(face => ({
+    face,
+    rect: place.toCanvas(face.box),
+    chosen: chosenSet.has(face.trackId),
+    hovered: hoveredTrackId != null && face.trackId === hoveredTrackId,
+  }));
+  for (const { rect, chosen, hovered } of placedFaces) {
+    if (hovered) {
+      ctx.fillStyle = chosen ? "rgba(245,204,88,0.16)" : "rgba(255,255,255,0.14)";
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+    }
+    ctx.setLineDash(chosen || hovered ? [] : [5 * k, 4 * k]);
+    outline(rect, "rgba(0,0,0,0.6)", (hovered ? 3.5 : 3) * k);
+    outline(rect, chosen ? GOLD : "#ffffff", (hovered ? 2 : chosen ? 1.75 : 1.5) * k);
   }
   ctx.setLineDash([]);
-  crops.forEach((crop, i) => {
-    const split = cam.layout === "split" && crops.length >= 2;
-    const active = !split || activePanel == null || i === activePanel;
-    const line = (active ? 2.5 : 1.5) * k;
+
+  const split = cam.layout === "split" && crops.length >= 2;
+  const isActive = i => !split || activePanel == null || i === activePanel;
+  const isDraggingCrop = i => cam.views[i].kind === "crop" && (draggingPanel >= 0 ? i === draggingPanel : Boolean(dragging) && isActive(i));
+  // Paint inactive split crops before the active crop so gold borders and grips stay on top.
+  const order = crops.map((_, i) => i).sort((a, b) => Number(isActive(a)) - Number(isActive(b)));
+  for (const i of order) {
+    const crop = crops[i], active = isActive(i), isCrop = cam.views[i].kind === "crop", moving = isDraggingCrop(i);
+    const line = (moving ? 3 : active ? 2.5 : 1.5) * k;
+    ctx.setLineDash(active ? [] : [6 * k, 4 * k]);
     outline({ x: crop.x - 1, y: crop.y - 1, w: crop.w + 2, h: crop.h + 2 }, DARK, line + 2);
     outline(crop, active ? GOLD : "rgba(245,204,88,0.55)", line);
-    if (!split) return;
-    const label = i ? "Bottom" : "Top", size = 13 * k, pad = 5 * k;
+    ctx.setLineDash([]);
+
+    if (moving && crop.h > 2 * line) {
+      const cx = crop.x + crop.w / 2, top = crop.y + line, bottom = crop.y + crop.h - line;
+      if (typeof ctx.moveTo === "function" && typeof ctx.lineTo === "function" && typeof ctx.stroke === "function") {
+        ctx.strokeStyle = "rgba(245,204,88,0.45)";
+        ctx.lineWidth = 1 * k;
+        ctx.setLineDash([4 * k, 4 * k]);
+        ctx.beginPath();
+        ctx.moveTo(cx, top);
+        ctx.lineTo(cx, bottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.fillStyle = "rgba(245,204,88,0.45)";
+        for (let y = top; y < bottom; y += 8 * k) ctx.fillRect(cx - 0.5 * k, y, 1 * k, Math.min(4 * k, bottom - y));
+      }
+    }
+
+    if (isCrop && active) {
+      const gripW = 6 * k, margin = 1.5 * k;
+      const gripH = Math.min(Math.max(0, crop.h - 2 * line), clamp(28 * k, crop.h * 0.14, crop.h * 0.28));
+      if (gripH > 4 * k) {
+        const gy = crop.y + (crop.h - gripH) / 2;
+        const leftX = clamp(crop.x + line / 2 - gripW / 2, place.x + margin, place.x + place.w - gripW - margin);
+        const rightX = clamp(crop.x + crop.w - line / 2 - gripW / 2, place.x + margin, place.x + place.w - gripW - margin);
+        const notchW = 1.5 * k, notchH = gripH * 0.45;
+        for (const gx of [leftX, rightX]) {
+          ctx.fillStyle = DARK;
+          fillRoundedRect(ctx, gx - margin, gy - margin, gripW + 2 * margin, gripH + 2 * margin, (gripW + 2 * margin) / 2);
+          ctx.fillStyle = GOLD;
+          fillRoundedRect(ctx, gx, gy, gripW, gripH, gripW / 2);
+          ctx.fillStyle = DARK;
+          fillRoundedRect(ctx, gx + (gripW - notchW) / 2, gy + (gripH - notchH) / 2, notchW, notchH, notchW / 2);
+        }
+      }
+    }
+  }
+
+  if (split) {
+    crops.forEach((crop, i) => {
+      const active = isActive(i), moving = isDraggingCrop(i);
+      const line = (moving ? 3 : active ? 2.5 : 1.5) * k;
+      const label = i ? "Bottom" : "Top", size = 12 * k, padX = 7 * k, padY = 4 * k;
+      ctx.font = `600 ${size}px system-ui, sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      const bw = ctx.measureText(label).width + 2 * padX, bh = size + 2 * padY;
+      // The lower panel's label sits at the foot, so two close crops keep both.
+      const x = crop.x + line + 4 * k;
+      const y = i ? crop.y + crop.h - line - bh - 4 * k : crop.y + line + 4 * k;
+      if (active) {
+        ctx.fillStyle = GOLD;
+        fillRoundedRect(ctx, x, y, bw, bh, 4 * k);
+        ctx.fillStyle = DARK;
+      } else {
+        ctx.fillStyle = "rgba(245,204,88,0.35)";
+        fillRoundedRect(ctx, x - 1, y - 1, bw + 2, bh + 2, 4 * k + 1);
+        ctx.fillStyle = "rgba(13,13,15,0.82)";
+        fillRoundedRect(ctx, x, y, bw, bh, 4 * k);
+        ctx.fillStyle = "rgba(255,255,255,0.85)";
+      }
+      ctx.fillText(label, x + padX, y + padY);
+    });
+  }
+
+  if (showFaceLabels && !split && placedFaces.length) {
+    const size = 11 * k, padX = 7 * k, padY = 3.5 * k, gap = 4 * k, dot = 5 * k, dotGap = 5 * k, edge = 4 * k;
     ctx.font = `600 ${size}px system-ui, sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    // The lower panel's label sits at the foot, so two close crops keep both.
-    const x = crop.x + line, y = i ? crop.y + crop.h - line - size - 2 * pad : crop.y + line;
-    ctx.fillStyle = DARK;
-    ctx.fillRect(x, y, ctx.measureText(label).width + 2 * pad, size + 2 * pad);
-    ctx.fillStyle = GOLD;
-    ctx.fillText(label, x + pad, y + pad);
-  });
+    placedFaces.forEach(({ face, rect, chosen, hovered }, i) => {
+      if (placedFaces.length < 2 && !hovered) return;
+      const tag = faceLabel(i, placedFaces.length, { active: Boolean(face.active), chosen, hovered });
+      const hasDot = Boolean(face.active && placedFaces.length >= 2);
+      const pillW = ctx.measureText(tag).width + 2 * padX + (hasDot ? dot + dotGap : 0);
+      const pillH = size + 2 * padY;
+      const px = clamp(rect.x + (rect.w - pillW) / 2, place.x + edge, Math.max(place.x + edge, place.x + place.w - pillW - edge));
+      const below = rect.y + rect.h + gap;
+      const py = below + pillH <= place.y + place.h - edge ? below : Math.max(place.y + edge, rect.y - pillH - gap);
+      ctx.fillStyle = "rgba(13,13,15,0.82)";
+      fillRoundedRect(ctx, px, py, pillW, pillH, pillH / 2);
+      if (hasDot) {
+        ctx.fillStyle = GOLD;
+        fillRoundedRect(ctx, px + padX, py + (pillH - dot) / 2, dot, dot, dot / 2);
+      }
+      ctx.fillStyle = chosen || hovered ? GOLD : "#ffffff";
+      ctx.fillText(tag, px + padX + (hasDot ? dot + dotGap : 0), py + padY);
+    });
+  }
   return place;
 }

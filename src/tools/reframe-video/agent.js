@@ -1,13 +1,15 @@
 // Reframe Video without the panel, for commands and agents. It runs in a browser
-// page that shows nothing: a wide File goes in, a finished vertical MP4 comes
-// out. The scenes, the framing and the save are the panel's own code.
+// page that shows nothing: a wide File goes in, a finished vertical MP4 (or scene
+// inspection plan) comes out. The scenes, the framing and the save are the panel's
+// own code.
 //
 // Bundled as one browser module, reframe-agent.js, beside reframe-worker.js and
 // the ONNX Runtime files. Keep the panel (../reframe-video.js) and anything that
 // reports from a page out of here.
 import { analyzeVideo } from "./analyze.js";
+import { overridesNeedAnalysis, planForAgent, validateOverrides } from "./agent-plan.js";
 import { exportReframed, openVideo } from "./media.js";
-import { cameraAt, planMoves, planVideo, summarizePlan } from "./planner.js";
+import { cameraAt, planMoves } from "./planner.js";
 
 const MODES = ["auto", "split", "fit"], SIZES = [undefined, 720, 1080];
 // Where each step ends on the way from 0 to 1.
@@ -31,11 +33,32 @@ const compact = ({ out, segments }) => ({
   out, segments: segments.map(({ start, end, layout, targets, why }) => ({ start, end, layout, targets, why })),
 });
 
+function analysisMatchesVideo(raw, opened) {
+  if (!raw || typeof raw !== "object") return false;
+  if (raw.width !== opened.width || raw.height !== opened.height) return false;
+  if (!Array.isArray(raw.shots) || !Array.isArray(raw.tracks)) return false;
+  const dur = raw.duration ?? raw.length ?? opened.length;
+  return Number.isFinite(dur) && Math.abs(dur - opened.length) <= 0.5;
+}
+
 // To cancel, close the page. progress receives a rising fraction, and 1 only
-// once the video is ready.
-export async function run(file, { mode = "auto", size } = {}, progress = () => {}) {
+// once the result is ready.
+export async function run(file, {
+  mode = "auto",
+  size,
+  autoSplit = true,
+  analyzeOnly = false,
+  overrides = [],
+  analysis: precomputed,
+  analysisUrl,
+  analysisStrict = true,
+} = {}, progress = () => {}) {
   if (!MODES.includes(mode)) throw plain("Choose auto, split or fit.", "invalid_input");
   if (!SIZES.includes(size)) throw plain("Choose a width of 720 or 1080.", "invalid_input");
+  if (typeof autoSplit !== "boolean") throw plain("autoSplit must be true or false.", "invalid_input");
+  if (typeof analyzeOnly !== "boolean") throw plain("analyzeOnly must be true or false.", "invalid_input");
+  const cleanOverrides = validateOverrides(overrides);
+
   let told = -1;
   const step = (from, to) => fraction => {
     const at = from + (to - from) * Math.min(1, Math.max(0, fraction));
@@ -45,29 +68,95 @@ export async function run(file, { mode = "auto", size } = {}, progress = () => {
   const opened = await openVideo(file, { size }).catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed"));
   opened.input.dispose();
   // Say so now, not after a download and minutes of looking.
-  if (!opened.format.mp4) throw plain("This browser cannot save an MP4 video. Use Google Chrome on a Mac or Windows computer.", "not_supported");
+  if (!analyzeOnly && !opened.format.mp4) {
+    throw plain("This browser cannot save an MP4 video. Use Google Chrome on a Mac or Windows computer.", "not_supported");
+  }
   step(0, OPENED)(1);
 
-  const fit = mode === "fit", looking = step(OPENED, ANALYZED);
-  const analysis = fit ? unseen(opened) : await analyzeVideo(file, (stage, fraction) => {
-    const at = typeof stage === "object" ? stage?.fraction : fraction;
-    if (Number.isFinite(at)) looking(at);
-  }, undefined, { workerUrl: new URL("./reframe-worker.js", import.meta.url).href })
-    .catch(orElse("Could not finish finding the people in this video. Try again.", "worker_failed"));
+  const needsAnalysis = mode !== "fit" || overridesNeedAnalysis(cleanOverrides);
+  const looking = step(OPENED, analyzeOnly ? SAVED : ANALYZED);
+  let rawAnalysis = null;
+  let freshAnalysis = false;
+  let reusedAnalysis = false;
 
-  const plan = planVideo(analysis, { v: 1, mode, autoSplit: mode === "auto", overrides: [] });
+  if (!needsAnalysis) {
+    rawAnalysis = unseen(opened);
+  } else {
+    if (precomputed != null) {
+      rawAnalysis = precomputed;
+      reusedAnalysis = true;
+    } else if (typeof analysisUrl === "string" && analysisUrl) {
+      const response = await fetch(analysisUrl, { cache: "no-store" })
+        .catch(orElse("Could not read the cached analysis.", "worker_failed"));
+      if (!response.ok) throw plain("Could not read the cached analysis.", "worker_failed");
+      rawAnalysis = await response.json().catch(orElse("The analysis file is not valid JSON.", "invalid_input"));
+      reusedAnalysis = true;
+    }
+
+    if (reusedAnalysis && !analysisMatchesVideo(rawAnalysis, opened)) {
+      if (analysisStrict) {
+        throw plain("This analysis file does not match the input video.", "invalid_input");
+      }
+      rawAnalysis = null;
+      reusedAnalysis = false;
+    }
+
+    if (!rawAnalysis) {
+      rawAnalysis = await analyzeVideo(file, (stage, fraction) => {
+        const at = typeof stage === "object" ? stage?.fraction : fraction;
+        if (Number.isFinite(at)) looking(at);
+      }, undefined, { workerUrl: new URL("./reframe-worker.js", import.meta.url).href })
+        .catch(orElse("Could not finish finding the people in this video. Try again.", "worker_failed"));
+      freshAnalysis = true;
+    }
+  }
+
+  const targetW = size ?? opened.format?.width ?? (Math.min(opened.width, opened.height) >= 1000 ? 1080 : 720);
+  const { plan, scenes, summary } = planForAgent(rawAnalysis, {
+    mode,
+    size: targetW,
+    autoSplit,
+    overrides: cleanOverrides,
+  });
+
+  if (analyzeOnly) {
+    progress(1);
+    return {
+      analyzedOnly: true,
+      originalWidth: opened.width,
+      originalHeight: opened.height,
+      durationSec: opened.length,
+      shots: summary.shots,
+      speakerCuts: summary.speakerCuts,
+      layout: summary.layout,
+      wholePictureScenes: summary.wholePictureScenes,
+      scenes,
+      plan: compact(plan),
+      analysis: freshAnalysis ? rawAnalysis : null,
+    };
+  }
+
   const exported = await exportReframed(file, t => cameraAt(plan, t), {
-    size, movesFn: (from, to) => planMoves(plan, from, to), onProgress: step(fit ? OPENED : ANALYZED, SAVED),
+    size,
+    movesFn: (from, to) => planMoves(plan, from, to),
+    onProgress: step(freshAnalysis ? ANALYZED : OPENED, SAVED),
   }).catch(orElse("Could not save the new video. Try again.", "encode_failed"));
   if (!exported.mp4) throw plain("This browser cannot save an MP4 video.", "not_supported");
 
-  // Nobody looked for scenes in `fit`, so the whole video counts as one, shown whole.
-  const summary = fit ? { shots: 1, speakerCuts: 0, layout: "fit", wholePictureScenes: 1 } : summarizePlan(plan);
   progress(1);
   return {
-    blob: exported.blob, width: exported.width, height: exported.height,
-    originalWidth: opened.width, originalHeight: opened.height, durationSec: exported.length,
-    shots: summary.shots, speakerCuts: summary.speakerCuts, layout: summary.layout, wholePictureScenes: summary.wholePictureScenes,
+    blob: exported.blob,
+    width: exported.width,
+    height: exported.height,
+    originalWidth: opened.width,
+    originalHeight: opened.height,
+    durationSec: exported.length,
+    shots: summary.shots,
+    speakerCuts: summary.speakerCuts,
+    layout: summary.layout,
+    wholePictureScenes: summary.wholePictureScenes,
+    scenes,
     plan: compact(plan),
+    analysis: freshAnalysis ? rawAnalysis : null,
   };
 }

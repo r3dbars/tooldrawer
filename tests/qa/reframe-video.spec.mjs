@@ -43,6 +43,26 @@ async function openSample(page) {
 const press = key => key.click({ force: true });
 const pressed = (locator, yes) => expect(locator).toHaveAttribute("aria-pressed", String(yes));
 
+const FOOTER_MODELS = [
+  ["LeanScene", "https://huggingface.co/lucasjacks0n/LeanScene"],
+  ["YuNet", "https://huggingface.co/pollen-robotics/face_detection_yunet_2026may"],
+  ["D-FINE Nano", "https://huggingface.co/onnx-community/dfine-nano-coco-ONNX"],
+  ["LR-ASD", "https://huggingface.co/saracen9/lr-asd-talkset"],
+  ["Silero VAD", "https://huggingface.co/istupakov/silero-vad-onnx"],
+];
+
+async function expectFooterModels(page) {
+  const links = page.locator(".model-note a");
+  await expect(links).toHaveCount(FOOTER_MODELS.length);
+  for (const [i, [name, href]] of FOOTER_MODELS.entries()) {
+    const link = links.nth(i);
+    await expect(link).toBeVisible();
+    await expect(link).toHaveText(name);
+    await expect(link).toHaveAttribute("href", href);
+    await expect(link).toHaveAttribute("target", "_blank");
+  }
+}
+
 test("@reframe-video website: the sample is checked, reframed by hand and saved as a real vertical video", { tag: "@required" }, async ({ page }) => {
   test.setTimeout(300_000);
   const events = [], bodies = [];
@@ -61,18 +81,58 @@ test("@reframe-video website: the sample is checked, reframed by hand and saved 
     VideoEncoder.prototype.encode = function (...args) { window.encoded++; return encode.apply(this, args); };
   });
   const { panel, button, note, clock, stage, guide } = await openSample(page);
+  const secName = panel.locator(".rf-sec-name"), editedBadge = panel.locator(".rf-edited-badge"), segs = panel.locator(".rf-seg");
+  const applyAll = () => button("Apply this layout to all sections");
+  await expectFooterModels(page);
   await expect(note).toHaveText(SAMPLE_NOTE);
   await expect(note).toHaveAttribute("role", "status");
   await expect(clock).toHaveText("0:00 / 0:10");
   await expect(panel.locator(".rf-size")).toHaveText("720 × 1280");
+  await expect(secName).toHaveText("Section 1 of 4");
+  await expect(editedBadge).toBeHidden();
+  await expect(segs).toHaveCount(4);
+  await expect(segs.nth(0)).toHaveAttribute("aria-selected", "true");
   const first = await canvasLook(stage);
   expect(first.width / first.height).toBeCloseTo(9 / 16, 2);
   expect(first.contrast, "blank preview").toBeGreaterThan(5);
 
-  await test.step("Show framing lists the faces, and a tap changes who the scene follows", async () => {
+  await test.step("clicking a section block on the segmented timeline selects and seeks to it", async () => {
+    await segs.nth(1).click();
+    await expect(segs.nth(1)).toHaveAttribute("aria-selected", "true");
+    await expect(segs.nth(0)).toHaveAttribute("aria-selected", "false");
+    await expect(secName).toHaveText("Section 2 of 4");
+    await expect(note).toHaveText("Section 2 of 4: follows the person on the right.");
+    await expect.poll(async () => who(await canvasLook(stage)), { message: "section 2 follows right" }).toBe("right");
+    await segs.nth(0).click();
+    await expect(segs.nth(0)).toHaveAttribute("aria-selected", "true");
+    await expect(secName).toHaveText("Section 1 of 4");
+    await expect(clock).toHaveText("0:00 / 0:10");
+    await expect.poll(async () => who(await canvasLook(stage)), { message: "back on section 1" }).toBe("left");
+  });
+
+  await test.step("direct speaker chip click changes who the section follows and marks it edited", async () => {
+    const leftChip = button("Person on left"), rightChip = button("Person on right");
+    await pressed(leftChip, true);
+    await pressed(rightChip, false);
+    await rightChip.click();
+    await expect(note).toHaveText("Section 1 now follows the person on the right.");
+    await pressed(leftChip, false);
+    await pressed(rightChip, true);
+    await expect(editedBadge).toBeVisible();
+    await expect(editedBadge).toHaveText("Edited");
+    await expect(segs.nth(0)).toHaveAttribute("data-edited", "true");
+    await expect.poll(async () => who(await canvasLook(stage)), { message: "the preview follows the chip" }).toBe("right");
+    await rightChip.click();
+    await expect(note).toHaveText("Section 1 already follows the person on the right.");
+  });
+
+  await test.step("Framing view lists the faces, and a tap changes who the section follows", async () => {
     await expect(guide).toBeHidden();
-    await button("Show framing").click();
-    await pressed(button("Show framing"), true);
+    await pressed(button("Preview"), true);
+    await pressed(button("Framing"), false);
+    await button("Framing").click();
+    await pressed(button("Framing"), true);
+    await pressed(button("Preview"), false);
     await expect(guide).toBeVisible();
     await expect.poll(async () => (await canvasLook(guide)).contrast, { message: "blank wide picture" }).toBeGreaterThan(5);
     const wide = await canvasLook(guide);
@@ -80,60 +140,70 @@ test("@reframe-video website: the sample is checked, reframed by hand and saved 
     const faces = panel.getByRole("group", { name: "People in the wide picture" }).getByRole("button");
     await expect(faces).toHaveCount(2);
     const left = button("Follow the person on the left"), right = button("Follow the person on the right");
+    await pressed(left, false);
+    await pressed(right, true);
+    await left.click();
+    await expect(note).toHaveText("Section 1 now follows the person on the left.");
     await pressed(left, true);
     await pressed(right, false);
     await right.click();
-    await expect(note).toHaveText("This scene now follows the person on the right.");
+    await expect(note).toHaveText("Section 1 now follows the person on the right.");
     await pressed(left, false);
     await pressed(right, true);
-    await right.click();
-    await expect(note).toHaveText("This scene already follows the person on the right.");
-    await button("Show framing").click();
+    await button("Preview").click();
     await expect(guide).toBeHidden();
     await expect.poll(async () => who(await canvasLook(stage)), { message: "the preview follows the tap" }).toBe("right");
   });
 
   await test.step("Undo, Redo and Reset", async () => {
     await button("Undo").click();
-    await expect(note).toHaveText("Undone. This scene follows the person on the left.");
+    await expect(note).toHaveText("Undone. Section 1 follows the person on the left.");
     await expect.poll(async () => who(await canvasLook(stage))).toBe("left");
-    await expect(button("Undo")).toBeDisabled();
     await button("Redo").click();
-    await expect(note).toHaveText("Redone. This scene follows the person on the right.");
+    await expect(note).toHaveText("Redone. Section 1 follows the person on the right.");
     await expect.poll(async () => who(await canvasLook(stage))).toBe("right");
     await expect(button("Redo")).toBeDisabled();
     await button("Reset").click();
     await expect(note).toHaveText(/^Back to the automatic framing\./);
     await expect.poll(async () => who(await canvasLook(stage))).toBe("left");
     await expect(button("Reset")).toBeDisabled();
+    await expect(editedBadge).toBeHidden();
+    await expect(segs.nth(0)).not.toHaveAttribute("data-edited", "true");
   });
 
-  await test.step("layouts for the whole video, then for one scene", async () => {
-    await pressed(button("Whole video"), true);
+  await test.step("section layouts, Apply to all, and single-step Undo", async () => {
     await pressed(button("Follow speaker"), true);
     await button("Split screen").click();
-    await expect(note).toHaveText("1 scene now uses Split screen. 1 scene shows one person, so it stays on Follow speaker.");
+    await expect(note).toHaveText("Section 1 now shows two people, one above the other.");
+    await expect(editedBadge).toBeVisible();
     await expect.poll(async () => who(await canvasLook(stage)), { message: "both people in Split screen" }).toBe("both");
-    await button("Whole picture").click();
-    await expect(note).toHaveText("All 2 scenes now show the whole picture.");
-    await pressed(button("Whole picture"), true);
-    await button("Follow speaker").click();
-    await expect(note).toHaveText("Scenes now follow the speaker.");
-
-    await button("This scene").click();
-    await pressed(button("This scene"), true);
-    await pressed(button("Whole video"), false);
-    await button("Split screen").click();
-    await expect(note).toHaveText("This scene now shows two people, one above the other.");
     await button("Move the bottom picture").click();
     await button("Move the frame right").click();
     await expect(note).toHaveText(/^(Frame moved right|The frame can't move further right\.)/);
+
+    // Apply to all changes every section in one step, and Undo restores the prior state in one step.
+    await applyAll().click();
+    await expect(note).toHaveText("1 section now uses Split screen. 1 section shows one person, so it stays on Follow speaker.");
+    await expect(segs).toHaveCount(2);
+    await expect(segs.nth(0)).toHaveAttribute("data-kind", "split");
+    await button("Undo").click();
+    await expect(segs).toHaveCount(4);
+    await expect(segs.nth(0)).toHaveAttribute("data-kind", "split");
+    await expect(editedBadge).toBeVisible();
+
     await button("Whole picture").click();
-    await expect(note).toHaveText("This scene now shows the whole picture.");
-    await press(button("Move the frame left"));
-    await expect(note).toHaveText("The whole picture is already in view, so there is nothing to move.");
-    await button("Whole video").click();
+    await expect(note).toHaveText("Section 1 now shows the whole picture.");
+    await expect(button("Move the frame left")).toBeHidden();
+    await applyAll().click();
+    await expect(note).toHaveText("All 2 sections now show the whole picture.");
+    await expect(segs).toHaveCount(2);
+    await expect(segs.nth(0)).toHaveAttribute("data-kind", "fit");
+    await expect(segs.nth(1)).toHaveAttribute("data-kind", "fit");
+    await button("Undo").click();
+    await expect(segs).toHaveCount(4);
     await button("Reset").click();
+    await expect(segs).toHaveCount(4);
+    await expect(button("Reset")).toBeDisabled();
   });
 
   await test.step("moving the frame", async () => {
@@ -205,13 +275,39 @@ test("@reframe-video website: the sample is checked, reframed by hand and saved 
   for (const word of LEAKS) expect(sent, "report contains " + word).not.toContain(word);
 });
 
+test("@reframe-video @desktop 1280 x 800 shows the wide framing guide side by side immediately", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { panel, button, note, stage, guide } = await openSample(page);
+  await expectFooterModels(page);
+  // Desktop shows Preview and Framing side by side with no hidden view toggle.
+  await expect(panel.locator(".rf-view-switch")).toBeHidden();
+  await expect(stage).toBeVisible();
+  await expect(guide).toBeVisible();
+  await expect.poll(async () => (await canvasLook(guide)).contrast, { message: "blank wide picture" }).toBeGreaterThan(5);
+  const [stageBox, wideBox] = await Promise.all([stage.boundingBox(), guide.boundingBox()]);
+  expect(stageBox && wideBox).toBeTruthy();
+  expect(wideBox.x, "wide guide sits beside the vertical preview").toBeGreaterThanOrEqual(stageBox.x + stageBox.width);
+  const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+
+  await expect(panel.locator(".rf-seg")).toHaveCount(4);
+  await expect(panel.getByRole("group", { name: "People in the wide picture" }).getByRole("button")).toHaveCount(2);
+  await button("Person on right").click();
+  await expect(note).toHaveText("Section 1 now follows the person on the right.");
+  await pressed(button("Person on right"), true);
+  await pressed(button("Follow the person on the right"), true);
+  await expect(panel.locator(".rf-edited-badge")).toBeVisible();
+  await expect(panel.locator(".rf-seg").nth(0)).toHaveAttribute("data-edited", "true");
+  await expect.poll(async () => who(await canvasLook(stage))).toBe("right");
+});
+
 test("@reframe-video real models: a clip without people keeps the whole picture and still saves", async ({ page }) => {
   test.setTimeout(REFRAME_READY + REFRAME_SAVE + 60_000);
   const { panel, button, note, choose } = await open(page);
   await choose(WIDE_CLIP);
   await reframeReady(panel);
   await expect(note).toHaveText(/^No faces found, so /);
-  await button("Show framing").click();
+  await button("Framing").click();
   await expect(panel.locator(".rf-face:visible")).toHaveCount(0);
   await expect(button("Split screen")).toHaveAttribute("aria-disabled", "true");
   await press(button("Split screen"));
@@ -231,11 +327,11 @@ test("@reframe-video real models: two speakers become a 1080 x 1920 video that f
   await expect(clock).toHaveText("0:00 / 0:16");
   await expect(panel.locator(".rf-size")).toHaveText("1080 × 1920");
   const opening = await note.textContent();
-  expect(opening).toMatch(/^\d+ scenes\. This one follows the person on the (left|right)\.$/);
+  expect(opening).toMatch(/^\d+ sections\. Section 1 follows the person on the (left|right)\.$/);
 
-  // Walk every cut, and read who each scene follows from the pressed faces.
+  // Walk every cut, and read who each section follows from the pressed faces.
   const framed = async () => (await panel.locator('.rf-face:visible[aria-pressed="true"]').evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label").split(" ").at(-1)))).join(" and ");
-  await button("Show framing").click();
+  await button("Framing").click();
   await expect(panel.locator(".rf-face:visible")).toHaveCount(2);
   const cuts = [{ at: 0, line: opening, who: await framed() }], preview = panel.locator("video.rf-source");
   for (let i = 0; i < 20; i++) {
@@ -299,12 +395,19 @@ for (const [width, height] of [[320, 568], [390, 844]]) {
       await expect(save).toBeInViewport({ ratio: 0.99 });
       await save.click({ trial: true });
     };
-    await check("first screen");
-    await button("Show framing").click();
-    await check("Show framing");
+    await check("Preview");
+    await button("Framing").click();
+    await check("Framing");
     await button("Split screen").click();
+    await expect(button("Move the top picture")).toBeVisible();
     await expect(button("Move the bottom picture")).toBeVisible();
-    await check("Split screen");
+    await pressed(button("Move the top picture"), true);
+    await check("Split screen (Framing, Top)");
+    await button("Move the bottom picture").click();
+    await pressed(button("Move the bottom picture"), true);
+    await check("Split screen (Framing, Bottom)");
+    await button("Preview").click();
+    await check("Split screen (Preview, Bottom)");
   });
 }
 
@@ -325,16 +428,27 @@ test("@reframe-video @keyboard Space plays, arrows jump between cuts and the und
   await expect(note).toHaveText("Start of the video.");
   await expect(clock).toHaveText("0:00 / 0:10");
 
+  // Roving tabindex on the segmented timeline lets arrow keys pick sections directly.
+  const segs = panel.locator(".rf-seg");
+  await segs.nth(0).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(segs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(segs.nth(1)).toBeFocused();
+  await expect(panel.locator(".rf-sec-name")).toHaveText("Section 2 of 4");
+  await page.keyboard.press("Home");
+  await expect(segs.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(segs.nth(0)).toBeFocused();
+
   // A face is a real button, so Enter chooses it.
-  await button("Show framing").focus();
+  await button("Framing").focus();
   await page.keyboard.press("Enter");
   await button("Follow the person on the right").focus();
   await page.keyboard.press("Enter");
-  await expect(note).toHaveText("This scene now follows the person on the right.");
+  await expect(note).toHaveText("Section 1 now follows the person on the right.");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(note).toHaveText("Undone. This scene follows the person on the left.");
+  await expect(note).toHaveText("Undone. Section 1 follows the person on the left.");
   await page.keyboard.press("ControlOrMeta+Shift+z");
-  await expect(note).toHaveText("Redone. This scene follows the person on the right.");
+  await expect(note).toHaveText("Redone. Section 1 follows the person on the right.");
   // Undo switches itself off with nothing left. The keyboard moves on to Play.
   await button("Undo").focus();
   await page.keyboard.press("Enter");

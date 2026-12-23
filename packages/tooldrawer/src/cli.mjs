@@ -358,7 +358,7 @@ const COMMAND_HELP = {
   "reframe-video": [
     "Usage: tooldrawer reframe-video <file> [options]",
     "",
-    "Turn a wide video up to 30 minutes long into a vertical 9:16 MP4 (up to 1080x1920)",
+    "Turn a wide video up to 30 minutes long into a vertical 9:16 MP4 (720x1280 or 1080x1920)",
     "that follows whoever is speaking. The length and sound stay the same, and so does",
     "the original file.",
     "",
@@ -368,20 +368,33 @@ const COMMAND_HELP = {
     "Check yours with `tooldrawer doctor`.",
     "The first run downloads about 23 MB of model files. The video is never uploaded.",
     "",
-    "The choice of speaker can be wrong. Watch the result before you post it. To change",
-    "single scenes, use https://tooldrawer.app/reframe-video in desktop Chrome.",
-    "A 720p source saves at 720x1280, and 1080p or larger at 1080x1920.",
+    "The choice of speaker can be wrong. Inspect scenes with --analyze-only, adjust scenes",
+    "or time ranges with --overrides (reusing the automatic local analysis cache), or open",
+    "https://tooldrawer.app/reframe-video in desktop Chrome for a visual preview.",
+    "A 720p source saves at 720x1280, and 1080p or larger at 1080x1920, unless --size is set.",
     "",
     "Options:",
-    "  -o, --out <path>     Output MP4 path (default: <name>-vertical.mp4)",
-    "  --mode <mode>        auto   follow the speaker (default)",
-    "                       split  stack two people; a scene with one keeps following them",
-    "                       fit    keep the whole picture over a blurred copy; no models needed",
-    "  --overwrite          Replace the output file if it already exists",
-    "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit JSON result only to stdout",
-    "  -q, --quiet          Suppress stderr progress logs",
-    "  -h, --help           Show this help",
+    "  -o, --out <path>          Output MP4 path (default: <name>-vertical.mp4)",
+    "  --mode <mode>             auto   follow the speaker (default)",
+    "                            split  stack two people; a scene with one keeps following them",
+    "                            fit    keep the whole picture over a blurred copy; no models needed",
+    "  --size <720|1080>         Output width in pixels (720x1280 or 1080x1920)",
+    "  --no-auto-split           Disable automatic split screen during crosstalk in auto mode",
+    "  --analyze-only            Inspect detected scenes and speakers without encoding an MP4",
+    "  --overrides <json>        JSON array of per-scene or time-range framing overrides",
+    "  --overrides-file <path>   Read overrides JSON array from a UTF-8 file",
+    "  --analysis-out <path>     Save raw analysis JSON to a file",
+    "  --analysis-in <path>      Reuse a saved analysis JSON file and skip ML analysis",
+    "  --no-analysis-cache       Bypass reading/writing the automatic local analysis cache",
+    "  --overwrite               Replace existing output files",
+    "  --offline                 Fail instead of downloading missing model files",
+    "  --json                    Emit JSON result only to stdout",
+    "  -q, --quiet               Suppress stderr progress logs",
+    "  -h, --help                Show this help",
+    "",
+    "Inspect scenes first, then override a scene quickly from cache:",
+    "  tooldrawer reframe-video interview.mp4 --analyze-only --json",
+    '  tooldrawer reframe-video interview.mp4 --overrides \'[{"scene":2,"speaker":"right"}]\' --size 1080 -o interview-vertical.mp4 --json',
     "",
     "Cut the words first, then change the shape:",
     "  tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json",
@@ -1246,6 +1259,14 @@ async function executeCli(args, io) {
           options: {
             out: { type: "string", short: "o" },
             mode: { type: "string" },
+            size: { type: "string" },
+            "no-auto-split": { type: "boolean" },
+            "analyze-only": { type: "boolean" },
+            overrides: { type: "string" },
+            "overrides-file": { type: "string" },
+            "analysis-in": { type: "string" },
+            "analysis-out": { type: "string" },
+            "no-analysis-cache": { type: "boolean" },
             overwrite: { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
@@ -1270,6 +1291,51 @@ async function executeCli(args, io) {
           throw inputError(`Unknown mode "${values.mode}".`, "Use --mode auto, split or fit.");
         }
 
+        let size;
+        if (values.size !== undefined) {
+          const parsedSize = parseFiniteNumber(values.size, "--size", { integer: true });
+          if (parsedSize !== 720 && parsedSize !== 1080) {
+            throw inputError(`--size must be 720 or 1080 (received "${values.size}").`, "Omit --size to match the source resolution.");
+          }
+          size = parsedSize;
+        }
+
+        if (values.overrides !== undefined && values["overrides-file"] !== undefined) {
+          throw inputError(
+            "Provide either --overrides or --overrides-file, not both.",
+            "Pass inline JSON with --overrides or a JSON file path with --overrides-file.",
+          );
+        }
+        let overrides;
+        if (values.overrides !== undefined) {
+          try {
+            overrides = JSON.parse(values.overrides);
+          } catch (err) {
+            throw inputError(
+              `Invalid JSON for --overrides: ${err?.message || err}`,
+              'Pass a JSON array of override objects, e.g. \'[{"scene":2,"speaker":"right"}]\'.',
+            );
+          }
+        } else if (values["overrides-file"] !== undefined) {
+          let rawOverrides;
+          try {
+            rawOverrides = await readFile(localPath(values["overrides-file"]), "utf8");
+          } catch (err) {
+            throw inputError(
+              `Could not read --overrides-file "${values["overrides-file"]}": ${err?.message || err}`,
+              "Check that the overrides file exists and is readable.",
+            );
+          }
+          try {
+            overrides = JSON.parse(rawOverrides);
+          } catch (err) {
+            throw inputError(
+              `Invalid JSON in --overrides-file "${values["overrides-file"]}": ${err?.message || err}`,
+              "The overrides file must contain a JSON array of override objects.",
+            );
+          }
+        }
+
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
         const reframe = async (cancelled) => {
           const { reframeVideo } = await import("./tools/reframe-video.mjs");
@@ -1277,6 +1343,13 @@ async function executeCli(args, io) {
             inputPath: positionals[0],
             outputPath: values.out,
             mode: values.mode,
+            size,
+            autoSplit: !values["no-auto-split"],
+            analyzeOnly: Boolean(values["analyze-only"]),
+            overrides,
+            analysisIn: values["analysis-in"],
+            analysisOut: values["analysis-out"],
+            useAnalysisCache: !values["no-analysis-cache"],
             overwrite: Boolean(values.overwrite),
             offline: Boolean(values.offline),
             signal: cancelled,
@@ -1287,6 +1360,21 @@ async function executeCli(args, io) {
 
         if (jsonMode) {
           writeOut(JSON.stringify({ ok: true, ...made, ...deliveryFields() }));
+        } else if (made.analyzedOnly) {
+          const formatScene = (s) => {
+            const who = s.speaker ? `speaker:${s.speaker}` : "";
+            const ppl = s.people?.length
+              ? `people:[${s.people.map((p) => `${p.id}:${p.side}${p.speaking ? "*" : ""}`).join(", ")}]`
+              : "";
+            const ed = s.edited ? "[edited]" : "";
+            return [`#${s.scene}`, `${s.start.toFixed(2)}-${s.end.toFixed(2)}s`, s.layout, who, ppl, `(${s.why})`, ed]
+              .filter(Boolean)
+              .join("  ");
+          };
+          const header = `${made.originalWidth}x${made.originalHeight} · ${made.durationSec.toFixed(2)}s · ${made.scenes.length} scene${made.scenes.length === 1 ? "" : "s"}${made.analysisCached ? " · cached" : ""}`;
+          const lines = quiet ? made.scenes.map(formatScene) : [header, ...made.scenes.map(formatScene)];
+          if (made.analysisPath) lines.push(made.analysisPath);
+          writeOut(lines.join("\n"));
         } else if (quiet) {
           writeOut(made.path);
         } else {
