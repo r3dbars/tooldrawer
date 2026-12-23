@@ -9,7 +9,7 @@ Programs that people and agents start with `npm run` or `node`. Nothing in `src`
 | Changes production. Only when Justin asks | `release -- --publish <sha>` (`deploy` is the same command) and `scripts/posthog-publish.mjs --apply` |
 | Sends requests to the live site | `qa:voice:probe`, `host:visibility -- --simulate`, `loop:audit-traffic` with `--i-have-owner-ok`, the `scripts/qa-iphone-*.mjs` runs, and the proofs that `npm run proof -- --list` marks `production` |
 | Reads production data with the owner's keys | `telemetry:pull`, `host:visibility`, `scripts/posthog-publish.mjs --check` |
-| Starts paid agents | `agents:trial`, `agents:organic` and `agents:isolation`, which also call the live site, `loop:fix`, `loop:auto`, `tools:grade -- --judge` and `scripts/write-discovery-set.mjs` |
+| Can start paid agents | `agents:trial`, `agents:organic` and `agents:isolation`, which also call the live site, `loop:fix`, `loop:auto`, `tools:grade -- --judge` and `scripts/write-discovery-set.mjs` |
 | Downloads hundreds of MB | `models`, `bench:models`, `verify:local-package` |
 | Writes outside this checkout | `npm run check` and the `loop:` and `score:` commands keep scores, slots and the ledger in `~/.local/share/tooldrawer-loop`. Set `TOOLDRAWER_LOOP_HOME` to use another folder |
 
