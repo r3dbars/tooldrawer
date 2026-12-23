@@ -293,8 +293,8 @@ For a new model, add a guard like this for any host where the compact path is no
 
 | model | path | original transfer (gzip) | compact | vs gzip | quality evidence | status |
 |---|---|---:|---:|---:|---|---|
-| Kokoro 82M | WebGPU (FP32 graph) | 301,263,805 B | 31,868,965 B (v5) | −89.4% | 288 held-out clips, paired, vs Q8 yardstick; listening | shipped on the website and in the CLI |
-| Kokoro 82M | CPU (Q8 graph) | 61,534,734 B | 34,536,397 B (q8small_v2) | −43.9% | same 288 clips; MCD a tie, all other means better | shipped on the website and in the CLI |
+| Kokoro 82M | WebGPU (FP32 graph) | 301,263,805 B | 31,868,965 B (v5) | −89.4% | 288 held-out clips, paired, vs Q8 yardstick; listening | shipped on the website and in chat panels |
+| Kokoro 82M | CPU (Q8 graph) | 61,534,734 B | 34,536,397 B (q8small_v2) | −43.9% | same 288 clips; MCD a tie, all other means better | shipped on the website, in chat panels and in the CLI |
 | Whisper tiny.en | encoder + decoder (int8) | 24,216,287 B | 17,717,729 B | −26.8% | 80 synthetic utterances, WER +0.40 pt vs shipped | research only (`lab/O18`) |
 | Moonshine tiny | encoder + decoder (int8) | 20,418,755 B | 15,676,869 B | −23.2% | 80 synthetic utterances, WER −0.13 pt vs shipped | research only (`lab/O18`) |
 | Kokoro FP32, lossless | WebGPU | 301,263,805 B | 268,398,097 B | −10.9% | byte-exact | research only (`lab/O15`) |
