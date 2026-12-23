@@ -250,13 +250,14 @@ export const LOCAL_INSTRUCTIONS = [
   "These tools cannot generate music, convert office documents or write new content.",
 ].join("\n");
 
-export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, repeatMs } = {}) {
+export function createMcpServer({
+  version = DEFAULT_VERSION, speechDir, idleMs, repeatMs, jobs = createJobs({ idleMs, repeatMs }),
+} = {}) {
   const server = new McpServer({ name: "tooldrawer", version }, {
     instructions: LOCAL_INSTRUCTIONS,
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
   // Models live in a child process that ends when it has been idle for a while.
-  const jobs = createJobs({ idleMs, repeatMs });
   server.server.onclose = jobs.stop;
   // The SDK answers an unknown name with this message and nothing else.
   const createToolError = server.createToolError.bind(server);
@@ -446,8 +447,9 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
           compact,
           offline: args.offline,
         }, { signal, onProgress });
-        signal?.throwIfAborted();
-
+        // The worker returns only after it publishes the WAV. If a cancellation
+        // crossed that write, keep its receipt so an identical retry can find
+        // the intact file even when the caller never received the generated name.
         const savedPath = resolve(raw?.path ?? raw?.outputPath ?? targetPath);
         const wavBytes = await readFile(savedPath);
         const hash = raw?.sha256 ?? sha256Hex(wavBytes);
@@ -476,6 +478,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
           takes.delete(takes.keys().next().value);
         }
 
+        signal?.throwIfAborted();
         return await toolReply("speak", result, "audio/wav", { full: args.full, size: wavBytes.length });
       }, signal);
     }),

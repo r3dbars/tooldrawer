@@ -36,11 +36,11 @@ const BROKEN_WAV = Buffer.from("RIFF\x04\x00\x00\x00WAVE", "latin1");
 describe("MCP calls", () => {
   let dir, client;
   const saved = { ...process.env };
-  const reconnect = async () => {
+  const reconnect = async (options) => {
     await client?.close();
     client = new Client({ name: "calls-test", version: "1.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([createMcpServer({ speechDir: dir }).connect(a), client.connect(b)]);
+    await Promise.all([createMcpServer({ speechDir: dir, ...options }).connect(a), client.connect(b)]);
   };
 
   before(async () => {
@@ -59,6 +59,36 @@ describe("MCP calls", () => {
     assert.equal(reply.isError, true);
     return reply.content[0].text;
   };
+
+  it("recovers the saved WAV on retry if cancellation arrived after the write but before the reply", async (t) => {
+    const controller = new AbortController();
+    const written = [];
+    const jobs = {
+      stop() {},
+      async run(tool, { outputPath }, { signal }) {
+        assert.equal(tool, "speak");
+        await writeFile(outputPath, noiseWav(1), { flag: "wx" });
+        written.push(outputPath);
+        if (written.length === 1) {
+          controller.abort();
+          if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        }
+        return { path: outputPath };
+      },
+    };
+    await reconnect({ jobs });
+    t.after(() => reconnect());
+    const args = { text: "One blue boat.", full: true };
+    await assert.rejects(call("speak", args, { signal: controller.signal, timeout: 5000 }));
+    const retry = await call("speak", args);
+    assert.equal(written.length, 1, "retry should return the first path without a second render");
+    assert.equal(retry.structuredContent.path, written[0]);
+    await writeFile(written[0], "changed by someone else");
+    const fresh = await call("speak", args);
+    assert.equal(written.length, 2, "a changed file cannot be reused");
+    assert.equal(fresh.structuredContent.path, written[1]);
+    assert.equal(await readFile(written[0], "utf8"), "changed by someone else");
+  });
 
   it("names this server's call for a hosted, website or removed name", async () => {
     assert.equal(await errorText("read_aloud"), 'This server has no tool named "read_aloud". Call speak.');

@@ -339,6 +339,8 @@ The voice reads English. Words in another script are left out and named in `warn
 
 In MCP, pass `takeId` from an earlier call to revise a take (for example with a different `speed` or `voice`).
 
+If Stop reaches the worker during synthesis, it skips the save. A file can still appear if its final write has already started. If you wanted that WAV but missed its name, repeat the same request in the same local MCP session. The server checks the saved file against its original hash before reusing it. If the file changed, it leaves the changed copy alone unless you explicitly request an overwrite.
+
 ### 2. Speech to Text — `transcribe` (Moonshine Tiny ONNX)
 
 Transcribes English audio into plain text, timestamped segments, SRT, and WebVTT. `--format text` is one paragraph without times. The website's TXT of a long recording starts each paragraph with its time, such as `[00:21]`. Use `srt`, `vtt` or `json` here when you need times.
