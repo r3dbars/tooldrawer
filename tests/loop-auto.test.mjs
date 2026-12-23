@@ -201,6 +201,10 @@ test("a target brief holds labels and numbers, the commands, the bar and the pri
   assert.doesNotMatch(b, /noise tolerance/);
   assert.match(b, /## Privacy rules/);
   assert.doesNotMatch(b, /https?:|@|undefined|NaN/);
+  // Most targets have only a score command, so their brief may not point at a repro.
+  const scoreOnly = renderTargetBrief({ ...c, repro: null });
+  assert.doesNotMatch(scoreOnly, /## Reproduce|repro command|null/);
+  assert.match(scoreOnly, /\n4\. `npm run check:fast` passes on your change\.\n/);
 });
 
 test("plan and writeBriefs: ranked picks, briefs on disk, ledger entries with source score that survive a fix run", () => {
