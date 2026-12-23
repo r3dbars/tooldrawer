@@ -99,17 +99,11 @@ test("voice does not emit the panel mode event (panel-app.js owns it)", () => {
   assert.ok(!/metric\(\s*"panel"/.test(source));
 });
 
-test("voiceFailStage keeps the real cause behind the generic download message", () => {
+test("voiceFailStage keeps the engine's stage and names the rest by how far the run got", () => {
   const offline = new TypeError("Failed to fetch");
-  assert.equal(voiceFailStage(offline, "load"), "model_fetch");
   assert.match(modelError(offline), /Could not download the local model/);
   assert.equal(errorFields(offline).err_code, "fetch_failed");
 
-  const safari = new TypeError("Load failed");
-  assert.equal(voiceFailStage(safari, "load"), "model_fetch");
-
-  assert.equal(voiceFailStage(Object.assign(new Error("HTTP 503"), { status: 503 }), "load"), "model_fetch");
-  assert.equal(voiceFailStage(new DOMException("quota", "QuotaExceededError"), "load"), "model_cache");
   assert.equal(voiceFailStage(Object.assign(new Error("x"), { stage: "model_verify" }), "load"), "model_verify");
   assert.equal(voiceFailStage(Object.assign(new Error("x"), { stage: "not_a_stage" }), "infer"), "model_infer");
   assert.equal(voiceFailStage(Object.assign(new Error("slow"), { name: "VoiceFrameTimeout" }), "load"), "panel");
@@ -117,7 +111,7 @@ test("voiceFailStage keeps the real cause behind the generic download message", 
   assert.equal(voiceFailStage(new RangeError("bad"), "output"), "output");
   assert.equal(voiceFailStage(new Error("Add some words first."), "run"), "run");
   assert.equal(voiceFailStage(null, "load"), "model_session");
-  for (const err of [offline, safari, null, "text", {}]) {
+  for (const err of [offline, null, "text", {}]) {
     for (const phase of ["load", "infer", "output", "run"]) assert.ok(ERROR_STAGES.includes(voiceFailStage(err, phase)));
   }
 });

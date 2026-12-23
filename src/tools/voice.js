@@ -82,8 +82,8 @@ function noise(i, s) {
   return x - Math.floor(x);
 }
 
-// Telemetry stage for a failed load or run. The original error decides it,
-// before modelError() turns it into a sentence for the person.
+// Telemetry stage for a failed load or run. The engine has already set one on
+// its own errors (STAGE_BY_CODE in engine.js). This names the rest.
 const FRAME_ERRORS = ["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"];
 // An error someone already reported (the convention studio.js uses). One
 // failure is one error event, even when it reaches several catch blocks.
@@ -95,12 +95,6 @@ export function voiceFailStage(err, phase) {
     if (phase === "output") return "output";
     if (phase === "infer") return "model_infer";
     if (phase === "run") return "run";
-    const code = classifyError(err);
-    if (/^(fetch_failed|offline|http_|cors_blocked|csp_blocked|redirect_blocked|connection_reset|dns_failed|tls_failed|stalled|timeout)/.test(code)) return "model_fetch";
-    if (/^(hash_mismatch|size_mismatch|truncated)$/.test(code)) return "model_verify";
-    if (/^(quota_exceeded|cache_unavailable|opfs_unavailable|idb_failed|storage_blocked)$/.test(code)) return "model_cache";
-    if (/^(bad_format|decompress_failed|parse_failed)$/.test(code)) return "model_decode";
-    if (code === "module_load_failed" || code === "blocked_by_client") return "model_fetch";
   } catch {}
   return "model_session";
 }
