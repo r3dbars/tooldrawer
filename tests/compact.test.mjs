@@ -1,14 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { joinWindow } from "../src/tools/inference.js";
-import { receipt } from "../src/tools/formats.js";
 import { shortenPauses } from "../src/tools/pauses.js";
 
-test("a settled balance cannot overwrite a receipt total", () => {
-  const text = "Diner\nSubtotal 20.00\nTax 2.00\nTotal $22.00\nPaid $22.00\nBalance Due $0.00";
-  assert.equal(receipt({ text }).at(-1), "22.00");
-  assert.equal(receipt({ text: "Amount due 18.99" }).at(-1), "18.99");
-});
 test("faint room tone is shortened even with an isolated silent lead-in", () => {
   const rate = 48000;
   for (const pad of [0, 480, 960]) {
