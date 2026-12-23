@@ -62,8 +62,8 @@ export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
   let preparation, heldSpeech;
   let pick = el("input"), pickerTimer, warmTimer;
+  const videoTool = videoSupport[tool.id];
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
-  const videoTool = tool.category === "Video";
   const clean = tool.id === "clean-audio";
   // Telemetry: fixed control labels and counts only, never text. Never throws.
   const ctl = (id, data) => {
@@ -239,7 +239,7 @@ export function mountDrawer(tool, options) {
   }
   function canOpen() {
     // Checked before the picker opens, so nobody chooses a video for nothing.
-    if (videoSupport[tool.id]?.() === false) {
+    if (videoTool?.() === false) {
       const verb = tool.id === "reframe-video" ? "reframe" : "edit";
       recordBlock(tool.id, "runtime-blocked");
       if (options.isStandalone()) warn(`This browser can't ${verb} video. Use Chrome on a computer.`);
@@ -403,7 +403,7 @@ export function mountDrawer(tool, options) {
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
-        else if (videoSupport[tool.id] && e?.code === "worker_failed" && !options.isStandalone())
+        else if (videoTool && e?.code === "worker_failed" && !options.isStandalone())
           unavailable("Couldn’t process the video here. Retry or open ");
         else if (e?.name === "EncodingError") {
           notice.textContent = e.message;

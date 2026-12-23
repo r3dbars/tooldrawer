@@ -5,6 +5,22 @@ import { websiteApps } from "../../src/website.js";
 
 const apps = Object.keys(websiteApps).map(toolById);
 
+test("@site the website checks video support before opening a picker or downloading a sample", async ({ page }) => {
+  await page.addInitScript(() => { delete globalThis.VideoEncoder; });
+  let pickers = 0;
+  page.on("filechooser", () => pickers++);
+  for (const id of ["edit-video", "add-captions", "reframe-video"]) {
+    await page.goto("/" + id);
+    const panel = page.locator(`main[data-panel="${id}"]`);
+    const verb = id === "reframe-video" ? "reframe" : "edit";
+    for (const control of [panel.locator(".pick"), panel.getByRole("button", { name: "Try a sample" })]) {
+      await control.click();
+      await expect(panel.locator(".note")).toHaveText(`This browser can't ${verb} video. Use Chrome on a computer.`);
+    }
+  }
+  expect(pickers).toBe(0);
+});
+
 test("@site @mobile setup dialog copies the connector and the text pages fit", async ({ page }) => {
   const modal = page.locator("#addModal");
   await page.goto("/voice#add-claude");
