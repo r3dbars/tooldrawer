@@ -24,6 +24,18 @@ flowchart TD
 
 For a script, run `npx -y tooldrawer transcribe kite.wav --format srt -o kite.srt`. The [command parser](../packages/tooldrawer/src/cli.mjs) and [local MCP server](../packages/tooldrawer/src/mcp-server.mjs) both call the [Node implementation](../packages/tooldrawer/src/tools/transcribe.mjs). Inspect the first cue in the SRT. Open the recording and check the cue against the sound.
 
+## Which folder may import which
+
+The page, the chat card, the Worker and the npm package are built separately. These rules keep server code out of downloads, browser code off the server and the package complete on its own.
+
+- Nothing in `src` imports from `scripts` or `tests`.
+- `src/tools` and `src/ui` may import from each other. Neither imports from `src/worker`.
+- `src/worker` may import from `src/tools` but never from `src/ui`.
+- `src/telemetry` imports from neither `src/ui` nor `src/worker`.
+- `bin` and `src` in `packages/tooldrawer` import nothing outside that folder. `node scripts/sync-cli-shared.mjs` copies in the code they share with the app.
+
+`tests/source-rules.test.mjs` checks this and lists the few older imports that break it. Do not add to that list. One of them can surprise you: `src/tools/intent.js` uses `src/worker/catalog.js`, so a change to that catalog also changes what the browser downloads.
+
 ## What gets downloaded?
 
 | Job | Model or library | A useful check |
@@ -32,15 +44,16 @@ For a script, run `npx -y tooldrawer transcribe kite.wav --format srt -o kite.sr
 | Speech to Text | [Moonshine Tiny](../public/licenses/moonshine.txt) | Replay a name or a date. English speech is the target. |
 | Clean Up Audio | [RNNoise](../public/licenses/compact.txt) | Switch versions during a quiet syllable. A quieter recording can still lose speech. |
 | Remove Fillers & Pauses | [Cohere Transcribe 2 Nano and smaller sound models](edit-video.md#model-files) | Play across each cut. Listen for a clipped word and watch for a jump in the picture. |
+| Add Captions | [Cohere Transcribe 2 Nano](edit-video.md#model-files) | Watch a fast sentence. Each word should appear as you hear it. |
 | Reframe Video | [LR-ASD and smaller picture models](reframe-video.md#model-files) | Step through the cuts. Check that the frame follows the person who is talking. |
 | Background Remover | [OR-MBG](../src/tools/model-files.json) | Check hair or a thin cable over white and dark backgrounds. |
-| Image Upscaler | [Super Resolution 10](../src/tools/compact-worker.js) | Compare small lettering at 100%. Added detail can change a letter. |
+| Image Upscaler | On the website [Real-ESRGAN General x4v3](../src/tools/upscale-model.json), in chat and the CLI [Super Resolution 10](../src/tools/compact-worker.js) | Compare small lettering at 100%. Added detail can change a letter. |
 
 The browser and CLI have separate caches. Running one won’t prepare the other. Browsers can evict stored models. The CLI offers [cache preparation and offline runs](agent-cli.md#model-caching-and-sha-256-verification).
 
 For files in the [model manifest](../src/tools/model-files.json), [delivery](../src/tools/delivery.js) checks the pinned content. A smaller transfer and a smaller model in memory are different measurements. For example, the [Kokoro decoder](../src/tools/kokoro-compact.js) reconstructs weights before use. Compare the [compression method](model-compression.md) with [what benchmarks measure](model-benchmarks.md#what-the-benchmark-cannot-measure).
 
-Image Upscaler takes a different path. Its [browser worker](../src/tools/compact-worker.js) caches by a URL pinned to a Hugging Face revision. Its [Node loader](../packages/tooldrawer/src/core/assets.mjs) has a [separate digest pin](../packages/tooldrawer/src/core/origin-models.json). See [model delivery](model-delivery.md) before changing either.
+Image Upscaler takes a different path. The website's model makes a photo four times as large. The one in chat and the CLI is a fraction of the size and makes it three times as large. The same [browser worker](../src/tools/compact-worker.js) runs either one and caches it by a URL pinned to a Hugging Face revision. The [Node loader](../packages/tooldrawer/src/core/assets.mjs) has a [separate digest pin](../packages/tooldrawer/src/core/origin-models.json). See [model delivery](model-delivery.md) before changing either.
 
 Remove Fillers & Pauses keeps its own pins. Its [worker](../src/tools/edit-video/worker.js) fetches each model from Hugging Face or PyPI, checks the hash and saves it in the browser. There is no mirror copy. The [`edit-video` command](agent-cli.md#remove-fillers-and-pauses-locally) uses the same pins and makes the automatic cuts only. See [how it finds a cut](edit-video.md#how-it-finds-a-cut). Reframe Video works the same way with [its own pins](reframe-video.md#model-files).
 
