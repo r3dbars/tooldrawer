@@ -1,7 +1,7 @@
 // Source artwork lives in art/tools. Only the finished WebPs ship to clients.
 // Run with node scripts/render-tool-icons.mjs [--check] [tool IDs] and Chrome installed.
 import { chromium } from "playwright";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { tilePurple as plum, tileCream as cream, tileOrange as orange } from "../src/brand.js";
 
@@ -42,34 +42,27 @@ const tools = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
 const check = process.argv.includes("--check");
 const wanted = process.argv.slice(2).filter(arg => arg !== "--check");
 const ids = wanted.length ? wanted : tools;
-if (!check) mkdirSync(new URL("../public/art/grid/", import.meta.url), { recursive: true });
 const browser = await chromium.launch({channel:"chrome"});
 try {
   const page = await browser.newPage();
   for (const id of ids) {
     if (!tools.includes(id)) throw Error("Unknown tool " + id);
     const glyph = readFileSync(new URL("../art/tools/" + id + ".svgfrag", import.meta.url), "utf8");
-    const sizes = await page.evaluate(async svg => {
+    const data = await page.evaluate(async svg => {
       const img = new Image();
       img.src = "data:image/svg+xml," + encodeURIComponent(svg);
       await img.decode();
       const canvas = document.createElement("canvas");
-      function render(size, quality) {
-        canvas.width = canvas.height = size;
-        canvas.getContext("2d").drawImage(img, 0, 0, size, size);
-        return canvas.toDataURL("image/webp", quality).split(",")[1];
-      }
-      // Phone cards show 68px tiles, even on a 3x display.
-      return { "": render(360, .96), "grid/": render(204, .94) };
+      canvas.width = canvas.height = 360;
+      canvas.getContext("2d").drawImage(img, 0, 0, 360, 360);
+      return canvas.toDataURL("image/webp", .96).split(",")[1];
     }, icon(id, glyph));
-    for (const [folder, data] of Object.entries(sizes)) {
-      const target = new URL("../public/art/" + folder + id + ".webp", import.meta.url);
-      const image = Buffer.from(data, "base64");
-      if (!check) writeFileSync(target, image);
-      else if (!image.equals(readFileSync(target))) {
-        console.error("Rebuild the icon for " + folder + id);
-        process.exitCode = 1;
-      }
+    const target = new URL("../public/art/" + id + ".webp", import.meta.url);
+    const image = Buffer.from(data, "base64");
+    if (!check) writeFileSync(target, image);
+    else if (!image.equals(readFileSync(target))) {
+      console.error("Rebuild the icon for " + id);
+      process.exitCode = 1;
     }
   }
 } finally {

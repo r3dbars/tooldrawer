@@ -21,14 +21,6 @@ const pub = root + "public/listing/";
 
 // Fictional copy only. The same script drives the voiceover demo.
 const BAKERY_SCRIPT = "Northwind Bakery has a new spring menu. Starting Monday, every sourdough loaf comes with a jar of honey butter. Order ahead on our website and pick it up warm.";
-const CAPTIONS = [
-  "0:00 Welcome back to the Northwind Bakery kitchen.",
-  "0:04 Today we are shaping a country loaf from start to finish.",
-  "0:09 First, dust the bench with a little rice flour so the dough never sticks.",
-  "0:15 Fold the edges into the middle, then turn it over and drag it toward you.",
-  "0:22 That tension on the surface is what gives you a tall loaf.",
-  "0:27 Into the basket, seam side up, and into the fridge overnight.",
-].join("\n");
 const memo = raw + "harbor-street-memo.wav";
 
 // Each shot runs the panel to its result. `focus` names the part the square
@@ -77,21 +69,6 @@ const SHOTS = {
       await page.getByRole("button", { name: "Save PNG" }).waitFor({ timeout: 240_000 });
     },
     focus: "canvas, img",
-  },
-  youtube: {
-    url: "/youtube",
-    async run(page) {
-      // Pasted captions need a link but never fetch it. Clear the placeholder
-      // ID afterwards so no real video can show in the image.
-      const link = page.getByPlaceholder(/youtu\.be/);
-      await link.fill("https://youtu.be/xxxxxxxxxxx");
-      await page.getByText("Paste a transcript").click();
-      await page.getByLabel("Transcript text").fill(CAPTIONS);
-      await page.getByRole("button", { name: "Use pasted transcript" }).click();
-      await page.getByText("Pasted on this device").waitFor({ timeout: 60_000 });
-      await link.evaluate(input => { input.value = ""; input.closest("form")?.querySelector("details[open]")?.removeAttribute("open"); });
-    },
-    focus: ".yt-view",
   },
 };
 

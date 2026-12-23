@@ -117,4 +117,4 @@ export function plan(o) {
 }
 
 // Files that only exist after later steps the author runs. --remove deletes them too.
-export const derivedFiles = (id) => [`public/art/${id}.webp`, `public/art/grid/${id}.webp`];
+export const derivedFiles = (id) => [`public/art/${id}.webp`];
