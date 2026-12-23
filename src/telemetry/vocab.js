@@ -141,9 +141,10 @@ export const VOICE_IDS = [
 ];
 
 // Where a model runs. Anything else the page reports becomes "other".
+// Kokoro's WebGL 2 accelerator is part of the `javascript` engine.
 // `none`: the run finished without computing anything (a cached or recorded
 // take), unlike `other`, a backend the page could not name.
-export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other", "none"];
+export const BACKENDS = ["javascript", "webgpu", "wasm", "other", "none"];
 
 // Which file of a model a load or failure is about, and how it arrived.
 export const ASSET_KINDS = ["weights", "tokenizer", "lexicon", "voice", "runtime", "other"];

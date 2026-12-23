@@ -252,9 +252,9 @@ test("collector caps still hold for the larger error events", async () => {
   assert.equal((await post([full()], limited)).status, 429);
 });
 
-test("asset, transfer and the webgl backend are bounded labels in basic and detailed reports", () => {
+test("asset, transfer and backend are bounded labels in basic and detailed reports", () => {
   for (const extra of [{}, { basic: true }]) {
-    assert.ok(validEvent(errorEvent({ ...extra, asset: "weights", transfer: "stream", backend: "webgl", format: "audio", bytes_mb: 92 })));
+    assert.ok(validEvent(errorEvent({ ...extra, asset: "weights", transfer: "stream", backend: "javascript", format: "audio", bytes_mb: 92 })));
     assert.ok(validEvent({ ...base(), ...extra, event: "model_load", action: "fetch_done", model_id: "diarize",
       asset: "tokenizer", transfer: "cache", elapsed_ms: 1200 }));
     assert.ok(validEvent({ ...base(), ...extra, event: "panel", action: "ticket", on: false }));

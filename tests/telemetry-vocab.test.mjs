@@ -252,7 +252,6 @@ test("phase 3 additions: names, codes, models, backends, asset and transfer labe
   assert.deepEqual(ERROR_CODES.slice(appended, appended + 3), ["webgl_unavailable", "webgl_context_lost", "invalid_input"]);
   for (const id of ["diarize", "cohere", "filler", "marblenet_vad", "firered_vad", "ced"]) assert.ok(MODEL_IDS.includes(id), id);
   assert.equal(MODEL_IDS.at(-1), "other");
-  assert.ok(v.BACKENDS.includes("webgl"));
   for (const [name, list] of Object.entries({ BACKENDS: v.BACKENDS, ASSET_KINDS: v.ASSET_KINDS, TRANSFER_KINDS: v.TRANSFER_KINDS })) {
     assert.equal(new Set(list).size, list.length, name);
     assert.ok(list.includes("other"), name);

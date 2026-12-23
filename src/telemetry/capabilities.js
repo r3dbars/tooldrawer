@@ -218,7 +218,7 @@ export function noteBackend({ tool, model_id, backend, cpu_reason, gpu_vendor } 
     const b = BACKENDS.includes(backend) ? backend : "other";
     const fields = {
       ...toolField(tool), ...modelField(model_id), backend: b,
-      ...(b !== "webgpu" && b !== "webgl" && { cpu_reason: CPU_REASONS.includes(cpu_reason) ? cpu_reason : "policy_other" }),
+      ...(b !== "webgpu" && { cpu_reason: CPU_REASONS.includes(cpu_reason) ? cpu_reason : "policy_other" }),
       ...(GPU_VENDORS.includes(gpu_vendor) && { gpu_vendor }),
     };
     if (sink) return void sink(fields);

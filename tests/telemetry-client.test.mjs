@@ -387,7 +387,7 @@ test("the diagnostics view formats entries as plain text", () => {
 test("modelTimer keeps a caller-timed stage, and asset and transfer reach load and error events", async t => {
   const clock = { now: 0 };
   const { m, events } = await page(t, { consent: true, clock });
-  const timer = m.modelTimer("kokoro", { backend: "webgl" });
+  const timer = m.modelTimer("kokoro", { backend: "javascript" });
   clock.now = 10; timer.mark("fetch_start", { asset: "weights", transfer: "stream" });
   clock.now = 20; timer.mark("fetch_done", { ms: 1830.4, asset: "weights", transfer: "smuggled" });
   clock.now = 30; timer.mark("decode_done", { ms: 412 });
@@ -402,21 +402,21 @@ test("modelTimer keeps a caller-timed stage, and asset and transfer reach load a
   assert.equal(by.fetch_done.transfer, undefined, "an unknown transfer label is dropped");
   assert.equal(by.decode_done.ms, 412);
   assert.equal(by.failed.decode_ms, 412);
-  assert.equal(by.failed.backend, "webgl");
+  assert.equal(by.failed.backend, "javascript");
   const error = sent.find(e => e.event === "error");
-  assert.deepEqual([error.asset, error.transfer, error.bytes_mb, error.backend], ["lexicon", "gzip", 3, "webgl"]);
+  assert.deepEqual([error.asset, error.transfer, error.bytes_mb, error.backend], ["lexicon", "gzip", 3, "javascript"]);
 });
 
-test("reportError keeps format and size; panelEvent keeps on; setBackend knows webgl", async t => {
+test("reportError keeps format and size; panelEvent keeps on; setBackend takes any case", async t => {
   const { m, events } = await page(t, { consent: true });
-  m.setBackend("WebGL2");
+  m.setBackend("WebGPU");
   m.reportError("export", new RangeError("Invalid array length"), { format: "audio", bytes_mb: 48.6, name: "Avery.wav" });
   m.reportError("output", new Error("x"), { format: "spreadsheet" });
   m.panelEvent("ticket", { on: false });
   const sent = events();
   assert.ok(sent.every(validEvent), JSON.stringify(sent.filter(e => !validEvent(e))));
   const exp = sent.find(e => e.event === "error" && e.action === "export");
-  assert.deepEqual([exp.format, exp.bytes_mb, exp.backend, exp.name], ["audio", 49, "webgl", undefined]);
+  assert.deepEqual([exp.format, exp.bytes_mb, exp.backend, exp.name], ["audio", 49, "webgpu", undefined]);
   assert.equal(sent.find(e => e.action === "output").format, undefined, "an unknown format is dropped");
   assert.equal(sent.find(e => e.event === "panel").on, false);
 });
