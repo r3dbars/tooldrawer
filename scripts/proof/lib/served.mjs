@@ -4,6 +4,14 @@ import { createHash } from "node:crypto";
 
 export const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
+// New builds serve static files. Older tags embedded the files in the Worker.
+export function chunkPaths(generated) {
+  const paths = generated.CHUNK_PATHS ?? Object.keys(generated.CHUNKS ?? {});
+  if (!Array.isArray(paths) || !paths.length || !paths.every(path => /^\/[\w.-]+\.js$/.test(path)))
+    throw new Error("Missing or invalid chunk paths in the release build");
+  return [...paths].sort();
+}
+
 const TEXT_PATH = /(?:\.(?:js|css|json|txt|html|svg|xml|webmanifest|md)|\/[^./]*)$/;
 // Paths worth fetching from a body: same-origin, text, never an API or MCP endpoint.
 export const fetchable = path => path.startsWith("/") && !path.startsWith("//") && !/[${}<>]/.test(path) && !/^\/(?:api|mcp)(?:\/|$)/.test(path)
