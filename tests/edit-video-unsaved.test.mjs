@@ -144,13 +144,13 @@ test("another video asks too, then opens without a second question", async t => 
   const { button, load, dialog, answer, drawer, name, container } = await open(t);
   await load("one.mp4");
   button("Remove fillers").click();
-  drawer.acceptFiles([clip("two.mp4")], false, false, false, "drop");
+  drawer.acceptFiles([clip("two.mp4")], { via: "drop" });
   assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
   assert.equal(name(), "one.mp4");
   answer("Keep editing");
   assert.equal(name(), "one.mp4");
   assert.ok(container.querySelector(".ev"));
-  drawer.acceptFiles([clip("two.mp4")], false, false, false, "drop");
+  drawer.acceptFiles([clip("two.mp4")], { via: "drop" });
   answer("Discard edits");
   assert.equal(name(), "two.mp4");
   assert.equal(dialog(), null);

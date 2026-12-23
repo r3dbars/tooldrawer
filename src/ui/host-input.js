@@ -59,7 +59,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     }
     if (handled || state.drawerOpen || document.querySelector?.("dialog[open]")) return;
     const files = event.dataTransfer?.files;
-    if (files?.length) state.mountedTools.get(state.activeTab)?.acceptFiles?.([...files], false, false, false, "drop");
+    if (files?.length) state.mountedTools.get(state.activeTab)?.acceptFiles?.([...files], { via: "drop" });
   };
   for (const name of ["dragover", "drop"]) window.addEventListener(name, onWindowDrag);
 
@@ -182,7 +182,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       });
       return true;
     }
-    lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
+    lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id, revision: state.panelRevision };
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     if (state.activeTab !== id) setActiveTab(id);
     else {
@@ -194,7 +194,6 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       if (!target.applyInput || target.applyInput(input, { host: true }) === false) return true;
       hostNotice(toolById(id).label + " updated");
     }
-    lastPrefill.revision = state.panelRevision;
     lastPrefill.changes = state.mountedTools.get(id)?.changes;
     bind();
     return true;

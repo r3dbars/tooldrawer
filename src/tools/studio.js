@@ -459,8 +459,8 @@ export function mountDrawer(tool, options) {
   }
   // Time to first value: a drawer's first rendered result. Never throws.
   const valueShown = (ctx) => firstValue(tool.id, "first_result", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
-  // via: how the files arrived when the caller knows (drop, paste, prefill, other).
-  const acceptFiles = (files, sample = false, pasted = false, again = false, via) => {
+  // via: how the files arrived when the caller knows (drop, paste, other).
+  const acceptFiles = (files, { sample, again, via } = {}) => {
     if (!canOpen()) return;
     if (typeof __SITE_BUILD__ !== "undefined" && !noDownload && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
@@ -470,15 +470,15 @@ export function mountDrawer(tool, options) {
       return warn("Choose Start over before opening another file.");
     if (unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
       reset();
-      acceptFiles(files, sample, pasted, again, via);
+      acceptFiles(files, { sample, again, via });
     });
     if (job || face.hidden) reset();
     retry.onclick = null;
     retry.onclick = () => {
       if (face.hidden) reset();
-      acceptFiles(files, sample, pasted, true, via);
+      acceptFiles(files, { sample, again: true, via });
     };
-    inputGiven(tool.id, sample ? "sample" : via || (pasted ? "paste" : "file"), { keep: again });
+    inputGiven(tool.id, sample ? "sample" : via || "file", { keep: again });
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
       if (sample) {
@@ -511,15 +511,15 @@ export function mountDrawer(tool, options) {
         return files;
       };
       return open(ctx, files);
-    }, sample ? "sample" : via === "prefill" ? "prefill" : pasted ? "paste" : "file", {
+    }, sample ? "sample" : "file", {
       retry: again || undefined,
-      files: sample || pasted ? undefined : Math.min(files.length, 1000),
+      files: sample ? undefined : Math.min(files.length, 1000),
       mb: sample ? undefined : Math.min(10000, Math.ceil(files.reduce((n, f) => n + f.size, 0) / 1e6)),
     });
   };
   const sample = button("Try a sample", () => {
     ctl("studio.sample");
-    acceptFiles([], true);
+    acceptFiles([], { sample: true });
   });
   const syncSample = () => {
     sample.textContent = typeof __SITE_BUILD__ !== "undefined" && promised && location.hash === "#example" ? promised : "Try a sample";
@@ -554,7 +554,7 @@ export function mountDrawer(tool, options) {
     e.preventDefault();
     hero.classList?.remove("drag");
     const files = e.dataTransfer?.files;
-    if (files?.length) acceptFiles([...files], false, false, false, "drop");
+    if (files?.length) acceptFiles([...files], { via: "drop" });
   });
   view();
   return {

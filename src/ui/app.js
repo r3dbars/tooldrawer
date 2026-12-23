@@ -53,6 +53,13 @@ export const state = {
   drawerCat: "all",
   drawerKb: -1,
   drawerLastFocus: null,
+  pendingTab: null, // the tool to open once its code has loaded
+  chosePanel: false, // the person picked a tool, so the chat's first hint no longer may
+  panelRevision: 0, // counts those picks, so a late chat reply cannot undo one
+  shared: undefined, // what the last Send to chat gave the chat
+  // Handed over by the entry file through boot().
+  syncPage: undefined,
+  grokVoice: undefined,
 };
 
 const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
@@ -354,6 +361,27 @@ export function ensureTool(id) {
   }
   panel.hidden = id !== state.activeTab;
   try {
+    // The panel contract: every member the shell calls or reads on what a tool's
+    // mount returns. All are optional. A panel returns the ones it needs.
+    //   onActivate: the tool opened, or came back with the page.
+    //   onDeactivate: another tool opened, the page is leaving or the chat cancelled. Stop work and sound.
+    //   dispose: the chat closed the panel for good.
+    //   onStandaloneReady: the panel is on a web page, not in a chat.
+    //   onHostConnected: the chat app answered, so what it can do is known.
+    //   onHashChange: the part of the address after # changed.
+    //   onResize: the app changed size.
+    //   prepareOnOpen: the chat asked again for the tool that is already open.
+    //   acceptFiles(files, { via }): files were dropped, pasted or sent by another tool.
+    //   applyInput({ text, voice }, { host }): input from a link, another tool or the chat (host). Return false to refuse it.
+    //   preloadModel(report, signal, savedOnly): get the model ready before there is a job.
+    //   modelReady: the model is loaded.
+    //   modelBusy: a job is using the model.
+    //   releaseModel: the saved model is being deleted and no job is using it. Let go of the loaded copy.
+    //   clearCache(deletion): every saved model is being deleted, even during a job. Stop it and let go.
+    //     (The shell uses one of these two if the panel lacks the other.)
+    //   hasAudioWork: clearing would discard finished audio, so ask first. Text to Speech only.
+    //   isRecording: opening another tool would lose a recording, so refuse.
+    //   changes: counts edits and runs, so a late chat reply cannot claim them.
     const instance = def.mount({
       container: panel,
       mountTabAudio: state.mountTabAudio,
@@ -386,10 +414,7 @@ export function ensureTool(id) {
           setActiveTab(id, true);
           const target = state.mountedTools.get(id);
           if (!target) return;
-          if (payload instanceof File) {
-            if (target.transcribeFile) target.transcribeFile(payload, "other");
-            else target.acceptFiles?.([payload], false, false, false, "other");
-          }
+          if (payload instanceof File) target.acceptFiles?.([payload], { via: "other" });
           else target.applyInput?.(payload);
         };
         if (!toolById(id)?.mount && !state.mountedTools.has(id)) {
@@ -560,7 +585,7 @@ export function showLibrary() {
 function chooseTool(id) {
   if (!toolById(id)) return;
   state.chosePanel = true;
-  state.panelRevision = (state.panelRevision || 0) + 1;
+  state.panelRevision++;
   if (drawerSearch.value.trim()) {
     const rank = [...drawerList.querySelectorAll("button.dr-item")].findIndex(b => b.dataset.tool === id) + 1;
     if (rank) metric("action_taken", "tool_card", {tool:id, rank, intent:classifyIntent(drawerSearch.value)});

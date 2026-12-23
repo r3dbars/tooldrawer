@@ -133,10 +133,10 @@ function setupPageDrop() {
     if (!file) return;
     const active = state.mountedTools.get(state.activeTab);
     control("app.page_drop", { tool: active?.acceptFiles ? state.activeTab : "transcribe", count: e.dataTransfer.files.length });
-    if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files], false, false, false, "drop");
+    if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files], { via: "drop" });
     const finish = () => {
       if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
-      state.mountedTools.get("transcribe")?.transcribeFile?.(file, "drop");
+      state.mountedTools.get("transcribe")?.acceptFiles([file], { via: "drop" });
     };
     if (!toolById("transcribe")?.mount && !state.mountedTools.has("transcribe")) loadTool("transcribe").then(finish, lazyFailed("transcribe"));
     else finish();
@@ -273,7 +273,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
     event.preventDefault();
     control("app.page_paste", { tool: state.activeTab, count: files.length });
-    state.mountedTools.get(state.activeTab)?.acceptFiles(files, false, false, false, "paste");
+    state.mountedTools.get(state.activeTab)?.acceptFiles(files, { via: "paste" });
   });
   setupDrawer();
   setupResizeObservers();
@@ -290,7 +290,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     home.onclick = () => {
       if (state.activeTab === "home") return;
       state.chosePanel = true;
-      state.panelRevision = (state.panelRevision || 0) + 1;
+      state.panelRevision++;
       if (directoryBuild && state.standalone) history.pushState(null, "", "/claude/home");
       showLibrary();
     };

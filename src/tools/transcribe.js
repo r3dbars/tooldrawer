@@ -1331,7 +1331,7 @@ export function createTranscribeTool({
       engine.clear();
       sourceStatus();
     },
-    transcribeFile(file, via) {
+    acceptFiles([file], { via } = {}) {
       return handleFile(file, via);
     },
   };
