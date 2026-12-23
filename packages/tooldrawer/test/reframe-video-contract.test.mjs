@@ -135,14 +135,17 @@ describe("reframeVideo", () => {
   it("says when it could not find out who speaks or read all of the video, in a receipt and over MCP", async () => {
     const input = await video("panel.mp4"), browser = parts({ facts: { ...FACTS, frozenSeconds: 1.2345, speakerChecked: false, speakerCheckedTo: 760.04 } });
     const result = await reframeVideo({ inputPath: input }, browser);
-    const { properties } = findTool("reframe-video").jsonSchema.output, added = ["speakerChecked", "speakerCheckedTo", "fallbacks", "frozenSeconds"];
-    assert.deepEqual(Object.keys(result).filter((key) => !(key in properties) && !added.includes(key)), []);
+    const { properties } = findTool("reframe-video").jsonSchema.output;
+    assert.deepEqual(Object.keys(result).filter((key) => !(key in properties)), []);
     const [server, client] = InMemoryTransport.createLinkedPair(), agent = new Client({ name: "reframe-test", version: "1.0.0" });
     await Promise.all([createMcpServer({ jobs: { run: async () => result, stop() {} } }).connect(server), agent.connect(client)]);
     try {
       for (const full of [false, true]) {
         const { structuredContent: said, content } = await agent.callTool({ name: "reframe_video", arguments: { inputPath: input, full } });
         assert.equal(said.speakerChecked, false);
+        for (const key of ["speakerChecked", "speakerCheckedTo", "fallbacks", "frozenSeconds", "warning"]) {
+          assert.equal(properties[key]?.type, Array.isArray(said[key]) ? "array" : typeof said[key], key);
+        }
         assert.equal(said.speakerCheckedTo, 760.04);
         assert.deepEqual(said.fallbacks, [{ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" }]);
         assert.equal(said.frozenSeconds, 1.23);
