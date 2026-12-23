@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 const CORE = fileURLToPath(new URL("../src/core/", import.meta.url));
-const RUNTIME = ["agent.js", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
+const RUNTIME = ["inter.woff2", "agent.js", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
 const ONE = "https://models.example/one.onnx", TWO = "https://models.example/two.onnx";
 
 async function setup(t, videoModel, models = [{ url: ONE, sha256: "a", bytes: 5 }, { url: TWO, sha256: "b", bytes: 3 }]) {
@@ -71,7 +71,7 @@ test("serves the page and the runtime from an isolated, secret loopback address"
     const response = await fetch(url + name + "?v=build");
     assert.equal(response.status, 200, name);
     assert.match(await response.text(), new RegExp(name.replaceAll(".", "\\.")));
-    assert.equal(response.headers.get("content-type"), name.endsWith(".wasm") ? "application/wasm" : "text/javascript; charset=utf-8");
+    assert.equal(response.headers.get("content-type"), name.endsWith(".wasm") ? "application/wasm" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8");
     // Workers and threads need these on their own responses too.
     assert.equal(response.headers.get("cross-origin-embedder-policy"), "require-corp");
     assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");

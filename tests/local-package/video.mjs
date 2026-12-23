@@ -23,7 +23,7 @@ export const VIDEO = Object.freeze({
 // `video` is the rest of that probe's answer, for the log.
 export function videoBlocker(chrome, video) {
   if (chrome === "ready") return null;
-  if (chrome === "missing") return { reason: "Google Chrome is not installed here", says: /Google Chrome.*https:\/\/www\.google\.com\/chrome/s };
+  if (chrome === "missing") return { fallback: true, reason: "Google Chrome is not installed here", says: /Google Chrome.*https:\/\/www\.google\.com\/chrome/s };
   if (chrome === "no_mp4") return { reason: "Chrome lacks an MP4 encoder", says: /cannot save an MP4.*Mac or Windows/s };
   throw new Error("Could not determine whether Chrome can save video: " + chrome +
     (video?.reason ? ` (${video.reason} after ${video.ms} ms${video.chromeExit === undefined ? "" : `, Chrome exit code ${video.chromeExit}`})` : ""));

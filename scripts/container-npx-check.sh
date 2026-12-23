@@ -89,7 +89,7 @@ node -e '
 ' > transcript.txt || fail "transcript: $(cat transcript.txt)"
 note "- \`transcribe fox.wav\` → $(cat transcript.txt)"
 
-# Edit Video needs Google Chrome, which this container does not have. It must say
+# This container has neither Google Chrome nor FFmpeg. Edit Video must say
 # so at once: exit 4, where to get Chrome, no model download and no output file.
 set +e
 td edit-video fox.wav -o refused.mp4 --offline --json > video.json

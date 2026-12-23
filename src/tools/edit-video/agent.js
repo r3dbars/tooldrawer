@@ -88,6 +88,9 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
   const { pcm, length } = await readSound(file, step(0, HEARD))
     .catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed"));
   if (captions) {
+    // Match the font the panel loads before painting captions.
+    const face = new FontFace("InterLocal", await (await fetch("./inter.woff2")).arrayBuffer(), { weight: "100 900" });
+    document.fonts.add(await face.load());
     const { style, color, timings } = captions;
     const words = timings ? readWordTimes(timings, length)
       : finishCaption((await analyze(pcm, step(HEARD, ANALYZED), true)).words, pcm);
