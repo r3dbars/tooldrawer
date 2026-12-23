@@ -165,7 +165,7 @@ In the hard passage, the panel's sentence split ends a piece after "Ave." and "R
 
 Every tool's metric must meet the same bar, checked from code and the committed noise table by [metric-bar.mjs](../scripts/bench/metric-bar.mjs) and [tests/metric-bar.test.mjs](../tests/metric-bar.test.mjs):
 
-1. **Listed:** a `TOOL_METRICS` entry with a task of its own. `PENDING` and a bare `same:` pointer do not count.
+1. **Listed:** a `TOOL_METRICS` entry with a task. `PENDING` does not count.
 2. **Seeded:** its `reference` exists and names a seed, either a generator whose cases carry one or JSON with seeds.
 3. **Tiers:** at least two measured tiers (case names, or a `-hard` task), and the tool scores worse on one of them, so a score has room to move. Tiers are read from `scripts/loop/noise.json`, so a tier counts only once it has been measured 5 times.
 4. **Gated:** each task lists its shipped adapter first in `GROUPS` ([tool-metrics.mjs](../scripts/bench/tool-metrics.mjs)), and the entry has a numeric threshold, or an `info` reason listed in `INFO_REASONS`.

@@ -24,7 +24,7 @@ const END = "<!-- metric-bar:end -->";
 
 // The points of the bar, in the order the report lists them.
 export const POINTS = {
-  listed: "In TOOL_METRICS with a task of its own: not in PENDING, not only `same:` another tool",
+  listed: "In TOOL_METRICS with a task, not in PENDING",
   seeded: "Its reference exists and is seeded: a generator whose cases carry a seed, or JSON with seeds",
   tiers: "At least two tiers measured (case names, or a -hard task), and the tool scores worse on one",
   gated: "Every task has a shipped adapter in GROUPS (tool-metrics.mjs) and the entry has a numeric threshold, or a justified info",
@@ -171,7 +171,7 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), benc
     return row;
   }
   if (!entry.tasks?.length) {
-    for (const p of Object.keys(POINTS)) note(p, entry.same ? `only same: ${entry.same}` : "no task");
+    for (const p of Object.keys(POINTS)) note(p, "no task");
     return row;
   }
   row.tasks = entry.tasks;

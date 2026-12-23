@@ -6,7 +6,6 @@
 //   tasks      bench tasks (GROUPS below) that measure this tool
 //   reference  the generator or small JSON the fixture is built from
 //   thresholds proposed gates for the shipped model, by task and then metric name (see scores.mjs)
-//   same       another tool whose bench covers this one (same model and output path)
 //   info       a reason the metric is reported without a gate
 //   todo       set by `npm run new-tool`: tests/tool-quality.test.mjs fails until it is filled
 //

@@ -17,8 +17,7 @@ import { loadNoise } from "./noise.mjs";
 const PARITY_TOTALS = ["pairs_matched", "pairs_mismatched", "pairs_failed"];
 const COST = new Set(["completed", "first_ms", "repeat_ms", "cold_bytes", "rss_delta_mib"]);
 
-// The checks a release candidate must have. Bench quality for every tool with its own metric
-// (a `same:` tool is covered by the tool it names).
+// The checks a release candidate must have, with bench quality for every tool.
 export function requiredChecks(metrics = TOOL_METRICS) {
   const list = [
     { id: "check", check: "check", has: r => r.metric === "passed" && r.value !== null, run: "npm run check" },
@@ -33,7 +32,6 @@ export function requiredChecks(metrics = TOOL_METRICS) {
         t.tool === null && t.metric === metric && t.value !== null && t.run_id === r.run_id && t.at === r.at)), run: "npm run parity -- --port <port>" },
   ];
   for (const [tool, entry] of Object.entries(metrics)) {
-    if (entry.same) continue;
     for (const task of entry.tasks ?? [])
       list.push({ id: "bench." + task, check: "bench." + task, tool, has: r => !COST.has(r.metric) && r.value !== null,
         run: `QA_PORT=<port> npm run bench:models -- --run ${task}` });

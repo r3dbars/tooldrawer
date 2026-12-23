@@ -66,10 +66,6 @@ test("every tool has a quality metric or is listed as pending, and no slot is le
   for (const [id, entry] of Object.entries(TOOL_METRICS)) {
     assert.ok(ids.includes(id), "unknown tool " + id);
     assert.ok(!entry.todo, `${id}: fill the metric slot that npm run new-tool made (docs/model-benchmarks.md#tool-quality-metrics)`);
-    if (entry.same) {
-      assert.ok(TOOL_METRICS[entry.same]?.tasks?.length, id + " points at a tool without a bench");
-      continue;
-    }
     assert.ok(entry.tasks?.length, id + ": no bench task");
     assert.ok(existsSync(entry.reference), id + ": missing reference " + entry.reference);
     for (const task of entry.tasks) {

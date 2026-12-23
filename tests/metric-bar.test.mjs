@@ -34,9 +34,6 @@ test("the gap list names live tools with a reason, and only pending tools sit in
   }
   // PENDING is empty apart from tools another open change is measuring.
   assert.deepEqual(PENDING.filter((id) => !/PR #\d+/.test(KNOWN_GAPS[id]?.why ?? "")), []);
-  // A `same:` entry is allowed only with a task of its own.
-  const pointers = Object.entries(TOOL_METRICS).filter(([, e]) => e.same && !e.tasks?.length).map(([id]) => id);
-  assert.deepEqual(pointers.filter((id) => !KNOWN_GAPS[id]?.points.includes("listed")), []);
   for (const id of Object.keys(INFO_REASONS)) assert.ok(TOOL_METRICS[id]?.info, id + ": INFO_REASONS for an entry without info");
 });
 

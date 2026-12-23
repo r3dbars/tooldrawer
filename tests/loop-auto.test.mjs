@@ -42,19 +42,19 @@ test("candidates rank failing first, then least headroom, then unmeasured; a tar
   const latest = latestOf([
     rec("discovery", null, "top1_rate", 0.98, { op: ">=", value: 0.9 }),
     rec("discovery", null, "holdout_top1_rate", 0.92, { op: ">=", value: 0.9 }),
-    rec("bench.ocr", "extract", "cer", 0.07),
+    rec("bench.add-captions", "add-captions", "transcript_wer.clean", 0.14),
     rec("bench.cutout", "cutout", "iou", 0.99),
   ]);
   const targets = [T("discovery-top1", "top1_rate"), T("holdout", "holdout_top1_rate"),
     T("cutout-iou", "iou", { tool: "cutout", check: "bench.cutout", score: "npm run bench:models -- --run cutout", repro: null })];
-  const metrics = { extract: { thresholds: { ocr: { cer: { op: "<=", value: 0.05 } } } }, cutout: { thresholds: { cutout: { iou: { op: ">=", value: 0.95 } } } },
-    transcribe: { thresholds: { transcribe: { "wer.clean": { op: "<=", value: 0.05 } } } }, clip: { same: "caption" } };
+  const metrics = { "add-captions": { thresholds: { "add-captions": { "transcript_wer.clean": { op: "<=", value: 0.1 } } } }, cutout: { thresholds: { cutout: { iou: { op: ">=", value: 0.95 } } } },
+    transcribe: { thresholds: { transcribe: { "wer.clean": { op: "<=", value: 0.05 } } } } };
   const ranked = mergeCandidates([[], targetCandidates(latest, targets), benchCandidates(latest, metrics)]);
-  assert.deepEqual(ranked.map(c => c.id), ["target.bench.ocr.cer", "target.holdout", "target.cutout-iou", "target.discovery-top1", "target.bench.transcribe.wer.clean"]);
-  const [ocr, , cutout] = ranked;
-  assert.equal(ocr.failing, true);
-  assert.equal(ocr.better, "lower");
-  assert.equal(ocr.repro, "npm run bench:models -- --run ocr");
+  assert.deepEqual(ranked.map(c => c.id), ["target.bench.add-captions.transcript_wer.clean", "target.holdout", "target.cutout-iou", "target.discovery-top1", "target.bench.transcribe.wer.clean"]);
+  const [captions, , cutout] = ranked;
+  assert.equal(captions.failing, true);
+  assert.equal(captions.better, "lower");
+  assert.equal(captions.repro, "npm run bench:models -- --run add-captions");
   // The target had no threshold: it takes the bench gate's. Its evidence is its own score, so it needs no repro.
   assert.deepEqual(cutout.threshold, { op: ">=", value: 0.95 });
   assert.equal(cutout.source, "target");
@@ -66,9 +66,9 @@ test("candidates rank failing first, then least headroom, then unmeasured; a tar
   assert.equal(ranked.at(-1).margin, null);
   for (const p of ["tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/", "tests/holdout-v3/", "tests/adversarial/"]) assert.ok(protectFor("discovery").includes(p), p);
   // A field finding is failing by definition and sorts by severity.
-  assert.equal(ocr.margin.toFixed(2), "-0.40");
-  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -1 }, ocr) < 0);
-  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -0.25 }, ocr) > 0);
+  assert.equal(captions.margin.toFixed(2), "-0.40");
+  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -1 }, captions) < 0);
+  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -0.25 }, captions) > 0);
   assert.equal(targetId("Some Target!"), "target.some-target-");
 });
 
@@ -92,7 +92,7 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
   assert.match(skipReason(c, { ...base, entry: { status: "reverted", fix_runs: [{ verdict: "keep" }, { verdict: "revert", at: new Date(NOW - DAY).toISOString() }] } }), /cooldown/);
   assert.equal(skipReason({ ...c, repro: null }, base), "no runnable repro or score command");
   assert.equal(skipReason(c, { ...base, baseScripts: new Set(["qa"]) }), "repro script bench:discovery is not in the base's package.json");
-  assert.equal(skipReason({ ...c, repro: null, score: "npm run bench:models -- --run --shipped ocr" }, { ...base, baseScripts: new Set(["qa"]) }),
+  assert.equal(skipReason({ ...c, repro: null, score: "npm run bench:models -- --run --shipped cutout" }, { ...base, baseScripts: new Set(["qa"]) }),
     "score script bench:models is not in the base's package.json");
   assert.equal(skipReason(c, { ...base, baseScripts: new Set(["bench:discovery"]) }), null);
   assert.equal(scriptOf("QA_PORT=9 npm run qa -- voice"), "qa");
@@ -242,8 +242,8 @@ test("fixArgs: repro, port, the target and its repeats, pass-through flags; defa
     ["target.x", "--json", "--repro", "npm run bench:discovery -- --check", "--port", "9172", "--target", "discovery/holdout_top1_rate", "--repeat", "2",
       "--max-budget-usd", "3", "--agent-cmd", "/a.sh", "--no-pr", "--no-slot"]);
   // A score target without a repro: its score command and its target, three runs a side for a timing.
-  assert.deepEqual(fixArgs({ ...c, kind: "speed", check: "mcp-perf", metric: "m", repro: null, score: "npm run bench:models -- --run ocr" }, {}, 9170),
-    ["target.x", "--json", "--port", "9170", "--score", "npm run bench:models -- --run ocr", "--target", "mcp-perf/m", "--repeat", "3"]);
+  assert.deepEqual(fixArgs({ ...c, kind: "speed", check: "mcp-perf", metric: "m", repro: null, score: "npm run bench:models -- --run cutout" }, {}, 9170),
+    ["target.x", "--json", "--port", "9170", "--score", "npm run bench:models -- --run cutout", "--target", "mcp-perf/m", "--repeat", "3"]);
   // A field finding: its repro only.
   assert.deepEqual(fixArgs({ id: "f", source: "finding", check: "field", metric: "m", repro: "npm run qa -- voice", score: null }, {}, 9170),
     ["f", "--json", "--repro", "npm run qa -- voice", "--port", "9170"]);
@@ -579,11 +579,11 @@ test("scores from a fix head that is not on the base never stand in for the base
   run("target-x-2", base);
   const skip = offBaseHeads({ root: repo, home, base: "main" });
   assert.deepEqual([...skip], [reverted]);
-  const line = (c, value, at) => JSON.stringify(makeScore({ check: "bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value, unit: "ratio",
+  const line = (c, value, at) => JSON.stringify(makeScore({ check: "bench.cutout", tool: "cutout", metric: "iou.hair-busy", value, unit: "ratio",
     better: "higher", host: "ci-mac", at, git: { commit: c, dirty: false } })) + "\n";
   writeFileSync(join(store, base + ".jsonl"), line(base, 0.5556, "2026-12-18T01:00:00Z"));
   writeFileSync(join(store, reverted + ".jsonl"), line(reverted, 1, "2026-12-18T02:00:00Z"));
-  const key = "bench.clean-contacts|clean-contacts|pair_f1.messy";
+  const key = "bench.cutout|cutout|iou.hair-busy";
   assert.equal(latestScores({ dirs: [store] }).get(key).value, 1, "without the skip the newest record wins");
   assert.equal(latestScores({ dirs: [store], skip }).get(key).value, 0.5556);
 });

@@ -18,7 +18,7 @@ import { loadScores } from "../scripts/loop/history.mjs";
 
 const BASE = "b".repeat(40), HEAD = "c".repeat(40), OTHER = "d".repeat(40);
 const tmp = () => mkdtempSync(join(tmpdir(), "release-candidate-"));
-const METRICS = { voice: { tasks: ["voice"] }, clip: { same: "voice" }, extract: { tasks: ["ocr"] }, cutout: { tasks: ["cutout", "cutout-hard"] } };
+const METRICS = { voice: { tasks: ["voice"] }, transcribe: { tasks: ["transcribe"] }, cutout: { tasks: ["cutout", "cutout-hard"] } };
 const AT = "2026-12-18T10:00:00.000Z";
 const rec = (commit, check, metric, value, extra = {}) => score({ check, metric, value, unit: extra.unit ?? "ratio", better: extra.better ?? "higher",
   tool: extra.tool ?? null, git: { commit, dirty: !!extra.dirty }, at: AT });
@@ -51,12 +51,12 @@ test("candidate: a candidate missing bench tasks gets exactly those run, in one 
   const c = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")] });
   const r = await candidate(c.opts({ port: 9401, run: (cmd, args, o) => {
     c.runs.push({ cmd, args, env: o.env });
-    c.records.push(...have.bench(HEAD, "ocr", "extract"), ...have.bench(HEAD, "cutout", "cutout"), ...have.bench(HEAD, "cutout-hard", "cutout"));
+    c.records.push(...have.bench(HEAD, "transcribe", "transcribe"), ...have.bench(HEAD, "cutout", "cutout"), ...have.bench(HEAD, "cutout-hard", "cutout"));
     return 0;
   } }));
   console.log(c.logs.join("\n"));
-  assert.deepEqual(r.missingBefore.map(x => x.id), ["bench.ocr", "bench.cutout", "bench.cutout-hard"]);
-  assert.deepEqual(c.runs, [{ cmd: "node", args: ["scripts/bench/run.mjs", "--run", "ocr", "cutout", "cutout-hard"], env: { QA_PORT: "9401" } }],
+  assert.deepEqual(r.missingBefore.map(x => x.id), ["bench.transcribe", "bench.cutout", "bench.cutout-hard"]);
+  assert.deepEqual(c.runs, [{ cmd: "node", args: ["scripts/bench/run.mjs", "--run", "transcribe", "cutout", "cutout-hard"], env: { QA_PORT: "9401" } }],
     "only the missing tasks, in one bench run, on the given QA_PORT");
   assert.deepEqual(c.saved, [HEAD]);
   assert.deepEqual(c.slots, [{ owner: "score:candidate " + HEAD.slice(0, 7), pollMs: 25000 }]);
@@ -67,7 +67,7 @@ test("candidate: a candidate missing bench tasks gets exactly those run, in one 
 });
 
 test("candidate: check first; a step whose checks an earlier step already wrote is skipped", async () => {
-  const c = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.bench(HEAD, "voice", "voice"), ...have.bench(HEAD, "ocr", "extract"),
+  const c = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.bench(HEAD, "voice", "voice"), ...have.bench(HEAD, "transcribe", "transcribe"),
     ...have.bench(HEAD, "cutout", "cutout"), ...have.bench(HEAD, "cutout-hard", "cutout")] });
   const plan = candidatePlan(missingRequired(HEAD, { load: c.load, metrics: METRICS }), { port: 9401 });
   assert.deepEqual(plan.map(s => s.id), ["check", "discovery", "discovery-holdout", "local-package"]);
@@ -88,7 +88,7 @@ test("candidate: a failed step leaves the result not ok and names what is still 
   const r = await candidate(c.opts({ port: 9401, run: () => 1 }));
   assert.equal(r.ok, false);
   assert.equal(r.refused, null);
-  assert.match(c.logs.join("\n"), /Still missing: bench\.ocr, bench\.cutout, bench\.cutout-hard/);
+  assert.match(c.logs.join("\n"), /Still missing: bench\.transcribe, bench\.cutout, bench\.cutout-hard/);
   assert.equal(c.released, 1);
 });
 
@@ -175,7 +175,7 @@ test("candidate: a checkout that cannot run the checks fails in seconds with the
 });
 
 test("candidate: nothing missing runs nothing; --dry-run prints the plan; a bad port is refused", async () => {
-  const all = [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...["voice", "ocr", "cutout", "cutout-hard"].flatMap(t => have.bench(HEAD, t, null))];
+  const all = [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...["voice", "transcribe", "cutout", "cutout-hard"].flatMap(t => have.bench(HEAD, t, null))];
   const c = checkout({ records: all });
   assert.equal((await candidate(c.opts())).ok, true);
   assert.deepEqual(c.slots, []);
@@ -183,7 +183,7 @@ test("candidate: nothing missing runs nothing; --dry-run prints the plan; a bad 
   const logs = [];
   assert.equal(await candidateMain(["--dry-run", "--port", "9401"], { ...d.opts(), log: m => logs.push(m) }), 0);
   assert.deepEqual(d.runs, []);
-  assert.match(logs.join("\n"), /QA_PORT=9401 node scripts\/bench\/run\.mjs --run voice ocr cutout cutout-hard/);
+  assert.match(logs.join("\n"), /QA_PORT=9401 node scripts\/bench\/run\.mjs --run voice transcribe cutout cutout-hard/);
   const errs = [];
   assert.equal(await candidateMain(["--port", "80"], { ...checkout().opts(), error: m => errs.push(m) }), 2);
   assert.match(errs.join(""), /--port/);
@@ -193,8 +193,8 @@ test("release: refuses in seconds when bench scores are missing and prints the o
   const logs = [];
   const load = () => [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.bench(HEAD, "voice", "voice")];
   assert.throws(() => requireCandidateScores(HEAD, { load, metrics: METRICS, log: (...m) => logs.push(m.join("")) }), /missing candidate scores \(3\)\. Nothing was run/);
-  assert.match(logs.join("\n"), /bench\.ocr, bench\.cutout, bench\.cutout-hard\.\n.*\n  npm run score:candidate/);
-  const benchDone = () => ["voice", "ocr", "cutout", "cutout-hard"].flatMap(t => have.bench(HEAD, t, null));
+  assert.match(logs.join("\n"), /bench\.transcribe, bench\.cutout, bench\.cutout-hard\.\n.*\n  npm run score:candidate/);
+  const benchDone = () => ["voice", "transcribe", "cutout", "cutout-hard"].flatMap(t => have.bench(HEAD, t, null));
   assert.deepEqual(requireCandidateScores(HEAD, { load: () => [...benchDone(), ...have.parity(HEAD), ...have["qa-required"](HEAD)], metrics: METRICS, log: () => {} }), [], "the release runs check, discovery and local-package itself");
 });
 
@@ -270,12 +270,12 @@ test("seed: runs the release's own npm run check in the worktree; a check that w
     t += 60000;
     return 0;
   };
-  const r = await seed({ baseline: true, port: 9401, tasks: ["voice", "ocr"], git: repo.git, run, store: repo.store, tmp: repo.tmp,
+  const r = await seed({ baseline: true, port: 9401, tasks: ["voice", "transcribe"], git: repo.git, run, store: repo.store, tmp: repo.tmp,
     source: repo.source, deps: () => [], clock: () => t, log: () => {} });
   const worktree = runs[0].cwd;
   assert.deepEqual(runs.map(x => x.cmd + " " + x.args), ["npm run check",
     `node scripts/verify-local-package.mjs --release --skip-models --perf warn --report ${join(worktree, "dist/local-package/seed-report.json")}`,
-    "npm run bench:models -- --run voice"], "the commit's own scripts; ocr is not in its bench, so it never runs");
+    "npm run bench:models -- --run voice"], "the commit's own scripts; transcribe is not in its bench, so it never runs");
   assert.ok(runs.every(x => x.cwd === worktree && x.scores === join(worktree, "dist/scores")), "every run inside the worktree, writing to its dist/scores");
   assert.ok(runs.every(x => x.home.startsWith(worktree)), "the commit's own writers never touch the real store");
   const stored = loadScores(BASE, { dist: join(repo.root, "none"), store: repo.store });
@@ -284,7 +284,7 @@ test("seed: runs the release's own npm run check in the worktree; a check that w
   assert.ok(!check.some(x => x.metric.startsWith("step.")), "never this checkout's step list");
   assert.deepEqual([...new Set(stored.map(x => x.check))].sort(), ["bench.voice", "check", "local-package"]);
   assert.ok(stored.every(x => x.commit === BASE && !x.dirty), "untracked links alone do not make the release's tree dirty");
-  assert.deepEqual(r.parts.map(p => (p.task ?? p.part) + ":" + p.ok + (p.absent ? ":absent" : "")), ["check:true", "local-package:true", "voice:true", "ocr:false:absent", "parity:true:absent"]);
+  assert.deepEqual(r.parts.map(p => (p.task ?? p.part) + ":" + p.ok + (p.absent ? ":absent" : "")), ["check:true", "local-package:true", "voice:true", "transcribe:false:absent", "parity:true:absent"]);
   assert.ok(repo.calls.some(c => c.startsWith("worktree remove --force")));
 });
 
@@ -346,8 +346,8 @@ test("seed: the plan and what the commit's own scripts support", () => {
   const has = scriptsAt(w);
   assert.deepEqual([...has.tasks], ["voice", "cutout-hard"]);
   assert.equal(has.report, false);
-  const plan = seedPlan({ commit: BASE, port: 9401, tasks: ["voice", "ocr"], worktree: "/w", has });
-  assert.deepEqual(plan.steps.map(s => s.part + (s.task ? ":" + s.task : "") + (s.absent ? ":absent" : "")), ["check", "local-package", "bench:voice", "bench:ocr:absent", "parity:absent"]);
+  const plan = seedPlan({ commit: BASE, port: 9401, tasks: ["voice", "transcribe"], worktree: "/w", has });
+  assert.deepEqual(plan.steps.map(s => s.part + (s.task ? ":" + s.task : "") + (s.absent ? ":absent" : "")), ["check", "local-package", "bench:voice", "bench:transcribe:absent", "parity:absent"]);
   assert.deepEqual(plan.steps[0].args, ["run", "check"]);
 });
 

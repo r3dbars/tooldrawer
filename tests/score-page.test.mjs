@@ -10,13 +10,12 @@ import { TOOL_METRICS, PENDING } from "../scripts/bench/tool-metrics.mjs";
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), D = "d".repeat(40);
 const DATES = { [A]: "2026-12-18T12:00:00-06:00", [B]: "2026-12-17T12:00:00-06:00", [C]: "2026-12-16T12:00:00-06:00", [D]: "2026-12-15T12:00:00-06:00" };
 
-// A small fixture TOOL_METRICS: one tool with an easy and a hard tier, one shared, one with a reference.
+// A small fixture TOOL_METRICS: one tool with an easy and a hard tier, one with a reference.
 const METRICS = {
   "fixture-tool": { tasks: ["fixture-task"], reference: "scripts/bench/references.mjs",
     thresholds: { "fixture-task": { "f1.easy": { op: ">=", value: 0.9 }, "f1.hard": { op: ">=", value: 0.5 } } } },
   "slow-tool": { tasks: ["slow-task"], reference: "scripts/bench/fixtures.mjs",
     thresholds: { "slow-task": { "wer.clean": { op: "<=", value: 0.05 } } } },
-  "shared-tool": { same: "fixture-tool" },
 };
 
 const bench = (commit, task, tool, metric, value, threshold, extra = {}) => score({ check: "bench." + task, tool, metric, value,
@@ -72,7 +71,7 @@ test("every TOOL_METRICS tool gets a row and every PENDING tool is listed", () =
   for (const tool of Object.keys(TOOL_METRICS)) assert.match(html, new RegExp(`<th scope="rowgroup"[^>]*>${esc(tool)}</th>`), tool);
   for (const tool of PENDING) assert.ok(html.includes(`<span>${esc(tool)}</span>`), tool);
   // With nothing stored, no gated metric passes.
-  assert.ok(model.tools.filter(t => !t.same).every(t => t.status === "missing" || t.status === "info"));
+  assert.ok(model.tools.every(t => t.status === "missing" || t.status === "info"));
   assert.ok(!html.includes('class="st st-pass"'));
 });
 
