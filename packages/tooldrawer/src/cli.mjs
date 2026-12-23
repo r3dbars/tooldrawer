@@ -355,7 +355,7 @@ const COMMAND_HELP = {
     "The whole video is re-encoded, even with nothing to cut. A picture too large for",
     "Chrome's encoder is made smaller, and HDR becomes standard color (SDR).",
     "Doubtful cuts, such as a pause where the picture changes, stay in the video and are",
-    "counted in `held`.",
+    "counted in `held`. Time before the first word and after the last always stays in.",
     "",
     "Options:",
     "  -o, --out <path>     Output MP4 path (default: <name>-edited.mp4)",

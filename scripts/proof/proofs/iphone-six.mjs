@@ -97,15 +97,15 @@ export const JUDGE = {
         "2 of 2 fillers, 0 words, 0 pauses", f && `${f.cut_fillers} of ${f.fillers} fillers, ${f.cut_words} words, ${f.cut_pauses} pauses`),
       check("edit-video: Shorten pauses adds a pause and no word", p?.cut_pauses >= 1 && p.cut_fillers === 2 && p.cut_words === 0,
         ">= 1 pause, 2 fillers, 0 words", p && `${p.cut_pauses} pauses, ${p.cut_fillers} fillers, ${p.cut_words} words`),
-      check("edit-video: preview plays the edit to its end", r.preview?.total_s > 0 && r.preview.total_s === r.shown_s && r.preview.at_s >= r.preview.total_s - 1,
+      check("edit-video: preview plays the edit to its end", r.preview?.total_s > 0 && r.preview.total_s === Math.floor(r.shown_s) && r.preview.at_s >= r.preview.total_s - 1,
         `ends at ${r.shown_s} s`, r.preview && `${r.preview.at_s} of ${r.preview.total_s} s`),
       check("edit-video: saved MP4 with picture and sound", !!v?.name_ok && v.mp4 && v.video === "avc" && v.audio === "aac" && Math.min(v.width, v.height) > 100 && v.frames > 24,
         "*-edited.mp4, avc + aac", v && `${v.mp4 ? "mp4" : "not mp4"}, ${v.video} + ${v.audio}, ${v.width}x${v.height}, ${v.frames} frames`),
       check("edit-video: picture is not blank", r.picture?.contrast > 5, "gray level spread > 5", r.picture?.contrast),
       check("edit-video: picture and sound end together", within(v?.video_s, 3, 60) && Math.abs(v.video_s - v.audio_s) <= 0.25,
         "within 0.25 s", v && `${v.video_s} and ${v.audio_s} s`),
-      // The panel rounds down to a whole second.
-      check("edit-video: as long as the panel says", within(v?.video_s - r.shown_s, -0.25, 1.25), `${r.shown_s} s`, v?.video_s),
+      // Older panels showed whole seconds. Use the tighter tolerance for tenths.
+      check("edit-video: as long as the panel says", within(v?.video_s - r.shown_s, -0.25, r.shown_tenths ? 0.35 : 1.25), `${r.shown_s} s`, v?.video_s),
       check("edit-video: shorter than the original", a?.duration_s <= a?.original_s - 1.5, "at least 1.5 s shorter", a && `${a.original_s} -> ${a.duration_s} s`),
       check("edit-video: long pause gone from the file", within(a?.longest_quiet_s, 0, 1.5), "< 1.5 s of quiet", a?.longest_quiet_s),
       check("edit-video: ums gone from the file", within(a?.strongest_um, 0, 0.8), "match <= 0.8", a?.strongest_um),

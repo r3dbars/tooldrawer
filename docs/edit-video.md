@@ -19,6 +19,7 @@ The sample says “Quick update before Friday. The launch is still on track, um,
 ## What it leaves for you
 
 - The transcript can miss or mishear a word. Check names and numbers against the sound.
+- It leaves the start and end alone. **Clean up video** and **Shorten pauses** only cut between words. Anything before the first word or after the last stays, even if it is quiet, because it may be an intro, music or a shot you want. To shorten it, trim the video in another app.
 - Some ums stay in. The tool leaves a sound alone if cutting it could damage a word, or if two people talk at once.
 - It checks pauses for laughter. Shorten pauses skips gaps marked **review** when it detects a picture change or cannot check the picture. Delete it yourself if you don't need it.
 - Saving encodes the picture and sound again. Compare fine detail with the original.

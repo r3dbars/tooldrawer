@@ -137,11 +137,19 @@ test("@edit-video cuts the filler and the still pause, and the saved file holds 
   await expect(cut).toHaveText(["um,", "1.7s"]);
   await expect(button("Remove fillers")).toBeDisabled();
   await expect(button("Shorten pauses")).toBeDisabled();
-  await expect(panel.locator(".ev-size")).toHaveText("0:11 → 0:08");
+  await expect(panel.locator(".ev-size")).toHaveText("0:11.0 → 0:08.7");
+
+  // At narrow widths the note alone carries the previous length.
+  for (const width of [320, 390, 481, 1280]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(note).toHaveText("Shortened 1 pause. Now 0:08.7 (was 0:10.4).");
+    expect(await note.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
 
   // Kept: 0 to 1, 1.6 to 3.15 and 4.85 to 11. The picture changes at 2, 6 and 8.75 in the original.
   const bytes = await download(page, button("Save video"), SAVED_NAME);
-  await expect(note).toHaveText(/^Garden-tour-edited\.(mp4|webm) is 0:08 long\.$/);
+  await expect(note).toHaveText(/^Garden-tour-edited\.(mp4|webm) is 0:08\.7 long\.$/);
   const saved = await inspect(page, bytes, [0.5, 1.3, 1.5, 3.6, 3.8, 6.35, 6.55, 8.5]);
   expect(Math.abs(saved.duration - 8.7)).toBeLessThan(0.1);
   expectSound(saved.heard, [[400, 1], [800, 1.4], [0, 0.3], [1000, 1.5], [1200, 1.5], [0, 1.5], [1400, 1.5]]);
@@ -175,7 +183,7 @@ test("@edit-video @keyboard Clean up video does both cleanups in one step at 320
   await button("Delete").click();
   await button("Clean up video").click();
   await expect(cut).toHaveText(["um,", "1.7s", "everybody"]);
-  await expect(note).toHaveText("Cleaned up 1 filler and 1 pause. Your video is now 0:07.");
+  await expect(note).toHaveText(/^Cleaned up 1 filler and 1 pause\. Now 0:07\.\d \(was 0:09\.\d\)\.$/);
   for (const name of names) await expect(button(name)).toBeDisabled();
   await button("Undo").click();
   await expect(cut).toHaveText(["everybody"]);
@@ -199,7 +207,7 @@ test("@edit-video @keyboard Clean up video does both cleanups in one step at 320
 
   // The same moments as Remove fillers and Shorten pauses: 0 to 1, 1.6 to 3.15 and 4.85 to 11.
   const bytes = await download(page, button("Save video"), SAVED_NAME);
-  await expect(note).toHaveText(/^Garden-tour-edited\.(mp4|webm) is 0:08 long\.$/);
+  await expect(note).toHaveText(/^Garden-tour-edited\.(mp4|webm) is 0:08\.7 long\.$/);
   const saved = await inspect(page, bytes, []);
   expect(Math.abs(saved.duration - 8.7)).toBeLessThan(0.1);
   expectSound(saved.heard, [[400, 1], [800, 1.4], [0, 0.3], [1000, 1.5], [1200, 1.5], [0, 1.5], [1400, 1.5]]);
@@ -212,10 +220,10 @@ test("@edit-video @keyboard deletes, restores, undoes and redoes words chosen by
   await word("everybody").dblclick();
   await button("Delete").click();
   await expect(cut).toHaveText(["everybody"]);
-  await expect(note).toHaveText("Cut 1 word. Your video is now 0:09.");
+  await expect(note).toHaveText(/^Cut 1 word\. Now 0:09\.\d \(was 0:11\.0\)\.$/);
   await button("Undo").click();
   await expect(cut).toHaveCount(0);
-  await expect(note).toHaveText("Undone. Your video is now 0:11.");
+  await expect(note).toHaveText(/^Undone\. Now 0:11\.0 \(was 0:09\.\d\)\.$/);
   await button("Redo").click();
   await expect(cut).toHaveText(["everybody"]);
   await word("Goodbye.").dblclick();
@@ -226,7 +234,7 @@ test("@edit-video @keyboard deletes, restores, undoes and redoes words chosen by
   await page.waitForTimeout(600); // Longer than a double click, so this is a click of its own.
   await word("everybody").click();
   await expect(cut).toHaveText(["Goodbye."]);
-  await expect(note).toHaveText("Put back 1 word. Your video is now 0:09.");
+  await expect(note).toHaveText(/^Put back 1 word\. Now 0:09\.\d \(was 0:0\d\.\d\)\.$/);
 
   const bytes = await download(page, button("Save video"), SAVED_NAME);
   const { heard } = await inspect(page, bytes, []);

@@ -34,11 +34,11 @@ export async function cleanUp(panel) {
   await expect(button("Undo")).toBeDisabled();
   await expect(button("Redo")).toBeDisabled();
   await button("Remove fillers").click();
-  await expect(note).toHaveText(/^Removed \d+ fillers?\. Your video is now \d+:\d\d\.$/);
+  await expect(note).toHaveText(/^Removed \d+ fillers?\. Now \d+:\d\d\.\d \(was \d+:\d\d\.\d\)\.$/);
   const fillers = await cut.count();
   expect(fillers, "Remove fillers crosses words out").toBeGreaterThan(0);
   await button("Shorten pauses").click();
-  await expect(note).toHaveText(/^Shortened \d+ pauses?\. Your video is now \d+:\d\d\.$/);
+  await expect(note).toHaveText(/^Shortened \d+ pauses?\. Now \d+:\d\d\.\d \(was \d+:\d\d\.\d\)\.$/);
   const both = await cut.count();
   expect(both, "Shorten pauses adds to the edit").toBeGreaterThan(fillers);
   await button("Undo").click();
@@ -52,11 +52,11 @@ export async function cleanUp(panel) {
   return video.evaluate(v => v.duration);
 }
 
-// What the panel says once a save finished, as the whole seconds it shows.
+// What the panel says once a save finished, in seconds, including tenths.
 export async function savedLength(panel) {
   const note = panel.locator(".ev-note");
-  await expect(note).toHaveText(/ is \d+:\d\d long\.$/, { timeout: EDIT_VIDEO_SAVE });
-  const [, minutes, seconds] = (await note.textContent()).match(/ is (\d+):(\d\d) long\.$/);
+  await expect(note).toHaveText(/ is \d+:\d\d\.\d long\.$/, { timeout: EDIT_VIDEO_SAVE });
+  const [, minutes, seconds] = (await note.textContent()).match(/ is (\d+):(\d\d\.\d) long\.$/);
   return Number(minutes) * 60 + Number(seconds);
 }
 
@@ -110,8 +110,8 @@ export function videoStats(page, bytes) {
 export function checkEdited(stats, { original, shown }) {
   expect(stats.duration, "shorter than the original").toBeLessThan(original - 1);
   expect(stats.duration).toBeGreaterThan(3);
-  // The panel rounds down to a whole second.
-  expect(Math.abs(stats.duration - shown - 0.5), "length the panel names").toBeLessThan(0.75);
+  // One tenth for the displayed length, plus the container and audio padding.
+  expect(Math.abs(stats.duration - shown), "length the panel names").toBeLessThan(0.35);
   expect(Math.abs(stats.sound - stats.duration), "sound and picture end together").toBeLessThan(0.25);
   expect(Math.min(stats.width, stats.height)).toBeGreaterThan(100);
   expect(stats.contrast, "blank picture").toBeGreaterThan(5);

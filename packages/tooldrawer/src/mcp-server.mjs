@@ -756,7 +756,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
         shortenPauses: z
           .boolean()
           .optional()
-          .describe("Shorten long pauses between words (default true). Cannot be false together with removeFillers."),
+          .describe("Shorten long pauses between words (default true). Time before the first word and after the last stays in. Cannot be false together with removeFillers."),
         offline: z
           .boolean()
           .optional()
