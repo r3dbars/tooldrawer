@@ -114,7 +114,6 @@ test("info page renderers preserve escaping, active nav and each origin's own ad
     assert.ok(undefHtml.includes(`<meta property="og:image" content="${shareImage}">`), `${name} undefined og:image`);
 
     assert.ok(fn("https://staging.example").includes(`<link rel="canonical" href="https://staging.example${pathname}">`));
-    assert.equal(fn("https://tooldrawer.app"), html, `${name} is the same after another origin`);
   }
 
   const priv = renderPrivacyPage("https://staging.example");

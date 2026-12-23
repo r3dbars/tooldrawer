@@ -1,4 +1,4 @@
-// Request-level guards in the Worker: the www redirect and which ui:// resources /mcp serves.
+// Request-level guards in the Worker: which address answers, redirects or gets its own copy.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -78,4 +78,11 @@ test("a connector address with a slash at the end reaches the same server", asyn
   const env = { MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (point) => points.push(point) }, RELEASE_SHA: "abc" };
   await worker.fetch(new Request(SITE + "/mcp/claude/?td_probe=audit", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) }), env, ctx);
   assert.deepEqual([points[0].indexes[0], points[0].blobs[8]], ["focused", "audit-abc"]);
+});
+
+test("a page kept for one address is never served at another", async () => {
+  const canonical = async (url) => (await (await worker.fetch(new Request(url), {}, ctx)).text()).match(/<link rel="canonical" href="([^"]+)">/)?.[1];
+  for (const path of ["/", "/docs", "/voice", "/local-subtitles"]) {
+    for (const site of [SITE, "https://staging.example", SITE]) assert.equal(await canonical(site + path), site + path);
+  }
 });
