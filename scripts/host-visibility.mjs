@@ -14,7 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { guardArgs, isMain } from "./args.mjs";
 import { HOST_APPS } from "../src/telemetry/vocab.js";
-import { clientFamily } from "../src/worker/observability.js";
+import { clientFamily } from "../src/telemetry/client.js";
 import { validQaRun, newQaRun, qaRunHeaders, qaRunUrl } from "./loop/qa-run.mjs";
 
 export const DATA = "docs/host-visibility.json";

@@ -1,7 +1,8 @@
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 // event-schema.js lists the events and fields that may pass.
 import { verifyTicket } from "./panel-ticket.js";
-import { clients, ids, isUuidV4, live, stripUnsafeFields, validEvent } from "./event-schema.js";
+import { ids, isUuidV4, live, stripUnsafeFields, validEvent } from "./event-schema.js";
+import { CLIENTS, clientFamily } from "../telemetry/client.js";
 import { errorName, classifyError } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { SEARCH_PATHS } from "../search-paths.js";
@@ -65,18 +66,6 @@ export const MCP_CLIENT_NAMES = Object.freeze([
 // client's own initialize name (listed or `unlisted`), `hint` a user agent that
 // names a chat host, `inferred` only the HTTP client family. Never proof.
 export const MCP_CLIENT_EVIDENCE = Object.freeze(["reported", "hint", "inferred", "unknown"]);
-export function clientFamily(name) {
-  if (typeof name !== "string") return "other";
-  const n = name.toLowerCase();
-  if (/^t3([ -]?code)?$/i.test(n)) return "t3";
-  if (n.indexOf("claude") !== -1) return "claude";
-  if (n.indexOf("openai") !== -1) return "openai";
-  if (n.indexOf("grok") !== -1) return "grok";
-  if (n.indexOf("cursor") !== -1) return "cursor";
-  if (n.indexOf("codex") !== -1) return "codex";
-  if (n.indexOf("other") !== -1) return "other";
-  return n.indexOf("chatgpt") !== -1 ? "openai" : "other";
-}
 
 // `/mcp/claude` serves the focused edition, `/mcp` the full one.
 export const editionFromUrl = (url) => (new URL(url).pathname === "/mcp/claude" ? "focused" : "full");
@@ -1019,7 +1008,7 @@ export async function collect(request, env, ctx, card = false) {
       // Basic card diagnostics need a signed ticket. Basic website events come
       // only from the same origin, like detailed ones.
       const mark = runMarks.get(e);
-      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) &&
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || CLIENTS.includes(e.client)) &&
           (e.basic !== true || !panel || card) && (mark === undefined || (probed && validQaRun(mark)))) {
         const hadMsg = Object.hasOwn(e, "err_msg"), before = Object.keys(e).length;
         stripUnsafeFields(e);

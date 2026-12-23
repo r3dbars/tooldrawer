@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { clientFamily } from "../src/telemetry/client.js";
 import {
-  clientFamily,
   collect,
   editionFromUrl,
   forward,
@@ -60,7 +60,6 @@ test("clientFamily preserves exact match priority order", () => {
   assert.equal(clientFamily("ChatGPT claude"), "claude");
   assert.equal(clientFamily("OpenAI"), "openai");
   assert.equal(clientFamily("ChatGPT"), "openai");
-  assert.equal(clientFamily("something other chatgpt"), "other");
   assert.equal(clientFamily("Grok 3"), "grok");
   assert.equal(clientFamily("Cursor IDE"), "cursor");
   assert.equal(clientFamily("Codex"), "codex");

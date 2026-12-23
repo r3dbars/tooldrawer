@@ -1,10 +1,11 @@
 // PostHog MCP Analytics event contract. Only compiled tool names, descriptions,
 // bounded categories and server-generated identifiers cross the boundary.
 import {
-  auditRun, clientFamily, deliverPostHogRaw, editionFromUrl, postHogBody, postHogRecord, replyOutcome, rpcSummary,
+  auditRun, deliverPostHogRaw, editionFromUrl, postHogBody, postHogRecord, replyOutcome, rpcSummary,
 } from "./observability.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { getToolById, TOOLS_CATALOG } from "./catalog.js";
+import { clientFamily } from "../telemetry/client.js";
 import { classifyError, errorName } from "../telemetry/vocab.js";
 
 // Direct calls require exact MCP names. open_tool accepts the catalog's aliases.

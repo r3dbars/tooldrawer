@@ -11,10 +11,12 @@ import { errorFields, isScrubbedMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, 
 import { CALL_LINKS, MODEL_REV_LABELS, MODEL_VARIANTS, REF_CATS, RUNTIMES, VIA_LABELS } from "../telemetry/vocab.js";
 import { wasReported } from "../telemetry/reported.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
+import { clientFamily } from "../telemetry/client.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
 import { entryFields, stripVia } from "../telemetry/entry.js";
 import { validQaRun } from "../telemetry/qa-run.js";
+import { TICKET_LIFETIME_MS, TICKET_RE } from "../telemetry/ticket-shape.js";
 import { runEnded, resultSaved, cancelOutcomes, OUTCOME_NOTICE } from "./run-outcome.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
@@ -147,7 +149,6 @@ function newId() {
   return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
 }
 
-const TICKET_LIFETIME_MS = 30 * 60 * 1000;
 let panelTicket, panelTicketAt = 0, hadTicket = false, collectorBlocked = false;
 let diagnosticButton, diagnosticStatus, diagnosticHeading;
 let basic = false, openedAction;
@@ -191,7 +192,7 @@ export const testVoiceEarly = () => !!activePanelTicket() && panelTicket.include
 export const testVoiceParts = () => !!activePanelTicket() && panelTicket.includes(".audit.parts.");
 
 export function acceptPanelTicket(value) {
-  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:(?:parts|early)\.)?(?:qa-[a-z0-9]{10}(?:-[a-z0-9]{2,16})?\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (typeof value !== "string" || !TICKET_RE.test(value)) return;
   if (rejectedTickets.has(value)) return;
   const now = Date.now();
   const issued = Number(value.slice(0, 13));
@@ -1171,9 +1172,7 @@ export function connected(name, caps) {
   if (typeof name !== "string") name = "";
   clientName = name;
   if (device) device.host_app = currentHostApp();
-  client = globalThis.location?.protocol === "sand-mcp-app:" ? "grok" : /^t3([ -]?code)?$/i.test(name) ? "t3" :
-    ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
-    (/chatgpt/i.test(name) ? "openai" : "other");
+  client = globalThis.location?.protocol === "sand-mcp-app:" ? "grok" : clientFamily(name);
   capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
   // Report an existing visit before accepting a resource ticket. A new
   // diagnostics visit reports its own connection when it starts.

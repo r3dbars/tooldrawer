@@ -9,12 +9,12 @@ import {
   FALLBACK_REASONS, CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS,
   RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS, REF_CATS, VIA_LABELS, CALL_LINKS,
 } from "../telemetry/vocab.js";
+import { CLIENTS } from "../telemetry/client.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
 
 export const live = TOOLS_CATALOG.filter((t) => t.status === "live");
 export const ids = new Set(["home", ...live.map((t) => t.id)]);
-export const clients = ["claude", "openai", "grok", "cursor", "codex", "t3", "other"];
 
 // Detailed, opt-in gestures. Nothing here accepts a label from the DOM.
 export const audioControls = {
@@ -120,7 +120,7 @@ const options = {
   platform: ["mac", "windows", "ios", "android", "linux", "other"],
   surface: ["web", "panel"],
   edition: ["full", "focused"],
-  client: clients,
+  client: CLIENTS,
   model: ["device", "auto", "fast", "small", "quick", "phonon", "recording", "cached", "moonshine", "other"],
   requested: ["auto", "fast", "small", "quick", "phonon", "recording"],
   execution: ["main", "worker", "bridge", "unknown"],
