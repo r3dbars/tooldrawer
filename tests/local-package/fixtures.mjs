@@ -432,7 +432,7 @@ export const FIXTURES = Object.freeze([
     dependsOnModels: true,
     // The fixture contains compatible AAC. Test actual exports even when the
     // platform cannot encode replacement audio for the cleanup tool.
-    blocker: (chrome, video) => chrome === "no_mp4" && video?.canReframeAac ? null : videoBlocker(chrome),
+    blocker: (chrome, video) => chrome === "no_mp4" && video?.canReframeAac ? null : videoBlocker(chrome, video),
     async refusal(ctx, { says }) {
       const out = path.join(ctx.dir, "refused-vertical.mp4");
       const { json } = await ctx.cli(["reframe-video", await updateMp4(ctx), "-o", out, "--mode", "fit", "--offline", "--json"], { expectExit: 4 });

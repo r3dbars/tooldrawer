@@ -473,7 +473,7 @@ describe("tooldrawer stdio MCP server", () => {
   it("runs edit_video and transcribes its saved MP4", async t => {
     const { videoBlocker, checkEditedVideo, checkEditedWords } = await import("../../../tests/local-package/video.mjs");
     const { checkVideoSupport } = await import("../src/core/video-support.mjs");
-    const blocker = videoBlocker((await checkVideoSupport()).chrome);
+    const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
     if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
@@ -501,7 +501,7 @@ describe("tooldrawer stdio MCP server", () => {
   it("runs reframe_video analyzeOnly, then re-exports from local cache with size and overrides", async t => {
     const { videoBlocker, checkReframedVideo, parseMp4 } = await import("../../../tests/local-package/video.mjs");
     const { checkVideoSupport } = await import("../src/core/video-support.mjs");
-    const blocker = videoBlocker((await checkVideoSupport()).chrome);
+    const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
     if (!existsSync(new URL("../src/video-runtime/reframe-agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
