@@ -8,20 +8,20 @@ You see a new local model, try it in an afternoon and want a working tool soon a
 
 - [ ] Run the model on one synthetic input in a browser and get a real result.
 
-The [browser benchmark](../scripts/bench/run.mjs) has groups for `voice`, `transcribe`, `cleanup`, `cutout` and `upscale`. Start with a synthetic [fixture](../scripts/bench/fixtures.mjs). Keep throwaway trials outside Git. See [benchmarks](model-benchmarks.md) and [scoring limits](model-benchmark-audit.md).
+The [browser benchmark](../scripts/bench/run.mjs) has a group for each kind of job, such as `voice` or `cutout`. Start with a synthetic [fixture](../scripts/bench/fixtures.mjs). Keep throwaway trials outside Git. [Model benchmarks](model-benchmarks.md) explains the scores and [what they cannot measure](model-benchmarks.md#what-the-benchmark-cannot-measure).
 
-**Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, add a group to `groups` in `scripts/bench/run.mjs` and a fixture.
+**Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, it also needs a [group, a fixture and a scorer](model-benchmarks.md#adding-a-metric-to-a-tool).
 
-**How to check it.** `QA_PORT=8978 npm run bench:models -- --run <group>`. Without `--run` it only prints usage. Read `dist/bench-8978/results.json`. Then listen to, look at or read the output yourself.
+**How to check it.** `QA_PORT=8978 npm run bench:models -- --run <group>`. Without `--run` it only prints the groups. Read `dist/bench-8978/results.json`. Then listen to, look at or read the output yourself.
 
-**Missing.** No quick "try any model" page. A new job type needs a new group, fixture and scorer.
+**Missing.** No quick "try any model" page.
 
 ### 2. Decide the job
 
 - [ ] Answer the [seven product questions](app-design.md#agent-first-product-rules) in the proposal. Give one request that combines this tool with an existing tool. Write it as the person would ask, without naming the tools. Explain what file passes between them and how one plan would handle a folder of inputs.
 - [ ] Write the person's sentence: "I have … I want … I can check it by … I leave with …"
 
-**What exists.** [docs/app-design.md](app-design.md) ("Before building another app") and [docs/first-ten.md](first-ten.md). The guide entry for each tool states input, output and limit in [src/guides.js](../src/guides.js).
+**What exists.** [docs/app-design.md](app-design.md) ("Before building another app") and the [tools you can already use](../README.md#tool-reference). The guide entry for each tool states input, output and limit in [src/guides.js](../src/guides.js).
 
 **Files to touch.** None yet. Write the sentence in the change description. It becomes the tagline, the guide entry and the example prompt later.
 
@@ -31,7 +31,7 @@ The [browser benchmark](../scripts/bench/run.mjs) has groups for `voice`, `trans
 
 - [ ] Pin exact files by revision and SHA-256.
 
-Start with [model delivery](model-delivery.md). Use the manifest and shared loader for new weights. The existing Image Upscaler browser worker has a separate revision pin. Treat it as an exception when reviewing older code.
+Start with [model delivery](model-delivery.md). Use the manifest and shared loader for new weights. Some models are pinned beside the code that loads them instead, and the [tools folder guide](../src/tools/AGENTS.md) lists those.
 
 The [model check](../scripts/models.mjs) confirms every mirrored object. `npm run models -- --verify` checks sizes and headers. `npm run models` downloads and checks every hash. Add `--cache` to keep copies in `dist/qa-models` for QA.
 
@@ -51,7 +51,7 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 **Files to touch.** Add `gzip` or `compact` fields to the lock entry. A new compact format needs its own decoder, like [kokoro-compact.js](../src/tools/kokoro-compact.js).
 
-**How to check it.** [tests/model-gzip.test.mjs](../tests/model-gzip.test.mjs) and [tests/compact.test.mjs](../tests/compact.test.mjs). Then a browser run with a cold cache and a run with the compact file blocked. Both must give the same result.
+**How to check it.** [tests/model-gzip.test.mjs](../tests/model-gzip.test.mjs), [tests/kokoro-compact.test.mjs](../tests/kokoro-compact.test.mjs) and [tests/delivery.test.mjs](../tests/delivery.test.mjs). Then a browser run with a cold cache and a run with the compact file blocked. Both must give the same result.
 
 **Missing.** The compact decoder is specific to Kokoro. Gzip is the only general method.
 
@@ -87,7 +87,7 @@ Read the [component guide](component-guide.md) and [design philosophy](app-desig
 npm run new-tool -- demo-tool --kind drawer --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
 ```
 
-Replace the example with your tool and remove `--dry-run` when ready. Review the diff. Fill in the placeholders and replace the generated search phrases with realistic requests. Use the drawer path for this checkout. Older workflow examples depend on files outside the current catalog.
+Replace the example with your tool and remove `--dry-run` when ready. Review the diff. Fill in the placeholders and replace the generated search phrases with realistic requests.
 
 Trace [the declaration](../src/tools/drawers.js), [shared panel](../src/tools/studio.js), [samples](../src/tools/examples.js) and [guide](../src/guides.js). Give people one obvious way to start, a way to check the result and a file or text to keep. Preserve the result if saving fails.
 

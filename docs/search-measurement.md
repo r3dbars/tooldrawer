@@ -26,7 +26,7 @@ Plain sets (`holdout*`) are requests from people, of varying length. Agent-style
 `node tests/search-surfaces.mjs --set <fresh|sealed>` scores one labelled set on hosted `find_tool`, the search box on the website and in the chat panel (one shared ranker), and the CLI's "did you mean" hint.
 
 - **Top-1** and **top-3** count requests a tool can do.
-- **Refused** counts doable requests told that no tool fits. In the search box the five tools stay listed under that note.
+- **Refused** counts doable requests told that no tool fits. In the search box every tool stays listed under that note.
 - **Wrong offers** counts requests no tool can do that got a tool with no such note.
 
 | Set | What it is |
@@ -58,7 +58,7 @@ Two results went the wrong way. Hosted `find_tool` offered a tool for one more i
 | Website and panel search box, after | 86.4% (121/140) | 95.0% | 27/140 | 6/64 |
 | CLI hint, before and after | 17.9% (25/140) | 17.9% | 115/140 | 0/64 |
 
-The CLI hint corrects a mistyped command. It reads one or two words, so it says nothing for a whole request. Search reads English: of the 25 requests in other languages `find_tool` answers 2, and its reply to the rest lists what all five tools make.
+The CLI hint corrects a mistyped command. It reads one or two words, so it says nothing for a whole request. Search reads English: of the 25 requests in other languages `find_tool` answers 2, and its reply to the rest lists what every tool makes.
 
 `tests/search-surfaces.test.mjs` runs both sets in `npm test` with a floor just under each score.
 
@@ -84,7 +84,7 @@ A set you tune on becomes a training set. Report numbers from sets that were sco
 
 ### Results with the earlier, larger catalog
 
-These sets were scored when ToolDrawer had about 44 tools. They keep their history here. The scores for the five current tools are [above](#score-every-search-surface).
+These sets were scored when ToolDrawer had about 44 tools. They keep their history here. The scores for the current tools are [above](#score-every-search-surface).
 
 Each row is the first score of a set taken after the last change to the search, from `node tests/discovery-bench.mjs --set <set> --quiet`. Baselines are from the commit that added the set, before any change it informed.
 
@@ -121,7 +121,7 @@ Known misses on that second sealed round included requests that mention a side j
 1. Misspelled key terms are read as meant ("transcibe", "backgroud"), except real words one letter away.
 2. Jobs no tool can finish get an `unsupported` label: the rules in [search-boundary.js](../src/tools/search-boundary.js) and, for `find_tool` only, [search-boundary-more.js](../src/tools/search-boundary-more.js). A rule marked `sideJob` (writing, photo edits) often names only a side request, such as "and summarize it" or "for a collage". It gives way when a tool's own job is named by a strong term and the word model picks that same tool. The answer's note says no tool makes the result and not to open one. Its `instead` list names related tools with what each `makes`, and no link, so an agent does not read them as a way to do the job.
 3. Each tool scores the words that point to its job: the input named, the result wanted, actions and trade words.
-4. A request of two or more words where no tool shows evidence of its job, only shared words such as "photo" or "pdf", gets `unsupported: "no-tool"`. So does one word that matches nothing, and a request with no Latin letters or digits. That is a missing match, not proof, so the note says "No clear match for this request." and `instead` lists what all five tools make for the agent to judge.
+4. A request of two or more words where no tool shows evidence of its job, only shared words such as "photo" or "pdf", gets `unsupported: "no-tool"`. So does one word that matches nothing, and a request with no Latin letters or digits. That is a missing match, not proof, so the note says "No clear match for this request." and `instead` lists what every tool makes, for the agent to judge.
 5. A word model gives a second opinion: naive Bayes over the request's words and word pairs, counted from the training sets by `scripts/build-search-model.mjs` into `src/tools/search-model.generated.js`. It replaces the ranker's first choice only when it rates its own pick clearly higher than the ranker's, by a margin that grows for short requests and for ranker picks far ahead of their runner-up. It can also turn a weak match into `no-tool`, or a `no-tool` into a tool, but never overrules a named unsupported rule. After changing a training set or adding a tool, run `node scripts/build-search-model.mjs`; `npm run check` fails while the model is stale.
 
 Two rules in `src/tools/video-intent.js`, `wantsCaptionedVideo` and `wantsVerticalVideo`, name the Add Captions and Reframe Video jobs for `find_tool` and the search box alike. They distinguish the input ("my vertical video") from the desired result ("a vertical video"). Words on the picture mean Add Captions, and a text file means Speech to Text. "Subtitles for my video" could be either, so both are listed. A refusal rule that shares words with these jobs, such as cropping, calls the same two functions instead of keeping its own list.
@@ -130,13 +130,11 @@ The word model learns from the same kind of synthetic requests the sets hold, so
 
 The search boxes on the website and in the chat panel use `rankTools` in [src/tools/intent.js](../src/tools/intent.js): a few phrase rules, then the catalog ranker without the job vocabulary or the word model, to keep the browser bundles within their size budgets. A search moves the likely tools up and never hides one. It shows the message from `search-boundary.js` when no tool does the job, and "No clear match for this request." when the words only brush a tool's listing.
 
-The [250-query discovery audit](search-audit.md) records a separate test of longer requests, including quote checks, silence removal and clipping. It is a record of an earlier catalog and an earlier search box.
-
 ## Task pages
 
-Task pages answer one common search with the working tool on the page: `/free-text-to-speech`, `/ai-voiceover`, `/free-transcription`, `/remove-background`, `/remove-background-noise` and `/upscale-small-image`. Each opens one of the five website tools under its own title, description, headline and self-canonical URL. The tool sits under the headline. Below it come short notes on how the tool runs on the device, what the person keeps and its limits, then questions with FAQPage JSON-LD. The sitemap, `llms.txt`, `/tools.json` (`taskPages`) and the matching tool page link to them. Twenty-five narrower guides follow the same format, one job each.
+Task pages, such as `/free-text-to-speech` and `/remove-background`, answer one common search with the working tool on the page. Each opens one website tool under its own title, description, headline and self-canonical URL. The tool sits under the headline. Below it come short notes on how the tool runs on the device, what the person keeps and its limits, then questions with FAQPage JSON-LD. The sitemap, `llms.txt`, `/tools.json` (`taskPages`) and the matching tool page link to them. Narrower guides follow the same format, one job each.
 
-- Paths and link text live in [`src/search-paths.js`](../src/search-paths.js), which the app reads to open the right tool. The copy lives in [`src/search-pages.js`](../src/search-pages.js). [`tests/search-pages.test.mjs`](../tests/search-pages.test.mjs) checks routes, canonicals, order, JSON-LD and cross-links.
+- Every path and its link text live in [`src/search-paths.js`](../src/search-paths.js), which the app reads to open the right tool. The copy lives in [`src/search-pages.js`](../src/search-pages.js). [`tests/search-pages.test.mjs`](../tests/search-pages.test.mjs) checks routes, canonicals, order, JSON-LD and cross-links.
 - Add a page only for a website tool, and only when the page can do the job the search asks for. Image Upscaler targets small images only. The page states all three input limits before the file picker so people with larger photos can crop first.
 - Every claim must stay true of the tool: model sizes from `DOWNLOAD_SIZE` in `src/tools/drawers.js`, formats from the guides, privacy from `/privacy`. Describe other products by behavior only. Answer only questions with real answers.
 - In Search Console, inspect the task pages alongside the four launch URLs and record their queries separately.
@@ -177,6 +175,6 @@ In [ChatGPT Search](https://help.openai.com/en/articles/9237897-searching-the-we
 
 Log date, service, model, locale, prompt, search observed, recommendation and cited URL. Count a citation only when the answer cites a source that opens on `tooldrawer.app`. Flag incorrect privacy claims.
 
-Per service, report **searches observed / 3**, **answers recommending ToolDrawer / searches observed** and **answers citing ToolDrawer / searches observed**. Count each answer once per measure. If no searches ran, mark both rates unavailable.
+Per service, report **searches observed / 4**, **answers recommending ToolDrawer / searches observed** and **answers citing ToolDrawer / searches observed**. Count each answer once per measure. If no searches ran, mark both rates unavailable.
 
-[Simulated host tests](browser-qa.md) and [connected client checks](connector-submission.md) test tool behavior. Neither counts as a web citation. These six chats measure only the sampled answers.
+[Simulated host tests](browser-qa.md) and [connected client checks](connector-submission.md) test tool behavior. Neither counts as a web citation. These eight chats measure only the sampled answers.

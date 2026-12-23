@@ -4,7 +4,7 @@ A tool can run in five places: the website, the chat panel (the hosted MCP resou
 
 ## Run it
 
-It starts a local Worker and Chrome, so run it in a heavy-job slot with your own `QA_PORT`:
+It starts a local Worker and Chrome, so run it in a [heavy-job slot](agent-loop.md#heavy-job-slots) with your own `QA_PORT`:
 
 ```sh
 npm run parity -- --port 9371                          # every case on every surface

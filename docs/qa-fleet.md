@@ -63,10 +63,10 @@ Use the [QA dashboard](https://us.posthog.com/project/817129/dashboard/2526361) 
 | Target | Tests | What the result proves |
 | --- | --- | --- |
 | M5 macOS arm64 | Hourly installed CLI, local MCP, offline speech and transcript, PNG, diagnostic suppression, live hosted Cutout probe | Local outputs and a real server response. The probe requests a card without operating it. |
-| M1 Linux arm64 | Hourly checks of the two installed versions and a hosted Redact probe. Daily local MCP and offline Chromium tests | Linux behavior with local assets, including PDF redaction and transcription. |
+| M1 Linux arm64 | Hourly checks of the two installed versions and one hosted call. Daily local MCP and offline Chromium tests | Linux behavior with local assets, including transcription. |
 | M5 Chrome | Nightly full sweep on a loopback Worker, plus quick browser and package regressions daily or on revision changes | Real browser interactions and generated files. Panel tests simulate host messages, permissions, saves and downloads. |
 | Local HTTP MCP | One named call and one open_tool call per catalog tool, plus find_tool | Discovery and routing on the tested revision. Browser tests check the resulting workflows separately. |
-| Local stdio MCP | Speech, transcription, cleanup, cutout, OCR, redaction, pasted captions, image conversion and image information | SDK requests and output assertions. No live YouTube lookup. |
+| Local stdio MCP | Each local tool and `run_batch` | SDK requests and output assertions. The video tools run only where Chrome can save MP4. |
 | Production audit | Selected website and simulated card journeys with the audit header | Compare every recorded UUID with the deployed collector's PostHog rows. A browser download attempt alone cannot attest to a file on disk. |
 | Signed-in clients and physical phones | Separate [device QA](device-qa.md) and [host acceptance](host-acceptance.md) | Never infer client policy, actual sound, background playback or persistent storage from a desktop viewport. |
 

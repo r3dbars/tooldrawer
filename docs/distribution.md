@@ -163,7 +163,7 @@ Use these website links. Only the website link carries the label; the remote MCP
 | Where | Website link |
 | --- | --- |
 | Glama | `https://tooldrawer.app/?via=glama` |
-| Official MCP Registry (`websiteUrl`) | `https://tooldrawer.app/?via=mcp_registry` |
+| Official MCP Registry (`websiteUrl`) | `https://tooldrawer.app`, with no label. `tests/server-manifest.test.mjs` pins the plain address |
 | awesome-remote-mcp-servers | `https://tooldrawer.app/?via=awesome_remote` |
 | awesome-mcp-servers | `https://tooldrawer.app/?via=awesome_mcp` |
 | Docker MCP Catalog | `https://tooldrawer.app/?via=docker` |
