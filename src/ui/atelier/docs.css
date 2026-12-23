@@ -200,11 +200,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .content .codebox,
-  .content .codebox::before,
-  .content .copy {
-    transition: none;
-  }
   .content .copy:active {
     scale: none;
   }

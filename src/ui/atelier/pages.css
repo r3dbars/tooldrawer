@@ -12,23 +12,10 @@
   --highlight: #ffcf3940;
   --page: 700px;
   --pad: 32px;
-  /* Remap the shell's palette so untouched rules fall back to monochrome. */
-  --paper: var(--bg);
-  --surface: var(--bg);
-  --well: var(--panel);
-  --pill: var(--panel);
-  --ink: var(--fg);
-  --soft: var(--fg);
-  --mute: var(--dim);
-  --violet: var(--fg);
-  --violet-hi: var(--fg);
-  --violet-deep: var(--fg);
-  --violet-ink: var(--fg);
-  --signal: var(--gold);
-  --accent: var(--gold);
-  --line-strong: var(--line);
-  --sans: Inter, system-ui, sans-serif;
   --gutter: var(--pad);
+  /* The diagnostics viewer reads the names the tool pages use. */
+  --mute: var(--dim);
+  --sans: Inter, system-ui, sans-serif;
 }
 html {
   background: var(--bg);
@@ -128,7 +115,6 @@ a:hover {
   padding-block: 28px 0;
 }
 .eyebrow,
-.tag,
 .meta {
   font: 500 13px/1.45 Inter, system-ui, sans-serif;
   letter-spacing: -0.005em;
@@ -366,7 +352,6 @@ code {
   }
   .nav a {
     font-size: 14px;
-    min-height: 40px;
   }
 }
 @media (max-width: 639px) {
@@ -461,5 +446,4 @@ p code {
   --pv-line: var(--line);
   --pv-panel: var(--panel);
   --pv-hover: var(--hover);
-  --pv-highlight: var(--highlight);
 }
