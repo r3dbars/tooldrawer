@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // `npm run qa:required`: the browser runs a release needs. Every tool does one real job on the
-// website and one in a simulated chat panel, and each run checks the file it saved. The tests are
+// website and one in a simulated chat panel, and that run checks the file it saved. Text to Speech
+// has more runs, for cancelling, changing voice, early playback and losing the GPU. The tests are
 // the ones tagged @required in tests/qa; this runs them, prints a line per tool and surface, and
 // writes `qa-required` scores for the release gate (docs/agent-loop.md, "Release gate").
 //
