@@ -2,7 +2,8 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
@@ -167,6 +168,29 @@ test("a proof that blocks the event loop is killed on timeout, along with what i
   const pid = Number(readFileSync(join(s.outBase, readdirSync(s.outBase)[0], "hang", "grandchild.pid"), "utf8"));
   await new Promise(r => setTimeout(r, 300));
   assert.throws(() => process.kill(pid, 0), "the proof's own child process is still running");
+});
+
+for (const [how, status] of [["the time limit", 1], ["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) test(`${how} ends a browser proof and its local server, starts no other proof and frees the slot`, async () => {
+  const s = setup({ browser: `import { spawnSync } from "node:child_process";
+    export const proof = { id: "browser", title: "browser", needs: ["slot"], async run(ctx) { spawnSync(process.execPath, ["runner.mjs"], { cwd: ctx.root, stdio: "inherit" }); } };`,
+    next: `export const proof = { id: "next", title: "next", async run() { console.log("next runs"); } };` });
+  // Like Playwright: it starts its server in a process group of its own and closes it on SIGINT only.
+  writeFileSync(join(s.repo, "runner.mjs"), `import { spawn } from "node:child_process";
+    const server = spawn(process.execPath, ["-e", "console.log('server ' + process.pid); setTimeout(() => {}, 30000)"], { stdio: "inherit", detached: true });
+    process.on("SIGINT", () => { server.kill(); process.exit(); });`);
+  const args = status === 1 ? ["--only", "browser", "--timeout-min", "0.03"] : [];
+  const run = spawn(process.execPath, ["--input-type=module", "-e", `import { main } from ${JSON.stringify(RUN)};
+    process.exitCode = await main(${JSON.stringify(args)}, { proofDir: ${JSON.stringify(s.proofDir)}, outBase: ${JSON.stringify(s.outBase)}, root: ${JSON.stringify(s.repo)} });`],
+  { env: { ...process.env, TOOLDRAWER_SLOT_HOME: s.base, TOOLDRAWER_LOOP_HOME: s.home } });
+  let out = "", server, started;
+  run.stderr.on("data", d => { out += d; if (!server && (server = Number(out.match(/server (\d+)/)?.[1]))) { started = Date.now(); if (status !== 1) run.kill(how); } });
+  const [code] = await once(run, "close");
+  assert.equal(code, status, out);
+  assert.ok(Date.now() - started < 15000, "the runner waited for the server's own end");
+  assert.doesNotMatch(out, /next runs/);
+  assert.deepEqual(readdirSync(join(s.base, "locks")), [], "slot still held");
+  await new Promise(r => setTimeout(r, 300));
+  assert.throws(() => process.kill(server, 0), "the local server is still running");
 });
 
 test("a proof's console output does not corrupt --json on stdout", () => {

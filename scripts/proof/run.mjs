@@ -17,6 +17,7 @@ import { join, dirname, resolve, extname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import os from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { readArgs } from "../args.mjs";
 import { validateProof, verdict, check } from "./contract.mjs";
 import { loopHome } from "../loop/history.mjs";
@@ -97,13 +98,21 @@ export function dropScratch(dir, root = ROOT) {
 
 // Cleanups for the slot, the child and the scratch worktree, run if the runner itself is stopped.
 const live = new Set();
-function onSignal(sig) {
-  for (const f of [...live].reverse()) { try { f(); } catch {} }
-  process.exit(sig === "SIGINT" ? 130 : 143);
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+let stopping = false;
+async function onSignal(sig) {
+  stopping = true;
+  for (const f of [...live].reverse()) { try { await f(); } catch {} }
+  process.exit(128 + os.constants.signals[sig]);
 }
 
-function killGroup(child, sig) {
-  try { process.kill(-child.pid, sig); } catch {}
+// Ends whatever still runs in the child's process group. SIGINT goes first: on any other signal Playwright ends
+// and leaves its local server running. What is still there after ten seconds is killed.
+async function endGroup(child) {
+  const signal = sig => { try { return process.kill(-child.pid, sig); } catch { return false; } };
+  signal("SIGINT");
+  for (const end = Date.now() + 10000; signal(0) && Date.now() < end;) await delay(100);
+  signal("SIGKILL");
 }
 
 function runChild(p, { root, outDir, mutation, timeoutMs, log }) {
@@ -113,7 +122,9 @@ function runChild(p, { root, outDir, mutation, timeoutMs, log }) {
   return new Promise(done => {
     // detached: the child leads its own process group, so a kill reaches whatever it spawned.
     const child = spawn(process.execPath, [CHILD, job], { cwd: root, env: process.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    const stop = () => { killGroup(child, "SIGTERM"); setTimeout(() => killGroup(child, "SIGKILL"), 3000).unref(); };
+    // Only once: a later SIGINT ends Playwright before it has closed its server.
+    let ended;
+    const stop = () => ended ??= endGroup(child);
     live.add(stop);
     let timedOut = false;
     const forward = buf => { for (const l of String(buf).split("\n")) if (l.trim()) log(l.startsWith("    ") ? l : "    " + l); };
@@ -121,11 +132,12 @@ function runChild(p, { root, outDir, mutation, timeoutMs, log }) {
     child.stderr.on("data", forward);
     const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     child.on("error", e => { clearTimeout(timer); live.delete(stop); done({ error: "could not start the proof: " + e.message }); });
-    child.on("close", code => {
+    child.on("close", async code => {
       clearTimeout(timer);
-      live.delete(stop);
       // Stop anything the proof left running in its group: servers, browsers, sleeping scripts.
-      killGroup(child, "SIGTERM");
+      await stop();
+      if (stopping) return; // onSignal ends this process, and no other proof may start before that.
+      live.delete(stop);
       if (timedOut) return done({ error: "Timed out after " + +(timeoutMs / 60000).toFixed(2) + " min" });
       let out = null;
       try { out = JSON.parse(readFileSync(resultFile, "utf8")); } catch {}
@@ -273,9 +285,9 @@ export async function main(argv = process.argv.slice(2), { log = console.error, 
   const stuck = chosen.filter(p => host !== "local" && (p.needs || []).some(n => n === "iphone" || n === "keychain"));
   if (stuck.length) { log("Host " + host + " cannot run " + stuck.map(p => p.id + " (needs " + p.needs.join(", ") + ")").join(", ") + ": only this Mac has the phone and the Keychain."); return 2; }
 
-  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, onSignal);
+  for (const sig of SIGNALS) process.on(sig, onSignal);
   try { return await runAll(o, proofs, chosen, { log, outBase, root }); }
-  finally { for (const sig of ["SIGINT", "SIGTERM"]) process.off(sig, onSignal); }
+  finally { for (const sig of SIGNALS) process.off(sig, onSignal); }
 }
 
 async function runAll(o, proofs, chosen, { log, outBase, root }) {
