@@ -3,10 +3,7 @@
 // the repro, the fast check and a score comparison, and open a pull request for the owner only when
 // the comparison says keep. It never merges.
 //
-//   npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
-//     [--score "<command>"]... [--port 9116] [--model claude-opus-5-5] [--max-turns 60]
-//     [--timeout-min 40] [--step-timeout-min 30] [--repeat 1] [--target <check>/<metric>] [--max-budget-usd 25]
-//     [--agent-cmd <executable>] [--min-gain 0.002] [--guard <target-id>] [--no-pr] [--no-slot] [--json]
+//   npm run loop:fix -- <finding-id>      USAGE below lists the options and their defaults
 //
 // --guard names a hill-climb target (scripts/loop/targets.mjs) whose held-out guards gate the fix; a
 // score target's ledger entry names one by itself (target_id). Its guard paths are sealed from the
@@ -31,6 +28,7 @@ import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readd
 import { dirname, join, resolve } from "node:path";
 import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { guardArgs, refuse } from "../args.mjs";
 import { LABEL } from "./contracts.mjs";
 import { loopHome, saveFromDist } from "./history.mjs";
 import { interruptRun, listRuns, updateState, writeJson } from "./runs.mjs";
@@ -810,6 +808,11 @@ export function prBody(s) {
 
 // ---- CLI ----
 
+const USAGE = `Usage: npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
+  [--score "<command>"]... [--port 9116] [--model ${DEFAULT_MODEL}] [--max-turns 60]
+  [--timeout-min 40] [--step-timeout-min 30] [--repeat 1] [--target <check>/<metric>] [--max-budget-usd 25]
+  [--agent-cmd <executable>] [--min-gain ${MIN_TARGET_GAIN}] [--guard <target-id>] [--no-pr] [--no-slot] [--json]`;
+
 export function parseArgs(argv) {
   const o = { extraScores: [], pr: true, json: false };
   const val = (i, a) => { if (argv[i] === undefined) throw Error(a + " needs a value"); return argv[i]; };
@@ -906,11 +909,9 @@ export function supervise(argv, { json = false, home = loopHome(), ledger = ledg
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  guardArgs("loop:fix", USAGE);
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:fix -- <finding-id> [--base origin/dev] [--repro \"npm run ...\"] [--score \"<cmd>\"] [--guard <target-id>] [--port N] [--no-pr] [--no-slot] [--json]");
-    process.exit(EXIT.broken);
-  }
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) { refuse(e.message, USAGE); }
   if (process.env.LOOP_FIX_WORKER !== "1") process.exit(await supervise(process.argv.slice(2), { json: o.json }));
   try {
     const r = runFix({ ...o, log: o.json ? () => {} : m => console.log("loop:fix " + m) });

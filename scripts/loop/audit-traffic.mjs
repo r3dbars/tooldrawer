@@ -1,9 +1,7 @@
 // Audit traffic: realistic synthetic sessions, every one marked audit with one QA run id, under a
 // polite fixed budget. The field side of the loop gets cohort data without waiting for real use.
 //
-//   npm run loop:audit-traffic -- [--sessions 40] [--seed 7] [--mix mcp=34,site=4,browser=2]
-//       [--target local | http://127.0.0.1:<port>] [--fault mcp-error:<tool>[:share]]
-//       [--rps 2] [--max-mb 25] [--max-minutes 10] [--qa-run <id>] [--dry-run] [--json]
+//   npm run loop:audit-traffic      USAGE below lists the options and their defaults
 //
 // The default target is a local Worker this command starts itself (scripts/loop/audit-worker.js)
 // with a loopback telemetry sink, so every event the collector accepts is written to
@@ -20,6 +18,7 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
+import { guardArgs, refuse } from "../args.mjs";
 import { qaRunHeaders, qaRunUrl } from "./qa-run.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { loopHome } from "./history.mjs";
@@ -460,14 +459,16 @@ export async function run(o, { log = console.error } = {}) {
   return receipt;
 }
 
+const USAGE = `Usage: npm run loop:audit-traffic -- [--sessions ${DEFAULTS.sessions}] [--seed ${DEFAULTS.seed}] [--mix mcp=34,site=4,browser=2]
+  [--target local | http://127.0.0.1:<port>] [--fault mcp-error:<tool>[:share]] [--rps ${DEFAULTS.rps}] [--max-mb ${DEFAULTS.mb}]
+  [--max-minutes ${DEFAULTS.minutes}] [--qa-run <id>] [--slot-held] [--dry-run] [--json]`;
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  guardArgs("loop:audit-traffic", USAGE);
   // Stop at once on Ctrl-C or SIGTERM; exit hooks stop the local Worker and free the slot.
   for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { console.error("loop:audit-traffic: stopped by " + sig); process.exit(130); });
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:audit-traffic -- [--sessions N] [--seed S] [--mix mcp=34,site=4,browser=2] [--target local|<loopback url>] [--fault mcp-error:<tool>[:share]] [--rps 2] [--max-mb 25] [--max-minutes 10] [--qa-run ID] [--slot-held] [--dry-run] [--json]");
-    process.exit(2);
-  }
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) { refuse(e.message, USAGE); }
   try {
     const r = await run(o);
     if (o.json) console.log(JSON.stringify(r, null, 2));

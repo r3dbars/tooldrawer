@@ -90,7 +90,8 @@ test("a flag that npm kept for itself is named, but only for the command npm sta
   for (const [name, args, env, flag] of [["models", [], { npm_config_verify: "true" }, "verify"],
     ["loop:auto", ["--run"], { npm_config_max_budget_usd: "1" }, "max-budget-usd"],
     ["loop:auto", ["--run"], { npm_config_pr: "" }, "no-pr"], ["proof", [], { npm_config_list: "true" }, "list"],
-    ["score:candidate", [], { npm_config_dry_run: "true" }, "dry-run"]]) {
+    ["score:candidate", [], { npm_config_dry_run: "true" }, "dry-run"], ["loop:fix", ["some-finding"], { npm_config_pr: "" }, "no-pr"],
+    ["loop:audit-traffic", [], { npm_config_dry_run: "true" }, "dry-run"], ["qa:fleet", [], { npm_config_dry_run: "true" }, "dry-run"]]) {
     const { code, stderr, tried } = await run([fileOf(name), ...args], { npm_lifecycle_event: name, ...env });
     assert.deepEqual([code, tried, stderr.split("\n").at(-1)],
       [2, [], `npm kept --${flag} for itself. Put -- before it: npm run ${name} -- --${flag}`]);
