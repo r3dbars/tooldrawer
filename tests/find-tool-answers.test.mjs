@@ -22,6 +22,18 @@ async function call(name, args, path = "/mcp") {
 const find = (query, path) => call("find_tool", { query }, path);
 const open = (tool_id, path) => call("open_tool", { tool_id }, path);
 
+test("the Claude speech fallback explains that its browser link starts empty", async () => {
+  const args = { text: "The kite is on the hill.", voice: "bf_emma" };
+  const result = await call("read_aloud", args, "/mcp/claude");
+  assert.equal(result.text, args.text);
+  assert.equal(result.voice, args.voice);
+  assert.equal(result.webUrl, "https://tooldrawer.app/claude/voice");
+  assert.match(result.note, /paste the script again.*voice/i);
+  const regular = await call("read_aloud", args);
+  assert.doesNotMatch(regular.note, /paste the script again/i);
+  assert.equal(new URLSearchParams(new URL(regular.webUrl).hash.slice(1)).get("text"), args.text);
+});
+
 for (const path of ["/mcp", "/mcp/claude"]) {
   test(`${path}: distinguish an English transcript from speaker labels or other languages`, async () => {
     for (const [query, reason] of [

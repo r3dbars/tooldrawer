@@ -245,7 +245,7 @@ const CALLABLE_TOOLS = [
     name: "open_tool",
     title: "Open a ToolDrawer Tool",
     description:
-      "Open one ToolDrawer tool panel by tool_id, such as voice, transcribe, cutout, clean-audio or upscale, or the library with home, and return its webUrl. Use it to browse, or with voice for a private script; not when a direct call fits. For a script in chat use read_aloud. To search by task use find_tool. Nothing runs until the user acts in the panel; files stay on the device. Text passed here reaches the server. Unknown IDs return suggestions.",
+      "Open one ToolDrawer tool panel by tool_id, such as voice, transcribe, cutout, clean-audio or upscale, or the library with home, and return its webUrl. Use it to browse, or with voice for a private script; not when a direct call fits. For a script in chat use read_aloud. To search by task or check an unknown ID use find_tool. Nothing runs until the user acts in the panel. Files stay on the device. Text passed here reaches the server.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -675,16 +675,19 @@ function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
     const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
-    const webUrl = buildVoiceWebUrl(origin, text, voice);
+    const webUrl = focused ? origin + "/claude/voice" : buildVoiceWebUrl(origin, text, voice);
     const hasText = text.trim().length > 0;
+    const handoff = !hasText || webUrl.includes("#") ? ""
+      : focused ? " Paste the script again in the browser and select the voice."
+      : " Paste the script again in the browser.";
     const localCli = localCliFor("voice", focused);
     return {
       tab: "voice",
       text,
       voice,
-      webUrl: focused ? origin + "/claude/voice" : webUrl,
+      webUrl,
       ...(localCli ? { localCli } : {}),
-      note: `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${hasText && webUrl.indexOf("#") === -1 ? " Paste the script again in the browser." : ""}${localCli ? LOCAL_CLI_NOTE : ""}`,
+      note: `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${handoff}${localCli ? LOCAL_CLI_NOTE : ""}`,
     };
   }
 
