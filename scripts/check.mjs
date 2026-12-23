@@ -30,7 +30,16 @@ async function freeHost() {
 
 // Run every step in cwd. Returns the step runner so the caller can score it even after a throw.
 export async function runSteps(steps, { cwd = process.cwd() } = {}) {
-  const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit", cwd });
+  // Never blocks this process: a check that does not see Ctrl-C saves the step it cut short as failed.
+  const run = async (cmd, ...args) => {
+    const child = spawn(cmd, args, { stdio: "inherit", cwd });
+    const kill = () => child.kill();
+    process.once("exit", kill);
+    const [code] = await once(child, "exit").finally(() => process.off("exit", kill));
+    if (code === 0) return;
+    await delay(100); // Ctrl-C ends the step too, sometimes before this process has seen it.
+    throw Error("Command failed: " + [cmd, ...args].join(" "));
+  };
   const step = steps.step;
   if (!existsSync(wrangler)) throw new Error("wrangler is missing from node_modules. Run npm ci.");
   // build:ui uses bun from PATH. CI installs the version in .bun-version.
@@ -47,9 +56,9 @@ export async function runSteps(steps, { cwd = process.cwd() } = {}) {
   await step("sync-cli", () => run("node", "scripts/sync-cli-shared.mjs", "--check"));
   await step("package-tests", () => run("npm", "test", "--prefix", "packages/tooldrawer"));
   await step("search-model", () => run("node", "scripts/build-search-model.mjs", "--check"));
-  await step("discovery", () => {
+  await step("discovery", async () => {
     for (const set of Object.keys(DISCOVERY_SETS))
-      run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set);
+      await run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set);
   });
   await step("metrics-smoke", () => run("node", "tests/metrics-smoke.mjs"));
   await step("wrangler-dry-run", () => run("npm", "run", "check:worker"));
@@ -118,7 +127,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
 
 The full gate, several minutes: ${STEPS.join(", ")}.
 Deploys nothing. Scores go to dist/scores and the score store. While editing, use npm run check:fast.`);
-  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
+    console.error(`check stopped by ${signal}. No score was saved.`);
+    process.exit(1);
+  });
   try { await runCheck(); } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

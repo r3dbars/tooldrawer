@@ -5,7 +5,8 @@
 // Adding a gate to GATES fails this file until it has a proof in PROOFS below.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -67,6 +68,30 @@ test("a check whose scores cannot be saved still reports its own result", async 
   assert.equal(lines.at(-1), "check passed: 16 of 16 steps.");
   await assert.rejects(runCheck({ ...opts, body: async steps => { await steps.step("build-ui", () => {}); throw Error("no free port"); } }), /no free port/);
   assert.match(lines.at(-1), /^check FAILED: 1 of 16 steps passed/, "an error between two steps is not a pass");
+});
+
+test("a check that is stopped saves no score and ends the step it was running", async () => {
+  // A checkout whose first step does not end by itself.
+  const cwd = tmp(), sh = (...args) => assert.equal(spawnSync("git", args, { cwd }).status, 0);
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "build:ui": "node step.mjs" } }));
+  writeFileSync(join(cwd, "step.mjs"), 'console.log("step runs"); setTimeout(() => {}, 30000);');
+  sh("init", "-q");
+  sh("add", ".");
+  sh("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  // Ctrl-C reaches every process of the group, kill only the one it names.
+  await Promise.all([["SIGINT", "group"], ["SIGTERM", "group"], ["SIGTERM", "check"], ["SIGHUP", "check"]].map(async ([signal, target]) => {
+    const home = tmp(), name = signal + " to the " + target;
+    const run = spawn(process.execPath, [join(ROOT, "scripts/check.mjs")], { cwd, detached: true, env: { ...process.env, TOOLDRAWER_LOOP_HOME: home, TOOLDRAWER_SCORES_DIR: join(home, "dist") } });
+    let out = "", sent = 0;
+    run.stdout.on("data", d => { out += d; if (!sent && /step runs/.test(out)) { sent = Date.now(); process.kill(target === "group" ? -run.pid : run.pid, signal); } });
+    run.stderr.on("data", d => { out += d; });
+    // The output closes when the last process that can write to it is gone, the step included.
+    const [code] = await once(run, "close");
+    assert.equal(code, 1, name + "\n" + out);
+    assert.ok(Date.now() - sent < 15000, name + ": the step went on");
+    assert.equal([join(home, "dist"), join(home, "scores")].flatMap(readDir).length, 0, name + ": the stopped check was saved as a failed one");
+    assert.match(out, new RegExp(`check stopped by ${signal}\\. No score was saved\\.`), name);
+  }));
 });
 
 const checks = (rs, id) => rs.every(r => gateFor(id).checks.some(p => p.endsWith("*") ? r.check.startsWith(p.slice(0, -1)) : r.check === p));
