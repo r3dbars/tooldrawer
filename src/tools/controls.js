@@ -37,19 +37,21 @@ export function line(...children) {
 // Keep the safe action first. Native confirm is often blocked in chat, and
 // switching tools closes this kind of dialog without discarding anything.
 export function editGuard(id) {
-  let asking = false;
+  let active;
   return function ask(prompt, go, replaceLabel = "Discard edits") {
-    if (asking) return;
-    asking = true;
+    // Escape clears .open immediately. Its close event can arrive after
+    // the next file selection, so it must not block or clear a new prompt.
+    if (active?.open) return;
     const dialog = el("dialog", "host-save"), content = el("div", "studio"),
       message = el("div", "note", prompt);
+    active = dialog;
     dialog.setAttribute("aria-label", "Unsaved edits");
     message.id = id + "-unsaved";
     dialog.setAttribute("aria-describedby", message.id);
     content.append(message, line(button("Keep editing", () => dialog.close()), button(replaceLabel, () => dialog.close("discard"))));
     dialog.append(content);
     dialog.addEventListener("close", () => {
-      asking = false;
+      if (active === dialog) active = null;
       dialog.remove();
       if (dialog.returnValue === "discard") go();
     }, { once: true });
