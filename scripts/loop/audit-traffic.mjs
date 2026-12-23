@@ -24,7 +24,7 @@ import { qaRunHeaders, qaRunUrl } from "./qa-run.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { hostedMcpOmits } from "../../src/edition.js";
 import { loopHome } from "./history.mjs";
-import { acquireSlot } from "./slots.mjs";
+import { acquireSlot, waitingFor } from "./slots.mjs";
 
 export const PRODUCTION = "https://tooldrawer.app";
 // Hard caps. A request above one is refused, never clamped, so a typo cannot multiply load.
@@ -354,7 +354,7 @@ export function startSink(port, file) {
 // home being $TOOLDRAWER_LOOP_HOME or ~/.local/share/tooldrawer-loop.
 export async function takeSlot(owner, { home = loopHome(), timeoutMs = 60 * 60000, pollMs = 15000, log = () => {} } = {}) {
   try {
-    return await acquireSlot({ owner, home, timeoutMs, pollMs, onWait: () => log("All heavy-job slots are taken; waiting.") });
+    return await acquireSlot({ owner, home, timeoutMs, pollMs, onWait: slots => log(waitingFor(slots)) });
   } catch (e) {
     if (e.code === "SLOT_TIMEOUT") throw Error("No heavy-job slot free");
     throw e;

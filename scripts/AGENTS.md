@@ -26,4 +26,6 @@ Heavy ones also need [a slot](../docs/agent-loop.md#heavy-job-slots).
 
 ## Tests
 
+A new command reads its flags with `readArgs()` from `args.mjs` before it does any work, so `--help` and a typo are safe. `tests/command-help.test.mjs` checks the `npm run` commands.
+
 `npm run check:fast -- --direct` finds the tests for a script. `check.mjs` and `check-fast.mjs` each keep their own list of steps, so change both.

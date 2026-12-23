@@ -34,7 +34,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { LABEL } from "./contracts.mjs";
 import { loopHome, saveFromDist } from "./history.mjs";
 import { interruptRun, listRuns, updateState, writeJson } from "./runs.mjs";
-import { acquireSlotSync } from "./slots.mjs";
+import { acquireSlotSync, waitingFor } from "./slots.mjs";
 import { COMMAND } from "./triage.mjs";
 import { ledgerPath, readLedger, recordFixRun } from "./ledger.mjs";
 import { groupScores, SPREAD_K } from "./score-cli.mjs";
@@ -69,7 +69,7 @@ export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/discovery-sets
 // The agent's environment names its sealed paths; check:fast reads it (scripts/check-fast.mjs).
 export const SEALED_ENV = "LOOP_FIX_SEALED";
 const TEXT_OUTPUT_TEST = "tests/loop-text-output.test.mjs";
-export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
+export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", "scripts/args.mjs", ".github/", ".claude/",
   "package.json", "package-lock.json", ...MEASURE_PATHS];
 
 // ---- The fixer's permission set ----
@@ -519,7 +519,7 @@ export function runFix(opts, deps = defaultDeps()) {
     stage("slot");
     try {
       held = (deps.acquireSlot || acquireSlotSync)({ owner: `loop:fix ${id}`, home,
-        onWait: slots => say("all heavy-job slots are taken; waiting (" + slots.map(s => s.owner ?? "slot-" + s.slot).join(", ") + ")") });
+        onWait: slots => say(waitingFor(slots)) });
     } catch (e) { return broken("slot", e.message); }
     say(`slot-${held.slot}`);
   }

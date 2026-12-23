@@ -81,8 +81,8 @@ export const BUDGETS = [
 // Budgets with a non-zero tolerance that no measurement backs yet, each with the reason and the
 // command that would measure it. Shrink this list; never grow it without a reason.
 export const UNMEASURED = [
-  { why: "False use at most 5% on can't-do tasks", reason: "Real agent trials cost credits; five repeats need the owner's OK", measure: "npm run agents:trial (5 runs at one commit), then npm run score -- noise build" },
-  { why: "Agent runs vary; five points either way is noise", reason: "Real agent trials cost credits; five repeats need the owner's OK", measure: "npm run agents:trial (5 runs at one commit), then npm run score -- noise build" },
+  { why: "False use at most 5% on can't-do tasks", reason: "Real agent trials cost credits; five repeats need the owner's OK", measure: "npm run agents:trial -- --setups claude-remote,claude-local,claude-cli (5 runs at one commit), then npm run score -- noise build" },
+  { why: "Agent runs vary; five points either way is noise", reason: "Real agent trials cost credits; five repeats need the owner's OK", measure: "npm run agents:trial -- --setups claude-remote,claude-local,claude-cli (5 runs at one commit), then npm run score -- noise build" },
 ];
 
 // A swap candidate must cut median first time, repeat time or cold bytes by at least this much.
