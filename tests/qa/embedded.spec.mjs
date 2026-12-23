@@ -982,6 +982,21 @@ test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser t
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
+// A dark device reaches the panel by itself, whether or not the host sends a theme.
+test("@mcp @visual every chat panel keeps the neutral dark colors on a dark device", async ({ page, request }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await connect(page, request);
+  const frame = page.frameLocator("iframe");
+  for (const [name, id, , , args = {}] of calls) {
+    const result = await rpc(request, "tools/call", { name, arguments: args });
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    await expect(frame.getByRole("main")).toHaveAttribute("data-panel", id);
+    await expect(frame.locator("#app"), name).toHaveCSS("background-color", "rgb(11, 11, 12)");
+  }
+});
+
 async function restrictedVoice(page, request, frames, opaque = false, host = "Restricted") {
   // The engine's real CSP forbids the QA cache's loopback redirect.
   // Keep that policy intact and exercise the real verified model host.

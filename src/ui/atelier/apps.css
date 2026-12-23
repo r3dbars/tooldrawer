@@ -1,4 +1,4 @@
-/* Standalone tool pages only. Keep the panel layout and touch targets from the app. */
+/* Tool pages and the chat panel. The build renames .standalone to .td-theme for chat. Keep the panel layout and touch targets from the app. */
 @media screen {
   html[data-theme="light"] body.standalone {
     color-scheme: light;
