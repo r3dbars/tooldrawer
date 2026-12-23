@@ -3,6 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setHostSave } from "../src/tools/controls.js";
+// Named here so that `npm run check:fast -- --direct` picks this file for a change in voice.js.
+import { KOKORO_VOICES } from "../src/tools/voice.js";
 import { TakeCache } from "../src/tools/voice-takes.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
@@ -113,12 +115,13 @@ test("sentences reused in another order are cut at their exact ends", async t =>
   assert.equal(page.asked.length, 3);
 });
 
-test("another voice speaks every sentence itself", async t => {
+test("each voice in the picker speaks every sentence itself", async t => {
   const page = open(t);
   page.tool.applyInput({ text: "The first line. The second line." });
-  await page.play();
-  page.pick("George");
-  assert.deepEqual(await page.saved(), ["bm_george: The first line.", "bm_george: The second line."]);
+  for (const { id, name } of KOKORO_VOICES) {
+    page.pick(name);
+    assert.deepEqual(await page.saved(), [`${id}: The first line.`, `${id}: The second line.`]);
+  }
 });
 
 test("speech made early in one voice is never used in another", async t => {
