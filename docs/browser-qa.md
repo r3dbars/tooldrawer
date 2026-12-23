@@ -23,7 +23,7 @@ npm run qa -- --grep "@connect"
 npm run qa -- --grep "switch samples" --headed --debug
 ```
 
-Other tags include `@site`, `@telemetry`, `@coverage`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command runs the `STEPS` in [check.mjs](../scripts/check.mjs), the last of them against a local Worker. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
+Other tags include `@site`, `@telemetry`, `@coverage`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:24`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command runs the `STEPS` in [check.mjs](../scripts/check.mjs), the last of them against a local Worker. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
 [tests/AGENTS.md](../tests/AGENTS.md) says what each folder under `tests/` holds and what runs it.
 
@@ -33,7 +33,7 @@ The browser config runs one worker, no retries, and fails on `test.only`. A pass
 
 ## The required set
 
-Run `npm run qa:required` before a release and after any change to a tool, the panel or the shared kit. It takes a few minutes and runs the tests tagged `@required`: each tool does one real job on the website and one in a simulated chat panel, with its own sample and model, and the test checks the file it saved. Text to Speech has four more, for what can go wrong while it speaks: a cancel, a new voice, a script that plays while it is still being made and a graphics card that fails. The command prints one line per tool and surface and fails when a tool has no run, or one that failed or was skipped. Give it a `QA_PORT` and a heavy-job slot like any other browser run.
+Run `npm run qa:required` before a release and after any change to a tool, the panel or the shared kit. It takes a few minutes and runs the tests tagged `@required`: each tool does one real job on the website and one in a simulated chat panel, with its own sample and model, and the test checks the file it saved. Text to Speech has four more, for what can go wrong while it speaks: a cancel, a new voice, a script that plays while it is still being made and a graphics card that fails. The command prints one line per tool and surface and fails when a tool has no run, or one that failed or was skipped. Give it a `QA_PORT` and a heavy-job slot like any other browser run. It fetches about 2.3 GB of models each time, unless you ran `npm run models -- --cache` once and set `QA_MODEL_CACHE=1`.
 
 `npm run release` refuses a commit without these scores, and `npm run score:candidate` makes them ([release gate](agent-loop.md#release-gate)). `npm run check` does not run a browser. A new tool needs a `@required` test on both surfaces; `tests/qa-required.test.mjs` names the one that is missing.
 
@@ -93,7 +93,7 @@ ToolDrawer stores public model files in the current browser storage partition. V
 
 ## Check an interruption or a mobile complaint
 
-Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the same local server and reports as the other browser tests. Add `--grep` and one of the patterns below to narrow a run.
+Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the same local server and reports as the other browser tests. For one report, leave out the folder and use its pattern: `npm run qa -- --grep "<pattern>"`. Some of those tests are in other folders.
 
 | Report | Pattern | What to inspect |
 | --- | --- | --- |
@@ -150,13 +150,13 @@ printf '%s\n' 'The price is $3.50. Read this twice.' > /tmp/td-example.txt
 QA_TEXT_FILE=/tmp/td-example.txt QA_WIDTH=390 QA_VOICE=Emma QA_SPEED=1.25 npm run qa -- --grep @repro
 ```
 
-Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Text to Speech tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](architecture.md#why-a-sample-can-play-so-quickly). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
+Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Text to Speech tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](model-benchmarks.md#what-a-person-waits-for-on-the-website). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
 
 ## Audio tools end to end
 
 `npm run qa -- e2e-audio.spec.mjs` runs Text to Speech, Speech to Text and Clean Audio on the website and in a simulated chat card. Each test checks the saved file, presses every control in that tool's catalog and passes each report batch through the real collector in memory. It checks basic reports by default, the first value, start and finish pairs, forced failures, the off switches, GPC and DNT, and that no typed text or filename leaves the page.
 
-To repeat the flows as audit probes against production, run `E2E_PROD=1 E2E_AUDIT_LOG=<file outside the repo> npx playwright test --config=tests/qa/e2e-prod.config.mjs e2e-audio.spec.mjs`. Then look up the logged event IDs in PostHog by `uuid` with `properties.audit_release` set to the deployed commit, or select the whole run with `node scripts/loop/qa-run.mjs --query <qa_run>`. The collector limits each address to 60 batches a minute, so parallel probes from one machine can see 429s that the page retries once. Keep runs small.
+To repeat the flows as audit probes against production, run `E2E_PROD=1 E2E_AUDIT_LOG=<file outside the repo> npx playwright test --config=tests/qa/e2e-prod.config.mjs e2e-audio.spec.mjs`. Then look up the logged event IDs in PostHog by `uuid` with `properties.audit_release` set to the deployed commit, or select the whole run with `node scripts/loop/qa-run.mjs --query <qa_run>`. The collector takes 120 batches a minute from one page or card and 300 from one address, so parallel probes from one machine can see 429s that the page retries once. Keep runs small.
 
 ## Review the evidence
 
@@ -178,7 +178,7 @@ For the per-host acceptance matrix, see [ToolDrawer inside Claude and ChatGPT](h
 
 Run `npm run qa:lab` with the same prerequisites as the full browser suite. It runs every test tagged `@lab`: loading a model before a file is chosen (`early-load.spec.mjs`, by far the most), simulated chat layouts, first results and speech round trips on the CPU. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
 
-For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Linux uses X11 and Vulkan. Allow about 32 MB of download for the accelerated voice model on the first run (326 MB once decoded and cached). Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
+For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Use a Mac or a Windows computer: Text to Speech stays on the CPU on Linux, so its GPU test fails there. Allow about 32 MB of download for the accelerated voice model on the first run (326 MB once decoded and cached). Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
 
 The hardware test records adapter information, rejects software fallback, checks the engine after export, validates non-silent PCM, and transcribes the saved WAV. Inspect the Playwright attachments alongside the commit ID. A GPU pass covers speech generation only.
 

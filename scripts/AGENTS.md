@@ -9,10 +9,10 @@ Programs that people and agents start with `npm run` or `node`. Nothing in `src`
 | Changes production. Only when Justin asks | `release -- --publish <sha>` (`deploy` is the same command) and `scripts/posthog-publish.mjs --apply` |
 | Pushes to GitHub | `loop:fix`, and `loop:auto` through it. Each fix they keep becomes a branch and a pull request, unless you pass `--no-pr` |
 | Sends requests to the live site | `agents:trial`, `agents:isolation`, `qa:voice:probe`, `verify:connectors`, `tools:grade -- --url`, `host:visibility -- --simulate`, `loop:audit-traffic` with `--i-have-owner-ok`, the `scripts/qa-iphone-*.mjs` runs, `scripts/verify-client-configs.mjs`, which also installs the published npm package, and the proofs that `npm run proof -- --list` marks `production` |
-| Reads production data with the owner's keys | `telemetry:pull`, `loop:triage`, `report:channels`, `host:visibility`, `scripts/posthog-publish.mjs --check` and the proof marked `keychain` |
+| Reads production data with the owner's keys | `telemetry:pull`, `loop:triage`, `report:channels`, `host:visibility`, `scripts/posthog-publish.mjs --check`, `scripts/qa/verify-delivery.mjs` and the proof marked `keychain` |
 | Can start paid agents | `agents:trial`, `agents:organic`, `agents:isolation`, `installed-100.mjs` and `spontaneous.mjs` in `scripts/agent-trials/`, `loop:fix`, `loop:auto`, `tools:grade -- --judge` and `scripts/write-discovery-set.mjs` |
-| Downloads hundreds of MB | `models`, `bench:models`, `verify:local-package` |
-| Writes outside this checkout | `npm run check` and the `loop:` and `score:` commands keep scores, slots and the ledger in `~/.local/share/tooldrawer-loop`. Set `TOOLDRAWER_LOOP_HOME` to use another folder |
+| Downloads hundreds of MB | `models`, `bench:models`, `verify:local-package`, `qa:coverage` and the first `npm run check`. `qa:required`, and `score:candidate` through it, fetch about 2.3 GB on every run. Run `npm run models -- --cache` once and set `QA_MODEL_CACHE=1` to use the saved files |
+| Writes outside this checkout | `npm run check` and the `loop:` and `score:` commands keep scores, slots and the ledger in `~/.local/share/tooldrawer-loop`, and `proof` its receipts. Set `TOOLDRAWER_LOOP_HOME` to use another folder. The package tests keep models in `~/.cache/tooldrawer`, which `TOOLDRAWER_CACHE_DIR` moves |
 
 Heavy ones also need [a slot](../docs/agent-loop.md#heavy-job-slots).
 
