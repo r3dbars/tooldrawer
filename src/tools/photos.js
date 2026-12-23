@@ -248,7 +248,7 @@ async function enlarge(ctx, file, step) {
     show(false);
     ctx.show(...(web ? [comparison] : [line(before, after), viewport]), detail.wrap,
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
-        (web ? " px. Drag the line to compare. Zoom in and drag the photo to move around." : " px. Check fine edges and lettering at full size.")),
+        (web ? " px. Drag the line to compare. Zoom in and drag to check small text. Letters can change." : " px. Check fine edges and lettering at full size.")),
       dimensions, web ? line(saveButton) : line(zoom, saveButton));
     ctx.cleanup(() => {
       disposed = true;

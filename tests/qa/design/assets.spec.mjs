@@ -6,6 +6,9 @@ test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true
 async function openWithoutAssets(page, path) {
   const blocked = new Set();
   const models = [];
+  // Exercise manual mode here. A missing font or illustration must not
+  // start inference. stress/idle checks first-visit downloads separately.
+  await page.addInitScript(id => localStorage.setItem("td-manual-model-" + id, "1"), path.slice(1));
   await page.context().route("**/*", route => {
     const request = route.request();
     const { hostname, pathname } = new URL(request.url());

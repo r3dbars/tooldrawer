@@ -5,6 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode } from "../src/core/reasons.mjs";
 import { getFallbackCacheDirs } from "../src/core/assets.mjs";
+import { localPath } from "../src/core/io.mjs";
+import { pathToFileURL } from "node:url";
+
+test("a deleted start folder leaves absolute paths usable and explains how to retry a relative path", t => {
+  const full = join(tmpdir(), "memo.wav");
+  const url = pathToFileURL(full).href;
+  const failure = Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
+  t.mock.method(process, "cwd", () => { throw failure; });
+  assert.throws(() => localPath("memo.wav"), {
+    code: "invalid_input", message: /start folder/, hint: /absolute path/,
+  });
+  assert.equal(localPath(full), full);
+  assert.equal(localPath(url), full);
+});
 
 test("a persistent server can still find models after its start folder is removed", (t) => {
   const previous = process.env.QA_MODEL_DIR;

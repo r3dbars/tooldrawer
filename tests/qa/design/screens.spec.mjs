@@ -59,7 +59,9 @@ if (process.env.QA_DESIGN === "1") {
         await page.goto("/voice");
         await page.locator(".voices summary").click();
         const choices = page.getByRole("radiogroup", { name: "Voice", exact: true });
-        await expect(choices.locator(".key:visible")).toHaveCount(KOKORO_VOICES.length + QUICK_VOICES.length);
+        // The experimental voices are available only with ?phonon=1.
+        await expect(choices.locator(".key:visible .kname")).toHaveText(
+          [...KOKORO_VOICES, ...QUICK_VOICES].map(voice => voice.name));
         await capture(page, info, "voice-choices");
       });
 
