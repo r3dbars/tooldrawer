@@ -18,12 +18,12 @@
 ## Write one
 
 - Add to an existing file when it fits. Run the code and check what it does. A test that only looks for words in a source file breaks on a rename and misses the bug.
-- Unit tests stay offline: no model downloads, no live site, no saved logins. Pass in a stand-in.
+- Unit tests stay offline: no model downloads, no live site, no saved logins. Pass in a stand-in. `voice-harness.mjs` runs the Text to Speech panel on a stand-in page and worker.
 - Use made-up names and `example.com`. Make audio and pictures in code instead of committing them.
 - A browser test that runs only when a variable is set needs an entry in `GATES` in `scripts/qa/flows.mjs`. Every live tool needs one `@required` test on the website and one in chat.
 - Before a test runs against the live site (`E2E_PROD=1`), read [the audit rules](../AGENTS.md#keep-our-testing-out-of-adoption-metrics).
 
 ## Limits and snapshots
 
-- `fixtures/mcp-responses.json`: after a change to MCP replies you meant to make, run `UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs`.
-- `size-budget.test.mjs` and `perf-build-bundle.test.mjs` limit what people download. Raise a limit only with the reason in the commit message.
+- `mcp-snapshot.test.mjs` compares every MCP reply with `fixtures/mcp-responses.json`. If you meant to change one, update the snapshot ([step 7](../docs/mcp-tools.md#steps)).
+- `size-budget.test.mjs` limits the website's pages and scripts, and `perf-build-bundle.test.mjs` the chat card. Raise a limit only with the reason in the commit message.

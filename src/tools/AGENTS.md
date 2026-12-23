@@ -29,4 +29,4 @@ It may import `src/ui`, `src/telemetry` and the files directly in `src`. It may 
 
 ## Tests
 
-`npm run check:fast -- --direct` runs the tests that load your change. `tests/tool-facts.test.mjs` fails when a name, size or limit differs between places, and `tests/size-budget.test.mjs` when a built page grows too much. No unit test draws a panel, so also run the [matching browser test](../../docs/browser-qa.md#pick-the-smallest-matching-test).
+`npm run check:fast -- --direct` runs the tests that load your change. `tests/tool-facts.test.mjs` fails when a name, size or limit differs between places, and `tests/size-budget.test.mjs` when a built page grows too much. Unit tests run a panel on a stand-in page, with no layout and no real model, so also run the [matching browser test](../../docs/browser-qa.md#pick-the-smallest-matching-test).

@@ -21,5 +21,5 @@ Before you change what people see, read the [design philosophy](../../docs/app-d
 ## Tests
 
 - `npm run check:fast -- --direct` runs the tests that load your change.
-- `tests/size-budget.test.mjs` limits the website's pages and scripts, and `tests/perf-build-bundle.test.mjs` the chat card. Raise a limit only with the reason in the commit message.
-- No unit test draws a page. Run the [matching browser test](../../docs/browser-qa.md#pick-the-smallest-matching-test). `npm run components` shows the shared controls on their own.
+- What people download has a [size limit](../../tests/AGENTS.md#limits-and-snapshots).
+- Unit tests run on a stand-in page with no layout, so also run the [matching browser test](../../docs/browser-qa.md#pick-the-smallest-matching-test). `npm run components` shows the shared controls on their own.

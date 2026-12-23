@@ -15,7 +15,7 @@ One Cloudflare Worker serves the pages and the hosted MCP server, and collects u
 ## Tests
 
 - `npm run check:fast -- --direct` runs the tests that load your change. `npm run dev` serves the Worker on your computer.
-- `tests/mcp-snapshot.test.mjs` keeps a hash of every MCP reply. After a change you meant to make, run `UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs` and commit the fixture. The top of that file shows how to see the difference as text.
+- `tests/mcp-snapshot.test.mjs` keeps a hash of every MCP reply. If you meant to change one, update the snapshot ([step 7](../../docs/mcp-tools.md#steps)).
 - After you change a tool description, run `npm run tools:grade` ([tool grading](../../docs/tool-grading.md)).
 - The collector refuses an event, action or label it does not know. Add a new one to the lists behind `eventSchema`, or in `src/telemetry/`, in the same change.
 - Never deploy from here with Wrangler. Production goes through [`npm run release`](../../AGENTS.md#development-and-releases).
