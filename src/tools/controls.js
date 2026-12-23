@@ -312,6 +312,21 @@ export function actions(ctx, area, name) {
   } };
 }
 
+// Without an openLink method a sandbox can silently block normal links.
+// Allow navigation and offer help only if the card still has focus.
+export function watchNavigation(explain) {
+  const watch = new AbortController(), { signal } = watch;
+  const left = () => watch.abort();
+  globalThis.addEventListener?.("blur", left, { signal });
+  document.addEventListener?.("visibilitychange", left, { signal });
+  setTimeout(() => {
+    if (signal.aborted) return;
+    left();
+    explain();
+  }, 1000);
+  return watch;
+}
+
 // Only pass a tool path to the host, never the selected file or editor contents.
 export function browserLink(app, id) {
   const link = el("a", "note", "tooldrawer.app/" + (directoryBuild ? "claude/" : "") + id);
@@ -319,23 +334,38 @@ export function browserLink(app, id) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   const toolUrl = link.href;
+  let help, watch;
+  // Keep the link and its sentence. Add an address one tap can select.
+  function explain() {
+    help?.remove();
+    help = el("span", "note");
+    const address = el("span", "", link.href);
+    address.style.cssText = "-webkit-user-select:all;user-select:all;overflow-wrap:anywhere";
+    help.append(" Nothing opened? Copy this address into your browser. ", address);
+    help.setAttribute("role", "status");
+    const after = link.nextSibling;
+    if (after?.nodeType === 3) after.after(help);
+    else link.parentElement?.append(help);
+  }
   link.onclick = async event => {
-    if (!app?.getHostCapabilities()?.openLinks) return;
+    if (!app) return;
+    watch?.abort();
+    if (!app.getHostCapabilities()?.openLinks) {
+      watch = watchNavigation(explain);
+      return;
+    }
     event.preventDefault();
     // Callers that reuse this link for another address or tag it count the press themselves.
     if (link.href === toolUrl && !link.dataset?.tdControl) control("host.open_link", { tool: id });
     try {
       const result = await app.openLink({ url: link.href }, { timeout: 8000 });
-      if (!result.isError) return;
+      if (!result.isError) return help?.remove();
       reportError("host", { name: "Error", message: "open link refused", code: "host_refused" });
     } catch (err) {
       // Sandboxes can deny navigation. Leave a selectable URL.
       reportError("host", err);
     }
-    const address = el("span", "note", "Copy this address into your browser. " + link.href);
-    address.setAttribute("role", "status");
-    address.style.userSelect = "text";
-    link.replaceWith(address);
+    explain();
   };
   return link;
 }

@@ -29,7 +29,7 @@ export const toolIcon = id => {
   return `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${src}">`;
 };
 
-function createDrawerView(state) {
+function createDrawerView(state, chatRow) {
   const drawerEl = document.getElementById("toolDrawer");
   const drawerSheet = document.getElementById("drawerSheet");
   const drawerCats = document.getElementById("drawerCats");
@@ -81,7 +81,8 @@ function createDrawerView(state) {
 
   function liveRow(t, i) {
     const active = t.id === state.activeTab;
-    const spec = !site && [t.model, t.size].filter(Boolean).join(" \u00b7 ");
+    const here = site ? {} : chatRow(t.id);
+    const spec = !site && (here.blocked ? "On the website" : [t.model, here.size || t.size].filter(Boolean).join(" \u00b7 "));
     return `<li><button type="button" class="dr-item" id="drawer-${escapeHtml(t.id)}" data-tool="${escapeHtml(
       t.id
     )}" data-i="${i}"${active ? ' aria-current="true"' : ""}>
@@ -194,7 +195,7 @@ function createDrawerView(state) {
 
 
 // The host decides whether choosing a row navigates or switches panels in place.
-export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, onSearch }) {
+export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, onSearch, chatRow }) {
   const switchBtn = document.getElementById("toolSwitch");
   const drawerEl = document.getElementById("toolDrawer");
   const drawerSheet = document.getElementById("drawerSheet");
@@ -221,7 +222,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
   const {
     loadSearch, pendingSearch, renderDrawerCats, syncDrawerCats, renderDrawerList, setDrawerKb,
     syncDrawerBrowse, drawerFocusables, fitDrawer, scheduleFit, cancelFit,
-  } = createDrawerView(state);
+  } = createDrawerView(state, chatRow);
 
   function openDrawer(opener = document.activeElement) {
     if (state.drawerOpen || state.modalOpen || !drawerEl) return;

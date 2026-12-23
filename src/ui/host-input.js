@@ -2,6 +2,7 @@ import { metric, connected, bindCall, unlinkCall, acceptPanelTicket, reportError
 import { remember } from "./recent-tools.js";
 import { resolveTool, toolById, loadTool } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { watchNavigation } from "../tools/controls.js";
 
 const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function callRef(meta) {
@@ -29,20 +30,29 @@ export function reportHostError(err, data) {
 }
 
 export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse }) {
+  let navigation;
   drawerBrowse?.addEventListener("click", (e) => {
-    if (!state.connected || !app.getHostCapabilities()?.openLinks) return;
+    if (!state.connected) return;
+    const url = drawerBrowse.href;
+    const showAddress = () => {
+      drawerBrowse.textContent = url;
+      drawerBrowse.style.webkitUserSelect = drawerBrowse.style.userSelect = "all";
+    };
+    navigation?.abort();
+    if (!app.getHostCapabilities()?.openLinks) {
+      navigation = watchNavigation(showAddress);
+      return;
+    }
     // Inside a chat host, ask the host to open the site instead of navigating the sandbox.
     e.preventDefault();
     control("host.open_site");
-    const url = drawerBrowse.href;
     app.openLink({ url }, { timeout: 8000 }).catch(err => {
       reportHostError(err);
       return { isError: true, reported: true };
     }).then(result => {
       if (result?.isError) {
         if (!result.reported) reportHostError();
-        drawerBrowse.textContent = url;
-        drawerBrowse.style.userSelect = "text";
+        showAddress();
       }
     });
   });

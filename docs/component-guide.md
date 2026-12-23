@@ -40,7 +40,7 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Chapter that plays while it renders | `src/tools/chapter-stream.js` | Long narration whose player must start before its WAV exists. Audiobook and Listening Queue. | `new ChapterStream(media, sentenceLengths, { })` before `transport(media)`, then `add(pcm, seconds, renderSeconds)` per sentence and `finish(url)`. It uses the Text to Speech forecast and sentence queue, then hands the element its WAV once paused or ended. Run the work with `ctx.run(work, "step", undefined, { live: true })` so the player stays usable, and lock your own inputs. |
 | Images and PDFs | `src/tools/local-vision.js` | Decode an image, read PDF pages, encode a PNG, run OCR. | `raster(source)`, `png(canvas)`, `readPDF(file, ctx, visit)`, `scanFiles(ctx, files, visit)` |
 | File formats | `src/tools/formats.js`, `src/tools/encode-wav.js` | CSV, SRT, VTT, timestamps, WAV. | `csv(rows)`, `subtitles(rows, vtt)`, `timestamp(seconds)`, `encodeWav(chunks, sampleRate)` |
-| Open in the browser | `src/tools/controls.js` | When a chat host blocks something. Gives one working way forward. | `options.browserLink()` inside a drawer. |
+| Open in the browser | `src/tools/controls.js` | When a chat host blocks something. Gives one working way forward. If a press opens nothing, it adds the address to copy. | `options.browserLink()` inside a drawer. |
 
 ### Keys, progress and review (the speech-app pack)
 
