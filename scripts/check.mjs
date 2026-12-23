@@ -8,6 +8,7 @@ import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { gitState } from "./loop/contracts.mjs";
+import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { saveCommit, stepRunner, writeGateScores } from "./loop/gate-scores.mjs";
 
 const root = new URL("../", import.meta.url);
@@ -45,9 +46,8 @@ export async function runSteps(steps, { cwd = process.cwd() } = {}) {
   await step("sync-cli", () => run("node", "scripts/sync-cli-shared.mjs", "--check"));
   await step("package-tests", () => run("npm", "test", "--prefix", "packages/tooldrawer"));
   await step("search-model", () => run("node", "scripts/build-search-model.mjs", "--check"));
-  // Every fixture set; the same list as DISCOVERY_SET_NAMES in scripts/check-fast.mjs.
   await step("discovery", () => {
-    for (const set of ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"])
+    for (const set of Object.keys(DISCOVERY_SETS))
       run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set);
   });
   await step("metrics-smoke", () => run("node", "tests/metrics-smoke.mjs"));
@@ -93,6 +93,7 @@ export async function runSteps(steps, { cwd = process.cwd() } = {}) {
 }
 
 // The whole gate: run, then write the check records and save this commit's scores, pass or fail.
+// Saving never decides the result: a full disk must not replace the error of the step that failed.
 export async function runCheck({ cwd = process.cwd(), git = gitState(cwd), write = writeGateScores, save = saveCommit, dir, store,
   log = console.log, body = runSteps } = {}) {
   const steps = stepRunner("check", STEPS, { git });
@@ -100,9 +101,13 @@ export async function runCheck({ cwd = process.cwd(), git = gitState(cwd), write
     await body(steps, { cwd });
   } finally {
     const opts = { ...(dir && { dir }), ...(store && { store }) };
-    write("check", steps.records(), { ...opts, log });
-    const saved = save(git.commit, opts);
-    log(`Saved ${saved.added} new score${saved.added === 1 ? "" : "s"} for ${git.commit.slice(0, 7)} to the score store (${saved.kept} already there).`);
+    try {
+      write("check", steps.records(), { ...opts, log });
+      const saved = save(git.commit, opts);
+      log(`Saved ${saved.added} new score${saved.added === 1 ? "" : "s"} for ${git.commit.slice(0, 7)} to the score store (${saved.kept} already there).`);
+    } catch (error) { log(`Scores were not saved, so npm run release will ask for this check again: ${error.message}`); }
+    const done = STEPS.filter(name => steps.results.get(name)?.ok), failed = STEPS.find(name => steps.results.get(name)?.ok === false);
+    log(failed ? `check FAILED at ${failed}: ${done.length} of ${STEPS.length} steps passed, the ones after it did not run.` : `check passed: ${done.length} of ${STEPS.length} steps.`);
   }
 }
 

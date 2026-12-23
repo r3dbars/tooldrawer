@@ -18,8 +18,7 @@ test("root dependencies are pinned to the exact versions in the lockfile", () =>
 test("bun is pinned and check uses the local wrangler", () => {
   assert.match(read(".bun-version").trim(), /^\d+\.\d+\.\d+$/);
   const check = read("scripts/check.mjs");
-  const release = read("scripts/release.mjs");
-  for (const script of [check, release]) {
+  for (const script of [check, read("scripts/check-fast.mjs"), read("scripts/release.mjs")]) {
     assert.match(script, /node_modules\/\.bin\/wrangler/);
     assert.doesNotMatch(script, /(run|spawn)\("wrangler"/);
   }

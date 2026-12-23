@@ -58,6 +58,15 @@ test("every gate's entry point calls the shared writer with its id", () => {
   assert.match(readFileSync(join(ROOT, "scripts/check.mjs"), "utf8"), /save\(git\.commit/);
 });
 
+test("a check whose scores cannot be saved still reports its own result", async () => {
+  const lines = [], opts = { git, dir: tmp(), log: line => lines.push(line), save: () => { throw Error("disk full"); } };
+  await assert.rejects(runCheck({ ...opts, body: steps => steps.step("build-ui", () => { throw Error("the build broke"); }) }), /the build broke/);
+  assert.match(lines.join("\n"), /Scores were not saved.*disk full[^]*check FAILED at build-ui: 0 of 16 steps passed/);
+  lines.length = 0;
+  await runCheck({ ...opts, body: async steps => { for (const name of STEPS) await steps.step(name, () => {}); } });
+  assert.equal(lines.at(-1), "check passed: 16 of 16 steps.");
+});
+
 const checks = (rs, id) => rs.every(r => gateFor(id).checks.some(p => p.endsWith("*") ? r.check.startsWith(p.slice(0, -1)) : r.check === p));
 
 // One proof per gate. Each returns the records the gate wrote.
