@@ -199,6 +199,11 @@ describe("Edit Video on this computer", () => {
     assert.equal(videoBlocker("ready"), null);
     assert.throws(() => videoBlocker("failed"), /Could not determine/);
     assert.throws(() => videoBlocker(undefined), /Could not determine/);
+    // The CI log must say which step failed. The check still fails.
+    for (const fixture of [fit, cut]) {
+      assert.throws(() => fixture.blocker("failed", { reason: "start_timeout", ms: 60012 }), /Could not determine.*failed \(start_timeout after 60012 ms\)/);
+      assert.throws(() => fixture.blocker("failed", { reason: "start_failed", ms: 812, chromeExit: 21 }), /start_failed after 812 ms, Chrome exit code 21/);
+    }
     const said = (error) => {
       assert.equal(error.code, "unsupported");
       assert.equal(error.exitCode, 4);

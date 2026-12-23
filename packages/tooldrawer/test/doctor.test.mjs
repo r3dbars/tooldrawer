@@ -181,6 +181,15 @@ describe("doctor checks", () => {
     assert.deepEqual(unasked.problems, []);
   });
 
+  it("keeps why Chrome could not be checked, without Chrome's own error text", async () => {
+    const error = Object.assign(Error("Google Chrome could not start.", { cause: Error("/home/example/profile") }), { hint: "Update Chrome." });
+    const checkVideo = async () => ({ chrome: "failed", reason: "start_failed", ms: 812, chromeExit: 21, error });
+    const report = await runDoctor(options({ offline: true, checkVideo }));
+    assert.deepEqual(report.checks.video, { status: "warn", chrome: "failed", reason: "start_failed", ms: 812, chromeExit: 21 });
+    assert.equal(report.exitCode, EXIT_CODES.OK);
+    assert.doesNotMatch(JSON.stringify(report), /home\/example/);
+  });
+
   it("suggests preparing Reframe alone on a browser that can copy AAC but cannot make it", async () => {
     const checkVideo = async () => ({ chrome: "no_mp4", canReframeAac: true, error: unsupportedError("No AAC encoder.", "Try a Mac.") });
     const report = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));

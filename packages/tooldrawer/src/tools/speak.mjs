@@ -12,7 +12,7 @@ import { faster } from "../core/tempo.mjs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertOutputFolder, assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
-import { inputError } from "../core/errors.mjs";
+import { inputError, ToolError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
 import { ENGLISH_ONLY, canRead, readable, splitSentences } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
@@ -106,7 +106,7 @@ function toFloat32Style(bytes) {
 }
 
 // The float version is about three times as fast on Apple silicon. Linux and
-// Windows keep the quantized graph until someone has measured both there.
+// Windows start with the quantized graph.
 const FLOAT_IS_FASTER = process.platform === "darwin";
 const SESSION_OPTIONS = { intraOpNumThreads: 4, logSeverityLevel: 3 };
 const FLOAT_OPTIONS = {
@@ -126,6 +126,19 @@ export function floatModel({ bytes, sha256: digest }) {
   } catch { /* Not the graph the rewrite knows. */ }
 }
 
+async function openGraph(asset, float, retry = false) {
+  const model = float ? floatModel(asset) : asset.bytes;
+  if (!model) throw new Error("Could not verify the voice model.");
+  let options = float ? FLOAT_OPTIONS : SESSION_OPTIONS;
+  // Some operations are quantized even with float convolutions. Let ORT
+  // protect those multiplies on x64 CPUs susceptible to 16-bit saturation.
+  if (retry && process.arch === "x64") {
+    options = { ...options, extra: { session: { ...options.extra?.session, x64quantprecision: "1" } } };
+  }
+  const session = await stageStep("model_session", () => ort.InferenceSession.create(model, options));
+  return { session, float };
+}
+
 async function loadSession({ compact, offline, onProgress, signal, voiceId }) {
   signal?.throwIfAborted();
   const assetOptions = { preferCompact: Boolean(compact), offline: Boolean(offline), onProgress, signal, voiceId };
@@ -135,13 +148,12 @@ async function loadSession({ compact, offline, onProgress, signal, voiceId }) {
   ]);
   signal?.throwIfAborted();
 
-  const [model, options] = FLOAT_IS_FASTER ? [floatModel(modelAsset), FLOAT_OPTIONS] : [modelAsset.bytes, SESSION_OPTIONS];
-  const session = await stageStep("model_session", () => ort.InferenceSession.create(model, options).catch((error) => {
+  const active = await openGraph(modelAsset, FLOAT_IS_FASTER).catch((error) => {
     if (!FLOAT_IS_FASTER) throw error;
     // The verified file itself still works, only slower.
     noteFallbacks([{ from: "other", to: "cpu", reason: "session_failed" }]);
-    return ort.InferenceSession.create(modelAsset.bytes, SESSION_OPTIONS);
-  }));
+    return openGraph(modelAsset, false);
+  });
 
   const tokenizerData = JSON.parse(textDecoder.decode(tokenizerAsset.bytes));
   const vocab = tokenizerData?.model?.vocab;
@@ -150,7 +162,9 @@ async function loadSession({ compact, offline, onProgress, signal, voiceId }) {
   }
 
   return {
-    session,
+    // Queued jobs share this handle, even when the first job changes graphs.
+    // Keep weight bytes only on computers where the cache could not be written.
+    engine: { active, path: modelAsset.path, bytes: modelAsset.path ? null : modelAsset.bytes },
     vocab,
     modelHash: modelAsset.sha256,
     identity: modelIdentity(MODEL_KEY, MODEL_FILE, modelAsset.source),
@@ -204,17 +218,58 @@ async function voiceGroup(session, ids, style, speed) {
     // Told to hurry, the model leaves out short sounds. faster() makes up the rest.
     speed: new ort.Tensor("float32", Float32Array.of(Math.min(speed, 1)), [1]),
   }));
-  // Keep occasional peaks above full scale from clipping during PCM conversion.
-  const pcm = waveform.data;
-  let peak = 0;
-  for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
-  if (peak > PEAK_LIMIT) {
-    const scale = PEAK_LIMIT / peak;
-    for (let i = 0; i < pcm.length; i++) pcm[i] *= scale;
+  try {
+    // Check the same floor as packVoice before resampling or scaling.
+    const pcm = waveform.data;
+    let peak = 0;
+    for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
+    if (!Number.isFinite(peak) || peak < 0.00001) return null;
+    if (peak > PEAK_LIMIT) {
+      const scale = PEAK_LIMIT / peak;
+      for (let i = 0; i < pcm.length; i++) pcm[i] *= scale;
+    }
+    return packVoice(faster(pcm, SAMPLE_RATE, speed), SAMPLE_RATE).audio;
+  } finally {
+    waveform.dispose();
   }
-  const { audio } = packVoice(faster(pcm, SAMPLE_RATE, speed), SAMPLE_RATE);
-  waveform.dispose();
-  return audio;
+}
+
+function invalidSpeech() {
+  return new ToolError("The voice model could not make usable audio.", {
+    code: "inference_failed", hint: "Try a different voice.",
+  });
+}
+
+// A CPU can produce a silent or non-finite waveform for just one sentence.
+// Retry the entire take once, from the same verified weights and without a
+// download. Keep the alternate only after every sentence has worked.
+async function voiceScript(engine, modelHash, signal, render) {
+  const chunks = await render(engine.active);
+  if (chunks) return chunks;
+  signal?.throwIfAborted();
+  if (engine.active.float !== FLOAT_IS_FASTER) throw invalidSpeech();
+  const alternate = await stageStep("model_session", async () => {
+    const bytes = engine.bytes ?? await readFile(engine.path, { signal }).catch(() => {
+      signal?.throwIfAborted();
+      throw invalidSpeech();
+    });
+    if (sha256(bytes) !== modelHash) throw invalidSpeech();
+    signal?.throwIfAborted();
+    return openGraph({ bytes, sha256: modelHash }, !engine.active.float, true);
+  });
+  let discard = alternate;
+  try {
+    signal?.throwIfAborted();
+    noteFallbacks([{ from: "other", to: "cpu", reason: "other" }]);
+    const retry = await render(alternate);
+    signal?.throwIfAborted();
+    if (!retry) throw invalidSpeech();
+    discard = engine.active;
+    engine.active = alternate;
+    return retry;
+  } finally {
+    await discard.session.release().catch(() => {});
+  }
 }
 
 export async function speakToBuffer(opts = {}) {
@@ -236,7 +291,7 @@ export async function speakToBuffer(opts = {}) {
   const validated = validateSpeakOptions({ text, voice, speed });
 
   const voiceId = validated.voiceId;
-  const [{ session, vocab, modelHash, identity, cachedModel }, voiceAsset] = await Promise.all([
+  const [{ engine, vocab, modelHash, identity, cachedModel }, voiceAsset] = await Promise.all([
     getSession({ compact, offline, onProgress, signal, voiceId }),
     fetchAsset(MODEL_KEY, `voices/${voiceId}.bin`, {
       offline: Boolean(offline), preferCompact: Boolean(compact), onProgress, signal, voiceId,
@@ -259,21 +314,22 @@ export async function speakToBuffer(opts = {}) {
   }
 
   const warning = speechWarning(validated.text, spelled);
-  const chunks = await enqueueInference(async () => {
+  const chunks = await enqueueInference(() => voiceScript(engine, modelHash, signal, async ({ session, float }) => {
     const encodedChunks = [];
     for (const [i, ids] of lines.entries()) {
       signal?.throwIfAborted();
       onProgress?.({ stage: "speech", message: `Preparing audio: ${i + 1} of ${lines.length}`, progress: i / lines.length });
-      const key = [modelHash, validated.voiceId, validated.speed, ...ids].join();
+      const key = [modelHash, float, validated.voiceId, validated.speed, ...ids].join();
       let audio = voiced.get(key);
       if (!audio) {
         audio = await voiceGroup(session, ids, style, validated.speed);
+        if (!audio) return null;
         voiced.add(key, audio, audio.byteLength);
       }
       encodedChunks.push(audio);
     }
     return encodedChunks;
-  });
+  }));
 
   signal?.throwIfAborted();
   const wavBuf = Buffer.from(await encodeWav(chunks, SAMPLE_RATE).arrayBuffer());

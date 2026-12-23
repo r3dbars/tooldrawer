@@ -70,6 +70,55 @@ test("tells no Chrome from a Chrome that did not start", async () => {
   await assert.rejects(checkVideoSupport({ ...browser(), signal: AbortSignal.abort() }), { name: "AbortError" });
 });
 
+// Playwright's own error shapes, taken from a program that hangs and one that quits.
+const launchTimeout = (ms) => Object.assign(new Error(`browserType.launchPersistentContext: Timeout ${ms}ms exceeded.`), { name: "TimeoutError" });
+const launchExit = (code) => new Error("browserType.launchPersistentContext: Target page, context or browser has been closed\n" +
+  `Call log:\n  - [pid=1] <process did exit: exitCode=${code}, signal=null>`);
+// Runs a check on a pretend clock for a little over a minute.
+async function overAMinute(t, checking) {
+  for (let ms = 0; ms < 90_000; ms += 1000) { t.mock.timers.tick(1000); await new Promise(setImmediate); }
+  return checking;
+}
+
+test("waits as long for Chrome as the video tools do, so a slow first start is not a refusal", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = (startMs) => {
+    const { chromium } = browser({ found: { h264: true, aac: true } });
+    const open = chromium.launchPersistentContext;
+    return { launchPersistentContext: (profile, options) => new Promise((resolve, reject) => {
+      setTimeout(() => reject(launchTimeout(options.timeout)), options.timeout);
+      setTimeout(() => resolve(open(profile, options)), startMs);
+    }) };
+  };
+  assert.equal((await overAMinute(t, checkVideoSupport({ chromium: slow(45_000) }))).chrome, "ready");
+  // One that never starts is still a failure, not a pass and not "unsupported".
+  const never = await overAMinute(t, checkVideoSupport({ chromium: slow(1e9) }));
+  assert.deepEqual([never.chrome, never.reason], ["failed", "start_timeout"]);
+  assert.ok(never.error);
+});
+
+test("a failed check says which step failed, in fixed words", async () => {
+  const quit = await checkVideoSupport({ chromium: { launchPersistentContext: async () => { throw launchExit(3221225781); } } });
+  assert.deepEqual([quit.chrome, quit.reason, quit.chromeExit], ["failed", "start_failed", 3221225781]);
+  assert.ok(Number.isInteger(quit.ms));
+  const { seen, chromium } = browser();
+  const open = chromium.launchPersistentContext;
+  chromium.launchPersistentContext = async (...args) => ({ ...await open(...args), pages: () => [{ goto: async () => { throw new Error("Target closed"); } }] });
+  const page = await checkVideoSupport({ chromium });
+  assert.deepEqual([page.chrome, page.reason], ["failed", "page_failed"]);
+  assert.match(page.error.message, /opened but did not answer/);
+  assert.equal(seen.closed, 1);
+});
+
+test("a page that never answers ends the check and closes Chrome", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { seen, chromium } = browser();
+  const open = chromium.launchPersistentContext;
+  chromium.launchPersistentContext = async (...args) => ({ ...await open(...args), pages: () => [{ goto: async () => {}, evaluate: () => new Promise(() => {}) }] });
+  const { chrome, reason } = await overAMinute(t, checkVideoSupport({ chromium }));
+  assert.deepEqual([chrome, reason, seen.closed], ["failed", "page_timeout", 1]);
+});
+
 test("a missing Linux Chrome leaves no profile and explains the AAC requirement for both tools", async () => {
   const { loadChrome } = await import("../src/core/chrome.mjs");
   for (const tool of ["edit-video", "reframe-video"]) {

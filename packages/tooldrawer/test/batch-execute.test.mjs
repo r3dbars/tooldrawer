@@ -2,7 +2,7 @@
 // step must fail instead of claiming a file. Stand-in tools replace the models;
 // clean-audio also runs for real, because its model ships with the package.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -224,12 +224,23 @@ test("the real tools reject an unreadable input without saving", async (t) => {
   // Each input fails before its tool needs a model, whatever this computer has cached.
   const script = join(dir, "script.txt");
   await writeFile(script, "こんにちは");
+  const truncated = join(dir, "missing-samples.wav");
+  await writeFile(truncated, Buffer.from(wavHeader(48000, 24000)));
+  const noFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).error?.code === "ENOENT";
   t.mock.method(globalThis, "fetch", async () => { throw new Error("no downloads in this test"); });
   for (const tool of ["speak", "transcribe", "cutout", "clean-audio", "upscale"]) {
     const outputPath = join(dir, `real-${tool}.${EXT[tool]}`);
-    await assert.rejects(executeStep({ tool, outputPath }, { inputPath: tool === "speak" ? script : input, offline: true }),
-      { code: "invalid_input" }, tool);
-    await assert.rejects(readFile(outputPath), { code: "ENOENT" });
+    const rejects = async (inputPath, code) => {
+      await assert.rejects(executeStep({ tool, outputPath }, { inputPath, offline: true }), { code }, tool);
+      await assert.rejects(readFile(outputPath), { code: "ENOENT" });
+    };
+    if (tool === "transcribe" || tool === "clean-audio") {
+      // The built-in reader catches missing WAV samples. Other bytes need ffmpeg to identify them.
+      await rejects(truncated, "invalid_input");
+      await rejects(input, noFfmpeg ? "unsupported" : "invalid_input");
+    } else {
+      await rejects(tool === "speak" ? script : input, "invalid_input");
+    }
   }
   assert.equal(typeof (await import("../src/tools/edit-video.mjs")).editVideo, "function");
 });
