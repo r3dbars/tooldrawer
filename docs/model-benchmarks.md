@@ -64,6 +64,8 @@ Results go to `dist/web-latency/<label>.json`. Each tool gets a new browser prof
 
 **Compare timings only from the same machine and the same hour.** They move with whatever else the machine and network are doing. On December 22, 2026 one unchanged build, measured twice six minutes apart on the shared M5 Max, gave Audio Enhancer repeat medians of 287 and 503 ms. Serve the old and new builds on two ports and alternate them for at least three rounds. Report the medians and the spread. Do not compare a new run with a number on this page. Output hashes, bytes and request counts do not depend on load, so prefer them where they answer the question.
 
+[`soak.mjs`](../scripts/bench/soak.mjs) runs many jobs in one tab for about an hour, to see whether the tools stay fast and give their memory back. It needs a Mac and a folder of synthetic files. `--help` lists the options.
+
 ## Measurements
 
 Measured December 11, 2026 (Chicago) on a shared Apple M5 Max, macOS 27, Chrome 159.0.8154.58, Node 24.21.0, application base `ce601d4`. Shipped option first in each pair. Speech recognition scores follow clean / 10 dB / 0 dB and cleanup follows 10 dB / 0 dB. The small sample screens candidates for follow-up.
