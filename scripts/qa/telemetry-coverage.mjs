@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { eventSchema, validEvent } from "../../src/worker/event-schema.js";
 import { appendScores, gitState, score } from "../loop/contracts.mjs";
-import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 
 export const CHECK = "telemetry-coverage";
 export const MATRIX_VERSION = 3;

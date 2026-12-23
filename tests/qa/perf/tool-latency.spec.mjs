@@ -6,7 +6,7 @@
 // like a person finding a file.
 // Remote libraries and weights are replayed from dist/perf-net so network
 // speed does not mask local work. Results go to dist/perf-tools/<label>.json.
-import { test, expect, rpc, localMedia } from "../fixture.mjs";
+import { test, rpc, localMedia } from "../fixture.mjs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";

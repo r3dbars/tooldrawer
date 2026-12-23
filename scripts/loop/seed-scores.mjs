@@ -21,7 +21,7 @@
 //                  comparison then shows it as new.
 // Before anything runs it checks the worktree has the pinned wrangler, packages/tooldrawer/node_modules
 // and the model cache (dist/qa-models), and fails in seconds with the exact fix.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";

@@ -3,16 +3,15 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
 import { scoreGate, gateRecords, requiredChecks, parseReason } from "../scripts/loop/release-scores.mjs";
 import { parseReleaseArgs, requireScores } from "../scripts/release.mjs";
 import { benchTasks } from "../scripts/loop/seed-scores.mjs";
 import { saveMerged, installHook, HOOK, loadScores, main as historyMain } from "../scripts/loop/history.mjs";
 import { devMerge } from "../scripts/loop/dev-merge.mjs";
-import { stepRunner, writeGateScores } from "../scripts/loop/gate-scores.mjs";
 
 const BASE = "b".repeat(40), HEAD = "c".repeat(40), OTHER = "d".repeat(40);
 const tmp = () => mkdtempSync(join(tmpdir(), "release-scores-"));

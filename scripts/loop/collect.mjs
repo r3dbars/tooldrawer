@@ -20,7 +20,6 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { isMain } from "../args.mjs";
 import { score, validateScore, appendScores, envLabels, LABEL, SCORES_DIR } from "./contracts.mjs";
-import { quality } from "../bench/scorecard.mjs";
 import { checkLatency, gate, MODES } from "../voice/gate.mjs";
 import { flowLabel, toolsFor } from "../qa/flows.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
@@ -37,7 +36,6 @@ const slug = (s, fallback) => {
   const v = String(s ?? "").toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
   return LABEL.test(v) ? v : fallback;
 };
-const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
 
 // Shared score builder for one report: fixes commit, time and host, optionally the environment

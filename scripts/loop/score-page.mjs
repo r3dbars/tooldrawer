@@ -60,7 +60,6 @@ export const isCost = r => ["ms", "bytes", "mib"].includes(r.unit) || /(^|\.)(fi
 export function buildModel({ ref = "origin/dev", commits, releases = [], metrics = TOOL_METRICS, pending = PENDING,
   budgets = BUDGETS, window = 40, generatedAt = new Date().toISOString(), invalid = 0, dirtySkipped = 0 }) {
   const head = commits[0] ?? null;
-  const fp = new Map(commits.map((c, i) => [c.sha, i]));
   const scored = commits.map((c, i) => ({ ...c, pos: i })).filter(c => c.records.length);
   const groupsAt = new Map(scored.map(c => [c.sha, groupCommit(c.records)]));
   // The shared time axis: the newest `window` scored commits, oldest first.

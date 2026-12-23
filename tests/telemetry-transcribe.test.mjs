@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { decodeFailure } from "../src/tools/transcribe-chunks.js";
-import { errorFields, ERROR_STAGES } from "../src/telemetry/vocab.js";
+import { errorFields } from "../src/telemetry/vocab.js";
 import transcribeControls from "../src/telemetry/controls/transcribe.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";
 

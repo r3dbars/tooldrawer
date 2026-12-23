@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { synthesize, synthesizeInPage } from "../src/tools/kokoro-js/graph.js";
-import { tensor } from "../src/tools/kokoro-js/kernels.js";
 
 function rng(seed = 12345) {
   let a = seed >>> 0;

@@ -11,9 +11,8 @@
 // send() refuses anything without them. Inputs are synthetic: fictional names, example domains.
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, writeFileSync, appendFileSync, rmSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import os from "node:os";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";

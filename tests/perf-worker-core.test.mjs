@@ -88,25 +88,6 @@ function refPrefersMarkdown(accept) {
   return (weights.get("text/markdown") ?? 0) > html;
 }
 
-function refParseCaptions(data) {
-  const cues = [];
-  let length = 0;
-  for (const event of data.events || []) {
-    const ms = event.tStartMs;
-    if (!Number.isSafeInteger(ms) || ms < 0 || !Array.isArray(event.segs)) continue;
-    const text = event.segs
-      .map((s) => (typeof s.utf8 === "string" ? s.utf8 : ""))
-      .join("")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!text) continue;
-    length += text.length;
-    if (length > 500000 || cues.length >= 15000) throw Error("Too large");
-    cues.push({ ms, text });
-  }
-  return cues;
-}
-
 test("prefersMarkdown matches reference across browser, mixed-case, Unicode, control-char and duplicate headers", () => {
   const cases = [
     null,

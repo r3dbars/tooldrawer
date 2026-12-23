@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { runFix, defaultDeps, parseArgs, fixerSettings, fixerPrompt, prBody, copyMeasurements, sealedTokens, EXIT, DEFAULT_SCORES,
+import { runFix, defaultDeps, parseArgs, fixerSettings, prBody, copyMeasurements, sealedTokens, EXIT, DEFAULT_SCORES,
   GATE_PATHS, MEASURE_PATHS, SEALED_ENV, commandEnv } from "../scripts/loop/fix.mjs";
 import { fixArgs, renderTargetBrief, targetCandidates } from "../scripts/loop/auto.mjs";
 import { TARGETS, guardPaths, protectedPaths } from "../scripts/loop/targets.mjs";

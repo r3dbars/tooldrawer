@@ -72,7 +72,6 @@ const RELEASE = "abc123def456";
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
 const LIVE = TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id);
 const TOOL_IDS = new Set(["home", ...LIVE]);
-const ALL_ACTIONS = new Set([...Object.values(eventSchema.actions).flat(), ...CONTROLS]);
 const LABEL = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 

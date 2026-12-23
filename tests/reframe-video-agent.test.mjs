@@ -32,7 +32,6 @@ import { prepareReframeModels, reframeCacheStatus, reframeModels } from "../pack
 import { startReframeServer } from "../packages/tooldrawer/src/core/reframe-server.mjs";
 import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo } from "../packages/tooldrawer/src/tools/reframe-video.mjs";
 import {
-  buildScenes,
   overridesNeedAnalysis,
   planForAgent,
   resolveOverrides,

@@ -15,7 +15,6 @@ import { mcpAnalytics } from "../src/worker/mcp-analytics.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 const SITE = "https://tooldrawer.app";
-const PANEL_ORIGIN = "https://tooldrawer-app.web-sandbox.oaiusercontent.com";
 const SENTRY_DSN_A = "https://" + "a".repeat(32) + "@o42.ingest.us.sentry.io/101";
 const SENTRY_DSN_B = "https://" + "b".repeat(32) + "@o99.ingest.de.sentry.io/202";
 const U1 = "11111111-1111-4111-8111-111111111111";
