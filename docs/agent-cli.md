@@ -591,7 +591,7 @@ The command above returns a [short receipt](#short-replies-for-saved-files) with
 }
 ```
 
-A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unless `--size` (`720` or `1080`) overrides it. `scenes` lists each 1-based scene with its timing, layout (`follow`, `split`, `slides`, `fit`), framed `speaker` side (`left`, `right`, `middle` or `null`), present `people`, planner reason (`why`), and `edited: true` when modified by an override. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
+A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unless `--size` (`720` or `1080`) overrides it. `scenes` lists each scene with its number, timing, layout (`follow`, `split`, `slides`, `fit`), framed `speaker` side (`left`, `right`, `middle` or `null`), present `people` (`speaking` is `null` when it was not checked, for example with one face in the picture), planner reason (`why`), and `edited: true` when modified by an override. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
 
 | CLI | Local MCP | What it does |
 | --- | --- | --- |
@@ -615,9 +615,17 @@ A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unles
 Reframe Video automatically caches its gzipped ML analysis under `~/.cache/tooldrawer/reframe-analysis/` (owner-only permissions, cleared by `tooldrawer cache clear`). Inspect scenes once with `--analyze-only`, then apply `--overrides` to re-export without re-running the 23 MB ML worker:
 
 ```sh
-npx -y tooldrawer reframe-video interview.mp4 --analyze-only --json
+npx -y tooldrawer reframe-video interview.mp4 --analyze-only --size 1080 --json
 npx -y tooldrawer reframe-video interview.mp4 --overrides '[{"scene":2,"speaker":"right"},{"start":10,"end":15,"layout":"split"}]' --size 1080 -o interview-vertical.mp4 --json
 ```
+
+To change another section later:
+
+- **Send every override again, new ones last.** Each run starts from the automatic framing and remembers no earlier overrides. Where two overlap, the later one wins. It keeps an earlier `offsetX` unless it sets its own, picks a `speaker` or uses `fit`.
+- **Scene numbers never move.** They count the scenes before any override. In a reply with overrides, `scene` is `null` where an override cut a scene or joined two. Copy that scene's `start` and `end` instead.
+- **Keep the same `--mode`, `--size` and `--no-auto-split`.** They can change which scenes exist, and so their numbers. Times always mean the same part of the video.
+- **Rounded times are fine.** An edge within 0.08 seconds of a scene edge moves onto it, so no frame or two of the old framing is left behind. The reply shows the times used.
+- **`panel: 1` needs a split screen.** The command stops with exit code `2` if the section has none.
 
 Repeated `--analyze-only` calls on a cached video plan directly in Node without launching Chrome.
 

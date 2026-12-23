@@ -543,7 +543,7 @@ export const LOCAL_TOOLS = Object.freeze([
           overrides: {
             type: "array",
             maxItems: 100,
-            description: "Per-scene or time-range framing overrides (up to 100 items).",
+            description: "Per-scene or time-range framing overrides (up to 100 items). Every call starts from the automatic framing, so send all the overrides to keep, new ones last. Later ones win where they overlap.",
             items: {
               type: "object",
               additionalProperties: false,
@@ -551,12 +551,12 @@ export const LOCAL_TOOLS = Object.freeze([
                 scene: {
                   type: "integer",
                   minimum: 1,
-                  description: "1-based scene number from scenes. Omit when using start and end.",
+                  description: "Scene number from scenes, counted before any override, with the same mode, size and autoSplit. Where a reply says null, use start and end instead.",
                 },
                 start: {
                   type: "number",
                   minimum: 0,
-                  description: "Range start time in seconds. Required with end when scene is omitted.",
+                  description: "Range start time in seconds of the original video. Required with end when scene is omitted. An edge within 0.08 s of a scene edge moves onto it.",
                 },
                 end: {
                   type: "number",
@@ -582,7 +582,7 @@ export const LOCAL_TOOLS = Object.freeze([
                 panel: {
                   type: "number",
                   enum: [0, 1],
-                  description: "Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom.",
+                  description: "Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom. 1 is refused where there is no split screen.",
                 },
               },
             },
@@ -620,11 +620,11 @@ export const LOCAL_TOOLS = Object.freeze([
           sceneCount: { type: "integer", minimum: 0, description: "Number of detected scenes, in the short receipt." },
           scenes: {
             type: "array",
-            description: "1-based ordered scene list with timing, layout, framed speaker side, present people and planner reason.",
+            description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason.",
             items: {
               type: "object",
               properties: {
-                scene: { type: "integer", minimum: 1 },
+                scene: { type: ["integer", "null"], minimum: 1, description: "Number an override can send. Null where overrides cut or joined scenes: use start and end." },
                 start: { type: "number" },
                 end: { type: "number" },
                 layout: { type: "string", enum: ["follow", "split", "slides", "fit"] },
@@ -636,7 +636,7 @@ export const LOCAL_TOOLS = Object.freeze([
                     properties: {
                       id: { type: "string" },
                       side: { type: "string", enum: ["left", "right", "middle"] },
-                      speaking: { type: "boolean" },
+                      speaking: { type: ["boolean", "null"], description: "Null when not checked, for example with one face in the picture." },
                     },
                     required: ["id", "side", "speaking"],
                   },

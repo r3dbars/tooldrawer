@@ -419,8 +419,12 @@ const COMMAND_HELP = {
     "  -h, --help                Show this help",
     "",
     "Inspect scenes first, then override a scene quickly from cache:",
-    "  tooldrawer reframe-video interview.mp4 --analyze-only --json",
+    "  tooldrawer reframe-video interview.mp4 --analyze-only --size 1080 --json",
     '  tooldrawer reframe-video interview.mp4 --overrides \'[{"scene":2,"speaker":"right"}]\' --size 1080 -o interview-vertical.mp4 --json',
+    "Every run starts from the automatic framing, so pass all the overrides to keep, new ones",
+    "last. Scene numbers count the scenes before any override, with the same --mode, --size and",
+    "--no-auto-split. A scene shown as null (#- in text) was cut or joined by an override. Use",
+    "its start and end.",
     "",
     "Cut the words first, then change the shape:",
     "  tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json",
@@ -1525,7 +1529,7 @@ async function executeCli(args, io) {
               ? `people:[${s.people.map((p) => `${p.id}:${p.side}${p.speaking ? "*" : ""}`).join(", ")}]`
               : "";
             const ed = s.edited ? "[edited]" : "";
-            return [`#${s.scene}`, `${s.start.toFixed(2)}-${s.end.toFixed(2)}s`, s.layout, who, ppl, `(${s.why})`, ed]
+            return [`#${s.scene ?? "-"}`, `${s.start.toFixed(2)}-${s.end.toFixed(2)}s`, s.layout, who, ppl, `(${s.why})`, ed]
               .filter(Boolean)
               .join("  ");
           };

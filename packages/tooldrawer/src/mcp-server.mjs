@@ -788,9 +788,9 @@ export function createMcpServer({
   // reframe_video (wide to vertical in a headless Chrome)
   const reframeOverrideSchema = z.strictObject({
     scene: z.number().int().min(1).optional()
-      .describe("1-based scene number from scenes. Omit when using start and end."),
+      .describe("Scene number from scenes, counted before any override, with the same mode, size and autoSplit. Where a reply says null, use start and end instead."),
     start: z.number().min(0).optional()
-      .describe("Range start time in seconds. Required with end when scene is omitted."),
+      .describe("Range start time in seconds of the original video. Required with end when scene is omitted. An edge within 0.08 s of a scene edge moves onto it."),
     end: z.number().gt(0).optional()
       .describe("Range end time in seconds, greater than start. Required with start when scene is omitted."),
     layout: z.enum(["follow", "split", "fit"]).optional()
@@ -800,7 +800,7 @@ export function createMcpServer({
     offsetX: z.number().min(-1).max(1).optional()
       .describe("Horizontal crop nudge as a fraction of crop width from -1 (left) to 1 (right), default 0."),
     panel: z.literal([0, 1]).optional()
-      .describe("Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom."),
+      .describe("Split-screen panel to nudge with offsetX: 0 for top (default) or 1 for bottom. 1 is refused where there is no split screen."),
   });
 
   server.registerTool(
@@ -830,7 +830,7 @@ export function createMcpServer({
         analyzeOnly: z.boolean().optional()
           .describe("Inspect detected scenes and speakers without encoding an MP4 (default false). Caches analysis locally for fast re-export."),
         overrides: z.array(reframeOverrideSchema).max(100).optional()
-          .describe('Per-scene or time-range framing overrides (up to 100 items), e.g. [{ scene: 2, speaker: "right" }] or [{ start: 10, end: 15, layout: "split" }].'),
+          .describe('Per-scene or time-range framing overrides (up to 100 items), e.g. [{ scene: 2, speaker: "right" }] or [{ start: 10, end: 15, layout: "split" }]. Every call starts from the automatic framing, so send all the overrides to keep, new ones last. Later ones win where they overlap.'),
         overwrite: z.boolean().optional()
           .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         offline: z.boolean().optional()

@@ -117,10 +117,14 @@ export function insidePage(url, base) {
 function checkScenes(scenes) {
   if (!Array.isArray(scenes) || scenes.length === 0) return null;
   const cleaned = [];
+  // Without overrides scenes count 1, 2, 3. Afterwards numbers may be missing, never reordered.
+  const edited = scenes.some((s) => s?.edited === true);
+  let last = 0;
   for (let i = 0; i < scenes.length; i++) {
     const s = scenes[i];
     if (!s || typeof s !== "object" || Array.isArray(s)) return null;
-    if (s.scene !== i + 1) return null;
+    if (edited ? s.scene !== null && !(Number.isSafeInteger(s.scene) && s.scene > last) : s.scene !== i + 1) return null;
+    last = s.scene ?? last;
     if (typeof s.start !== "number" || !Number.isFinite(s.start) || s.start < 0) return null;
     if (typeof s.end !== "number" || !Number.isFinite(s.end) || s.end <= s.start) return null;
     if (!SCENE_LAYOUTS.includes(s.layout)) return null;
@@ -128,7 +132,7 @@ function checkScenes(scenes) {
     if (!Array.isArray(s.people)) return null;
     const people = [];
     for (const p of s.people) {
-      if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.id || !SCENE_SIDES.includes(p.side) || typeof p.speaking !== "boolean") {
+      if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.id || !SCENE_SIDES.includes(p.side) || ![true, false, null].includes(p.speaking)) {
         return null;
       }
       people.push({ id: p.id, side: p.side, speaking: p.speaking });

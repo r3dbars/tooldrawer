@@ -5,6 +5,8 @@ import { paint } from "./edits.js";
 import { K, median, planVideo, prepare, summarizePlan } from "./planner.js";
 
 const MAX_OVERRIDES = 100;
+// A range edge this close to a cut would leave one or two frames of the old framing.
+const NEAR_CUT = 2 * K.DT + K.EPS;
 const ALLOWED_OVERRIDE_KEYS = new Set(["scene", "start", "end", "layout", "speaker", "offsetX", "panel"]);
 const OVERRIDE_LAYOUTS = ["follow", "split", "fit"];
 const SCENE_LAYOUT_MAP = { single: "follow", split: "split", slides: "slides", fit: "fit", whole: "fit" };
@@ -39,11 +41,11 @@ export function validateOverrides(overrides) {
       throw invalid(`Override ${n} must specify either scene or start and end.`);
     }
     if (hasScene && hasRange) {
-      throw invalid(`Override ${n} cannot combine scene with start or end.`);
+      throw invalid(`Override ${n} cannot combine scene with start or end. Send one or the other.`);
     }
     if (hasScene) {
       if (!Number.isSafeInteger(item.scene) || item.scene < 1) {
-        throw invalid(`Override ${n} scene must be an integer >= 1.`);
+        throw invalid(`Override ${n} scene must be an integer >= 1. Where a reply shows null, send start and end instead.`);
       }
     } else {
       if (typeof item.start !== "number" || !Number.isFinite(item.start) || item.start < 0) {
@@ -93,6 +95,9 @@ export function validateOverrides(overrides) {
       }
       if (item.panel === 1 && (item.layout === "follow" || item.layout === "fit")) {
         throw invalid(`Override ${n}: panel 1 cannot be combined with layout "${item.layout}".`);
+      }
+      if (item.panel === 1 && hasSpeaker) {
+        throw invalid(`Override ${n}: panel 1 cannot be combined with speaker, which shows one person.`);
       }
     }
 
@@ -161,7 +166,9 @@ function scenePeopleWithX(P, S, start, end) {
     for (let k = a; k < b; k++) {
       if (S.vad[k] >= K.VAD_ON && p.S[k] >= K.ON) activeFrames++;
     }
-    const speaking = b > a && activeFrames >= minFrames;
+    // Voices are only matched to faces where two or more share the picture.
+    const checked = p.frames.some((f) => f.asdScore != null && f.t >= start - K.EPS && f.t < end);
+    const speaking = checked ? b > a && activeFrames >= minFrames : null;
     return { id: p.id, side, speaking, sceneX };
   });
 }
@@ -171,10 +178,15 @@ export function scenePeople(P, S, start, end) {
   return scenePeopleWithX(P, S, start, end).map(({ id, side, speaking }) => ({ id, side, speaking }));
 }
 
-/** Clean 1-based scene summary array derived from `analysis` and `plan`. */
-export function buildScenes(analysis, plan) {
+/**
+ * Scene list derived from `analysis` and `plan`. `scene` is always the number an
+ * override can send: the scene's place in `basePlan`, the plan without overrides.
+ * It is null where overrides cut or joined scenes, so no number can point elsewhere.
+ */
+export function buildScenes(analysis, plan, basePlan = plan) {
   const P = prepare(analysis);
-  return plan.segments.map((seg, idx) => {
+  const near = (a, b) => Math.abs(a - b) <= K.EPS;
+  return plan.segments.map((seg) => {
     const S = P.shots.find((s) => s.shot.id === seg.shot);
     const people = scenePeople(P, S, seg.start, seg.end);
     let speaker = null;
@@ -182,8 +194,9 @@ export function buildScenes(analysis, plan) {
       const person = people.find((p) => p.id === seg.targets[0]);
       speaker = person ? person.side : null;
     }
+    const number = basePlan.segments.findIndex((b) => near(b.start, seg.start) && near(b.end, seg.end)) + 1;
     return {
-      scene: idx + 1,
+      scene: number || null,
       start: Number(seg.start.toFixed(3)),
       end: Number(seg.end.toFixed(3)),
       layout: SCENE_LAYOUT_MAP[seg.layout] ?? "fit",
@@ -197,6 +210,18 @@ export function buildScenes(analysis, plan) {
 
 export const describeScenes = buildScenes;
 
+// Move a range edge onto a cut one or two frames away, so a rounded time leaves no
+// flash of the old framing. A range too short to survive that stays as asked.
+function snapRange(plan, from, to) {
+  const cuts = [...plan.segments.map((s) => s.start), plan.segments.at(-1).end];
+  const snap = (t) => {
+    const cut = cuts.reduce((best, c) => (Math.abs(c - t) < Math.abs(best - t) ? c : best));
+    return Math.abs(cut - t) <= NEAR_CUT ? cut : t;
+  };
+  const a = snap(from), b = snap(to);
+  return b - a > NEAR_CUT ? [a, b] : [from, to];
+}
+
 /**
  * Compile declarative agent overrides into `edits.js`'s canonical `paint()` override list.
  * All `scene` targets resolve against the unedited base plan so earlier overrides never
@@ -207,16 +232,23 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
   if (!clean.length) return [];
 
   const P = prepare(analysis);
-  const basePlan = planVideo(analysis, { v: 1, mode, autoSplit, overrides: [] });
+  const planWith = (list) => planVideo(analysis, { v: 1, mode, autoSplit, overrides: list });
+  const basePlan = planWith([]);
+  const splitIn = (from, to) => planWith(internal).segments
+    .some((s) => s.layout === "split" && Math.min(to, s.end) - Math.max(from, s.start) >= K.DT / 2);
+  const noSecondPanel = [];
   const duration = analysis.duration ?? analysis.length ?? basePlan.segments.at(-1)?.end ?? 0;
 
   let internal = [];
-  for (const o of clean) {
+  for (const [i, o] of clean.entries()) {
     let from, to;
     if (o.scene !== undefined) {
       const seg = basePlan.segments[o.scene - 1];
       if (!seg) {
-        throw invalid(`Override scene ${o.scene} is out of range (video has ${basePlan.segments.length} scenes).`);
+        throw invalid(
+          `Override scene ${o.scene} is out of range (video has ${basePlan.segments.length} scenes before any override). ` +
+          "To change a scene whose number is null, send its start and end.",
+        );
       }
       from = seg.start;
       to = seg.end;
@@ -227,6 +259,7 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
       from = o.start;
       to = Math.min(o.end, duration);
       if (to <= from + 1e-3) continue;
+      [from, to] = snapRange(internal.length ? planWith(internal) : basePlan, from, to);
     }
 
     const offsetKey = o.panel === 1 ? "offsetX2" : "offsetX";
@@ -244,6 +277,7 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
         patch = { [offsetKey]: o.offsetX };
       }
       internal = paint(internal, from, to, patch);
+      if (o.panel === 1 && !splitIn(from, to)) noSecondPanel.push({ n: i + 1, layout: o.layout, from, to });
       continue;
     }
 
@@ -291,6 +325,12 @@ export function resolveOverrides(analysis, { mode = "auto", autoSplit = true, ov
     }
     if (!matchedAny) throw invalid(`No speaker "${o.speaker}" found in ${from}–${to}s.`);
   }
+  // A later override may still have made the split, so judge the finished list.
+  for (const { n, layout, from, to } of noSecondPanel) {
+    if (splitIn(from, to)) continue;
+    throw invalid(`Override ${n}: panel 1 needs a split screen, and ${Number(from.toFixed(3))}–${Number(to.toFixed(3))}s has none. ` +
+      (layout === "split" ? "Splitting needs two people there." : 'Leave out panel to move the picture, or add layout "split".'));
+  }
   return internal;
 }
 
@@ -307,7 +347,8 @@ export function planForAgent(analysis, { mode = "auto", size, autoSplit = true, 
   const analysisWithOut = { ...analysis, out: { w: targetW, h: targetH } };
   const internal = resolveOverrides(analysisWithOut, { mode, autoSplit, overrides: clean });
   const plan = planVideo(analysisWithOut, { v: 1, mode, autoSplit, overrides: internal });
-  const scenes = buildScenes(analysisWithOut, plan);
+  const basePlan = internal.length ? planVideo(analysisWithOut, { v: 1, mode, autoSplit, overrides: [] }) : plan;
+  const scenes = buildScenes(analysisWithOut, plan, basePlan);
   const needsAnalysis = mode !== "fit" || overridesNeedAnalysis(clean);
   const summary = (!needsAnalysis && !clean.length)
     ? { shots: 1, speakerCuts: 0, layout: "fit", wholePictureScenes: 1 }

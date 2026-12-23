@@ -273,6 +273,17 @@ describe("reframe video errors and facts", () => {
     ]) assert.throws(() => checkReframeFacts(bad && Object.keys(bad).length ? { ...FACTS, ...bad } : bad), /did not come out right/, JSON.stringify(bad));
   });
 
+  it("passes on scenes without a number and people nobody checked, but no impossible numbers", () => {
+    const numbered = (numbers, edited = true) => SAMPLE_SCENES.map((s, i) => ({ ...s, scene: numbers[i], ...(i === 0 && edited && { edited }) }));
+    const kept = (scenes) => checkReframeFacts({ ...FACTS, scenes }).scenes;
+    for (const numbers of [[null, null, null], [1, null, 2], [null, 2, 5]]) assert.deepEqual(kept(numbered(numbers)).map((s) => s.scene), numbers);
+    for (const numbers of [[2, null, 1], [1, 1, 2], [0, 1, 2], ["1", 2, 3], [undefined, 2, 3]]) assert.throws(() => kept(numbered(numbers)), /did not come out right/, String(numbers));
+    assert.throws(() => kept(numbered([1, null, 2], false)), /did not come out right/, "numbers only go missing after an override");
+    const [scene] = SAMPLE_SCENES, unchecked = { ...scene, people: [{ ...scene.people[0], speaking: null }] };
+    assert.equal(kept([unchecked])[0].people[0].speaking, null);
+    assert.throws(() => kept([{ ...scene, people: [{ ...scene.people[0], speaking: "no" }] }]), /did not come out right/);
+  });
+
   it("gives each page failure a fixed exit code", () => {
     for (const [code, exit] of [
       ["too_large", EXIT_CODES.INPUT], ["unsupported_format", EXIT_CODES.INPUT], ["decode_failed", EXIT_CODES.INPUT], ["invalid_input", EXIT_CODES.INPUT],
@@ -743,6 +754,90 @@ describe("agent-plan: scenes, override validation & compilation", () => {
         `cameraAt views diverged at t=${t}s`,
       );
     }
+  });
+
+  // Look, edit one section, then edit another, the way an agent does it.
+  const cutUp = [{ start: 1, end: 3, layout: "fit" }];
+  const framing = (plan, from, to) => {
+    const views = [];
+    for (let t = from; t < to - 1e-6; t += 0.04) views.push(cameraAt(plan, t + 0.02).views);
+    return views;
+  };
+
+  it("a number in any reply points at the scene it was shown with, or there is none", () => {
+    const analysis = makeInterviewAnalysis();
+    const first = planForAgent(analysis).scenes;
+    assert.deepEqual(first.map((s) => s.scene), first.map((_, i) => i + 1));
+
+    const edited = planForAgent(analysis, { overrides: cutUp }).scenes;
+    assert.ok(edited.length > first.length, "the edit cut a scene");
+    assert.ok(edited.some((s) => s.scene === null));
+    for (const shown of edited.filter((s) => s.scene !== null)) {
+      const again = first[shown.scene - 1];
+      assert.deepEqual([shown.start, shown.end], [again.start, again.end], `scene ${shown.scene}`);
+    }
+    // Two scenes joined by an override are no longer either of them.
+    const joined = planForAgent(analysis, { overrides: [{ start: 0, end: 16, layout: "fit" }] }).scenes;
+    assert.deepEqual(joined.map((s) => s.scene), [null]);
+    assert.throws(() => planForAgent(analysis, { overrides: [...cutUp, { scene: edited.length + 1, layout: "fit" }] }),
+      (e) => e.code === "invalid_input" && /out of range.*before any override.*start and end/.test(e.message));
+    assert.throws(() => validateOverrides([{ scene: null, layout: "fit" }]), /send start and end/);
+  });
+
+  it("a second edit changes the section it names and nothing else", () => {
+    const analysis = makeInterviewAnalysis();
+    const one = planForAgent(analysis, { overrides: cutUp });
+    for (const shown of one.scenes) {
+      const target = shown.scene === null ? { start: shown.start, end: shown.end } : { scene: shown.scene };
+      const layout = shown.layout === "fit" ? "follow" : "fit";
+      const two = planForAgent(analysis, { overrides: [...cutUp, { ...target, layout }] });
+      assert.equal(two.plan.segments.find((s) => s.start <= shown.start + 1e-6 && s.end > shown.start + 1e-6).layout, layout === "fit" ? "fit" : "single");
+      assert.deepEqual(framing(two.plan, 0, shown.start), framing(one.plan, 0, shown.start), `before ${shown.start}`);
+      assert.deepEqual(framing(two.plan, shown.end, 16), framing(one.plan, shown.end, 16), `after ${shown.end}`);
+    }
+  });
+
+  it("a rounded range leaves no flash of the old framing beside a cut", () => {
+    const analysis = makeInterviewAnalysis();
+    const { scenes } = planForAgent(analysis), split = scenes.find((s) => s.layout === "split");
+    const edges = (overrides) => planForAgent(analysis, { overrides }).plan.segments.flatMap((s) => [s.start, s.end]);
+    const exact = edges([{ start: split.start, end: split.end, layout: "fit" }]);
+    for (const off of [-0.08, -0.05, -0.02, 0.02, 0.05, 0.08]) {
+      assert.deepEqual(edges([{ start: split.start + off, end: split.end + off, layout: "fit" }]), exact, `off by ${off}`);
+    }
+    // The edge of an earlier override is a cut too.
+    assert.deepEqual(edges([...cutUp, { start: 3.05, end: 3.8, layout: "split" }]), edges([...cutUp, { start: 3, end: 3.8, layout: "split" }]));
+    // Farther away is a choice, and a very short range is never swallowed.
+    const [range] = resolveOverrides(analysis, { overrides: [{ start: split.start + 0.2, end: split.end, layout: "fit" }] });
+    assert.equal(range.from, split.start + 0.2);
+    const [brief] = resolveOverrides(analysis, { overrides: [{ start: split.start - 0.04, end: split.start + 0.04, layout: "fit" }] });
+    assert.deepEqual([brief.from, brief.to], [split.start - 0.04, split.start + 0.04]);
+  });
+
+  it("refuses to move a second panel that is not there", () => {
+    const analysis = makeInterviewAnalysis();
+    const splitNumber = planForAgent(analysis).scenes.find((s) => s.layout === "split").scene;
+    const nudge = { scene: 1, offsetX: 0.2, panel: 1 };
+    const refused = (overrides, pattern, from = analysis) =>
+      assert.throws(() => planForAgent(from, { overrides }), (e) => e.code === "invalid_input" && pattern.test(e.message), JSON.stringify(overrides));
+    refused([nudge], /Override 1: panel 1 needs a split screen, and 0–\S+s has none/);
+    refused([{ ...nudge, speaker: "right" }], /panel 1 cannot be combined with speaker/);
+    const alone = { ...analysis, tracks: analysis.tracks.slice(0, 1) };
+    refused([{ ...nudge, layout: "split" }], /needs two people/, alone);
+    // Fine on a split screen, in either order, and when a later override replaces it.
+    for (const overrides of [
+      [{ ...nudge, scene: splitNumber }],
+      [{ ...nudge, layout: "split" }],
+      [nudge, { scene: 1, layout: "split" }],
+      [{ ...nudge, scene: splitNumber }, { scene: splitNumber, layout: "fit" }],
+    ]) assert.ok(planForAgent(analysis, { overrides }).scenes.length, JSON.stringify(overrides));
+  });
+
+  it("says null, not false, when nobody checked who was speaking", () => {
+    const analysis = makeInterviewAnalysis();
+    const unheard = { ...analysis, tracks: analysis.tracks.map((t) => ({ ...t, frames: t.frames.map((f) => ({ ...f, asdScore: null })) })) };
+    for (const { people } of planForAgent(unheard).scenes) assert.deepEqual(people.map((p) => p.speaking), [null, null]);
+    assert.ok(planForAgent(analysis).scenes.some(({ people }) => people.some((p) => p.speaking === false)), "checked and silent stays false");
   });
 
   it("mode fit with follow override requires analysis and follows only inside that range", () => {
