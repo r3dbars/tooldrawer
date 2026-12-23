@@ -4,6 +4,8 @@ import { loadModel, showModelNote, refreshModelNote, stopModelDownloads } from "
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
 import { websiteApps, websiteArt, websiteIntros } from "../website.js";
 import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
+import { reportHostError as hostFailed } from "./host-error.js";
+import { legacyCopy } from "./legacy-copy.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { remember } from "./recent-tools.js";
@@ -13,6 +15,7 @@ import { diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, startingTools, toolById, loadTool } from "../tools/registry.js";
 import { browserLink } from "../tools/controls.js";
+import { compactBucket, videoBucket, reframeBucket } from "../tools/model-storage.js";
 import { tick } from "./sfx.js";
 import { renderChunkRecovery } from "./chunk-recovery.js";
 import { site, toolIcon, createDrawer } from "./drawer.js";
@@ -70,18 +73,6 @@ const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 // rejects while clearing storage is a storage failure.
 export const loadStage = (err, other = "ui") => classifyError(err) === "module_load_failed" ? "network" : other;
 export const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
-// Same classification as reportHostError in host-input.js, which only the panel loads.
-function hostFailed(err, data) {
-  try {
-    const message = typeof err?.message === "string" ? err.message : "";
-    const code = err == null ? "host_refused"
-      : err.code === -32001 || /timed? ?out/i.test(message) ? "host_timeout"
-      : err.code === -32601 || /method not found|not supported|unsupported/i.test(message) ? "host_unsupported"
-      : undefined;
-    reportError("host", !code ? err : err ? { name: err.name, message, status: err.status, code }
-      : { name: "Error", message: "Host refused the request", code }, data);
-  } catch {}
-}
 
 // A status is { strong, rest } (strong shows in bold) or plain text. Built
 // with text nodes so a tool or model name can never become markup.
@@ -121,21 +112,13 @@ export async function copyText(text) {
     // Fall through to the legacy path (non-secure contexts, some iframes).
     clipboardError = err;
   }
-  const ta = document.createElement("textarea");
   try {
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
+    const ok = legacyCopy(text);
     if (!ok) reportError("ui", clipboardError, { tool: state.activeTab });
     return ok;
   } catch (err) {
     reportError("ui", clipboardError || err, { tool: state.activeTab });
     return false;
-  } finally {
-    ta.remove();
   }
 }
 
@@ -502,7 +485,7 @@ export const { openDrawer, closeDrawer, setupDrawer, renderDrawerList } = create
   },
 });
 
-const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", "tooldrawer-compact-v1", "td-edit-video-v1", "td-reframe-video-v1"]);
+const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", compactBucket, videoBucket, reframeBucket]);
 
 // Shared by the web header button and the library's Device & privacy button,
 // so the app.clear_cache control is counted here once for either.

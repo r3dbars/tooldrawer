@@ -1,8 +1,9 @@
 // The shell (src/ui/app.js and the modules it works with) and the tool panels it holds.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { parse } from "acorn";
-import { read } from "./helpers.mjs";
+import { REPO, read } from "./helpers.mjs";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 
 // Members read on a mounted panel: on what ensureTool(), mount() and mountedTools
@@ -36,8 +37,8 @@ test("the list above def.mount names every member the shell uses on a panel", ()
   assert.deepEqual(listed.sort(), [...new Set(used)].sort());
 });
 
-// The real shell and its real Speech to Text panel, on the voice page's stand-in elements.
-test("a recording in progress keeps its tool open", async t => {
+// The real shell on the voice page's stand-in elements.
+async function openShell(t) {
   createVoiceHarness(t);
   const create = document.createElement, byId = new Map();
   Object.assign(Object.getPrototypeOf(create("div")), { after() {}, pause() {} });
@@ -51,14 +52,17 @@ test("a recording in progress keeps its tool open", async t => {
   Object.assign(location, { pathname: "/transcribe", protocol: "https:" });
   globalThis.history = { pushState() {} };
   globalThis.localStorage = globalThis.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  return import("../src/ui/app.js"); // It reads the page when it loads.
+}
+
+test("a recording in progress keeps its tool open", async t => {
+  const { state } = await openShell(t);
   let allow, mic;
   navigator.mediaDevices = { getUserMedia: () => new Promise(resolve => { allow = () => {
     mic = { live: true, stop() { this.live = false; }, addEventListener() {} };
     resolve({ getTracks: () => [mic], getAudioTracks: () => [mic] });
   }; }) };
   globalThis.MediaRecorder = class { start() {} stop() {} };
-  // Both read the page when they load.
-  const { state } = await import("../src/ui/app.js");
   const { boot } = await import("../src/ui/boot.js");
   await boot(null, { syncPage() {} });
 
@@ -95,4 +99,38 @@ test("a recording in progress keeps its tool open", async t => {
   fromGuide("voice");
   assert.equal(state.activeTab, "voice");
   for (const tool of state.mountedTools.values()) tool.dispose();
+  state.mountedTools.clear();
+});
+
+test("copying without the clipboard API leaves the keyboard on the button", async t => {
+  const { copyText } = await openShell(t);
+  const button = document.createElement("button"), El = Object.getPrototypeOf(button), { remove } = El;
+  let copied;
+  Object.assign(El, {
+    focus() { document.activeElement = this; },
+    select() { this.focus(); },
+    remove() { remove.call(this); if (document.activeElement === this) document.activeElement = document.body; },
+  });
+  document.execCommand = () => Boolean(copied = document.activeElement.value);
+  button.focus();
+  assert.equal(await copyText("npx -y tooldrawer mcp"), true);
+  assert.equal(copied, "npx -y tooldrawer mcp");
+  assert.equal(document.activeElement.tagName, "BUTTON");
+});
+
+test("Clear downloads empties every cache a tool saves to, and no other", async t => {
+  const { clearDownloads } = await openShell(t);
+  const modules = await Promise.all(["model-storage", "edit-video/assets", "edit-video/clarity", "reframe-video/assets"]
+    .map(name => import(`../src/tools/${name}.js`)));
+  const ours = modules.flatMap(Object.entries).filter(([name]) => /(_CACHE|Bucket)$/.test(name)).map(([, cache]) => cache);
+  // Functions sent to a worker spell the name out.
+  for (const file of readdirSync(new URL("src/tools", REPO), { recursive: true }).filter(name => name.endsWith(".js")))
+    for (const [, cache] of read("src/tools/" + file).matchAll(/caches\??\.open\("([^"]+)"/g)) ours.push(cache);
+  const saved = new Set([...ours, "another-app"]);
+  assert.ok(saved.has("kokoro-voices") && saved.has("td-edit-video-v1"), "finds names both ways");
+  globalThis.caches = { keys: async () => [...saved], delete: async name => saved.delete(name) };
+  globalThis.indexedDB = { databases: async () => [] };
+  t.after(() => { delete globalThis.caches; delete globalThis.indexedDB; });
+  assert.equal(await clearDownloads(document.createElement("button")), "Cleared. Models download again when needed.");
+  assert.deepEqual([...saved], ["another-app"]);
 });
