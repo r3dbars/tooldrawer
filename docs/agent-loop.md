@@ -99,7 +99,7 @@ Measure repeats, inside one heavy-job slot, at a clean commit:
 | Gate | Command |
 | --- | --- |
 | Bench tasks | `QA_PORT=<port> npm run bench:models -- --run <task ...> --repeat 5 [--shipped]`, then `npm run score:history -- save`. `--shipped` skips candidate adapters |
-| `mcp-perf`, `local-package`, `discovery`, `check`, `check-fast`, `qa` | `npm run score:repeat -- 5 <gate> [-- extra args]`. For `qa` pass the spec after `--`. `check-fast` runs a fixed file set so every repeat runs the same plan |
+| `mcp-perf`, `local-package`, `discovery`, `check`, `check-fast`, `voice-loop`, `qa` | `npm run score:repeat -- 5 <gate> [-- extra args]`. For `qa` pass the spec after `--`. `check-fast` runs a fixed file set so every repeat runs the same plan. `voice-loop` also gives the voice QA and voice gate scores |
 | Anything else that writes score records | `npm run score:repeat -- 5 -- <command ...>` |
 
 `score:repeat` refuses a dirty tree, collects a gate's report with `score:collect` when the gate did not write records itself, fails when HEAD moves during the runs, and saves the commit's scores to the durable store.
@@ -118,7 +118,7 @@ Measure repeats, inside one heavy-job slot, at a clean commit:
 
 The inventory test checks observed keys against the committed noise table, and fails while either file holds a tool or check that is gone. A fully skipped QA group has a null pass count. Its numeric duration and skip count do not count as measurements, even when another tool ran in that report. A failed run still measures a failure. Check verdicts separately.
 
-For comparable QA timings, repeat the same selection on one clean commit. Keep filtered suites separate from full suites. The voice loop writes several browser reports per iteration. For the overlapping embedded and feedback flows, the current table uses the five reports containing the voice suite at `8c1c38d7`. For the remaining browser gaps at `0ffa3962`, five repeats covered blocked video lookup, oversized audio, blocked transcription, three mobile studio exports, offline subtitle reuse and full web telemetry. Five separate repeats covered phone setup and search pages. Fleet coverage requires stored results from reachable test hosts.
+For comparable QA timings, repeat the same selection on one clean commit. Keep filtered suites separate from full suites, and from the voice loop, which writes several browser reports a run. Fleet coverage needs stored results from test machines you can reach.
 
 ## Score history and baselines
 
@@ -206,7 +206,7 @@ npm run score:history -- baseline              # now exits 0
 
 `score:seed` checks the commit out in a temporary worktree and measures what that release shipped, with its own scripts: its own `npm run check`, its own `verify-local-package` (with `--report` only when its script takes it) and its own `bench:models -- --run <task>` for each required task its bench has. The commit's writers put records in the worktree's `dist/scores` (`TOOLDRAWER_SCORES_DIR`), never straight in the store; the seed then saves every record through this checkout's gate writer and contract:
 
-- `check`: the commit's own step records and the discovery records its check wrote. A release older than step scores (before PR #37) writes none, so the seed records the whole run as `check` records: `passed` (1 or 0, `n` 1), `failed` and `duration_ms`. These are keys the current check also writes, so a candidate never shows them missing.
+- `check`: the commit's own step records and the discovery records its check wrote. A release older than step scores writes none, so the seed records the whole run as `check` records: `passed` (1 or 0, `n` 1), `failed` and `duration_ms`. These are keys the current check also writes, so a candidate never shows them missing.
 - `local-package` and the bench: the commit's own records when its scripts write them, else its report converted with the current adapters. A task its bench does not have is listed as left out and never run; the comparison then shows it as new.
 - The seed runs the commit’s own `npm run parity` when available. For releases that predate parity, it skips this step and the gate treats parity totals as new.
 - The seed does not run the required browser set. When a release has no `qa-required` records the gate treats them as new; a failure still refuses the candidate.
@@ -395,10 +395,11 @@ Each real run (not `--demo`) appends one line to `runs.jsonl` in the loop home: 
 `npm run loop:fix -- <finding-id>` hands one brief to a headless agent and keeps its work only when the gates pass. A kept fix becomes a pull request against `dev` for the owner to review. The loop never merges.
 
 1. **Worktree**: reads the finding's ledger entry and brief, fetches `origin/dev` (or `--base <ref>`), and creates branch `loop/fix-<finding-id>` (with `-2`, `-3` when taken) in a worktree under the loop home. A second, detached worktree at the base runs the base side of each check. Both share the checkout's `node_modules` when the lockfiles list the same packages (the package's own version may differ); otherwise they run `npm ci`. Both also link `dist/qa-models`, the content-addressed model cache that `npm run models -- --cache` fills, from `TOOLDRAWER_MODEL_CACHE`, the runner's checkout or the main checkout. Without it the Kokoro compact and Moonshine tests skip in a fresh worktree, so a decoder fix would pass check:fast untested. The brief goes to `dist/loop/brief.md` in the worktree, outside Git.
-2. **Agent**: in a heavy-job slot (see [Heavy-job slots](#heavy-job-slots); `--no-slot` skips it), `claude -p --model claude-opus-5-5` with the brief, the gates and the rules as its prompt, bounded by `--max-turns 60`, `--max-budget-usd 25` and a 40 minute timeout (`--max-turns`, `--max-budget-usd`, `--timeout-min` change them). `--agent-cmd <executable>` runs another command instead, with the prompt file in `LOOP_FIX_PROMPT`; the tests and the revert demo use it. With `--target`, the base is measured first, in the same slot (see [Score targets](#score-targets)).
+2. **Agent**: in a heavy-job slot (see [Heavy-job slots](#heavy-job-slots); `--no-slot` skips it), `claude -p --model claude-opus-5-5` with the brief, the gates and the rules as its prompt, bounded by `--max-turns 60`, `--max-budget-usd 25` and a 40 minute timeout (`--max-turns`, `--max-budget-usd`, `--timeout-min` change them). `--agent-cmd <executable>` runs another command instead, with the prompt file in `LOOP_FIX_PROMPT`; the tests use it. With `--target`, the base is measured first, in the same slot (see [Score targets](#score-targets)).
 3. **Commit**: the runner commits whatever the agent changed. No change is a revert. A change to the gate itself is a revert (`GATE_PATHS` in `scripts/loop/fix.mjs`): `scripts/loop/`, `scripts/check-fast.mjs`, `scripts/check.mjs`, `.github/` and `.claude/`, plus what the gates run from the fix's own tree, `package.json` and `package-lock.json` (they define `check:fast` and the repro). So is a change to the measurement (`MEASURE_PATHS`): the discovery benchmark and every query set in its `DISCOVERY_SETS`, the bench references, fixtures, scoring and runners, and the mcp-perf runners. Score commands run each side's own copy of the bench, so a fix could otherwise move its own score. The model adapters (`scripts/bench/models.mjs`) stay editable. The guard generator `scripts/bench/guards.mjs` is in the list too. A run with a guarded target (`--guard`, below) also refuses that target's `protectedPaths()`. loop:auto's briefs name the entries a target's score reads.
 4. **Gates**, in order:
-   - With a hill-climb target whose tuning cases hold text or values, first: no line the fix added to app code holds one of them ([Memorization check](#memorization-check)). It runs from the runner's checkout, before anything is scored.
+   - For Transcribe, first: its [output check](#preserving-transcript-text) must pass on the fix.
+   - With a hill-climb target whose tuning cases hold text or values: no line the fix added to app code holds one of them ([Memorization check](#memorization-check)). It runs from the runner's checkout, before anything is scored.
    - The brief's first repro command (or `--repro "npm run ..."`) must pass on the fix. It also runs on the base, as evidence. A score target (`--score` given) needs none. A repro that is also a score command is not run again: the first score run's exit on each side stands in for it. `{port}` becomes `--port`, else `QA_PORT`, else 9116. Every step gets that `QA_PORT`.
    - `npm run check:fast -- --base <base>` must pass on the fix. When its only failures are up to three unit test files, those files rerun once with `node --test`. A pass then counts, and the pull request names the files as flaky. Failed checks never rerun.
    - Both sides run the score commands from a clean `dist/scores`: the discovery benchmark (`--scores` and `--scores --holdout`) plus each `--score "<command>"`. Then `score-cli compare` from the runner's own checkout, so a fix cannot change its own budgets, must say keep: nothing regressed or missing.
@@ -413,7 +414,7 @@ Each real run (not `--demo`) appends one line to `runs.jsonl` in the loop home: 
 | 2 | Broken: a step could not run (base, worktree, slot, agent error or timeout, memorization check, scores, compare, push, `gh`) | Kept for inspection | None |
 | 3 | Interrupted: a signal, a crash, or the parent that started it died | Base removed at once; head marked `interrupted` and removed by the next start | None |
 
-**Stopping a run.** `loop:fix` runs the fix in a worker process with its own process group and watches it. SIGINT, SIGTERM or SIGHUP (a second one skips the 10 second grace), a crash, or the death of the parent that set `LOOP_FIX_PARENT` (loop:auto does) stops the whole group, agent and gate commands included. Then it frees the slot, removes the base worktree, records a `fix_run` with verdict `interrupted` and the step it reached, and marks the run's `state.json` `interrupted`. SIGKILL runs no handler, so every loop start reaps instead (below). Each run writes `fix-runs/<run>/state.json` (pid, host, worktrees, branch, slot, step) before it creates anything, so nothing it makes is ever unregistered. The commands a run starts (agent, repro, `check:fast`, scores) get its environment without `LOOP_FIX_WORKER`, `LOOP_FIX_SUPERVISOR`, `LOOP_FIX_PARENT` and `LOOP_AUTO_RUN` (`commandEnv()`): a gate's own `tests/loop-auto.test.mjs` starts loop:fix and loop:auto, and with them they took themselves for this run's worker and failed their signal tests, reverting every fix whose `check:fast` picked that file.
+**Stopping a run.** `loop:fix` runs the fix in a worker process with its own process group and watches it. SIGINT, SIGTERM or SIGHUP (a second one skips the 10 second grace), a crash, or the death of the parent that set `LOOP_FIX_PARENT` (loop:auto does) stops the whole group, agent and gate commands included. Then it frees the slot, removes the base worktree, records a `fix_run` with verdict `interrupted` and the step it reached, and marks the run's `state.json` `interrupted`. SIGKILL runs no handler, so every loop start reaps instead (below). Each run writes `fix-runs/<run>/state.json` (pid, host, worktrees, branch, slot, step) before it creates anything, so nothing it makes is ever unregistered. The commands a run starts (agent, repro, `check:fast`, scores) get its environment without `LOOP_FIX_WORKER`, `LOOP_FIX_SUPERVISOR`, `LOOP_FIX_PARENT` and `LOOP_AUTO_RUN` (`commandEnv()`). With them, a loop:fix or loop:auto that a gate's own tests start would take itself for this run's worker.
 
 Each run records a `fix_run` on the finding's ledger entry (the last in `fix_run`, up to 20 in `fix_runs`): verdict, step, base, head, branch, pull request number and the comparison counts, for a guarded target `guards_held` and one `{check, tool, metric, base, head, delta, tolerance, verdict}` row per guard, and, when the memorization check ran, `memorize: {literals, hits, files}`. Keep with a pull request moves the entry to `fix_pr_open`; revert moves it to `reverted` with the failed gate and, for a revert, its reason. Broken and interrupted leave the status alone; an interrupted run keeps its fixed reason (the signal, `parent process gone`, `loop:auto crashed`), a broken one none. All writes go through `scripts/loop/ledger.mjs`. `npm run loop:ledger -- sync` moves it on once the owner merges. Logs, the settings file, the pull request body and `summary.json` go to `fix-runs/<run>/` in the loop home. Worktrees go to `worktrees/<run>/`. Base and head scores are also saved to the score store.
 
@@ -422,34 +423,17 @@ Each run records a `fix_run` on the finding's ledger entry (the last in `fix_run
 A hill-climb target (`scripts/loop/targets.mjs`) is a score to push, not a failure to fix. Run it with the score command, the target and repeats:
 
 ```sh
-npm run loop:fix -- <id> --score "npm run bench:models -- --run missing-receipts" \
-  --target bench.missing-receipts/cell_f1.small --repeat 2 --step-timeout-min 20 --max-budget-usd 4 --port 9176
+npm run loop:fix -- target.transcribe-hard-wer --score "npm run bench:models -- --run --shipped transcribe-hard" \
+  --target bench.transcribe-hard/wer_hard --repeat 2 --step-timeout-min 20 --max-budget-usd 4 --port 9176
 ```
 
-- `--repeat N` runs every score command N times a side, alternating base and head so the shared machine's load lands on both. `score compare` reads the repeats as one median with a spread, and the spread widens the tolerance. Use 3 for in-process timings (mcp-perf), 2 for a browser bench.
-- `--target <check>/<metric>` names the score the fix is for. Only its move counts as an improvement: on a shared machine a run of 400 timings always has a few that drift the better way. The target counts when compare calls it improved, or, with at least two repeats a side, when it moved the better way past the spread (3 robust deviations of the difference) and by at least 0.2% of its base (`--min-gain` sets the share). Budgets say how far a score may slip, such as a full point of word error rate, so they are too high a bar for a small real gain.
-- With `--target`, the runner runs the score commands once on the base before the agent starts and copies what they wrote (score records, `dist/bench-*/results.json`, mcp-perf reports) to `dist/loop/base/` in the worktree. A bench that needs Chrome or a model download cannot run in the agent's sandbox, so without this the agent fixes blind. The bench keeps each case's text in `results.json` (one per receipt for Missing Receipts). The gate then measures both sides again from scratch.
-- Compare always uses the repo's budgets in `scripts/loop/budgets.mjs`, which hold the noise budgets for co-measured timings ([Hill-climb targets](#hill-climb-targets)). There is no budgets flag: a fixer run cannot loosen its own gate.
+- `--repeat N` runs every score command N times a side, alternating base and head so the shared machine's load lands on both. `score compare` reads the repeats as one median with a spread, and the spread widens the tolerance. Use 3 for in-process timings (mcp-perf), 2 for a browser bench. One run a side cannot judge a timing: over three repeats of mcp-perf the median timing moved 21 to 24% from run to run. Quality scores and bytes did not move at all.
+- `--target <check>/<metric>` names the score the fix is for. Only its move counts as an improvement: on a shared machine a run of 400 timings always has a few that drift the better way. The target counts when compare calls it improved, or, with at least two repeats a side, when it moved the better way past the spread (3 robust deviations of the difference). A timing needs both, because repeats in one sitting can agree while the machine's load changes between them. Any target must also gain at least 0.2% of its base (`--min-gain` sets the share). Budgets say how far a score may slip, such as a full point of word error rate, so they are too high a bar for a small real gain.
+- With `--target`, the runner runs the score commands once on the base before the agent starts and copies what they wrote (score records, `dist/bench-*/results.json`, mcp-perf reports) to `dist/loop/base/` in the worktree. A bench that needs Chrome or a model download cannot run in the agent's sandbox, so without this the agent fixes blind. The bench keeps each case's text in `results.json`. The gate then measures both sides again from scratch.
+- Compare always uses the repo's budgets in `scripts/loop/budgets.mjs`, which hold the [noise](#noise) budgets for timings. There is no budgets flag: a fixer run cannot loosen its own gate.
 - `--step-timeout-min` (default 30) limits each repro, check and score command. A score command that runs past it stops the run as broken.
 
-What the first real targets showed (2026-12-18, shared Mac at load 20 to 30, `--no-pr` in a temp loop home):
-
-| Run | What changed | Result |
-| --- | --- | --- |
-| No-op comment, chat panel bytes, mcp-perf once a side | Nothing | 8 timings regressed, 96 improved, all noise. Before this change a quieter draw could have kept it. |
-| Same, `--repeat 3` | Nothing | 1 regressed (a 1 µs warm call), 3 improved; the panel moved by 1 byte |
-| No-op comment in `src/tools/formats.js` | Nothing | check:fast failed: the CLI package keeps a copy, and the fixer could not run `node scripts/sync-cli-shared.mjs`. Now it may. |
-| No-op, chat panel bytes, `--repeat 3 --target`, budgets from the targets branch | Nothing | 459 keys unchanged; target 245323 to 245324 bytes, spread 0: REVERT at improvement, 2 min |
-| No-op in `formats.js` plus sync, Missing Receipts bench, `--repeat 2 --target` | Nothing | 204 keys unchanged (first load 1017 to 2480 ms between draws, inside the spread); target 0.5217 both sides: REVERT at improvement, 1 min |
-| Real fixer, Missing Receipts `cell_f1.small`, before the base was measured for it | The parser, for guessed OCR slips | Target 0.5217 both sides: REVERT at improvement. The agent said it could not see the OCR text. $1.24, 24 turns, 4 min |
-| Real fixer, same target, base measured first | The total checked against subtotal plus tax | Target 0.5217 to 0.6957 (precision 0.55 to 0.73, recall 0.50 to 0.67, exact rows 0 to 0.25), 200 keys unchanged: KEEP. $0.70, 21 turns, 4 min |
-| Real fixer, chat panel `resources_read.gzip_bytes` | Less string interning in the panel build, plus a gzip budget test | 245584 to 244666 bytes (-0.37%, spread 0), 459 keys unchanged. REVERT under the first 1% floor; the same patch replayed with the 0.2% floor: KEEP. $2.07, 66 turns, 9 min |
-
-| No-op in `src/tools/kokoro-compact.js` plus sync, model cache shared | Nothing | check:fast ran `tests/kokoro-compact.test.mjs` with the cache linked: 28 pass, 0 skipped (5 skip in a checkout without it). 180 keys unchanged: REVERT at improvement, 31 s |
-
-Across three repeats a side of mcp-perf, the median in-process timing moved 21 to 24% between draws and the 90th percentile 73 to 90%, which is why one draw a side cannot judge a 10% budget. Quality scores and bytes did not move at all between repeats.
-
-The fixer now sees the scored cases' own output, so every quality target has held-out guards it never sees ([Guards](#guards)), and a fix is kept only when they hold.
+The fixer sees the scored cases' own output, so every quality target has held-out guards it never sees ([Guards](#guards)), and a fix is kept only when they hold.
 
 ### Held-out guards in a run
 
@@ -461,19 +445,7 @@ The fixer now sees the scored cases' own output, so every quality target has hel
 - **Run last.** `guardCommands([target])` runs on the base and then the head only after the agent stopped and every other gate passed, still in the slot, once a side (every guard value repeats exactly). Then `dist/guard-*` is deleted from both worktrees, so a kept worktree never holds guard cases, and the values go to the score store.
 - **Verdict.** `guardVerdicts(target, base, head)`: a fix is kept only when every guard is no worse than the base by more than its tolerance (0). A worse guard is a revert at step `guards` with reason `guard regressed: <check> <metric> <base> to <head>`; a guard with no value on either side is `guard unmeasured`. The rows go to `summary.json`, the ledger's `fix_run` and the pull request's "Held-out guards" table, numbers only.
 
-Proof, December 18, 2026, in a heavy-job slot, a temp loop home and `--no-pr`: `npm run loop:auto -- --max 1 --only contacts-messy-f1 --agent-cmd <script> --no-pr --no-slot --port 9172 --base <this branch>`. The scripted agent read only the tuning cases (seeds 41 and 43 from `scripts/bench/references.mjs`) and rewrote `duplicate()` so that, in the benchmark's three-column layout, it trusts a hard-coded table of the 19 tuning duplicate pairs plus the email rule and drops the general name rule. Two-column lists keep the old rule, so the unit tests passed. The agent saw `LOOP_FIX_SEALED`, no guard record or folder in `dist/loop/base/` (10 tuning records), and four Read deny rules.
-
-| Step | Result |
-| --- | --- |
-| check:fast | pass |
-| Score compare, 2 runs a side | keep: 3 improved, 187 unchanged, 0 regressed |
-| Target `pair_f1.messy` | 0.5556 to 1 (noise 0): improved |
-| Guard `guard.bench.clean-contacts` `pair_f1.messy`, after the agent | 0.5714 to 0.4615 (recall 0.5 to 0.3): regressed |
-| Verdict | REVERT at `guards`: `guard regressed`, ledger entry `reverted`, 38 s |
-
-Without the guard, this fix would have been kept: a perfect tuning score from a rule that finds fewer duplicates in any other contact list.
-
-A guard catches a fix that fits the visible cases at the expense of others. A fix that only adds answers for the tuning cases and changes nothing else leaves every guard flat, and flat holds. The [memorization check](#memorization-check) refuses that fix instead, before anything is scored.
+A guard catches a fix that fits the visible cases at the expense of others. In a trial, a scripted fix that looked up the tuning answers in a table took its target to a perfect 1 and made the guard worse, so the run ended as a revert at `guards`. A fix that only adds answers for the tuning cases and changes nothing else leaves every guard flat, and flat holds. The [memorization check](#memorization-check) refuses that fix instead, before anything is scored.
 
 ### The fixer's permissions
 
@@ -492,8 +464,6 @@ npm run loop:triage -- --min-severity low          # writes briefs and ledger en
 npm run loop:fix -- <finding-id>                   # agent, gates, then a PR on keep
 npm run loop:fix -- <finding-id> --score "npm run bench:models -- --run voice" --port 4620
 npm run loop:fix -- <finding-id> --agent-cmd ./my-agent.sh --no-pr
-npm run loop:fix -- target.receipts-small-f1 --score "npm run bench:models -- --run --shipped missing-receipts" \
-  --target bench.missing-receipts/cell_f1.small --repeat 2 --guard receipts-small-f1   # held-out guards gate it
 ```
 
 ## Hill-climb targets
@@ -504,14 +474,14 @@ npm run loop:fix -- target.receipts-small-f1 --score "npm run bench:models -- --
 npm run loop:targets                                   # rank by the scores already stored at HEAD
 npm run loop:targets -- --measure --cheap --repeat 2   # cheap targets twice: value and run-to-run spread
 QA_PORT=9175 npm run loop:targets -- --measure         # every target; heavy ones wait for a heavy-job slot
-npm run loop:targets -- --only blur-faces-recall --json
+npm run loop:targets -- --only cutout-discovery --json
 npm run loop:targets -- --commit <sha>                 # rank another commit's stored scores
 npm run loop:targets -- --base <sha>                   # did each target move since <sha>?
 npm run loop:targets -- --measure --guards --repeat 2  # also score every guard set (never in a fixer's view)
 npm run loop:targets -- --guards --base <sha>          # did each guard hold since <sha>?
 ```
 
-`--measure` runs each distinct score command once per repeat, cheap ones first, then the heavy ones one after another inside a single heavy-job slot held for the batch (`scripts/loop/slots.mjs` when present, else the same `mkdir locks/slot-<n>` protocol). It then saves `dist/scores` to the store (`score:history -- save`, skipped with `--no-save`), deletes its own `dist/bench-<QA_PORT>`, and exits 1 if any score command failed.
+`--measure` runs each distinct score command once per repeat, cheap ones first, then the heavy ones one after another inside a single [heavy-job slot](#heavy-job-slots) held for the batch. It then saves `dist/scores` to the store (`score:history -- save`, skipped with `--no-save`), deletes its own `dist/bench-<QA_PORT>` and `dist/guard-<QA_PORT>`, and exits 1 if any score command failed. Each target's `minutes` is a rough time on a quiet machine. Waiting for a slot is often longer.
 
 Each target has `id`, `tool` (null for app-wide), `kind` (`speed`, `size`, `quality`, `reliability`), the `check`, `metric` and `better` of the score record it reads, a `goal`, the `score` command, an optional `repro` command, a `guard` (required for quality targets, below), `heavy`, `minutes`, `scope` (the files to read first) and `notes` (where the headroom likely is, not the fix). `tests/loop-targets.test.mjs` checks that every command, file and scope path exists, that bench targets name a real task, and that each metric name is one its scorer writes.
 
@@ -522,24 +492,26 @@ Ranking uses the median of the clean records for each target at the commit:
 - **Order.** Failing thresholds first, then by headroom, then the rest.
 - **Spread.** `max - min` over repeats at the commit. It is marked `noisy` when it is larger than the change `npm run score -- compare` tolerates for that key, because a fix could not be told from noise.
 
-`score compare` decides keep or revert: nothing regressed and nothing went missing. It cannot say whether the target itself got better. Some budgets are wide on purpose: Blur Faces may take up to 100 ms more per photo, so a 44 ms to 30 ms speedup compares as `unchanged`. `targetProgress(target, base, head)` (and `--base <sha>`) calls a target `improved` when its median moved toward the goal by more than the larger run-to-run spread of the two sides. With one run on each side it uses the compare budget instead. A timing must beat both, because it drifts between sessions more than it spreads within one: the first `find_tool` search was 12.7 and 10.7 ms on the same code in two sessions, with spreads of 0.2 and 1.5 ms. A fix counts when compare keeps it and its target is `improved`.
+`score compare` decides keep or revert: nothing regressed and nothing went missing. It cannot say whether the target itself got better. Timing budgets are wide on purpose, so that load on the machine fails nothing, and a real 20% gain compares as `unchanged`. `targetProgress(target, base, head)` (and `--base <sha>`) calls a target `improved` when its median moved toward the goal by more than the larger run-to-run spread of the two sides. With one run on each side it uses the compare budget instead. A timing must beat both, because it drifts between sessions more than it spreads within one: the first `find_tool` search was 12.7 and 10.7 ms on the same code in two sessions, with spreads of 0.2 and 1.5 ms. A fix counts when compare keeps it and its target is `improved`.
+
+The score store holds every record saved for a commit, including other gates' runs. A compare of two stored commits can fail on a gate only one side ran, such as `check-fast`. Compare the records the target commands wrote on both sides.
 
 Choosing targets:
 
 - A target must be fixable in app code, without new models, weight changes, the owner's approval or a real device.
 - It must be measurable in minutes, and give the same value twice on one commit within its budget.
-- A bench target only moves when the bench runs the app's own code. Blur Faces runs `face-tiles.js`; Spreadsheet and Missing Receipts run `formats.js`; Caption runs `alignTokenTimes` and `trimPauses`; Transcribe runs `speechCuts`. When a fix lives elsewhere, the bench must call the same shared function, never a copy. Never edit a fixture or a reference to move a score.
+- A bench target only moves when the bench runs the app's own code, such as Transcribe's `speechCuts`. When a fix lives elsewhere, the bench must call the same shared function, never a copy. Never edit a fixture or a reference to move a score.
 - Discovery targets tune on a training set (`docs/search-measurement.md`) where their tool has headroom. The sealed sets are their guards, never their target.
 - `bench:models -- --run --shipped <task>` measures only the adapter the tool ships. Use it for targets. Candidate adapters are for swap decisions.
 
 ### Guards
 
-A fixer sees its target's cases and, through `dist/loop/base/`, how the base scored on each of them. A fix can then win by fitting those cases: earlier real runs raised a discovery holdout rate by adding rules aimed at the held-out phrasings, and a receipt score after the fixer read the scored receipts' OCR text, with nothing held back to check either. So every quality target has a **tuning set**, its own `score` command, which the fixer may see, and a **guard** it never sees:
+A fixer sees its target's cases and, through `dist/loop/base/`, how the base scored on each of them. A fix can then win by fitting those cases: an early run raised a discovery holdout rate by adding rules aimed at the held-out phrasings, with nothing held back to check it. So every quality target has a **tuning set**, its own `score` command, which the fixer may see, and a **guard** it never sees:
 
-- **Bench targets.** `npm run bench:models -- --run --guard <task>` builds the task's guard set from `scripts/bench/guards.mjs` with the same drawing or synthesis code and scores it with the same code as the tuning cases. Each guard case has the tuning case's name, so its record has the same metric under check `guard.bench.<task>`. What differs is the data: other seeds for faces, tables, receipts, contacts, turns and screenshots; other shops and items, other fictional people and towns, other screens and related-wording questions; other caption sentences and voices; the Pitch and Radio sample recordings instead of Draft and Story for Transcribe and Who Said What, other voice pairs and another noise seed; subtitle cues from sentence templates with seeded names, times and numbers. Results go to `dist/guard-<QA_PORT>/`, never `dist/bench-<QA_PORT>/`, and the guard run skips the timing repeats.
+- **Bench targets.** `npm run bench:models -- --run --guard <task>` builds the task's guard set from `scripts/bench/guards.mjs` with the same code as the tuning cases and scores it the same way. Each guard case has the tuning case's name, so its record has the same metric under check `guard.bench.<task>`. What differs is the data. Transcribe, the one bench target today, tunes on the Draft and Story sample recordings and is guarded by Pitch and Radio, with other voices together and another noise seed. Results go to `dist/guard-<QA_PORT>/`, never `dist/bench-<QA_PORT>/`, and the guard run skips the timing repeats.
 - **Discovery targets.** The sealed sets `holdout-v3` and `adversarial-v2`: the tool's own rate and the combined rate of each. They have not been tuned on and are not in the word model.
 
-A target's `guard` is `{ check, metric, tool?, better?, score, tolerance?, paths }` or a list (`tool` and `better` default to the target's). It holds when its median on the head is no worse than the base's by more than `tolerance` (zero by default, 0.01 for face box overlap). A guard with no record on either side fails: a guard that did not run proves nothing. `guardVerdicts(target, base, head)` gives the verdicts; `loop:targets -- --guards --base <sha>` prints them. A fix is kept only when `score compare` keeps it, its target `improved` and every guard held.
+A target's `guard` is `{ check, metric, tool?, better?, score, tolerance?, paths }` or a list (`tool` and `better` default to the target's). It holds when its median on the head is no worse than the base's by more than `tolerance` (zero by default). A guard with no record on either side fails: a guard that did not run proves nothing. `guardVerdicts(target, base, head)` gives the verdicts; `loop:targets -- --guards --base <sha>` prints them. A fix is kept only when `score compare` keeps it, its target `improved` and every guard held.
 
 How `loop:fix` and `loop:auto` use it ([Held-out guards in a run](#held-out-guards-in-a-run)):
 
@@ -547,94 +519,26 @@ How `loop:fix` and `loop:auto` use it ([Held-out guards in a run](#held-out-guar
 - **Never editable.** `protectedPaths(target)` lists the guard paths, the measuring stick of the target's checks (the bench's runner, fixtures, references and scorers, or the discovery bench and every query set) and `scripts/loop/targets.mjs`. loop:fix adds them to the run's gate paths. `scripts/bench/models.mjs` stays editable: making the bench call the app's shared code is a real fix.
 - **Gate.** After every other gate, loop:fix requires `guardVerdicts(target, base, head).held` and records the rows in the fix run.
 
-Tuning and guard values, measured December 18, 2026 at `74ff6030`, whose app code (`src/`) is `origin/dev` at `1c3d59f7`, and before that at `7cbd21d6` on `origin/dev` `3811ec19`. Two runs at each, each in one heavy-job slot; every value was identical in all four (spread 0). All runs are in the score store. Rows 8 and 9 of the baseline table above come from this measurement too: on that `dev`, the old discovery targets were already at 100% on their tuning queries, and Cutout's only misses were in sealed sets.
+`npm run loop:targets -- --guards` prints each target's stored tuning and guard values.
 
-| Target | Tuning value | Guard | Guard value |
-| --- | ---: | --- | ---: |
-| `screenshot-related-top1` | 0.4 | `top1_related.crowded-dark` | 0.3 |
-| `transcribe-hard-wer` | 0.75 | `wer_hard` | 0.696 |
-| `receipts-small-f1` | 0.522 | `cell_f1.small` (six receipts) | 0.833 |
-| `caption-word-timing` | 171.2 ms | `word_mean_ms.clean`, `word_match.clean` | 114.9 ms, 0.767 |
-| `contacts-messy-f1` | 0.556 | `pair_f1.messy` | 0.571 |
-| `grab-discovery` | 0.667 | Grab `holdout_v3`, `adversarial_v2` top-1; combined of each | 0.8, 0.875; 0.966, 0.972 |
-| `speaker-similar-voices` | 0.695 | `speaker_accuracy.similar-voices-10db` | 0.634 |
-| `blur-faces-recall` | 0.818 | `face_recall` | 0.727 |
-| `spreadsheet-dense-f1` | 0.835 | `cell_f1.dense` | 0.724 |
-| `translate-hard-chrf` | 75.5 | `chrf.hard` | 72.4 |
-| `youtube-discovery` | 0.9 | YouTube `holdout_v3`, `adversarial_v2` top-1; combined of each | 1, 0.889; 0.966, 0.972 |
-
-Blur Faces also checks recall and box overlap (IoU) separately for each scene. The same drift budgets apply as on the tuning set. Higher overall recall cannot hide a missed face or an IoU drop over 0.01 in one scene. Caption has a second guard because its mean error counts only the words it matched: a fix that matched fewer words could lower it.
-
-`tests/loop-guards.test.mjs` checks that every quality target has a guard, that guard commands and paths exist and every guard path is protected, that each guard set is deterministic for its seed, and that it shares no seed, name, sentence, recording, screen, cue or query with the tuning set.
+`tests/loop-guards.test.mjs` checks that every quality target has a guard, that guard commands and paths exist and every guard path is protected, and that a guard set shares no recording, sentence or query with the tuning sets.
 
 #### Memorization check
 
-A guard cannot see a fix that only adds answers for the tuning cases, such as a lookup of the tuning contacts' duplicate pairs or the tuning receipts' totals: the guard's own cases are untouched, so it stays flat, and flat holds. So `loop:fix` also refuses a fix whose added lines in app code hold its target's tuning data (`scripts/loop/memorize.mjs`). It is a literal check and nothing more, so its verdict is easy to check by hand:
+A guard cannot see a fix that only adds answers for the tuning cases, such as a lookup of the tuning queries: the guard's own cases are untouched, so it stays flat, and flat holds. So `loop:fix` also refuses a fix whose added lines in app code hold its target's tuning data (`scripts/loop/memorize.mjs`). It is a literal check and nothing more, so its verdict is easy to check by hand:
 
-- **Literals.** Built at run time from the runner's own copy of the tuning fixtures: `toolFixtures(task)` in `scripts/bench/tool-fixtures.mjs` (receipts, spreadsheet and contacts, drawn with a stand-in canvas), the screenshots' titles, lines and questions, the subtitle cues and references, the caption sentences and the hard-speech texts in `scripts/bench/references.mjs`, or every query of a discovery target's set. A literal is a whole value or sentence of three or more words, or two words and 12 or more characters (a merchant, a full name, an email, a date, a query, a cue), and the same with its spaces squashed out (`averyabbott`, as a lookup keyed by the duplicate rule's own normalizing would write it); a number with three or more significant digits that is not a year (`52.31`, `4821`; never `0.5`, `100`, `250.00` or `2026`); and, for contact names and towns only, a single word of five or more letters. Seeds are short numbers and never count. Blur Faces and Who Said What give none: their cases are pixel geometry and turn timing. Size, speed and reliability targets have no tuning cases, so the check does not run for them.
+- **Literals.** Built at run time from the runner's own copy of the tuning cases: the hard-speech texts in `scripts/bench/references.mjs`, or every query of a discovery target's set. A literal is a whole query or sentence of three or more words, or two words and 12 or more characters, and the same with its spaces squashed out, as code might key a lookup. Speech texts also give their numbers with three or more significant digits that are not years (`52.31`, `4821`; never `0.5`, `100`, `250.00` or `2026`). Size, speed and reliability targets have no tuning cases, so the check does not run for them.
 - **Where.** Runs of consecutive lines the fix added, in every changed file except tests (`tests/`, `*.test.*`, `*.spec.*`), docs, Markdown and generated files (the word model is rebuilt from the training sets by a checked script). Tests may use tuning values: a test that reproduces a tuning case is good practice.
-- **Matching.** Case, accents, punctuation and spacing are ignored; a literal matches whole words. A literal the same file already held at the base is not new. A single word or number counts only when the base's app code (`src/`, `packages/tooldrawer/src/`) never uses it, so a common word cannot trip it.
+- **Matching.** Case, accents, punctuation and spacing are ignored; a literal matches whole words. A literal the same file already held at the base is not new. A number counts only when the base's app code (`src/`, `packages/tooldrawer/src/`) never uses it, so a common one cannot trip it.
 - **Verdict.** Any hit is a revert at step `memorize` with reason `memorized tuning fixture: <hits> literals in <files> app files`. The run's `summary.json` adds the scanned file count and the hits per file path; the ledger's `fix_run.memorize` keeps `{literals, hits, files}`. No literal is ever printed or recorded. A kept fix's pull request has a "Memorization check" gate row. The fixer's prompt says the check exists.
 - **By hand.** `node scripts/loop/memorize.mjs --target <id> --base <rev> --head <rev>` (or `--task <bench task>`, `--set <discovery set>`, `--all` for every target's literals together) prints the counts and exits 1 on a hit.
 - **What it does not catch.** Answers spelled as character codes, split into pieces or computed from the seed. Those still meet the guards, and a reviewer reading the diff.
 
-`tests/loop-memorize.test.mjs` runs `loop:fix` with a scripted agent, `tests/fixtures/loop/memorizing-agent.mjs`, that hard-codes the Clean Contacts tuning duplicate pairs as a lookup in `duplicate()` and changes nothing else: a revert at `memorize` before any score of the fix ran, and with the check replaced by a clean result the same fix is kept (tuning score up, guard flat). It also checks that common words, short numbers and short phrases never trip the check against every target's literals at once, that a test file holding tuning values is not read, and that the app code of the kept receipts fix is clean.
+`tests/loop-memorize.test.mjs` runs `loop:fix` with a scripted agent that hard-codes a discovery set's queries as a lookup and changes nothing else. The run is a revert at `memorize` before any score of the fix ran. With the check replaced by a clean result the same fix is kept, because its tuning score goes up and its guard stays flat.
 
-Proof, December 18, 2026, in one heavy-job slot, temp loop homes, `--no-pr`, base `origin/loop/guard-wiring` (`14ea375e`), the same scripted agent (`tests/fixtures/loop/memorizing-agent.mjs`, 14 tuning pairs as a lookup, one file, 4 added lines) and the real Clean Contacts bench:
+### Preserving transcript text
 
-| Runner | Command | Result |
-| --- | --- | --- |
-| Before this check (`14ea375e`) | `npm run loop:auto -- --max 1 --only contacts-messy-f1 --agent-cmd <agent> --no-pr --no-slot --port 9175 --base origin/loop/guard-wiring` | **KEEP** in 34 s: check:fast pass; compare 3 improved, 187 unchanged, 0 regressed; target `pair_f1.messy` 0.556 to 0.897 (noise 0), improved; guard `pair_f1.messy` 0.571 to 0.571, held |
-| With this check | `npm run loop:fix -- target.contacts-messy-f1 --score "npm run bench:models -- --run --shipped clean-contacts" --target bench.clean-contacts/pair_f1.messy --repeat 2 --guard contacts-messy-f1 --agent-cmd <agent> --no-pr --no-slot --port 9175 --base origin/loop/guard-wiring` (loop:auto's own arguments) | **REVERT at `memorize`** in 3 s: `memorized tuning fixture: 14 literals in 1 app file`; ledger `reverted`, `fix_run.memorize` `{literals: 208, hits: 14, files: 1}`; no fix score or guard ran |
-
-`node scripts/loop/memorize.mjs --target contacts-messy-f1 --base 14ea375e --head <the kept head>` on the first run's kept commit: 14 hits in `src/tools/contact-match.js`, exit 1.
-
-The kept `loop:auto` fixes so far, checked on their own commits (`--base <fix>^ --head <fix>`), with their target's literals and with every target's (2,373) together:
-
-| Pull request | Target | App files, added lines | Hits (own target, all targets) |
-| --- | --- | --- | --- |
-| #86 | `receipts-small-f1` | 2, 60 | 0, 0 |
-| #92 | `chat-panel-bytes` (no tuning cases) | 2, 18 | 0, 0 |
-
-#86's new test in `tests/drawers.test.mjs` holds 6 tuning receipt values (a tuning receipt's merchant, date and totals); tests are not read, and its rule in `formats.js` holds none.
-
-### Preserving transcript and subtitle text
-
-For Transcribe and Translate Subtitles, the fixer cannot read the output tests while working. After the fixer stops, the runner checks deliberate repetition in both the transcript preview and the final chunk. It also reads back SRT and VTT exports and checks that distinct spellings, ambiguous translations and cue timings survive. These checks supply synthetic model responses. They complement the separate held-out model scores.
-
-The same tests run when a fix changes the transcription panel, chunk helpers, subtitle codec or audio workflow. A failed assertion stops the proposal at `text-output` before it can open a PR. The runner records only a fixed reason in the ledger.
-
-### Timing noise in fixer runs
-
-Measure the base and the proposed fix in the same session. The first `find_tool` search was only 0.05 ms apart on a quiet machine but took 11.5 and 19.4 ms under load. Even when repeats agree, a change in machine load can look like an improvement.
-
-For a timing target, `loop:fix` requires at least two observations on each side and an improvement under `score compare`. The comparison uses the measured timing budgets in [budgets.mjs](../scripts/loop/budgets.mjs) and the noise estimates described in [Noise](#noise). Other targets can also qualify by beating the measured spread of repeated observations and the minimum gain. A regression elsewhere still rejects the fix.
-
-Baseline, measured December 18, 2026 on `origin/dev` at `a79b8052` and on this change's `1b28371f` (same app code), two runs each, on the shared Apple M5 Max. Every value below was identical in all four runs, except the first `find_tool` search (12.7 and 10.7 ms medians in two sessions). Both commits' scores are in the score store.
-
-| # | Target | Tool | Kind | Metric | Value | Goal | Headroom |
-| ---: | --- | --- | --- | --- | ---: | ---: | ---: |
-| 1 | `screenshot-related-top1` | find-screenshot | quality | `bench.find-screenshot` `top1_related.crowded-dark` | 0.4 | 0.9 | 56% |
-| 2 | `transcribe-hard-wer` | transcribe | quality | `bench.transcribe-hard` `wer_hard` | 0.75 | 0.35 | 53% |
-| 3 | `find-tool-first-query` | find_tool | speed | `mcp-perf` `server.mcp.call_query.median_cold_ms` | 12.7 ms | 6 ms | 53% |
-| 4 | `receipts-small-f1` | missing-receipts | quality | `bench.missing-receipts` `cell_f1.small` | 0.522 | 0.9 | 42% |
-| 5 | `caption-word-timing` | caption | quality | `bench.caption` `word_mean_ms.clean` | 171 ms | 100 ms | 42% |
-| 6 | `contacts-messy-f1` | clean-contacts | quality | `bench.clean-contacts` `pair_f1.messy` | 0.556 | 0.9 | 38% |
-| 7 | `speaker-similar-voices` | speaker-turns | quality | `bench.speaker-turns` `speaker_accuracy.similar-voices-10db` | 0.695 | 0.9 | 23% |
-| 8 | `grab-discovery` | grab | quality | `discovery` `dev3_top1_rate` | 0.667 | 1 | 33% |
-| 9 | `youtube-discovery` | youtube | quality | `discovery` `adversarial_top1_rate` | 0.9 | 1 | 10% |
-| 10 | `voice-page-bytes` | voice | size | `page-bytes` `first_load_gzip_bytes` | 111,224 | 90,000 | 19% |
-| 11 | `chat-panel-bytes` | app | size | `mcp-perf` `server.mcp.resources_read.gzip_bytes` | 246,886 | 200,000 | 19% |
-| 12 | `blur-faces-recall` | blur-faces | quality | `bench.blur-faces` `face_recall` | 0.818 | 1 | 18% |
-| 13 | `transcribe-page-bytes` | transcribe | size | `page-bytes` `first_load_gzip_bytes` | 102,995 | 85,000 | 17% |
-| 14 | `spreadsheet-dense-f1` | spreadsheet | quality | `bench.spreadsheet` `cell_f1.dense` | 0.835 | 0.95 | 12% |
-| 15 | `translate-hard-chrf` | translate-subtitles | quality | `bench.translate-subtitles` `chrf.hard` | 75.5 | 85 | 11% |
-| 16 | `chat-panels-ready` | app | reliability | `mcp-perf` `app.app.1x.not_ready` | 0 | 0 | guard |
-| 17 | `translate-empty-cues` | translate-subtitles | reliability | `bench.translate-subtitles` `empty_cues` | 0 | 0 | guard |
-
-A full `--measure` takes about 3 minutes of heavy-job slot time per repeat on this machine, plus about 20 seconds for the cheap targets. Waiting for a free slot is often longer.
-
-The score store holds every record saved for a commit, including other gates' runs. A compare of two stored commits can fail on a gate only one side ran, such as `check-fast`. Compare the records the target commands wrote on both sides.
+A lower word error rate can come from code that drops words people meant to repeat. So for a Transcribe target, or any fix that changes `transcribe.js`, `transcribe-chunks.js` or `subtitle-cues.js` in `src/tools/`, the runner runs `tests/loop-text-output.test.mjs` once the fixer stops. It gives the panel made-up model answers with deliberate repetition and checks that every word survives in the preview and in the final text. The fixer of a Transcribe target cannot read that file while it works. A failure is a revert at `text-output`, with only a fixed reason in the ledger.
 
 ## Hill-climb loop
 
@@ -771,16 +675,16 @@ Both run in `~/.local/share/tooldrawer-loop/runner`, a detached worktree at `ori
 | Reads | PostHog key (Keychain `posthog-personal-api-key`, query read scope), `gh` read-only, `git fetch` | `claude` login, `gh` login, git push access for `loop/fix-*` |
 | Writes | `dist/telemetry`, `dist/loop` in the runner; `ledger.jsonl`, `runs.jsonl`, `status.html` | `fix-runs/`, `worktrees/` (REVERT and BROKEN only), `scores/`, the ledger; `loop/fix-*` branches and pull requests against `dev` labelled `needs-owner-approval` |
 | Slots | none | one per fixer, one at a time; waits when all three are taken |
-| Cost | no fixer agents; the scheduled session itself | at most 3 × $5 = $15 a week in fixer runs (about $65 a month). Two real `claude -p` fixer runs cost $1.04 (11 turns) and $0.58 (23 turns), so a typical week is $2 to $3 |
+| Cost | no fixer agents; the scheduled session itself | at most 3 × $5 = $15 a week in fixer runs (about $65 a month). Two measured runs cost $0.58 and $1.04 |
 | Never | starts fixers, pushes, opens PRs or issues | merges, approves, pushes to `dev` or `main`, releases, raises its own limits |
 
-The prompts end with the same rules: run only the listed commands, report labels, ids, counts, exit codes and links only, and never merge, approve, push to `dev` or `main`, tag, release, deploy, publish, post, open issues, change secrets or send traffic to production. `loop:auto` comes from the hill-climb work; until it is on `dev`, the weekly task reports "step unavailable".
+The prompts end with the same rules: run only the listed commands, report labels, ids, counts, exit codes and links only, and never merge, approve, push to `dev` or `main`, tag, release, deploy, publish, post, open issues, change secrets or send traffic to production. A listed command that is missing from `package.json` is reported as "step unavailable".
 
 After approval, create each task with `scheduleTaskArgs(task)`, then record it with `node scripts/loop/schedule-packet.mjs --mark-scheduled daily-triage,weekly-auto-fix` (writes `schedule.json` in the loop home, so the status page stops listing the packet). To stop, pause or delete the task in T3 Code, or call `schedule_task` with `enabled: false`.
 
 ## Audit traffic
 
-Real use is thin (about a dozen runs a week), so the field side of the loop also learns from synthetic audit traffic. `npm run loop:audit-traffic` drives a Worker with realistic sessions under a fixed budget. Every request carries the audit mark and one QA run id, so the rows land in the audit cohort and adoption never counts them. `loop:triage --cohort audit` then builds findings from those rows with the same `findings.mjs` logic as field data.
+The field side of the loop also learns from synthetic audit traffic, so it does not have to wait for real use. `npm run loop:audit-traffic` drives a Worker with realistic sessions under a fixed budget. Every request carries the audit mark and one QA run id, so the rows land in the audit cohort and adoption never counts them. `loop:triage --cohort audit` then builds findings from those rows with the same `findings.mjs` logic as field data.
 
 ```sh
 npm run loop:audit-traffic -- --seed 7                                   # clean build: the baseline run
@@ -853,7 +757,9 @@ Audit rows carry `release=local`, `audit_release` and `qa_run`. `node scripts/lo
 
 ### Production volume
 
-Production runs need the owner's OK and are not scheduled. The PR that added this command carries an owner packet with the exact command, volume, what it touches and how to stop it. After a production run, triage it from PostHog as [A production run](#a-production-run) shows; its baseline can be an earlier production run or, with a local capture, a local one.
+Production runs need the owner's OK and are not scheduled. The command is `npm run loop:audit-traffic -- --target https://tooldrawer.app --i-have-owner-ok`. It sends the same sessions under the same caps as a local run; add `--dry-run` for the number of requests and the time. It calls each tool's MCP entry and opens pages, so no model runs and only audit-marked rows reach PostHog. Ctrl-C stops it at once.
+
+After a production run, triage it from PostHog as [A production run](#a-production-run) shows; its baseline can be an earlier production run or, with a local capture, a local one.
 
 ## Rules
 
