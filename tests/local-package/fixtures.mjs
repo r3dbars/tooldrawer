@@ -158,6 +158,15 @@ async function assertInputKept(ctx) {
   assert.equal(sha256Hex(await readFile(await updateMp4(ctx))), ctx.state.originalHash, "The original video was changed");
 }
 
+// FFmpeg can open the fixture without Chrome but still needs the speech model.
+async function checkOfflineVideoMiss(ctx, fixture) {
+  const args = await fixture.offlineMiss(ctx);
+  const { json } = await ctx.cli(args, { expectExit: 3 });
+  assert.equal(json.error.code, "network_error");
+  assert.ok(json.error.hint);
+  assert.ok(!existsSync(args[args.indexOf("-o") + 1]));
+}
+
 // Each run starts Chrome and loads every model again.
 const VIDEO_TIMEOUT_MS = 900_000;
 
@@ -367,7 +376,8 @@ export const FIXTURES = Object.freeze([
     mcpName: "edit_video",
     dependsOnModels: true,
     blocker: videoBlocker,
-    async refusal(ctx, { says }) {
+    async refusal(ctx, { says, fallback }) {
+      if (fallback) return checkOfflineVideoMiss(ctx, this);
       const out = path.join(ctx.dir, "refused.mp4");
       const { json } = await ctx.cli(["edit-video", await updateMp4(ctx), "-o", out, "--offline", "--json"], { expectExit: 4 });
       assert.equal(json.error.code, "unsupported");
@@ -433,7 +443,8 @@ export const FIXTURES = Object.freeze([
     dependsOnModels: true,
     blocker: videoBlocker,
     offlineMiss: async ctx => ["add-captions", await updateMp4(ctx), "-o", path.join(ctx.dir, "never-captioned.mp4"), "--offline", "--json"],
-    async refusal(ctx, { says }) {
+    async refusal(ctx, { says, fallback }) {
+      if (fallback) return checkOfflineVideoMiss(ctx, this);
       const { json } = await ctx.cli(["add-captions", await updateMp4(ctx), "--offline", "--json"], { expectExit: 4 });
       assert.equal(json.error.code, "unsupported");
       assert.match(json.error.message + " " + json.error.hint, says);
@@ -467,7 +478,12 @@ export const FIXTURES = Object.freeze([
     // The fixture contains compatible AAC. Test actual exports even when the
     // platform cannot encode replacement audio for the cleanup tool.
     blocker: (chrome, video) => chrome === "no_mp4" && video?.canReframeAac ? null : videoBlocker(chrome, video),
-    async refusal(ctx, { says }) {
+    async refusal(ctx, { says, fallback }) {
+      if (fallback) {
+        const out = path.join(ctx.dir, "fit-offline.mp4");
+        const { json } = await ctx.cli(["reframe-video", await updateMp4(ctx), "-o", out, "--mode", "fit", "--offline", "--full", "--json"], { timeoutMs: VIDEO_TIMEOUT_MS });
+        return checkReframedVideo(json, await readWritten(json, out), { layout: "fit" });
+      }
       const out = path.join(ctx.dir, "refused-vertical.mp4");
       const { json } = await ctx.cli(["reframe-video", await updateMp4(ctx), "-o", out, "--mode", "fit", "--offline", "--json"], { expectExit: 4 });
       assert.equal(json.error.code, "unsupported");

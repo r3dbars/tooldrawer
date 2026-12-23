@@ -8,6 +8,7 @@ const root = new URL("../", import.meta.url);
 const page = tool => bundleWorker(fileURLToPath(new URL(`src/tools/${tool}/agent.js`, root)));
 const [files, agent, reframe] = await Promise.all([runtimeFiles(), page("edit-video"), page("reframe-video")]);
 files["agent.js"] = agent;
+for (const name of ["inter.woff2", "Inter-OFL.txt"]) files[name] = readFileSync(new URL("public/fonts/" + name, root));
 files["reframe-agent.js"] = reframe;
 for (const name of ["edit-video", "reframe-video", "clarity", "nvidia-open-model-license", "onnxruntime-web-third-party", "kokoro"]) {
   files[name + ".txt"] = readFileSync(new URL("public/licenses/" + name + ".txt", root));

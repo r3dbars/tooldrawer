@@ -92,6 +92,10 @@ if (process.env.PARITY_ENCODER) {
   const { chromium } = createRequire(new URL("../../packages/tooldrawer/package.json", import.meta.url))("playwright-core");
   const launch = chromium.launchPersistentContext;
   chromium.launchPersistentContext = async function (...args) {
+    if (process.env.PARITY_SOFTWARE === "1") {
+      const options = args[1] ?? {};
+      args[1] = { ...options, args: [...(options.args ?? []), "--disable-accelerated-video-encode", "--disable-accelerated-2d-canvas"] };
+    }
     const context = await launch.apply(this, args), close = context.close;
     await context.addInitScript(watchEncoder);
     context.close = async function (...rest) {

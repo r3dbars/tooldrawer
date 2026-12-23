@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
-import { ToolError, inputError } from "./errors.mjs";
+import { ToolError, inputError, unsupportedError } from "./errors.mjs";
 import { saveMp4 } from "./video-output.mjs";
 import { CAPTION_FILES, VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 
@@ -149,6 +149,10 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     return { tool, inputPath, ...saved, ...facts, durationSec };
   } catch (error) {
     signal.throwIfAborted();
+    if (error.code === "ENOENT" && ["ffmpeg", "ffprobe"].includes(error.path)) {
+      throw unsupportedError("Video processing needs FFmpeg and ffprobe or Google Chrome.",
+        "Install FFmpeg with ffprobe for short MP4 clips, or get Google Chrome from https://www.google.com/chrome.");
+    }
     throw error instanceof ToolError ? error : failed();
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -97,7 +97,7 @@ const VIDEO_RUNTIME = "src/video-runtime/";
 const VIDEO_WASM = "ort-wasm-simd-threaded.wasm";
 const VIDEO_JSPI_WASM = "ort-wasm-simd-threaded.jspi.wasm";
 export const VIDEO_RUNTIME_FILES = Object.freeze([
-  "agent.js", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", VIDEO_WASM,
+  "agent.js", "inter.woff2", "Inter-OFL.txt", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", VIDEO_WASM,
   "ort.webgpu.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", VIDEO_JSPI_WASM,
   "reframe-agent.js", "reframe-worker.js",
 ]);
