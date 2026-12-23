@@ -17,14 +17,15 @@ const run = (file, args) => spawnSync(process.execPath, [file, ...args], { encod
 
 const cutout = (id, iou, mae, costs = {}) => ({ task: "cutout", id, coldBytes: 30e6, firstMs: 9000, medianMs: 8000, deltaMiB: 300, ...costs,
   scores: [{ name: "plain", iou, alphaMAE: mae }, { name: "striped", iou, alphaMAE: mae }] });
-const voice = (id, edits, costs = {}) => ({ task: "voice", id, coldBytes: 40e6, firstMs: 1500, medianMs: 600, deltaMiB: 100, ...costs,
-  scores: [{ name: "s0", wer: { edits, count: 100 } }, { name: "s1", wer: { edits: 0, count: 100 } }] });
+const voice = (id, edits, costs = {}, clipped = 0) => ({ task: "voice", id, coldBytes: 40e6, firstMs: 1500, medianMs: 600, deltaMiB: 100, ...costs,
+  scores: [{ name: "s0", clipped: 0, wer: { edits, count: 100 } }, { name: "s1", clipped, wer: { edits: 0, count: 100 } }] });
 
 test("bench metrics use budget names and ratio units", () => {
   const voice = { task: "voice", id: "kokoro", firstMs: 1, medianMs: 1, coldBytes: 1, deltaMiB: null,
-    scores: [{ wer: { edits: 1, count: 10 } }, { wer: { edits: 0, count: 15 } }] };
+    scores: [{ clipped: 0.2, wer: { edits: 1, count: 10 } }, { clipped: 0, wer: { edits: 0, count: 15 } }] };
   const m = Object.fromEntries(benchMetrics(voice).map(x => [x.metric, x]));
   assert.equal(m.wer.value, 0.04);
+  assert.equal(m.clipped_ratio.value, 0.2, "the worst clip counts, not the average");
   assert.equal(m.rss_delta_mib.value, null);
   const tr = benchMetrics({ task: "transcribe", id: "moonshine", scores: [{ name: "clean", rate: 0 }, { name: "0dB", rate: 0.5 }] });
   assert.deepEqual(tr.filter(x => x.metric.startsWith("wer")).map(x => x.metric), ["wer_clean", "wer_0db"]);
@@ -58,7 +59,7 @@ test("candidates are held to the swap gates against the shipped adapter", () => 
 
 // One case per task as the shipped model scores it, and what a far worse model gets there.
 const WORSE = {
-  voice: [{ name: "s0", wer: { edits: 0, count: 100 } }, { wer: { edits: 60, count: 100 } }],
+  voice: [{ name: "s0", clipped: 0, wer: { edits: 0, count: 100 } }, { wer: { edits: 60, count: 100 } }],
   transcribe: [{ name: "clean", rate: 0 }, { rate: 0.6 }],
   cutout: [{ name: "plain", iou: 0.99, alphaMAE: 0.01 }, { iou: 0.2, alphaMAE: 0.6 }],
   cleanup: [{ name: "10dB", alignedGainDb: 6 }, { alignedGainDb: -2 }],
@@ -91,6 +92,12 @@ test("a quality score in milliseconds gets none of the 10% that costs are allowe
     const [good] = WORSE[task];
     assert.equal(failures(row(task, SHIPPED[task], 1, good), row(task, "small", 0.5, { ...good, [field]: good[field] * 1.09 })).length, 1, field + " 9% worse");
   }
+});
+
+test("a voice that clips fails, and a stray clipped sample does not", () => {
+  const kitten = clipped => voice("kitten", 2, { medianMs: 300 }, clipped);
+  assert.deepEqual(failures(voice("kokoro", 2), kitten(0.2)), ["kitten clipped_ratio"]);
+  assert.deepEqual(failures(voice("kokoro", 2), kitten(0.0005)), []);
 });
 
 test("a case the candidate never ran fails, and repeats count as their median", () => {

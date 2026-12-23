@@ -23,14 +23,14 @@
 // A "noise" entry never applies to a key that noise.json stores as exact: that key does not drift.
 //
 // Benchmark metrics use the names `scripts/bench/scorecard.mjs --budgets` derives from a
-// results.json: check bench.<task>; metrics wer, wer_<band>, iou, alpha_mae,
+// results.json: check bench.<task>; metrics wer, wer_<band>, clipped_ratio, iou, alpha_mae,
 // aligned_gain_db_<band>, first_ms, repeat_ms, cold_bytes, rss_delta_mib. Rates are ratios.
 // Every other task keeps the names of its score records (scripts/bench/scores.mjs).
 
 export const BUDGETS = [
   // Proposed swap gates (docs/model-benchmarks.md, "Proposed swap gates").
   { check: "bench.voice", metric: ["wer", "roundtrip_wer"], abs: 0.01, gate: "swap", why: "Round-trip WER within 1 percentage point of Kokoro" },
-  { check: "bench.voice", metric: "clipped_ratio", limits: [{ op: "<", value: 0.001 }], gate: "swap", why: "Under 0.1% clipped samples" },
+  { check: "bench.voice", metric: "clipped_ratio", abs: 0.001, limits: [{ op: "<", value: 0.001 }], gate: "swap", why: "Under 0.1% clipped samples in every clip" },
   { check: "bench.transcribe", metric: "wer*", abs: 0.01, gate: "swap", why: "Within 1 WER point per noise band" },
   { check: "bench.cutout", metric: "iou*", abs: 0.01, limits: [{ op: ">=", value: 0.95 }], gate: "swap", why: "Mean IoU at least 0.95; 0.01 drift guard against the base" },
   { check: "bench.cutout", metric: "alpha_mae*", abs: 0.005, limits: [{ op: "<=", value: 0.03 }], gate: "swap", why: "Alpha MAE at most 0.03; 0.005 drift guard against the base" },

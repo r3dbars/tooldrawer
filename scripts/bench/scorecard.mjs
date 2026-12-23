@@ -192,8 +192,11 @@ export function benchMetrics(row) {
   const { task, scores } = row, out = [];
   const add = (metric, value, unit, better) => out.push({ metric, value, unit, better });
   const pooled = items => items.reduce((a, s) => a + s.edits, 0) / items.reduce((a, s) => a + s.count, 0);
-  if (task === "voice") add("wer", pooled(scores.map(s => s.wer)), "ratio", "lower");
-  else if (task === "transcribe") for (const s of scores) add("wer_" + band(s.name), s.rate, "ratio", "lower");
+  if (task === "voice") {
+    add("wer", pooled(scores.map(s => s.wer)), "ratio", "lower");
+    // The worst clip: an average would hide it behind the clean ones.
+    add("clipped_ratio", Math.max(...scores.map((s, i) => scoreField(s, "clipped", "voice/" + row.id, i, "", 0, 1))), "ratio", "lower");
+  } else if (task === "transcribe") for (const s of scores) add("wer_" + band(s.name), s.rate, "ratio", "lower");
   else if (task === "cleanup") for (const s of scores) add("aligned_gain_db_" + band(s.name), s.alignedGainDb, "db", "higher");
   else if (task === "cutout") {
     add("iou", scores.reduce((a, s) => a + s.iou, 0) / scores.length, "ratio", "higher");

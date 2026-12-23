@@ -224,7 +224,7 @@ Treat missing evidence as a hold. Re-run paired trials in alternating order on i
 
 | Task | Additional pass criteria |
 | --- | --- |
-| Voice | Round-trip WER within 1 percentage point of Kokoro, no missing endings, silent or nonfinite clips, <0.1% clipped samples, and at least half of blinded listening votes across voices. |
+| Voice | Round-trip WER within 1 percentage point of Kokoro, no missing endings, silent or nonfinite clips, <0.1% clipped samples in every clip, and at least half of blinded listening votes across voices. |
 | Transcribe | Within 1 WER point per noise band, hard clip and accent group. Retest long chunk boundaries. |
 | Cutout | Mean IoU ≥0.95 and alpha MAE ≤0.03 per subject group, including portraits, objects and fine edges. |
 | Cleanup | Positive aligned gain per noise band, at most 1 dB behind baseline, no residual frame offset or audible truncation and no worse downstream WER. |
