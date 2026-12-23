@@ -299,7 +299,7 @@ export function searchCatalog(query, scope, jobTerms) {
     return { ...base, liveMatches: [...available] };
   }
 
-  searchIndex ??= TOOLS_CATALOG.map(indexTool);
+  searchIndex ??= live.map(indexTool);
   const index = scope ? searchIndex.filter(t => scope[t.entry.id]) : searchIndex;
   const { scores: terms, evidence } = jobTerms ? jobTerms.scoreTerms(raw) : NO_TERMS;
   const scored = index.map(tool => {
