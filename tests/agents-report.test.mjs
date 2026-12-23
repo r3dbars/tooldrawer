@@ -187,6 +187,7 @@ test("rows with free text, odd IDs or unknown events are dropped and counted", (
   assert.equal(rows.length, good.length);
   assert.equal(rejected, 4);
   assert.throws(() => agentRows({ columns: COLUMNS, results: [], hasMore: true }), /another page/);
+  assert.throws(() => agentRows({ type: "server_error" }), /No rows in this file/);
 });
 
 test("older calls without outcome_category fall back to the outcome", () => {

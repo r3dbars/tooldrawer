@@ -61,6 +61,9 @@ test("the reader accepts connector text and refuses a paged response", () => {
   assert.deepEqual(funnelRows(text).rows, [{ stage: "result", source: "web", host: "web", client: "browser", tool: "all", units: 5 }]);
   assert.throws(() => funnelRows({ columns: COLUMNS, results: [], hasMore: true }), /another page/);
   assert.throws(() => funnelRows("no header here"), /header/);
+  // A saved error is not a week without traffic.
+  for (const saved of [{ type: "server_error", code: "query_timeout" }, { content: [{ type: "text", text }] }, null])
+    assert.throws(() => funnelRows(saved), /No rows in this file/);
 });
 
 test("summaries keep sources apart and never add distinct counts", () => {

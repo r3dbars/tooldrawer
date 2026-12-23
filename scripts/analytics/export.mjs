@@ -134,6 +134,34 @@ function coerceString(value, kind) {
   return value;
 }
 
+// The rows of a saved report query, as objects. Takes {columns, results}, an array of rows, JSON text
+// of either, or the connector's pipe table with its header. Anything else, such as a saved error, is
+// refused: read as no rows, it would say that nobody used ToolDrawer.
+export function savedRows(input, columns) {
+  if (typeof input === "string") {
+    const text = input.trim();
+    if (!/^[[{]/.test(text)) return pipeRows(text, columns);
+    input = JSON.parse(text);
+  }
+  if (input?.hasMore || input?.has_more || input?.next) throw Error("The response has another page. Narrow the window.");
+  const rows = Array.isArray(input) ? input : input?.results ?? input?.rows ?? input?.data;
+  if (!Array.isArray(rows)) throw Error("No rows in this file. Save the query's own response, with its results.");
+  const names = input.columns ?? columns;
+  return rows.map(row => Array.isArray(row) ? Object.fromEntries(names.map((name, i) => [name, row[i]])) : row);
+}
+
+function pipeRows(text, columns) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  // A query may call a column client_key where the report says client.
+  const header = lines.findIndex(line => line.replaceAll("_key", "") === columns.join("|"));
+  if (header < 0) throw Error("Missing the column header " + columns.join("|"));
+  return lines.slice(header + 1).map(line => {
+    const cells = line.split("|");
+    if (cells.length !== columns.length) throw Error("Incomplete row");
+    return Object.fromEntries(columns.map((name, i) => [name, cells[i]]));
+  });
+}
+
 // The PostHog connector can return pipe-delimited rows after taxonomy warnings.
 // This parser accepts only our fixed projection, which contains no free text.
 export const columns = ["uuid", "timestamp", "distinct_id", "event", ...keys];

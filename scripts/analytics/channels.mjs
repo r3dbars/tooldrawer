@@ -16,6 +16,7 @@
 import { readFile } from "node:fs/promises";
 import { guardArgs, isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
+import { savedRows } from "./export.mjs";
 import { REF_CATS, VIA_LABELS } from "../../src/telemetry/vocab.js";
 import { websiteApps } from "../../src/website.js";
 
@@ -104,38 +105,9 @@ LIMIT ${MAX_ROWS}`;
 
 // ---- Reading a saved response ----
 
-// Accepts the query API shape ({columns, results}), an array of row objects or
-// arrays, or the connector's pipe-separated text with the column header.
-export function channelRows(input) {
-  let data = input;
-  if (typeof data === "string") {
-    const text = data.trim();
-    if (text.startsWith("{") || text.startsWith("[")) data = JSON.parse(text);
-    else return accept(pipeRows(text));
-  }
-  if (data && !Array.isArray(data)) {
-    if (data.hasMore || data.has_more || data.next) throw Error("The response has another page. Narrow the window.");
-    const cols = data.columns || COLUMNS;
-    data = (data.results || data.rows || []).map(r => (Array.isArray(r) ? Object.fromEntries(cols.map((c, i) => [c, r[i]])) : r));
-  } else if (Array.isArray(data)) {
-    data = data.map(r => (Array.isArray(r) ? Object.fromEntries(COLUMNS.map((c, i) => [c, r[i]])) : r));
-  } else throw Error("Unrecognized response");
-  return accept(data);
-}
-
-function pipeRows(text) {
-  const lines = text.split(/\r?\n/);
-  const header = lines.findIndex(l => l.trim() === COLUMNS.join("|"));
-  if (header < 0) throw Error("Missing the column header " + COLUMNS.join("|"));
-  return lines.slice(header + 1).filter(l => l.trim()).map(l => {
-    const cells = l.trim().split("|");
-    if (cells.length !== COLUMNS.length) throw Error("Incomplete row");
-    return Object.fromEntries(COLUMNS.map((c, i) => [c, cells[i]]));
-  });
-}
-
 // Keep a row only when every label is fixed and the count is a whole number.
-function accept(raw) {
+export function channelRows(input) {
+  const raw = savedRows(input, COLUMNS);
   if (raw.length >= MAX_ROWS) throw Error(`${raw.length} rows reached the ${MAX_ROWS} limit. Narrow the window.`);
   const rows = [];
   let rejected = 0;
