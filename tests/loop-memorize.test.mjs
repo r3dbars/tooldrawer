@@ -8,8 +8,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addedRuns, allLiterals, checkCommits, distinctiveNumber, findHits, fixtureSource, isAppCode, isPhrase, literalsOf, main, normalize,
-  REASON, tuningLiterals } from "../scripts/loop/memorize.mjs";
+import { addedRuns, allLiterals, checkCommits, findHits, fixtureSource, isAppCode, isPhrase, literalsOf, main, normalize, REASON,
+  tuningLiterals } from "../scripts/loop/memorize.mjs";
 import { DEFAULT_SCORES, EXIT, defaultDeps, fixerPrompt, prBody, runFix } from "../scripts/loop/fix.mjs";
 import { TARGETS } from "../scripts/loop/targets.mjs";
 import { readLedger } from "../scripts/loop/ledger.mjs";
@@ -31,19 +31,11 @@ test("normalizing ignores case, accents, punctuation and spacing, and keeps deci
   assert.equal(normalize("contact_match"), "contact match");
 });
 
-test("only numbers with three significant digits count, never years", () => {
-  for (const n of ["52.31", "4821", "118", "0412", "0.552", "12.34"]) assert.ok(distinctiveNumber(n), n);
-  for (const n of ["0.5", "100", "250.00", "2026", "1999", "42", "7", "0.25", "1000", "abc"]) assert.ok(!distinctiveNumber(n), n);
+test("a fixture value gives its phrase and a squashed phrase, never a word or a number alone", () => {
   assert.ok(isPhrase("juniper hardware") && isPhrase("03 14 2026") && isPhrase("order 4821 shipped"));
   assert.ok(!isPhrase("thank you") && !isPhrase("gate 12") && !isPhrase("desk lamp") && !isPhrase("settings"));
-});
-
-test("a fixture value gives its phrase, a squashed phrase and its numbers", () => {
-  assert.deepEqual([...literalsOf("Juniper Hardware")], [["juniper hardware", "phrase"], ["juniperhardware", "phrase"]]);
-  assert.deepEqual([...literalsOf("52.31")], [["52.31", "number"]]);
-  // A single word is too common to count.
-  assert.ok(![...literalsOf("Pack the green tent before the storm").keys()].includes("storm"));
-  assert.deepEqual([...literalsOf("Share")], []);
+  assert.deepEqual([...literalsOf("Juniper Hardware 4821")], ["juniper hardware 4821", "juniperhardware4821"]);
+  assert.deepEqual([...literalsOf("Share"), ...literalsOf("4821")], []);
 });
 
 test("every target's tuning fixtures resolve: each quality target gives literals", async () => {
@@ -83,11 +75,10 @@ test("a lookup of tuning values in app code is a hit; the same lines in a test, 
   assert.deepEqual(Object.keys(r.by_file), ["src/tools/match.js"]);
   assert.ok(!isAppCode("tests/x.mjs") && !isAppCode("src/a.test.js") && !isAppCode("docs/a.md") && !isAppCode("README.md") &&
     !isAppCode("src/tools/search-model.generated.js") && !isAppCode("packages/tooldrawer/test/a.mjs") && isAppCode("scripts/bench/models.mjs"));
-  // A literal the file already had at the base is not new; a number the base's app code already uses is common.
-  const known = literalsOf("Juniper Hardware 4821");
-  assert.equal(findHits(diffOf({ "src/a.js": ["// Juniper Hardware 4821"] }), known, { baseFile: () => 'x = "Juniper Hardware 4821"' }).hits, 0);
-  assert.equal(findHits(diffOf({ "src/a.js": ["k = 4821"] }), known).hits, 1);
-  assert.equal(findHits(diffOf({ "src/a.js": ["k = 4821"] }), known, { common: t => new Set(t) }).hits, 0);
+  // A literal the file already had at the base is not new.
+  const line = diffOf({ "src/a.js": ["// Juniper Hardware 4821"] }), known = literalsOf("Juniper Hardware 4821");
+  assert.equal(findHits(line, known).hits, 1);
+  assert.equal(findHits(line, known, () => 'x = "Juniper Hardware 4821"').hits, 0);
 });
 
 test("a literal split over consecutive added lines still matches; added runs stop at a context line", () => {
@@ -95,7 +86,7 @@ test("a literal split over consecutive added lines still matches; added runs sto
     "diff --git a/old.js b/old.js\n--- a/old.js\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n");
   assert.deepEqual([...runs], [["a.js", ["x = \"Juniper \" +\n  \"Hardware\";", "y"]]]);
   assert.equal(findHits("diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,0 +1,2 @@\n+x = \"Juniper \" +\n+  \"Hardware\";\n",
-    new Map([["juniper hardware", "phrase"]])).hits, 1);
+    new Set(["juniper hardware"])).hits, 1);
 });
 
 // ---------------------------------------------------------------- loop:fix with a memorizing agent

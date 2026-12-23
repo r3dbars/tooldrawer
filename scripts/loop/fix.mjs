@@ -169,7 +169,7 @@ export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat =
     repro ? "4. Something measurably improved: a score moved the better way, or the repro failed on the base and passes on your change."
       : "4. Something measurably improved: a score moved the better way, beyond its budget and the noise between repeats.",
     ...(guards ? [`5. ${guards === 1 ? "A held-out guard" : `${guards} held-out guards`} built from other cases, scored the same way after you stop, ${guards === 1 ? "is" : "are"} no worse than on the base. A change that only fits the cases you can see fails here: fix the tool for inputs like them in general.`] : []),
-    ...(memorize ? [`${guards ? 6 : 5}. No line you add outside tests holds a value from the tuning cases: a query, a sentence or a number they contain. A lookup of the answers you can see is refused before anything is scored. Tests may use them.`] : []),
+    ...(memorize ? [`${guards ? 6 : 5}. No line you add outside tests holds a value from the tuning cases: a query or a sentence they contain. A lookup of the answers you can see is refused before anything is scored. Tests may use them.`] : []),
     "Otherwise nothing is kept. If you cannot find a safe fix, change nothing and say why.",
     "",
     "End with a short summary: the cause, the change, the tests you added and the commands you ran.",
