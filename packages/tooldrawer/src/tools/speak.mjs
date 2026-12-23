@@ -314,11 +314,18 @@ export async function speakToBuffer(opts = {}) {
   }
 
   const warning = speechWarning(validated.text, spelled);
+  // Recovery voices the whole script again. Report each sentence only on
+  // its first attempt so a retry cannot move progress backwards.
+  let nextToReport = 0;
   const chunks = await enqueueInference(() => voiceScript(engine, modelHash, signal, async ({ session, float }) => {
     const encodedChunks = [];
     for (const [i, ids] of lines.entries()) {
       signal?.throwIfAborted();
-      onProgress?.({ stage: "speech", message: `Preparing audio: ${i + 1} of ${lines.length}`, progress: i / lines.length });
+      if (i === nextToReport) {
+        nextToReport++;
+        onProgress?.({ stage: "speech", message: `Preparing audio: ${i + 1} of ${lines.length}`, progress: i / lines.length });
+        signal?.throwIfAborted();
+      }
       const key = [modelHash, float, validated.voiceId, validated.speed, ...ids].join();
       let audio = voiced.get(key);
       if (!audio) {
