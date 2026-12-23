@@ -8,6 +8,7 @@ import { modelIdentity } from "../core/model-identity.mjs";
 import { speechWarning } from "../core/speech-warning.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { floatConvolutions } from "../core/kokoro-float.mjs";
+import { faster } from "../core/tempo.mjs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertOutputFolder, assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
@@ -200,7 +201,8 @@ async function voiceGroup(session, ids, style, speed) {
   const { waveform } = await stageStep("model_infer", () => session.run({
     input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
     style: new ort.Tensor("float32", style.subarray(offset, offset + STYLE_DIM), [1, STYLE_DIM]),
-    speed: new ort.Tensor("float32", Float32Array.of(speed), [1]),
+    // Told to hurry, the model leaves out short sounds. faster() makes up the rest.
+    speed: new ort.Tensor("float32", Float32Array.of(Math.min(speed, 1)), [1]),
   }));
   // Keep occasional peaks above full scale from clipping during PCM conversion.
   const pcm = waveform.data;
@@ -210,7 +212,7 @@ async function voiceGroup(session, ids, style, speed) {
     const scale = PEAK_LIMIT / peak;
     for (let i = 0; i < pcm.length; i++) pcm[i] *= scale;
   }
-  const { audio } = packVoice(pcm, SAMPLE_RATE);
+  const { audio } = packVoice(faster(pcm, SAMPLE_RATE, speed), SAMPLE_RATE);
   waveform.dispose();
   return audio;
 }
