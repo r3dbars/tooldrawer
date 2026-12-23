@@ -136,7 +136,7 @@ export function buildModel({ ref = "origin/dev", commits, releases = [], metrics
     regressions.baselineStored = !!atRelease;
     const newest = new Map(), base = new Map();
     for (const c of scored) {
-      const gs = groupCommit(gated(c.records, required));
+      const gs = groupCommit(gated(c.records, required, { baseline: c.pos >= latestRelease.pos }));
       for (const [k, g] of gs) {
         if (!newest.has(k)) newest.set(k, { c, g });
         if (c.pos >= latestRelease.pos && !base.has(k)) base.set(k, { c, g });

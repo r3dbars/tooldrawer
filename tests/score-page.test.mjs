@@ -104,6 +104,14 @@ test("releases are marked on the axis and regressions compare against them", () 
   assert.match(html, /Regressions since live-20261216-ccccccc/);
 });
 
+test("the page judges package runs as the release gate does: a full run is not compared with a quick one", () => {
+  const run = (commit, minute, passed, extra = []) => [["checks_passed", passed, "count", "higher"], ...extra].map(([metric, value, unit, better]) =>
+    score({ check: "local-package", metric, value, unit, better, git: { commit, dirty: false }, at: `${DATES[commit].slice(0, 10)}T12:0${minute}:00Z` }));
+  const model = buildModel({ commits: commitsOf({ [A]: run(A, 1, 33), [C]: [...run(C, 1, 33), ...run(C, 2, 41, [["cache.prepare:cutout", 9000, "ms", "lower"]])] }),
+    releases: [{ tag: "live-20261216-ccccccc", sha: C, pos: 2 }], metrics: METRICS, pending: [] });
+  assert.deepEqual([model.regressions.compared, model.regressions.rows.length], [1, 0]);
+});
+
 test("a release without stored scores is no baseline, not zero regressions", () => {
   const model = buildModel({ commits: commitsOf({ [A]: [easy(A, 0.92)] }),
     releases: [{ tag: "live-20261216-ccccccc", sha: C, pos: 2 }], metrics: METRICS, pending: [] });

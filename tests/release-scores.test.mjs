@@ -110,20 +110,44 @@ test("a rerun of a pass/fail check replaces the run before it at the same commit
   assert.deepEqual(verdict(check(15, 1), browser(10, 1), browser(4, 2)).failing.map(x => x.check), ["qa-required"]);
 });
 
+// One `npm run verify:local-package`. A full run prepares the models, a release's quick one skips them.
+const packageRun = (commit, minute, { passed = 33, failed = 0, skipped, full: prepared = false } = {}) => [
+  rec(commit, "local-package", "checks_passed", passed + (prepared ? 8 : 0), { unit: "count", at: minute }),
+  rec(commit, "local-package", "checks_failed", failed, { unit: "count", better: "lower", threshold: { op: "<=", value: 0 }, at: minute }),
+  rec(commit, "local-package", "checks_skipped", skipped ?? (prepared ? 0 : 13), { unit: "count", better: "lower", at: minute }),
+  rec(commit, "local-package", "cli.help", 90, { unit: "ms", better: "lower", at: minute }),
+  ...(prepared ? [rec(commit, "local-package", "cache.prepare:cutout", 9000, { unit: "ms", better: "lower", at: minute })] : []),
+];
+const withoutPackage = commit => full(commit).filter(r => r.check !== "local-package");
+
 test("a full package run is not compared with the quick one a release makes", () => {
-  const run = (commit, minute, { passed = 33, full: prepared = false } = {}) => [
-    rec(commit, "local-package", "checks_passed", passed + (prepared ? 8 : 0), { unit: "count", at: minute }),
-    rec(commit, "local-package", "checks_skipped", prepared ? 0 : 13, { unit: "count", better: "lower", at: minute }),
-    rec(commit, "local-package", "cli.help", 90, { unit: "ms", better: "lower", at: minute }),
-    ...(prepared ? [rec(commit, "local-package", "cache.prepare:cutout", 9000, { unit: "ms", better: "lower", at: minute })] : []),
-  ];
-  const others = commit => full(commit).filter(r => r.check !== "local-package");
+  const run = packageRun, others = withoutPackage;
   const base = [...others(BASE), ...run(BASE, 1), ...run(BASE, 2, { full: true }), ...run(BASE, 3, { full: true })];
   assert.equal(gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1)] }).ok, true, "nothing changed");
   const worse = gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1, { passed: 32 })] });
   assert.deepEqual(worse.failing.map(x => x.metric), ["checks_passed"], "one check fewer passes");
   assert.deepEqual(gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1, { full: true })] }).missingRequired.map(c => c.id), ["local-package"],
     "a full run alone does not stand in for the quick one");
+  const skips = gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1, { skipped: 14 })] });
+  assert.equal(skips.ok, true, "a new tool adds steps the quick run skips");
+  assert.match(skips.lines.join("\n"), /skips 14 steps, 13 at live-/, "but a step that stopped running looks the same, so it is said");
+});
+
+test("a full package run that failed holds the release until a newer one passes", () => {
+  const base = [...withoutPackage(BASE), ...packageRun(BASE, 1)];
+  const verdict = (...runs) => gate({ [BASE]: base, [HEAD]: [...withoutPackage(HEAD), ...packageRun(HEAD, 5), ...runs.flat()] });
+  const bad = verdict(packageRun(HEAD, 1, { full: true }), packageRun(HEAD, 2, { full: true, failed: 2 }));
+  assert.equal(bad.refused, "regressed");
+  assert.match(bad.lines.join("\n"), /local-package.*checks_failed.* -> 2 .*full package run.*npm run verify:local-package/);
+  assert.equal(verdict(packageRun(HEAD, 1, { full: true, failed: 2 }), packageRun(HEAD, 2, { full: true })).ok, true);
+});
+
+test("a later failed run at the last release does not lower the bar", () => {
+  const head = [...withoutPackage(HEAD), ...packageRun(HEAD, 1, { passed: 33 })];
+  const base = (...runs) => gate({ [BASE]: [...withoutPackage(BASE), ...runs.flat()], [HEAD]: head });
+  assert.deepEqual(base(packageRun(BASE, 1, { passed: 36 }), packageRun(BASE, 2, { passed: 33, failed: 3 })).failing.map(x => x.metric), ["checks_passed"]);
+  assert.equal(base(packageRun(BASE, 1, { passed: 36 }), packageRun(BASE, 2, { passed: 33 })).ok, true, "the newest run that passed counts");
+  assert.equal(base(packageRun(BASE, 2, { passed: 33, failed: 3 })).ok, true, "with no run that passed, the newest counts");
 });
 
 test("parity is required of the candidate; a last release from before parity shows it as new, not missing", () => {

@@ -157,7 +157,7 @@ The page is one HTML file with inline CSS, no scripts and a content security pol
 - the baseline has no stored scores. A missing baseline is never a pass;
 - a key of those checks regressed or went missing (`score compare` statuses). Candidate adapters (`bench.<task>.<adapter>`) and other gates stay in history but do not hold a release.
 
-Pass counts of `check`, `qa-required`, `parity` and `local-package` come from the newest run at a commit, so run a failed check again and its new result counts. Timings and bench scores keep the median of every run. Only quick `local-package` runs count (`--skip-models`, what the release runs itself): a full run writes more keys under the same names.
+Pass counts of `check`, `qa-required`, `parity` and `local-package` come from the newest run at a commit, so run a failed check again and its new result counts. The last release counts with its newest run that passed. Timings and bench scores keep the median of every run. Only quick `local-package` runs are compared (`--skip-models`, what the release runs itself): a full run writes more keys under the same names. But only a full run checks what the tools really make, so when the newest full run at the candidate failed, the release is refused until a full run passes.
 
 The owner can accept named regressions with `--allow-regression "<reason>"` on both the check and the publish run. The release prints every regressed key, records `allow_regression = 1` in its `release` scores (never the reason) and puts the reason and the keys in the release tag message. It does not cover a missing baseline or a missing required check.
 
