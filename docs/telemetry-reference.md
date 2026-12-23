@@ -130,7 +130,7 @@ Read the gaps before the rates:
 Repeat use needs something that survives between visits. The rules allow only a coarse band computed on the device from the last active UTC day. No ID is stored or sent.
 
 * **Website, detailed reports.** `return_band` on `td_page_viewed` (above). Basic visits never set it, so the web repeat rate covers only opted-in visitors.
-* **Local package, opted in.** With `TOOLDRAWER_DIAGNOSTICS=1`, each run reads and rewrites a `report-day` file in the cache directory (`TOOLDRAWER_CACHE_DIR`, else `$XDG_CACHE_HOME/tooldrawer`, else `~/.cache/tooldrawer`). The file holds only a UTC day number. The run sends `return_band` (`first`, `same_day`, `week`, `month`, `later` or `unknown`) on `tooldrawer_local_run`. Nothing is written when reporting is off. `cache clear` keeps the file, so delete it by hand. The collector accepts rows with or without the band, so packages up to 0.5.2 keep working. It ships with the next package release.
+* **Local package, opted in.** With `TOOLDRAWER_DIAGNOSTICS=1`, each run reads and rewrites a `report-day` file in the cache directory (`TOOLDRAWER_CACHE_DIR`, else `$XDG_CACHE_HOME/tooldrawer`, else `~/.cache/tooldrawer`). The file holds only a UTC day number. The run sends `return_band` (`first`, `same_day`, `week`, `month`, `later` or `unknown`) on `tooldrawer_local_run`. Nothing is written when reporting is off. `cache clear` keeps the file, so delete it by hand. The collector accepts rows with or without the band, so packages up to 0.5.2 keep working.
 * **Chat cards and remote MCP.** Not measured. Cards write nothing to web storage, and hosts give no stable, non-personal signal across conversations. A signed MCP session lasts 30 minutes.
 
 Proposals, not implemented. Each needs Justin's approval and a privacy page change:
@@ -839,12 +839,12 @@ Text to Speech continuity is on `td_run_finished` for `ready` and `cancelled` ru
 
 Runs that did not stream omit them. Scheduling is unchanged. `first_ms` (first sentence ready) and the playback `started` `ms` keep their meaning.
 
-Baseline for Text to Speech first sound, from the last 7 days before this change: ChatGPT desktop p50 0.37 s; Claude iPhone p50 3.6 s, p90 8.9 s; Grok iPhone on the CPU path 8.7 to 16 s.
+Baseline for Text to Speech first sound, from the 7 days before `td_ttfv` was added on 2026-12-17: ChatGPT desktop p50 0.37 s; Claude iPhone p50 3.6 s, p90 8.9 s; Grok iPhone on the CPU path 8.7 to 16 s.
 
 Known gaps:
 
 * Device-voice fallback and the restricted in-card audition do not report a first value.
-* A drawer's first shown result can be a question step, such as choosing a column. It still counts.
+* A video tool first shows its editor, before any video is saved. That counts as its first result.
 * `warm` for drawers depends on model timers or the drawer's own flag. Every `infer()` job type now has a load timer. A job that has to load a model, or waits for an early load to finish, is never warm, even on a reused worker.
 * On the iPhone native queue in Grok, only stalls count as gaps. There is no phrase-join timing.
 
@@ -1047,7 +1047,7 @@ The six health tables in [app-health.mjs](../scripts/app-health.mjs) and seven [
 * [Outcomes and quality](https://us.posthog.com/project/817129/dashboard/2505563) groups starts by release, tool and surface. The failure rate excludes samples, workflow steps and starts less than an hour old. A missing ending is unknown. Closing a page or withdrawing consent can cause one.
 * [Voice playback](https://us.posthog.com/project/817129/dashboard/2506327) separates model progress, generation, fallback speech, player starts, interruptions, buffering, recovery and export. Transfer percentages are approximate milestones during a run. Warm starts may skip them. Device speech uses the speech API callbacks. A browser download click gives no confirmation that a file was written.
 
-After opt-in, `td_interaction` records fixed categories such as editing, picking files and changing options. It never records field contents, filenames or button text. `td_lifecycle` tracks visibility, connectivity, restores and exits. `td_demo` records homepage demo states separately from tool runs. No session replay is enabled. To verify delivery, compare unique synthetic event IDs in PostHog after ingestion. HTTP 202 only establishes collector acceptance.
+After opt-in, `td_interaction` records fixed categories such as editing, picking files and changing options. It never records field contents, filenames or button text. `td_lifecycle` tracks visibility, connectivity, restores and exits. No session replay is enabled. To verify delivery, compare unique synthetic event IDs in PostHog after ingestion. HTTP 202 only establishes collector acceptance.
 
 ### Signed card diagnostics
 
