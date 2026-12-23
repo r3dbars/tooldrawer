@@ -147,12 +147,17 @@ test("noise build takes in nothing about a removed tool, and noise prune drops w
   assert.deepEqual(loadInventory(keys).gates, { discovery: ["discovery|voice|rank"], qa: [] });
 });
 
-test("a noise command refuses an option it does not read", async () => {
-  const temp = join(tmpdir(), "no-such-noise.json");
-  for (const [option, ...args] of [["--json", "prune", "--file", temp, "--keys", temp], ["--file", "build", "--dir", temp, "--store", temp, "--out", temp], ["--dry-run", "show", "--file", temp]]) {
+test("a noise command refuses an option it does not read, before or after its name", async () => {
+  const temp = join(tmpdir(), "no-such-noise.json"), files = ["--file", temp, "--keys", temp];
+  for (const [refusal, ...argv] of [
+    ["prune does not take --json", "prune", ...files, "--json"],
+    ["prune does not take --out", "--out", temp, "prune", ...files],
+    ["build does not take --file", "build", "--dir", temp, "--store", temp, "--out", temp, "--file", temp],
+    ["show does not take --dry-run", "--dry-run", "show", "--file", temp],
+  ]) {
     const said = [];
-    assert.equal(await noiseMain([...args, option, temp], { log: s => said.push(s), error: s => said.push(s) }), 2);
-    assert.equal(said[0].split("\n")[0], `noise ${args[0]} does not take ${option}`);
+    assert.equal(await noiseMain(argv, { log: s => said.push(s), error: s => said.push(s) }), 2);
+    assert.equal(said[0].split("\n")[0], "noise " + refusal);
   }
 });
 

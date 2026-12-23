@@ -29,7 +29,6 @@ function parse(argv) {
   const o = { json: false, fresh: false, dryRun: false, all: false, write: false, min: MIN_REPEATS, dir: SCORES_DIR, store: storeDir(), out: NOISE_FILE, file: NOISE_FILE, keys: GATE_KEYS_FILE }, pos = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a.startsWith("--") && COMMANDS[argv[0]]?.includes(a) === false) throw Error(`noise ${argv[0]} does not take ${a}`);
     if (a === "--json") o.json = true;
     else if (a === "--fresh") o.fresh = true;
     else if (a === "--dry-run") o.dryRun = true;
@@ -39,6 +38,8 @@ function parse(argv) {
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else pos.push(a);
   }
+  const stray = argv.find(a => a.startsWith("--") && COMMANDS[pos[0]]?.includes(a) === false);
+  if (stray) throw Error(`noise ${pos[0]} does not take ${stray}`);
   o.min = Number(o.min);
   if (!Number.isInteger(o.min) || o.min < 2) throw Error("--min needs a whole number of at least 2");
   return { cmd: pos[0], args: pos.slice(1), o };
