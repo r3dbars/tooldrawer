@@ -65,7 +65,16 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
 /** A path as people and agents write it: relative, from the home folder (~/), or a file:// link. */
 export function localPath(value) {
   if (/^~[\\/]/.test(value)) return join(homedir(), value.slice(2));
-  if (!/^file:\/\//i.test(value)) return resolve(value);
+  if (!/^file:\/\//i.test(value)) {
+    // A long-lived agent can outlive the folder it launched us from. Never
+    // guess a replacement directory, which might contain a different file.
+    try {
+      return resolve(value);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      throw inputError("The start folder is no longer available.", "Use an absolute path or restart ToolDrawer in the new folder.");
+    }
+  }
   try {
     return fileURLToPath(value);
   } catch {
