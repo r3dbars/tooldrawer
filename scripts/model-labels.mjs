@@ -76,13 +76,15 @@ function sourceFiles(dir) {
   return out;
 }
 
-// Every `<package>@<x.y.z>` (or a prerelease, `x.y.z-next.1`) of a known inference library pinned in src.
+// `<package>@<x.y.z>` (or a prerelease, `x.y.z-next.1`) of a known inference library.
+const names = Object.keys(RUNTIME_PACKAGES).map(n => n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|");
+export const RUNTIME_PIN = new RegExp(`(?<![\\w.-])(?:${names})@\\d+\\.\\d+\\.\\d+(?:-[a-z]+\\.\\d+)?(?![\\w])`, "g");
+
+// Every version of them pinned in src.
 export function pinnedRuntimes(root = ROOT) {
-  const names = Object.keys(RUNTIME_PACKAGES).map(n => n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|");
-  const re = new RegExp(`(?<![\\w.-])(${names})@(\\d+\\.\\d+\\.\\d+(?:-[a-z]+\\.\\d+)?)(?![\\w])`, "g");
   const found = new Set();
   for (const file of sourceFiles(path.join(root, "src")))
-    for (const m of readFileSync(file, "utf8").matchAll(re)) found.add(m[1] + "@" + m[2]);
+    for (const [pin] of readFileSync(file, "utf8").matchAll(RUNTIME_PIN)) found.add(pin);
   return [...found].sort();
 }
 

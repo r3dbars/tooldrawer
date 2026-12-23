@@ -17,6 +17,7 @@ import { LABELS_OF as VIDEO_LABELS, MODEL_OF as VIDEO_MODELS } from "../src/tool
 import { LABELS_OF as REFRAME_LABELS, MODEL_OF as REFRAME_MODELS } from "../src/tools/reframe-video/loads.js";
 import { CHECKS as VIDEO_CHECKS } from "../src/tools/edit-video/precise.js";
 import { LABELS as FORWARD_LABELS, KITTEN_LABELS } from "../src/tools/kokoro-js/forward.js";
+import { RUNTIME_PIN } from "../scripts/model-labels.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = rel => readFileSync(path.join(ROOT, rel), "utf8");
@@ -158,6 +159,32 @@ test("every modelLabels call names a pinned file, a variant and a pinned library
     for (const repo of repos) for (const v of variants) for (const lib of libs)
       assert.deepEqual(Object.keys(modelLabels(repo, v, lib)).sort(), [...KEYS].sort(), `${where}: ${repo} ${v} ${lib}`);
   }
+});
+
+test("reports name the library versions that really load", () => {
+  // Workers are sent as text and cannot import a version, so each one is typed twice.
+  // A label is the bare "package@version". An address has more around it.
+  const labels = {}, loads = {};
+  for (const { npm } of Object.values(JSON.parse(read("src/tools/model-files.json")))) if (npm) loads[npm] = "src/tools/model-files.json";
+  for (const { rel, src } of files) {
+    if (rel === "src/telemetry/model-labels.js") continue; // Made from both.
+    const text = code(src);
+    for (const { 0: pin, index } of text.matchAll(RUNTIME_PIN)) {
+      const bare = text[index - 1] === '"' && text[index + pin.length] === '"';
+      (bare ? labels : loads)[pin] = rel;
+    }
+  }
+  // These two are built into public/edit-video-runtime/ for the video tools, from package.json
+  // and from the commit in scripts/edit-video-runtime.mjs.
+  const built = { "onnxruntime-web": "ort.wasm.min.mjs", "@huggingface/transformers": "transformers.min.js" };
+  for (const [pin, rel] of Object.entries(labels)) {
+    const at = pin.lastIndexOf("@"), file = built[pin.slice(0, at)];
+    assert.ok(loads[pin] || (file && read("public/edit-video-runtime/" + file).includes(`"${pin.slice(at + 1)}"`)),
+      `${rel} reports ${pin}, but nothing loads it. Name the version that loads now.`);
+  }
+  // kokoro-js 1.2.1 brings this copy itself, and its reports name kokoro-js.
+  delete loads["@huggingface/transformers@3.5.1"];
+  for (const [pin, rel] of Object.entries(loads)) assert.ok(labels[pin], `${rel} loads ${pin}, but no report names it`);
 });
 
 test("every pinned model file is named by a modelLabels call", () => {
