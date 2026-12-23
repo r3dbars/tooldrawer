@@ -241,6 +241,10 @@ export async function publishRelease(sha, tag, {
       ...(secrets ? ["--secrets-file", secrets] : []));
   } catch (error) { throw stopped("Cloudflare deploy failed: " + error.message, false); }
 
+  // Someone who stops the wait below must still learn what is live and how to go back.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const interrupted = signal => { console.error(stopped("Stopped by " + signal + ".").message); process.exit(1); };
+  for (const signal of signals) process.on(signal, interrupted);
   let live = false;
   for (let n = 0; n < 10; n++) {
     try {
@@ -249,6 +253,7 @@ export async function publishRelease(sha, tag, {
     } catch { /* Allow for propagation before verifying the deployment. */ }
     await wait(2000);
   }
+  for (const signal of signals) process.off(signal, interrupted);
   if (!live) throw stopped("Cloudflare deployment could not be verified at " + site + "/health.");
   try { exec("node", "tests/mcp-smoke.mjs", site); }
   catch (error) { throw stopped("MCP smoke check failed on " + site + ": " + error.message); }
@@ -262,8 +267,12 @@ export async function publishRelease(sha, tag, {
     gate.failing.map(r => r.status + " " + r.key).join("\n") : "";
   const drifted = allowDrift ? "\n\nThe npm package differs from this commit, allowed by the owner: " + allowDrift : "";
   exec("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString() + allowed + drifted);
-  exec("git", "push", "origin", "refs/tags/" + tag);
   recordPublished(sha);
+  try { exec("git", "push", "origin", "refs/tags/" + tag); }
+  catch (error) {
+    throw Error("Pushing the tag failed: " + error.message + "\nThe release itself is done: production and main are at " +
+      sha.slice(0, 7) + ". Finish it with:\n  git push origin refs/tags/" + tag);
+  }
   log("Health and MCP checks passed for " + tag + ". Still on dev.");
   log("Signed-in host checks are pending. Review npm run verify:connectors -- --status for Claude, ChatGPT and Grok Bot before declaring connector acceptance.");
 }
