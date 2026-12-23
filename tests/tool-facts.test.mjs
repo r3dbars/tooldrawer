@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
-import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "../src/tools/drawers.js";
+import { DOWNLOAD_SIZE, DRAWERS } from "../src/tools/drawers.js";
+import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "../src/tools/limits.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { websiteFacts } from "../src/worker/site-tools.js";
@@ -88,6 +90,35 @@ test("published limits are the ones the tools enforce", async () => {
   const pauses = read("src/tools/pauses.js");
   assert.match(pauses, /keepMs = 450, minMs = 900/);
   assert.match(JSON.stringify(SEARCH_PAGES.find(page => page.path === "/shorten-podcast-pauses")), /0\.9 seconds or more becomes 0\.45/);
+});
+
+// Where a sentence, or a check in another package, types a limit instead of reading limits.js.
+// The group is the number, or two sides to multiply. "Up to 30 minutes" also describes visits and
+// jobs, so a video limit counts only on a line about video.
+const TYPED_LIMITS = [
+  [MAX_VIDEO_MINUTES, /(?:up to|at most|\|) (\d+) minutes|(\d+) minutes? (?:long|or less|limit)|REFRAME_MINUTES = (\d+)/gi, /video|reframe|mp4|scene/i],
+  [MAX_UPSCALE_SIDE, /([\d,]+)(?: pixels| px)? per side|side (?:can exceed|is over) ([\d,]*\d)|max\(width, height\) > (\d+)/g],
+  [MAX_UPSCALE_PIXELS, /([\d,]+) pixels(?: in)? total|up to ([\d,]{7,}) pixels|([\d,]+ × [\d,]+) thumbnail fits exactly|MAX_PIXELS = (\d+)/g],
+  [MAX_UPSCALE_PIXELS / 1e6, /up to ([\d.]+) megapixels/g],
+  [MAX_UPSCALE_MB, /(\d+) MB, [\d,]+ pixels per side|per side and (\d+) MB|image up to (\d+) MB|path\)\)\.size > (\d+)e6/g],
+];
+
+test("every typed copy of a video or upscaler limit says what limits.js says", () => {
+  const lines = execFileSync("git", ["grep", "-nI", "--no-color", "--untracked", "[0-9]", "--", "*.js", "*.mjs", "*.md", "*.json", "*.html",
+    ":!tests", ":!packages/tooldrawer/test", ":!scripts", ":!*package-lock.json", ":!*skills.generated.json", ":!*/agent-skills/index.json"],
+  { cwd: new URL("..", import.meta.url), encoding: "utf8", maxBuffer: 2 ** 26 }).split("\n");
+  const found = new Set(), wrong = [];
+  for (const line of lines) for (const [limit, stated, about] of TYPED_LIMITS) {
+    if (about && !about.test(line)) continue;
+    for (const [, ...groups] of line.matchAll(stated)) {
+      const typed = groups.find(Boolean);
+      found.add(limit);
+      if (typed.replaceAll(",", "").split(" × ").reduce((a, b) => a * b, 1) !== limit) wrong.push(`${line.split(":", 2).join(":")} says ${typed}, not ${limit}`);
+    }
+  }
+  for (const limit of [MAX_VIDEO_MINUTES, MAX_UPSCALE_SIDE, MAX_UPSCALE_PIXELS, MAX_UPSCALE_MB])
+    assert.ok(found.has(limit), `No sentence states ${limit} any more. Update its pattern in TYPED_LIMITS.`);
+  assert.ok(!wrong.length, `src/tools/limits.js has another number. Fix these lines, then run node scripts/build-agent-skills.mjs if one is a skill:\n${wrong.join("\n")}`);
 });
 
 test("voice counts say how many each surface offers", async () => {

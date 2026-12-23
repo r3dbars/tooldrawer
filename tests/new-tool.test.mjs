@@ -23,7 +23,8 @@ const touched = [...new Set(
 
 function copyRepo() {
   const root = mkdtempSync(join(tmpdir(), "new-tool-"));
-  for (const file of touched) {
+  // The test loads drawers.js, which imports limits.js.
+  for (const file of [...touched, "src/tools/limits.js"]) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     cpSync(join(repo, file), join(root, file));
   }

@@ -1,5 +1,6 @@
 import { el, line, button, encodePng, outputName, save, scrollSafe } from "./controls.js";
 import { cutoutOnGpu, infer } from "./inference.js";
+import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { control, reportError } from "../ui/metrics.js";
 
 // Telemetry helpers. Each failure is reported once with the original error, and
@@ -169,6 +170,9 @@ function mobileDevice(n = globalThis.navigator) {
   return !!n && (/Android|iPhone|iPad|iPod/.test(n.userAgent || "") || n.maxTouchPoints > 1 || n.deviceMemory < 8);
 }
 
+// Image Upscaler's limit in words, for both of its messages.
+export const UPSCALE_LIMIT = `up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total`;
+
 // Check a photo's size from its header first, so an oversized image is turned
 // away before it is decoded into memory. Decoding checks again afterwards.
 async function precheck(source, validateSize, maxPixels) {
@@ -195,7 +199,7 @@ async function precheck(source, validateSize, maxPixels) {
     const limit = heicAvif ? (mobile ? 1e6 : 2e6) : mobile ? 2e6 : Infinity;
     if (source.size > limit) {
       throw Object.assign(
-        new Error("This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG or WebP (up to 1,024 px per side and 600,000 pixels total)."),
+        new Error(`This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG or WebP (${UPSCALE_LIMIT}).`),
         { code: "too_large" },
       );
     }
@@ -325,13 +329,13 @@ async function flatten(pic, color) {
     release(canvas);
   }
 }
-// The upscaler takes at most 1,024 px on the long side and 600,000 pixels.
+// The upscaler takes at most MAX_UPSCALE_SIDE and MAX_UPSCALE_PIXELS.
 // A larger cutout would be shrunk before upscaling, so the result could come
-// out smaller than the cutout itself: offer the handoff only up to 1,024 px.
+// out smaller than the cutout itself: offer the handoff only up to that side.
 // Within that, report the exact size it is resized to before the person taps.
 export function upscaleOffer(width, height) {
-  if (!(width > 0 && height > 0) || Math.max(width, height) > 1024) return null;
-  const scale = Math.min(1, Math.sqrt(600000 / (width * height)));
+  if (!(width > 0 && height > 0) || Math.max(width, height) > MAX_UPSCALE_SIDE) return null;
+  const scale = Math.min(1, Math.sqrt(MAX_UPSCALE_PIXELS / (width * height)));
   return { scale, w: Math.max(1, Math.floor(width * scale)), h: Math.max(1, Math.floor(height * scale)) };
 }
 

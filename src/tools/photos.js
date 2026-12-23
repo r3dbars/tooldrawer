@@ -1,7 +1,8 @@
 import { imageCompare } from "../ui/components/image-compare.js";
 import { el, button, encodePng, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
-import { raster, png } from "./local-vision.js";
+import { raster, png, UPSCALE_LIMIT } from "./local-vision.js";
 import * as vision from "./local-vision.js";
+import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { applyDetail, lumaDiff, UPSCALE_DETAIL } from "./photo-detail.js";
 import { enlargePhoto } from "./inference.js";
 import { control, reportError } from "../ui/metrics.js";
@@ -107,16 +108,16 @@ export async function upscale(ctx, file) {
   }
 }
 async function enlarge(ctx, file, step) {
-  if (file.size > 12e6)
-    throw Object.assign(new Error("Choose a small image under 12 MB."), { code: "too_large" });
+  if (file.size > MAX_UPSCALE_MB * 1e6)
+    throw Object.assign(new Error(`Choose a small image under ${MAX_UPSCALE_MB} MB.`), { code: "too_large" });
   step("input_decode");
   const source = await raster(file, (width, height) => {
-    if (Math.max(width, height) > 1024 || width * height > 600000)
+    if (Math.max(width, height) > MAX_UPSCALE_SIDE || width * height > MAX_UPSCALE_PIXELS)
       throw Object.assign(
-        new Error(`This photo is ${width} × ${height} px. Try a smaller crop up to 1,024 px per side and 600,000 pixels total.`),
+        new Error(`This photo is ${width} × ${height} px. Try a smaller crop ${UPSCALE_LIMIT}.`),
         { code: "too_large" },
       );
-  }, { maxPixels: 600000 });
+  }, { maxPixels: MAX_UPSCALE_PIXELS });
   const { width, height } = source;
   let photo, disposed = false, retained = false;
   try {

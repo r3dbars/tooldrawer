@@ -4,7 +4,8 @@ import { transport } from "../transport.js";
 import { transcript } from "./caption-editor.js";
 import { finishCaption } from "./caption-text.js";
 import { actionKey, glyph } from "../../ui/components/controls.js";
-import { finishedFiles, readSound } from "../edit-video.js";
+import { finishedFiles, readSound, tooLong } from "../edit-video.js";
+import { MAX_VIDEO_MINUTES } from "../limits.js";
 import { analyze } from "./analyze.js";
 import * as media from "./media.js";
 import { readWordTimes, phrases, cueAt, paint, styles, colors } from "./caption-paint.js";
@@ -29,7 +30,7 @@ export async function runCaptions(ctx, files) {
     const opened = await media.openVideo(file);
     length = opened.length;
     opened.input.dispose();
-    if (length > 1800) throw fail("Choose a video up to 30 minutes long.", "too_large");
+    if (length > MAX_VIDEO_MINUTES * 60) throw tooLong();
     const raw = await json.text();
     signal.throwIfAborted();
     try { words = readWordTimes(JSON.parse(raw), length); }

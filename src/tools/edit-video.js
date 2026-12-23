@@ -12,10 +12,11 @@ import { precisePieces, keptLength } from "./edit-video/cuts.js";
 import { createPlayer } from "./edit-video/player.js";
 import { createEdits } from "./edit-video/edits.js";
 import { createTranscript } from "./edit-video/transcript.js";
+import { MAX_VIDEO_MINUTES } from "./limits.js";
 
-const RATE = 16000, LIMIT = 30 * 60;
+const RATE = 16000, LIMIT = MAX_VIDEO_MINUTES * 60;
 const fail = (message, code) => Object.assign(new Error(message), { code, plain: true });
-const tooLong = () => fail("Choose a video up to 30 minutes long.", "too_large");
+export const tooLong = () => fail(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, "too_large");
 const REPORTED = Symbol.for("td.reported");
 // Reports a failure to read or save the video at its own stage and passes it on.
 // The mark stops the drawer, which shows the message, from reporting it again.
