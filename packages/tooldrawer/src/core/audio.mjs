@@ -262,7 +262,8 @@ async function* ffmpegBlocks(audio, path, rate, signal, unsupported) {
 }
 
 async function* limited(blocks, rate, signal) {
-  let left = MAX_AUDIO_HOURS * 3600 * rate;
+  const limit = MAX_AUDIO_HOURS * 3600 * rate;
+  let left = limit;
   for await (const block of blocks) {
     signal?.throwIfAborted();
     if ((left -= block.length) < 0) {
@@ -273,6 +274,12 @@ async function* limited(blocks, rate, signal) {
       );
     }
     yield block;
+  }
+  // Silence has samples. An empty or unfinished recording has none, so
+  // saving an empty transcript would incorrectly mark a batch item done.
+  signal?.throwIfAborted();
+  if (left === limit) {
+    throw inputError("Input audio contains no readable samples.", "Check that the recording has finished saving and contains an audio track.");
   }
 }
 

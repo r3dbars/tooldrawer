@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeAudioToMono, MAX_AUDIO_HOURS, openAudio, resample, SampleQueue } from "../src/core/audio.mjs";
 import { cleanAudio, createDenoiser, denoiseSamples48k, openTake } from "../src/tools/clean-audio.mjs";
+import { transcribe } from "../src/tools/transcribe.mjs";
 import { transcriptFormat } from "../src/core/transcript-format.mjs";
 import { encodeWav, wavHeader } from "../src/shared/encode-wav.js";
 import { joinPiece, pauseMeter, shortenPauses } from "../src/shared/pauses.js";
@@ -157,6 +158,23 @@ test("a WAV that ends inside its sound is refused, wherever it was cut", async (
   // Other encodings are refused here too. ffmpeg would read the part without a word.
   const law = wavFile(fmtChunk({ encoding: 7, bits: 8 }), chunk("data", Buffer.alloc(801, 0xff)));
   await assert.rejects(read(law.subarray(0, 400)), cutShort, "mu-law");
+});
+
+test("a recording with no readable samples cannot replace a transcript or save a cleaned file", async (t) => {
+  const dir = await folder(t), inputPath = join(dir, "draft.wav"), outputPath = join(dir, "draft.txt");
+  await writeFile(outputPath, "Previous transcript");
+  for (const data of [Buffer.alloc(0), Buffer.alloc(1600)]) {
+    // Some recorders leave a size of zero until they close the file.
+    await writeFile(inputPath, wavFile(fmtChunk(), chunk("data", data, 0)));
+    const unreadable = err => err.code === "invalid_input" && /no readable samples/.test(err.message);
+    await assert.rejects(transcribe({ inputPath, outputPath, overwrite: true, offline: true }), unreadable);
+    await assert.rejects(cleanAudio({ inputPath }), unreadable);
+    assert.equal(await readFile(outputPath, "utf8"), "Previous transcript");
+    assert.deepEqual((await readdir(dir)).sort(), ["draft.txt", "draft.wav"]);
+  }
+  // Digital silence has a real duration and must still decode.
+  await writeFile(inputPath, wavFile(fmtChunk(), chunk("data", Buffer.alloc(1600))));
+  assert.equal((await decodeAudioToMono(inputPath, 8000)).samples.length, 800);
 });
 
 test("whole WAV files with odd lengths, extra chunks or a missing pad byte still open", async (t) => {

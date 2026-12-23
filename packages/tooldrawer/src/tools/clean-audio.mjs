@@ -214,9 +214,6 @@ export async function cleanAudio({
   let denoiser, take;
   try {
     await queue.fill(WHOLE_SAMPLES + 1);
-    if (!queue.length) {
-      throw inputError("Input audio contains no readable samples.", "Check that the file contains a non-empty audio track.");
-    }
     const long = queue.length > WHOLE_SAMPLES;
     const size = long ? BLOCK_SAMPLES : WHOLE_SAMPLES;
     denoiser = await createDenoiser(signal);
