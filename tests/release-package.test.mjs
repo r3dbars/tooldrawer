@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { packageVersion, packedFiles, publishRelease, requirePublishedPackage, requireSamePackage } from "../scripts/release.mjs";
+import { qaRunHeaders } from "../scripts/loop/qa-run.mjs";
 
 const files = (pkg, server, listed = server) => path => JSON.stringify(path === "server.json"
   ? { version: server, packages: [{ registryType: "npm", identifier: "tooldrawer", version: listed }] }
@@ -84,7 +85,10 @@ function fakeRelease({ fail, release = sha, remoteMain = "b".repeat(40) } = {}) 
 
 test("release deploys and smoke checks before main moves, then tags", async () => {
   const { steps, io } = fakeRelease();
+  const requests = [], health = io.fetch;
+  io.fetch = (url, options) => { requests.push([url, options.headers]); return health(); };
   await publishRelease(sha, tag, io);
+  assert.deepEqual(requests, [[io.site + "/health", qaRunHeaders()]]);
   assert.deepEqual(steps, ["npm view", "wrangler deploy", "node tests/mcp-smoke.mjs", "git push", "git tag", "git push"]);
 });
 
