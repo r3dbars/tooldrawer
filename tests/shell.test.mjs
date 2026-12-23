@@ -126,14 +126,11 @@ test("copying without the clipboard API leaves the keyboard on the button", asyn
 
 test("Clear downloads empties every cache a tool saves to, and no other", async t => {
   const { clearDownloads } = await openShell(t);
-  const modules = await Promise.all(["model-storage", "edit-video/assets", "edit-video/clarity", "reframe-video/assets"]
-    .map(name => import(`../src/tools/${name}.js`)));
-  const ours = modules.flatMap(Object.entries).filter(([name]) => /(_CACHE|Bucket)$/.test(name)).map(([, cache]) => cache);
-  // Functions sent to a worker spell the name out.
-  for (const file of readdirSync(new URL("src/tools", REPO), { recursive: true }).filter(name => name.endsWith(".js")))
-    for (const [, cache] of read("src/tools/" + file).matchAll(/caches\??\.open\("([^"]+)"/g)) ours.push(cache);
+  // Every cache name in src/tools: `caches.open("name")`, `const X_CACHE = "name"` and `const xBucket = "name"`.
+  const ours = readdirSync(new URL("src/tools", REPO), { recursive: true }).filter(name => name.endsWith(".js"))
+    .flatMap(file => [...read("src/tools/" + file).matchAll(/(?:caches\??\.open\(|(?:CACHE|Bucket) = )"([^"]+)"/g)].map(([, cache]) => cache));
   const saved = new Set([...ours, "another-app"]);
-  assert.ok(saved.has("kokoro-voices") && saved.has("td-edit-video-v1"), "finds names both ways");
+  assert.ok(saved.has("kokoro-voices") && saved.has("td-reframe-video-v1"), "finds names both ways");
   globalThis.caches = { keys: async () => [...saved], delete: async name => saved.delete(name) };
   globalThis.indexedDB = { databases: async () => [] };
   t.after(() => { delete globalThis.caches; delete globalThis.indexedDB; });
