@@ -4,12 +4,10 @@
 const FIXED = [
   ["#v-playBtn", "Play or pause"],
   ["#tx-play", "Play recording"],
-  ["#play", "Play voiceover"],
   ["#v-editBtn", "Edit text"],
   ["#tx-edit", "Edit text"],
   ["#tx-edit-cancel", "Cancel edit"],
   ["#v-wavBtn", "Save WAV"],
-  ["#tx-readBtn", "Open in Text to Speech"],
   ["#tx-txtBtn", "Save TXT"],
 ];
 // Studio exports that only download a file.

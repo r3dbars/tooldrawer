@@ -119,9 +119,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     if (label) {
       if (!btn._idle) btn._idle = label.textContent;
       label.textContent = "Copied";
-      btn._t = setTimeout(() => {
-        if (!btn.closest('[data-step-row="1"]')) label.textContent = btn._idle;
-      }, 1600);
+      btn._t = setTimeout(() => { label.textContent = btn._idle; }, 1600);
       return;
     }
     btn.classList.remove("done");

@@ -395,7 +395,6 @@ export function ensureTool(id) {
     //   changes: counts edits and runs, so a late chat reply cannot claim them.
     const instance = def.mount({
       container: panel,
-      mountTabAudio: state.mountTabAudio,
       appEl,
       onStatus: (status) => {
         if (state.activeTab === def.id) setStatus(status);

@@ -221,10 +221,9 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
+export async function boot(host, { syncPage, connectHost, grokVoice, installAddDialog }) {
   setupTapeKeys();
   state.syncPage = syncPage;
-  state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;
   const app = setHost(host);
   const embedded = app && window.self !== window.top;
