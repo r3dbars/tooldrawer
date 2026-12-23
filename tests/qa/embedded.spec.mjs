@@ -1254,6 +1254,56 @@ for (const article of [false, true]) test("@voice @mcp @connectors Grok Bot play
   expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
 });
 
+// This card's voice spells out names missing from its dictionary. The
+// person hears letters, so the panel names the word to rewrite.
+for (const phone of [false, true]) test("@voice @mcp @connectors Grok Bot names the words it read letter by letter" +
+  (phone ? " on an iPhone" : ""), async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: phone ? 320 : 390, height: 844 });
+  if (phone) await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+    Object.defineProperty(navigator, "gpu", { value: undefined });
+  });
+  await page.context().route("https://models.tooldrawer.app/v1/*.bin*", route => route.continue());
+  await page.context().route("https://tooldrawer.app/kokoro-local-*.js", async route =>
+    route.fulfill({ response: await request.get(new URL(route.request().url()).pathname) }));
+  const posts = [];
+  page.context().on("request", req => { if (req.method() === "POST") posts.push(req.postData() || ""); });
+  const domains = "https://tooldrawer.app https://models.tooldrawer.app https://cdn.jsdelivr.net https://fastly.jsdelivr.net";
+  await connect(page, request, true, "Grok Bot", null,
+    `default-src 'none'; script-src 'unsafe-inline' ${domains}; style-src 'unsafe-inline' ${domains}; connect-src 'self' ${domains}; img-src data: ${domains}; media-src data:; worker-src ${phone ? "'none'" : "blob:"}; frame-src 'none'`, true);
+  const text = "Tell Zyntrix about Kubernetes. The red kite sailed over the dunes.";
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "am_michael" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe"), note = frame.locator("#v-skips"), play = frame.locator("#v-playBtn");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(note).toBeHidden();
+  await play.click();
+  await expect(note).toHaveText("This voice spelled out Zyntrix and Kubernetes. Try writing them the way they sound.", { timeout: 220_000 });
+  await expect(frame.locator("#v-waveBox")).toBeVisible({ timeout: 120_000 });
+  expect(await frame.locator("body").evaluate(body => body.scrollWidth - body.clientWidth)).toBeLessThanOrEqual(0);
+  // The note can grow as later sentences arrive. It must not shift the player.
+  expect(await note.evaluate(node => {
+    const button = node.ownerDocument.getElementById("v-playBtn");
+    const y = button.getBoundingClientRect().top;
+    node.hidden = true;
+    const delta = button.getBoundingClientRect().top - y;
+    node.hidden = false;
+    return delta;
+  })).toBe(0);
+  await test.info().attach("note.png", { body: await page.screenshot(), contentType: "image/png" });
+  // Fix one word. The next take names only what is left, and the last sentence is reused.
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-editor").fill("Tell Zin Tricks about Kubernetes. The red kite sailed over the dunes.");
+  await expect(note).toBeHidden();
+  await play.click();
+  await expect(note).toHaveText("This voice spelled out Zin and Kubernetes. Try writing them the way they sound.", { timeout: 120_000 });
+  expect(posts.join("\n")).not.toMatch(/letter by letter|spelled/i);
+  expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
+});
+
 // An opaque card that allows WebAssembly runs Voice in the page: Chrome never
 // starts a module worker from an opaque origin. A WebGPU device that will not
 // start must leave the CPU retry, and a later Play, a working library.

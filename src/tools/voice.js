@@ -310,6 +310,9 @@ export function createVoiceTool({
   audio.preload = "auto";
   audio.preservesPitch = true;
 
+  // Restricted chat voices may discover a pronunciation problem mid-sentence.
+  // Leave room for the note to grow below Play without moving the controls.
+  const voiceNote = '<p class="note" id="v-skips" role="status" hidden></p>';
   container.innerHTML = `
     <section class="stage">
       <h2 id="v-stageLabel" class="sr-only">Your text</h2>
@@ -329,7 +332,7 @@ export function createVoiceTool({
           <button type="button" class="ghost" id="v-examples" aria-controls="v-chips" aria-expanded="false">Examples</button>
         </div>
       </div>
-      <p class="note" id="v-skips" role="status" hidden></p>
+      ${restricted ? "" : voiceNote}
       <div class="chips" id="v-chips" role="group" aria-label="Try a sample" hidden>
         ${SAMPLES.map(
           (s) =>
@@ -364,6 +367,7 @@ export function createVoiceTool({
 
     <p class="note" id="v-rate" hidden style="margin:0 var(--pad);text-align:end"></p>
     ${playbackKeys("v")}
+    ${restricted ? voiceNote : ""}
 
     <section class="studio" id="v-alternate" hidden>
       <p class="note reason" role="status"></p>
@@ -607,6 +611,17 @@ export function createVoiceTool({
         setAttr(pair[0], "aria-pressed", next);
       }
     }
+  }
+
+  // Say which words will be missing before anyone presses Play or saves. Grok's
+  // engine also returns the words it read letter by letter with each sentence,
+  // so a saved take can name them again. No other engine returns any.
+  function showSkips(segs = []) {
+    const text = normalizeText(curText);
+    const spelled = typeof __SITE_BUILD__ === "undefined" && grokVoice?.spelledNote?.(segs.flatMap(seg => seg.spelled || []));
+    const note = [text && unreadableNote(text), spelled].filter(Boolean).join(" ");
+    if (skipsNote.textContent !== note) skipsNote.textContent = note;
+    skipsNote.hidden = !note;
   }
 
   function takeKeyFor(voiceId, text, normalized) {
@@ -1492,6 +1507,7 @@ export function createVoiceTool({
     if (isChatGPT?.()) ensurePcm(take);
     curSegs = take.segs;
     curTotal = take.total;
+    showSkips(take.segs);
     playT = 0;
     if (!isChatGPT?.()) {
       audio.src = take.url;
@@ -1739,7 +1755,7 @@ export function createVoiceTool({
           const { take, seg } = match;
           // Copy only the sentence so the new WAV cannot pin an evicted take.
           const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
-          out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate };
+          out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate, spelled: seg.spelled };
         } else {
           const started = performance.now(), { text } = readable(sentences[i]);
           const input = isPhonon(voice)
@@ -1777,7 +1793,8 @@ export function createVoiceTool({
         waveforms.push(out.peaks);
         const byteEnd = byteOffset + out.audio.byteLength, peakEnd = peakOffset + out.peaks.length;
         segMeta.push({ text: sentences[i], start: cursorSec, end: cursorSec + segDur,
-          byteOffset, byteEnd, peakOffset, peakEnd });
+          byteOffset, byteEnd, peakOffset, peakEnd, spelled: out.spelled });
+        if (out.spelled) showSkips(segMeta);
         byteOffset = byteEnd;
         peakOffset = peakEnd;
         cursorSec += segDur;
@@ -1941,6 +1958,7 @@ export function createVoiceTool({
       // Report the original error before it becomes a sentence for the person.
       failed(stage, err, { fallback: stats.fallback });
       stopStream();
+      showSkips();
       if (loading) loadEvent("load_failed");
       loading = false;
       finish("failed",stats,err);
@@ -1995,9 +2013,7 @@ export function createVoiceTool({
     hideTip();
     showError("");
     const normalized = normalizeText(curText);
-    // Say which words will be missing before anyone presses Play or saves.
-    skipsNote.textContent = normalized && unreadableNote(normalized);
-    skipsNote.hidden = !skipsNote.textContent;
+    showSkips();
     syncChips(normalized);
     if (!audio.paused) audio.pause();
     setPlayingVisual(false);
