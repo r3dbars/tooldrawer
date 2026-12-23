@@ -164,6 +164,7 @@ function showSave(ok) {
 export function outputName(source, ending, fallback = ending) {
   const base = String(source || "")
     .replace(/\.[^.]+$/, "")
+    .normalize("NFD").replace(/\p{M}/gu, "")
     .replace(/[^\w.-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);

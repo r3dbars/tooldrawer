@@ -83,6 +83,10 @@ test("voice counts say how many each surface offers", async () => {
 test("downloads are named after the source file", () => {
   assert.equal(outputName("blue mug.jpg", "cutout.png"), "blue-mug-cutout.png");
   assert.equal(outputName("interview.final.m4a", "clean.wav"), "interview.final-clean.wav");
+  const source = "Réunion équipe (final) v2.mp3";
+  for (const form of ["NFC", "NFD"]) {
+    assert.equal(outputName(source.normalize(form), "transcript.txt"), "Reunion-equipe-final-v2-transcript.txt");
+  }
   assert.equal(outputName("logo.png", "upscaled.png", "enlarged-3x.png"), "logo-upscaled.png");
   assert.equal(outputName(undefined, "upscaled.png", "enlarged-3x.png"), "enlarged-3x.png");
   assert.equal(outputName("会議.wav", "clean.wav"), "clean.wav");
