@@ -189,7 +189,7 @@ function parse(argv) {
 
 const USAGE = `usage: npm run score -- compare <base> <head> [--json] [--dir dist/scores] [--budgets file.mjs] [--noise file.json | --no-noise]
        npm run score -- show [commit] [--json] [--dir dist/scores]
-       npm run score -- noise build|show|missing|budgets|prune [--json]`;
+       npm run score -- noise build|show|missing|budgets|prune ...`;
 
 export async function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv[0] === "noise") return noiseMain(argv.slice(1), { log, error });

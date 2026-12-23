@@ -4,7 +4,7 @@
 // justified exemption in scripts/loop/gate-keys.mjs, and when the list stops covering a gate.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendScores, score } from "../scripts/loop/contracts.mjs";
@@ -139,9 +139,21 @@ test("noise build takes in nothing about a removed tool, and noise prune drops w
   const entry = { n: 5, median: 9, sigma: 1, unit: "ms", commit: A, date: "2026-12-18" }, exact = { ...entry, sigma: 0, exact: true };
   writeNoise(tableOf({ "discovery|redact|rank|m5": { ...exact, unit: "count" }, "discovery|voice|rank|m5": { ...exact, unit: "count" }, "qa.gone|-|duration_ms|m5": entry, "qa.gone|-|same_ms|m5": exact }), file);
   writeInventory({ v: 1, gates: { discovery: ["discovery|redact|rank", "discovery|voice|rank"], qa: ["qa.gone|-|duration_ms"] } }, keys);
+  const written = () => [file, keys].map(f => readFileSync(f, "utf8")), before = written();
+  assert.equal(await run("prune", "--file", file, "--keys", keys, "--dry-run"), "4 noise entries and 3 gate keys before, 2 noise entries and 1 gate keys after a real run.");
+  assert.deepEqual(written(), before, "a dry run writes nothing");
   assert.equal(await run("prune", "--file", file, "--keys", keys), "4 noise entries and 3 gate keys before, 2 noise entries and 1 gate keys now.");
   assert.deepEqual(Object.keys(loadNoise(file).entries), ["discovery|voice|rank|m5", "qa.gone|-|duration_ms|m5"]);
   assert.deepEqual(loadInventory(keys).gates, { discovery: ["discovery|voice|rank"], qa: [] });
+});
+
+test("a noise command refuses an option it does not read", async () => {
+  const temp = join(tmpdir(), "no-such-noise.json");
+  for (const [option, ...args] of [["--json", "prune", "--file", temp, "--keys", temp], ["--file", "build", "--dir", temp, "--store", temp, "--out", temp], ["--dry-run", "show", "--file", temp]]) {
+    const said = [];
+    assert.equal(await noiseMain([...args, option, temp], { log: s => said.push(s), error: s => said.push(s) }), 2);
+    assert.equal(said[0].split("\n")[0], `noise ${args[0]} does not take ${option}`);
+  }
 });
 
 test("committed inventory covers every gate, shipped task, e2e flow and release requirement", async () => {

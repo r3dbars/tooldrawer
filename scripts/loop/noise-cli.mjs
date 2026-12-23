@@ -1,12 +1,12 @@
 // `npm run score -- noise <command>` (docs/agent-loop.md, "Noise").
 //
-//   noise build [--min 5] [--dir dist/scores] [--store <dir>] [--out file] [--fresh] [--dry-run]
-//   noise show [pattern] [--json] [--file noise.json]     pattern: * wildcards over the key
-//   noise missing [--json]      required keys with fewer than 5 measured repeats, and how to fill them
-//   noise missing --all [--write] [--json]   every key the last stored run of each gate wrote
-//                               (scripts/loop/gate-keys.mjs); --write keeps that list in gate-keys.json
-//   noise budgets [--json]      each budget next to the noise its patterns match
-//   noise prune                 drop removed tools and checks from noise.json and gate-keys.json
+//   noise build           measure the stored repeats into noise.json
+//   noise show            the entries; the pattern may use * wildcards over the key
+//   noise missing         required keys with fewer than 5 measured repeats, and how to fill them
+//   noise missing --all   every key the last stored run of each gate wrote (scripts/loop/gate-keys.mjs);
+//                         --write keeps that list in gate-keys.json
+//   noise budgets         each budget next to the noise its patterns match
+//   noise prune           drop removed tools and checks from noise.json and gate-keys.json
 import { execFileSync } from "node:child_process";
 import { SCORES_DIR } from "./contracts.mjs";
 import { storeDir } from "./history.mjs";
@@ -15,16 +15,21 @@ import { buildEntries, drifts, loadNoise, mergeTable, MIN_REPEATS, NOISE_FILE, r
 import { budgetProblems, measuredFor, missingNoise, needsMeasure, releaseRequired, requirements } from "./noise-required.mjs";
 import { classify, currentKey, fillFor, GATE_KEYS_FILE, inventoryOf, inventoryProblems, lastRuns, loadInventory, NO_RUNS, writeInventory } from "./gate-keys.mjs";
 
-const USAGE = `usage: npm run score -- noise build [--min ${MIN_REPEATS}] [--dir dist/scores] [--store <dir>] [--out file] [--fresh] [--dry-run]
-       npm run score -- noise show [pattern] [--json]
-       npm run score -- noise missing [--all [--write]] [--json]
-       npm run score -- noise budgets [--json]
-       npm run score -- noise prune`;
+// What each command takes. Any other option is refused: ignoring one can overwrite the committed files.
+const COMMANDS = {
+  build: `[--min ${MIN_REPEATS}] [--dir dist/scores] [--store <dir>] [--out file] [--fresh] [--dry-run] [--json]`,
+  show: "[pattern] [--file noise.json] [--json]",
+  missing: "[--all [--write]] [--dir dist/scores] [--store <dir>] [--file noise.json] [--keys gate-keys.json] [--json]",
+  budgets: "[--file noise.json] [--json]",
+  prune: "[--file noise.json] [--keys gate-keys.json] [--dry-run]",
+};
+const USAGE = "usage: " + Object.entries(COMMANDS).map(([cmd, takes]) => `npm run score -- noise ${cmd} ${takes}`).join("\n       ");
 
 function parse(argv) {
   const o = { json: false, fresh: false, dryRun: false, all: false, write: false, min: MIN_REPEATS, dir: SCORES_DIR, store: storeDir(), out: NOISE_FILE, file: NOISE_FILE, keys: GATE_KEYS_FILE }, pos = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a.startsWith("--") && COMMANDS[argv[0]]?.includes(a) === false) throw Error(`noise ${argv[0]} does not take ${a}`);
     if (a === "--json") o.json = true;
     else if (a === "--fresh") o.fresh = true;
     else if (a === "--dry-run") o.dryRun = true;
@@ -111,9 +116,8 @@ export async function noiseMain(argv, { log = console.log, error = console.error
       // A timing that varies stays: the timing limits in budgets.mjs were measured over all of them.
       t.entries = Object.fromEntries(Object.entries(t.entries).filter(([k, e]) => currentKey(k) || drifts(e)));
       for (const [gate, keys] of Object.entries(inv.gates)) inv.gates[gate] = keys.filter(currentKey);
-      writeNoise(t, o.file);
-      writeInventory(inv, o.keys);
-      log(`${before} before, ${size()} now.`);
+      if (!o.dryRun) { writeNoise(t, o.file); writeInventory(inv, o.keys); }
+      log(`${before} before, ${size()} ${o.dryRun ? "after a real run" : "now"}.`);
       return 0;
     }
     error(USAGE);
