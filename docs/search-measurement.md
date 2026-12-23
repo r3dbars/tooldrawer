@@ -19,7 +19,7 @@ Reframe Video joined every set on December 22, 2026 with ten requests each (160)
 
 Plain sets (`holdout*`) are requests from people, of varying length. Agent-style sets (`adversarial*`) are written the way agents call `find_tool`: terse keyword strings, long task sentences with file paths, near-miss words, constraints such as offline or free, several wants in one request, typos and trade jargon. Their unsupported requests are near-miss file jobs (PDF to Word, compressing, voice cloning) and jobs outside the drawer (flights, code, math).
 
-`npm run check` runs every set with `--check` and the per-set minimums in `DISCOVERY_SETS` in the bench, and `--scores` writes score records (`discovery` check; `top1_rate`, `top3_rate` with a set prefix such as `adversarial_`, and `<prefix>unsupported_rate`). `npm run score -- compare <base> <head>` compares them.
+`npm run check` runs every set with `--check` and the per-set minimums in `DISCOVERY_SETS` ([tests/discovery-sets.mjs](../tests/discovery-sets.mjs)), and `--scores` writes score records (`discovery` check; `top1_rate`, `top3_rate` with a set prefix such as `adversarial_`, and `<prefix>unsupported_rate`). `npm run score -- compare <base> <head>` compares them.
 
 ## Score every search surface
 
@@ -80,7 +80,7 @@ A separate `claude -p` process wrote each new set from the public MCP descriptio
 
 ### The rule for honest numbers
 
-A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/`, a new entry in `DISCOVERY_SETS`, and the set names in `scripts/check-fast.mjs`, `scripts/check.mjs` and `scripts/new-tool/plan.mjs`) and commit it before changing the ranker. Add a retired set to `TRAINING_SETS` in `scripts/build-search-model.mjs` only after it has been scored.
+A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/` and one entry in [tests/discovery-sets.mjs](../tests/discovery-sets.mjs), which every gate reads) and commit it before changing the ranker. Add a retired set to `TRAINING_SETS` in `scripts/build-search-model.mjs` only after it has been scored.
 
 ### Results with the earlier, larger catalog
 

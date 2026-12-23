@@ -39,7 +39,7 @@ import { parseArgs } from "node:util";
 import { BETTER, LABEL, gitState } from "./contracts.mjs";
 import { budgetFor, budgetTolerance, BUDGETS } from "./budgets.mjs";
 import { loadScores, loopHome } from "./history.mjs";
-import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const KINDS = ["speed", "size", "quality", "reliability"];
@@ -211,7 +211,7 @@ export function commandRefs(command) {
 export const BENCH_MEASURE_PATHS = ["scripts/bench/run.mjs", "scripts/bench/browser.mjs", "scripts/bench/fixtures.mjs",
   "scripts/bench/tool-fixtures.mjs", "scripts/bench/references.mjs", "scripts/bench/references/", "scripts/bench/quality.mjs",
   "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs", "scripts/bench/tool-metrics.mjs"];
-export const DISCOVERY_MEASURE_PATHS = ["tests/discovery-bench.mjs", "scripts/loop/collect.mjs"];
+export const DISCOVERY_MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/discovery-sets.mjs", "scripts/loop/collect.mjs"];
 
 // Files that hold a target's guard sets or their generator. A fixer never reads them (deny Read as
 // well as Edit) and its prompt and dist/loop/base/ never include their cases or outputs.
@@ -221,7 +221,7 @@ export function guardPaths(target) {
 
 // Every path a fix for this target may not edit: its guards, the measuring stick of its own check
 // and of each guard's check, and this catalog. For loop:fix's gate paths and loop:auto's --protect.
-// discoverySets: the query set folders (tests/<set>/), from tests/discovery-bench.mjs DISCOVERY_SETS.
+// discoverySets: the query set folders (tests/<set>/), from tests/discovery-sets.mjs DISCOVERY_SETS.
 export function protectedPaths(target, { discoverySets = Object.keys(DISCOVERY_SETS) } = {}) {
   const checks = [target.check, ...guardsOf(target).map(g => g.check)];
   const measure = checks.flatMap(c => /^(guard\.)?bench\./.test(c) ? BENCH_MEASURE_PATHS

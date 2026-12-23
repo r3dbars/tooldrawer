@@ -1,4 +1,4 @@
-import { DISCOVERY_SETS } from "./discovery-bench.mjs";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 // Measured noise (docs/agent-loop.md, "Noise"): the stored table, how compare uses it, the repeat
 // runner, and the check that keeps every gated metric and budget backed by at least five repeats.
 import { test } from "node:test";

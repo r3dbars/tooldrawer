@@ -12,7 +12,7 @@ import { benchScores } from "../scripts/bench/scores.mjs";
 import { SHIPPED, toolOf } from "../scripts/bench/tool-metrics.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
 import { gateFor } from "../scripts/loop/gate-scores.mjs";
-import { DISCOVERY_SETS } from "./discovery-bench.mjs";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 import { DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));

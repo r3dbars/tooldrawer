@@ -40,7 +40,7 @@ import { ledgerPath, readLedger, recordFixRun } from "./ledger.mjs";
 import { groupScores, SPREAD_K } from "./score-cli.mjs";
 import { TARGETS, guardCommands, guardPaths, guardVerdicts, guardsOf, isGuardRecord, protectedPaths } from "./targets.mjs";
 import { fixtureSource, reasonOf as memorizedReason } from "./memorize.mjs";
-import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // The checkout whose worktrees and branches a run creates: this one, unless TOOLDRAWER_LOOP_ROOT
@@ -60,7 +60,7 @@ export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node 
 // adapters (scripts/bench/models.mjs) stay editable: making the bench call the app's shared code
 // is a real fix. This is the one list of protected measuring sticks: loop:auto names the ones a
 // target's score reads in its brief, and every run refuses all of them.
-export const MEASURE_PATHS = ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(set => `tests/${set}/`), "scripts/bench/references/",
+export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/discovery-sets.mjs", ...Object.keys(DISCOVERY_SETS).map(set => `tests/${set}/`), "scripts/bench/references/",
   "scripts/bench/guards.mjs", "scripts/bench/tasks/", "scripts/bench/image-metrics.mjs", "scripts/bench/image-tasks.mjs",
   "scripts/bench/quality-docs.mjs", "scripts/bench/references-docs.mjs", "scripts/bench/references-legacy.mjs",
   "scripts/bench/scores-docs.mjs", "scripts/bench/text-bench.mjs", "scripts/bench/text-quality.mjs", "scripts/bench/text-references.mjs",

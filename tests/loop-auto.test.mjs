@@ -182,7 +182,7 @@ test("a target brief holds labels and numbers, the commands, the bar and the pri
   assert.match(b, /\| headroom \| \+3\.0% \|/);
   assert.match(b, /## Reproduce\n\n```sh\nnpm run bench:discovery -- --check --holdout\n```/);
   assert.match(b, /## Score\n\n```sh\nnode tests\/discovery-bench\.mjs --scores --holdout\n```/);
-  assert.match(b, /Do not edit the measuring stick: `tests\/discovery-bench\.mjs`, `tests\/queries\/`/);
+  assert.match(b, /Do not edit the measuring stick: `tests\/discovery-bench\.mjs`, `tests\/discovery-sets\.mjs`, `tests\/queries\/`/);
   assert.match(b, /## Verification bar/);
   // The bar is loop:fix --target's, not the 10% regression budget: a fixer once gave up thinking it needed a 10% cut.
   assert.match(b, /by at least 0\.2% of its base value/);
