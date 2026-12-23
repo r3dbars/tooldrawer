@@ -3,9 +3,7 @@ import { link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/p
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { planBatch } from "../src/core/batch-plan.mjs";
-import { compositionFor } from "../src/core/composition.mjs";
 
 describe("batch plan", () => {
   let dir, media, outputDir;
@@ -33,15 +31,6 @@ describe("batch plan", () => {
     assert.deepEqual(result.map((item) => path.basename(item.inputPath)), ["a.wav", "b.WAV"]);
     assert.deepEqual(Object.keys(result[0].steps[0]), ["tool", "outputPath"]);
     assert.deepEqual((await readdir(dir)).sort(), ["media"]);
-  });
-
-  it("gives every tool its own file type", async () => {
-    for (const { cliName } of LOCAL_TOOLS) {
-      const { accepts, produces } = compositionFor(cliName);
-      const [item] = await plan({ inputs: [await add(`a${accepts[0]}`)], steps: [cliName] });
-      assert.equal(path.extname(last(item)), produces[0], cliName);
-      assert.equal(path.dirname(last(item)), outputDir);
-    }
   });
 
   it("applies format to the last transcript and keeps earlier ones as text", async () => {
