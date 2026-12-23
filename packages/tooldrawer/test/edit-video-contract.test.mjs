@@ -41,7 +41,7 @@ export async function editVideo({ signal, onProgress = () => {}, ...options }) {
     onProgress({ stage: "transcribe", message: "Finding words", progress: 0.1 });
     await writeFile(inputPath + ".started", "");
     const alive = setInterval(() => {}, 1000);
-    await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    if (!signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
     clearInterval(alive);
     await new Promise((resolve) => setTimeout(resolve, 200));
     await writeFile(inputPath + ".cleaned", "");
