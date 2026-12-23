@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { DRAWERS } from "../src/tools/drawers.js";
+import { MAX_VIDEO_MINUTES } from "../src/tools/limits.js";
 import { Element } from "./helpers.mjs";
 
 const NAMES = {
@@ -285,10 +286,10 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
   t.mock.method(performance, "now", () => now() + later);
   const reports = [];
   t.after(onDiagnostic(({ event, action, fields }) => { if (event === "error") reports.push([fields.tool, action, fields.err_code, fields.err_site]); }));
-  const { openVideo } = fake;
+  const { openVideo } = fake, broken = "This file could not be opened.";
   const refusals = [
-    ["unsupported_format", /^This file could not be opened\.$/, async () => { throw Object.assign(new Error("This file could not be opened."), { plain: true, code: "unsupported_format" }); }],
-    ["too_large", /^Choose a video up to \d+ minutes long\.$/, async () => ({ ...await openVideo(), length: 1e5 })],
+    ["unsupported_format", broken, async () => { throw Object.assign(new Error(broken), { plain: true, code: "unsupported_format" }); }],
+    ["too_large", `Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, async () => ({ ...await openVideo(), length: MAX_VIDEO_MINUTES * 60 + 1 })],
   ];
   // Add Captions also takes a video together with its timed words.
   for (const words of id === "add-captions" ? [[], [new File(["[]"], "words.json")]] : [[]]) for (const [code, message, opens] of refusals) {
@@ -297,7 +298,7 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
     drawer.acceptFiles([clip("one.mp4"), ...words]);
     await until(() => reports.length);
     await settle();
-    assert.match(container.querySelector(".note").textContent, message);
+    assert.equal(container.querySelector(".note").textContent, message);
     assert.deepEqual(reports.splice(0), [[id, "input_decode", code, "video_read"]]);
   }
 
