@@ -140,7 +140,7 @@ test("mono rejects files over 200 MB before reading file bytes", async () => {
   assert.equal(reads, 0, "huge file must not be read into memory");
 });
 
-test("mono falls back to mp4AudioToAdts on .mov/.mp4 decode failure without eager buffer doubling", async () => {
+test("mono falls back to audioFallback on .mov/.mp4 decode failure without eager buffer doubling", async () => {
   let reads = 0;
   const decodedInputs = [];
   const sampleOut = new Float32Array(1600).fill(0.2);

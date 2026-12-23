@@ -212,7 +212,18 @@ test("a streamed WAV that never learned its length still opens", async (t) => {
 test("a file that is not audio fails as bad input and says why", { skip: noFfmpeg }, async (t) => {
   const path = join(await folder(t), "notes.mp3");
   await writeFile(path, "These are notes, not sound.");
-  await assert.rejects(decodeAudioToMono(path), (error) => error.exitCode === 2 && /^Failed to decode audio file: ./.test(error.message));
+  await assert.rejects(decodeAudioToMono(path), (error) => {
+    assert.equal(error.exitCode, 2);
+    assert.match(error.message, /could not read.*audio/i);
+    assert.doesNotMatch(error.message, /ffmpeg|notes\.mp3|opening input|pipe:/i);
+    return true;
+  });
+});
+
+test("video without an audio stream is different from a damaged file or quiet audio", { skip: noFfmpeg }, async (t) => {
+  const path = join(await folder(t), "movie.mp4");
+  ffmpeg("-f", "lavfi", "-i", "color=blue:size=32x32:duration=1", "-an", "-c:v", "mpeg4", path);
+  await assert.rejects(decodeAudioToMono(path), { code: "invalid_input", message: /no audio track/i });
 });
 
 test("a phone recording's WAV encodings are read through ffmpeg", { skip: noFfmpeg }, async (t) => {

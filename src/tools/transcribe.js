@@ -1,7 +1,7 @@
 import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon, revealSendError } from "../ui/components/controls.js";
-import { mp4AudioToAdts } from "./mp4-audio.js";
+import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult, editGuard } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
@@ -65,7 +65,7 @@ async function decodeTo16kMono(arrayBuffer, blob) {
     // AAC track on its own. decodeAudioData detaches arrayBuffer, so re-read
     // from the Blob only on this fallback path instead of cloning up front.
     const fallbackBytes = blob ? await blob.arrayBuffer().catch(() => null) : null;
-    const adts = fallbackBytes ? mp4AudioToAdts(fallbackBytes) : null;
+    const adts = fallbackBytes ? audioFallback(fallbackBytes) : null;
     if (!adts) throw err;
     decoded = await new OfflineAudioContext(1, 1, TARGET_SR).decodeAudioData(adts);
   }
@@ -856,6 +856,7 @@ export function createTranscribeTool({
       if (job !== current) return;
       // The model can fail while the file still decodes. Its own message fits then.
       if (reported) failure = null;
+      else if (err?.message === NO_AUDIO_TRACK) failure = NO_AUDIO_TRACK;
       // Report the original error before it becomes a message. Model and
       // chunk failures were reported where they happened.
       if (!reported) {

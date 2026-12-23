@@ -235,10 +235,6 @@ async function publish(staged, target, replacing, signal) {
 // Plain facts for the manifest. A work folder path would mean nothing later.
 function describeError(err, tool, stagedDir, target) {
   const { code, message, hint } = serializeError(err).error;
-  if (code === "invalid_input" && message.startsWith("Failed to decode audio file")) {
-    return { step: tool, code, message: "Could not read audio from this file.",
-      hint: "Check that it contains playable audio. Replace a damaged file at the same path before retrying." };
-  }
   const tidy = (text) => {
     if (!text) return null;
     const shown = stagedDir ? String(text).replaceAll(stagedDir, dirname(target)) : String(text);

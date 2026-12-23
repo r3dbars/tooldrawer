@@ -191,15 +191,16 @@ async function* ffmpegBlocks(audio, path, rate, signal, unsupported) {
     "-nostdin", "-hide_banner", "-nostats", "-loglevel", "level+info",
     "-i", path, "-vn", "-map_metadata", "-1", "-fflags", "+bitexact", "-ar", String(rate), "-f", "wav", "-acodec", "pcm_f32le", "pipe:1",
   ], { stdio: ["ignore", "pipe", "pipe"], signal });
-  let log = "", errors = "", failure;
+  let log = "", noAudio = false, failure;
   child.stderr.setEncoding("utf8").on("data", (text) => {
     const lines = (log + text).split("\n");
     log = lines.pop();
     for (const line of lines) {
       const length = /^\[info\]\s+Duration: (\d+):(\d+):([\d.]+)/.exec(line);
       if (length) audio.seconds ??= length[1] * 3600 + length[2] * 60 + Number(length[3]);
-      const problem = /\[(?:error|fatal)\] (.*)/.exec(line);
-      if (problem && errors.length < 1000) errors += (errors && " ") + problem[1].trim();
+      // With video disabled, ffmpeg has nothing to write for a video-only file.
+      // Other decoder errors can include file paths and multiple lines of logs.
+      if (/\[(?:error|fatal)\] Output file .*does not contain any stream/i.test(line)) noAudio = true;
     }
   });
   const ended = new Promise((resolve) => {
@@ -249,9 +250,10 @@ async function* ffmpegBlocks(audio, path, rate, signal, unsupported) {
     throw unsupportedError("Non-WAV audio requires ffmpeg on PATH.", "Convert to WAV or install ffmpeg.");
   }
   if (failure) {
+    if (noAudio) throw inputError("This file has no audio track.", "Choose a video with sound or an audio file.", { path });
     throw inputError(
-      `Failed to decode audio file${errors ? `: ${errors}` : "."}`,
-      "Verify the file is a valid audio or video file.",
+      "Could not read the audio in this file.",
+      "Check that the file has finished copying and plays on this computer, or export it as a WAV.",
       { path },
     );
   }

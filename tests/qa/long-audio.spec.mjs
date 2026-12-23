@@ -1,4 +1,4 @@
-import { writeFile, open } from "node:fs/promises";
+import { writeFile, open, readFile } from "node:fs/promises";
 import { test, expect } from "./fixture.mjs";
 
 // Long recordings must end with a clear message, not a frozen or crashed tab.
@@ -28,6 +28,21 @@ function longWav(seconds, rate = 8000) {
 }
 
 for (const tool of ["transcribe", "clean-audio"]) {
+  test(`@${tool} a video without an audio track asks for a video with sound`, async ({ page }) => {
+    const buffer = await readFile(new URL("../fixtures/camera-clip.mov", import.meta.url));
+    // Remove only the audio track. Keep the movie and every byte offset intact.
+    const audioTrack = buffer.lastIndexOf("trak", buffer.indexOf("soun"));
+    expect(audioTrack).toBeGreaterThan(0);
+    buffer.write("free", audioTrack);
+    await page.goto("/" + tool);
+    const speech = tool === "transcribe";
+    const panel = page.locator(`main[data-panel="${tool}"]`);
+    const file = panel.locator(speech ? "#tx-file" : '.studio input[type="file"]');
+    await file.setInputFiles({ name: "movie.mov", mimeType: "video/quicktime", buffer });
+    await expect(panel.getByText(/no audio track.*video with sound/i)).toBeVisible();
+    await expect(panel.locator(speech ? "#tx-result" : ".studio .output")).toBeHidden();
+  });
+
   test(`@${tool} a half-copied WAV gives a warning instead of a partial result`, async ({ page }) => {
     await page.goto("/" + tool);
     const speech = tool === "transcribe";
