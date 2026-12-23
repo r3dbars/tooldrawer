@@ -72,7 +72,7 @@ const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 // A lazy chunk that fails to import is a network failure; anything else that
 // rejects while clearing storage is a storage failure.
 export const loadStage = (err, other = "ui") => classifyError(err) === "module_load_failed" ? "network" : other;
-export const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
+const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
 
 // A status is { strong, rest } (strong shows in bold) or plain text. Built
 // with text nodes so a tool or model name can never become markup.
@@ -240,6 +240,15 @@ export function showToolLoadRecovery(tabId, { embedded = false, switching = fals
   });
 }
 
+/** Runs `use` once the tool's code is here. If it cannot load, the person is told and can reload. */
+export function withToolCode(id, use, stage = "network") {
+  if (toolById(id)?.mount || state.mountedTools.has(id)) return use();
+  loadTool(id).then(use, (err) => {
+    lazyFailed(id, stage)(err);
+    showToolLoadRecovery(id, { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
+  });
+}
+
 export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (tabId === "home") return showLibrary();
   const def = toolById(tabId);
@@ -402,34 +411,22 @@ export function ensureTool(id) {
       openLocal(id, payload) {
         metric("action_taken","handoff",{tool:id});
         control("host.handoff_tool", { tool: id });
-        const finish = () => {
+        withToolCode(id, () => {
           setActiveTab(id, true);
           const target = state.mountedTools.get(id);
           if (!target) return;
           if (payload instanceof File) target.acceptFiles?.([payload], { via: "other" });
           else target.applyInput?.(payload);
-        };
-        if (!toolById(id)?.mount && !state.mountedTools.has(id)) {
-          loadTool(id).then(finish, (err) => {
-            lazyFailed(id, "panel")(err);
-            showToolLoadRecovery(id, { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
-          });
-        } else finish();
+        }, "panel");
       },
       onOpenInVoice: !toolById("voice") ? null : (text) => {
         metric("action_taken","handoff",{tool:"voice"});
         control("host.handoff_voice");
-        const finish = () => {
+        withToolCode("voice", () => {
           setActiveTab("voice", false);
           state.mountedTools.get("voice")?.applyInput?.({ text });
           document.getElementById("v-playBtn")?.focus();
-        };
-        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) {
-          loadTool("voice").then(finish, (err) => {
-            lazyFailed("voice", "panel")(err);
-            showToolLoadRecovery("voice", { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
-          });
-        } else finish();
+        }, "panel");
       },
       isConnected: canSendContext,
       isStandalone: () => state.standalone,

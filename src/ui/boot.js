@@ -22,7 +22,6 @@ import {
   drawerBrowse,
   standaloneBar,
   loadStage,
-  lazyFailed,
   copyText,
   refreshCacheInfo,
   canWriteUrl,
@@ -34,6 +33,7 @@ import {
   syncSwitcher,
   clearRecovery,
   showToolLoadRecovery,
+  withToolCode,
   ensureTool,
   stopActiveTool,
   openDrawer,
@@ -81,18 +81,10 @@ function applyQueryPrefill(route) {
   const args = {};
   if (text && text.trim()) args.text = text.slice(0, 8000);
   if (voice) args.voice = voice.trim();
-  if (!route.explicit || route.id === "voice") {
-    const finish = () => {
-      setActiveTab("voice", false, { updateUrl: false });
-      ensureTool("voice")?.applyInput?.(args);
-    };
-    if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice"));
-    else finish();
-    return;
-  }
-  const applyVoice = () => ensureTool("voice")?.applyInput?.(args);
-  if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(applyVoice, lazyFailed("voice"));
-  else applyVoice();
+  withToolCode("voice", () => {
+    if (!route.explicit || route.id === "voice") setActiveTab("voice", false, { updateUrl: false });
+    ensureTool("voice")?.applyInput?.(args);
+  });
 }
 
 // ---------- Page-wide drop to transcribe (standalone) ----------
@@ -136,12 +128,10 @@ function setupPageDrop() {
     const active = state.mountedTools.get(state.activeTab);
     control("app.page_drop", { tool: active?.acceptFiles ? state.activeTab : "transcribe", count: e.dataTransfer.files.length });
     if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files], { via: "drop" });
-    const finish = () => {
+    withToolCode("transcribe", () => {
       if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
       state.mountedTools.get("transcribe")?.acceptFiles([file], { via: "drop" });
-    };
-    if (!toolById("transcribe")?.mount && !state.mountedTools.has("transcribe")) loadTool("transcribe").then(finish, lazyFailed("transcribe"));
-    else finish();
+    });
   });
   window.addEventListener("blur", hide);
 }
