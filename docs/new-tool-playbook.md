@@ -65,7 +65,7 @@ Measure first run, repeat run, memory and output quality on the same input. Add 
 
 - [ ] Use this stage only when the model cannot run on a phone or laptop, even after [shrinking](model-compression.md). Otherwise skip it.
 
-ToolDrawer Pro runs large open-weight models on GPUs we rent and host ourselves. The free tier stays on the device. See the Pro rules in [AGENTS.md](../AGENTS.md#pro-hosted-large-models).
+ToolDrawer Pro is the paid tier. It runs large open-weight models on GPUs we rent and host ourselves. Free tools stay on the device.
 
 **Decide.** Write down why the model can't run locally: download size, memory, or speed on a mid-range phone, measured, not guessed. If a smaller local model gets a result the person would accept, ship that instead.
 
@@ -73,9 +73,9 @@ ToolDrawer Pro runs large open-weight models on GPUs we rent and host ourselves.
 
 **Show it.** The panel says plainly that the job runs on ToolDrawer's server, before the person sends anything. It also says what happens to the file afterwards.
 
-**Protect it.** Never log or keep inputs or results past the job. Telemetry for hosted jobs follows the same label-only rules as on-device tools ([telemetry](telemetry.md)). GPUs scale to zero when idle. Every hosted call has a per-account limit.
+**Protect it.** Never log or keep inputs or results past the job. Telemetry for hosted jobs follows the same label-only rules as on-device tools ([telemetry](telemetry.md)). Accounts and billing apply to Pro only, and the free path keeps working with no account. GPUs scale to zero when idle. Every hosted call has a per-account limit.
 
-**What exists.** Nothing yet. There are no accounts, billing, hosted runner, GPU host or server-side model cache. The first Pro tool must build them, with Justin's approval for each new service and any spend.
+**What exists.** Nothing yet. There are no accounts, billing, hosted runner, GPU host or server-side model cache. The first Pro tool must build them, with Justin's approval for each new service, any GPU spend and the pricing.
 
 **How to check it.** The same QA as a local tool, plus: the label shows before upload; a job leaves no stored input or output; a signed-out person sees the free path still working; a cold start and a warm run are timed; and the cost per run is written in the change description.
 

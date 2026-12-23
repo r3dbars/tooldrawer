@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
 import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "../src/tools/drawers.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
@@ -11,6 +11,8 @@ import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "../src/tools/quick-voices.js";
 import { firstRun } from "../src/connectors.js";
 import { outputName } from "../src/tools/controls.js";
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import { PANELS } from "../scripts/check-fast.mjs";
 
 const models = JSON.parse(readFileSync(new URL("../src/tools/model-files.json", import.meta.url)));
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
@@ -87,6 +89,18 @@ test("voice counts say how many each surface offers", async () => {
   }
   // A restricted chat frame has only the Kokoro voices, so the library card gives no number.
   assert.doesNotMatch(read("src/ui/library.js"), /\d+ voices/);
+});
+
+test("the tool table in AGENTS.md names the calls, commands and files the code uses", () => {
+  const rows = read("AGENTS.md").split("\n").filter(line => /^\| .*`src\/tools\//.test(line))
+    .map(line => line.split("|").slice(1, -1).map(cell => cell.trim().replaceAll("`", "")));
+  const commands = Object.fromEntries(LOCAL_TOOLS.map(tool => [new URL(tool.mcpEmptyInput.webUrl).pathname.slice(1), tool.cliName]));
+  assert.deepEqual(rows.sort(), TOOLS_CATALOG.map(tool => [tool.name, tool.id, tool.mcpToolName, commands[tool.id] ?? "none", PANELS[tool.id]]).sort());
+  // The two sentences under the table.
+  for (const { cliName, mcpName } of LOCAL_TOOLS) {
+    assert.ok(existsSync(new URL(`../packages/tooldrawer/src/tools/${cliName}.mjs`, import.meta.url)), cliName);
+    assert.equal(mcpName, cliName.replaceAll("-", "_"));
+  }
 });
 
 test("downloads are named after the source file", () => {
