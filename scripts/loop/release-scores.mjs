@@ -7,7 +7,7 @@
 // Only clean-tree records count. Every function takes its git runner and score loader so tests
 // need no repository.
 import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
-import { score } from "./contracts.mjs";
+import { score, scoreKey } from "./contracts.mjs";
 import { gitRunner, loadScores, resolveBaseline } from "./history.mjs";
 import { BUDGETS } from "./budgets.mjs";
 import { compareScores, FAILING } from "./score-cli.mjs";
@@ -41,17 +41,36 @@ export function requiredChecks(metrics = TOOL_METRICS) {
   return list;
 }
 
+// The runs a release is judged on. A release runs the quick package check. A full one (it prepares the
+// models) writes more keys under the same names, so comparing the two refuses an unchanged product.
+// Every record of one package run has the same `at`.
+export const comparableRuns = records => {
+  const full = new Set(records.filter(r => r.check === "local-package" && r.metric.startsWith("cache.prepare")).map(r => r.at));
+  return records.filter(r => !(r.check === "local-package" && full.has(r.at)));
+};
+
 // Keys the comparison gates: the required checks' own records. Other gates are kept in history
 // but do not hold a release (their runs differ in scope from one commit to the next).
+// A pass count is a verdict, so the newest run replaces an earlier failed one at the same commit.
+// Timings and bench scores are measurements: every run counts and the comparison takes the median.
+const VERDICT_CHECKS = new Set(["check", "qa-required", "parity", "local-package"]);
+const isVerdict = r => VERDICT_CHECKS.has(r.check) && ["count", "bool"].includes(r.unit);
 export const gated = (records, required) => {
   const checks = new Set(required.map(c => c.check));
-  return records.filter(r => checks.has(r.check));
+  // How many steps a run skipped depends on its flags. A step that stops running lowers checks_passed.
+  const mine = records.filter(r => checks.has(r.check) && !(r.check === "local-package" && r.metric === "checks_skipped"));
+  const newest = new Map();
+  for (const r of mine.filter(isVerdict)) {
+    const key = scoreKey(r), kept = newest.get(key);
+    if (!kept || Date.parse(r.at) >= Date.parse(kept.at)) newest.set(key, r);
+  }
+  return mine.filter(r => !isVerdict(r) || newest.get(scoreKey(r)) === r);
 };
 
 // The required checks a commit has no clean stored score for. The release gate and
 // `npm run score:candidate` both ask this, so they always agree on what is missing.
 export function missingRequired(head, { load = commit => loadScores(commit), metrics = TOOL_METRICS } = {}) {
-  const records = load(head).filter(r => !r.dirty);
+  const records = comparableRuns(load(head).filter(r => !r.dirty));
   return requiredChecks(metrics).filter(c => !records.some(r => r.check === c.check && c.has(r, records)));
 }
 
@@ -73,7 +92,7 @@ export function scoreGate({ head, git = gitRunner(), load = commit => loadScores
   const lines = [];
   const required = requiredChecks(metrics);
   const base = resolveBaseline({ git, override: baselineRef });
-  const clean = commit => load(commit).filter(r => !r.dirty);
+  const clean = commit => comparableRuns(load(commit).filter(r => !r.dirty));
   const baseRecords = clean(base.commit), headRecords = clean(head);
   const result = { ok: false, refused: null, baseline: base, head, rows: [], failing: [], missingRequired: [], allowed: false,
     counts: { base: baseRecords.length, head: headRecords.length }, lines };

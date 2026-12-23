@@ -19,7 +19,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), "release-scores-"));
 const METRICS = { voice: { tasks: ["voice"] }, clip: { same: "voice" }, extract: { tasks: ["ocr"] } };
 
 const rec = (commit, check, metric, value, extra = {}) => score({ check, metric, value, unit: extra.unit ?? "ratio", better: extra.better ?? "higher",
-  tool: extra.tool ?? null, threshold: extra.threshold, git: { commit, dirty: !!extra.dirty }, at: "2026-12-18T10:00:00.000Z" });
+  tool: extra.tool ?? null, threshold: extra.threshold, git: { commit, dirty: !!extra.dirty }, at: `2026-12-18T10:0${extra.at ?? 0}:00.000Z` });
 // The run totals and one per-tool record of `npm run parity` (scripts/parity/compare.mjs).
 const parityRecs = (commit, mismatched = 0) => [
   rec(commit, "parity", "pairs_matched", 120 - mismatched, { unit: "count", threshold: { op: ">=", value: 120 } }),
@@ -98,6 +98,32 @@ test("release refuses a regression or a missing key and names them; --allow-regr
   const a = gateRecords(allowed, { git: { commit: HEAD, dirty: false } });
   assert.equal(a.find(x => x.metric === "allow_regression").value, 1);
   assert.ok(!JSON.stringify(a).includes("voice model swap"), "the reason stays out of score records");
+});
+
+test("a rerun of a pass/fail check replaces the run before it at the same commit", () => {
+  const check = (passed, minute) => rec(HEAD, "check", "passed", passed, { unit: "count", threshold: { op: ">=", value: 15 }, at: minute });
+  const browser = (passed, minute) => rec(HEAD, "qa-required", "passed", passed, { unit: "count", threshold: { op: ">=", value: 10 }, at: minute });
+  const others = full(HEAD).filter(r => !["check", "qa-required"].includes(r.check));
+  const verdict = (...runs) => gate({ [BASE]: full(BASE), [HEAD]: [...others, ...runs] });
+  assert.equal(verdict(check(2, 1), check(15, 2), browser(4, 1), browser(10, 2)).ok, true, "failed, then passed");
+  assert.deepEqual(verdict(check(15, 1), check(2, 2), browser(10, 1)).failing.map(x => x.check), ["check"], "passed, then failed");
+  assert.deepEqual(verdict(check(15, 1), browser(10, 1), browser(4, 2)).failing.map(x => x.check), ["qa-required"]);
+});
+
+test("a full package run is not compared with the quick one a release makes", () => {
+  const run = (commit, minute, { passed = 33, full: prepared = false } = {}) => [
+    rec(commit, "local-package", "checks_passed", passed + (prepared ? 8 : 0), { unit: "count", at: minute }),
+    rec(commit, "local-package", "checks_skipped", prepared ? 0 : 13, { unit: "count", better: "lower", at: minute }),
+    rec(commit, "local-package", "cli.help", 90, { unit: "ms", better: "lower", at: minute }),
+    ...(prepared ? [rec(commit, "local-package", "cache.prepare:cutout", 9000, { unit: "ms", better: "lower", at: minute })] : []),
+  ];
+  const others = commit => full(commit).filter(r => r.check !== "local-package");
+  const base = [...others(BASE), ...run(BASE, 1), ...run(BASE, 2, { full: true }), ...run(BASE, 3, { full: true })];
+  assert.equal(gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1)] }).ok, true, "nothing changed");
+  const worse = gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1, { passed: 32 })] });
+  assert.deepEqual(worse.failing.map(x => x.metric), ["checks_passed"], "one check fewer passes");
+  assert.deepEqual(gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1, { full: true })] }).missingRequired.map(c => c.id), ["local-package"],
+    "a full run alone does not stand in for the quick one");
 });
 
 test("parity is required of the candidate; a last release from before parity shows it as new, not missing", () => {

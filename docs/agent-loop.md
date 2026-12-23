@@ -68,7 +68,7 @@ A ref is a commit, a short sha, a git ref or a path to a `.jsonl` file. Add `:cl
 | `changed` | Moved beyond the tolerance on a metric with no better direction | no |
 | `improved`, `unchanged` | Moved the better way, or stayed within the tolerance | no |
 
-Repeated records for one key at one commit are repeats. The comparison uses their median. The tolerance is
+Repeated records for one key at one commit are repeats. The comparison uses their median, except for the pass counts of the [release gate](#release-gate). The tolerance is
 
 ```
 tolerance = max(budget, 3 × √(σ_base² + σ_head²))
@@ -160,6 +160,8 @@ The page is one HTML file with inline CSS, no scripts and a content security pol
 - the candidate has no stored scores for a required check: `check`, `discovery` (both folders), `local-package`, `qa-required` (one real run of every tool on the website and in a simulated chat panel, [browser QA](browser-qa.md#the-required-set)), `parity` (the run totals of `npm run parity`, [surface parity](parity.md)) and bench quality for every tool in `TOOL_METRICS` with its own metric.
 - the baseline has no stored scores. A missing baseline is never a pass;
 - a key of those checks regressed or went missing (`score compare` statuses). Candidate adapters (`bench.<task>.<adapter>`) and other gates stay in history but do not hold a release.
+
+Pass counts of `check`, `qa-required`, `parity` and `local-package` come from the newest run at a commit, so run a failed check again and its new result counts. Timings and bench scores keep the median of every run. Only quick `local-package` runs count (`--skip-models`, what the release runs itself): a full run writes more keys under the same names.
 
 The owner can accept named regressions with `--allow-regression "<reason>"` on both the check and the publish run. The release prints every regressed key, records `allow_regression = 1` in its `release` scores (never the reason) and puts the reason and the keys in the release tag message. It does not cover a missing baseline or a missing required check.
 
