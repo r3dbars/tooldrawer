@@ -23,7 +23,7 @@ const expected = {
   "clean up audio": "clean-audio",
   "make my photo bigger": "upscale",
   voiceover: "voice",
-  captions: "transcribe",
+  captions: "add-captions",
   "remove noise": "clean-audio",
   upscale: "upscale",
   transcirbe: "transcribe",
@@ -40,6 +40,11 @@ for (const [query, id] of Object.entries(expected)) {
     assert.equal(message, "");
   });
 }
+
+test("search box: \"captions\" offers words on the video, then a file of them", () => {
+  assert.deepEqual(likely("captions"), ["add-captions", "transcribe"]);
+  assert.deepEqual(likely("captions file"), ["transcribe"]);
+});
 
 test("search box: a blank or browsing search keeps the order and says nothing", () => {
   for (const query of ["", "  ", null, "what tools do you have"]) {
