@@ -248,6 +248,34 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
   });
 }
 
+test("@mcp @connectors a fresh call reopens a tool after a repeated or unanswered input", async ({ page, request }) => {
+  await connect(page, request, true);
+  const notify = (notification, params) => page.evaluate(({ notification, params }) => {
+    document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/" + notification, params,
+    }, "*");
+  }, { notification, params });
+  const input = args => notify("tool-input", { arguments: args });
+  const result = async (name, args = {}) =>
+    notify("tool-result", await rpc(request, "tools/call", { name, arguments: args }));
+  const app = page.frameLocator("iframe");
+  for (const id of ["cutout", "upscale"]) {
+    const args = { tool_id: id };
+    await input(args);
+    await expect(app.getByRole("main")).toHaveAttribute("data-panel", id);
+    if (id === "cutout") {
+      await result("open_tool", args);
+      await input(args);
+    }
+    await input({ tool_id: "home" });
+    await result("open_tool", { tool_id: "home" });
+    await expect(app.getByRole("main")).toHaveAttribute("data-panel", "home");
+    await input({});
+    await result(id);
+    await expect(app.getByRole("main")).toHaveAttribute("data-panel", id);
+  }
+});
+
 // Real inference inside the MCP resource, separately from the quick routing matrix.
 // The video tools save a new video instead, so they have their own tests below.
 for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video", "add-captions", "reframe-video"].includes(id))) {
@@ -325,6 +353,8 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
     await app.getByRole("button", { name: "Save via chat app" }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
     await expect.poll(() => events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.outcomes?.at(-1)?.structuredContent?.tooldrawer_run))
+      .toMatchObject({ tool: id, status: "ok", saved: "yes", output_kind: id === "transcribe" ? "text" : id === "clean-audio" ? "audio" : "image" });
     for (const event of events) expect(validEvent(event), JSON.stringify(event)).toBe(true);
     const start = events.find(e => e.event === "run_started" && e.tool === id);
     expect(start?.call_id).toBe(call);

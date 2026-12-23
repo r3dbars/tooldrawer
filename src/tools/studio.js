@@ -290,6 +290,9 @@ export function mountDrawer(tool, options) {
       start = urls.length;
     // A run that streamed speech reports its gaps (Audiobook chapters).
     const heard = () => ctx.continuity?.() || {};
+    // For an export made inside a step, finish processing before asking
+    // whether to save it. The host may confirm or decline later.
+    const stepComplete = () => finish("step_complete", {warm:ctx.warm, ...heard()});
     const meter = typeof __SITE_BUILD__ !== "undefined" ? processingMeter(notice, tool.id) : null;
     let done = false, presentResult;
     signal.onabort = () => {
@@ -304,6 +307,7 @@ export function mountDrawer(tool, options) {
       body,
       signal,
       run,
+      exportReady: stepComplete,
       measure(check, items, issues = 0) {
         const n = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 1e6;
         if (!signal.aborted && typeof check === "string" && n(items) && n(issues))
@@ -370,7 +374,7 @@ export function mountDrawer(tool, options) {
       else valueShown(ctx);
       retry.onclick = null;
       notice.textContent = "";
-      finish("step_complete", {warm:ctx.warm, ...heard()});
+      stepComplete();
       done = true;
       options.onResult?.();
       options.onCacheChanged?.();

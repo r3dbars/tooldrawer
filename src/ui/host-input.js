@@ -67,7 +67,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   // replay the same invocation as input, structured output and legacy JSON.
   let lastPrefill;
   // Pair out-of-order replies with pending input on hosts without call IDs.
-  // Bound the history and allow an explicit new request for an older script.
+  // Prefer the newest matching request. An earlier unanswered call or a
+  // replay of its input must not consume the next call's result.
   const pending = [];
   function supersedeInputs() {
     for (const item of pending) item.stale = true;
@@ -96,7 +97,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       if (source) unlinkCall("other_tool");
       if (source === "input") track({ id: "home" });
       if (source === "result") {
-        const i = pending.findIndex(item => item.id === "home");
+        const i = pending.findLastIndex(item => item.id === "home");
         if (i >= 0) {
           const [item] = pending.splice(i, 1);
           if (item.stale || item.revision !== state.panelRevision) return true;
@@ -111,6 +112,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     const id = typeof hint === "string" && resolveTool(hint)?.id;
     if (!id || !toolById(id)) {
       if (source === "input" && typeof payload.text === "string") track({ text: payload.text });
+      // Direct file tools all send {}. Only their result identifies the tool.
+      else if (source === "input" && payload && Object.keys(payload).length === 0) track({ empty: true });
       return false;
     }
 
@@ -125,9 +128,11 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (source === "input") {
       track({ id, text, voice });
     } else if (source === "result") {
-      const index = pending.findIndex(item => item.id
-        ? item.id === id && item.text === text && item.voice === voice
-        : acceptsText && (id === "voice" ? item.text.trim() : item.text) === text);
+      const index = pending.findLastIndex(item => {
+        if (item.empty) return !acceptsText;
+        if (item.id) return item.id === id && item.text === text && item.voice === voice;
+        return acceptsText && item.text.trim() === text;
+      });
       if (index >= 0) {
         const [input] = pending.splice(index, 1);
         if (input.stale || input.revision !== state.panelRevision) {

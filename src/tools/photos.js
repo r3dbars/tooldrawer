@@ -194,6 +194,7 @@ async function enlarge(ctx, file, step) {
           resized = null;
         }
         job.signal.throwIfAborted();
+        job.exportReady();
         await save(result, outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png"));
       } catch (err) {
         if (resized) vision.release(resized);
