@@ -7,7 +7,7 @@ import {
   AudioSample, BufferTarget, CustomAudioDecoder, CustomAudioEncoder, CustomVideoDecoder, CustomVideoEncoder, EncodedAudioPacketSource, EncodedPacket,
   EncodedVideoPacketSource, Mp4OutputFormat, Output, VideoSample, registerDecoder, registerEncoder,
 } from "mediabunny";
-import { MAX_REFRAME_MINUTES, canReframeVideo } from "../src/tools/reframe-video/support.js";
+import { canReframeVideo } from "../src/tools/reframe-video/support.js";
 import { createScratch, drawRegion, guideTransform, paintFrame, paintGuide } from "../src/tools/reframe-video/compositor.js";
 import { createReframePlayer, faceAt, frameTime, pickLabel, placeName } from "../src/tools/reframe-video/player.js";
 import { checkSaved, joinRanges, openVideo, outputSize, readAudioPcm, readFaceCrops, readPass1, ticker } from "../src/tools/reframe-video/media.js";
@@ -89,7 +89,6 @@ test("only what the file needs is asked of the browser", () => {
   const all = { VideoDecoder: class {}, VideoEncoder: class {}, OffscreenCanvas: class {} };
   assert.equal(canReframeVideo(all), true, "no sound codec is needed");
   for (const name of Object.keys(all)) assert.equal(canReframeVideo({ ...all, [name]: undefined }), false, name);
-  assert.equal(MAX_REFRAME_MINUTES, 30);
 });
 
 test("a region is the whole picture, scaled and clipped, never a source box", () => {

@@ -142,7 +142,7 @@ test("published limits are the ones the tools enforce", async () => {
 // The group is the number, or two sides to multiply. "Up to 30 minutes" also describes visits and
 // jobs, so a video limit counts only on a line about video.
 const TYPED_LIMITS = [
-  [MAX_VIDEO_MINUTES, /(?:up to|at most|\|) (\d+) minutes|(\d+) minutes? (?:long|or less|limit)|REFRAME_MINUTES = (\d+)/gi, /video|reframe|mp4|scene/i],
+  [MAX_VIDEO_MINUTES, /(?:up to|at most|\|) (\d+) minutes|(\d+) minutes? (?:long|or less|limit)/gi, /video|reframe|mp4|scene/i],
   [MAX_UPSCALE_SIDE, /([\d,]+)(?: pixels| px)? per side|side (?:can exceed|is over) ([\d,]*\d)|max\(width, height\) > (\d+)/g],
   [MAX_UPSCALE_PIXELS, /([\d,]+) pixels(?: in)? total|up to ([\d,]{7,}) pixels|([\d,]+ × [\d,]+) thumbnail fits exactly|MAX_PIXELS = (\d+)/g],
   [MAX_UPSCALE_PIXELS / 1e6, /up to ([\d.]+) megapixels/g],

@@ -4,7 +4,7 @@
 // changed, and compositor.js paints both the preview and the saved file.
 import { el, button, outputName, save } from "./controls.js";
 import { mediaError, playFailed } from "./transport.js";
-import { finishedFiles } from "./edit-video.js";
+import { failedAt, finishedFiles } from "./edit-video.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
 import { formatTime } from "../ui/components/clock.js";
 import { setupSpeedKey } from "../ui/tape-keys.js";
@@ -18,17 +18,6 @@ import { watchReframeLoads } from "./reframe-video/loads.js";
 // How far one press moves the frame, as a share of its width.
 const STEP = 0.1;
 const SAMPLE_NOTE = "This sample's scenes were found ahead of time. Your own video is checked on this device.";
-const REPORTED = Symbol.for("td.reported");
-// Reports a failure at its own stage and passes it on. The mark stops the
-// drawer, which shows the message, from reporting it again.
-const failedAt = (stage, site, signal) => error => {
-  if (!signal.aborted && error && typeof error === "object" && !error[REPORTED]) {
-    const unread = /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(error.name);
-    reportError(unread ? "input_read" : stage, error, { tool: "reframe-video", ...site });
-    try { Object.defineProperty(error, REPORTED, { value: true }); } catch {}
-  }
-  throw error;
-};
 const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
 
 export async function runReframe(ctx, files) {
@@ -38,7 +27,7 @@ export async function runReframe(ctx, files) {
   signal.throwIfAborted();
   // Checks the picture, the length and that this browser can save the result,
   // so nobody waits for a video that could never be saved.
-  const opened = await media.openVideo(file).catch(failedAt("input_decode", { err_site: "video_read" }, signal));
+  const opened = await media.openVideo(file).catch(failedAt("input_decode", { tool: "reframe-video", err_site: "video_read" }, signal));
   let keep = false;
   try {
     signal.throwIfAborted();
@@ -640,7 +629,7 @@ export function reframeEditor(ctx, { file, media, analysis, length, format, samp
           }).catch(error => {
             broke = !job.signal.aborted;
             if (broke && error?.plain && error.message) failMsg = error.message;
-            return failedAt("export", { err_site: "video_save" }, job.signal)(error);
+            return failedAt("export", { tool: "reframe-video", err_site: "video_save" }, job.signal)(error);
           });
           job.signal.throwIfAborted();
         });

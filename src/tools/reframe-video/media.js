@@ -9,7 +9,7 @@ import { checkWhole } from "../edit-video/cut-short.js";
 import { scratchFolder } from "../edit-video/scratch.js";
 import { FACE_CROP, FPS, RATE } from "./asd.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
-import { MAX_REFRAME_MINUTES } from "./support.js";
+import { MAX_VIDEO_MINUTES } from "../limits.js";
 
 const FORMATS = [MP4, QTFF, MATROSKA, WEBM], BATCH = 25;
 const SCENE = 100, LOOK = [640, 360], CROP = FACE_CROP.size;
@@ -45,7 +45,7 @@ export async function openVideo(file, { size } = {}) {
     ]);
     const length = Math.max(videoEnd, audioEnd), sound = audioEnd > 0 ? track : null;
     if (!(length > 0 && length < Infinity)) throw new Error("No length");
-    if (length > MAX_REFRAME_MINUTES * 60) throw plain(`This video is over ${MAX_REFRAME_MINUTES} minutes. Choose a shorter one.`, "too_large");
+    if (length > MAX_VIDEO_MINUTES * 60) throw plain(`This video is over ${MAX_VIDEO_MINUTES} minutes. Choose a shorter one.`, "too_large");
     if (width / height <= 9 / 16 + 0.01) throw plain("This video is already vertical. Choose a wide one.", "unsupported_format");
     const audio = sound && await sound.canDecode() ? sound : null;
     const info = { input, video, audio, sound, width, height, fps: stats.averagePacketRate, hdr, first, length, codec, bitrate: stats.averageBitrate };
