@@ -715,12 +715,12 @@ export const FLOWS = {
     await s.until(`!${$(".output", ".inert")}`, 10000);
     // Follow the other person in the first scene, as someone correcting the choice would.
     row.step = "pick a face";
-    await tapButton(s, "reframe-video", "Show framing");
+    await tapButton(s, "reframe-video", "Framing");
     const face = main + ' .rf-people [aria-label="Follow the person on the right"]';
     await s.until(`document.querySelector(${JSON.stringify(face)})`, 20000);
     await s.click(face);
-    row.picked = await s.js(`return ${$(".rf-note", ".textContent")} === "This scene now follows the person on the right."`);
-    await tapButton(s, "reframe-video", "Show framing");
+    row.picked = await s.js(`return ${$(".rf-note", ".textContent")} === "Section 1 now follows the person on the right."`);
+    await tapButton(s, "reframe-video", "Preview");
     row.step = "preview";
     const label = `document.querySelector(${JSON.stringify(play)})?.getAttribute("aria-label")`;
     await s.click(play);

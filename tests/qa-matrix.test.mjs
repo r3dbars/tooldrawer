@@ -1,6 +1,7 @@
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fullMatrix, browserMatrix, eventsFor, post, protocolMatrix, stdioMatrix, hourlyMatrix } from "../scripts/qa-matrix.mjs";
 import { CONTROLS } from "../src/telemetry/controls/index.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
@@ -88,19 +89,12 @@ test("hosted tools require website, panel, protocol and local stdio checks", () 
 });
 
 test("stdio receipts track the current package tests and reject duplicate results", () => {
-  const tap = [
-    "runs speak and supports takeId revision",
-    "runs transcribe on the generated WAV",
-    "upscales a transparent image with the requested width and detail",
-    "runs cutout on a synthetic PNG",
-    "runs clean_audio on a synthetic noisy WAV with pause shortening",
-    "runs edit_video and transcribes its saved MP4",
-    "runs reframe_video and saves a vertical MP4 beside the video",
-  ].map((name, i) => `    ok ${i + 1} - ${name}`);
+  const source = readFileSync(new URL("../packages/tooldrawer/test/mcp-stdio.test.mjs", import.meta.url), "utf8");
+  const tap = [...source.matchAll(/^ {2}it\("([^"]+)"/gm)].map(([, name], i) => `    ok ${i + 1} - ${name}`);
   const rows = stdioMatrix(tap.join("\n")).rows;
   assert.deepEqual(rows.map(r => r.tool).sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());
   assert(rows.every(r => r.qa_status === "passed"));
-  const duplicate = stdioMatrix([...tap, tap[2]].join("\n")).rows;
+  const duplicate = stdioMatrix([...tap, tap.find(line => line.includes(" - upscales "))].join("\n")).rows;
   assert.equal(duplicate.find(r => r.tool === "upscale").qa_status, "blocked");
 });
 

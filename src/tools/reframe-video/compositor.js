@@ -79,7 +79,7 @@ export function paintFrame(ctx, source, cam, outW, outH, scratch) {
   ctx.fillRect(0, top - Math.round((line - room) / 2), outW, line);
 }
 
-// Where the wide picture sits in the "Show framing" canvas. `toSource` takes
+// Where the wide picture sits in the "Framing" canvas. `toSource` takes
 // canvas pixels, so scale a tap by canvas.width / the element's width first.
 export function guideTransform(srcW, srcH, canvasW, canvasH) {
   const { x, y, w, h } = inside({ x: 0, y: 0, w: canvasW, h: canvasH }, srcW, srcH), scale = w / srcW;

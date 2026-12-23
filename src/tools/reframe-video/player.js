@@ -1,6 +1,6 @@
 // Shows the vertical video before it exists. One <video> plays the original with
 // its sound, and each frame is painted through the same paintFrame() the saved
-// file uses. "Show framing" paints the wide picture with the crop drawn on it.
+// file uses. "Framing" paints the wide picture with the crop drawn on it.
 import { button } from "../controls.js";
 import { createScratch, guideTransform, paintFrame, paintGuide } from "./compositor.js";
 
