@@ -416,7 +416,7 @@ describe("reframe video server", () => {
     const { origins } = pins(), server = await startReframeServer({ origins, runtimeDirs: [await fakeRuntime(ALL)] });
     t.after(() => server.close());
     const { pathname, port } = new URL(server.url);
-    for (const target of ["/", "/reframe-agent.js", "/x" + pathname.slice(2), ...["../interview.mov", "%2e%2e/interview.mov", "worker.js", "models/", "models/faces",
+    for (const target of ["/", "/reframe-agent.js", "/" + (pathname[1] === "x" ? "y" : "x") + pathname.slice(2), ...["../interview.mov", "%2e%2e/interview.mov", "worker.js", "models/", "models/faces",
       "models/../reframe-agent.js", "models/constructor", "constructor"].map((name) => pathname + name)]) assert.equal(await raw(server.url, target), 404, target);
     assert.equal(await raw(server.url, pathname, { headers: { host: "example.com:" + port } }), 404);
     assert.equal(await raw(server.url, pathname, { method: "POST" }), 405);
