@@ -16,11 +16,15 @@ const PROMPT = "Print the exact, full name of every MCP tool you can call, one p
 
 export const LOCAL = [...LOCAL_TOOLS.map(t => t.mcpName), "run_batch"];
 
-// Every tool an answer names: a word that has a line to itself, and any word with an underscore.
-// Agents write `mcp__server__tool`, `server_tool`, `mcp_server_tool` or the bare name. Our own
-// server's prefix is dropped, and its name alone is no tool.
+// Every tool an answer names: a word that has a line to itself, a line that is only a list of words
+// with commas, and any word with an underscore. Agents write `mcp__server__tool`, `server_tool`,
+// `mcp_server_tool` or the bare name. Our own server's prefix is dropped, and its name alone is no
+// tool. Nor is the language of a code fence.
 export function namesIn(text) {
-  const alone = String(text).split("\n").map(line => line.trim().replace(/^\d+[.)]\s*|^[-+•]\s+/, "").replace(/^[\W_]+|[\W_]+$/g, "")).filter(line => /^[\w.-]+$/.test(line));
+  const alone = String(text).split("\n").filter(line => !line.trim().startsWith("```")).flatMap(line => {
+    const words = line.trim().replace(/^\d+[.)]\s*|^[-+•]\s+/, "").split(",").map(word => word.trim().replace(/^[\W_]+|[\W_]+$/g, "")).filter(Boolean);
+    return words.every(word => /^[\w.-]+$/.test(word)) ? words : [];
+  });
   const inText = String(text).match(/[A-Za-z][\w.-]*_\w[\w-]*/g) ?? [];
   return [...new Set([...alone, ...inText].filter(name => !/^tooldrawer(?:[-_]local)?$/i.test(name))
     .map(name => name.replace(/^(?:mcp__?)?tooldrawer(?:[-_]local)?(?:__|_|\.)/i, "")))];

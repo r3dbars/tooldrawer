@@ -287,11 +287,12 @@ test("the isolation check reads tool names from a listing", () => {
 test("an agent that sees another server is never called isolated", () => {
   const ours = LOCAL.map(name => "tooldrawer-local_" + name).join("\n");
   assert.deepEqual(judge(ours, LOCAL), { ok: true, listed: 8, missing: [], others: [] });
+  assert.equal(judge("```text\n" + ours + "\n```", LOCAL).ok, true, "a code fence and its language are no tools");
   assert.equal(judge("NO MCP TOOLS", []).ok, true);
   for (const [answer, expected] of [
     [ours + "\ngithub_create_issue", LOCAL], [ours + "\nmcp__github__create_issue", LOCAL], [ours + "\n- search", LOCAL], [ours.replace(/.*\n/, ""), LOCAL],
     ["github_create_issue, github_list_issues", []], ["MCP servers: calendar - create_event - list_events", []], ["I can call Bash and Read.", []], ["", []],
-    ["NO MCP TOOLS from ToolDrawer, but linear_create_issue", []],
+    ["NO MCP TOOLS from ToolDrawer, but linear_create_issue", []], ["NO MCP TOOLS\nfetch, search", []],
   ]) assert.equal(judge(answer, expected).ok, false, answer);
 });
 
