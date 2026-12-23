@@ -20,6 +20,7 @@ const calls = [
   ["cutout", "cutout", "Background Remover", "Choose a photo"],
   ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
 ];
+for (const { id, status } of TOOLS_CATALOG) if (status === "live" && !calls.some(row => row[1] === id)) throw Error(`Add ${id} to calls in tests/qa/embedded.spec.mjs.`);
 
 async function openVoiceLibrary(frame) {
   await frame.locator("#toolSwitch").click();
