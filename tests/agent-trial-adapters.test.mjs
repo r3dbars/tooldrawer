@@ -12,7 +12,7 @@ import * as opencode from "../scripts/agent-trials/adapters/opencode.mjs";
 import * as cursor from "../scripts/agent-trials/adapters/cursor.mjs";
 import { sandboxProfile } from "../scripts/agent-trials/adapters/isolate.mjs";
 import { toolDrawerActions } from "../scripts/agent-trials/score.mjs";
-import { LOCAL, namesIn } from "../scripts/agent-trials/isolation.mjs";
+import { LOCAL, judge, namesIn } from "../scripts/agent-trials/isolation.mjs";
 
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
 test("a provider rate limit stops the trial even with a success envelope", () => {
@@ -279,10 +279,20 @@ test("the write sandbox allows writes only under the given folders", () => {
 });
 
 test("the isolation check reads tool names from a listing", () => {
-  const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n- mcp__tooldrawer__extract\n**tooldrawer-local**\n- speak\n- tooldrawer-local_clean_audio\n- mcp__tooldrawer_local__upscale\n- edit_video";
-  assert.deepEqual(namesIn(text, ["read_aloud", "find_tool", "extract", "spreadsheet"]), ["read_aloud", "find_tool", "extract"]);
-  assert.deepEqual(namesIn(text), ["speak", "clean_audio", "upscale", "edit_video"]);
+  const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n**tooldrawer-local**\n1. `speak`\n- tooldrawer-local_clean_audio\n- mcp_tooldrawer_local_upscale\n- edit_video.";
+  assert.deepEqual(namesIn(text).sort(), ["clean_audio", "edit_video", "find_tool", "read_aloud", "speak", "upscale"]);
   assert.deepEqual([...LOCAL].sort(), ["clean_audio", "cutout", "edit_video", "reframe_video", "run_batch", "speak", "transcribe", "upscale"], "seven local tools plus batch execution");
+});
+
+test("an agent that sees another server is never called isolated", () => {
+  const ours = LOCAL.map(name => "tooldrawer-local_" + name).join("\n");
+  assert.deepEqual(judge(ours, LOCAL), { ok: true, listed: 8, missing: [], others: [] });
+  assert.equal(judge("NO MCP TOOLS", []).ok, true);
+  for (const [answer, expected] of [
+    [ours + "\ngithub_create_issue", LOCAL], [ours + "\nmcp__github__create_issue", LOCAL], [ours + "\n- search", LOCAL], [ours.replace(/.*\n/, ""), LOCAL],
+    ["github_create_issue, github_list_issues", []], ["MCP servers: calendar - create_event - list_events", []], ["I can call Bash and Read.", []], ["", []],
+    ["NO MCP TOOLS from ToolDrawer, but linear_create_issue", []],
+  ]) assert.equal(judge(answer, expected).ok, false, answer);
 });
 
 test("organic search queries stay distinct from MCP and shell actions", () => {
