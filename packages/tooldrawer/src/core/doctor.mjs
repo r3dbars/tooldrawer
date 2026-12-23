@@ -167,6 +167,8 @@ export async function runDoctor({
   const support = checkVideo ? await checkVideo() : null;
   const video = { status: !support ? "skipped" : support.error ? "warn" : "ok", chrome: support?.chrome ?? "unknown" };
   if (support?.canReframeAac) video.canReframeAac = true;
+  // Why nothing is known: fixed words and numbers, see video-support.mjs.
+  for (const key of ["reason", "ms", "chromeExit"]) if (support?.[key] !== undefined) video[key] = support[key];
   if (support?.error) note("video", "warn", video.canReframeAac ? support.error.message : `${VIDEO_TOOLS}: ${support.error.message}`, support.error.hint);
 
   // Verified model files per tool
@@ -288,7 +290,7 @@ export async function runDoctor({
 
 const MARK = { ok: "ok  ", warn: "warn", fail: "FAIL", skipped: "skip" };
 const CHROME_TEXT = { ready: "can save an H.264/AAC MP4", missing: "is not installed", no_mp4: "cannot save an H.264/AAC MP4",
-  failed: "did not start, so its video support is unknown", unknown: "was not checked" };
+  failed: "did not start or answer, so its video support is unknown", unknown: "was not checked" };
 const BAND_TEXT = { under_1gb: "under 1 GB", "1_5gb": "1-5 GB", "5_20gb": "5-20 GB", over_20gb: "over 20 GB", unknown: "unknown" };
 
 export function formatDoctor(report) {
