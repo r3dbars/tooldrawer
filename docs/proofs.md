@@ -3,7 +3,7 @@
 `npm run proof` runs every end-to-end proof again from scratch and writes a dated report. A proof exercises a whole flow and asserts on its real output: a ledger status, a transcript, decoded audio, pixels in an exported PNG. A screenshot or a "done" message never counts.
 
 ```sh
-npm run proof                        # every proof once
+npm run proof                        # every proof once: needs a paired iPhone and Keychain secrets
 npm run proof -- --list              # proofs, what each needs, and its mutations
 npm run proof -- --only field-regression,panel-outcome
 npm run proof -- --mutate            # also break each feature and expect its proof to fail
