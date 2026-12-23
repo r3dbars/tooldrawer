@@ -126,14 +126,16 @@ test("copying without the clipboard API leaves the keyboard on the button", asyn
 
 test("Clear downloads empties every cache a tool saves to, and no other", async t => {
   const { clearDownloads } = await openShell(t);
-  // Every cache name in src/tools: `caches.open("name")`, `const X_CACHE = "name"` and `const xBucket = "name"`.
+  // The names as the tools write them: in a constant, or where a cache is opened.
   const ours = readdirSync(new URL("src/tools", REPO), { recursive: true }).filter(name => name.endsWith(".js"))
-    .flatMap(file => [...read("src/tools/" + file).matchAll(/(?:caches\??\.open\(|(?:CACHE|Bucket) = )"([^"]+)"/g)].map(([, cache]) => cache));
+    .flatMap(name => [...read("src/tools/" + name).matchAll(/(?:caches\??\.open\(|\w*(?:cache|bucket)\w* = )"([^"]+)"/gi)])
+    .map(([, cache]) => cache);
   const saved = new Set([...ours, "another-app"]);
   assert.ok(saved.has("kokoro-voices") && saved.has("td-reframe-video-v1"), "finds names both ways");
   globalThis.caches = { keys: async () => [...saved], delete: async name => saved.delete(name) };
   globalThis.indexedDB = { databases: async () => [] };
   t.after(() => { delete globalThis.caches; delete globalThis.indexedDB; });
   assert.equal(await clearDownloads(document.createElement("button")), "Cleared. Models download again when needed.");
-  assert.deepEqual([...saved], ["another-app"]);
+  assert.deepEqual([...saved], ["another-app"],
+    "Every name here but another-app belongs on the list clearDownloads() in src/ui/app.js reads.");
 });
