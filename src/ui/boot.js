@@ -28,6 +28,7 @@ import {
   canWriteUrl,
   syncTitle,
   hostNotice,
+  keepsRecording,
   setActiveTab,
   syncSwitcher,
   clearRecovery,
@@ -175,7 +176,7 @@ function setupStandalone(installAddDialog) {
     if (!tool) return;
     event.preventDefault();
     control("app.guide_link", { tool: tool.id });
-    setActiveTab(tool.id);
+    if (!keepsRecording(tool.id)) setActiveTab(tool.id);
     window.scrollTo(0, 0);
     switchBtn.focus({ preventScroll: true });
   });

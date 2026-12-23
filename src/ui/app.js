@@ -97,8 +97,19 @@ function setStatus(status) {
   statusTextEl.replaceChildren(...parts);
 }
 
+const finishFirst = "Finish recording before switching tools.";
+// On while sound is recorded. A panel's isRecording is also on while the browser asks for the microphone.
+const recording = () => appEl.classList.contains("recording");
 function setBusy(on) {
   appEl.classList.toggle("busy", Boolean(on));
+  // That notice only applies until the recording is over.
+  if (!recording() && document.getElementById("hostStatus").textContent === finishFirst) hostNotice("");
+}
+// Opening another tool throws away the recording in progress, so refuse.
+export function keepsRecording(id) {
+  if (id === state.activeTab || !recording()) return false;
+  hostNotice(finishFirst, true);
+  return true;
 }
 
 export async function copyText(text) {
@@ -536,7 +547,7 @@ export function showLibrary() {
   // directory build mount a library inside the panel.
   if (typeof __SITE_BUILD__ !== "undefined") return;
   if (state.mountedTools.get(state.activeTab)?.isRecording) {
-    hostNotice("Finish recording before switching tools.", true);
+    hostNotice(finishFirst, true);
     return;
   }
   stopActiveTool();
@@ -584,6 +595,7 @@ export function showLibrary() {
 
 function chooseTool(id) {
   if (!toolById(id)) return;
+  if (keepsRecording(id)) return closeDrawer({ focusSwitcher: true });
   state.chosePanel = true;
   state.panelRevision++;
   if (drawerSearch.value.trim()) {
