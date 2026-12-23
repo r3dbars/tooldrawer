@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, chmodSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -18,6 +18,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 // A repo with a dev branch on a local bare origin, a ledger entry and a brief, all in a temp folder.
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);
@@ -337,6 +338,7 @@ test("commands a run starts do not inherit the run's own process variables", () 
   assert.equal(env.KEEP_ME, "yes");
   assert.equal(env.QA_PORT, "9190");
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-env-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const saved = Object.fromEntries(RUN_ENV.map(k => [k, process.env[k]]));
   Object.assign(process.env, { LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "11", LOOP_FIX_PARENT: "12", LOOP_AUTO_RUN: "auto-x" });
   try {

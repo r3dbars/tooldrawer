@@ -1,8 +1,8 @@
 // loop:fix on hill-climb score targets: no repro, repeated noisy scores, a target score judged by
 // noise rather than its regression budget, and measurement files a fix may not touch.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -19,6 +19,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-targets-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);

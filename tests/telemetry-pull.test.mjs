@@ -1,7 +1,7 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATASETS, PullError, main, metaPath, parseArgs, parseTime, posthogKey, sentryToken, cloudflareToken, pull, readKeychain } from "../scripts/telemetry-pull.mjs";
@@ -13,7 +13,7 @@ import { report } from "../scripts/agent-report.mjs";
 
 const KEY = "phx_test_" + "k".repeat(24);
 const NOW = Date.parse("2026-12-18T12:00:00Z");
-const tmp = () => mkdtempSync(join(tmpdir(), "td-pull-"));
+const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "td-pull-")); after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const read = file => JSON.parse(readFileSync(file, "utf8"));
 const uuid = i => "0192f0a0-0000-7000-8000-" + String(i).padStart(12, "0");
 

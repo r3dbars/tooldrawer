@@ -3,11 +3,11 @@
 // for the cheap gates (check:fast, discovery, a tiny Playwright run with the QA reporter) and with
 // injected runners or the gate's own adapter on a fixture report for the heavy ones.
 // Adding a gate to GATES fails this file until it has a proof in PROOFS below.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const WRITER = join(ROOT, "scripts/loop/gate-scores.mjs");
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const git = { commit: SHA, dirty: false };
-const tmp = () => mkdtempSync(join(tmpdir(), "gate-scores-"));
+const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "gate-scores-")); after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const readDir = dir => existsSync(dir) ? readdirSync(dir).flatMap(f => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).map(l => validateScore(JSON.parse(l)))) : [];
 const has = (rs, check, metric, tool = null) => rs.find(r => r.check === check && r.metric === metric && r.tool === tool);
 const node = (args, env) => spawnSync(process.execPath, args, { cwd: ROOT, encoding: "utf8", env: { ...process.env, ...env } });
