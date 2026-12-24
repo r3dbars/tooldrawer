@@ -4,7 +4,7 @@
 // src/tools/search-model.js as a second opinion. Kept apart from catalog.js so
 // the browser bundles, which also import the catalog, carry neither.
 // tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
-import { searchCatalog, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
+import { searchCatalog, speechSearch, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 export { toolResults } from "../tools/search-boundary-more.js";
@@ -53,12 +53,14 @@ function search(query, scope, rank, terms) {
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
   // Rules in catalog.js name these jobs outright, and the word model must not overrule them.
   if (current === "add-captions" || current === "reframe-video") return result;
+  const normalized = jobTerms.normalizeRequest(query);
   const candidates = rank(query)
     .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
     .filter((r) => !(result.strongCatalog && r.id === "unsupported"))
-    .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(jobTerms.normalizeRequest(query)))
+    .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(normalized))
+    .filter((r) => r.id !== "find-moments" || !speechSearch(normalized))
     .filter((r) => r.id !== "edit-video" || r.id === current || jobTerms.namesVideo(query))
-    .filter((r) => r.id !== "reframe-video" || wantsVerticalVideo(jobTerms.normalizeRequest(query)));
+    .filter((r) => r.id !== "reframe-video" || wantsVerticalVideo(normalized));
   // When a dedicated catalog tool matched rare, specific terms in its own listing,
   // only allow the word model to reorder among the shortlisted catalog matches so
   // training-set volume imbalances cannot hijack new tools back to older ones.

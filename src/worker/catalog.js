@@ -139,6 +139,7 @@ const outcomes = {
 // "audio into notes" or "take notes" point the other way.
 const NOTES = String.raw`(?<!\bvoice[\s-]*)notes?\b`;
 const notesToSpeech = new RegExp([
+  String.raw`\b${NOTES} (?:that )?(?:i|we) can (?:listen to|hear|play)\b`,
   String.raw`\b${NOTES}[\s-]+(?:(?:in)?to|as)[\s-]+(?:an? |some )?(?:\w+ )?(?:audio|speech|sound|spoken|voice|mp3|wav|podcast)\b`,
   String.raw`\bnotes?[\s-]+(?:(?:in)?to|as)[\s-]+something (?:i|we) can (?:listen to|hear)\b`,
   String.raw`\b(?:audio|spoken|listenable) (?:version|recording|file|copy|track) of (?:\w+ ){0,3}${NOTES}`,
@@ -146,10 +147,22 @@ const notesToSpeech = new RegExp([
   String.raw`\b(?:listen to|hear) (?:(?:my|our|the|these|those|this|all|your) )?(?:\w+ )?${NOTES}`,
 ].join("|"));
 
+// A topic or quote is searchable in timed speech, even when the source is a video.
+// Find Video Moments searches pictures, not the words people say.
+const spokenLookup = /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/;
+
+const speakerChange = /\b(?:speaker (?:changes?|switches|handoffs?)|(?:different|new|another|each) (?:person|speaker|voice) (?:starts?|begins?) (?:speaking|talking))\b/;
+export const speechSearch = phrase => spokenLookup.test(phrase) || speakerChange.test(phrase);
+
+// “Take the music off” separates an existing mix, even when it mentions narration.
+const takeMusicOut = /\b(?:take (?:\w+ ){0,3}(?:music|song|soundtrack|instrumental|(?:backing|guitar|piano) track)(?: bed)? (?:out|off|away)|(?:remove|strip|delete) (?:\w+ ){0,3}(?:guitar|piano) track)\b/;
+
 function outcomeScore(id, phrase) {
+  if (id === "find-moments" && speechSearch(phrase)) return 0;
+  if (id === "transcribe" && spokenLookup.test(phrase)) return 42;
   if (id === "reframe-video") return wantsVerticalVideo(phrase) ? 48 : 0;
-  if (id === "remove-music" && outcomes["remove-music"].test(phrase)) return 46;
-  if (id === "identify-speakers" && outcomes["identify-speakers"].test(phrase) && !/\b(?:without|no|don t need) (?:\w+ ){0,3}(?:speaker|diari\w*)/.test(phrase)) return 46;
+  if (id === "remove-music" && (outcomes["remove-music"].test(phrase) || takeMusicOut.test(phrase))) return 46;
+  if (id === "identify-speakers" && (outcomes["identify-speakers"].test(phrase) || speakerChange.test(phrase)) && !/\b(?:without|no|don t need) (?:\w+ ){0,3}(?:speaker|diari\w*)/.test(phrase)) return 46;
   if (id === "find-moments" && outcomes["find-moments"].test(phrase) && !/\b(?:ums?|fillers?|pauses?|captions?|subtitles?|vertical|9 16)\b/.test(phrase)) return 44;
   if (id === "voice" && notesToSpeech.test(phrase)) return 24;
   if (id === "upscale" && /\b(?:enlarge|upscal\w*|larger|super resolution)\b/.test(phrase)) return 26;
@@ -500,7 +513,11 @@ export function searchCatalog(query, scope, jobTerms) {
   // Read misspelled key terms as meant ("transcibe", "backgroud") before any matching,
   // but never rewrite a real word declared by a live tool in the catalog.
   const fixWord = (word) => (corpus.exactWords.has(word) ? word : (jobTerms?.correctWord ?? nearestWord)(word));
-  const raw = normalize(typed).slice(0, 512).replace(/[a-z]+/g, fixWord);
+  // Short words normally stay untouched. The preceding word disambiguates a dropped e.
+  const raw = normalize(typed).slice(0, 512).replace(/[a-z]+/g, fixWord)
+    .replace(/\b(background|fan|wind|traffic|room) nois\b/g, "$1 noise")
+    // “Remove background hiss” describes noise, not an image background.
+    .replace(/\bbackground (?=hiss\w*|chatter\b|buzz\w*|hum(?:ming)?\b|static\b)/g, "");
   const phrase = normalize(raw);
   // Rank against the choices on screen so a hidden tool cannot set the threshold.
   const available = scope ? live.filter(t => scope[t.id]) : live;
@@ -585,8 +602,8 @@ export function searchCatalog(query, scope, jobTerms) {
       if (hasUncurated && (!match.outcomeGated || match.outcome > 0 || (terms.get(id) ?? 0) > 0)) {
         match.score += match.idfScore * (jobTerms ? 1.4 : 0.08);
       }
-      // Its words name an input ("video") or an upright video, so without the job it is no match at all.
-      if (id === "reframe-video" && !named) {
+      // A video input alone does not imply reframing. Spoken lookups cannot use visual search.
+      if ((id === "reframe-video" && !named) || (id === "find-moments" && speechSearch(phrase))) {
         match.score = 0;
         evidence.delete(id);
       }
