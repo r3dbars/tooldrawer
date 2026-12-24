@@ -836,6 +836,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 }
 
 if (isMain(import.meta)) {
-  readArgs(null, import.meta, FLAGS);
+  readArgs("release:status", import.meta, FLAGS);
   process.exitCode = await main();
 }
