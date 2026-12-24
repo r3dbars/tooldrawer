@@ -43,13 +43,52 @@ test("only the isolated publish job gets an identity, and it must use the checke
   assert.match(publish, /exit 1\s*$/);
 });
 
-test("workflows pin every action to a full commit SHA", async () => {
-  for (const name of ["local-package.yml", "publish-npm.yml", "publish-mcp.yml"]) {
+test("workflows pin every action to a full commit SHA and keep checkout credentials off", async () => {
+  for (const name of ["check.yml", "local-package.yml", "publish-npm.yml", "publish-mcp.yml"]) {
     const yml = await read(`workflows/${name}`);
     for (const [, ref] of yml.matchAll(/uses:\s*(\S+)/g)) {
       assert.match(ref, /@[0-9a-f]{40}$/, `${name}: ${ref}`);
     }
+    const checkouts = [...yml.matchAll(/uses:\s*actions\/checkout@\S+\n([\s\S]*?)(?=\n\s*- |\n\s*[a-z_-]+:\n|$)/g)];
+    for (const [, block] of checkouts) {
+      assert.match(block, /persist-credentials:\s*false/, `${name}: actions/checkout must set persist-credentials: false`);
+    }
+    assert.doesNotMatch(
+      yml,
+      /Add-MpPreference|Set-MpPreference|DisableRealtimeMonitoring|ExclusionPath|Stop-Service[^\n]*WinDefend/i,
+      `${name}: must not weaken Defender or runner security controls`,
+    );
   }
+});
+
+test("local package workflow preserves full OS matrix, container check, cache safety and read-only permissions", async () => {
+  const yml = await read("workflows/local-package.yml");
+  assert.match(yml, /^permissions:\n {2}contents: read$/m);
+  assert.match(yml, /^ {2}workflow_dispatch:/m);
+  assert.match(yml, /^ {2}pull_request:/m);
+  assert.match(yml, /^ {2}push:\n {4}branches: \[dev, main\]/m);
+  for (const os of ["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]) {
+    assert.ok(yml.includes(os), `missing matrix OS ${os}`);
+  }
+  assert.match(yml, /node: \["22", "24"\]/);
+  assert.match(yml, /node: \$\{\{ needs\.engines\.outputs\.floor \}\}/);
+  assert.match(yml, /node --test tests\/local-package\.test\.mjs/);
+  assert.match(yml, /image: node:22-bookworm-slim/);
+  assert.match(yml, /bash scripts\/container-npx-check\.sh/);
+  assert.match(yml, /node scripts\/verify-local-package\.mjs/);
+  // Never run two npm ci processes concurrently against the shared npm cache.
+  assert.doesNotMatch(yml, /npm ci[^\n]*&\s*$/m, "npm ci must not run concurrently against shared cache");
+  // edit-video-runtime cache keys must include scripts/edit-video-runtime.mjs and package-lock.json.
+  const keys = [...yml.matchAll(/key:\s*(edit-video-runtime-[^\n]+)/g)].map(m => m[1]);
+  assert.ok(keys.length >= 2, "local-package.yml caches edit-video-runtime");
+  for (const key of keys) {
+    assert.ok(key.includes("'scripts/edit-video-runtime.mjs'"), key);
+    assert.ok(key.includes("'package-lock.json'"), key);
+  }
+  // Cache saves stay push-only to avoid PR cache eviction.
+  const saves = [...yml.matchAll(/if:\s*([^\n]+)\n\s+uses:\s*actions\/cache\/save@/g)].map(m => m[1]);
+  assert.ok(saves.length >= 2, "local-package.yml separates cache restore and push-only save");
+  for (const cond of saves) assert.match(cond, /github\.event_name == 'push'/, cond);
 });
 
 test("MCP registry publish sets its Node version", async () => {
