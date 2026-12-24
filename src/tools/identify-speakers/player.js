@@ -7,6 +7,7 @@ import { nextTask } from "../controls.js";
 import { mixInSteps, resampleMono } from "../mono.js";
 import { audioFallback } from "../mp4-audio.js";
 import { videoWorker } from "../video-worker.js";
+import { workerLoad } from "../worker-load.js";
 import { SAMPLE_RATE, formatClock, formatSpeakersTxt, resamplePcmLinear } from "./core.js";
 
 export const MAX_MEDIA_FILE_BYTES = 500 * 1024 * 1024;
@@ -552,6 +553,7 @@ export function runDiarizationInWorker(pcm16k, ctx) {
   const { signal } = ctx;
   const origin = assetBase || globalThis.location?.origin || "";
   const worker = videoWorker(origin + "/edit-video-runtime/speakers-worker.js" + build);
+  const load = workerLoad("identify-speakers", signal);
   const requestId = 1;
   const small = typeof window !== "undefined" && window.innerWidth < 760;
 
@@ -581,7 +583,11 @@ export function runDiarizationInWorker(pcm16k, ctx) {
     worker.onmessage = ({ data }) => {
       if (!data || typeof data !== "object") return;
       if (data.type === "progress") {
+        if (data.stage === "first_infer") return load.firstInfer();
         if (!signal.aborted) {
+          if (data.stage === "download") load.fetching(data.transfer);
+          if (data.stage === "session") load.fetched();
+          if (data.stage === "analyze") load.ready();
           ctx.status(data.label || "Finding speakers…", data.fraction, data.transfer);
         }
         return;
@@ -614,5 +620,8 @@ export function runDiarizationInWorker(pcm16k, ctx) {
       { id: requestId, type: "diarize", pcm: transferPcm, small },
       [transferPcm.buffer],
     );
-  });
+  }).catch(error => {
+    if (!signal.aborted) load.fail(error);
+    throw error;
+  }).finally(load.close);
 }

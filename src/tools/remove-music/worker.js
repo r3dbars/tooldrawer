@@ -118,6 +118,7 @@ export function createMusicRunner({ runtime, fetchAsset, post }) {
       activeJob = { id, controller };
       try {
         const { ort, session } = await ensureSession(small, signal);
+        let first = true;
         const effectiveChunkSec = chunkSec ?? SCNET_DEFAULT_CHUNK_SEC;
         const result = await tagStage(
           "model_infer",
@@ -130,6 +131,10 @@ export function createMusicRunner({ runtime, fetchAsset, post }) {
               try {
                 tensor = new ort.Tensor("float32", specData, dims);
                 outputs = await session.run({ spec: tensor });
+                if (first) {
+                  first = false;
+                  post({ id, type: "progress", stage: "first_infer" });
+                }
                 const outKey = outputs.y ? "y" : Object.keys(outputs)[0];
                 const outTensor = outputs[outKey];
                 return new Float32Array(outTensor.data);

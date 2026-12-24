@@ -13,6 +13,7 @@ import {
   resetPicker,
   nextTask,
 } from "./controls.js";
+import { workerLoad } from "./worker-load.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey } from "../ui/components/controls.js";
 import { formatTime } from "../ui/components/clock.js";
@@ -80,9 +81,11 @@ export async function runFindMoments(ctx, files) {
   const workerClient = createWorkerClient(wsSignal, (msg) => {
     if (signal.aborted) return;
     if (msg.stage === "model_fetch") {
+      load.fetching(msg.transfer);
       modelInitProgress = msg.fraction ?? 0;
       ctx.status("Downloading video search model…", 0.02 + modelInitProgress * 0.28, msg.transfer);
     } else if (msg.stage === "model_session") {
+      load.fetched();
       ctx.status("Starting video search model…", 0.32);
     }
   });
@@ -113,9 +116,14 @@ export async function runFindMoments(ctx, files) {
   let duration = 0;
   let sampledFps = 1;
 
+  const load = workerLoad("find-moments", signal);
   try {
+    // Only init failures belong to the model. Metadata can fail independently.
     const [, meta] = await Promise.all([
-      workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }),
+      workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }).then(load.ready, error => {
+        load.fail(error);
+        throw error;
+      }),
       loadVideoMetadata(scanVideo, scanUrl, signal),
     ]);
     signal.throwIfAborted();
@@ -148,6 +156,7 @@ export async function runFindMoments(ctx, files) {
       );
       signal.throwIfAborted();
 
+      load.firstInfer();
       for (let i = 0; i < sendCount; i++) {
         frames.push({
           t: metaList[i].t,
@@ -191,6 +200,7 @@ export async function runFindMoments(ctx, files) {
       }
     }
   } finally {
+    load.close();
     scanVideo.removeAttribute("src");
     scanVideo.load();
     URL.revokeObjectURL(scanUrl);
