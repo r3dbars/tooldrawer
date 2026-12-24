@@ -20,15 +20,15 @@ const FORMATS = [MP4, QTFF, MATROSKA, WEBM];
 // `code` is one of the fixed labels in src/telemetry/vocab.js.
 const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
 
-async function open(file) {
+async function open(file, { allowSilent = false } = {}) {
   await checkWhole(file);
   const input = new Input({ source: new BlobSource(file), formats: FORMATS });
   const unreadable = cause => { throw plain("This file could not be opened. Try an MP4, MOV or WebM video.", "unsupported_format", cause); };
   try {
     const [video, audio] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]).catch(unreadable);
     if (!video) throw plain("There is no picture in this file. Choose a video.", "unsupported_format");
-    if (!audio) throw plain("This video has no sound, so there are no words to edit.", "empty_input");
-    if (!await audio.canDecode()) throw plain("This browser cannot read the sound in this video. Try an MP4 copy.", "unsupported_format");
+    if (!audio && !allowSilent) throw plain("This video has no sound, so there are no words to edit.", "empty_input");
+    if (audio && !await audio.canDecode()) throw plain("This browser cannot read the sound in this video. Try an MP4 copy.", "unsupported_format");
     const length = await input.computeDuration().catch(unreadable);
     if (!(length > 0 && length < Infinity)) unreadable();
     return { input, video, audio, length };
@@ -40,11 +40,11 @@ async function open(file) {
 
 // Also checks that this browser can read the picture and save the result, so
 // nobody waits through the analysis for a video that could never be saved.
-export async function openVideo(file) {
-  const opened = await open(file);
+export async function openVideo(file, options) {
+  const opened = await open(file, options);
   try {
     if (!await opened.video.canDecode()) throw plain("This browser cannot read the picture in this video. Try an MP4 copy.", "unsupported_format");
-    const shape = await soundShape(opened.audio);
+    const shape = opened.audio ? await soundShape(opened.audio) : null;
     return { ...opened, shape, format: await saveFormat(opened.video, shape) };
   } catch (error) {
     opened.input.dispose();
@@ -191,7 +191,8 @@ async function soundShape(audio) {
 // MP4 where the browser can make one, WebM where it cannot. H.264 needs even
 // sides and browsers only make AAC at 44.1 or 48 kHz, so convert to fit. A
 // picture too large for this device's encoder is made smaller, not refused.
-async function saveFormat(video, { rate, channels }) {
+async function saveFormat(video, shape) {
+  const { rate, channels } = shape ?? {};
   const [codedWidth, codedHeight, squareWidth, squareHeight, rotation, flip, codec, hdr, stats] = await Promise.all([
     video.getCodedWidth(), video.getCodedHeight(), video.getSquarePixelWidth(), video.getSquarePixelHeight(), video.getRotation(),
     video.getFlip(), video.getCodec(), video.hasHighDynamicRange(), video.computePacketStats(200),
@@ -204,8 +205,8 @@ async function saveFormat(video, { rate, channels }) {
   const soundAt = sampleRate => sampleRate !== rate && { sound: { sampleRate } };
 
   let aac;
-  for (const sampleRate of new Set([rate, 48000])) if (!aac && await canHear("aac", sampleRate)) aac = sampleRate;
-  if (aac) {
+  if (shape) for (const sampleRate of new Set([rate, 48000])) if (!aac && await canHear("aac", sampleRate)) aac = sampleRate;
+  if (!shape || aac) {
     const long = Math.max(squareWidth, squareHeight);
     for (const side of [long, 1920, 1280]) {
       if (side > long) continue;
@@ -215,9 +216,9 @@ async function saveFormat(video, { rate, channels }) {
       const width = drawn ? even(squareWidth * scale) : codedWidth, height = drawn ? even(squareHeight * scale) : codedHeight;
       const bitrate = bitrateFor(width, height, scale);
       if (await canEncodeVideo("avc", { width, height, bitrate })) return {
-        mp4: true, video: "avc", audio: "aac", bitrate, turn: { rotation, flip },
+        mp4: true, video: "avc", bitrate, turn: { rotation, flip },
         ...drawn && { picture: smaller ? { width, height } : { force: true } },
-        ...soundAt(aac),
+        ...shape && { audio: "aac", ...soundAt(aac) },
       };
     }
   }
@@ -225,8 +226,8 @@ async function saveFormat(video, { rate, channels }) {
   const turned = rotation !== 0 || flip, drawn = turned || hdr, sideways = rotation % 180 !== 0;
   const size = drawn ? [even(squareWidth), even(squareHeight)] : [codedWidth, codedHeight], [width, height] = sideways ? size.reverse() : size;
   const bitrate = bitrateFor(width, height);
-  for (const codec of ["vp9", "vp8"]) if (await canEncodeVideo(codec, { width, height, bitrate }) && await canHear("opus", 48000))
-    return { mp4: false, video: codec, audio: "opus", bitrate, ...drawn && { picture: { force: true } }, ...soundAt(48000) };
+  for (const codec of ["vp9", "vp8"]) if (await canEncodeVideo(codec, { width, height, bitrate }) && (!shape || await canHear("opus", 48000)))
+    return { mp4: false, video: codec, bitrate, ...drawn && { picture: { force: true } }, ...shape && { audio: "opus", ...soundAt(48000) } };
   throw plain("This browser cannot save video. Use Chrome on a computer.", "not_supported");
 }
 export const soundRate = channels => channels > 1 ? 192e3 : 128e3;
@@ -234,14 +235,15 @@ export const soundRate = channels => channels > 1 ? 192e3 : 128e3;
 const files = scratchFolder(VIDEO_FOLDER);
 export const clearSaved = files.clear;
 
-// Reopens the finished file. A save only counts if it holds both tracks at the
+// Reopens the finished file. A save only counts if it holds the original tracks at the
 // length the cuts add up to.
-async function checkSaved(blob, total) {
+async function checkSaved(blob, total, hasAudio) {
   const input = new Input({ source: new BlobSource(blob), formats: FORMATS });
   let cause;
   try {
     const tracks = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
-    const lengths = await Promise.all(tracks.map(track => track?.computeDuration() ?? 0));
+    if (!tracks[0] || Boolean(tracks[1]) !== hasAudio) throw new Error("Unexpected saved tracks");
+    const lengths = await Promise.all(tracks.filter(Boolean).map(track => track.computeDuration()));
     if (lengths.every(length => Math.abs(length - total) < 0.15)) return;
     cause = new Error("Expected " + total + " s, saved " + lengths.join(" and "));
   } catch (error) {
@@ -272,7 +274,7 @@ export function planReads(ranges, nearby = NEARBY) {
 // stored file behind the blob, or is null when the blob is in memory.
 export async function exportVideo(file, kept, { onProgress = () => {}, signal, overlay } = {}) {
   signal?.throwIfAborted();
-  const { input, video, audio, length, shape: { rate, channels }, format } = await openVideo(file);
+  const { input, video, audio, length, shape, format } = await openVideo(file, { allowSilent: Boolean(overlay) });
   // One track failing, or a cancel, stops the other. Closing the input wakes a
   // loop that is waiting for its next frame.
   const stop = new AbortController(), halt = reason => {
@@ -307,13 +309,13 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       // A screen or call recording can change size partway through.
       sizeChangeBehavior: format.picture ? "fill" : "contain", ...format.picture && { transform: format.picture },
     });
-    const sound = new AudioSampleSource({ codec: format.audio, bitrate: soundRate(channels), ...format.sound && { transform: format.sound } });
+    const sound = audio && new AudioSampleSource({ codec: format.audio, bitrate: soundRate(shape.channels), ...format.sound && { transform: format.sound } });
     output.addVideoTrack(picture, format.turn);
-    output.addAudioTrack(sound);
+    if (sound) output.addAudioTrack(sound);
     await output.start();
 
     // Two loops, one clock: both place everything by its time in the new video.
-    let seen = 0, heard = 0, told = -1;
+    let seen = 0, heard = sound ? 0 : total, told = -1;
     const report = () => {
       const fraction = Math.min(1, Math.min(seen, heard) / total);
       if (fraction - told < 0.002) return;
@@ -391,6 +393,7 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       picture.close();
     }
     async function sounds() {
+      const { rate, channels } = shape;
       const block = Math.round(rate / 10), planes = Array.from({ length: channels }, () => new Float32Array(block));
       let written = 0, filled = 0;
       const push = async () => {
@@ -460,12 +463,13 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       heard = total;
       sound.close();
     }
-    tasks = [pictures(), sounds()];
+    tasks = [pictures()];
+    if (sound) tasks.push(sounds());
     await Promise.all(tasks);
     stop.signal.throwIfAborted();
     await output.finalize();
     const blob = await store.result(format.mp4 ? "video/mp4" : "video/webm");
-    await checkSaved(blob, total);
+    await checkSaved(blob, total, Boolean(audio));
     stop.signal.throwIfAborted();
     onProgress(1);
     return {
@@ -570,7 +574,7 @@ export async function detectSplitScenes(file, signal) {
   const wake = () => input?.dispose();
   signal?.addEventListener("abort", wake, { once: true });
   try {
-    const opened = await open(file);
+    const opened = await open(file, { allowSilent: true });
     input = opened.input;
     signal?.throwIfAborted();
     const { video, length } = opened;

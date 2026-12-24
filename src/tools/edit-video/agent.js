@@ -23,7 +23,7 @@ const tooLong = () => plain(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes l
 const orElse = (message, code) => error => { throw error?.plain ? error : plain(message, code, error); };
 
 async function readVideoInfo(file) {
-  const { input, length, format } = await openVideo(file);
+  const { input, length, format } = await openVideo(file, { allowSilent: true });
   try {
     if (length > LIMIT) throw tooLong();
     // Say so now, not after minutes of listening.
