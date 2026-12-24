@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { fingerprint } from "./evidence.mjs";
 
-const meaningful = s => typeof s === "string" && s.trim().length > 0 && !/^(todo|pending|unknown|n\/a|pass)$/i.test(s.trim());
+const normalize = s => s.trim().toLowerCase().replace(/[.?!]+$/, "").replace(/\s+/g, " ");
+const meaningful = s => typeof s === "string" && s.trim().length > 0 && !/^(todo|pending|unknown|n\/a|pass|passed|ok|done|success|looks good|works)$/i.test(normalize(s));
 
 export function validateBrief({ original, requirements }) {
   assert(meaningful(original), "Preserve the original brief verbatim");
@@ -10,7 +11,7 @@ export function validateBrief({ original, requirements }) {
     assert(meaningful(r.instruction) && meaningful(r.check) && typeof r.mandatory === "boolean", "Incomplete requirement");
   }
   assert(requirements.some(r => r.mandatory), "Identify the required outcome");
-  assert.equal(new Set(requirements.map(r => r.instruction)).size, requirements.length);
+  assert.equal(new Set(requirements.map(r => normalize(r.instruction))).size, requirements.length);
 }
 
 export function assess(brief, findings, evidence) {
@@ -21,11 +22,11 @@ export function assess(brief, findings, evidence) {
     const f = results[0];
     let status = "unverified";
     if (results.length === 1 && f.status === "missed") status = "missed";
-    if (results.length === 1 && f.status === "pass" && meaningful(f.observation) && f.observation.trim() !== r.check.trim() &&
+    if (results.length === 1 && f.status === "pass" && meaningful(f.observation) && ![r.check, r.instruction].some(s => normalize(s) === normalize(f.observation)) &&
         Array.isArray(f.files) && f.files.length) {
       for (const { path, sha256 } of f.files) {
         assert.equal(fingerprint(path).sha256, sha256, "Stale observation");
-        inspected.set(path, sha256);
+        if (r.mandatory) inspected.set(path, sha256);
       }
       status = "pass";
     }

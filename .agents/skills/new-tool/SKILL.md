@@ -69,13 +69,21 @@ Update public/.well-known/agent-skills/tooldrawer/SKILL.md and run `node scripts
 
 Use docs/tool-quality.md in full. Run heavy commands individually in loop slots with unused QA_PORTs. Set `TOOLDRAWER_DIAGNOSTICS=audit` and a fresh `TOOLDRAWER_QA_RUN=$(openssl rand -hex 5)` for each CLI/stdio trial. Use audit headers or td_probe=audit for web. Run check, tools:grade, tagged QA (list first), family, craft, design, bench:models, qa:coverage and qa:coverage -- --card --web-only. Inspect event labels separately from output. Live verification needs matching PostHog events and zero adoption matches. Track skipped, simulated, signed-in and physical-device evidence separately.
 
-Run the two-case proof and review in [the evidence steps](evidence.md). Reopen each export independently. Check meaningful pixels and alpha, timed edits and sound, or parsed fields and counts as applicable. Verify any promised next tool accepts the actual format, size and duration and finishes with useful content. Check repeat visits and immediate second taps at phone width, with the keyboard open when editing. Keep the source aligned for comparison. Test valid empty results separately from inference errors.
+Run the two-case proof and review in [the evidence steps](evidence.md#second-run-and-local-audit). Save workflow.json for the sample, replacement, correction or rejection, denied save, retry and bad-input recovery. Check the job name, artwork, guide button names, accepted formats and limits against the running tool. Keep the full worksheet private. Give the founder the observed result, one repeatable check with the actual file or verified link, the biggest gap and one decision if needed.
+
+Recheck each instruction against the original brief and later corrections. Reopen each export independently. Check meaningful pixels and alpha, timed edits and sound, or parsed fields and counts as applicable. Verify any promised next tool accepts the actual format, size and duration and finishes with useful content. Check repeat visits and immediate second taps at phone width, with the keyboard open when editing. Keep the source aligned for comparison. Test valid empty results separately from inference errors.
 
 Run the same fixture through CLI JSON and a real stdio client. Check compact receipts, explicit retrieval, bad input, offline, cancellation and overwrite refusal. Pass the saved file to the next tool. Interrupt and resume 100 inputs with one unreadable file, reconcile 99 outputs and one failure without duplicate work. Record an unprompted selection trial only when authorized.
 
 Run `node "$helper/review.mjs" "$trial/intake.json" read-label > "$trial/review.md"` with your id. Fill the evidence gaps and put the actual result first. Offer a verified local audit link and, when available, a private Tailscale link restricted to the owner's devices with expiry. State when unavailable. No public tunnel. Check 320, 390 and 1280 px, keyboard, touch, light/dark, reduced motion and muted states. Keep release, uploads, spending and publication separate.
 
 Run `node --test "$helper/trial.test.mjs"` offline. For generator integration run `node .agents/skills/new-tool/scripts/smoke.mjs "$trial"`. It creates a disposable source copy and exercises a synthetic adapter. It provides no model or browser proof.
+
+### Try to disprove a good-looking result
+
+- For a flattened page inspect letters near the edges as well as straight rules. For rotation read the heading, include upside-down and already upright pages, and compare decoded pixels. Check both orders of a proposed chain on the difficult input. Record peak memory separately from phone proof.
+- For file recovery hide or swap extensions. Reopen with an independent reader, compare every byte with the original, verify the suffix and leave the source intact. Test quoted commas against unclosed quotes, truncated images and video, corrupt databases and ambiguous fragments even at high confidence. Decline unsafe executables. Count valid recoveries and false accepts separately. Byte-preserving recovery needs a task-specific scorer outside the transformative path.
+- Stop before weights when conversion is unavailable or training rights are unresolved. A permissive card cannot clear a noncommercial dataset.
 
 ### Lessons from paired file trials
 

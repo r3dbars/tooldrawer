@@ -1,6 +1,7 @@
 import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
 import { verifyLocal } from "./local-evidence.mjs";
+import { workflowReview } from "./workflow.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -266,9 +267,13 @@ function main([action, directory, ...args]) {
   if (action === "review") {
     const findings = existsSync(path("findings.json")) ? read(path("findings.json")) : [];
     const report = assess(brief, findings, evidence);
+    const flow = existsSync(path("workflow.json")) ? read(path("workflow.json")) : null;
+    const { output, localAudit } = workflowReview(flow, evidence, id, stamp.commit);
+    Object.assign(report, { output, localAudit });
+    report.complete &&= output.pass && localAudit.pass;
     console.log(brief.original, JSON.stringify(report, null, 2));
     if (!report.complete) {
-      console.error("Incomplete review. Report missed and unverified requirements.");
+      console.error("Incomplete review. Report missed requirements, output and audit gaps separately.");
       process.exitCode = 2;
       return;
     }

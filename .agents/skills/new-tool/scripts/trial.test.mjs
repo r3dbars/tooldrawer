@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { workflowReview } from "./workflow.mjs";
 import { assess } from "./requirements.mjs";
 import { contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
 import { batchExport, localRequest, verifyLocal } from "./local-evidence.mjs";
@@ -496,6 +497,11 @@ test("review binds observable requirements to saved files and blocks omissions a
   assert.equal(assess(brief, findings, [evidence[0], evidence[0]]).complete, false);
   const repeated = { ...findings[0], observation: "  Compare each exported label  " };
   assert.equal(assess(brief, [repeated, findings[1]], evidence).complete, false);
+  for (const observation of ["Looks good!", "SAVE matching labels.", "compare EACH exported label", "OK"]) {
+    assert.equal(assess(brief, [{ ...findings[0], observation }, findings[1]], evidence).complete, false);
+  }
+  const optionalOutput = { ...brief, requirements: [{ ...brief.requirements[0], mandatory: false }, brief.requirements[1]] };
+  assert.equal(assess(optionalOutput, findings, evidence).complete, false);
   findings[0].files.pop();
   assert.equal(assess(brief, findings, evidence).complete, false);
   put("capture", "changed");
@@ -527,4 +533,54 @@ test("dependency reuse checks both locks before cloning and refuses existing ins
   assert.match(clone().stderr, /Refusing existing/);
   put("node_modules/.package-lock.json", "changed");
   assert.equal(readFileSync(join(src, "node_modules/.package-lock.json"), "utf8"), '{"packages":{}}');
+});
+
+test("review separates second-run downloads from local audit captures", t => {
+  const { pair, put } = setup(t);
+  const id = "example", commit = "1".repeat(40);
+  const evidence = inspect(id, [pair(0), pair(1)]);
+  const [sample, replacement] = evidence.map(e => e.files[2].sha256);
+  const file = (name, data) => fingerprint(put(name, data));
+  const labels = ["td_run_started", "td_run_finished.ready", "td_export.browser_started"];
+  const surface = run => ({ probe: "audit", run, expected: labels, observed: labels });
+  const web = surface("0123456789"), panel = surface("abcdef1234");
+  const audit = changes => file("capture", { id, commit, web, panel, ...changes });
+  const saved = file("retry", "label-17");
+  const flow = { id, commit, sample, replacement, afterLateSample: replacement,
+    comparison: "Source says seventeen, preview says seventy", correction: "Changed seventy to seventeen",
+    reopened: "Parsed label equals seventeen", retryHint: "Choose a complete file",
+    action: "edit", imperfect: file("mistake", "label-70"), corrected: file("target", "label-17"), failedSaveExports: 0,
+    retainedSha256: saved.sha256, saved, invalidExports: 0, invalidStatus: "error",
+    recovered: file("recovery", "result-1"), audit: audit({}) };
+  const review = changes => workflowReview({ ...flow, ...changes }, evidence, id, commit);
+  const pass = { pass: true };
+  assert.deepEqual(review({}), { output: pass, localAudit: pass });
+  assert.deepEqual(review({ action: "reject", saved: file("retry2", "result-1"),
+    retainedSha256: replacement }).output, pass);
+  for (const change of [
+    { afterLateSample: sample }, { replacement: sample }, { comparison: "pass" }, { imperfect: saved },
+    { reopened: flow.correction }, { failedSaveExports: 1 }, { retainedSha256: replacement },
+    { saved: flow.corrected }, { invalidExports: 1 }, { invalidStatus: "empty" },
+    { recovered: evidence[1].files[2] }, { recovered: file("stale", "result-0") },
+    { saved: file("unchanged", "result-1"), retainedSha256: replacement },
+    { saved: file("plausible", "label-71"), retainedSha256: file("other", "label-71").sha256 },
+  ]) {
+    const result = review(change);
+    assert.equal(result.output.pass, false, JSON.stringify(change));
+    assert.deepEqual(result.localAudit, pass);
+  }
+  assert.equal(review({ commit: "old" }).output.pass, false);
+  for (const change of [
+    { commit: "old" }, { panel: web }, { web: { ...web, probe: "production" } },
+    { web: { ...web, observed: ["200"] } }, { panel: { ...panel, observed: labels.slice(1) } },
+    { panel: { ...panel, expected: ["td_error"], observed: ["td_error"] } },
+    { web: { ...web, observed: [...labels, "td_export.browser_started"] } },
+  ]) {
+    const result = review({ audit: audit(change) });
+    assert.deepEqual(result.output, pass);
+    assert.equal(result.localAudit.pass, false);
+  }
+  assert.equal(review({}).localAudit.pass, false, "stale capture digest");
+  put("retry", "tampered");
+  assert.equal(review({}).output.pass, false);
 });
