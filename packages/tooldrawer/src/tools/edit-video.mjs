@@ -213,18 +213,20 @@ async function runVideo({
   const tell = (event) => { if (!stop.signal.aborted) onProgress?.(event); };
 
   let launching, starting;
-  const canRender = !parts.chromium && process.env.TOOLDRAWER_VIDEO_ENGINE !== "chrome";
+  const engine = process.env.TOOLDRAWER_VIDEO_ENGINE;
+  const canRender = !parts.chromium && engine !== "chrome";
+  const needsNative = Boolean(captions?.dryRun || captions?.previewDuration);
   const render = async () => {
     const { localVideo } = await import("../core/local-video.mjs");
     return localVideo({ tool, captions, inputPaths, removeFillers, shortenPauses, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
   };
   let opening = true;
   try {
-    if (canRender && (captions || process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg")) {
+    if (canRender && (needsNative || engine === "ffmpeg")) {
       opening = false;
       const { nativeSupport } = await import("../core/native-support.mjs");
       if (!captions || (await nativeSupport(stop.signal)).captions) return await render();
-      if (process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") throw unsupportedError("The FFmpeg caption engine is unavailable.", "Check tooldrawer doctor --offline --json for missing codecs, ffprobe or the platform canvas package.");
+      if (engine === "ffmpeg") throw unsupportedError("The FFmpeg caption engine is unavailable.", "Check tooldrawer doctor --offline --json for missing codecs, ffprobe or the platform canvas package.");
     }
     if (captions?.dryRun) throw unsupportedError("Caption preflight requires FFmpeg and ffprobe.");
     if (captions?.previewDuration) throw unsupportedError("Caption previews require FFmpeg and ffprobe.", "Install FFmpeg with libx264 and AAC.");
@@ -298,7 +300,11 @@ async function runVideo({
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
-    if (opening && canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "ffmpeg") return await render();
+    if (opening && canRender && !process.env.TOOLDRAWER_CHROME_PATH && !engine) {
+      if (!captions) return await render();
+      const { nativeSupport } = await import("../core/native-support.mjs");
+      if ((await nativeSupport(stop.signal)).captions) return await render();
+    }
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {

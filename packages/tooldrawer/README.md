@@ -97,7 +97,7 @@ The command chooses the cuts. To pick which words go, use the [browser editor](h
 
 ## Make a wide video vertical
 
-`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. Use FFmpeg (libx264 and AAC) and ffprobe for browser-free speaker tracking, split screens and scene overrides. The first analysis downloads about 23 MB of verified models. Use `--analyze-only --json` to review the plan or `--mode fit` to skip tracking. Chrome remains available with `TOOLDRAWER_VIDEO_ENGINE=chrome`. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
+`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It uses desktop Google Chrome by default to match the website, and falls back to FFmpeg (libx264 and AAC) and ffprobe for browser-free speaker tracking, split screens and scene overrides (or set `TOOLDRAWER_VIDEO_ENGINE=ffmpeg`). The first analysis downloads about 23 MB of verified models. Use `--analyze-only --json` to review the plan or `--mode fit` to skip tracking. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
 
 ```sh
 tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
