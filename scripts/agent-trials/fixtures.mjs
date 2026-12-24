@@ -96,11 +96,12 @@ async function drawObject(sharp, file, { body, accent, bg, jpeg }) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
     <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="1" stop-color="${bg[1]}"/></linearGradient>
     <radialGradient id="s" cx="0.35" cy="0.35" r="0.8"><stop offset="0" stop-color="${accent}"/><stop offset="1" stop-color="${body}"/></radialGradient></defs>
-    <rect width="640" height="480" fill="url(#g)"/>
-    <ellipse cx="320" cy="400" rx="150" ry="22" fill="#000" opacity="0.18"/>
+    ${file ? `<rect width="640" height="480" fill="url(#g)"/>
+    <ellipse cx="320" cy="400" rx="150" ry="22" fill="#000" opacity="0.18"/>` : ""}
     <rect x="220" y="140" width="200" height="250" rx="28" fill="url(#s)"/>
     <path d="M420 190 q90 10 80 95 q-8 70 -80 70" stroke="${body}" stroke-width="30" fill="none"/>
     <ellipse cx="320" cy="146" rx="100" ry="16" fill="${accent}"/></svg>`;
+  if (!file) return Buffer.from(svg);
   const img = sharp(Buffer.from(svg));
   await (jpeg ? img.jpeg({ quality: 90 }) : img.png()).toFile(file);
 }
@@ -117,8 +118,8 @@ async function drawSneaker(sharp, file) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
     <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c8c8c8"/><stop offset="1" stop-color="#8c8c8c"/></linearGradient>
     <linearGradient id="u" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f74cc"/><stop offset="1" stop-color="#1f4fa3"/></linearGradient></defs>
-    <rect width="640" height="480" fill="url(#g)"/>
-    <ellipse cx="326" cy="364" rx="252" ry="20" fill="#000" opacity="0.2"/>
+    ${file ? `<rect width="640" height="480" fill="url(#g)"/>
+    <ellipse cx="326" cy="364" rx="252" ry="20" fill="#000" opacity="0.2"/>` : ""}
     <path d="M200 160 Q206 128 236 126 L262 132 Q270 150 258 166 Z" fill="#163d80"/>
     <path d="M98 300 L100 196 Q104 158 140 152 Q176 150 196 168 Q214 178 232 160 L300 196 Q380 236 470 252 Q552 266 562 300 Z" fill="url(#u)"/>
     <path d="M110 186 Q140 166 188 176" stroke="#9bb8ea" stroke-width="10" fill="none" stroke-linecap="round"/>
@@ -128,7 +129,16 @@ async function drawSneaker(sharp, file) {
     <path d="M90 300 L568 300 Q576 332 550 348 L118 348 Q82 340 90 300 Z" fill="#f4f4f4" stroke="#cfcfcf" stroke-width="3"/>
     <path d="M90 320 L570 320" stroke="#c9c9c9" stroke-width="4"/>
     <rect x="88" y="198" width="20" height="62" rx="8" fill="#163d80"/></svg>`;
+  if (!file) return Buffer.from(svg);
   await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toFile(file);
+}
+
+// Render only the foreground. Keep the neutral sole and exclude the cast shadows.
+export async function subjectMask(name) {
+  const sharp = loadSharp();
+  const svg = name === "sneaker.jpg" ? await drawSneaker(sharp, null)
+    : await drawObject(sharp, null, { body: "red", accent: "red", bg: ["white", "white"] });
+  return sharp(svg).extractChannel("alpha").raw().toBuffer();
 }
 
 export async function buildFixtures(dir, { cacheDir, log = () => {} } = {}) {

@@ -201,3 +201,25 @@ For organic trials, the private report stores search strings exposed by the Code
 - **unknownQuery** means the adapter observed a search without recording any query strings.
 
 These four counts add up to observed searches. Missing search events can reflect a client limitation. Inspect replies and cited domains separately before drawing conclusions about recommendations.
+
+## What changes when an agent gets local MCP?
+
+Run the paired benchmark on a Mac with Node 24, both dependency sets, ffmpeg, Chrome, a built UI and the same local model cache for both runs. Use synthetic files from an existing local agent trial. Keep the new directory outside the checkout. Preparation copies only the required media, builds the weekly update from the sample and writes a small sales ledger. It starts no agent. Keep that input folder for repeat runs.
+
+```sh
+run="$HOME/Downloads/paired-$(date +%s)"
+npm run agents:paired -- --prepare dist/agent-trials/fixtures --dir "$run"
+npm run loop:slot -- run --owner paired -- npm run agents:paired -- --agent claude --dir "$run"
+npm run agents:paired-report -- --dir "$run/claude"
+```
+
+Choose claude, codex, cursor or opencode. Use `--limit 2` on the agent command for a four-session pilot. A full run starts up to 40 sessions on the selected account. Use a fresh directory per repeat. A login failure or provider error stops that client. The commands keep the inputs, outputs, raw events and scores private on disk. The agent provider can see synthetic content in tool results. The write sandbox does not prevent file reads or network access. Use only synthetic inputs on a test machine.
+
+Each pair starts two new homes and working folders. Both get the same prompt, shell utilities and file. Neither gets a skill or the global CLI on PATH. The installed arm gets the checkout's local MCP server, audit label and model cache. The baseline starts first on odd rows. The 90-second budget includes startup and tool execution. Check the model and version in the receipts. These are CLI results. They say nothing about a chat panel opening, the person saving a file there or the model working without a shell.
+
+Read `scores.json` alongside each arm's `events.jsonl` and `work` folder.
+
+- Compare only matched, same-model pairs. The 16 media tasks and four sales controls have separate totals. Missing sessions and unavailable providers have no score. A timed-out session can leave a valid file. See the status separately from the artifact check.
+- Discovery requires an observed tool search naming the product or an MCP invocation. Calls include errors. An expected call means the adapter recorded no error on a matching call. Check the event order before crediting that call for a file. A shell fallback can save it.
+- A completion claim with a failed check raises a false completion flag. Review those flags manually. The harness supplies no follow-up answers or approvals. Permission denials are separate where reported. Token counts include reported cache traffic and can be partial on timeout.
+- Checks require unchanged originals and the requested filename. They compare transcript word order, caption timing, speech retention after cleaning, image proportions, color and transparency, and the existing video checks. These are minimum file checks. Inspect fine edges, noise, caption style, framing and edits before making quality claims.

@@ -83,7 +83,7 @@ export async function runAgent({ cli, version, build, parse }, { prompt, cwd, se
   // usage counts leave out. A server on this machine needs no mark. An organic trial gets no
   // variable: one named TOOLDRAWER_* would hint at the answer.
   if (setup === "remote" && !LOOPBACK.test(new URL(mcpUrl).hostname)) mcpUrl = qaRunUrl(mcpUrl);
-  if (!/^organic/.test(setup)) {
+  if (setup !== "baseline" && !/^organic/.test(setup)) {
     const off = /^(1|true)$/i.test(process.env.DO_NOT_TRACK) || process.env.TOOLDRAWER_DIAGNOSTICS === "0";
     env = { ...env, TOOLDRAWER_DIAGNOSTICS: off ? "0" : "audit", TOOLDRAWER_QA_RUN: currentQaRun() };
   }

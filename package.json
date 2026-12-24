@@ -48,6 +48,8 @@
     "score": "node scripts/loop/score-cli.mjs",
     "agents:isolation": "node scripts/agent-trials/isolation.mjs",
     "score:repeat": "node scripts/loop/repeat.mjs",
+    "agents:paired": "node scripts/agent-trials/paired.mjs",
+    "agents:paired-report": "node scripts/agent-trials/paired-report.mjs",
     "agents:trial": "node scripts/agent-trials/run.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
     "loop:triage": "node scripts/loop/triage.mjs",
