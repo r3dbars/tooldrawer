@@ -45,7 +45,7 @@ export async function openVideo(file, options) {
   try {
     if (!await opened.video.canDecode()) throw plain("This browser cannot read the picture in this video. Try an MP4 copy.", "unsupported_format");
     const shape = opened.audio ? await soundShape(opened.audio) : null;
-    return { ...opened, shape, format: await saveFormat(opened.video, shape) };
+    return { ...opened, shape, format: await saveFormat(opened.video, shape, options?.preferSoftware) };
   } catch (error) {
     opened.input.dispose();
     throw error;
@@ -191,7 +191,7 @@ async function soundShape(audio) {
 // MP4 where the browser can make one, WebM where it cannot. H.264 needs even
 // sides and browsers only make AAC at 44.1 or 48 kHz, so convert to fit. A
 // picture too large for this device's encoder is made smaller, not refused.
-async function saveFormat(video, shape) {
+async function saveFormat(video, shape, preferSoftware) {
   const { rate, channels } = shape ?? {};
   const [codedWidth, codedHeight, squareWidth, squareHeight, rotation, flip, codec, hdr, stats] = await Promise.all([
     video.getCodedWidth(), video.getCodedHeight(), video.getSquarePixelWidth(), video.getSquarePixelHeight(), video.getRotation(),
@@ -215,7 +215,12 @@ async function saveFormat(video, shape) {
       const drawn = smaller || hdr || codedWidth % 2 || codedHeight % 2;
       const width = drawn ? even(squareWidth * scale) : codedWidth, height = drawn ? even(squareHeight * scale) : codedHeight;
       const bitrate = bitrateFor(width, height, scale);
-      if (await canEncodeVideo("avc", { width, height, bitrate })) return {
+      // Chrome's hardware H.264 encoder can quantize identical frames differently
+      // between saves. Keep the same resolution if only the default encoder works.
+      const config = { width, height, bitrate };
+      const software = preferSoftware && await canEncodeVideo("avc", { ...config, hardwareAcceleration: "prefer-software" });
+      if (software || await canEncodeVideo("avc", config)) return {
+        ...software && { hardwareAcceleration: "prefer-software" },
         mp4: true, video: "avc", bitrate, turn: { rotation, flip },
         ...drawn && { picture: smaller ? { width, height } : { force: true } },
         ...shape && { audio: "aac", ...soundAt(aac) },
@@ -274,7 +279,7 @@ export function planReads(ranges, nearby = NEARBY) {
 // stored file behind the blob, or is null when the blob is in memory.
 export async function exportVideo(file, kept, { onProgress = () => {}, signal, overlay } = {}) {
   signal?.throwIfAborted();
-  const { input, video, audio, length, shape, format } = await openVideo(file, { allowSilent: Boolean(overlay) });
+  const { input, video, audio, length, shape, format } = await openVideo(file, { allowSilent: Boolean(overlay), preferSoftware: !overlay });
   // One track failing, or a cancel, stops the other. Closing the input wakes a
   // loop that is waiting for its next frame.
   const stop = new AbortController(), halt = reason => {
@@ -308,7 +313,7 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       format.turn = format.picture = undefined;
     }
     const picture = new VideoSampleSource({
-      codec: format.video, bitrate: format.bitrate, keyFrameInterval: 2,
+      codec: format.video, bitrate: format.bitrate, keyFrameInterval: 2, hardwareAcceleration: format.hardwareAcceleration,
       // A screen or call recording can change size partway through.
       sizeChangeBehavior: format.picture ? "fill" : "contain", ...format.picture && { transform: format.picture },
     });

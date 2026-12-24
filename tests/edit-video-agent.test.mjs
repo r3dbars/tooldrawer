@@ -50,9 +50,12 @@ registerDecoder(class extends CustomAudioDecoder {
   close() {}
 });
 registerEncoder(class extends CustomVideoEncoder {
-  // A picture of 5 Mbit/s or more can only be saved as WebM here.
-  static supports(codec, { bitrate }) { return codec === "vp9" || codec === "avc" && bitrate < 5e6; }
-  init() {}
+  // Above 1 Mbit/s only the default encoder works. At 5 Mbit/s only WebM works.
+  static supports(codec, { bitrate, hardwareAcceleration }) {
+    const limit = hardwareAcceleration === "prefer-software" ? 1e6 : 5e6;
+    return codec === "vp9" || codec === "avc" && bitrate < limit;
+  }
+  init() { mode.acceleration = this.config.hardwareAcceleration; }
   async encode(sample, { keyFrame }) {
     if (mode.brokenSave) throw new Error("secret encoder detail");
     const pixels = new Uint8Array(sample.allocationSize({ format: "RGBA" }));
@@ -128,6 +131,14 @@ test.after(() => {
 });
 test.beforeEach(() => { mode = {}; workers = []; newShot = false; script = answer(talk()); });
 
+test("cuts keep the MP4 when the browser cannot encode it in software", async () => {
+  const file = await video({ pad: 10000 });
+  const result = await run(file, { removeFillers: true, shortenPauses: true });
+  assert.equal(result.blob.type, "video/mp4");
+  assert.notEqual(mode.acceleration, "prefer-software");
+  assert.equal(result.fillerCuts, 1);
+});
+
 test("fillers and pauses come out in one go, as a playable MP4", async () => {
   const file = await video(), told = [];
   script = worker => {
@@ -138,6 +149,7 @@ test("fillers and pauses come out in one go, as a playable MP4", async () => {
     answer(talk(), 2)(worker);
   };
   const result = await run(file, { removeFillers: true, shortenPauses: true }, fraction => told.push(fraction));
+  assert.equal(mode.acceleration, "prefer-software", "use repeatable H.264 encoding for cuts");
   assert.deepEqual([result.fillerCuts, result.pauseCuts, result.held], [1, 2, 2]);
   near(result.originalDurationSec, 8);
   near(result.removedSec, 0.4 + 0.8 + 1.4);
@@ -298,6 +310,7 @@ test("captions mode validates timings as invalid_input and supports cachedTiming
     captions: { style: "mark", color: "#ffdc41", position: "bottom", cachedTimings: cachedWords, returnWords: true },
   });
   assert.equal(workers.length, 0);
+  assert.notEqual(mode.acceleration, "prefer-software", "captions keep the default encoder");
   assert.equal(cached.analysisCached, true);
   assert.equal(cached.width, 32);
   assert.equal(cached.height, 32);
