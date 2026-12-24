@@ -1,13 +1,11 @@
 // Network and real inference are opt-in. Each candidate gets a fresh browser and a hard deadline.
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cpus, platform, release } from "node:os";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pipelineScript } from "../../src/tools/inference.js";
 import { speechCuts } from "../../src/tools/transcribe-chunks.js";
@@ -21,6 +19,7 @@ import { writeGateScores } from "../loop/gate-scores.mjs";
 import { GROUPS, SHIPPED } from "./tool-metrics.mjs";
 import { GUARD_TASKS } from "./guards.mjs";
 import { fixtureCache, clearFixtureCache } from "./fixture-cache.mjs";
+import { resolveLocalBenchMedia } from "./local-media.mjs";
 import { formatMissingFixtures } from "./tasks/media-tools-refs.mjs";
 
 // Tasks that download far more than the rest. `all` leaves them out: name one to run it.
@@ -35,7 +34,6 @@ const PANEL_MODULES = {
   "find-moments/core.js": "src/tools/find-moments/core.js",
   "identify-speakers/core.js": "src/tools/identify-speakers/core.js",
   "remove-music/core.js": "src/tools/remove-music/core.js",
-  "remove-music/sample.js": "src/tools/remove-music/sample.js",
 };
 const PANEL_TASKS = new Set(["edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
 const RUNTIME_WORKERS = {
@@ -128,59 +126,6 @@ async function sample(cdp) {
   } catch { return null; }
 }
 
-const SAFE_CLIP_NAME = /^[a-zA-Z0-9._-]+\.(?:mp4|webm|mov)$/;
-
-// Verify any external local video clips referenced by a task's reference JSON via SHA-256.
-// Fails closed per case when the env var is unset, a clip is missing, or any digest differs.
-function resolveLocalBenchMedia(task) {
-  const statusByCase = {};
-  const verifiedFiles = new Map();
-  const refPath = `scripts/bench/references/${task}.json`;
-  if (!existsSync(refPath)) return { statusByCase, verifiedFiles };
-  const spec = JSON.parse(readFileSync(refPath, "utf8"));
-  for (const c of Array.isArray(spec.cases) ? spec.cases : []) {
-    if (c?.fixtureSource !== "external_local") continue;
-    const envName = c.fixtureEnv || "TOOLDRAWER_BENCH_MEDIA_DIR";
-    const rawDir = process.env[envName]?.trim();
-    if (!rawDir) {
-      statusByCase[c.name] = { ready: false, error: c.blocker };
-      continue;
-    }
-    const dirPath = resolve(rawDir);
-    const clips = Object.entries(c.clips || {});
-    if (!clips.length) {
-      statusByCase[c.name] = { ready: false, error: `No pinned clips declared for ${c.name}` };
-      continue;
-    }
-    const caseFiles = new Map();
-    let error = null;
-    for (const [clipName, meta] of clips) {
-      if (!SAFE_CLIP_NAME.test(clipName)) {
-        error = `Unsafe clip filename ${clipName} in ${task}:${c.name}`;
-        break;
-      }
-      const fullPath = join(dirPath, clipName);
-      if (!existsSync(fullPath)) {
-        error = `Missing cleared clip ${clipName} in ${envName}`;
-        break;
-      }
-      const actualSha = createHash("sha256").update(readFileSync(fullPath)).digest("hex");
-      if (actualSha !== meta?.sha256) {
-        error = `SHA-256 mismatch for ${clipName}: expected ${meta?.sha256}, got ${actualSha}`;
-        break;
-      }
-      caseFiles.set(clipName, fullPath);
-    }
-    if (error) {
-      statusByCase[c.name] = { ready: false, error };
-    } else {
-      statusByCase[c.name] = { ready: true };
-      for (const [k, v] of caseFiles) verifiedFiles.set(k, v);
-    }
-  }
-  return { statusByCase, verifiedFiles };
-}
-
 async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();
   const localMedia = resolveLocalBenchMedia(row.task);
@@ -205,9 +150,9 @@ async function measure(browser, row, voice, profile) {
     if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
     if (path.startsWith("local-bench-media/")) {
-      const clipName = path.slice("local-bench-media/".length);
-      const verified = localMedia.verifiedFiles.get(clipName);
-      if (verified) return route.fulfill({ path: verified, contentType: "video/mp4" });
+      const fileName = path.slice("local-bench-media/".length);
+      const verified = localMedia.verifiedFiles.get(fileName);
+      if (verified) return route.fulfill({ ...(verified.body ? { body: verified.body } : { path: verified.path }), contentType: verified.contentType });
       return route.abort();
     }
     if (/^fixture-cache\/[a-z0-9-]+\.bin$/.test(path)) return fixtureCache(route, dir, path);

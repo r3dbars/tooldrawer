@@ -3,7 +3,7 @@
 // comparison and its score records behave as the runner relies on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { surfaceMatrix, hostedSurfaces, hostedEditions, EDITION_SURFACES, SURFACES, localMcpNames, cliForWebTool, multiSurface, parityGaps, surfacesOf } from "../scripts/parity/inventory.mjs";
@@ -12,7 +12,7 @@ import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { canonicalJson, checkDefaultExport, compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
-import { buildInputs } from "../scripts/parity/inputs.mjs";
+import { buildInputs, PINNED_EXTERNAL_INPUTS, resolvePinnedExternalInput } from "../scripts/parity/inputs.mjs";
 import { checkDefault, checkPhotoPair, fingerprint, photosPass } from "../scripts/parity/photos.mjs";
 import upscaleReference from "../scripts/parity/upscale-reference.json" with { type: "json" };
 import { recordEnv, sameEncoderInput, watchEncoder } from "../scripts/parity/encoder.mjs";
@@ -691,4 +691,48 @@ test("output validators for find-moments, identify-speakers and remove-music cat
   assert.deepEqual(await removeMusicProblems(rmFile, { tool: "remove-music", bytes: rmBytes.length, sha256: sha256(rmBytes), sampleRate: 44100, channels: 2 }), []);
   writeFileSync(rmFile, Buffer.from(encodeStereoWav(new Float32Array(88200), new Float32Array(88200), 44100)));
   assert.match((await removeMusicProblems(rmFile)).join("; "), /silent/);
+});
+
+test("remove-music parity input uses a pinned saved external WAV and fails closed when missing or altered", async (t) => {
+  const inputsSrc = readFileSync(new URL("../scripts/parity/inputs.mjs", import.meta.url), "utf8");
+  assert.ok(!inputsSrc.includes("synthesizeMusicBedStereo"), "parity inputs.mjs must not synthesize music");
+
+  const pin = PINNED_EXTERNAL_INPUTS["remove-music.wav"];
+  assert.equal(pin.env, "TOOLDRAWER_PARITY_MEDIA_DIR");
+  assert.equal(pin.filename, "remove-music-44k.wav");
+  assert.match(pin.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(pin.bytes, 882044);
+  assert.equal(pin.sampleRate, 44100);
+  assert.equal(pin.channels, 2);
+
+  // Missing env var fails closed.
+  await assert.rejects(
+    resolvePinnedExternalInput("remove-music.wav", { env: {} }),
+    /Missing required external parity fixture for remove-music\.wav/,
+  );
+
+  // Missing file in configured directory fails closed.
+  const mediaDir = tmp();
+  t.after(() => {
+    rmSync(mediaDir, { recursive: true, force: true });
+  });
+  await assert.rejects(
+    resolvePinnedExternalInput("remove-music.wav", { env: { TOOLDRAWER_PARITY_MEDIA_DIR: mediaDir } }),
+    /Missing pinned parity fixture remove-music-44k\.wav/,
+  );
+
+  // Wrong byte length and wrong SHA-256 fail closed.
+  const badPath = join(mediaDir, "remove-music-44k.wav");
+  writeFileSync(badPath, Buffer.from("short"));
+  await assert.rejects(
+    resolvePinnedExternalInput("remove-music.wav", { env: { TOOLDRAWER_PARITY_MEDIA_DIR: mediaDir } }),
+    /Byte length mismatch/,
+  );
+
+  writeFileSync(badPath, Buffer.alloc(pin.bytes));
+  await assert.rejects(
+    buildInputs(["remove-music.wav"], mediaDir, { env: { TOOLDRAWER_PARITY_MEDIA_DIR: mediaDir } }),
+    /SHA-256 mismatch/,
+  );
+  assert.ok(!existsSync(join(mediaDir, "remove-music.wav")));
 });

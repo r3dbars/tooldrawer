@@ -5,10 +5,11 @@
 import { CLIP_SIZE, rankQueryMoments, rgbToClipTensor } from "/find-moments/core.js";
 import { SAMPLE_RATE as SPEAKER_SAMPLE_RATE } from "/identify-speakers/core.js";
 import { SCNET_SAMPLE_RATE } from "/remove-music/core.js";
-import { synthesizeMusicBedStereo } from "/remove-music/sample.js";
 import { decode, trimSilence } from "../tool-fixtures.mjs";
 import {
+  buildSavedStemCase,
   composeDialogue,
+  decodeStereoPcm16Wav,
   mixSpeechAndMusic,
   planMomentsTimeline,
   scoreDiarizationCase,
@@ -300,33 +301,72 @@ export const identifySpeakersScore = (reference, output) => scoreDiarizationCase
 
 // ---- Remove Background Music -----------------------------------------------------------------
 
+async function fetchStereoWav(url, expectedRate) {
+  const res = await fetch(url);
+  if (!res.ok) throw Error(`Missing verified local audio fixture ${url} (HTTP ${res.status})`);
+  return decodeStereoPcm16Wav(await res.arrayBuffer(), expectedRate);
+}
+
 export async function removeMusicCases() {
   const spec = await (await fetch("/references/remove-music.json")).json();
-  const { runnable, missingFixtures } = splitCases(spec);
+  const localMedia = globalThis.window?.benchLocalMedia ?? null;
+  const { runnable, missingFixtures } = splitCases(spec, { localMedia });
   const clipCache = new Map();
   const loadClip = async (clip) => {
     let pcm = clipCache.get(clip);
     if (!pcm) {
-      pcm = await decode(`/examples/speech/v1/${clip}.mp3`, SCNET_SAMPLE_RATE);
+      pcm = await decode(`/local-bench-media/${clip}.mp3`, SCNET_SAMPLE_RATE);
       clipCache.set(clip, pcm);
     }
     return pcm;
+  };
+  const wavCache = new Map();
+  const loadLocalWav = async (fileName, rate) => {
+    const key = `${fileName}@${rate}`;
+    let wav = wavCache.get(key);
+    if (!wav) {
+      wav = await fetchStereoWav("/local-bench-media/" + fileName, rate);
+      wavCache.set(key, wav);
+    }
+    return wav;
   };
 
   const out = [];
   for (const test of runnable) {
     const rate = test.sampleRate || SCNET_SAMPLE_RATE;
-    const bed = synthesizeMusicBedStereo(rate, test.durationSec);
-    const segments = [];
-    for (const seg of test.segments) {
-      const full = await loadClip(seg.clip);
-      const from = Math.max(0, Math.round(seg.fromSec * rate));
-      const to = Math.min(full.length, Math.round(seg.toSec * rate));
-      const trimmed = trimSilence(full.slice(from, to), rate);
-      segments.push({ atSec: seg.atSec, pcm: trimmed });
+    if (test.mixFile && test.voiceFile && test.musicFile) {
+      const [mix, voice, music] = await Promise.all([
+        loadLocalWav(test.mixFile, rate),
+        loadLocalWav(test.voiceFile, rate),
+        loadLocalWav(test.musicFile, rate),
+      ]);
+      const { input, reference } = buildSavedStemCase(test, { mix, voice, music });
+      out.push({ name: test.name, seed: test.seed, input, reference });
+    } else if (test.musicBedFile) {
+      const bed = await loadLocalWav(test.musicBedFile, rate);
+      const targetLen = Math.round((test.durationSec || bed.left.length / rate) * rate);
+      if (bed.left.length < targetLen) {
+        throw Error(`Saved music bed ${test.musicBedFile} is shorter than ${test.durationSec}s`);
+      }
+      const segments = [];
+      for (const seg of test.segments || []) {
+        const full = await loadClip(seg.clip);
+        const from = Math.max(0, Math.round(seg.fromSec * rate));
+        const to = Math.min(full.length, Math.round(seg.toSec * rate));
+        const trimmed = trimSilence(full.slice(from, to), rate);
+        segments.push({ atSec: seg.atSec, pcm: trimmed });
+      }
+      const { input, reference } = mixSpeechAndMusic(
+        test,
+        segments,
+        bed.left.subarray(0, targetLen),
+        bed.right.subarray(0, targetLen),
+        rate,
+      );
+      out.push({ name: test.name, seed: test.seed, input, reference });
+    } else {
+      throw Error(`Remove-music case ${test.name} has no pinned saved audio fixture`);
     }
-    const { input, reference } = mixSpeechAndMusic(test, segments, bed.mixL, bed.mixR, rate);
-    out.push({ name: test.name, seed: test.seed, input, reference });
   }
   out.missingFixtures = missingFixtures;
   return out;

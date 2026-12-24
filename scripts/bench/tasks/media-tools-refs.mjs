@@ -320,6 +320,118 @@ export function scoreDiarizationCase(reference, output, { collarSec = 0.25, step
 
 // ---- Remove Background Music -----------------------------------------------------------------
 
+// Pure-JS 16-bit stereo PCM WAV decoder (bit-exact across browser and Node, no resampling).
+// Fails closed on malformed headers, non-PCM encodings, wrong channel counts or sample rates.
+export function decodeStereoPcm16Wav(input, expectedRate = 44100) {
+  const bytes = input instanceof Uint8Array
+    ? input
+    : ArrayBuffer.isView(input)
+      ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+      : new Uint8Array(input);
+  if (bytes.byteLength < 44) throw Error("WAV buffer too short");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (off) => String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]);
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") throw Error("Invalid WAV header");
+
+  if (view.getUint32(4, true) + 8 !== bytes.byteLength) throw Error("Invalid RIFF length");
+  let fmt = null;
+  let dataStart = -1;
+  let dataSize = 0;
+  let off = 12;
+  while (off + 8 <= bytes.byteLength) {
+    const id = tag(off);
+    const sz = view.getUint32(off + 4, true);
+    const body = off + 8;
+    if (id === "fmt ") {
+      if (sz < 16 || body + 16 > bytes.byteLength) throw Error("Truncated WAV fmt chunk");
+      fmt = {
+        format: view.getUint16(body, true),
+        channels: view.getUint16(body + 2, true),
+        sampleRate: view.getUint32(body + 4, true),
+        bitsPerSample: view.getUint16(body + 14, true),
+      };
+    } else if (id === "data") {
+      dataStart = body;
+      if (sz % 4 || body + sz > bytes.byteLength) throw Error("Invalid stereo WAV data length");
+      dataSize = sz;
+      break;
+    }
+    off = body + sz + (sz & 1);
+  }
+  if (!fmt || dataStart < 0) throw Error("WAV missing fmt or data chunk");
+  if (fmt.format !== 1 || fmt.bitsPerSample !== 16) {
+    throw Error(`Expected 16-bit PCM WAV, got format ${fmt.format} / ${fmt.bitsPerSample}-bit`);
+  }
+  if (fmt.channels !== 2) throw Error(`Expected 2-channel stereo WAV, got ${fmt.channels} channel(s)`);
+  if (expectedRate && fmt.sampleRate !== expectedRate) {
+    throw Error(`Expected ${expectedRate} Hz WAV, got ${fmt.sampleRate} Hz`);
+  }
+  const frames = Math.floor(dataSize / 4);
+  if (!(frames > 0)) throw Error("Empty WAV data chunk");
+
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
+    const pos = dataStart + i * 4;
+    left[i] = view.getInt16(pos, true) / 32768;
+    right[i] = view.getInt16(pos + 2, true) / 32768;
+  }
+  return { left, right, sampleRate: fmt.sampleRate };
+}
+
+// Validate a pinned saved (mix, voice, music) stereo stem triple and build input + reference.
+// Verifies matching lengths, active speech/pause windows and mix == voice + music linearity.
+export function buildSavedStemCase(test, { mix, voice, music }) {
+  const sampleRate = mix?.sampleRate;
+  if (!(sampleRate > 0) || voice?.sampleRate !== sampleRate || music?.sampleRate !== sampleRate) {
+    throw Error(`Sample rate mismatch across saved stems for ${test?.name || "?"}`);
+  }
+  const n = mix.left?.length ?? 0;
+  if (!(n > 0) || mix.right?.length !== n || voice.left?.length !== n || voice.right?.length !== n ||
+      music.left?.length !== n || music.right?.length !== n) {
+    throw Error(`Length mismatch across saved stems for ${test?.name || "?"}`);
+  }
+  if (test.durationSec != null && n !== Math.round(test.durationSec * sampleRate)) {
+    throw Error(`Duration mismatch for ${test.name}`);
+  }
+  const toSampleWindows = (list, label) => {
+    if (!Array.isArray(list) || !list.length) throw Error(`Missing ${label} for ${test?.name || "?"}`);
+    return list.map(([t0, t1]) => {
+      const s0 = Math.round(Number(t0) * sampleRate);
+      const s1 = Math.round(Number(t1) * sampleRate);
+      if (!Number.isFinite(s0) || !Number.isFinite(s1) || s0 < 0 || s1 <= s0 || s1 > n) {
+        throw Error(`Out-of-bounds ${label} [${t0}, ${t1}] for ${test?.name || "?"}`);
+      }
+      return [s0, s1];
+    });
+  };
+  const speechWindows = toSampleWindows(test.speechWindowsSec, "speechWindowsSec");
+  const pauseWindows = toSampleWindows(test.pauseWindowsSec, "pauseWindowsSec");
+
+  let maxErr = 0;
+  for (let i = 0; i < n; i++) {
+    const eL = Math.abs(mix.left[i] - (voice.left[i] + music.left[i]));
+    const eR = Math.abs(mix.right[i] - (voice.right[i] + music.right[i]));
+    maxErr = Math.max(maxErr, eL, eR);
+  }
+  if (!(maxErr <= 1e-3)) {
+    throw Error(`Saved stem linearity check failed for ${test?.name || "?"}: max |mix - (voice + music)| = ${maxErr}`);
+  }
+
+  return {
+    input: { mixL: mix.left, mixR: mix.right, sampleRate },
+    reference: {
+      voiceL: voice.left,
+      voiceR: voice.right,
+      musicL: music.left,
+      musicR: music.right,
+      speechWindows,
+      pauseWindows,
+      sampleRate,
+    },
+  };
+}
+
 // Mix known stereo voice segments with an existing stereo music bed at a target speech-to-music SNR (dB).
 // Returns the mixture input and exact reference stems + speech/pause sample windows.
 export function mixSpeechAndMusic(test, segments, bedL, bedR, sampleRate = 44100) {

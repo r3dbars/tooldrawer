@@ -35,7 +35,14 @@ Image Upscaler runs on all five surfaces. The website makes a 4× PNG and the ot
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that names each of them: in `surfaces` to compare it, or in `leftOut` with the reason it cannot give the same result. `tests/parity.test.mjs` fails when one is missing, so a tool that gains a surface needs a case before `npm run check` passes.
 
-Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. The runner builds the inputs at run time (`scripts/parity/inputs.mjs`) except for one fixed synthetic PNG.
+Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. The runner builds the inputs at run time (`scripts/parity/inputs.mjs`) except for one fixed synthetic PNG and pinned saved audio inputs kept outside Git.
+
+For Remove Background Music, use the saved `remove-music-44k.wav` from the five-second parity probe. [The input loader](../scripts/parity/inputs.mjs) checks its length, SHA-256 and stereo 44.1 kHz PCM format before copying it unchanged. It searches `TOOLDRAWER_PARITY_MEDIA_DIR` first, then `TOOLDRAWER_BENCH_MEDIA_DIR`. A missing or changed recording stops the run.
+
+```sh
+export TOOLDRAWER_PARITY_MEDIA_DIR="$HOME/tooldrawer-lab/next-dec24/4/probe/in"
+QA_PORT=9371 npm run loop:slot -- run --owner parity-audio -- npm run parity -- --port 9371 --tools remove-music --no-scores
+```
 
 There are two sets of cases:
 
