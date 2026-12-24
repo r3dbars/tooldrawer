@@ -24,6 +24,7 @@ export const SPEECH = {
 };
 
 // The Edit Video sample's sound: two ums and one two-second pause between these lines.
+export const HIGHLIGHTS = "scene-changes.mp4";
 export const VIDEO = "weekly-update.mp4";
 const VIDEO_TEXT = "Quick update before Friday. The launch is still on track, but I need two more days for testing. Can we move the review to Tuesday?";
 
@@ -32,6 +33,7 @@ export const FACTS = {
   "noisy-call.wav": { text: SPEECH["voice-memo.wav"].text, leadSec: 1.0 },
   "kitchen-recording.wav": { text: SPEECH["kitchen-take.wav"].text, leadSec: 1.0 },
   "podcast-pauses.wav": { pauseSec: 3.0, pauses: 2 },
+  [HIGHLIGHTS]: { durationSec: 40 },
   [VIDEO]: { text: VIDEO_TEXT },
   "script.txt": { text: "Our bakery opens at seven every morning. Fresh bread is ready by eight." },
   "logo-small.png": { width: 160, height: 120 },
@@ -204,6 +206,28 @@ export function buildVideoFixture(dir) {
     throw error?.code === "ENOENT" ? Error("The video tasks need ffmpeg on PATH.") : error;
   } finally {
     for (const f of [wav, part]) rmSync(f, { force: true });
+  }
+  return file;
+}
+
+// Keep the short spoken sample intact for transcript, caption and query tasks.
+// Four distinct test patterns leave room for three peaks at least 8 s apart.
+export function buildHighlightsFixture(dir) {
+  const file = join(dir, HIGHLIGHTS);
+  if (existsSync(file)) return file;
+  mkdirSync(dir, { recursive: true });
+  const part = join(dir, ".scenes-" + process.pid + ".mp4");
+  const scenes = ["testsrc2", "rgbtestsrc", "smptebars", "testsrc"];
+  const seconds = FACTS[HIGHLIGHTS].durationSec / scenes.length;
+  const inputs = scenes.map((name, i) => `${name}=size=320x180:rate=8:duration=${seconds},format=yuv420p[v${i}]`);
+  const concat = scenes.map((_, i) => `[v${i}]`).join("") + `concat=n=${scenes.length}:v=1:a=0`;
+  try {
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i",
+      [...inputs, concat].join(";"),
+      "-threads", "1", "-c:v", "libx264", "-preset", "veryfast", part]);
+    renameSync(part, file);
+  } finally {
+    rmSync(part, { force: true });
   }
   return file;
 }

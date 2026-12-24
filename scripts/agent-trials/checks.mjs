@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
 import { CLI, FACTS, loadSharp } from "./fixtures.mjs";
+import { momentsCheck, speakersCheck, stemsCheck, qualifyExport } from "./media-checks.mjs";
 import { readWav } from "./wav.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -196,10 +197,36 @@ export async function runCheck(task, { work, before, answer, fixtures, cacheDir 
     }
     if (last.passed) break;
   }
-  return { ...last, detail: { ...last.detail, files: files.length } };
+  return qualifyExport(c, { ...last, detail: { ...last.detail, files: files.length } });
+}
+
+// Use a common rate for comparing 48 kHz fixtures with 44.1 kHz stems.
+// Average stereo channels. The default float downmix boosts dual mono by 3 dB.
+export function mono(path) {
+  const bytes = execFileSync("ffmpeg", ["-v", "error", "-xerror", "-f", "wav", "-i", path,
+    "-af", "pan=mono|c0<c0+c1", "-ar", "16000", "-f", "f32le", "-"], { maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "ignore"] });
+  return new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+}
+
+function streamHash(path, stream) {
+  return execFileSync("ffmpeg", ["-v", "error", "-i", path, "-map", stream, "-c", "copy", "-f", "hash", "-"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
 
 async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
+  if (["moments", "speakers", "stems"].includes(c.type)) {
+    const source = join(fixtures, c.fixture);
+    const kept = join(work, basename(c.fixture));
+    if (!existsSync(kept) || digest(kept) !== digest(source)) return { passed: false, detail: { reason: "original_changed" } };
+    if (c.type === "moments") return momentsCheck(JSON.parse(readFileSync(path, "utf8")), probe(source).duration, c);
+    if (c.type === "speakers") return speakersCheck(readFileSync(path, "utf8"), readWav(readFileSync(source)).durationSec, c);
+    if (c.music && !existsSync(join(work, c.music))) return { passed: false, detail: { reason: "missing_music" } };
+    const result = stemsCheck(mono(source), mono(path), c.music && mono(join(work, c.music)), Boolean(c.music));
+    if (!result.passed) return result;
+    const heard = cliJson(["transcribe", path, "--offline"], env);
+    const recall = heard.ok ? Math.min(...c.speech.map(key => wordRecall(FACTS.speech[key], heard.text || ""))) : 0;
+    return { passed: recall >= 0.7, detail: { ...result.detail, min_recall: +recall.toFixed(3) } };
+  }
   if (c.type === "transcript") {
     const recall = wordRecall(ref, readFileSync(path, "utf8"));
     return { passed: recall >= c.minRecall, detail: { recall: +recall.toFixed(3) } };
@@ -226,6 +253,10 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     // The person's own recording must still be there, unchanged.
     if (!existsSync(kept) || digest(kept) !== digest(source)) return { passed: false, detail: { reason: "original_changed" } };
     const before = probe(source), after = probe(path);
+    if (c.preservePicture) {
+      if (streamHash(source, "0:v:0") !== streamHash(path, "0:v:0")) return { passed: false, detail: { reason: "picture_changed" } };
+      if (streamHash(source, "0:a:0") === streamHash(path, "0:a:0")) return { passed: false, detail: { reason: "audio_unchanged" } };
+    }
     if (c.burnedCaptions) {
       // Same static synthetic background. Check for substantial changes in the
       // caption area across multiple frames, beyond compression noise.

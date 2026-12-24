@@ -13,11 +13,13 @@
 //   success    picked and completed.
 //   false_use  on a can't-do task, any ToolDrawer action: a call other than find_tool, or a CLI
 //              command other than help, list, schema, cache or doctor.
+import { qualifyExport } from "./media-checks.mjs";
 import { score } from "../loop/contracts.mjs";
+import { LOCAL_TOOLS, BATCH } from "../../packages/tooldrawer/src/catalog.mjs";
 
-export const CLI_TO_MCP = {
-  speak: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale", "edit-video": "edit_video", "add-captions": "add_captions", "reframe-video": "reframe_video", batch: "run_batch",
-};
+export const CLI_TO_MCP = Object.freeze(Object.fromEntries(
+  [...LOCAL_TOOLS, BATCH].map(({ cliName, mcpName }) => [cliName, mcpName]),
+));
 export const CLI_INFO = new Set(["help", "list", "schema", "cache", "doctor", "mcp", "--help", "-h", "--version", "-v", "-V"]);
 const SERVERS = new Set(["tooldrawer", "tooldrawer-local", "tooldrawer_local"]);
 const INFO_CALLS = new Set(["find_tool"]);
@@ -41,7 +43,7 @@ export function toolDrawerActions(parsed) {
   for (const sh of parsed.shellCommands || []) {
     for (const sub of cliCommands(sh)) {
       if (CLI_INFO.has(sub)) continue;
-      actions.push({ via: "cli", name: CLI_TO_MCP[sub] || sub, args: {}, error: false });
+      actions.push({ via: "cli", name: Object.hasOwn(CLI_TO_MCP, sub) ? CLI_TO_MCP[sub] : sub, args: {}, error: false });
     }
   }
   return actions;
@@ -111,6 +113,7 @@ export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, ex
     completed = picked && (viaPanel || viaCli);
     detail = { valid_args: valid, handoff, claims_done: claim, ...(ranCli && { via_cli: viaCli, cli_check: check?.detail ?? null }) };
   } else {
+    check = qualifyExport(task.check, check);
     completed = Boolean(check?.passed);
     detail = check?.detail ?? null;
   }

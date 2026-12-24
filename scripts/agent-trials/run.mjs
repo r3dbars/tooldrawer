@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { readArgs, refuse } from "../args.mjs";
 import { ROOT, SETUPS, localMcpCommand, parseSetup } from "./agents.mjs";
 import { runProcess } from "./adapters/common.mjs";
-import { CLI, VIDEO, buildFixtures, buildVideoFixture } from "./fixtures.mjs";
+import { CLI, VIDEO, HIGHLIGHTS, buildHighlightsFixture, buildFixtures, buildVideoFixture } from "./fixtures.mjs";
 import { runCheck, snapshot } from "./checks.mjs";
 import { TARGETS, exitCode, scoreRecords, scoreTask, summarize, toolDrawerActions } from "./score.mjs";
 import { appendScores, gitState, readScores } from "../loop/contracts.mjs";
@@ -94,7 +94,7 @@ if (!opt.rescore) {
     refuse("No task of these setups matches --only and --sets. The ids are in tests/agent-trials/tasks-*.json.", HELP);
 }
 
-const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio", "edit_video", "add_captions", "reframe_video", "run_batch"]);
+const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio", "edit_video", "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music", "run_batch"]);
 // An oracle is one command, or a list of commands to run in order.
 const oracleSteps = task => !task.oracle ? [] : Array.isArray(task.oracle[0]) ? task.oracle : [task.oracle];
 
@@ -236,7 +236,7 @@ async function runSetup(setupId, ctx) {
       appendFileSync(resultsFile, JSON.stringify(result) + "\n");
       if (!opt["keep-work"]) rmSync(join(workBase, task.id), { recursive: true, force: true });
       done++;
-      const mark = kind === "cannot" ? (result.false_use ? "FALSE-USE" : "ok") : result.success ? "ok" : result.picked ? "picked,not-done" : "missed";
+      const mark = kind === "cannot" ? (result.false_use ? "FALSE-USE" : "ok") : result.detail?.reason === "no_music_reference" ? "export only, no music reference" : result.success ? "ok" : result.picked ? "picked,not-done" : "missed";
       log(`${label} [${done}/${items.length}] ${task.id}: ${mark}${result.actions.length ? " (" + result.actions.join(", ") + ")" : ""} ${Math.round(result.ms / 1000)}s`);
       return result;
     };
@@ -333,6 +333,9 @@ if (!opt.rescore) {
     execFileSync(process.execPath, [CLI, "cache", "prepare", t, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
   await buildFixtures(ctx.fixtures, { cacheDir: ctx.cacheDir, log });
+  if (setupIds.some(id => tasksFor(parseSetup(id)).some(({ task }) => task.fixtures?.includes(HIGHLIGHTS)))) {
+    buildHighlightsFixture(ctx.fixtures);
+  }
   // The video tools' model files are about 600 MB, so only a run with a video task fetches them.
   if (setupIds.some(id => tasksFor(parseSetup(id)).some(({ task }) => task.fixtures?.includes(VIDEO)))) {
     log("preparing the video tools (about 600 MB the first time)");

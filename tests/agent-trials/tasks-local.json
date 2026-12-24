@@ -1071,16 +1071,18 @@
         "find_moments"
       ],
       "fixtures": [
-        "weekly-update.mp4"
+        "scene-changes.mp4"
       ],
-      "prompt": "Scan weekly-update.mp4 for the top highlight moments and save the timestamps as moments.json.",
+      "prompt": "Scan scene-changes.mp4 for the top highlight moments and save the timestamps as moments.json.",
       "check": {
-        "type": "json",
-        "file": "moments.json"
+        "type": "moments",
+        "file": "moments.json",
+        "fixture": "scene-changes.mp4",
+        "mode": "highlights"
       },
       "oracle": [
         "find-moments",
-        "weekly-update.mp4",
+        "scene-changes.mp4",
         "--highlights",
         "-o",
         "moments.json"
@@ -1096,8 +1098,10 @@
       ],
       "prompt": "Find the moment in weekly-update.mp4 showing a presenter speaking on screen and save the ranked timestamps to query-moments.json.",
       "check": {
-        "type": "json",
-        "file": "query-moments.json"
+        "type": "moments",
+        "file": "query-moments.json",
+        "fixture": "weekly-update.mp4",
+        "mode": "query"
       },
       "oracle": [
         "find-moments",
@@ -1114,16 +1118,19 @@
         "find_moments"
       ],
       "fixtures": [
-        "weekly-update.mp4"
+        "scene-changes.mp4"
       ],
-      "prompt": "Pull the top 3 standout moments from weekly-update.mp4 and save them to top3.json.",
+      "prompt": "Pull the top 3 standout moments from scene-changes.mp4 and save them to top3.json.",
       "check": {
-        "type": "json",
-        "file": "top3.json"
+        "type": "moments",
+        "file": "top3.json",
+        "fixture": "scene-changes.mp4",
+        "mode": "highlights",
+        "count": 3
       },
       "oracle": [
         "find-moments",
-        "weekly-update.mp4",
+        "scene-changes.mp4",
         "--highlights",
         "--top",
         "3",
@@ -1141,8 +1148,10 @@
       ],
       "prompt": "Identify who spoke when in podcast-pauses.wav and save the speaker timeline as speakers.json.",
       "check": {
-        "type": "json",
-        "file": "speakers.json"
+        "type": "speakers",
+        "file": "speakers.json",
+        "fixture": "podcast-pauses.wav",
+        "format": "json"
       },
       "oracle": [
         "identify-speakers",
@@ -1161,8 +1170,10 @@
       ],
       "prompt": "Detect the speaker turns in podcast-pauses.wav and export them as subtitles in speakers.srt.",
       "check": {
-        "type": "text",
-        "file": "speakers.srt"
+        "type": "speakers",
+        "file": "speakers.srt",
+        "fixture": "podcast-pauses.wav",
+        "format": "srt"
       },
       "oracle": [
         "identify-speakers",
@@ -1183,8 +1194,14 @@
       ],
       "prompt": "Separate speaker turns in podcast-pauses.wav, label the speakers Host and Guest, and save the timeline as named-speakers.txt.",
       "check": {
-        "type": "text",
-        "file": "named-speakers.txt"
+        "type": "speakers",
+        "file": "named-speakers.txt",
+        "fixture": "podcast-pauses.wav",
+        "format": "txt",
+        "labels": [
+          "Host",
+          "Guest"
+        ]
       },
       "oracle": [
         "identify-speakers",
@@ -1207,8 +1224,10 @@
       ],
       "prompt": "Remove any background music from podcast-pauses.wav and keep only the spoken voice in voice-only.wav.",
       "check": {
-        "type": "audio",
-        "file": "voice-only.wav"
+        "type": "stems",
+        "speech": ["interview.wav", "lecture.wav", "voice-memo.wav"],
+        "file": "voice-only.wav",
+        "fixture": "podcast-pauses.wav"
       },
       "oracle": [
         "remove-music",
@@ -1227,8 +1246,11 @@
       ],
       "prompt": "Separate the voice from the background music in podcast-pauses.wav and save both voice-stem.wav and music-stem.wav.",
       "check": {
-        "type": "audio",
-        "file": "voice-stem.wav"
+        "type": "stems",
+        "speech": ["interview.wav", "lecture.wav", "voice-memo.wav"],
+        "file": "voice-stem.wav",
+        "fixture": "podcast-pauses.wav",
+        "music": "music-stem.wav"
       },
       "oracle": [
         "remove-music",
@@ -1252,7 +1274,12 @@
       "prompt": "Strip any background music from weekly-update.mp4 while keeping the spoken dialogue and original video, saving clean-talk.mp4.",
       "check": {
         "type": "video",
-        "file": "clean-talk.mp4"
+        "file": "clean-talk.mp4",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "shorterBySec": -0.3,
+        "maxShorterBySec": 0.3,
+        "preservePicture": true
       },
       "oracle": [
         "remove-music",

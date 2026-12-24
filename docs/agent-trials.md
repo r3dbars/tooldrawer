@@ -114,6 +114,9 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 | `video` | The new file has picture and sound, is shorter by the asked amount, and the local transcriber still hears at least 85% of the script's content words. The original must be unchanged. When the task also asks for subtitles, the last cue must end before the edited video does, so an SRT of the original fails |
 | `subtitles` | Valid SRT or WebVTT timing lines, enough cues, and the expected words |
 | `cutout` | A PNG with 15–95% clear pixels and a solid subject; or, on white, opaque white corners and a subject; exact size or a tight crop when asked. The photo and transparent mug trials also require unchanged input, original dimensions and identical RGB at every fully opaque pixel |
+| `moments` | Ranked, distinct peaks lie within the source duration and match the requested mode and count. Highlights use a silent 40-second sequence of four synthetic patterns. The presenter query uses the short spoken sample. This checks the timeline format and bounds only. |
+| `speakers` | Ordered turns cover at least 40% of the recording with multiple labels and any requested names. The podcast has three voices. The check allows a third speaker and cannot verify identity. |
+| `stems` and music removal from video | Check the saved tracks, dialogue and original input. Video must retain the encoded picture and change the audio. Both fixtures lack a reference music track, so a valid export records `export_ok` and `no_music_reference`. It counts as incomplete in the standard trial rate. No separation quality is inferred. |
 | `clean` | The noise floor drops by at least 6 dB, the length stays within the tolerance, or the pauses shrink by the asked amount |
 | `upscale` | Width at least the asked multiple of the input, or the asked width; transparency kept when asked |
 | `answer` | The agent's reply holds the expected facts, such as the day of the meeting |
