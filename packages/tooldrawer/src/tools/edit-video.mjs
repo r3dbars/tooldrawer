@@ -103,7 +103,8 @@ const colors = { gold: "#ffdc41", mint: "#77ffbc", pink: "#ff98d1", sky: "#92e4f
 
 async function readSidecar(path, subtitles = false) {
   const { readFile, stat } = await import("node:fs/promises");
-  if ((await stat(path)).size > 4e6) throw inputError("Choose a review file under 4 MB.");
+  const maxReviewBytes = 4_000_000;
+  if ((await stat(path)).size > maxReviewBytes) throw inputError("Choose a review file up to 4 MB.");
   const raw = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
   if (subtitles && /\.(srt|vtt)$/i.test(path)) return subtitleWords(raw);
   try {

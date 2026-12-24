@@ -112,7 +112,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     const video = info.streams.find(s => s.codec_type === "video");
     const maxMinutes = tool === "edit-video" ? 5 : 30;
     if (!video || !(duration > 0 && duration <= maxMinutes * 60) || video.width > 4096 || video.height > 4096) {
-      throw inputError("Choose a video up to " + maxMinutes + " minutes and 4096 pixels per side.");
+      throw inputError("For FFmpeg, choose a video up to " + maxMinutes + " minutes and 4096 pixels per side.");
     }
     if (Math.abs(video.side_data_list?.find(s => s.rotation)?.rotation) % 180 === 90) {
       [video.width, video.height] = [video.height, video.width];

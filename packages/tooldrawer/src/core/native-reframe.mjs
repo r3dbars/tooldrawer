@@ -18,7 +18,7 @@ export async function inspectVideo(path, signal) {
   let { width, height } = video ?? {};
   const duration = Number(video?.duration) || Number(format.duration);
   if (!(width && height && duration > 0 && duration <= 1800 && Math.max(width, height) <= 4096))
-    throw inputError("Choose a video up to 30 minutes and 4096 pixels per side.");
+    throw inputError("For FFmpeg, choose a video up to 30 minutes and 4096 pixels per side.");
   if (Math.abs(video.side_data_list?.find(s => s.rotation)?.rotation) % 180 === 90) [width, height] = [height, width];
   const [n, d] = video.avg_frame_rate.split("/").map(Number);
   const fps = n / d >= 1 && n / d <= 60 ? n / d : 30;
