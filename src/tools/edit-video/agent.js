@@ -6,7 +6,7 @@
 // Keep the panel's files (edit-video.js, analyze.js, loads.js) out of here:
 // they bring the page and its reports with them.
 import { finishCaption } from "./caption-text.js";
-import { cueAt, paint, phrases, readWordTimes } from "./caption-paint.js";
+import { captionPosition, cueAt, paint, phrases, readWordTimes } from "./caption-paint.js";
 import { precisePieces } from "./cuts.js";
 import { createEdits } from "./edits.js";
 import { exportVideo, openVideo, protectScenes, speech } from "./media.js";
@@ -96,7 +96,7 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
     const words = timings ? readWordTimes(timings, length)
       : finishCaption((await analyze(pcm, step(HEARD, ANALYZED), true)).words, pcm);
     if (!words.length) throw plain("No speech found. Try a video with a clear voice.", "empty_input");
-    const cues = phrases(words);
+    const cues = phrases(words, captions);
     const scenes = captions.scenes ?? [];
     if (scenes.at(-1)?.end > length + 0.1) throw plain("The layout extends past this video.", "invalid_input");
     let index = 0;
@@ -104,7 +104,7 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
       while (index < scenes.length && scenes[index].end <= time) index++;
       const scene = scenes[index];
       const split = scene?.start <= time && scene.layout === "split";
-      paint(context, cueAt(cues, time, style), time, style, color, true, split ? 0.5 : undefined);
+      paint(context, cueAt(cues, time, style), time, style, color, true, captionPosition(captions.position, split), captions);
     };
     const { blob, mp4, length: durationSec } = await exportVideo(file, [[0, length]], {
       overlay,

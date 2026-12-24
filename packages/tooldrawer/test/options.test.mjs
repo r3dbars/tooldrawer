@@ -44,6 +44,7 @@ const SAMPLES = {
   query: "red basketball shoe", queries: ["red shoe", "cell phone"], imagePath: file, endSec: 60,
   exportClipsDir: dir, thumbnailsDir: dir, transcriptPath: file, speakerNames: ["Host", "Guest"],
   musicOutputPath: outputPath,
+  font: "Inter", textColor: "#FFFFFF", highlightColor: "#FFD700",
 };
 const sample = (key, field) => {
   const value = field.enum?.at(-1) ?? field.minimum ?? (field.type === "boolean" ? !field.default : SAMPLES[key]);

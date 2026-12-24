@@ -46,7 +46,8 @@ export function originUrl(modelKey, fileName) {
 export const MODEL_ORIGIN = "https://models.tooldrawer.app";
 // Reframe Video keeps its models in this folder of the cache (reframe-assets.mjs).
 export const REFRAME_FOLDER = "reframe-video";
-// Reframe Video keeps its cached ML scene/speaker analyses here (reframe-analysis-cache.mjs).
+// Derived speech and speaker analyses are cleared with the rest of the cache.
+export const CAPTION_FOLDER = "caption-analysis";
 export const REFRAME_ANALYSIS_FOLDER = "reframe-analysis";
 export const FIND_MOMENTS_FOLDER = "find-moments";
 export const FIND_MOMENTS_INDEX_FOLDER = "find-moments-index";
@@ -624,8 +625,13 @@ async function filesIn(cacheDir, manifests, { partial = false } = {}) {
   return files;
 }
 
-async function reframeAnalysisFiles(cacheDir) {
-  const analysisDir = join(cacheDir, REFRAME_ANALYSIS_FOLDER);
+async function analysisFiles(cacheDir) {
+  const groups = await Promise.all([REFRAME_ANALYSIS_FOLDER, CAPTION_FOLDER].map(folder => analysisIn(cacheDir, folder)));
+  return groups.flat();
+}
+
+async function analysisIn(cacheDir, folder) {
+  const analysisDir = join(cacheDir, folder);
   const analysisEntries = await readdir(analysisDir, { withFileTypes: true }).catch(e => {
     if (e.code === "ENOENT" || e.code === "ENOTDIR") return [];
     throw e;
@@ -636,7 +642,7 @@ async function reframeAnalysisFiles(cacheDir) {
     const fullPath = join(analysisDir, entry.name);
     try {
       const info = await lstat(fullPath);
-      if (info.isFile()) files.push({ name: `${REFRAME_ANALYSIS_FOLDER}/${entry.name}`, fullPath, bytes: info.size });
+      if (info.isFile()) files.push({ name: `${folder}/${entry.name}`, fullPath, bytes: info.size });
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
     }
@@ -669,7 +675,7 @@ export async function listCache() {
   const fallbackDirs = getFallbackCacheDirs();
   const [models, analysis, momentIndexes] = await Promise.all([
     modelFiles(cacheDir),
-    reframeAnalysisFiles(cacheDir),
+    analysisFiles(cacheDir),
     findMomentsIndexFiles(cacheDir),
   ]);
   const files = [
@@ -700,7 +706,7 @@ export async function clearCache() {
       if (e.code !== "ENOENT") throw e;
     }
   }
-  for (const file of [...await reframeAnalysisFiles(cacheDir), ...await findMomentsIndexFiles(cacheDir)]) {
+  for (const file of [...await analysisFiles(cacheDir), ...await findMomentsIndexFiles(cacheDir)]) {
     try {
       await unlink(file.fullPath);
       removedFiles++;

@@ -14,7 +14,7 @@ const FIELDS = {
     sampleRate: "number", characters: "number", cachedModel: "boolean",
   },
   transcribe: {
-    model: "string", durationSec: "number", segmentCount: "number", wordCount: "number",
+    analysisCached: "boolean", model: "string", durationSec: "number", segmentCount: "number", wordCount: "number",
   },
   cutout: {
     width: "number", height: "number", originalWidth: "number", originalHeight: "number", background: "string",
@@ -25,12 +25,13 @@ const FIELDS = {
     pauseCuts: "number", removedSec: "number", inputRmsDb: "number", outputRmsDb: "number",
   },
   upscale: { width: "number", height: "number", detail: "number" },
-  "add-captions": { durationSec: "number", wordCount: "number" },
+  "add-captions": { width: "number", height: "number", engine: "string", analysisCached: "boolean", durationSec: "number", wordCount: "number" },
   "edit-video": {
     originalDurationSec: "number", durationSec: "number", removedSec: "number",
     fillerCuts: "number", pauseCuts: "number", held: "number",
   },
   "reframe-video": {
+    engine: "string",
     width: "number", height: "number", originalWidth: "number", originalHeight: "number",
     durationSec: "number", shots: "number", speakerCuts: "number", layout: "string",
     wholePictureScenes: "number", sceneCount: "number", analysisCached: "boolean", analysisPath: "string", warning: "string",

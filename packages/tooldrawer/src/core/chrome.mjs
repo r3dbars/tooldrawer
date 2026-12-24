@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { existsSync } from "node:fs";
 import { IN_CHECKOUT, ToolError, unsupportedError } from "./errors.mjs";
 import { coded } from "./reasons.mjs";
@@ -33,11 +34,21 @@ export function chromeLaunchError(tool, cause) {
 }
 
 export async function loadChrome(tool, platform = process.platform, exists = existsSync) {
+  const executablePath = process.env.TOOLDRAWER_CHROME_PATH?.trim();
+  if (executablePath && (!isAbsolute(executablePath) || !exists(executablePath))) {
+    throw unsupportedError("Cannot find the configured browser.", "Set TOOLDRAWER_CHROME_PATH to an absolute Chrome or Chromium executable path.");
+  }
   // The pinned Playwright chrome channel has just this one path on Linux.
   // It creates two temporary folders before discovering a missing browser.
-  if (platform === "linux" && !exists("/opt/google/chrome/chrome")) throw missingChrome(tool, platform);
+  if (!executablePath && platform === "linux" && !exists("/opt/google/chrome/chrome")) throw missingChrome(tool, platform);
   try {
-    return (await import("playwright-core")).chromium;
+    const { chromium } = await import("playwright-core");
+    if (!executablePath) return chromium;
+    return {
+      launchPersistentContext(profile, { channel, ...options }) {
+        return chromium.launchPersistentContext(profile, { ...options, executablePath });
+      },
+    };
   } catch (cause) {
     const name = tool === "reframe-video" ? "video reframer" : "video editor";
     throw new ToolError(`The ${name} is not installed completely.`, {

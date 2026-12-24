@@ -18,6 +18,7 @@ const TOOL_NAMES = LOCAL_TOOLS.map((tool) => tool.cliName).join(", ");
 const COMMAND_ALIASES = new Map([
   ...[...LOCAL_TOOLS, BATCH].map((tool) => [tool.mcpName, tool.cliName]),
   ["-h", "help"], ["--help", "help"], ["-v", "version"], ["--version", "version"],
+  ["capabilities", "schema"],
 ]);
 
 const REMOVE_SERVER = `To disconnect an app, remove ${LOCAL_NAME} from its MCP settings and restart it.`;
@@ -215,6 +216,7 @@ function mainHelpText() {
     "  batch         Run one or more tools over files and folders, and resume where it stopped",
     "",
     "Utility & Agent Commands:",
+    "  capabilities  Show command schemas and supported file types as JSON",
     "  install       Add ToolDrawer to the AI apps on this computer",
     `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools plus run_batch)`,
     "  list          List all local tools, models, sizes, and example commands",
@@ -281,6 +283,8 @@ const COMMAND_HELP = {
     "  --format <fmt>       Output format: text | json | srt | vtt (default: from the",
     "                       --out file name, otherwise text). text is one paragraph",
     "                       without times; the others have them",
+    "  --word-timestamps    Time English words for add-captions (up to 30 minutes, save as .json)",
+    "  --no-cache           Skip reading and saving recognized words with --word-timestamps",
     "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON only to stdout. With --out it is a short receipt",
@@ -349,9 +353,19 @@ const COMMAND_HELP = {
 
   "add-captions": [
     "Usage: tooldrawer add-captions <file> [options]",
-    "Burn word-timed English captions into a new MP4 using desktop Chrome (up to 30 minutes).",
-    "If Chrome cannot start, FFmpeg and ffprobe can highlight words on MP4s up to 5",
-    "minutes without a layout or timing file.",
+    "Burn word-timed English captions into MP4, up to 30 minutes. Uses FFmpeg and ffprobe first.",
+    "  --config <file>      JSON style options using the same keys as local MCP",
+    "  --font <family>      Installed font family, --font-size <pixels> sets the size (8–256)",
+    "  --highlight-color <#RRGGBB>  Override preset accent, --text-color <#RRGGBB> for plain words",
+    "  --max-words <n>      Up to 12 words per phrase, --max-lines 1 or 2 (default 2)",
+    "  --safe-margin <n>    Horizontal inset per side, e.g. 10% or 0.1",
+    "  --preview-start <s>  Start of preview, with --preview-duration <s> (seconds, FFmpeg only)",
+    "  --position <name>    auto (default), top, center or bottom",
+    "  --transcript <file>  Timed JSON or SRT/VTT (word timing estimated within subtitle cues)",
+    "  --no-cache           Skip reading and saving recognized words",
+    "  --progress-json      Send progress as JSON lines on stderr",
+    "  --dry-run            Check paths, supplied timings and FFmpeg without rendering",
+    "  --format mp4         H.264 video with AAC audio when present",
     "  -o, --out <path>     Save as <name>-captioned.mp4 by default",
     "  --style <name>       highlight (default), karaoke, classic, stack, editorial, solo",
     "  --color <name>       gold (default), mint, pink, sky, white",
@@ -405,11 +419,8 @@ const COMMAND_HELP = {
     "that follows whoever is speaking. The length and sound stay the same, and so does",
     "the original file.",
     "",
-    "If Chrome cannot start, FFmpeg and ffprobe can fit the whole picture without",
-    "tracking on MP4s up to 5 minutes. Speaker tracking needs desktop Google Chrome",
-    "with H.264 encoding. Chrome on Linux can often copy",
-    "compatible AAC sound or save silent videos. Other audio may need an AAC encoder",
-    "on a Mac or Windows computer. Chrome runs in the background and opens no window.",
+    "Use FFmpeg with libx264 and AAC plus ffprobe for local speaker tracking.",
+    "Set TOOLDRAWER_VIDEO_ENGINE=chrome to use desktop Google Chrome instead.",
     "Check yours with `tooldrawer doctor`.",
     "The first run downloads about 23 MB of model files. The video is never uploaded.",
     "",
@@ -606,10 +617,10 @@ const COMMAND_HELP = {
     "       tooldrawer cache prepare <tool|all> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
     `Prepare one of: ${TOOL_NAMES}, or all.`,
     "edit-video downloads about 580 MB and reframe-video about 23 MB, so each first",
-    "checks that Chrome here can save an MP4 and stops if not. --skip-check saves the",
+    "checks for a supported MP4 encoder and stops if not. --skip-check saves the",
     "files anyway, for example to copy the cache to another computer.",
     "",
-    "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
+    "Inspect or clear local models, recognized words and scene analyses (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
   ].join("\n"),
 
@@ -619,8 +630,7 @@ const COMMAND_HELP = {
     "Check that this machine can run the local tools: Node version, OS and CPU,",
     "a writable model cache, free disk, verified model files per tool, the model",
     "host, and whether the site's /api/status pins the same models as this CLI.",
-    "For add-captions, edit-video and reframe-video it opens Chrome in the background and asks if it",
-    "can save an MP4.",
+    "Checks local FFmpeg encoders, ffprobe and canvas support, then tests the Chrome fallback.",
     "Read-only: it never downloads models or reads your files.",
     "",
     "Options:",
@@ -936,7 +946,8 @@ async function executeCli(args, io) {
         const { runDoctor, formatDoctor, resolveSite } = await import("./core/doctor.mjs");
         const { checkVideoSupport } = await import("./core/video-support.mjs");
         const site = resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
-        const report = await runDoctor({ checkVideo: checkVideoSupport, ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
+        const { nativeSupport } = await import("./core/native-support.mjs");
+        const report = await runDoctor({ checkNative: nativeSupport, checkVideo: checkVideoSupport, ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
         writeOut(jsonMode ? JSON.stringify(report) : formatDoctor(report));
         return report.exitCode;
       }
@@ -1169,6 +1180,7 @@ async function executeCli(args, io) {
             out: { type: "string", short: "o" },
             overwrite: { type: "boolean" },
             format: { type: "string" },
+            "word-timestamps": { type: "boolean" }, "no-cache": { type: "boolean" },
             "chunk-sec": { type: "string" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
@@ -1204,7 +1216,7 @@ async function executeCli(args, io) {
           outputPath: values.out,
           overwrite: Boolean(values.overwrite),
           format,
-          chunkSec,
+          chunkSec, wordTimestamps: values["word-timestamps"], cache: !values["no-cache"],
           offline: Boolean(values.offline),
           signal,
           onProgress,
@@ -1422,7 +1434,12 @@ async function executeCli(args, io) {
       case "add-captions": {
         const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
           out: { type: "string", short: "o" }, style: { type: "string" }, color: { type: "string" },
-          words: { type: "string" }, "layout-file": { type: "string" }, overwrite: { type: "boolean" }, offline: { type: "boolean" },
+          font: { type: "string" }, "font-size": { type: "string" }, "max-words": { type: "string" }, "max-lines": { type: "string" },
+          "highlight-color": { type: "string" }, "text-color": { type: "string" }, "safe-margin": { type: "string" },
+          config: { type: "string" }, "dry-run": { type: "boolean" }, format: { type: "string" },
+          "preview-start": { type: "string" }, "preview-duration": { type: "string" },
+          transcript: { type: "string" }, position: { type: "string" }, "no-cache": { type: "boolean" },
+          "progress-json": { type: "boolean" }, words: { type: "string" }, "layout-file": { type: "string" }, overwrite: { type: "boolean" }, offline: { type: "boolean" },
           json: { type: "boolean" }, full: { type: "boolean" },
           quiet: { type: "boolean", short: "q" }, help: { type: "boolean", short: "h" },
         } });
@@ -1440,13 +1457,37 @@ async function executeCli(args, io) {
           throw inputError(`Unknown caption color "${values.color}".`, `Choose one of: ${captionProps.color.enum.join(", ")}.`);
         }
         const { addCaptions } = await import("./tools/edit-video.mjs");
+        if (values.config !== undefined) {
+          const { captionConfig } = await import("./tools/edit-video.mjs");
+          const defaults = await captionConfig(values.config);
+          for (const [key, value] of Object.entries(defaults)) {
+            const flag = key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+            values[flag] ??= String(value);
+          }
+        }
+        if (values.words && values.transcript) throw inputError("Use either --words or --transcript.");
+        if (values.format !== undefined && values.format !== "mp4") throw inputError("Use --format mp4 for captioned video.");
+        if (values.position !== undefined && !captionProps.position.enum.includes(values.position)) throw inputError("Choose auto, top, center or bottom.");
+        const margin = values["safe-margin"];
+        if (margin !== undefined && !/^(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)%?$/.test(margin)) throw inputError("Use a margin such as 0.1 or 10%.");
+
         const caption = cancelled => addCaptions({
           inputPath: positionals[0], outputPath: values.out, style: values.style, color: values.color,
-          wordsPath: values.words, layoutPath: values["layout-file"], offline: Boolean(values.offline), overwrite: Boolean(values.overwrite), full: jsonMode && Boolean(values.full),
-          signal: cancelled, onProgress: createProgressLogger(msg => writeErr(msg, values.quiet), values.quiet),
+          dryRun: values["dry-run"], configPath: values.config,
+          previewStart: parseFiniteNumber(values["preview-start"], "--preview-start", captionProps.previewStart),
+          previewDuration: parseFiniteNumber(values["preview-duration"], "--preview-duration", captionProps.previewDuration),
+          font: values.font, fontSize: parseFiniteNumber(values["font-size"], "--font-size", captionProps.fontSize),
+          maxWords: parseFiniteNumber(values["max-words"], "--max-words", captionProps.maxWords),
+          maxLines: parseFiniteNumber(values["max-lines"], "--max-lines", captionProps.maxLines),
+          textColor: values["text-color"], highlightColor: values["highlight-color"],
+          safeMargin: margin?.endsWith("%") ? Number(margin.slice(0, -1)) / 100 : parseFiniteNumber(margin, "--safe-margin", captionProps.safeMargin),
+          position: values.position, cache: !values["no-cache"], wordsPath: values.words ?? values.transcript,
+          layoutPath: values["layout-file"], offline: Boolean(values.offline), overwrite: Boolean(values.overwrite), full: jsonMode && Boolean(values.full),
+          signal: cancelled, onProgress: values["progress-json"] ? event => writeErr(JSON.stringify(event), values.quiet) : createProgressLogger(msg => writeErr(msg, values.quiet), values.quiet),
         });
         const result = withoutBytes(await (signal ? caption(signal) : cancelOnSignal(caption)));
-        if (jsonMode) writeSaved("add-captions", result, values.full);
+        if (values["dry-run"]) writeOut(JSON.stringify({ ok: true, ...result }));
+        else if (jsonMode) writeSaved("add-captions", result, values.full);
         else writeOut(result.path);
         return EXIT_CODES.OK;
       }

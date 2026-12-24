@@ -15,7 +15,7 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-Version 0.10.0 includes eight website tools; this development build adds `find-moments`, `identify-speakers` and `remove-music` for eleven total. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Those three video commands need [Google Chrome](#clean-up-a-video). `find-moments`, `identify-speakers` and `remove-music` run directly in Node.js with ONNX Runtime (and ffmpeg for video or non-WAV audio). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
+Version 0.10.0 includes eight website tools; this development build adds `find-moments`, `identify-speakers` and `remove-music` for eleven total. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Captioning and speaker tracking prefer FFmpeg and ffprobe. `find-moments`, `identify-speakers` and `remove-music` run directly in Node.js with ONNX Runtime (and ffmpeg for video or non-WAV audio). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Version 0.10.0 includes eight website tools; this development build adds `find-m
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
 | `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
-| `add-captions` | `add_captions` | Cohere Transcribe 2 Nano in Chrome | ~547 MB shared with edit-video |
+| `add-captions` | `add_captions` | Cohere Transcribe 2 Nano locally | ~547 MB shared with edit-video |
 | `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB |
 | `find-moments` | `find_moments` | TinyCLIP-ViT-40M-32 (quantized ONNX) | ~61 MB gzip |
 | `identify-speakers` | `identify_speakers` | Nemotron-3-Diarization (Q4 ONNX) | ~75 MB gzip |
@@ -68,6 +68,18 @@ Check the limits in `purpose` too. A matching extension doesn't mean the file is
 
 For a full example of each output, error codes, cache settings and Docker, see the [CLI reference](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md).
 
+## Caption a video without Chrome
+
+Install FFmpeg with libx264, AAC and ffprobe. Check `tooldrawer doctor --offline --json` for `checks.video.native.captions`. For a single pass, run `tooldrawer add-captions in.mp4 -o out.mp4 --json`. For a review pass, edit the text of each timed entry in `words.json` before rendering.
+
+```sh
+tooldrawer transcribe in.mp4 --word-timestamps -o words.json --json
+tooldrawer add-captions in.mp4 --transcript words.json --preview-start 10 --preview-duration 5 -o sample.mp4
+tooldrawer add-captions in.mp4 --transcript words.json --style highlight --color gold -o out.mp4 --json
+```
+
+The local MCP tools use `wordTimestamps: true` on `transcribe` and `wordsPath` on `add_captions`. Both run on your device. English word timing downloads about 547 MB once and accepts up to 30 minutes. Recognized words are cached locally by default. Pass `--no-cache` or MCP `cache: false` to skip reading and saving them. A supplied transcript needs no model. For split-screen footage, pass the full reframe JSON with `--layout-file`. See `tooldrawer capabilities --json` for options.
+
 ## Clean up a video
 
 `edit-video` cuts filler words and shortens long pauses in an English video of someone talking, up to 30 minutes long. It saves a new MP4 and leaves the original alone. It needs Google Chrome with H.264 and AAC encoding on macOS or Windows. Chrome runs without opening a window. Large or HDR files may be resized or converted to standard color when re-encoded.
@@ -85,7 +97,7 @@ The command chooses the cuts. To pick which words go, use the [browser editor](h
 
 ## Make a wide video vertical
 
-`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It needs Chrome with H.264 encoding and tooldrawer 0.9.0 or later. Even without an AAC encoder, Chrome can copy compatible AAC sound or save a silent video. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
+`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. Use FFmpeg (libx264 and AAC) and ffprobe for browser-free speaker tracking, split screens and scene overrides. The first analysis downloads about 23 MB of verified models. Use `--analyze-only --json` to review the plan or `--mode fit` to skip tracking. Chrome remains available with `TOOLDRAWER_VIDEO_ENGINE=chrome`. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
 
 ```sh
 tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json

@@ -4,11 +4,11 @@ ToolDrawer in this checkout runs all eight website tools from a terminal or a lo
 
 ### Video in restricted terminals
 
-When Chrome cannot launch, version 0.10.0 tries FFmpeg and ffprobe on PATH for MP4 clips up to five minutes (maximum 4096 pixels per side). Set `TOOLDRAWER_VIDEO_ENGINE=ffmpeg` to select this path directly for supported jobs. It needs libx264 and AAC. For speech analysis it reuses the verified video model cache. Prepare the models first for offline use. The Chrome check in doctor still describes Chrome only.
+When Chrome cannot launch, ToolDrawer can use FFmpeg and ffprobe on PATH for editing clips up to five minutes or tracking speakers in videos up to 30 minutes (maximum 4096 pixels per side). Set `TOOLDRAWER_VIDEO_ENGINE=ffmpeg` to select this path directly for supported jobs. It needs libx264 and AAC. For speech analysis it reuses the verified video model cache. Prepare the models first for offline use. Run `tooldrawer doctor --offline --json` to check `checks.video.native` separately from Chrome.
 
 - `edit-video` uses the same speech and cut detection worker. Encoding and frame boundaries may differ.
-- `add-captions` supports highlight style with the selected color. Other styles, timing files and layout files still need Chrome.
-- `reframe-video` fits the whole picture in the frame with padding. It reports the absence of speaker tracking. Split layouts, overrides and analysis files still need Chrome.
+- `add-captions` prefers FFmpeg for MP4, MOV and WebM up to 30 minutes and 4096 pixels per side. It uses the same word grouping, six styles and layout rules as Chrome. The local renderer updates at word boundaries, without the browser’s pop animations. Use `TOOLDRAWER_VIDEO_ENGINE=chrome` for the browser runtime.
+- `reframe-video` and local MCP `reframe_video` prefer FFmpeg and Node for automatic tracking, split screens, scene overrides and saved analysis. ONNX Runtime runs the existing face, scene and active speaker models on the CPU. The native exporter samples at a constant frame rate, so variable-rate footage and camera cuts may differ from Chrome. Use `--mode fit` to keep the whole picture without models. Set `TOOLDRAWER_VIDEO_ENGINE=chrome` to use the browser implementation.
 
 Version 0.10.0 adds `add-captions` and local MCP `add_captions` after npm 0.9.0. Check `tooldrawer schema add-captions` before using it. An older copy lacks some commands:
 
@@ -344,11 +344,29 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 
 ## Burn captions into a vertical video
 
-Run `tooldrawer reframe-video input.mp4 -o vertical.mp4`, then `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o finished.mp4 --json`. Play the result to check the words and framing. Desktop Chrome must be able to encode H.264 and AAC. Audio and video are re-encoded.
+Run `tooldrawer reframe-video input.mp4 -o vertical.mp4`, then `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o finished.mp4 --json`. Play the result to check the words and framing. Both commands can run in Node with FFmpeg and ffprobe. A full native export copies compatible AAC audio and encodes other audio as AAC.
 
 For stacked speakers, save the reframe command’s `--json --full` output to `framing.json`. Pass `--layout-file framing.json` to Add Captions to center captions on the split. Local MCP accepts the same file as `layoutPath`. For manually chosen layouts, an ordered JSON array of non-overlapping `start`, `end` (seconds) and `layout` ranges also works.
 
 For a folder use `tooldrawer batch clips/ --steps reframe-video,add-captions -o results --json`. For one file, add `--full --json > review.json` to the caption command to keep timed words and SRT text. Correct the text and supply `--words review.json` with the same input timeline to skip recognition. Treat that file as private. Local MCP takes `inputPath`, optional `style`, `color`, `wordsPath`, `outputPath` and `full`.
+
+### Check words once and render several versions
+
+For an English recording of up to 30 minutes, save a version 1 transcript. Edit the text in the `words` array. Each entry has `text`, `start` and `end` in seconds on the source timeline. Keep start times in increasing order. Use the same source for the preview and the final export.
+
+```sh
+tooldrawer transcribe tall.mp4 --word-timestamps -o words.json --json
+tooldrawer add-captions tall.mp4 --transcript words.json --preview-start 12 --preview-duration 5 -o sample.mp4 --json
+tooldrawer add-captions tall.mp4 --transcript words.json --style karaoke --max-words 4 --highlight-color '#FFD700' -o final.mp4 --progress-json --json
+```
+
+Run `add-captions` with `--dry-run` to check paths, codecs and timing files without running recognition or publishing a video. Save common style options in a JSON file and pass `--config style.json`. Explicit command flags override the file. For example, `{"style":"highlight","maxWords":4,"highlightColor":"#FFD700","safeMargin":0.1}` leaves a 10% horizontal inset. The file accepts style options only.
+
+The preview range is in seconds. Preview exports re-encode sound and need FFmpeg. Recognition still covers the whole input on a cache miss. A supplied JSON transcript bypasses the model entirely. SRT and VTT also work with `--transcript` and estimate individual times by dividing each cue evenly. Use `--position top`, `center` or `bottom` for a fixed placement, or leave it on `auto` and provide a layout file for split scenes. Without a layout file, the FFmpeg path checks portrait footage for the dark divider drawn by Reframe Video and centers the captions there. This heuristic can miss other layouts. It does not detect faces.
+
+The local MCP equivalent uses `transcribe` with `wordTimestamps: true` and `outputPath` ending in .json, followed by `add_captions` with `wordsPath`. Get the complete argument schemas with `tooldrawer capabilities --json`. A normal receipt omits the spoken text. `--progress-json` on add-captions writes progress events to stderr with a fraction between 0 and 1.
+
+Word timing uses the same pinned speech model as Add Captions. By default the native runtime saves compressed recognized words under `caption-analysis` in the local model cache. This contains private speech. Use `--no-cache` or MCP `cache: false` to bypass reading and writing those entries. Supplied corrections stay out of the cache. `tooldrawer cache clear` removes both analyses and models. Use `TOOLDRAWER_CACHE_DIR` for a dedicated cache and `TMPDIR` for temporary frames on Unix.
 
 ## Local tools
 
@@ -576,7 +594,7 @@ Play the MP4 and listen across the cuts before you share it.
 
 Crops a wide video to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. The length and sound stay the same, and so does the original file. A video can be up to 30 minutes long.
 
-Use desktop Google Chrome with H.264 encoding. Even if `tooldrawer doctor` reports a missing AAC encoder, Reframe Video can copy compatible AAC audio or save a silent video. In that case `checks.video.canReframeAac` is true. Other sound formats may need Chrome on a Mac or Windows computer.
+Install FFmpeg with libx264 and AAC plus ffprobe for local speaker tracking without Chrome. Use `--analyze-only --json` to check speaker choices before rendering. Chrome with H.264 encoding remains available as a fallback.
 
 Prepare its models first (about 23 MB).
 

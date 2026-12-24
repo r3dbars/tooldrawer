@@ -99,7 +99,15 @@ describe("MCP calls", () => {
 
   it("reports a client cancellation without including its reason", async (t) => {
     const env = { ...process.env }, rows = [];
-    t.after(async () => { process.env = env; await reconnect(); });
+    // Keep Node's live environment object. Replacing it with a plain copy
+    // prevents a later fork from inheriting the mock download preload.
+    t.after(async () => {
+      for (const key of ["DO_NOT_TRACK", "TOOLDRAWER_DIAGNOSTICS"]) {
+        if (env[key] === undefined) delete process.env[key];
+        else process.env[key] = env[key];
+      }
+      await reconnect();
+    });
     delete process.env.DO_NOT_TRACK;
     process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
     t.mock.method(globalThis, "fetch", async (_, { body }) => {

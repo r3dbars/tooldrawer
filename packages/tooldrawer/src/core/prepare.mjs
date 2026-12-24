@@ -46,8 +46,7 @@ const isSaved = {
   "reframe-video": async () => (await reframeCacheStatus()).ready,
 };
 
-// The video tools' files are no use without a Chrome that can save the result.
-// Ask Chrome first, but only when something would download.
+// Check for a usable video engine before downloading models.
 async function checkBeforeDownload(tool, checkVideo, { offline, signal }) {
   if (!checkVideo || offline || await isSaved[tool]()) return;
   const { error } = await checkVideo({ signal, tool });

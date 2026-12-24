@@ -137,6 +137,7 @@ export async function runDoctor({
   globalInstall = isGlobalInstall(),
   timeoutMs = 5000,
   now = () => performance.now(),
+  checkNative = null,
   checkVideo = null, // checkVideoSupport from video-support.mjs. The command passes it.
 } = {}) {
   const problems = [];
@@ -180,10 +181,11 @@ export async function runDoctor({
   // failure: every other tool works without Chrome.
   const support = checkVideo ? await checkVideo() : null;
   const video = { status: !support ? "skipped" : support.error ? "warn" : "ok", chrome: support?.chrome ?? "unknown" };
+  if (checkNative) video.native = await checkNative();
   if (support?.canReframeAac) video.canReframeAac = true;
   // Why nothing is known: fixed words and numbers, see video-support.mjs.
   for (const key of ["reason", "ms", "chromeExit"]) if (support?.[key] !== undefined) video[key] = support[key];
-  if (support?.error) note("video", "warn", video.canReframeAac ? support.error.message : `${VIDEO_TOOLS}: ${support.error.message}`, support.error.hint);
+  if (support?.error) note("video", "warn", video.canReframeAac ? support.error.message : `${video.native?.captions ? "Chrome fallback" : VIDEO_TOOLS}: ${support.error.message}`, support.error.hint);
 
   // Verified model files per tool
   const tools = [];
@@ -237,7 +239,7 @@ export async function runDoctor({
     const mb = isVideo ? vMb : oMb;
     const sizeChecked = isVideo || isOrigin;
     note("models", "warn", `${t.tool}: ${sizeChecked ? t.found : t.verified} of ${t.files} model files ${sizeChecked ? "found" : "verified"} in the cache.`,
-      isVideo && support?.error && !(t.tool === "reframe-video" && video.canReframeAac) ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
+      isVideo && support?.error && !(t.tool === "add-captions" && video.native?.captions) && !(t.tool === "reframe-video" && (video.canReframeAac || video.native?.speakerTracking)) ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
         : `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now${sizeChecked ? ` (about ${mb} MB in all)` : ""}.`);
   }
 
@@ -342,9 +344,11 @@ export function formatDoctor(report) {
       : t.verified === null ? `${t.tool}: ${t.found} of ${t.files} model files found (hashes are checked when it runs)`
       : `${t.tool}: ${t.verified} of ${t.files} model files verified`));
   }
+  if (c.video.native?.speakerTracking) lines.push(line("ok", "Reframe Video can track speakers locally without Chrome."));
+  if (c.video.native?.captions) lines.push(line("ok", "Add Captions can use FFmpeg and ffprobe without Chrome."));
   lines.push(line(c.video.status, c.video.canReframeAac
     ? "Chrome lacks the AAC encoder for edit-video and add-captions. reframe-video can copy compatible AAC sound or save a silent video."
-    : `${VIDEO_TOOLS}: Google Chrome ${CHROME_TEXT[c.video.chrome]}`));
+    : `${c.video.native?.captions ? "Chrome fallback" : VIDEO_TOOLS}: Google Chrome ${CHROME_TEXT[c.video.chrome]}`));
   lines.push(line(c.network.status, c.network.status === "skipped" ? `Model host ${c.network.host}: skipped (--offline)`
     : `Model host ${c.network.host}${c.network.status === "ok" ? " reachable" : " unreachable"} (${c.network.ms} ms)`));
   lines.push(line(c.site.status, c.site.status === "skipped" ? `Site status: skipped (--offline)`

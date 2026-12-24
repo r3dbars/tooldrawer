@@ -486,6 +486,8 @@ export function createMcpServer({
           .enum(["json", "text", "srt", "vtt"])
           .optional()
           .describe("Format of the saved transcript: text, json, srt or vtt. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text."),
+        wordTimestamps: z.boolean().optional().describe("Save word timings in JSON for add_captions. English, up to 30 minutes, ~547 MB first use."),
+        cache: z.boolean().optional().describe("Reuse recognized words locally when wordTimestamps is enabled."),
         chunkSec: z
           .number()
           .min(5)
@@ -730,14 +732,25 @@ export function createMcpServer({
       title: "Add Captions",
       _meta: { "tooldrawer.app/composition": compositionFor("add-captions") },
       description: "Burn word-timed English captions into a new local MP4. Use it after reframe_video to highlight each spoken word. " +
-        "Use desktop Chrome with H.264/AAC for videos up to 30 minutes. The first call downloads about 547 MB unless wordsPath is supplied. " +
+        "Use FFmpeg and ffprobe or Chrome for videos up to 30 minutes. The first call downloads about 547 MB unless wordsPath is supplied. " +
         "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. " +
         "Writes <name>-captioned.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, duration and word count. Full results include the spoken words.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional().describe("Local MP4, MOV or WebM path."),
         outputPath: z.string().trim().min(1).optional().describe("Default path is <name>-captioned.mp4."),
         layoutPath: z.string().trim().min(1).optional().describe("Optional path to full Reframe Video JSON to center captions between stacked speakers."),
-        wordsPath: z.string().trim().min(1).optional().describe("Optional path to timed words JSON from the same timeline."),
+        previewStart: z.number().min(0).max(1800).optional().describe("Preview start in seconds, with previewDuration."),
+        previewDuration: z.number().min(0.01).max(1800).optional().describe("Render this many seconds with FFmpeg."),
+        font: z.string().max(64).optional().describe("Installed font family, for example Arial. Defaults to the preset font."),
+        fontSize: z.number().int().min(8).max(256).optional().describe("Font size in pixels, 8 to 256. Default scales with video size."),
+        maxWords: z.number().int().min(1).max(12).optional().describe("Maximum words per phrase, 1 to 12 (default 5)."),
+        maxLines: z.number().int().min(1).max(2).optional().describe("Maximum lines per phrase, 1 or 2 (default 2)."),
+        safeMargin: z.number().min(0).max(0.4).optional().describe("Horizontal inset on each side as a fraction of width."),
+        textColor: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional().describe("Plain word color as hex, for example #FFFFFF."),
+        highlightColor: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional().describe("Accent hex color such as #FFD700. Overrides color."),
+        position: z.enum(["auto", "top", "center", "bottom"]).optional().describe("Default auto uses supplied scenes or looks for stacked panels in portrait video with FFmpeg."),
+        cache: z.boolean().optional().describe("Reuse locally cached words with FFmpeg. Set false to skip reading and saving them."),
+        wordsPath: z.string().trim().min(1).optional().describe("Timed words JSON or SRT/VTT with estimated word times from the same timeline."),
         style: z.enum(["highlight", "karaoke", "classic", "stack", "editorial", "solo"]).optional().describe("Caption appearance (default highlight)."),
         color: z.enum(["gold", "mint", "pink", "sky", "white"]).optional().describe("Accent color (default gold)."),
         overwrite: z.boolean().optional().describe("Allow replacing an existing output file (default false)."),
@@ -752,7 +765,7 @@ export function createMcpServer({
     }, signal)),
   );
 
-  // reframe_video (wide to vertical in a headless Chrome)
+  // reframe_video (wide to vertical with local speaker tracking)
   const reframeOverrideSchema = z.strictObject({
     scene: z.number().int().min(1).optional()
       .describe("Scene number from scenes, counted before any override, with the same mode, size and autoSplit. Where a reply says null, use start and end instead."),
@@ -780,7 +793,7 @@ export function createMcpServer({
         "For how-to questions or missing input, call with {} for a free browser tool. " +
         "Use it for interviews, podcasts and calls up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from cache. " +
         "Not for trimming. For moments use find_moments. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
-        "Needs Google Chrome installed. The first call downloads ~23 MB once; the video is never uploaded. " +
+        "Uses FFmpeg and ffprobe or Chrome. The first call downloads ~23 MB once; the video is never uploaded. " +
         "The choice of speaker can be wrong. Watch the result and use full=true to see each scene. " +
         "Writes <name>-vertical.mp4 or outputPath (only replaces if overwrite is true) and returns path, size, counts, bytes and sha256. analyzeOnly=true returns scenes without saving; full=true adds them.",
       inputSchema: z.strictObject({
