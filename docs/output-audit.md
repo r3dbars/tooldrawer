@@ -34,3 +34,15 @@ Parity records relative comparisons and only some absolute fingerprints. The aud
 ## Adding a tool
 
 Import `outputRequirements()` from [the audit module](../scripts/proof/output-audit.mjs) to inspect catalog gaps during scaffolding. Register every supported surface and add cases for each result. Add a file validator for a new structured payload or file type before treating it as verified. Use `auditManifest(report, { commit, runId })` for diagnostics and `await auditRun(reportPath, { commit, runId })` for the full verdict. Run `node --test tests/output-audit.test.mjs` after building the UI. The tests deliberately damage evidence and check the specific reason each change fails.
+
+## Reopen a failed comparison
+
+A fresh parity run logs the private directory for each failed case. Use the checkout at the recorded commit and a [heavy-job slot](agent-loop.md#heavy-job-slots) for video. To check the exact saved files offline, run
+
+```sh
+node scripts/proof/output-audit.mjs --failure "$CASE_DIR"
+```
+
+Exit 0 and `intact: true` mean the artifacts reopened and the measurements replayed. **The original failure still stands.** This mode always reports `pass: false` and writes no scores. Exit 1 includes missing, damaged, undecodable or incomplete evidence. Input decoding requires local ffmpeg. Replay skips speech recognition and cannot reproduce a browser process failure. Checksums detect accidental damage and do not authenticate the source.
+
+Read `failure.json` for the original pair measurements, input or script, selected surfaces, run ID, commit, dirty flag, Node version, omitted files and a fresh-run command. For a fresh comparison, reserve a new QA_PORT and a heavy-job slot and use the recorded filters. This rebuilds the fixtures. Local edits from a dirty run are not archived. Keep the directory private.
