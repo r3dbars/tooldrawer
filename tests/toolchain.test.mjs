@@ -142,8 +142,11 @@ test("sharded unit tests place --test-shard before sorted file paths and partiti
   // Prove Node actually splits files across 1/2 and 2/2 with zero overlap or drops.
   writeFileSync(join(dir, "tests/a.test.mjs"), 'import test from "node:test"; test("only-a", () => { console.log("RAN:A"); });\n');
   writeFileSync(join(dir, "tests/b.test.mjs"), 'import test from "node:test"; test("only-b", () => { console.log("RAN:B"); });\n');
-  const r1 = spawnSync(process.execPath, unitTestArgs("1/2", { root: dir }), { cwd: dir, encoding: "utf8" });
-  const r2 = spawnSync(process.execPath, unitTestArgs("2/2", { root: dir }), { cwd: dir, encoding: "utf8" });
+  // Nested node --test needs its own runner, independent of this test process.
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const r1 = spawnSync(process.execPath, unitTestArgs("1/2", { root: dir }), { cwd: dir, env, encoding: "utf8" });
+  const r2 = spawnSync(process.execPath, unitTestArgs("2/2", { root: dir }), { cwd: dir, env, encoding: "utf8" });
   assert.equal(r1.status, 0, r1.stderr);
   assert.equal(r2.status, 0, r2.stderr);
   const ran1 = (r1.stdout + r1.stderr).match(/RAN:[AB]/g) ?? [];

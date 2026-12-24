@@ -77,7 +77,7 @@ test("local package workflow preserves full OS matrix, container check, cache sa
   assert.match(yml, /bash scripts\/container-npx-check\.sh/);
   assert.match(yml, /node scripts\/verify-local-package\.mjs/);
   // Never run two npm ci processes concurrently against the shared npm cache.
-  assert.doesNotMatch(yml, /npm ci[^\n]*&\s*$/m, "npm ci must not run concurrently against shared cache");
+  assert.doesNotMatch(yml, /npm ci[^\n]*[^&]&[ \t]*$/m, "npm ci must not run concurrently against shared cache");
   // edit-video-runtime cache keys must include scripts/edit-video-runtime.mjs and package-lock.json.
   const keys = [...yml.matchAll(/key:\s*(edit-video-runtime-[^\n]+)/g)].map(m => m[1]);
   assert.ok(keys.length >= 2, "local-package.yml caches edit-video-runtime");
