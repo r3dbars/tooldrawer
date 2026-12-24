@@ -68,6 +68,7 @@ const TIMERS = {
   "src/tools/engine.js": 1,
   "src/tools/inference.js": 2,
   "src/tools/reframe-video/loads.js": 1,
+  "src/tools/worker-load.js": 1,
   "src/tools/sound.js": 2,
 };
 const SPREADS = /\.\.\.(?:modelLabels\(|LABELS_OF[[.]|WORKFLOW_LABELS\[|DENOISE_LABELS\b|labels\b)/;
