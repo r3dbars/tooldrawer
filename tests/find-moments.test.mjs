@@ -4,16 +4,21 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AUDIO_RMS_RATE,
   CLIP_BOS_ID,
   CLIP_EOS_ID,
   CLIP_MAX_LEN,
   CLIP_MEAN,
   CLIP_STD,
+  DEFAULT_TOP,
   adaptiveFps,
+  audioRmsHalfWindow,
+  audioRmsSampleWindows,
   averageEmbeddings,
   clampFps,
   cosineSim,
   createClipTokenizer,
+  defaultHighlightMinGap,
   formatChapters,
   formatMomentsCsv,
   formatTimestamp,
@@ -22,6 +27,7 @@ import {
   rankHighlightMoments,
   rankQueryMoments,
   rgbToClipTensor,
+  sampleTimestamps,
 } from "../src/tools/find-moments/core.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -375,6 +381,65 @@ test("createMomentsWorker disposes per-call input/output tensors without disposi
   const perCallTensors = created.slice(3);
   assert.ok(perCallTensors.length >= 6);
   assert.ok(perCallTensors.every((t) => t.disposed), "All per-call tensors must be disposed");
+});
+
+test("DEFAULT_TOP, defaultHighlightMinGap, sampleTimestamps, and audioRmsSampleWindows stay aligned across runtimes", () => {
+  assert.equal(DEFAULT_TOP, 5);
+  assert.equal(AUDIO_RMS_RATE, 16000);
+
+  // Short videos (<24s) tighten min gap so 3-scene clips return multiple highlights; >=24s keeps 8s / 5%.
+  assert.equal(defaultHighlightMinGap(9), 2.5);
+  assert.equal(defaultHighlightMinGap(12), 3);
+  assert.equal(defaultHighlightMinGap(20), 5);
+  assert.equal(defaultHighlightMinGap(24), 8);
+  assert.equal(defaultHighlightMinGap(100), 8);
+  assert.equal(defaultHighlightMinGap(300), 15);
+
+  // 9s 3-scene clip returns 3 highlights by default, while explicit top and minGapSec overrides still work.
+  const sA = l2Normalize([1, 0, 0, 0]);
+  const sB = l2Normalize([0, 1, 0, 0]);
+  const sC = l2Normalize([0, 0, 1, 0]);
+  const shortFrames = [
+    { t: 0.5, embedding: sA, audioRms: 0.052 },
+    { t: 1.5, embedding: sA, audioRms: 0.036 },
+    { t: 2.5, embedding: sA, audioRms: 0.050 },
+    { t: 3.5, embedding: sB, audioRms: 0.035 },
+    { t: 4.5, embedding: sB, audioRms: 0.075 },
+    { t: 5.5, embedding: sB, audioRms: 0.023 },
+    { t: 6.5, embedding: sC, audioRms: 0.057 },
+    { t: 7.5, embedding: sC, audioRms: 0.041 },
+    { t: 8.5, embedding: sC, audioRms: 0.014 },
+  ];
+  const shortDefault = rankHighlightMoments(shortFrames, { durationSec: 9 });
+  assert.equal(shortDefault.length, 3);
+  assert.deepEqual(shortDefault.map((m) => m.peakSec).sort((a, b) => a - b), [0.5, 3.5, 6.5]);
+
+  const explicitGap = rankHighlightMoments(shortFrames, { durationSec: 9, minGapSec: 8 });
+  assert.equal(explicitGap.length, 1);
+
+  const explicitTop = rankHighlightMoments(shortFrames, { durationSec: 9, top: 2 });
+  assert.equal(explicitTop.length, 2);
+
+  // Canonical frame-sampling timestamps match across full videos, fractional durations, short clips, and sub-windows.
+  assert.deepEqual(sampleTimestamps(9, 1), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5]);
+  assert.deepEqual(sampleTimestamps(9, 0.5), [1, 3, 5, 7]);
+  assert.deepEqual(sampleTimestamps(9.52, 1), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5]);
+  assert.deepEqual(sampleTimestamps(9.56, 1), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5]);
+  assert.deepEqual(sampleTimestamps(0.4, 1), [0.2]);
+  assert.deepEqual(sampleTimestamps(60, 0.5, { startSec: 10, endSec: 20 }), [11, 13, 15, 17, 19]);
+
+  // Audio RMS sample windows share the exact same half-window, offset, and bounds.
+  assert.equal(audioRmsHalfWindow(1), 0.5);
+  assert.equal(audioRmsHalfWindow(0.5), 0.25);
+  assert.equal(audioRmsHalfWindow(0.2), 0.25);
+  assert.deepEqual(
+    audioRmsSampleWindows([0.5, 1.5], 1, 16000, { maxSamples: 24000 }),
+    [[0, 16000], [16000, 24000]],
+  );
+  assert.deepEqual(
+    audioRmsSampleWindows([10.5, 11.5], 1, 16000, { offsetSec: 10 }),
+    [[0, 16000], [16000, 32000]],
+  );
 });
 
 test("core.js is byte-for-byte synced with packages/tooldrawer and no default exports exist", () => {

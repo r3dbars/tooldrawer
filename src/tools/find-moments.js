@@ -19,12 +19,14 @@ import { formatTime } from "../ui/components/clock.js";
 import { control, firstValue, reportError } from "../ui/metrics.js";
 import {
   CLIP_SIZE,
+  DEFAULT_TOP,
   adaptiveFps,
   formatChapters,
   formatTimestamp,
   rankHighlightMoments,
   rankQueryMoments,
   rgbToClipTensor,
+  sampleTimestamps,
 } from "./find-moments/core.js";
 import {
   captureFramePng,
@@ -99,6 +101,8 @@ export async function runFindMoments(ctx, files) {
   clipCanvas.width = CLIP_SIZE;
   clipCanvas.height = CLIP_SIZE;
   const clipCtx = clipCanvas.getContext("2d", { willReadFrequently: true });
+  clipCtx.imageSmoothingEnabled = true;
+  clipCtx.imageSmoothingQuality = "high";
 
   const thumbCanvas = document.createElement("canvas");
   thumbCanvas.width = THUMB_W;
@@ -119,11 +123,7 @@ export async function runFindMoments(ctx, files) {
     duration = meta.duration;
     sampledFps = adaptiveFps(duration);
     const step = 1 / sampledFps;
-    const timestamps = [];
-    for (let t = Math.min(step * 0.5, duration * 0.25); t < duration - 0.05; t += step) {
-      timestamps.push(Math.round(t * 100) / 100);
-    }
-    if (!timestamps.length) timestamps.push(Math.max(0, duration * 0.5));
+    const timestamps = sampleTimestamps(duration, sampledFps);
 
     const audioPromise = tryDecodeAudioRms(file, timestamps, step, signal);
 
@@ -220,7 +220,7 @@ export async function runFindMoments(ctx, files) {
   function rankCurrentMoments() {
     if (state.mode === "query" && state.lastQueryEmbed) {
       return rankQueryMoments(frames, state.lastQueryEmbed, {
-        top: 6,
+        top: DEFAULT_TOP,
         padSec: state.padSec,
         minScore: 0.16,
         durationSec: duration,
@@ -231,7 +231,7 @@ export async function runFindMoments(ctx, files) {
     }
     if (state.mode === "image" && state.lastQueryEmbed) {
       return rankQueryMoments(frames, state.lastQueryEmbed, {
-        top: 6,
+        top: DEFAULT_TOP,
         padSec: state.padSec,
         minScore: 0.35,
         durationSec: duration,
@@ -240,10 +240,9 @@ export async function runFindMoments(ctx, files) {
       });
     }
     return rankHighlightMoments(frames, {
-      top: 6,
+      top: DEFAULT_TOP,
       padSec: state.padSec,
       durationSec: duration,
-      ...(duration < 24 ? { minGapSec: Math.max(2.5, duration / 4) } : {}),
     });
   }
 
