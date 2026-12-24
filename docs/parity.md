@@ -135,3 +135,11 @@ On December 21, 2026, on 15 synthesized recordings whose sentence times are know
 Parity is one of the release's required checks (`requiredChecks()` in `scripts/loop/release-scores.mjs`). The candidate needs all three totals from one clean, full run. `npm run score:candidate` runs parity when those totals are missing. Filtered runs and `--compare-only` store totals under `parity.partial` for diagnosis. The run totals (`pairs_matched`, `pairs_mismatched`, `pairs_failed`) are gated, so a pair that stops matching fails the release; the per-tool `parity.<tool>` records stay in history for `npm run score -- compare`.
 
 `npm run score:seed` has a `parity` part that runs the commit's own `npm run parity -- --port <port>`. A commit from before parity has no `scripts/parity/run.mjs`: the seed leaves the part out without failing, and the gate then shows the candidate's parity keys as new, not missing. `tests/release-candidate.test.mjs` covers seeding. `tests/release-scores.test.mjs` verifies that a mismatch in the candidate's first parity run still fails.
+
+## Failed comparisons
+
+Before scratch cleanup, fresh runs save failed cases in `~/.local/share/tooldrawer-loop/parity-failures/`. Each numbered directory holds one case with its input, saved results, default exports, metadata and [offline replay instructions](output-audit.md#reopen-a-failed-comparison). If a surface run fails without an identified case, the runner attempts to preserve the selected cases. A comparison exception preserves the case being read and still throws.
+
+Only known built-in fixtures are archived automatically. Use `--retain-external` only with permission to retain outside media and its derivatives. The pinned Remove Background Music fixture requires this opt-in. As before, `--keep` explicitly keeps **all** scratch media including outside inputs until the port is reused. `--compare-only` does not create archives.
+
+Eight slots hold at most 96 MiB each, including the manifest. The runner logs missing or oversized files and warns when full. It never evicts earlier evidence. Ask the storage owner to move reviewed slots before another run. Successful runs clean up as usual.

@@ -1,10 +1,12 @@
 // Usage: node scripts/proof/output-audit.mjs --report <report.json> --commit <full SHA> --run-id <QA run id>
+//   --failure <case directory>   check a failure archive instead (diagnostics only)
 // Audit one saved parity run offline against this checkout. Keep out/ beside the report.
 // Prints JSON. Exit 0 for complete evidence, 1 for gaps, 2 for invalid arguments or unreadable JSON.
 // No inference, network, score writes or wall-clock expiry. See docs/output-audit.md.
-import { lstat, readFile, readdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { execFile } from "node:child_process";
+import { lstat, readFile, readdir, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { isMain, readArgs, refuse } from "../args.mjs";
@@ -184,12 +186,7 @@ async function usable(c, file, bytes) {
   }
 }
 
-// Never take a path from the report. Check every entry before the parity reader can
-// silently overwrite one result with another, follow a symlink or ignore a stray file.
-async function inspectDirectory(c, dir, run, normal = false) {
-  const { start, end, issues, seen } = run;
-  const label = c.id + (normal ? " default" : "");
-  if (!(await lstat(dir)).isDirectory()) throw Error();
+function expectedFiles(c) {
   const saves = new Set(), sidecars = new Set();
   const ext = "." + extensions[c.output];
   for (const s of c.surfaces) {
@@ -201,6 +198,16 @@ async function inspectDirectory(c, dir, run, normal = false) {
     saves.add("web-default.png");
     sidecars.add("web-default.meta.json");
   }
+  return { saves, sidecars, ext };
+}
+
+// Never take a path from the report. Check every entry before the parity reader can
+// silently overwrite one result with another, follow a symlink or ignore a stray file.
+async function inspectDirectory(c, dir, run, normal = false) {
+  const { start, end, issues, seen } = run;
+  const label = c.id + (normal ? " default" : "");
+  if (!(await lstat(dir)).isDirectory()) throw Error();
+  const { saves, sidecars, ext } = expectedFiles(c);
   const names = await readdir(dir);
   const defaults = c.softwareReference && !normal;
   const expected = [...saves, ...sidecars, ...(defaults ? ["default"] : [])];
@@ -295,9 +302,123 @@ export async function auditRun(file, expected) {
   return { pass: !issues.length && replayedCases === result.cases, ...result, replayedCases };
 }
 
+// Reserve one directory atomically per failure. Never evict someone else's evidence.
+const maxBytes = 96 * 1024 * 1024;
+async function reserve(root) {
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  if (!(await lstat(root)).isDirectory()) throw Error("invalid archive root");
+  for (let slot = 1; slot <= 8; slot++) {
+    const dir = join(root, String(slot));
+    try { await mkdir(dir, { mode: 0o700 }); return dir; }
+    catch (e) { if (e.code !== "EEXIST") throw e; }
+  }
+  throw Error("all eight archive slots full");
+}
+
+function evidenceFiles(c) {
+  const files = [];
+  if (c.input.file) files.push("in/" + c.input.file);
+  if (c.input.file === "edit-video.mp4") files.push("in/edit-video.json");
+  const { saves, sidecars } = expectedFiles(c);
+  for (const prefix of c.softwareReference ? ["out/", "out/default/"] : ["out/"])
+    for (const name of [...saves, ...sidecars]) files.push(prefix + name);
+  return files;
+}
+
+// Paths come only from the checked-in case, including on replay.
+async function regularBytes(base, name, remaining) {
+  base = resolve(base);
+  const file = join(base, name);
+  if (!file.startsWith(base + sep)) throw Error();
+  for (let d = dirname(file); d !== base; d = dirname(d))
+    if (!(await lstat(d)).isDirectory()) throw Error();
+  const stat = await lstat(file);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > remaining) throw Error();
+  const bytes = await readFile(file);
+  if (bytes.length !== stat.size) throw Error();
+  return bytes;
+}
+
+export async function saveFailure(root, source, c, report, reason) {
+  const dir = await reserve(root);
+  const { at, commit, dirty, run_id, port } = report;
+  const row = report.cases.find(r => r.id === c.id);
+  const files = {}, omitted = [];
+  let remaining = maxBytes - 1024 * 1024 - 64;
+  for (const name of evidenceFiles(c)) {
+    const path = name.replace(/^out\//, "out/" + c.id + "/");
+    try {
+      const bytes = await regularBytes(source, path, remaining);
+      remaining -= bytes.length;
+      const dest = join(dir, name);
+      await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
+      await writeFile(dest, bytes, { flag: "wx", mode: 0o600 });
+      files[name] = { bytes: bytes.length, sha256: sha256(bytes) };
+    } catch { omitted.push(name); }
+  }
+  const repro = "npm run parity -- --port $QA_PORT --no-scores --keep --tools " + c.tool +
+    " --variants " + c.variant + " --surfaces " + c.surfaces.join(",");
+  const manifest = JSON.stringify({ at, commit, dirty, run_id, port, reason, node: process.version,
+    id: c.id, surfaces: c.surfaces, input: c.input, row, files, omitted, repro }, null, 2);
+  if (Buffer.byteLength(manifest) > 1024 * 1024) throw Error("manifest too large");
+  await writeFile(join(dir, "failure.json"), manifest, { flag: "wx", mode: 0o600 });
+  await writeFile(join(dir, "failure.sha256"), sha256(manifest), { flag: "wx", mode: 0o600 });
+  return { dir, omitted };
+}
+
+export async function auditFailure(directory) {
+  const dir = resolve(directory), issues = [];
+  try {
+    if (!(await lstat(dir)).isDirectory()) throw Error();
+    const manifest = await regularBytes(dir, "failure.json", 1024 * 1024);
+    if (sha256(manifest) !== (await regularBytes(dir, "failure.sha256", 64)).toString()) throw Error();
+    const m = JSON.parse(manifest);
+    const spec = Object.values(VARIANTS).flatMap(Object.values).find(x => x.id === m.id);
+    if (!spec || !sha(m.commit) || !validQaRun(m.run_id) || !isDeepStrictEqual(spec.input, m.input) ||
+        !Array.isArray(m.surfaces) || m.surfaces.length < 2 ||
+        !isDeepStrictEqual(spec.surfaces.filter(s => m.surfaces.includes(s)), m.surfaces)) throw Error();
+    const c = { ...spec, surfaces: m.surfaces };
+    let remaining = maxBytes;
+    for (const name of evidenceFiles(c)) {
+      try {
+        const bytes = await regularBytes(dir, name, remaining);
+        remaining -= bytes.length;
+        if (!bytes.length || bytes.length !== m.files[name]?.bytes || sha256(bytes) !== m.files[name].sha256) throw Error();
+        if (name === "in/edit-video.json") JSON.parse(bytes);
+      } catch { issues.push("missing or damaged " + name); }
+    }
+    if (!issues.length && c.input.file) {
+      try {
+        await promisify(execFile)("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+          "-i", join(dir, "in", c.input.file), "-f", "null", "-"], { timeout: 60000 });
+      } catch { issues.push("input decode failed or ffmpeg unavailable"); }
+    }
+    const out = join(dir, "out");
+    if (!issues.length) await inspectDirectory(c, out, { issues, start: 0, end: Infinity, seen: new Map() });
+    if (!issues.length) {
+      const replay = await compareCase(c, out);
+      if (replay.ran.length !== c.surfaces.length || replay.photos?.webDefault?.error ||
+          Object.values(replay.defaults ?? {}).some(d => d.reason === "missing video")) issues.push("unreadable output");
+      // The original failure is expected. Compare measurements without rerunning recognition.
+      for (const pair of m.row.pairs) delete pair.fields.heard_wer;
+      const fields = row => row.pairs.map(({ pair, fields }) => ({ pair, fields }));
+      if (!isDeepStrictEqual(fields(replay), fields(m.row)) || !isDeepStrictEqual(replay.photos, m.row.photos) ||
+          !isDeepStrictEqual(replay.defaults, m.row.defaults)) issues.push("measurements changed");
+    }
+  } catch { issues.push("unreadable failure evidence"); }
+  return { pass: false, intact: !issues.length, issues };
+}
+
 if (isMain(import.meta)) {
   const string = { type: "string" };
-  const { report, commit, "run-id": runId } = readArgs(null, import.meta, { report: string, commit: string, "run-id": string });
+  const { report, commit, "run-id": runId, failure } = readArgs(null, import.meta,
+    { report: string, commit: string, "run-id": string, failure: string });
+  if (failure && !report && !commit && !runId) {
+    const result = await auditFailure(failure);
+    console.log(JSON.stringify(result, null, 2));
+    process.exit(result.intact ? 0 : 1);
+  }
+  if (failure) refuse("Use --failure alone.", import.meta);
   if (!report || !sha(commit) || !validQaRun(runId)) refuse("Expected --report, --commit and --run-id.", import.meta);
   try {
     const result = await auditRun(report, { commit, runId });

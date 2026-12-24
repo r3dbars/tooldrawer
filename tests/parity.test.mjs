@@ -533,7 +533,9 @@ test("a failed browser run still reports, and a run of nothing is refused", asyn
   t.after(() => rmSync(new URL("../dist/parity-9399", import.meta.url), { recursive: true, force: true }));
   const run = async (args, runner) => {
     const said = [], records = [];
-    const code = await main(["--port", "9399", ...args], { log: s => said.push(s), write: (_, r) => records.push(...r), run: runner });
+    const archive = tmp();
+    t.after(() => rmSync(archive, { recursive: true, force: true }));
+    const code = await main(["--port", "9399", ...args], { archive, log: s => said.push(s), write: (_, r) => records.push(...r), run: runner });
     return { code, said: said.join(""), records };
   };
   // The browser run fails before any surface saves a file.

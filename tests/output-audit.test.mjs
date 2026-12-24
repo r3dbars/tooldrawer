@@ -2,11 +2,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFile, cp, mkdir, mkdtemp, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { auditManifest, auditRun, outputRequirements } from "../scripts/proof/output-audit.mjs";
+import { auditFailure, auditManifest, auditRun, outputRequirements, saveFailure } from "../scripts/proof/output-audit.mjs";
 import { PARITY_CASES, VARIANTS, pairsOf } from "../scripts/parity/cases.mjs";
 import { compareCase } from "../scripts/parity/compare.mjs";
 import { surfaceMatrix, surfacesOf } from "../scripts/parity/inventory.mjs";
@@ -178,4 +178,70 @@ test("CLI distinguishes evidence gaps from bad arguments and unreadable reports"
   assert.equal(JSON.parse(result.stdout).replayedCases, 1);
   await writeFile(file, "{");
   assert.equal(run(...args).status, 2);
+});
+
+test("parity keeps a failed pair across recovery, detects damage and excludes outside fixtures", async t => {
+  const { main } = await import("../scripts/parity/run.mjs");
+  const scratch = await mkdtemp(join(tmpdir(), "failure-test-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const archive = join(scratch, "archive"), saved = join(archive, "1");
+  const run = async (changed, external = false) => main(["--port", "57914", "--no-scores",
+    "--tools", external ? "remove-music" : "transcribe", "--variants", external ? "first" : "second",
+    "--surfaces", "cli,local-mcp"], {
+    scratch, archive, log: () => {},
+    async run({ cases: [c] }, { dir }) {
+      const out = join(dir, "out", c.id);
+      await mkdir(out, { recursive: true });
+      await mkdir(join(dir, "in"), { recursive: true });
+      if (external) return true;
+      await copyFile("public/examples/speech/v1/af_heart-radio.mp3", join(dir, "in", c.input.file));
+      await writeFile(join(out, "cli.txt"), "The boat leaves at noon.");
+      await writeFile(join(out, "local-mcp.txt"), changed ? "The boat leaves at nine." : "The boat leaves at noon.");
+      return false;
+    },
+  });
+  assert.equal(await run(true), 1);
+  assert.equal(await run(false), 0);
+  assert.equal(await run(true, true), 1);
+  assert.deepEqual(await readdir(archive), ["1"]);
+  assert.deepEqual(await readdir(join(scratch, "parity-57914")), ["report.json"]);
+  const original = await auditFailure(saved);
+  assert.equal(original.pass, false);
+  for (let i = 2; i <= 8; i++) await mkdir(join(archive, String(i)));
+  await assert.rejects(saveFailure(archive, scratch, PARITY_CASES.cutout, reportFor()), /slots full/);
+  assert.equal(await run(true), 1);
+  assert.deepEqual(await auditFailure(saved), original);
+  if (!spawnSync("ffmpeg", ["-version"]).error) assert.deepEqual(original.issues, []);
+  else assert.deepEqual(original.issues, ["input decode failed or ffmpeg unavailable"]);
+  await writeFile(join(saved, "out/cli.txt"), "The boat leaves at nine.");
+  await rename(join(saved, "in/recording.mp3"), join(saved, "removed.mp3"));
+  assert.deepEqual((await auditFailure(saved)).issues, [
+    "missing or damaged in/recording.mp3", "missing or damaged out/cli.txt",
+  ]);
+  await writeFile(join(saved, "failure.json"), "{}");
+  assert.deepEqual((await auditFailure(saved)).issues, ["unreadable failure evidence"]);
+});
+
+test("caption archives include normal and software exports, encoder records and edit marks only", async t => {
+  const source = await mkdtemp(join(tmpdir(), "caption-test-"));
+  t.after(() => rm(source, { recursive: true, force: true }));
+  const c = { ...PARITY_CASES["add-captions"], surfaces: ["web", "cli"] };
+  const files = ["in/edit-video.mp4", "in/edit-video.json"];
+  for (const sub of ["", "default/"]) {
+    for (const name of ["web.mp4", "web.meta.json", "web.encoder.json", "cli.mp4", "cli.encoder.json"])
+      files.push("out/" + sub + name);
+  }
+  for (const name of files) {
+    const dest = join(source, name.replace("out/", "out/add-captions/"));
+    await mkdir(dirname(dest), { recursive: true });
+    if (name.endsWith(".mp4")) await copyFile("public/examples/story.mp4", dest);
+    else await writeFile(dest, "{}");
+  }
+  await writeFile(join(source, "out/add-captions/unrelated.txt"), "ignore");
+  const { dir, omitted } = await saveFailure(join(source, "archive"), source, c, reportFor(), "comparison threw");
+  assert.deepEqual(omitted, []);
+  const manifest = JSON.parse(await readFile(join(dir, "failure.json")));
+  assert.deepEqual(Object.keys(manifest.files).sort(), files.sort());
+  assert.deepEqual(await readFile(join(dir, "out/default/web.mp4")), await readFile("public/examples/story.mp4"));
+  assert.equal((await auditFailure(dir)).intact, false);
 });
