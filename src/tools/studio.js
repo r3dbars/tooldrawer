@@ -183,7 +183,7 @@ export function mountDrawer(tool, options) {
       ctl("studio.cancel");
       stop();
       // Cancel hides itself. Keep keyboard focus on the next step.
-      (retry.hidden ? hero : retry).focus({preventScroll:true});
+      (retry.hidden ? (face.hidden ? resultFocus() || clear : hero) : retry).focus({preventScroll:true});
     }),
     retry = button("Retry", null),
     clear = button("Start over", clean ? () => {
@@ -293,33 +293,59 @@ export function mountDrawer(tool, options) {
     if (!unsaved?.()) return go();
     ask(action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.", go);
   }
+  const resultFocus = () => body.querySelector(clean ? ".round" : "[data-focus-result]");
+  function disposeResult() {
+    unsaved = null;
+    for (const f of disposers.splice(0)) f();
+    for (const url of urls.splice(0)) URL.revokeObjectURL(url);
+    body.querySelectorAll("video,audio").forEach((m) => {
+      m.pause?.();
+      m.removeAttribute("src");
+      m.load?.();
+    });
+  }
   function reset() {
     container.querySelector(".td-feedback")?.remove();
     job?.abort();
-    job = retry.onclick = unsaved = null;
-    for (const f of disposers) f();
-    disposers = [];
-    for (const url of urls) URL.revokeObjectURL(url);
-    urls = [];
-    body.querySelectorAll("video,audio").forEach((m) => {
-      m.pause();
-      m.removeAttribute("src");
-      m.load();
-    });
+    job = retry.onclick = null;
+    disposeResult();
     face.hidden = false;
     body.replaceChildren();
     fileName.textContent = "";
     notice.textContent = "";
     view();
   }
-  async function run(work, source = "step", inputs) {
+  async function run(work, source = "step", inputs, { replacing = false, previousFileName = "" } = {}) {
     if (job) return;
     container.querySelector(".td-feedback")?.remove();
+    const opening = source !== "step";
+    if (!opening) retry.onclick = null;
     const finish = begin(tool.id, source, inputs),
       quality = outcome("quality", tool.id);
     const local = (job = new AbortController()),
-      signal = local.signal,
-      start = urls.length;
+      signal = local.signal;
+    // Keep a completed result and its resources intact until a replacement commits.
+    let committed = !replacing,
+      urlStart = urls.length,
+      disposerStart = disposers.length,
+      stagedUnsaved;
+    const stagedUrls = [], stagedDisposers = [];
+    const disposeStaged = () => {
+      for (const f of stagedDisposers.splice(0)) f();
+      for (const url of stagedUrls.splice(0)) URL.revokeObjectURL(url);
+      stagedUnsaved = undefined;
+    };
+    const commitReplacement = () => {
+      if (committed) return;
+      committed = true;
+      disposeResult();
+      urlStart = urls.length;
+      disposerStart = disposers.length;
+      urls.push(...stagedUrls.splice(0));
+      disposers.push(...stagedDisposers.splice(0));
+      unsaved = stagedUnsaved ?? null;
+      stagedUnsaved = undefined;
+    };
     // For an export made inside a step, finish processing before asking
     // whether to save it. The host may confirm or decline later.
     const stepComplete = () => finish("step_complete", { warm: ctx.warm });
@@ -328,7 +354,14 @@ export function mountDrawer(tool, options) {
     signal.onabort = () => {
       meter?.reset();
       finish("cancelled");
-      for (const url of urls.splice(start)) URL.revokeObjectURL(url);
+      if (!committed) {
+        disposeStaged();
+        fileName.textContent = previousFileName;
+        return;
+      }
+      if (opening) unsaved = null;
+      for (const f of disposers.splice(disposerStart)) f();
+      for (const url of urls.splice(urlStart)) URL.revokeObjectURL(url);
     };
     const ctx = {
       ...options,
@@ -336,7 +369,7 @@ export function mountDrawer(tool, options) {
       tool,
       body,
       signal,
-      run,
+      run: (next, nextSource, nextInputs) => run(next, nextSource, nextInputs),
       exportReady: stepComplete,
       measure(check, items, issues = 0) {
         const n = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 1e6;
@@ -346,16 +379,19 @@ export function mountDrawer(tool, options) {
       // `check` says whether the result holds edits that Start over or
       // another file would lose.
       guard(check) {
-        if (!signal.aborted) unsaved = check;
+        if (signal.aborted) return;
+        if (committed) unsaved = check;
+        else stagedUnsaved = check;
       },
       cleanup(f) {
         if (signal.aborted) f();
-        else disposers.push(f);
+        else if (committed) disposers.push(f);
+        else stagedDisposers.push(f);
       },
       url(blob) {
         signal.throwIfAborted();
         const url = URL.createObjectURL(blob);
-        urls.push(url);
+        (committed ? urls : stagedUrls).push(url);
         return url;
       },
       status(message, fraction, transfer, singlePassUnits) {
@@ -373,12 +409,13 @@ export function mountDrawer(tool, options) {
       show(...nodes) {
         signal.throwIfAborted();
         const present = () => {
+          commitReplacement();
           face.hidden = true;
           body.replaceChildren(...nodes);
           valueShown(ctx);
         };
-        // Keep the intake in place through the final tick.
-        if (meter) presentResult = present;
+        // Keep the intake (or previous result during replacement) in place until ready.
+        if (meter || replacing) presentResult = present;
         else present();
       },
     };
@@ -400,7 +437,7 @@ export function mountDrawer(tool, options) {
         signal.throwIfAborted();
       }
       if (presentResult) presentResult();
-      else valueShown(ctx);
+      else if (opening) valueShown(ctx);
       retry.onclick = null;
       notice.textContent = "";
       stepComplete();
@@ -420,12 +457,13 @@ export function mountDrawer(tool, options) {
         if (signal.aborted || job !== local) return;
         const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
           (videoTool && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message));
+        const beforeResult = opening && (replacing ? !committed : !face.hidden);
         try {
           // The tool may have reported it already, at a more specific stage.
           if (!wasReported(e)) {
             const stage = blocked ? "run"
               : e?.name === "EncodingError" ? "input_decode"
-              : !face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name) ? "input_read"
+              : beforeResult && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name) ? "input_read"
               : failedImport ? "network"
               : "run";
             reportError(stage, e, { tool: tool.id });
@@ -435,7 +473,7 @@ export function mountDrawer(tool, options) {
         // page knows one; else whether a result had been shown.
         const reached = runReached(tool.id);
         finish(blocked ? "blocked" : timedOut ? "timeout" : "failed",
-          {stage: reached && reached !== "work" ? reached : face.hidden ? "work" : "load", warm:ctx.warm}, e);
+          {stage: reached && reached !== "work" ? reached : beforeResult ? "load" : "work", warm:ctx.warm}, e);
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
@@ -444,10 +482,10 @@ export function mountDrawer(tool, options) {
         else if (e?.name === "EncodingError") {
           notice.textContent = e.message;
           retry.onclick = () => hero.click();
-        } else if (!face.hidden && (e?.code === "too_large" || e?.code === "unsupported_format")) {
+        } else if (beforeResult && (e?.code === "too_large" || e?.code === "unsupported_format")) {
           notice.textContent = e.message;
           retry.onclick = null;
-        } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
+        } else if (beforeResult && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
         else if (failedImport)
           notice.textContent = "Could not load this tool. Check your connection, then choose Retry.";
@@ -462,14 +500,14 @@ export function mountDrawer(tool, options) {
         // A background frame also reports body as active. Focusing its result
         // would pull the visitor back to a panel they already scrolled past.
         if (done && !container.hidden && document.hasFocus() && document.activeElement === document.body)
-          body.querySelector(clean ? ".round" : "[data-focus-result]")?.focus({preventScroll:true});
+          resultFocus()?.focus({preventScroll:true});
       }
     }
   }
   // Time to first value: a drawer's first rendered result. Never throws.
   const valueShown = (ctx) => firstValue(tool.id, "first_result", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
   // via: how the files arrived when the caller knows (drop, paste, other).
-  const acceptFiles = (files, { sample, again, via } = {}) => {
+  const openFiles = (files, { sample, again, via, confirmed } = {}) => {
     if (!canOpen()) return;
     if (typeof __SITE_BUILD__ !== "undefined" && tool.id in downloadMB && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
@@ -477,15 +515,25 @@ export function mountDrawer(tool, options) {
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
     if (clean && face.hidden && !job)
       return warn("Choose Start over before opening another file.");
-    if (unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
-      reset();
-      acceptFiles(files, { sample, again, via });
+    if (!confirmed && unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
+      openFiles(files, { sample, again, via, confirmed: true });
     });
-    if (job || face.hidden) reset();
+    if (job) {
+      const active = job;
+      job = null;
+      active.abort();
+    }
+    const replacing = face.hidden;
+    const previousFileName = replacing ? fileName.textContent : "";
+    if (!replacing) {
+      disposeResult();
+      notice.textContent = "";
+    } else {
+      body.querySelectorAll("video,audio").forEach((m) => m.pause?.());
+    }
     retry.onclick = null;
     retry.onclick = () => {
-      if (face.hidden) reset();
-      acceptFiles(files, { sample, again: true, via });
+      openFiles(files, { sample, again: true, via });
     };
     inputGiven(tool.id, sample ? "sample" : via || "file", { keep: again });
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
@@ -524,8 +572,9 @@ export function mountDrawer(tool, options) {
       retry: again || undefined,
       files: sample ? undefined : Math.min(files.length, 1000),
       mb: sample ? undefined : Math.min(10000, Math.ceil(files.reduce((n, f) => n + f.size, 0) / 1e6)),
-    });
+    }, { replacing, previousFileName });
   };
+  const acceptFiles = (files, { sample, again, via } = {}) => openFiles(files, { sample, again, via });
   const sample = button("Try a sample", () => {
     ctl("studio.sample");
     acceptFiles([], { sample: true });
