@@ -376,6 +376,7 @@ export function installPcmFallbackPlayer(ctx, player, pcm16k, sampleRate = SAMPL
   let audioBuffer = null;
   let source = null;
   let playing = false;
+  let wantPlay = false;
   let ended = false;
   let offset = 0;
   let startCtxTime = 0;
@@ -434,11 +435,14 @@ export function installPcmFallbackPlayer(ctx, player, pcm16k, sampleRate = SAMPL
       if (myGen !== gen || !playing || disposed) return;
       stopNode();
       playing = false;
+      wantPlay = false;
       offset = duration;
       ended = true;
       fire("pause");
       fire("ended");
-      audioCtx?.suspend?.().catch?.(() => {});
+      if (myGen === gen && !disposed && audioCtx && audioCtx.state !== "closed") {
+        audioCtx.suspend?.().catch?.(() => {});
+      }
     };
     node.start(syncTime, startAt);
     source = node;
@@ -457,28 +461,52 @@ export function installPcmFallbackPlayer(ctx, player, pcm16k, sampleRate = SAMPL
     } catch (err) {
       return Promise.reject(err);
     }
+    wantPlay = true;
     const myGen = ++gen;
     const resuming =
       audioCtx.state !== "running" && typeof audioCtx.resume === "function"
         ? Promise.resolve(audioCtx.resume())
         : Promise.resolve();
-    return resuming.then(() => {
-      if (myGen !== gen || disposed) return;
-      playing = true;
-      startNode(myGen);
-      fire("play");
-      fire("playing");
-    });
+    return resuming.then(
+      () => {
+        if (myGen !== gen || disposed || !audioCtx || audioCtx.state === "closed") {
+          if (myGen === gen) wantPlay = false;
+          if (!wantPlay && !playing && !disposed && audioCtx && audioCtx.state === "running") {
+            audioCtx.suspend?.().catch?.(() => {});
+          }
+          return;
+        }
+        playing = true;
+        startNode(myGen);
+        fire("play");
+        if (myGen === gen && !disposed) fire("playing");
+      },
+      (err) => {
+        if (myGen === gen) wantPlay = false;
+        if (myGen !== gen || disposed) return;
+        throw err;
+      },
+    );
   };
 
   const pause = () => {
-    if (!playing) return;
+    // Always bump generation even when !playing so an in-flight audioCtx.resume()
+    // promise from play() cannot start playback after Pause was clicked.
+    wantPlay = false;
+    const myGen = ++gen;
+    if (!playing) {
+      if (!disposed && audioCtx && audioCtx.state !== "closed") {
+        audioCtx.suspend?.().catch?.(() => {});
+      }
+      return;
+    }
     offset = currentTime();
-    gen++;
     stopNode();
     playing = false;
     fire("pause");
-    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch?.(() => {});
+    if (myGen === gen && !disposed && audioCtx && audioCtx.state !== "closed") {
+      audioCtx.suspend?.().catch?.(() => {});
+    }
   };
 
   const seek = (t) => {
@@ -490,10 +518,14 @@ export function installPcmFallbackPlayer(ctx, player, pcm16k, sampleRate = SAMPL
       stopNode();
       if (offset >= duration) {
         playing = false;
+        wantPlay = false;
         ended = true;
         fire("seeked");
         fire("pause");
         fire("ended");
+        if (myGen === gen && !disposed && audioCtx && audioCtx.state !== "closed") {
+          audioCtx.suspend?.().catch?.(() => {});
+        }
         return;
       }
       startNode(myGen);
@@ -537,6 +569,7 @@ export function installPcmFallbackPlayer(ctx, player, pcm16k, sampleRate = SAMPL
 
   ctx?.cleanup?.(() => {
     disposed = true;
+    wantPlay = false;
     gen++;
     stopNode();
     playing = false;

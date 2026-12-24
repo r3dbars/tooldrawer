@@ -16,7 +16,7 @@ import { runCli } from "../src/cli.mjs";
 import { prepareReframeModels, reframeCacheStatus, reframeModel, reframeModels } from "../src/core/reframe-assets.mjs";
 import { createMcpServer } from "../src/mcp-server.mjs";
 import { suggestCommand } from "../src/suggest.mjs";
-import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo } from "../src/tools/reframe-video.mjs";
+import { checkReframeFacts, insidePage, launchError, pageError, reframeVideo, resultNotice } from "../src/tools/reframe-video.mjs";
 
 const SCENES = [
   { scene: 1, start: 0, end: 4, layout: "follow", speaker: "left", people: [{ id: "s0p1", side: "left", speaking: true }], why: "speaker" },
@@ -60,6 +60,47 @@ describe("reframe-video command", () => {
     assert.equal(findTool("reframe_video"), findTool("reframe-video"));
     assert.equal(findTool("reframe-video").id, "reframe-video");
     assert.equal(suggestCommand("reframe video"), "reframe-video");
+  });
+
+  it("documents every reframe-video warning meaning in catalog and CLI schema without duplicate-key loss", async () => {
+    let stdout = "";
+    const code = await runCli(["schema", "reframe-video"], {
+      stdout: { write: (chunk) => { stdout += chunk; } },
+      stderr: { write() {} },
+    });
+    assert.equal(code, 0);
+    const cliSchema = JSON.parse(stdout);
+    const catalogWarning = findTool("reframe-video").jsonSchema.output.properties.warning;
+    assert.deepEqual(cliSchema.output.properties.warning, catalogWarning);
+    assert.equal(catalogWarning?.type, "string");
+    const desc = catalogWarning.description;
+    assert.match(desc, /before sharing/i);
+    assert.match(desc, /speaker check failed/i);
+    assert.match(desc, /largest face/i);
+    assert.match(desc, /whole picture/i);
+    assert.match(desc, /picture froze/i);
+    assert.match(desc, /--analysis-out/);
+
+    const props = findTool("reframe-video").jsonSchema.output.properties;
+    const cases = [
+      {
+        input: { speakerChecked: false, speakerCheckedTo: 120, fallbacks: [{ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" }] },
+        match: /largest face/i,
+      },
+      { input: { frozenSeconds: 1.5 }, match: /still picture/i },
+      {
+        input: { speakerChecked: false, speakerCheckedTo: 45, fallbacks: [{ from: "speaker_check", to: "largest_face", reason: "speaker_check_failed" }], frozenSeconds: 0.8 },
+        match: /largest face.*still picture/i,
+      },
+      { input: { layout: "fit", speakerChecked: false, localFit: true }, match: /whole picture/i },
+    ];
+    for (const { input, match } of cases) {
+      const notice = resultNotice(input);
+      assert.match(notice.warning, match);
+      for (const [key, value] of Object.entries(notice)) {
+        assert.equal(props[key]?.type, Array.isArray(value) ? "array" : typeof value, key);
+      }
+    }
   });
 
   it("refuses bad arguments before it opens a browser", async () => {

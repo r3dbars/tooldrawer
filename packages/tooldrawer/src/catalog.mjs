@@ -700,7 +700,7 @@ export const LOCAL_TOOLS = Object.freeze([
             },
           },
           frozenSeconds: { type: "number", minimum: 0, description: "Seconds of still picture substituted for unreadable frames in the source." },
-          warning: { type: "string", description: "What to check before sharing when the speaker check failed or the picture froze." },
+          warning: { type: "string", description: "What to check before sharing when the speaker check failed (so scenes with several people follow the largest face, or FFmpeg kept the whole picture), the picture froze, or the --analysis-out file was not saved." },
           scenes: {
             type: "array",
             description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason. Left out of the short receipt.",
@@ -732,7 +732,6 @@ export const LOCAL_TOOLS = Object.freeze([
           },
           analysisCached: { type: "boolean", description: "True when cached or supplied analysis was reused without re-running ML." },
           analysisPath: { type: "string", description: "Saved raw analysis JSON path when CLI --analysis-out is passed." },
-          warning: { type: "string", description: "Present when the step that hears who is speaking failed, so scenes with several people follow the largest face, or when the --analysis-out file was not saved." },
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
