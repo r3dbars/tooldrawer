@@ -377,8 +377,36 @@ export function createOverlapAddState(overlap) {
   };
 }
 
+export const MAX_RESAMPLE_FILTER_FLOATS = 1_000_000;
+
 function gcd(a, b) {
-  return b ? gcd(b, a % b) : a;
+  a = Math.abs(Math.round(a));
+  b = Math.abs(Math.round(b));
+  while (b) {
+    const t = a % b;
+    a = b;
+    b = t;
+  }
+  return a || 1;
+}
+
+function sincFilterSpec(fromRate, toRate) {
+  const g = gcd(fromRate, toRate);
+  const up = toRate / g;
+  const down = fromRate / g;
+  const cutoff = 0.95 * Math.min(1, toRate / fromRate);
+  const half = Math.ceil(32 / cutoff);
+  const taps = 2 * half;
+  const phases = Math.min(up, 1024);
+  return { up, down, cutoff, half, taps, phases, floats: taps * (phases + 1) };
+}
+
+export function sincFilterFloatCount(fromRate, toRate) {
+  if (!Number.isFinite(fromRate) || !Number.isFinite(toRate) || fromRate <= 0 || toRate <= 0) {
+    return Infinity;
+  }
+  if (fromRate === toRate) return 0;
+  return sincFilterSpec(fromRate, toRate).floats;
 }
 
 export function resampledLength(frames, fromRate, toRate) {
@@ -390,25 +418,45 @@ export function resampledLength(frames, fromRate, toRate) {
 
 // Streaming Blackman-windowed-sinc resampler shared by Browser and Node so
 // non-44.1 kHz WAV inputs decode to the exact same frame count and samples.
-export function createSincResampler(fromRate, toRate) {
+// Writes directly into preallocated Float32Arrays (no per-sample JS Array.push),
+// supports sharing the filter bank across stereo channels, and enforces a
+// filter-table float cap so extreme sample-rate ratios stay memory-bounded.
+export function createSincResampler(
+  fromRate,
+  toRate,
+  { maxFilterFloats = MAX_RESAMPLE_FILTER_FLOATS, filters: sharedFilters } = {},
+) {
   if (fromRate === toRate) {
     return {
+      taps: 0,
+      filters: null,
       push(block) {
         return block || new Float32Array(0);
+      },
+      pushInto(block, dst, dstOffset = 0) {
+        if (!block || block.length === 0) return 0;
+        const take = Math.min(block.length, Math.max(0, dst.length - dstOffset));
+        if (take > 0) dst.set(take === block.length ? block : block.subarray(0, take), dstOffset);
+        return take;
       },
       flush() {
         return new Float32Array(0);
       },
+      flushInto() {
+        return 0;
+      },
     };
   }
-  const g = gcd(fromRate, toRate);
-  const up = toRate / g;
-  const down = fromRate / g;
-  const cutoff = 0.95 * Math.min(1, toRate / fromRate);
-  const half = Math.ceil(32 / cutoff);
-  const taps = 2 * half;
-  const phases = Math.min(up, 1024);
-  const filters = Array.from({ length: phases + 1 }, () => null);
+  const { up, down, cutoff, half, taps, phases, floats } = sincFilterSpec(fromRate, toRate);
+  if (floats > maxFilterFloats) {
+    throw Object.assign(
+      new RangeError(`Sinc filter table (${floats} floats) exceeds cap (${maxFilterFloats}).`),
+      { code: "too_large" },
+    );
+  }
+  const filters = sharedFilters && sharedFilters.length === phases + 1
+    ? sharedFilters
+    : Array.from({ length: phases + 1 }, () => null);
 
   const filterFor = (phase) => {
     const filter = new Float32Array(taps);
@@ -425,68 +473,98 @@ export function createSincResampler(fromRate, toRate) {
     return filter;
   };
 
-  let held = new Float32Array(half);
+  let inputBuf = new Float32Array(half);
+  let heldLen = half;
   let base = -half;
   let read = 0;
   let made = 0;
 
-  const convert = (block, last) => {
-    const input = new Float32Array(held.length + block.length + (last ? half + 1 : 0));
-    input.set(held, 0);
-    input.set(block, held.length);
+  const convolve = (block, last, dst, dstOffset) => {
+    const padTail = last ? half + 1 : 0;
+    const inputLen = heldLen + block.length + padTail;
+    if (inputBuf.length < inputLen) {
+      const nextBuf = new Float32Array(inputLen);
+      nextBuf.set(inputBuf.subarray(0, heldLen), 0);
+      inputBuf = nextBuf;
+    }
+    if (block.length > 0) inputBuf.set(block, heldLen);
+    if (padTail > 0) inputBuf.fill(0, heldLen + block.length, inputLen);
     read += block.length;
     const total = read > 0 ? Math.max(1, Math.round((read * up) / down)) : 0;
-    const out = [];
-    for (;;) {
+
+    let endMade;
+    if (last) {
+      endMade = total;
+    } else if (read <= half) {
+      endMade = made;
+    } else {
+      endMade = Math.ceil(((read - half) * up) / down);
+      while (endMade > made && Math.floor(((endMade - 1) * down) / up) + half >= read) endMade--;
+      while (Math.floor((endMade * down) / up) + half < read) endMade++;
+    }
+    const count = Math.max(0, endMade - made);
+    const out = dst || new Float32Array(count);
+    const maxWrite = dst ? Math.min(count, Math.max(0, dst.length - dstOffset)) : count;
+    const input = inputBuf;
+
+    for (let i = 0; i < maxWrite; i++) {
       const position = made * down;
       const whole = Math.floor(position / up);
-      if (last ? made >= total : whole + half >= read) break;
       const phase = Math.round(((position % up) * phases) / up);
       const filter = (filters[phase] ??= filterFor(phase));
       const start = whole - half + 1 - base;
       let v = 0;
       for (let j = 0; j < taps; j++) v += input[start + j] * filter[j];
-      out.push(v);
+      out[dstOffset + i] = v;
       made++;
     }
+    if (maxWrite < count) made += count - maxWrite;
+
     const keep = Math.max(0, Math.floor((made * down) / up) - half + 1 - base);
-    held = input.slice(keep);
+    const nextHeld = Math.max(0, inputLen - keep);
+    if (nextHeld > 0 && keep > 0) input.copyWithin(0, keep, inputLen);
+    heldLen = nextHeld;
     base += keep;
-    return Float32Array.from(out);
+    return dst ? maxWrite : out;
   };
 
   return {
+    taps,
+    filters,
     push(block) {
       if (!block || block.length === 0) return new Float32Array(0);
-      return convert(block, false);
+      return convolve(block, false, null, 0);
+    },
+    pushInto(block, dst, dstOffset = 0) {
+      if (!block || block.length === 0) return 0;
+      return convolve(block, false, dst, dstOffset);
     },
     flush() {
-      return read > 0 ? convert(new Float32Array(0), true) : new Float32Array(0);
+      return read > 0 ? convolve(new Float32Array(0), true, null, 0) : new Float32Array(0);
+    },
+    flushInto(dst, dstOffset = 0) {
+      return read > 0 ? convolve(new Float32Array(0), true, dst, dstOffset) : 0;
     },
   };
 }
 
-export function resampleMonoFloat32(src, fromRate, toRate, blockFrames = 65536) {
+export function resampleMonoFloat32(
+  src,
+  fromRate,
+  toRate,
+  blockFrames = 65536,
+  { maxFilterFloats = MAX_RESAMPLE_FILTER_FLOATS } = {},
+) {
   if (src.length === 0) return new Float32Array(0);
   if (fromRate === toRate) return new Float32Array(src);
   const outLen = resampledLength(src.length, fromRate, toRate);
   const out = new Float32Array(outLen);
-  const resampler = createSincResampler(fromRate, toRate);
+  const resampler = createSincResampler(fromRate, toRate, { maxFilterFloats });
   let written = 0;
   for (let off = 0; off < src.length; off += blockFrames) {
-    const piece = resampler.push(src.subarray(off, Math.min(src.length, off + blockFrames)));
-    if (piece.length > 0) {
-      const take = Math.min(piece.length, outLen - written);
-      out.set(take === piece.length ? piece : piece.subarray(0, take), written);
-      written += take;
-    }
+    written += resampler.pushInto(src.subarray(off, Math.min(src.length, off + blockFrames)), out, written);
   }
-  const tail = resampler.flush();
-  if (tail.length > 0 && written < outLen) {
-    const take = Math.min(tail.length, outLen - written);
-    out.set(take === tail.length ? tail : tail.subarray(0, take), written);
-    written += take;
-  }
+  written += resampler.flushInto(out, written);
   return written === outLen ? out : out.subarray(0, written);
 }
 
@@ -495,7 +573,7 @@ function readInt24LE(view, at) {
   return v >= 0x800000 ? v - 0x1000000 : v;
 }
 
-function wavSampleReader(isFloat, bits) {
+export function wavSampleReader(isFloat, bits) {
   if (isFloat) {
     if (bits === 32) return (view, at) => view.getFloat32(at, true) || 0;
     if (bits === 64) return (view, at) => view.getFloat64(at, true) || 0;
@@ -506,6 +584,24 @@ function wavSampleReader(isFloat, bits) {
   if (bits === 24) return (view, at) => readInt24LE(view, at) / 8388608;
   if (bits === 32) return (view, at) => view.getInt32(at, true) / 2147483648;
   return null;
+}
+
+export function readPcmWavFrames(view, reader, wav, startFrame, count, dstL, dstR, dstOffset = 0) {
+  const { channels, sampleBytes, frameBytes, dataStart } = wav;
+  for (let f = 0; f < count; f++) {
+    const base = dataStart + (startFrame + f) * frameBytes;
+    const c0 = reader(view, base);
+    const l = Number.isFinite(c0) ? Math.max(-1, Math.min(1, c0)) : 0;
+    dstL[dstOffset + f] = l;
+    if (dstR) {
+      if (channels === 1) {
+        dstR[dstOffset + f] = l;
+      } else {
+        const c1 = reader(view, base + sampleBytes);
+        dstR[dstOffset + f] = Number.isFinite(c1) ? Math.max(-1, Math.min(1, c1)) : 0;
+      }
+    }
+  }
 }
 
 // Inspect an in-memory buffer for an uncompressed 1-2 channel PCM/IEEE-float WAV.
@@ -573,37 +669,39 @@ export function parsePcmWavBuffer(input) {
 
 // Decode a parsed 1-2ch uncompressed WAV buffer directly to stereo Float32 at
 // `targetRate`, using the shared streaming sinc resampler in bounded blocks.
-export function decodePcmWavToStereo44k(input, wav, { targetRate = SCNET_SAMPLE_RATE, blockFrames = 65536 } = {}) {
+export function decodePcmWavToStereo44k(
+  input,
+  wav,
+  {
+    targetRate = SCNET_SAMPLE_RATE,
+    blockFrames = 65536,
+    maxFilterFloats = MAX_RESAMPLE_FILTER_FLOATS,
+  } = {},
+) {
   const view = ArrayBuffer.isView(input)
     ? new DataView(input.buffer, input.byteOffset, input.byteLength)
     : new DataView(input);
   const reader = wavSampleReader(wav.isFloat, wav.bits);
   if (!reader) throw new Error(`Unsupported WAV sample format (float=${wav.isFloat}, bits=${wav.bits}).`);
 
-  const { channels, sampleRate, sampleBytes, frameBytes, dataStart, frames } = wav;
+  const { channels, sampleRate, frames } = wav;
+  if (frames <= 0) {
+    return { mixL: new Float32Array(0), mixR: new Float32Array(0), sampleRate: targetRate };
+  }
   if (sampleRate === targetRate) {
     const mixL = new Float32Array(frames);
     const mixR = new Float32Array(frames);
-    for (let f = 0; f < frames; f++) {
-      const base = dataStart + f * frameBytes;
-      const c0 = reader(view, base);
-      const l = Number.isFinite(c0) ? Math.max(-1, Math.min(1, c0)) : 0;
-      mixL[f] = l;
-      if (channels === 1) {
-        mixR[f] = l;
-      } else {
-        const c1 = reader(view, base + sampleBytes);
-        mixR[f] = Number.isFinite(c1) ? Math.max(-1, Math.min(1, c1)) : 0;
-      }
-    }
+    readPcmWavFrames(view, reader, wav, 0, frames, mixL, mixR, 0);
     return { mixL, mixR, sampleRate: targetRate };
   }
 
+  const resL = createSincResampler(sampleRate, targetRate, { maxFilterFloats });
+  const resR = channels === 1
+    ? null
+    : createSincResampler(sampleRate, targetRate, { maxFilterFloats, filters: resL.filters });
   const outLen = resampledLength(frames, sampleRate, targetRate);
   const mixL = new Float32Array(outLen);
   const mixR = channels === 1 ? null : new Float32Array(outLen);
-  const resL = createSincResampler(sampleRate, targetRate);
-  const resR = channels === 1 ? null : createSincResampler(sampleRate, targetRate);
   const blkL = new Float32Array(Math.min(blockFrames, frames));
   const blkR = channels === 1 ? null : new Float32Array(Math.min(blockFrames, frames));
 
@@ -611,45 +709,17 @@ export function decodePcmWavToStereo44k(input, wav, { targetRate = SCNET_SAMPLE_
   let writtenR = 0;
   for (let done = 0; done < frames; ) {
     const count = Math.min(blockFrames, frames - done);
-    for (let f = 0; f < count; f++) {
-      const base = dataStart + (done + f) * frameBytes;
-      const c0 = reader(view, base);
-      blkL[f] = Number.isFinite(c0) ? Math.max(-1, Math.min(1, c0)) : 0;
-      if (blkR) {
-        const c1 = reader(view, base + sampleBytes);
-        blkR[f] = Number.isFinite(c1) ? Math.max(-1, Math.min(1, c1)) : 0;
-      }
-    }
-    const pieceL = resL.push(count === blkL.length ? blkL : blkL.subarray(0, count));
-    if (pieceL.length > 0 && writtenL < outLen) {
-      const take = Math.min(pieceL.length, outLen - writtenL);
-      mixL.set(take === pieceL.length ? pieceL : pieceL.subarray(0, take), writtenL);
-      writtenL += take;
-    }
+    readPcmWavFrames(view, reader, wav, done, count, blkL, blkR, 0);
+    writtenL += resL.pushInto(count === blkL.length ? blkL : blkL.subarray(0, count), mixL, writtenL);
     if (resR && blkR && mixR) {
-      const pieceR = resR.push(count === blkR.length ? blkR : blkR.subarray(0, count));
-      if (pieceR.length > 0 && writtenR < outLen) {
-        const take = Math.min(pieceR.length, outLen - writtenR);
-        mixR.set(take === pieceR.length ? pieceR : pieceR.subarray(0, take), writtenR);
-        writtenR += take;
-      }
+      writtenR += resR.pushInto(count === blkR.length ? blkR : blkR.subarray(0, count), mixR, writtenR);
     }
     done += count;
   }
 
-  const tailL = resL.flush();
-  if (tailL.length > 0 && writtenL < outLen) {
-    const take = Math.min(tailL.length, outLen - writtenL);
-    mixL.set(take === tailL.length ? tailL : tailL.subarray(0, take), writtenL);
-    writtenL += take;
-  }
+  writtenL += resL.flushInto(mixL, writtenL);
   if (resR && mixR) {
-    const tailR = resR.flush();
-    if (tailR.length > 0 && writtenR < outLen) {
-      const take = Math.min(tailR.length, outLen - writtenR);
-      mixR.set(take === tailR.length ? tailR : tailR.subarray(0, take), writtenR);
-      writtenR += take;
-    }
+    writtenR += resR.flushInto(mixR, writtenR);
   }
 
   const finalL = writtenL === outLen ? mixL : mixL.subarray(0, writtenL);

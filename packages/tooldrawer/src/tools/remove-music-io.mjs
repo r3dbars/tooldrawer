@@ -12,7 +12,9 @@ import {
   buildStereoWavHeader,
   createSincResampler,
   encodeStereoPcm16,
+  MAX_RESAMPLE_FILTER_FLOATS,
   SCNET_SAMPLE_RATE,
+  sincFilterFloatCount,
 } from "../shared/remove-music/core.js";
 
 const WAV_READ_FRAMES = 65536;
@@ -167,6 +169,12 @@ async function openNativeWavStereoStream(filePath, signal) {
     const isPcm = fmt.encoding === 1 && [8, 16, 24, 32].includes(fmt.bits);
     isFloat = fmt.encoding === 3 && [32, 64].includes(fmt.bits);
     if (!isPcm && !isFloat) return null; // Let ffmpeg handle compressed WAV encodings.
+    if (
+      fmt.sampleRate !== SCNET_SAMPLE_RATE &&
+      sincFilterFloatCount(fmt.sampleRate, SCNET_SAMPLE_RATE) > MAX_RESAMPLE_FILTER_FLOATS
+    ) {
+      return null; // Let ffmpeg handle extreme sample-rate ratios.
+    }
 
     handoff = true;
   } finally {
@@ -222,7 +230,9 @@ async function openNativeWavStereoStream(filePath, signal) {
   // from core.js so Browser and Node produce identical 44.1 kHz samples and lengths.
   async function* resampledStereoBlocks() {
     const resL = createSincResampler(fmt.sampleRate, SCNET_SAMPLE_RATE);
-    const resR = fmt.channels === 1 ? null : createSincResampler(fmt.sampleRate, SCNET_SAMPLE_RATE);
+    const resR = fmt.channels === 1
+      ? null
+      : createSincResampler(fmt.sampleRate, SCNET_SAMPLE_RATE, { filters: resL.filters });
     for await (const block of rawStereoBlocks()) {
       signal?.throwIfAborted();
       const outL = resL.push(block.left);

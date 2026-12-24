@@ -50,6 +50,7 @@ async function routeMusicWorker(page) {
       body: STUB_WORKER,
       headers: {
         "access-control-allow-origin": "*",
+        "cache-control": "no-store",
         "cross-origin-resource-policy": "cross-origin",
         "cross-origin-embedder-policy": "require-corp",
       },
@@ -100,6 +101,96 @@ test("Remove Background Music runs the sample, switches A/B/C tracks and fits mo
   await page.setViewportSize({ width: 320, height: 700 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(2);
+});
+
+test("Remove Background Music decodes non-44.1 kHz WAV responsively and cancels cleanly", { tag: ["@remove-music"] }, async ({ page }) => {
+  if (process.env.QA_MODEL_CACHE === "1") test.skip();
+  let holdSeparation = true;
+  await page.context().route(/\/edit-video-runtime\/music-worker\.js(?:\?|$)/, route =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `
+        let activeTimer = null;
+        self.onmessage = (event) => {
+          const { id, type, mixL, mixR, sampleRate } = event.data || {};
+          if (type === "cancel") {
+            if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
+            return;
+          }
+          if (type === "separate") {
+            const n = mixL ? mixL.length : 0;
+            const finish = () => {
+              const voiceL = new Float32Array(n);
+              const voiceR = new Float32Array(n);
+              const musicL = new Float32Array(n);
+              const musicR = new Float32Array(n);
+              for (let i = 0; i < n; i++) {
+                voiceL[i] = mixL[i] * 0.7;
+                voiceR[i] = mixR[i] * 0.7;
+                musicL[i] = mixL[i] * 0.3;
+                musicR[i] = mixR[i] * 0.3;
+              }
+              self.postMessage(
+                {
+                  id,
+                  type: "done",
+                  result: {
+                    voiceL,
+                    voiceR,
+                    musicL,
+                    musicR,
+                    metrics: {
+                      durationSec: n / sampleRate,
+                      musicRemovedDb: 10.5,
+                      voiceRatio: 0.7,
+                      voicePeak: 0.5,
+                      voiceRms: 0.1,
+                      lowVoiceWarning: false,
+                    },
+                  },
+                },
+                [voiceL.buffer, voiceR.buffer, musicL.buffer, musicR.buffer],
+              );
+            };
+            if (${holdSeparation ? "true" : "false"}) {
+              self.postMessage({ type: "progress", stage: "separate", fraction: 0.25 });
+              activeTimer = setTimeout(finish, 4000);
+            } else {
+              finish();
+            }
+          }
+        };
+      `,
+      headers: {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "cross-origin-resource-policy": "cross-origin",
+        "cross-origin-embedder-policy": "require-corp",
+      },
+    }),
+  );
+
+  await page.goto("/remove-music");
+  const panel = page.locator('main[data-panel="remove-music"]');
+  const fileInput = panel.locator('input[type="file"]');
+
+  // 1. Start decoding 16 kHz jfk.wav (resamples to 44.1 kHz) and cancel while busy.
+  await fileInput.setInputFiles("public/examples/jfk.wav");
+  const cancelBtn = panel.getByRole("button", { name: "Cancel", exact: true });
+  await expect(cancelBtn).toBeVisible({ timeout: 10_000 });
+  await cancelBtn.click();
+  await expect(panel.getByRole("button", { name: "Choose file", exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByRole("button", { name: "Voice only", exact: true })).toHaveCount(0);
+
+  // 2. Re-upload jfk.wav with immediate stub completion and verify exact 11.0s (485,100 frames) decode.
+  holdSeparation = false;
+  await fileInput.setInputFiles("public/examples/jfk.wav");
+  await expect(panel.getByRole("button", { name: "Voice only", exact: true })).toBeVisible({ timeout: 15_000 });
+  const duration = await page.evaluate(() => {
+    const audio = document.querySelector('main[data-panel="remove-music"] audio');
+    return audio ? audio.duration : 0;
+  });
+  expect(Math.abs(duration - 11)).toBeLessThan(0.01);
 });
 
 test("Remove Background Music opens inside the hosted MCP chat panel", { tag: ["@remove-music", "@required", "@directory-acceptance"] }, async ({ page, request }) => {
