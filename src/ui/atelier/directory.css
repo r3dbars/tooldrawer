@@ -354,8 +354,13 @@ nav a:focus-visible {
 }
 
 .tool img {
-  width: clamp(60px, 17vw, 80px);
+  width: clamp(48px, 14vw, 58px);
   height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: #17171c;
+  border-radius: 17%;
+  box-shadow: inset 0 1px #34343a, 0 2px #303039;
   flex: none;
 }
 
