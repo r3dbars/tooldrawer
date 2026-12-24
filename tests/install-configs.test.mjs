@@ -372,9 +372,16 @@ test("/privacy names every host the npm package contacts", () => {
   const paragraph = pages.split("\n").find((line) => line.includes("<code>tooldrawer</code> npm package runs tools on your computer"));
   assert.ok(paragraph, "npm package paragraph");
   assert.ok(paragraph.includes("<code>files.pythonhosted.org</code>"));
-  const hosts = new Set(["assets", "doctor", "diagnostics"].flatMap((file) =>
-    [...read(`packages/tooldrawer/src/core/${file}.mjs`).matchAll(/https:\/\/([a-z0-9.-]+\.[a-z]+)/g)].map((m) => m[1])));
+  const hosts = new Set([
+    "core/assets.mjs",
+    "core/doctor.mjs",
+    "core/diagnostics.mjs",
+    "core/origin-assets.mjs",
+    "shared/delivery-policy.js",
+  ].flatMap((file) =>
+    [...read(`packages/tooldrawer/src/${file}`).matchAll(/https:\/\/([a-z0-9.-]+\.[a-z]+)/g)].map((m) => m[1])));
   hosts.delete("tooldrawer.app"); // "this site"
+  hosts.delete("cdn.jsdelivr.net"); // browser-only npm runtime pins in shared delivery-policy.js; CLI bundles RNNoise
   assert.ok(hosts.size >= 3, [...hosts].join(", "));
   for (const host of hosts) assert.ok(paragraph.includes(`<code>${host}</code>`), host);
 });

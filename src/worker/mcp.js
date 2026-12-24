@@ -359,11 +359,11 @@ for (const tool of LIVE_TOOLS) {
         : tool.id === "reframe-video"
         ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome."
         : tool.id === "find-moments"
-        ? "Choose a video in the panel or try the sample. First use downloads about 61 MB. Search by visual description, drop a reference photo or browse Best moments, then jump to timestamps or save a clip. If chat blocks video, share webUrl."
+        ? "Choose a video in the panel or try the sample. First use downloads about 89 MB. Search by visual description, drop a reference photo or browse Best moments, then jump to timestamps or save a clip. If chat blocks video, share webUrl."
         : tool.id === "identify-speakers"
-        ? "Choose an audio or video recording in the panel or try the sample. First use downloads about 75 MB. Review the speaker timeline, rename or merge speakers, optionally attach a transcript, and save JSON, SRT, VTT or TXT."
+        ? "Choose an audio or video recording in the panel or try the sample. First use downloads about 83 MB. Review the speaker timeline, rename or merge speakers, optionally attach a transcript, and save JSON, SRT, VTT or TXT."
         : tool.id === "remove-music"
-        ? "Choose audio or video in the panel or try the sample. First use downloads about 39 MB. Switch between Voice only, Original and Music only while playing, then save Voice only or Music only WAV."
+        ? "Choose audio or video in the panel or try the sample. First use downloads about 43 MB. Switch between Voice only, Original and Music only while playing, then save Voice only or Music only WAV."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,

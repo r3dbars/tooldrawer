@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkManifest } from "../../../../scripts/add-model.mjs";
+import { manifestWireBytes } from "../../../../src/tools/delivery-policy.js";
 
 export function originEdits({ id, camel, title, mb }) {
   const src = "src/tools/" + id;
@@ -86,7 +87,7 @@ export function registerOrigins({ file, graphs = [], id, camel, title, model, re
       assert(asset && (!part.sha256 || asset.sha256 === part.sha256), "Missing or mismatched pin: " + part.file);
     }
   }
-  const mb = Math.max(1, Math.round(assets.reduce((n, a) => n + a.bytes, 0) / 1e6));
+  const mb = Math.max(1, Math.round(manifestWireBytes(pins, { mirrored: false }) / 1e6));
   const files = originFiles({ id, todo, originsText: text });
   for (const [rel, body] of Object.entries(files)) {
     if (existsSync(join(cwd, rel))) throw Error("Refusing to replace " + rel);

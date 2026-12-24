@@ -61,12 +61,12 @@ test("two dropped loads ask the source next, and a third starts over", () => {
   assert.equal(host.backup, undefined, "only fixed labels count");
 });
 
-test("a stream that dies says why, and never changes hosts itself", async () => {
+test("a stream that dies on every host says why in stats.dropped", async () => {
   const stats = {}, { calls, load } = delivery(stats, dying);
   await assert.rejects((await load()).arrayBuffer(), TypeError);
-  assert.deepEqual(calls, [object]);
+  assert.deepEqual(calls, [object, source("test", "weights")]);
   assert.equal(stats.dropped, "mirror_network");
-  assert.equal(stats.mirror_fallback, undefined);
+  assert.equal(stats.mirror_fallback, true);
 });
 
 test("a cancelled stream is not a dropped one", async () => {
@@ -92,7 +92,7 @@ test("with a backup reason the pinned source is asked first, still checked, with
   bad[STRIDE + 1] ^= 1;
   const altered = delivery({ backup: "truncated" }, () => new Response(bad));
   await assert.rejects((await altered.load()).arrayBuffer(), { code: "hash_mismatch" });
-  assert.deepEqual(altered.calls, [pinned]);
+  assert.deepEqual(altered.calls, [pinned, object]);
 
   const down = delivery({ backup: "truncated" }, url => url === pinned ? new Response("busy", { status: 503 }) : new Response(data), { gzip: 9 });
   assert.deepEqual(Buffer.from(await (await down.load()).arrayBuffer()), data);
@@ -141,7 +141,7 @@ const ready = t => {
   return seen;
 };
 
-test("Remove Background finishes on the second Retry when our host keeps dying", async t => {
+test("Remove Background recovers on try 1 when our host dies mid-stream and origin is healthy", async t => {
   const repo = "ormbg-ONNX", file = "onnx/model_quantized.onnx", loads = ready(t);
   let bytes;
   const calls = workers(t, { [repo]: { revision: "pinned", files: { [file]: entry({ gzip: 9 }) } } },
@@ -154,15 +154,13 @@ test("Remove Background finishes on the second Retry when our host keeps dying",
       },
     }));
   const attempt = () => infer({ signal: new AbortController().signal, status() {}, tool: { id: "cutout" } }, "cutout", "photo");
-  await assert.rejects(attempt());
-  await assert.rejects(attempt());
   assert.equal(await attempt(), "cutout");
   assert.deepEqual(bytes, data);
-  assert.deepEqual(calls, [object + ".gz", object + ".gz", source(repo, file)]);
+  assert.deepEqual(calls, [object + ".gz", object, source(repo, file)]);
   assert.equal(loads.at(-1).fallback_reason, "mirror_network");
 });
 
-test("Voice finishes on the first Retry, after the engine's own second try", async t => {
+test("Voice recovers on try 1 when our host dies mid-stream and origin is healthy", async t => {
   const repo = "Kokoro-82M-v1.0-ONNX", file = "onnx/model_quantized.onnx", loads = ready(t);
   const small = "0".repeat(64), files = { [repo]: { revision: "pinned", files: {
     [file]: entry({ gzip: 9, compact: { bytes: data.length, parts: entry().parts, sha256: small, decoded: small } }),
@@ -176,11 +174,10 @@ test("Voice finishes on the first Retry, after the engine's own second try", asy
     } },
   }));
   const engine = createEngine("voice"), script = { text: "Hello.", voice: "af_heart" };
-  await assert.rejects(engine.run(script));
   assert.ok((await engine.run(script)).audio.length);
   assert.deepEqual(bytes, data);
   const compact = `https://models.tooldrawer.app/v1/${small}.bin`;
-  assert.deepEqual(calls, [compact, object + ".gz", compact, object + ".gz", compact, source(repo, file)]);
+  assert.deepEqual(calls, [compact, object + ".gz", object, source(repo, file)]);
   assert.equal(loads.at(-1).fallback_reason, "mirror_network");
   engine.clear();
 });

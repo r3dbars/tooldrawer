@@ -39,7 +39,7 @@ export function plan(o) {
 
   const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
   add("src/tools/drawers.js", "after", "export const DOWNLOAD_SIZE = Object.freeze({\n",
-    `  // ${todo}: the size of its pinned files, here and in downloadMB in src/tools/model-storage.js. Without a model write "No download needed".
+    `  // ${todo}: the honest wire size of its pinned files (raw bytes until mirrored, gzip/compact only when mirrored), here and in downloadMB in src/tools/model-storage.js. Without a model write "No download needed".
   ${q(o.id)}: "TODO",
 `, "download size");
   add("src/tools/drawers.js", "before", "  {\n    ...drawer({\n      id: \"upscale\",",

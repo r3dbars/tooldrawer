@@ -189,8 +189,9 @@ export function checkManifest(manifest, { text, cliCopy } = {}) {
   };
   for (const [key, model] of Object.entries(manifest)) {
     if (!model || typeof model.files !== "object") { fail(key, "missing files"); continue; }
-    const known = ["revision", "repo", "base", "npm", "files"];
+    const known = ["revision", "repo", "base", "npm", "mirror", "files"];
     for (const k of Object.keys(model)) if (!known.includes(k)) fail(key, `unknown field "${k}"`);
+    if ("mirror" in model && typeof model.mirror !== "boolean") fail(key, "mirror must be true or false");
     if ("revision" in model && !COMMIT.test(model.revision)) fail(key, "revision must be a 40-character commit hash");
     if ("npm" in model && !NPM_PIN.test(model.npm)) fail(key, "npm must be package@exact.version");
     if (["revision", "base", "npm"].filter(k => k in model).length !== 1) fail(key, "needs exactly one pin: revision, base or npm");
@@ -375,7 +376,7 @@ async function runAdd(opts, log) {
       downloadState.files[name] = { bytes: entry.bytes, sha256: entry.sha256 };
       await atomicWrite(statePath, JSON.stringify(downloadState, null, 2) + "\n");
     }
-    const note = entry.gzip ? `gzip ${entry.gzip} (saves ${saved})` : `no gzip (saves ${Math.max(saved, 0)} < ${GZIP_MIN_SAVING})`;
+    const note = entry.gzip ? `gzip ${entry.gzip} (saves ${saved} when mirrored; raw ${entry.bytes} direct)` : `no gzip (saves ${Math.max(saved, 0)} < ${GZIP_MIN_SAVING})`;
     log.log(`  ${name}: ${entry.bytes} bytes, ${entry.parts.length} part${entry.parts.length > 1 ? "s" : ""}, ${note}`);
     files[name] = entry;
     const type = contentType(name);

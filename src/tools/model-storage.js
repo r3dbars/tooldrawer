@@ -10,9 +10,9 @@ export const downloadMB = {
   "add-captions": 547,
   "edit-video": 580,
   "reframe-video": 23,
-  "find-moments": 61,
-  "identify-speakers": 75,
-  "remove-music": 39,
+  "find-moments": 89,
+  "identify-speakers": 83,
+  "remove-music": 43,
 };
 
 export function requiresPermission(mb) {

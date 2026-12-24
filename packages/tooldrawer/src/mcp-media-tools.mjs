@@ -42,7 +42,7 @@ export function createMediaTools({
           "Use it to locate scenes or highlights and export MP4 clips or JPEG thumbnails via exportClipsDir or thumbnailsDir. " +
           "Pass query, queries or imagePath to search, or omit them for highlights. " +
           "Not for speech transcripts (use transcribe), speaker diarization (use identify_speakers), cutting fillers or pauses (use edit_video), or vertical 9:16 cropping (use reframe_video). " +
-          "Requires ffmpeg on PATH; the first call downloads ~61 MB once and runs offline after. The video is never uploaded. " +
+          "Requires ffmpeg on PATH; the first call downloads ~89 MB once and runs offline after. The video is never uploaded. " +
           "Writes JSON when outputPath is set (only replaces if overwrite is true) and returns ranked moments, scores and clip paths.",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
@@ -116,7 +116,7 @@ export function createMediaTools({
           "Use it on interviews or podcasts to separate speaker turns and align a transcript via transcriptPath. " +
           "Pass speakerNames to label voices, or omit outputPath to save <name>-speakers.json beside the input. " +
           "Not for transcribing speech (use transcribe), finding video moments (use find_moments), or separating music (use remove_music). " +
-          "WAV works directly; other formats need ffmpeg. The first call downloads ~75 MB once, then runs offline; audio is never uploaded. " +
+          "WAV works directly; other formats need ffmpeg. The first call downloads ~83 MB once, then runs offline; audio is never uploaded. " +
           "Replaces a file only when overwrite is true and returns path, speakers, speakerCount and turnCount (set full=true for all turns).",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
@@ -166,7 +166,7 @@ export function createMediaTools({
           "Use it when speech sits over songs or music beds. " +
           "Pass stem to save voice (default), music or both, or set keepVideo=false for audio only. " +
           "Not for room noise or pauses (use clean_audio), cutting video fillers (use edit_video), or speaker labels (use identify_speakers). " +
-          "WAV works directly; other formats need ffmpeg. The first call downloads ~39 MB once, then runs offline; files are never uploaded. " +
+          "WAV works directly; other formats need ffmpeg. The first call downloads ~43 MB once, then runs offline; files are never uploaded. " +
           "Replaces a file only when overwrite is true and returns path, musicPath, durationSec, musicRemovedDb and voiceRatio.",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()

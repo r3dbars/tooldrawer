@@ -22,7 +22,7 @@ const COPY_FILES = [
   "scripts/add-model.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs",
   "scripts/check-fast.mjs", "scripts/bench/tool-metrics.mjs",
   "src/tools/drawers.js", "src/tools/limits.js", "src/tools/registry.js", "src/tools/studio.js",
-  "src/tools/examples.js", "src/tools/model-files.json", "src/tools/kokoro-voices.js", "src/tools/phonon-voice-ids.js",
+  "src/tools/examples.js", "src/tools/model-files.json", "src/tools/delivery-policy.js", "src/tools/kokoro-voices.js", "src/tools/phonon-voice-ids.js",
   "src/guides.js", "src/examples.js", "src/website.js", "src/connectors.js", "src/ui/model-note.js",
   "src/worker/mcp.js", "src/worker/event-schema.js", "src/worker/local-events.js", "src/worker/catalog.js",
   "src/telemetry/vocab.js", "src/telemetry/model-labels.js", "src/telemetry/fallback.js", "src/telemetry/scrub.js",

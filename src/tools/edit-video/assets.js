@@ -2,6 +2,7 @@
 // public release, is checked against origins.json and is kept in Cache Storage.
 // Pin files with: npm run add-model -- <repo> ... --manifest src/tools/edit-video/origins.json
 import { cachedModel } from "../cached-model.js";
+import { buildTargetPlan, originUrlOf } from "../delivery-policy.js";
 import { CLARITY_BYTES, CLARITY_URL, loadClarity } from "./clarity.js";
 import { download, fault } from "./download.js";
 import origins from "./origins.json" with { type: "json" };
@@ -27,8 +28,17 @@ const SOURCES = {
 };
 
 function locate([key, name, member]) {
-  const { base, repo = "onnx-community/" + key, revision, files } = origins[key];
-  return { url: (base ?? `https://huggingface.co/${repo}/resolve/${revision}/`) + name, file: files[name], member };
+  const entry = origins[key];
+  const file = entry.files[name];
+  return {
+    key,
+    name,
+    entry,
+    url: originUrlOf(key, entry, name),
+    targets: buildTargetPlan({ key, entry, fileName: name, file, mirrored: false }),
+    file,
+    member,
+  };
 }
 
 // Path, download address (also the Cache Storage key) and download size of
@@ -52,7 +62,7 @@ export async function fetchVideoAsset(path, signal, progress, note) {
   if (!Object.hasOwn(SOURCES, path)) throw fault("Unknown model download", "bad_format");
   // Never fetch bytes that cannot be checked.
   if (!globalThis.crypto?.subtle) throw fault("Model download cannot be verified without Web Crypto", "not_supported");
-  const { url, file, member } = locate(SOURCES[path]);
+  const { url, targets, file, member } = locate(SOURCES[path]);
   let shown = -1;
   // Large files arrive in thousands of pieces. Half a percent is a visible step.
   const report = fraction => { if (fraction >= 1 || fraction - shown >= 0.005) progress?.(shown = fraction); };
@@ -60,7 +70,7 @@ export async function fetchVideoAsset(path, signal, progress, note) {
   const integrity = "sha256-" + btoa(String.fromCharCode(...file.sha256.match(/../g).map(x => parseInt(x, 16))));
   // Checks a saved copy, and deletes and replaces a damaged one.
   const bytes = await cachedModel(url, integrity, file.bytes, signal,
-    () => download(url, file, signal, fraction => report(fraction * 0.99)), VIDEO_CACHE, note);
+    () => download(targets, file, signal, fraction => report(fraction * 0.99)), VIDEO_CACHE, note);
   signal?.throwIfAborted();
   const result = member ? await unzip(bytes, member) : bytes;
   signal?.throwIfAborted();

@@ -27,9 +27,9 @@ Version 0.10.0 includes eight website tools; this development build adds `find-m
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
 | `add-captions` | `add_captions` | Cohere Transcribe 2 Nano locally | ~547 MB shared with edit-video |
 | `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB |
-| `find-moments` | `find_moments` | TinyCLIP-ViT-40M-32 (quantized ONNX) | ~61 MB gzip |
-| `identify-speakers` | `identify_speakers` | Nemotron-3-Diarization (Q4 ONNX) | ~75 MB gzip |
-| `remove-music` | `remove_music` | SCNet (ONNX) | ~39 MB gzip |
+| `find-moments` | `find_moments` | TinyCLIP-ViT-40M-32 (quantized ONNX) | ~89 MB |
+| `identify-speakers` | `identify_speakers` | Nemotron-3-Diarization (Q4 ONNX) | ~83 MB |
+| `remove-music` | `remove_music` | SCNet (ONNX) | ~43 MB |
 
 WAV works without a separate decoder. Install ffmpeg for other audio formats and for phone recordings saved as mu-law or ADPCM WAV. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
 

@@ -354,3 +354,10 @@ test("default-manifest add-model syncs only model-files.json and preflights mode
   assert.equal(await readFile(path.join(copyRoot, "src/tools/model-files.json"), "utf8"), manifestBefore, "model-files.json must remain clean");
   assert.equal(await readFile(path.join(copyRoot, "src/telemetry/model-labels.js"), "utf8"), labelsBefore, "model-labels.js must remain clean");
 });
+
+test("--check allows optional boolean mirror flag and rejects non-boolean values", () => {
+  const file = { bytes: 1, parts: ["x".repeat(43) + "="], sha256: "a".repeat(64) };
+  assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: false, files: { f: file } } }), []);
+  assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: true, files: { f: file } } }), []);
+  assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: "yes", files: { f: file } } }), ["m: mirror must be true or false"]);
+});
