@@ -10,7 +10,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isMain, readArgs } from "./args.mjs";
 import { WRANGLER, withLocalWorker } from "./local-worker.mjs";
 import { gitState } from "./loop/contracts.mjs";
-import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { saveCommit, stepRunner, writeGateScores } from "./loop/gate-scores.mjs";
 
 // It checks the checkout it sits in, wherever it is started from.
@@ -51,10 +50,7 @@ async function runSteps(steps) {
   await step("sync-cli", () => run("node", "scripts/sync-cli-shared.mjs", "--check"));
   await step("package-tests", () => run("npm", "test", "--prefix", "packages/tooldrawer"));
   await step("search-model", () => run("node", "scripts/build-search-model.mjs", "--check"));
-  await step("discovery", async () => {
-    for (const set of Object.keys(DISCOVERY_SETS))
-      await run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set);
-  });
+  await step("discovery", () => run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--all-sets"));
   await step("metrics-smoke", () => run("node", "tests/metrics-smoke.mjs"));
   await step("wrangler-dry-run", () => run("npm", "run", "check:worker"));
 

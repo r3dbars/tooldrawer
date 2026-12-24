@@ -462,7 +462,33 @@ export function runUnitTests(files, { cwd, stdio } = {}) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-export async function execute(p, { log = console.log, quiet = false } = {}) {
+const DISCOVERY_COALESCE_FLAGS = new Set(["--check", "--quiet", "--verbose", "--scores", "--no-scores"]);
+
+// Collapse per-set discovery commands into one process after sealPlan() has filtered out sealed sets.
+export function coalesceRun(run) {
+  if (!Array.isArray(run) || run.length <= 1) return run;
+  const first = run[0];
+  if (!Array.isArray(first) || first.length < 4 || first[0] !== "node" || first[1] !== "tests/discovery-bench.mjs" || first.at(-2) !== "--set") {
+    return run;
+  }
+  const flags = first.slice(2, -2);
+  if (flags.some(f => !DISCOVERY_COALESCE_FLAGS.has(f))) return run;
+  const sets = [];
+  const seen = new Set();
+  for (const args of run) {
+    if (!Array.isArray(args) || args.length !== first.length || args[0] !== "node" || args[1] !== "tests/discovery-bench.mjs" || args.at(-2) !== "--set") {
+      return run;
+    }
+    for (let i = 0; i < flags.length; i++) if (args[i + 2] !== flags[i]) return run;
+    const set = args.at(-1);
+    if (typeof set !== "string" || !set.trim() || set.includes(",") || seen.has(set)) return run;
+    seen.add(set);
+    sets.push(set);
+  }
+  return [["node", "tests/discovery-bench.mjs", ...flags, "--set", sets.join(",")]];
+}
+
+export async function execute(p, { log = console.log, quiet = false, run = runStep } = {}) {
   childStdio = quiet ? ["ignore", 2, 2] : "inherit";
   const steps = [];
   const record = (name, ok, ms) => { steps.push({ name, ok, ms }); log(`${ok ? "✔" : "✖"} ${name} (${(ms / 1000).toFixed(1)}s)`); };
@@ -472,7 +498,7 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
     record(name, ok, Date.now() - t);
   };
 
-  if (p.build.needed) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
+  if (p.build.needed) await timed("build:ui", () => run("npm", ["run", "build:ui"]));
 
   const skipped = [];
   const files = p.tests.map(t => t.file);
@@ -498,7 +524,7 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
       steps.push({ name: c.id, ok: false, ms: 0 });
       continue;
     }
-    await timed(c.id, () => c.run.every(([cmd, ...args]) => runStep(cmd, args)));
+    await timed(c.id, () => coalesceRun(c.run).every(([cmd, ...args]) => run(cmd, args)));
   }
   if (remote.length) {
     const t = Date.now();
@@ -510,7 +536,7 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
           const r = await fetch(base + "/__test_delivery").catch(() => null);
           return !!r?.ok && await r.text() === "ok";
         });
-        for (const c of remote) await timed(c.id, () => c.run.every(([cmd, ...args]) => runStep(cmd, args.map(a => a === "$BASE" ? base : a))));
+        for (const c of remote) await timed(c.id, () => c.run.every(([cmd, ...args]) => run(cmd, args.map(a => a === "$BASE" ? base : a))));
       });
     } catch (err) {
       log("✖ local Worker: " + err.message);
