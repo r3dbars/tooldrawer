@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, existsSync, mkdtempSync, writeFileSync, rmSync, linkSync, readFileSync } from "node:fs";
+import { mkdirSync, existsSync, mkdtempSync, writeFileSync, rmSync, linkSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -8,10 +8,11 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { assess } from "./requirements.mjs";
 import { contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
+import { batchExport, localRequest, verifyLocal } from "./local-evidence.mjs";
 import { inspect } from "./trial.mjs";
 
 function setup(t) {
-  const dir = mkdtempSync(join(tmpdir(), "trial-test-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "trial-test-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const put = (name, data) => {
     const file = join(dir, name);
@@ -54,6 +55,64 @@ test("rejects pass-through, constant outputs and unrelated receipts", t => {
   assert.throws(() => inspect("other", [pair(0), pair(1)]));
 });
 
+test("matching receipts cannot turn blank, cosmetic or copied companion outputs into proof", t => {
+  const { pair, put } = setup(t);
+  for (const fake of ["  \n", "\0\0", "source-1\r\n", "source-0", "shared lookup"]) {
+    const hard = { ...pair(1, fake), companion: put("lookup", "shared lookup"), option: "--reference" };
+    assert.throws(() => inspect("example", [pair(0), hard]), /empty|Pass-through|Copied/);
+  }
+});
+
+test("batch evidence rejects skipped, stale, partial and redirected results even with a matching hash", t => {
+  const { dir, put, pair } = setup(t);
+  const { input, expected } = pair(0);
+  const file = fingerprint(join(dir, "0-batch"));
+  const facts = ({ sha256, bytes }) => ({ sha256, bytes });
+  const id = "example";
+  const saved = { tool: id, path: file.path, ...facts(file) };
+  const item = { status: "succeeded", skipped: false, inputPath: input, outputs: [saved] };
+  const record = { tool: id, itemDone: true, input: { path: input, ...facts(fingerprint(input)) }, output: facts(file) };
+  const manifest = { kind: "tooldrawer-batch", state: "finished", steps: [id], items: [item],
+    summary: { ok: true, total: 1, succeeded: 1, failed: 0, skipped: 0 }, checkpoints: { "0-batch": record } };
+  const check = patch => {
+    put("tooldrawer-batch.json", { ...manifest, ...patch });
+    return batchExport(dir, id, input);
+  };
+  assert.deepEqual(check({}), file);
+  for (const patch of [
+    { state: "running" }, { steps: ["other"] }, { summary: { ...manifest.summary, skipped: 1 } },
+    { items: [{ ...item, skipped: true }] }, { items: [item, item] }, { items: [{ ...item, outputs: [] }] },
+    { items: [{ ...item, outputs: [{ ...saved, path: expected }] }] },
+    { checkpoints: { "0-batch": { ...record, itemDone: false } } },
+  ]) assert.throws(() => check(patch));
+  put("0-input", "new input");
+  assert.throws(() => check({}), /Stale batch input/);
+  put("0-batch", "different output");
+  assert.throws(() => check({}), /Batch export changed/);
+});
+
+test("local review checks the request and per-surface checkpoint before trusting the receipt", t => {
+  const { dir, put, pair } = setup(t);
+  const c = { ...pair(0), option: "--reference", companion: put("lookup", "shared lookup") };
+  const id = "upscale", commit = "a".repeat(40);
+  const requestKey = localRequest(id, c, commit);
+  const out = join(dir, "proof-" + requestKey.slice(0, 12));
+  mkdirSync(out);
+  const verify = proof => verifyLocal(out, id, c, commit, proof);
+  const cli = join(out, "cli");
+  writeFileSync(cli, readFileSync(c.expected));
+  const surfaces = { cli: fingerprint(cli) };
+  const proof = { id, requestKey, cli, surfaces };
+  const checkpoint = join(out, "checkpoint.json");
+  writeFileSync(checkpoint, JSON.stringify({ requestKey, surfaces }));
+  assert.throws(() => verify({ ...proof, requestKey: "old" }), /Stale local proof/);
+  assert.throws(() => verify({ ...proof, cli: c.expected }), /Redirected/);
+  writeFileSync(cli, "wrong");
+  assert.throws(() => verify(proof), /Stale surface/);
+  put("lookup", "changed");
+  assert.throws(() => verify(proof), /Wrong proof directory/);
+});
+
 test("offline intake preserves outcome, refuses promotion and overwrite", t => {
   const { dir, put, run } = setup(t);
   const fixture = put("metadata", { id: "example/model", sha: "a".repeat(40), private: false, gated: false });
@@ -79,6 +138,9 @@ test("lossless pack binds reviewed pins and fails on digest mismatch", t => {
   rights.pins[0].sha256 = fingerprint(file).sha256;
   put("rights.json", rights);
   assert.equal(run("pack").status, 0);
+  put("weights", "changed after packing");
+  assert.match(run("pack").stderr, /Stale pin/);
+  put("weights", "synthetic test bytes");
   put("license", { ...licenseReport(put, model, revision), terms: "Changed license terms" });
   assert.match(run("review").stderr, /Rights or intake changed/);
 });
@@ -89,6 +151,12 @@ test("hard reference must be separate and model-off must miss", t => {
   const cpu = put("cpu", "expected");
   const off = put("off", "baseline");
   contrast(ref, cpu, off);
+  assert.throws(() => contrast(ref, cpu, put("cosmetic", " expected\r\n")), /also passes/);
+  assert.throws(() => contrast(ref, cpu, put("blank", "  ")), /empty/);
+  const json = put("result.json", { tag: "fruit", count: 1 });
+  const same = put("cpu.json", { tag: "fruit", count: 1 });
+  assert.throws(() => contrast(json, same, put("off.json", '{ "count": 1, "tag": "fruit" }')), /also passes/);
+  assert.throws(() => contrast(put("fake.json", "truncated"), put("bad.json", "truncated"), off), /Invalid JSON/);
   assert.throws(() => contrast(ref, ref, off), /Independent/);
   assert.throws(() => contrast(ref, off, cpu), /missed/);
   assert.throws(() => contrast(ref, cpu, cpu), /also passes/);
@@ -125,6 +193,10 @@ test("scaffold gate rejects unrelated files, open review, stale identity and swa
   put("model", "swapped");
   assert.throws(() => qualify(intake, checks, id), /weight digest/);
   put("model", "synthetic weights");
+  for (const qualityEvidence of [input, checks.modelOff, checks.cpuEvidence, put("placeholder", "TODO"),
+    put("copied-notes", "label")]) {
+    assert.throws(() => qualify(intake, { ...checks, qualityEvidence }, id), /quality/i);
+  }
   put("output", "dry run log");
   assert.throws(() => qualify(intake, checks, id));
 });
@@ -346,6 +418,9 @@ test("rotation and png-rgba-exact prove rectangular lossless transforms without 
   assert.equal(scored.scores[0].maxDiff, 0);
   assert.equal(scored.scores[1].max, 0);
 
+  const reshaped = await savePng("reshaped", upright, 24, 16);
+  assert.throws(() => imageScore({ ...c, input: reshaped }, cli), /Copied control pixels/);
+
   // Verbatim byte copy of truth MUST fail (even as a distinct file on disk).
   const copiedTruth = join(dir, "copied-truth.png");
   writeFileSync(copiedTruth, readFileSync(truth));
@@ -416,6 +491,11 @@ test("review binds observable requirements to saved files and blocks omissions a
   assert.equal(assess(brief, findings, evidence).rows[1].status, "missed");
   Object.assign(findings[1], { status: "pass", observation: "Zero requests in capture", files: [fingerprint(put("capture", "[]"))] });
   assert.equal(assess(brief, findings, evidence).complete, true);
+  assert.equal(assess(brief, findings, []).complete, false);
+  assert.equal(assess(brief, findings, evidence.slice(1)).complete, false);
+  assert.equal(assess(brief, findings, [evidence[0], evidence[0]]).complete, false);
+  const repeated = { ...findings[0], observation: "  Compare each exported label  " };
+  assert.equal(assess(brief, [repeated, findings[1]], evidence).complete, false);
   findings[0].files.pop();
   assert.equal(assess(brief, findings, evidence).complete, false);
   put("capture", "changed");

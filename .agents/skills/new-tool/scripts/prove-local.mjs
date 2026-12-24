@@ -2,7 +2,8 @@
 // node prove-local.mjs id input expected externalDirectory
 import { createRequire } from "node:module";
 import { fingerprint, imageScore } from "./evidence.mjs";
-import { createHash, randomUUID } from "node:crypto";
+import { batchExport, checkBatchSummary, localRequest, verifyLocal } from "./local-evidence.mjs";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
@@ -63,97 +64,73 @@ const sdk = createRequire(resolve("packages/tooldrawer/package.json"));
 const { Client } = sdk("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = sdk("@modelcontextprotocol/sdk/client/stdio.js");
 const bin = resolve("packages/tooldrawer/bin/tooldrawer.mjs");
-const reference = readFileSync(expected);
-assert(reference.length);
-const sha256 = createHash("sha256").update(reference).digest("hex");
+const reference = fingerprint(resolve(expected));
 const scorer = process.env.TD_TRIAL_SCORER;
-
-// Bind per-surface checkpoints to the exact inputs, expected output, adapter bytes and commit.
-const adapterPath = resolve("packages/tooldrawer/src/tools/" + id + ".mjs");
-const adapterSha256 = existsSync(adapterPath) ? createHash("sha256").update(readFileSync(adapterPath)).digest("hex") : null;
-const inputFp = fingerprint(resolve(input));
-const expectedFp = fingerprint(resolve(expected));
-const companionFp = companion ? { option, ...fingerprint(resolve(companion)) } : null;
-const modelOffFp = scorer && process.env.TD_TRIAL_MODEL_OFF ? fingerprint(resolve(process.env.TD_TRIAL_MODEL_OFF)) : null;
-const requestKey = createHash("sha256").update(JSON.stringify({
-  id,
-  input: { bytes: inputFp.bytes, sha256: inputFp.sha256 },
-  expected: { bytes: expectedFp.bytes, sha256: expectedFp.sha256 },
-  companion: companionFp ? { option: companionFp.option, bytes: companionFp.bytes, sha256: companionFp.sha256 } : null,
-  scorer: scorer || null,
-  modelOff: modelOffFp ? { bytes: modelOffFp.bytes, sha256: modelOffFp.sha256 } : null,
-  commit: process.env.TD_TRIAL_COMMIT || null,
-  adapterSha256,
-})).digest("hex");
-
-const output = join(resolve(dir), "proof-" + requestKey.slice(0, 12));
+const trial = { input: resolve(input), expected: resolve(expected), option, companion, scorer, modelOff: process.env.TD_TRIAL_MODEL_OFF };
+const commit = process.env.TD_TRIAL_COMMIT;
+const requestKey = localRequest(id, trial, commit);
+const output = join(canonicalPath(dir), "proof-" + requestKey.slice(0, 12));
 mkdirSync(output, { recursive: true });
+assert.equal(realpathSync(output), output, "Redirected proof directory");
 const path = surface => join(output, surface + extname(expected));
 const audit = () => ({ ...process.env, TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID().replaceAll("-", "").slice(0, 10) });
-const proof = { id, sha256, bytes: reference.length };
 
 const cpPath = join(output, "checkpoint.json");
 const existingCp = readJsonSafe(cpPath);
-const checkpoint = existingCp?.requestKey === requestKey && existingCp.surfaces && typeof existingCp.surfaces === "object"
+const checkpoint = existingCp?.requestKey === requestKey && existingCp.surfaces && typeof existingCp.surfaces === "object" && !Array.isArray(existingCp.surfaces)
   ? existingCp
   : { requestKey, surfaces: {} };
 
-function saveCheckpoint(surface, savedPath, actual) {
-  checkpoint.surfaces[surface] = { path: savedPath, bytes: actual.bytes, sha256: actual.sha256 };
+const proof = { id, requestKey, surfaces: checkpoint.surfaces };
+const batchOut = join(output, "batch");
+
+function validate(surface, actual) {
+  if (scorer) imageScore(trial, ...new Set([proof.cli, actual.path].filter(Boolean)));
+  else assert.equal(actual.sha256, reference.sha256, "Saved file differs from expected output");
+  proof[surface] = actual.path;
+  if (surface === "cli") Object.assign(proof, { bytes: actual.bytes, sha256: actual.sha256 });
+}
+
+function saveCheckpoint(surface, actual) {
+  validate(surface, actual);
+  checkpoint.surfaces[surface] = actual;
   atomicWriteJson(cpPath, checkpoint);
 }
 
-function reusableSurface(surface, expectedPath) {
+function reusableSurface(surface) {
   const saved = checkpoint.surfaces[surface];
-  if (!saved || (expectedPath && saved.path !== expectedPath) || !existsSync(saved.path)) return null;
+  if (!saved) return false;
   try {
-    const actual = fingerprint(saved.path);
-    if (actual.bytes !== saved.bytes || actual.sha256 !== saved.sha256) return null;
-    if (!scorer) {
-      if (actual.bytes !== reference.length || actual.sha256 !== sha256) return null;
-      if (!readFileSync(saved.path).equals(reference)) return null;
-    }
-    return { path: saved.path, actual };
+    const actual = surface === "batch" ? batchExport(batchOut, id, input) : fingerprint(path(surface));
+    assert.deepEqual(saved, actual);
+    validate(surface, actual);
+    return true;
   } catch {
-    return null;
+    return false;
   }
 }
 
 function check(surface, receipt) {
+  assert(receipt.tool === id && receipt.inputPath === resolve(input) && !receipt.error &&
+    (receipt.ok === undefined || receipt.ok === true) && (receipt.outputPath === undefined || receipt.outputPath === receipt.path),
+    "Wrong local receipt");
   assert.equal(receipt.path, path(surface));
   const actual = fingerprint(receipt.path);
-  if (scorer) {
-    assert.equal(receipt.bytes, actual.bytes);
-    assert.equal(receipt.sha256, actual.sha256);
-    if (surface === "cli") Object.assign(proof, { bytes: actual.bytes, sha256: actual.sha256 });
-    proof[surface] = receipt.path;
-    saveCheckpoint(surface, receipt.path, actual);
-    return;
-  }
-  assert.equal(receipt.bytes, reference.length);
-  assert.equal(receipt.sha256, sha256);
-  assert(readFileSync(receipt.path).equals(reference), "Saved file differs from expected output");
-  proof[surface] = receipt.path;
-  saveCheckpoint(surface, receipt.path, actual);
+  assert.equal(receipt.bytes, actual.bytes);
+  assert.equal(receipt.sha256, actual.sha256);
+  saveCheckpoint(surface, actual);
 }
 
 function cli(...args) {
   return JSON.parse(execFileSync(process.execPath, [bin, ...args, ...flags, "--offline", "--json"], { env: audit(), encoding: "utf8" }));
 }
 
-const cachedCli = reusableSurface("cli", path("cli"));
-if (cachedCli) {
-  if (scorer) Object.assign(proof, { bytes: cachedCli.actual.bytes, sha256: cachedCli.actual.sha256 });
-  proof.cli = cachedCli.path;
-} else {
+if (!reusableSurface("cli")) {
   rmSync(path("cli"), { force: true });
   check("cli", cli(id, resolve(input), "-o", path("cli")));
 }
 
-const cachedStdio = reusableSurface("stdio", path("stdio"));
-if (cachedStdio) {
-  proof.stdio = cachedStdio.path;
-} else {
+if (!reusableSurface("stdio")) {
   rmSync(path("stdio"), { force: true });
   const client = new Client({ name: "local-proof", version: "1.0.0" });
   try {
@@ -168,29 +145,16 @@ if (cachedStdio) {
   } finally { await client.close(); }
 }
 
-const cachedBatch = reusableSurface("batch", null);
-if (cachedBatch) {
-  if (scorer) {
-    imageScore({ scorer, input, expected, modelOff: process.env.TD_TRIAL_MODEL_OFF }, proof.cli, proof.stdio, cachedBatch.path);
-  }
-  proof.batch = cachedBatch.path;
-} else {
-  const batchOut = join(output, "batch");
+if (!reusableSurface("batch")) {
   rmSync(batchOut, { recursive: true, force: true });
   const batch = cli("batch", resolve(input), "--steps", id, "-o", batchOut);
-  assert.equal(batch.succeeded, 1);
-  const saved = JSON.parse(readFileSync(batch.manifestPath, "utf8")).items[0].outputs[0];
-  const actual = fingerprint(saved.path);
-  if (scorer) {
-    assert.equal(saved.sha256, actual.sha256);
-    imageScore({ scorer, input, expected, modelOff: process.env.TD_TRIAL_MODEL_OFF }, proof.cli, proof.stdio, saved.path);
-  } else {
-    assert.equal(saved.sha256, sha256);
-    assert(readFileSync(saved.path).equals(reference));
-  }
-  saveCheckpoint("batch", saved.path, actual);
-  proof.batch = saved.path;
+  checkBatchSummary(batch);
+  assert.equal(batch.outputDir, batchOut);
+  assert.equal(batch.manifestPath, join(batchOut, "tooldrawer-batch.json"));
+  saveCheckpoint("batch", batchExport(batchOut, id, input));
 }
 
+verifyLocal(output, id, trial, commit, proof);
+if (scorer) imageScore(trial, proof.cli, proof.stdio, proof.batch);
 atomicWriteJson(join(output, "proof.json"), proof);
 console.log(output);

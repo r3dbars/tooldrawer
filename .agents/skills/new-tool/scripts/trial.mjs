@@ -1,9 +1,10 @@
 import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
+import { verifyLocal } from "./local-evidence.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { clearRights, qualify, fingerprint, imageScore, frozenFiles } from "./evidence.mjs";
+import { clearRights, qualify, fingerprint, imageScore, frozenFiles, contentKey, weightDigest } from "./evidence.mjs";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +45,7 @@ function validateBaseline(baseline, clearance, pins) {
   assert.deepEqual(clearance, baseline.clearance, "Rights or intake changed");
   assert(Array.isArray(baseline.packing) && baseline.packing.length === pins.length, "Baseline packing mismatch");
   for (const [i, p] of baseline.packing.entries()) {
+    assert.equal(weightDigest(pins[i].file), pins[i].sha256, "Stale pin");
     assert(p.codec === "gzip" && p.sha256 === pins[i].sha256 && p.bytes > 0 && p.bytes === p.decoded && p.packed > 0, "Invalid baseline packing record");
   }
 }
@@ -61,6 +63,8 @@ function candidate(id) {
 export function inspect(id, cases) {
   assert.equal(cases.length, 2);
   const seen = new Set();
+  const sources = new Set(cases.flatMap(c => [c.input, ...(c.companion ? [c.companion] : [])])
+    .map(path => contentKey(fingerprint(path))));
   const records = cases.map(c => {
     const { input, expected, web, local } = c;
     const receipt = read(local);
@@ -78,12 +82,13 @@ export function inspect(id, cases) {
       const score = imageScore(c, receipt.cli, web, receipt.stdio, receipt.batch);
       return { files, receipt: fingerprint(local), score };
     }
+    assert(!sources.has(contentKey(reference)), "Copied input or companion");
     assert.equal(receipt.sha256, reference.sha256);
     assert.equal(receipt.bytes, reference.bytes);
     for (const output of outputs) assert.equal(output.sha256, reference.sha256, "Export mismatch");
     return { files, receipt: fingerprint(local) };
   });
-  for (const index of [0, 1]) assert.notEqual(records[0].files[index].sha256, records[1].files[index].sha256, "Need contrasting cases");
+  for (const index of [0, 1]) assert.notEqual(contentKey(records[0].files[index]), contentKey(records[1].files[index]), "Need contrasting cases");
   assert.equal(cases[0].scorer, cases[1].scorer);
   if (records[0].score) {
     const [a, b] = records.map(r => r.score);
@@ -200,21 +205,13 @@ function main([action, directory, ...args]) {
   for (const [i, c] of cases.entries()) {
     const name = "case-" + i + ".json";
     const caseState = readJsonState(path(name));
+    const caseKey = sha256(JSON.stringify({ index: i, stamp }));
+    const dir = path("run-" + i + "-" + caseKey.slice(0, 12));
+    const web = join(dir, "web" + extname(c.expected));
+    const webCpPath = join(dir, "web-checkpoint.json");
     if (action === "prove" && caseState.state !== "valid") {
-      const caseKey = sha256(JSON.stringify({
-        index: i,
-        stamp,
-        input: fingerprint(c.input),
-        expected: fingerprint(c.expected),
-        scorer: c.scorer ?? null,
-        modelOff: c.modelOff ? fingerprint(c.modelOff) : null,
-        companion: c.companion ? { option: c.option, ...fingerprint(c.companion) } : null,
-      }));
-      const dir = path("run-" + i + "-" + caseKey.slice(0, 12));
       mkdirSync(dir, { recursive: true });
-      const web = join(dir, "web" + extname(c.expected));
-      const webCpPath = join(dir, "web-checkpoint.json");
-
+      assert.equal(realpathSync(dir), dir, "Redirected run directory");
       if (!reusableWebExport(webCpPath, caseKey, web, c)) {
         assert(/^[1-9]\d{3,4}$/.test(process.env.QA_PORT ?? ""), "Set a dedicated QA_PORT");
         rmSync(web, { force: true });
@@ -243,10 +240,16 @@ function main([action, directory, ...args]) {
     if (finalCase.state !== "valid") {
       throw new Error(`${name} is missing or corrupt. Rerun \`trial.mjs prove\` to rebuild it.`);
     }
-    const { web, local, download, proof, ...record } = finalCase.value;
+    const { web: savedWeb, local, download, proof, ...record } = finalCase.value;
     assert.deepEqual(record, stamp, "Stale proof");
+    assert.equal(savedWeb, web, "Wrong web export");
+    assert.equal(download.path, web, "Redirected web export");
+    assert.deepEqual(read(webCpPath), { caseKey, web, download }, "Stale web checkpoint");
     assert.deepEqual(download, fingerprint(web));
+    assert.equal(local, join(dir, basename(dirname(local)), "proof.json"), "Wrong local proof");
+    assert.equal(proof.path, local, "Redirected local proof");
     assert.deepEqual(proof, fingerprint(local));
+    verifyLocal(dirname(local), id, c, stamp.commit, read(local));
     results.push({ ...c, web, local });
   }
   for (const item of basis) assert.deepEqual(item, fingerprint(item.path));
