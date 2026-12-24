@@ -136,9 +136,14 @@ html:not(.js) :is(#shade,#card,#pull,#snd){display:none}
 @media(max-width:999px){.hd{--cols:4}}
 @media(max-width:699px){
   .hd nav{gap:24px}
-  .ft .in{align-items:stretch;padding-block:26px max(22px,env(safe-area-inset-bottom))}
+  .ft .in{align-items:stretch;padding-top:26px}
   .ft nav{display:grid;grid-template-columns:1fr 1fr;margin-top:12px}
   .ft nav>:last-child{grid-column:1/-1}
+}
+/* Leave the last links above the browser bar, including on phones held sideways. */
+@media screen and (max-width:699px),screen and (pointer:coarse) and (max-height:520px){
+  html{--footer-space:calc(112px + env(safe-area-inset-bottom));scroll-padding-bottom:var(--footer-space)}
+  .ft .in{padding-bottom:var(--footer-space)}
 }
 /* Nobody who holds a phone or a tablet knows that three of the tools need a computer. The names keep one line. */
 @media(hover:none){
