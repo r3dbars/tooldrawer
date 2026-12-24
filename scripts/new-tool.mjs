@@ -8,13 +8,17 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { guardArgs, isMain } from "./args.mjs";
 import { DRAWER_ACCEPTS, derivedFiles, plan } from "./new-tool/plan.mjs";
+import { formatPreflight, preflightTool } from "./new-tool/preflight.mjs";
 import { HEADER, OPTIONS_PREFIX, marker } from "./new-tool/templates.mjs";
 
 const CATEGORIES = ["Audio", "Images", "Video", "Text"];
 const USAGE = `Usage:
   node scripts/new-tool.mjs <id> --title "<Title>" --does "<one sentence: input → result>"
        [--accepts ${Object.keys(DRAWER_ACCEPTS).join("|")}] [--text] [--model "<Name>"]
-       [--category ${CATEGORIES.join("|")}] [--keywords "a b c"] [--example "<prompt>"] [--related <id>] [--dry-run]
+       [--category ${CATEGORIES.join("|")}] [--keywords "a b c"] [--example "<prompt>"] [--related <id>]
+       [--license "<SPDX>"] [--download-mb <N> | --no-download] [--repo "<owner/repo>"]
+       [--when "<use case>"] [--for-other "<sibling case>"] [--limit "<limit sentence>"] [--dry-run]
+  node scripts/new-tool.mjs <id> --preflight [--json]
   node scripts/new-tool.mjs <id> --remove [--dry-run] [--force]`;
 
 // Paths the Worker serves itself. A tool here would shadow or be shadowed by them.
@@ -123,7 +127,10 @@ function options(argv) {
     options: {
       title: { type: "string" }, does: { type: "string" }, accepts: { type: "string" },
       model: { type: "string" }, category: { type: "string" }, keywords: { type: "string" }, example: { type: "string" },
-      related: { type: "string" }, text: { type: "boolean" }, "dry-run": { type: "boolean" },
+      related: { type: "string" }, license: { type: "string" }, "download-mb": { type: "string" },
+      "no-download": { type: "boolean" }, repo: { type: "string" }, when: { type: "string" },
+      "for-other": { type: "string" }, limit: { type: "string" }, preflight: { type: "boolean" },
+      json: { type: "boolean" }, text: { type: "boolean" }, "dry-run": { type: "boolean" },
       remove: { type: "boolean" }, force: { type: "boolean" }, root: { type: "string" },
     },
   });
@@ -175,13 +182,43 @@ export function buildOptions(id, v) {
   if (!CATEGORIES.includes(category)) fail(`--category must be one of: ${CATEGORIES.join(", ")}.`);
   const related = v.related || ({ Audio: "clean-audio", Images: "cutout", Video: "edit-video" })[category] || "transcribe";
   if (related === id) fail("--related must name another tool.");
-  const keywords = (v.keywords || words(id.replaceAll("-", " ") + " " + title + " " + does).join(" ")).trim();
+  const keywords = (v.keywords || words(id.replaceAll("-", " ") + " " + title + " " + does + " " + (v.example || "")).join(" ")).trim();
   if (!keywords) fail("--keywords is empty.");
+  const noDownload = !!v["no-download"] || !!v.noDownload;
+  const rawMb = v["download-mb"] ?? v.downloadMb;
+  let downloadMb;
+  if (rawMb !== undefined && rawMb !== null && rawMb !== "") {
+    if (noDownload) fail("Use either --download-mb or --no-download, not both.");
+    const parsed = Number(rawMb);
+    if (!Number.isFinite(parsed) || parsed <= 0) fail("--download-mb must be a positive number.");
+    downloadMb = parsed;
+  }
+  const license = v.license?.trim();
+  if (license && /["\\`\r\n]/.test(license)) fail("--license cannot contain quotes, backslashes, backticks or newlines.");
+  const repo = v.repo?.trim();
+  if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) fail("--repo must look like owner/model-repo.");
+  const cleanOpt = (val, flag) => {
+    const s = val?.trim().replace(/\s+/g, " ");
+    if (!s) return undefined;
+    if (/["\\`\r\n]/.test(s)) fail(`${flag} cannot contain quotes, backslashes, backticks or newlines.`);
+    return s;
+  };
+  const when = cleanOpt(v.when, "--when");
+  const forOther = cleanOpt(v["for-other"] ?? v.forOther, "--for-other");
+  const limit = cleanOpt(v.limit, "--limit");
   return {
     id, snake: id.replaceAll("-", "_"), title, does, accepts, category, related, keywords,
     model: v.model?.trim() || "Placeholder",
     example: (v.example || does).trim(),
     text: !!v.text,
+    ...(license ? { license } : {}),
+    ...(downloadMb ? { downloadMb } : {}),
+    ...(noDownload ? { noDownload: true } : {}),
+    ...(repo ? { repo } : {}),
+    ...(when ? { when } : {}),
+    ...(forOther ? { forOther } : {}),
+    ...(limit ? { limit } : {}),
+    ...(v.cli ? { cli: true } : {}),
   };
 }
 
@@ -408,7 +445,45 @@ function reconstructOptions(root, id) {
       } catch {}
     }
   }
-  return { id, snake, title, does, accepts, category, related, keywords, model, example, text };
+  let license, downloadMb, noDownload = false, repo, cli = false;
+  if (existsSync(drawersPath)) {
+    const src = readFileSync(drawersPath, "utf8");
+    const dlMatch = src.match(new RegExp(`${escRe(JSON.stringify(id))}:\\s*("(?:\\\\.|[^"\\\\])*")`));
+    if (dlMatch && JSON.parse(dlMatch[1]) === "No download needed") noDownload = true;
+  }
+  const storagePath = join(root, "src/tools/model-storage.js");
+  if (existsSync(storagePath)) {
+    const src = readFileSync(storagePath, "utf8");
+    const mbMatch = src.match(new RegExp(`${escRe(JSON.stringify(id))}:\\s*([\\d.]+)`));
+    if (mbMatch) downloadMb = Number(mbMatch[1]);
+  }
+  const modelNotePath = join(root, "src/ui/model-note.js");
+  if (downloadMb && existsSync(modelNotePath)) {
+    const src = readFileSync(modelNotePath, "utf8");
+    const rm = src.match(new RegExp(`${escRe(JSON.stringify(id))}:\\s*\\{[^\\n]*repo:\\s*("(?:\\\\.|[^"\\\\])*")`));
+    if (rm) {
+      const r = JSON.parse(rm[1]);
+      if (!r.startsWith("models?search=")) repo = r;
+    }
+  }
+  if (existsSync(guidesPath)) {
+    const src = readFileSync(guidesPath, "utf8");
+    const lm = src.match(new RegExp(`const LICENSES = \\{[\\s\\S]*?${escRe(JSON.stringify(id))}:\\s*("(?:\\\\.|[^"\\\\])*")`));
+    if (lm) license = JSON.parse(lm[1]);
+  }
+  const agentsPath = join(root, "AGENTS.md");
+  if (existsSync(agentsPath)) {
+    const row = readFileSync(agentsPath, "utf8").split("\n").find((l) => l.includes(`| \`${id}\` |`));
+    if (row && row.includes(`| \`${id}\` | \`${snake}\` | \`${id}\` |`)) cli = true;
+  }
+  return {
+    id, snake, title, does, accepts, category, related, keywords, model, example, text,
+    ...(license ? { license } : {}),
+    ...(downloadMb ? { downloadMb } : {}),
+    ...(noDownload ? { noDownload: true } : {}),
+    ...(repo ? { repo } : {}),
+    ...(cli ? { cli: true } : {}),
+  };
 }
 
 function readStoredOptions(root, id, force) {
@@ -450,7 +525,9 @@ function canResumeInterruptedGenerate(root, o, p) {
   for (const f of p.files) {
     const full = join(root, f.file);
     if (!existsSync(full)) { missingAnything = true; continue; }
-    if (readFileSync(full, "utf8") !== f.content) return false;
+    if (Buffer.isBuffer(f.content)) {
+      if (!readFileSync(full).equals(f.content)) return false;
+    } else if (readFileSync(full, "utf8") !== f.content) return false;
   }
   for (const e of p.edits) {
     const full = join(root, e.file);
@@ -488,8 +565,10 @@ function canResumeInterruptedGenerate(root, o, p) {
 
 function todoList(root, o, { edits, files }) {
   const tag = marker(o.id), spots = [];
+  const binaryFiles = new Set(files.filter((f) => Buffer.isBuffer(f.content)).map((f) => f.file));
   const paths = [...new Set([...edits.map((e) => e.file), ...files.map((f) => f.file)])];
   for (const file of paths) {
+    if (binaryFiles.has(file)) continue;
     const path = join(root, file);
     if (!existsSync(path)) continue;
     readFileSync(path, "utf8").split("\n").forEach((line, i) => {
@@ -516,13 +595,14 @@ Next steps
   5. Check the MCP change, then refresh the snapshot for this intended change only:
        node --test tests/catalog.test.mjs tests/perf-build-bundle.test.mjs tests/mcp-snapshot.test.mjs
        UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs
-  6. Draw the icon in art/tools/${o.id}.svgfrag and public/art/flat/${o.id}.svg, then:
+  6. Draw custom artwork in art/tools/${o.id}.svgfrag, public/art/tools/${o.id}.svg and public/art/flat/${o.id}.svg, then:
        node scripts/render-tool-icons.mjs ${o.id}
   7. Give it a quality metric: scripts/bench/references/${o.id}.json, a bench task, then its
      TOOL_METRICS entry in scripts/bench/tool-metrics.mjs (tests/tool-quality.test.mjs fails until then).
-  8. npm test, then QA_PORT=8979 npm run qa -- --grep "${o.id}"
-  9. Work through docs/tool-quality.md on phone and desktop widths, light and dark, keyboard only.
-  10. Look for hand-written lists that still miss the tool. These files name two finished tools and not this one.
+  8. Run preflight to see remaining blockers: node scripts/new-tool.mjs ${o.id} --preflight
+  9. npm test, then QA_PORT=8979 npm run qa -- --grep "${o.id}"
+  10. Work through docs/tool-quality.md on phone and desktop widths, light and dark, keyboard only.
+  11. Look for hand-written lists that still miss the tool. These files name two finished tools and not this one.
       Some leave a tool out on purpose:
        git grep -L -e '${o.id.replaceAll("-", "[-_]")}' -- $(git grep -l --all-match -e 'reframe[-_]video' --or -e 'edit[-_]video' \\
          -- src public packages/tooldrawer/src packages/tooldrawer/README.md README.md llms-install.md)
@@ -581,7 +661,8 @@ export function prepareRemove(root, id, { force = false, allowModified = new Set
       if (allowModified.has(f.file)) continue;
       const full = join(root, f.file);
       if (!existsSync(full)) continue;
-      if (sha256(readFileSync(full)) !== sha256(Buffer.from(f.content, "utf8"))) {
+      const expectedBytes = Buffer.isBuffer(f.content) ? f.content : Buffer.from(f.content, "utf8");
+      if (sha256(readFileSync(full)) !== sha256(expectedBytes)) {
         editedFiles.push(f.file);
       }
     }
@@ -618,6 +699,13 @@ export function main(argv = process.argv.slice(2)) {
   const id = positionals[0];
   validateId(id);
   if (positionals.length > 1) fail(`Unexpected argument "${positionals[1]}". Quote --title and --does values.`);
+  if (v.preflight) {
+    return preflightTool(root, id).then((report) => {
+      console.log(v.json ? JSON.stringify(report, null, 2) : formatPreflight(report));
+      if (report.counts.blocked > 0) process.exitCode = 1;
+      return report;
+    });
+  }
   if (v.remove) return remove(root, id, !!v["dry-run"], !!v.force);
   const o = buildOptions(id, v);
   generate(root, o, !!v["dry-run"]);
@@ -626,7 +714,7 @@ export function main(argv = process.argv.slice(2)) {
 if (isMain(import.meta)) {
   guardArgs("new-tool", USAGE);
   try {
-    main();
+    await main();
   } catch (error) {
     if (!(error instanceof Fail) && error?.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION") throw error;
     console.error("new-tool: " + error.message + (error instanceof Fail ? "" : "\n\n" + USAGE));

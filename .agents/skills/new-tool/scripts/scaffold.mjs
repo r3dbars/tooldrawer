@@ -33,7 +33,6 @@ function phaseBEdits({ id, snake, camel, title, sentence, input, output, model, 
   const direct = originsSize !== null && originsSize !== undefined;
   const edits = [];
   const add = (name, anchor, code, after = false) => edits.push({ name, anchor, code, after });
-  add("scripts/check-fast.mjs", "export const PANELS = {\n", "  " + q(id) + ": " + q("src/tools/" + id + ".js") + ",\n", true);
   add("src/ui/model-note.js", "export const models = {\n", "  // " + todo + ": verify model files and wire cache deletion.\n  " + q(id) + ": { name: " + q(model.split("/")[1]) + ", repo: " + q(model) + " },\n", true);
   add("src/website.js", '  upscale: "Image Upscaler",', "  " + q(id) + ": " + q(title) + ",\n");
   add("src/worker/local-events.js", '"upscale","cutout"', q(id) + ",");
@@ -211,7 +210,7 @@ function removeScaffold(cwd, id, { dry, force }) {
   const snake = id.replaceAll("-", "_");
   const camel = id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
   const todo = "TODO(new-tool " + id + ")";
-  const newToolOpts = buildOptions(id, { title: meta.title, does: meta.sentence, model: meta.model, accepts: meta.accepts });
+  const newToolOpts = buildOptions(id, { title: meta.title, does: meta.sentence, model: meta.model, accepts: meta.accepts, cli: true });
   const loader = meta.originsMb !== null && meta.originsMb !== undefined ? `import origins from "../shared/${id}-origins.json" with { type: "json" };
 import { expandOriginModels, fetchOriginModel } from "../core/origin-assets.mjs";
 
@@ -418,7 +417,7 @@ if (RESERVED_LOCAL.has(id) || existsSync(join(cwd, adapterRel)) || hasToolRefere
 }
 
 // Step 1: Preflight Phase A (scripts/new-tool.mjs) completely in memory.
-const newToolOpts = buildOptions(id, { title, does: sentence, model, accepts });
+const newToolOpts = buildOptions(id, { title, does: sentence, model, accepts, cli: true });
 const phaseA = prepareGenerate(cwd, newToolOpts);
 
 // Step 2: Preflight Phase B (scaffold + optional --origins) in memory on top of Phase A.
