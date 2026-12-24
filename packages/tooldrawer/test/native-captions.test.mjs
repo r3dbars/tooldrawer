@@ -72,7 +72,8 @@ test("CLI and stdio MCP render reviewed words offline without Chrome or speech m
   const dir = await scratch(t);
   const inputPath = join(dir, "short clip.mp4"), wordsPath = join(dir, "words.json"), layoutPath = join(dir, "layout.json");
   await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=black:s=180x320:r=24:d=1",
-    "-f", "lavfi", "-i", "sine=frequency=330:duration=1", "-c:v", "libx264", "-c:a", "aac", inputPath]);
+    "-i", fileURLToPath(new URL("../../../public/examples/jfk.wav", import.meta.url)),
+    "-t", "1", "-c:v", "libx264", "-c:a", "aac", inputPath]);
   await writeFile(wordsPath, JSON.stringify({ version: 1, words }));
   await writeFile(layoutPath, JSON.stringify([{ start: 0, end: 1, layout: "split" }]));
   const env = { PATH: process.env.PATH, TMPDIR: dir, TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" };

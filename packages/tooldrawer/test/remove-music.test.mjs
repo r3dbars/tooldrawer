@@ -1,6 +1,9 @@
+import { fileURLToPath } from "node:url";
+import { decodeAudioToMono, toPcm16 } from "../src/core/audio.mjs";
+import { getCacheDir } from "../src/core/cache-dir.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { constants, copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -26,8 +29,8 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-const BENCH_SCNET = "/private/tmp/td-bench-music/models/scnet.onnx";
-const BENCH_MIX = "/private/tmp/td-bench-music/audio/mix_0db_44100.wav";
+const recording = fileURLToPath(new URL("../../../public/examples/jfk.wav", import.meta.url));
+const bench = process.env.TOOLDRAWER_MUSIC_BENCH || join(tmpdir(), "td-bench-music");
 
 async function fileExists(p) {
   try {
@@ -47,26 +50,10 @@ async function hasFfmpeg() {
   }
 }
 
-function makeSyntheticStereoWav(durationSec = 3) {
-  const sr = SCNET_SAMPLE_RATE;
-  const n = Math.round(sr * durationSec);
-  const L = new Float32Array(n);
-  const R = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const t = i / sr;
-    const music = 0.2 * Math.sin(2 * Math.PI * 261.63 * t) + 0.15 * Math.sin(2 * Math.PI * 329.63 * t);
-    const voice = t > 0.5 && t < 2.2
-      ? 0.35 * Math.sin(2 * Math.PI * 180 * t) * (1 + 0.4 * Math.sin(2 * Math.PI * 520 * t))
-      : 0;
-    L[i] = Math.max(-1, Math.min(1, voice + music * 0.9));
-    R[i] = Math.max(-1, Math.min(1, voice + music * 1.1));
-  }
-  return encodeStereoWav(L, R, sr);
-}
-
-function make51CenterOnlyWav(durationSec = 1.5, sampleRate = SCNET_SAMPLE_RATE) {
+function make51CenterOnlyWav(samples) {
+  const sampleRate = SCNET_SAMPLE_RATE;
   const channels = 6; // ITU-R 5.1: L, R, C, LFE, Ls, Rs
-  const frames = Math.round(sampleRate * durationSec);
+  const frames = samples.length;
   const dataBytes = frames * channels * 2;
   const buf = Buffer.alloc(44 + dataBytes);
   buf.write("RIFF", 0, "ascii");
@@ -83,21 +70,8 @@ function make51CenterOnlyWav(durationSec = 1.5, sampleRate = SCNET_SAMPLE_RATE) 
   buf.write("data", 36, "ascii");
   buf.writeUInt32LE(dataBytes, 40);
 
-  let off = 44;
-  for (let i = 0; i < frames; i++) {
-    const t = i / sampleRate;
-    // Put a clear voice-like signal ONLY in channel 2 (Center); L/R/LFE/Ls/Rs are 0!
-    const cSample = Math.round(
-      (0.55 * Math.sin(2 * Math.PI * 210 * t) * (1 + 0.35 * Math.sin(2 * Math.PI * 520 * t))) * 32767,
-    );
-    buf.writeInt16LE(0, off);          // ch0: L
-    buf.writeInt16LE(0, off + 2);      // ch1: R
-    buf.writeInt16LE(cSample, off + 4); // ch2: Center
-    buf.writeInt16LE(0, off + 6);      // ch3: LFE
-    buf.writeInt16LE(0, off + 8);      // ch4: Ls
-    buf.writeInt16LE(0, off + 10);     // ch5: Rs
-    off += 12;
-  }
+  const pcm = toPcm16(samples);
+  for (let i = 0; i < frames; i++) buf.writeInt16LE(pcm[i], 44 + i * 12 + 4);
   return buf;
 }
 
@@ -144,9 +118,9 @@ test("streaming WAV writer and 48 kHz resampler match browser core bit-for-bit",
     wavBuf.writeUInt16LE(16, 34);
     wavBuf.write("data", 36, "ascii");
     wavBuf.writeUInt32LE(dataBytes, 40);
-    for (let i = 0; i < srcFrames; i++) {
-      wavBuf.writeInt16LE(((i * 73) % 16001) - 8000, 44 + i * 2);
-    }
+    const { samples } = await decodeAudioToMono(recording, 48000);
+    const pcm = toPcm16(samples.subarray(24000, 24000 + srcFrames));
+    for (let i = 0; i < srcFrames; i++) wavBuf.writeInt16LE(pcm[i], 44 + i * 2);
     const wavPath = join(dir, "in48k.wav");
     await writeFile(wavPath, wavBuf);
 
@@ -181,7 +155,7 @@ test("removeMusic validates stem, input path, keepVideo, and overwrite safety", 
   const dir = await mkdtemp(join(tmpdir(), "td-rm-validate-"));
   try {
     const wavPath = join(dir, "clip.wav");
-    await writeFile(wavPath, makeSyntheticStereoWav(0.5));
+    await copyFile(recording, wavPath);
 
     await assert.rejects(
       removeMusic({ inputPath: wavPath, stem: "drums" }),
@@ -215,9 +189,12 @@ test("removeMusic validates stem, input path, keepVideo, and overwrite safety", 
 });
 
 test("removeMusic separates WAV stems and remuxes video losslessly with cached SCNet", async (t) => {
-  const hasModel = await fileExists(BENCH_SCNET);
+  const [model] = await removeMusicModels();
+  const cached = join(getCacheDir(), "remove-music", `${model.sha256}.bin`);
+  const modelPath = await fileExists(cached) ? cached : join(bench, "models", model.file);
+  const hasModel = await fileExists(modelPath);
   if (!hasModel) {
-    t.skip("Local SCNet benchmark model not found at " + BENCH_SCNET);
+    t.skip("Local SCNet benchmark model not found at " + modelPath);
     return;
   }
 
@@ -226,9 +203,8 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
   const prevCacheDir = process.env.TOOLDRAWER_CACHE_DIR;
 
   try {
-    const [model] = await removeMusicModels();
     await import("node:fs/promises").then(({ mkdir }) => mkdir(join(cacheDir, "remove-music"), { recursive: true }));
-    await copyFile(BENCH_SCNET, join(cacheDir, "remove-music", `${model.sha256}.bin`));
+    await copyFile(modelPath, join(cacheDir, "remove-music", `${model.sha256}.bin`), constants.COPYFILE_FICLONE);
     process.env.TOOLDRAWER_CACHE_DIR = cacheDir;
 
     const status = await removeMusicCacheStatus();
@@ -236,21 +212,20 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
     assert.equal(status.missingBytes, 0);
 
     // 1. WAV stem="both" separation (multi-chunk streaming pass producing both voice & music WAVs).
-    const inputWav = (await fileExists(BENCH_MIX)) ? BENCH_MIX : join(workDir, "synth.wav");
-    if (inputWav.startsWith(workDir)) {
-      await writeFile(inputWav, makeSyntheticStereoWav(4));
+    const testWav = join(workDir, "clip4s.wav");
+    const mix = join(bench, "audio", "mix_0db_44100.wav");
+    const { samples } = await decodeAudioToMono(recording, SCNET_SAMPLE_RATE);
+    const frames = 4 * SCNET_SAMPLE_RATE;
+    if (await fileExists(mix)) {
+      const raw = await readFile(mix);
+      const slice = raw.subarray(0, 44 + frames * 4);
+      slice.writeUInt32LE(slice.length - 8, 4);
+      slice.writeUInt32LE(slice.length - 44, 40);
+      await writeFile(testWav, slice);
     } else {
-      // Slice first 4s of real benchmark mix to keep integration test fast (~0.7s).
-      const raw = await readFile(BENCH_MIX);
-      const frames = 4 * 44100;
-      const slice = Buffer.alloc(44 + frames * 4);
-      raw.copy(slice, 0, 0, 44);
-      slice.writeUInt32LE(36 + frames * 4, 4);
-      slice.writeUInt32LE(frames * 4, 40);
-      raw.copy(slice, 44, 44, 44 + frames * 4);
-      await writeFile(join(workDir, "clip4s.wav"), slice);
+      const speech = samples.subarray(0, frames);
+      await writeFile(testWav, encodeStereoWav(speech, speech, SCNET_SAMPLE_RATE));
     }
-    const testWav = (await fileExists(join(workDir, "clip4s.wav"))) ? join(workDir, "clip4s.wav") : inputWav;
 
     const voiceOut = join(workDir, "clip4s-voice.wav");
     const musicOut = join(workDir, "clip4s-music.wav");
@@ -297,26 +272,14 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
 
     // 2. Hot 0 dBFS WAV test: verify soft peak limiting prevents flat-clipping at 32767.
     const hotWavPath = join(workDir, "hot-0dbfs.wav");
-    const hotFrames = Math.round(44100 * 1.0);
-    const hotBuf = Buffer.alloc(44 + hotFrames * 4);
-    hotBuf.write("RIFF", 0, "ascii");
-    hotBuf.writeUInt32LE(36 + hotFrames * 4, 4);
-    hotBuf.write("WAVE", 8, "ascii");
-    hotBuf.write("fmt ", 12, "ascii");
-    hotBuf.writeUInt32LE(16, 16);
-    hotBuf.writeUInt16LE(1, 20);
-    hotBuf.writeUInt16LE(2, 22);
-    hotBuf.writeUInt32LE(44100, 24);
-    hotBuf.writeUInt32LE(44100 * 4, 28);
-    hotBuf.writeUInt16LE(4, 32);
-    hotBuf.writeUInt16LE(16, 34);
-    hotBuf.write("data", 36, "ascii");
-    hotBuf.writeUInt32LE(hotFrames * 4, 40);
-    for (let i = 0; i < hotFrames; i++) {
-      const s = Math.round(Math.sin((2 * Math.PI * 240 * i) / 44100) * 32767);
-      hotBuf.writeInt16LE(s, 44 + i * 4);
-      hotBuf.writeInt16LE(s, 44 + i * 4 + 2);
-    }
+    const hot = samples.slice(0.25 * SCNET_SAMPLE_RATE, 1.25 * SCNET_SAMPLE_RATE);
+    const peak = hot.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
+    assert.ok(peak > 0);
+    for (let i = 0; i < hot.length; i++) hot[i] /= peak;
+    const hotBuf = Buffer.from(encodeStereoWav(hot, hot, SCNET_SAMPLE_RATE, { softLimit: false }));
+    const peakIndex = hot.findIndex(sample => Math.abs(sample) === 1);
+    assert.ok(peakIndex >= 0);
+    assert.equal(Math.abs(hotBuf.readInt16LE(44 + peakIndex * 4)), 32767);
     await writeFile(hotWavPath, hotBuf);
     const hotRes = await removeMusic({ inputPath: hotWavPath, stem: "both", offline: true });
     const hotVoice = await readFile(hotRes.path);
@@ -334,7 +297,9 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
     if (await hasFfmpeg()) {
       // 3. 6-ch 5.1 WAV with Center-channel-only signal must NOT drop channel 2!
       const wav51Path = join(workDir, "surround51.wav");
-      await writeFile(wav51Path, make51CenterOnlyWav(1.5));
+      // Allow for the center channel attenuation in FFmpeg's stereo downmix.
+      const center = samples.subarray(0, 1.5 * SCNET_SAMPLE_RATE).map(s => s * 3);
+      await writeFile(wav51Path, make51CenterOnlyWav(center));
       const res51 = await removeMusic({ inputPath: wav51Path, stem: "both", offline: true });
       const [v51, m51] = await Promise.all([readFile(res51.path), readFile(res51.musicPath)]);
       let energy51 = 0;
