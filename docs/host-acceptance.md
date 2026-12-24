@@ -23,7 +23,29 @@ Use an authorized account with synthetic content. Check natural discovery before
 
 The command names the address to connect, `https://tooldrawer.app/mcp?td_probe=audit`. Its mark keeps your calls out of the usage numbers, so never test on the plain address. Before sending synthetic prompts, confirm that the MCP request, panel reports and any browser handoff will be isolated from usage analytics. A website audit link does not mark a separate chat session. If the client cannot isolate these requests, record the blocker and stop before prompting. Never change an account to bypass this check.
 
-A manual pass covers the tool library, Text to Speech and Speech to Text. The command lists the tools it did not try. The pass needs a client version, inline panels and a host save. Supply only the local path to the reopened synthetic WAV. The verifier inspects PCM format, level and clipping locally. It keeps the generated phrase, SHA-256, bytes and duration, discarding the path and pasted transcript. A browser save is a fallback. Missing file evidence leaves a run partial, including earlier reports that lacked this check. The person still checks that the saved speech matches the phrase and number.
+### What to record for each tool
+
+Use fresh, short test files and keep each export separate. Open each tool by name in the authorized chat. Record where the panel opened, check the result, then save from the host and reopen the file outside the panel. Give the verifier the local path to that exact file. For a phone, transfer the original export unchanged to the machine running the verifier. Leave the path blank if you cannot inspect it. Never substitute a website download for a host save.
+
+| Tool | Check in the panel | Reopen and check |
+| --- | --- | --- |
+| Text to Speech | Listen for the generated phrase and number | WAV plays the same phrase and number |
+| Speech to Text | Play the 11-second sample, copy its words into the verifier and check nothing was shared automatically | TXT contains the full sample transcript |
+| Background Remover | Compare the subject on light and dark backgrounds | Transparent PNG preserves edges and has no background |
+| Clean Up Audio | Compare noisy speech with the clean version | Clean WAV reduces noise and keeps the last word |
+| Image Upscaler | Enlarge a small image and inspect edges for seams | PNG has the chosen larger dimensions and detail |
+| Remove Fillers & Pauses | Remove a filler and shorten a pause | Video skips both cuts and stays in sync to the end |
+| Add Captions | Correct a word and change the style | Video shows both edits and the last caption in sync |
+| Reframe Video | Follow a moving subject in a wide shot | Vertical 9:16 video keeps the subject visible throughout |
+| Find Video Moments | Search for a known scene and seek to the hit | Save frame PNG shows that scene |
+| Identify Speakers | Compare two speakers’ turn boundaries to playback | JSON contains both speaker labels and matching times |
+| Remove Background Music | Compare Original and Voice on an authorized test mix | Save voice WAV keeps speech and reduces backing audio |
+
+**Check recovery after saving.** In Text to Speech clear the script, check that empty playback is prevented, restore the phrase and play it again. For every file tool choose a corrupt copy with the expected extension (image, recording or video). Check that the panel rejects it without presenting a new result, then retry the valid input successfully. Repeat the Speech to Text sample and copy in a second chat. Answer no for an observed failure and unknown for an untested check. Record a failed save as failed, an unavailable capability as unavailable and a browser handoff as browser.
+
+**Read the report.** Status uses the newest manual-v5 report for the checkout commit, audit endpoint, client and surface. It ignores simulations, older methods and future timestamps. Never merge runs or place fixtures in the receipt directory. Pending means no matching observation. Failed, blocked, unavailable, fallback and partial all fall short of a pass. Inspect the private report for the affected step. All 11 rows must pass together with discovery, inline library, isolation and client version.
+
+The verifier retains fixed answers, the generated phrase, file hashes, sizes, expected formats and WAV durations. It discards paths, file contents and pasted text. It checks WAV structure and channels, mono level and clipping, sample text, speaker turns and PNG or video signatures locally. Reusing identical bytes across tools leaves both rows partial. These checks cannot judge appearance, sound, sync or provenance. The operator must inspect the actual files.
 
 ## How to verify a build
 
