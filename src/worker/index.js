@@ -34,7 +34,7 @@ import { BASE_SECURITY_HEADERS, SITE_HTML_SECURITY_HEADERS } from "./security-he
 import { bytesEtag, cachedPage, etagMatches } from "./etag.js";
 import MODEL_FILES from "../tools/model-files.json" with { type: "json" };
 import { buildStatus, createMirrorCheck, manifestSha, mirrorProbePath, modelSummaries } from "./status.js";
-import { CATALOG_LIST, LIVE_TOOLS, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_204_INIT, CORS_404_INIT, JSON_CORS_INIT } from "./shared.js";
+import { CATALOG_LIST, LIVE_TOOLS, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_204_INIT, CORS_404_INIT } from "./shared.js";
 import { SERVER_INFO, VIDEO_CONNECT_DOMAIN, CSP_CONFIG, TOOLS, directoryTools, TOOLS_BY_NAME, summarizeLiveTool, computeClaudeDomain, observedRpcErrors, mcpResponse } from "./mcp.js";
 
 const LIVE_TOOL_BY_PATH = new Map(LIVE_TOOLS.map(tool => [tool.path, tool]));
@@ -46,8 +46,60 @@ const sitemapCache = new Map();
 const toolsJsonCache = new Map();
 const homeHtmlCache = new Map();
 const staticPageCache = new Map();
+const installHtmlProdCache = new Map();
+const installHtmlTestCache = new WeakMap();
+const staticAssetProdCache = new Map();
+const staticAssetTestCache = new WeakMap();
+const STATIC_BYTE_CACHE_MAX = 65536;
+const STATIC_ASSET_TOO_LARGE = Symbol("too-large");
 const toolHtmlCache = new Map();
 const mdInitCache = new Map();
+
+function assetReleaseKey(env) {
+  const rel = typeof env?.RELEASE_SHA === "string" ? env.RELEASE_SHA.trim() : "";
+  return rel && rel !== "local" ? rel : "";
+}
+
+function isWorkersRuntime() {
+  return typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
+}
+
+function isNativeAssetsBinding(assets) {
+  const proto = assets && typeof assets === "object" ? Object.getPrototypeOf(assets) : null;
+  return proto !== null && proto !== Object.prototype;
+}
+
+// Isolate cached asset bytes by deployment release in Cloudflare Workers (where
+// env.ASSETS is a native Fetcher binding that may be wrapped per request) and by
+// both binding identity and release in local/test environments. Unhashed assets
+// (such as /install.html) stay uncached in local `wrangler dev` so disk edits
+// show up immediately without restarting the dev server.
+function getAssetCacheBucket(env, assets, prodMap, testWeakMap, { create = false, unhashed = false } = {}) {
+  if (!assets || typeof assets.fetch !== "function") return null;
+  const release = assetReleaseKey(env);
+  if (isWorkersRuntime()) {
+    if (!release) {
+      if (unhashed) return null;
+    } else if (isNativeAssetsBinding(assets)) {
+      return { map: prodMap, prefix: release + "\0" };
+    }
+  }
+  let map = testWeakMap.get(assets);
+  if (map === undefined) {
+    if (!create) return null;
+    map = new Map();
+    testWeakMap.set(assets, map);
+  }
+  return { map, prefix: (release || "local") + "\0" };
+}
+
+function discardBody(response) {
+  try {
+    response?.body?.cancel?.().catch?.(() => {});
+  } catch {
+    /* Body may already be locked or disturbed. */
+  }
+}
 
 let cachedDirectoryHtmlBytes = null;
 
@@ -134,6 +186,17 @@ const DISCOVERY_JSON_INIT = Object.freeze({
     "x-content-type-options": "nosniff",
   }),
 });
+// /health carries the live release and build ids: clients must revalidate on
+// every check, while matching If-None-Match gets an empty 304.
+const HEALTH_JSON_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "application/json",
+    "cache-control": "no-cache",
+    "x-content-type-options": "nosniff",
+    ...CORS_HEADER_OBJ,
+  }),
+});
 
 const HTML_CACHE_300_INIT = Object.freeze({
   status: 200,
@@ -163,7 +226,7 @@ const INSTALL_HTML_INIT = Object.freeze({
 function unlisted(init) {
   const headers = new Headers(init.headers);
   headers.set("x-robots-tag", "noindex");
-  return { ...init, headers };
+  return Object.freeze({ ...init, headers });
 }
 const UNLISTED_HTML_INIT = unlisted(HTML_CACHE_300_INIT);
 const HOME_HTML_INIT = Object.freeze({
@@ -272,6 +335,45 @@ for (const [assetPath, { version, file, type }] of Object.entries(STATIC_ASSETS 
   });
 }
 
+async function readCachedStaticAsset(env, assets, path, url, isHead) {
+  const bucket = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache);
+  const cached = bucket ? bucket.map.get(bucket.prefix + path) : undefined;
+  if (cached instanceof Uint8Array) return cached;
+  if (isHead) {
+    const headRes = await assets.fetch(new Request(new URL(path, url), { method: "HEAD" }));
+    if (!headRes?.ok) {
+      discardBody(headRes);
+      return null;
+    }
+    discardBody(headRes);
+    return headRes;
+  }
+  const res = await assets.fetch(new Request(new URL(path, url), { method: "GET" }));
+  if (!res?.ok) {
+    discardBody(res);
+    return null;
+  }
+  if (cached === STATIC_ASSET_TOO_LARGE || res.status !== 200) return res;
+  const rawLen = res.headers.get("content-length");
+  const len = rawLen !== null && rawLen.trim() !== "" ? Number(rawLen) : NaN;
+  if (Number.isFinite(len) && len > STATIC_BYTE_CACHE_MAX) {
+    const target = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache, { create: true });
+    if (target) boundedSet(target.map, target.prefix + path, STATIC_ASSET_TOO_LARGE, 32);
+    return res;
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const target = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache, { create: true });
+  if (target) {
+    boundedSet(
+      target.map,
+      target.prefix + path,
+      bytes.byteLength <= STATIC_BYTE_CACHE_MAX ? bytes : STATIC_ASSET_TOO_LARGE,
+      32
+    );
+  }
+  return bytes;
+}
+
 async function staticAssetResponse(asset, url, request, env, isHead) {
   const search = url.search;
   const v = search.length === 0 ? null : search === asset.exactQuery ? asset.version : url.searchParams.get("v");
@@ -279,13 +381,16 @@ async function staticAssetResponse(asset, url, request, env, isHead) {
   if (init !== asset.staleInit && etagMatches(request.headers.get("if-none-match"), asset.etag)) {
     return new Response(null, { status: 304, headers: init.plain.headers });
   }
-  const read = path => env?.ASSETS?.fetch(new Request(new URL(path, url), { method: isHead ? "HEAD" : "GET" }));
+  const assets = env?.ASSETS;
+  if (!assets || typeof assets.fetch !== "function") return new Response("Not Found", CORS_404_INIT);
   // Cloudflare rewrites accept-encoding and keeps the browser's own in cf.
   if (acceptsBrotli(request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"))) {
-    const packed = await read(asset.file + ".br");
+    const packed = await readCachedStaticAsset(env, assets, asset.file + ".br", url, isHead);
+    if (packed instanceof Uint8Array) return new Response(isHead ? null : packed, init.brotli);
     if (packed?.ok) return new Response(isHead ? null : packed.body, init.brotli);
   }
-  const file = await read(asset.file);
+  const file = await readCachedStaticAsset(env, assets, asset.file, url, isHead);
+  if (file instanceof Uint8Array) return new Response(isHead ? null : file, init.plain);
   if (!file?.ok) return new Response("Not Found", CORS_404_INIT);
   return new Response(isHead ? null : file.body, init.plain);
 }
@@ -368,7 +473,7 @@ function getStaticPageHtmlBytes(site, pathname, renderFn) {
   const key = site + "\0" + pathname;
   const cached = staticPageCache.get(key);
   if (cached !== undefined) return cached;
-  return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(stylePage(renderFn(site), pathname)), MAX_ORIGINS * 5);
+  return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(stylePage(renderFn(site), pathname)), MAX_ORIGINS * 6);
 }
 
 function getToolHtmlBytes(site, pathname) {
@@ -611,7 +716,7 @@ async function route(request, env, ctx, asked) {
 
         case "/health": {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
-          return new Response(isHead ? null : payload, JSON_CORS_INIT);
+          return cachedPage(request, isHead, payload, await bytesEtag(payload), HEALTH_JSON_INIT);
         }
 
         case "/api/status":
@@ -675,8 +780,10 @@ async function route(request, env, ctx, asked) {
         case "/voice-engine.html":
           return new Response(isHead ? null : VOICE_ENGINE_BYTES, VOICE_ENGINE_INIT);
 
-        case "/tools":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), UNLISTED_HTML_INIT);
+        case "/tools": {
+          const bytes = getStaticPageHtmlBytes(site, "/tools", renderToolsPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
         case "/install.md":
           return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", true));
@@ -684,17 +791,41 @@ async function route(request, env, ctx, asked) {
         case "/install": {
           if (prefersMarkdown(request.headers.get("accept")))
             return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", false));
-          const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url)))).catch(() => null);
-          if (!page?.ok) return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
-          const bytes = UTF8_ENCODER.encode((await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
+          const assets = env?.ASSETS;
+          const bucket = getAssetCacheBucket(env, assets, installHtmlProdCache, installHtmlTestCache, { unhashed: true });
+          let bytes = bucket ? bucket.map.get(bucket.prefix + site) : undefined;
+          if (bytes === undefined) {
+            const page = assets && typeof assets.fetch === "function"
+              ? await timeUpstream(env, "page", "assets", () => assets.fetch(new Request(new URL("/install.html", request.url)))).catch(() => null)
+              : null;
+            if (!page?.ok) {
+              discardBody(page);
+              return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
+            }
+            let text;
+            try {
+              text = await page.text();
+            } catch {
+              return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
+            }
+            bytes = UTF8_ENCODER.encode(text.replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
+            if (page.status === 200) {
+              const target = getAssetCacheBucket(env, assets, installHtmlProdCache, installHtmlTestCache, { create: true, unhashed: true });
+              if (target) boundedSet(target.map, target.prefix + site, bytes);
+            }
+          }
           return cachedPage(request, isHead, bytes, await bytesEtag(bytes), INSTALL_HTML_INIT);
         }
 
-        case "/docs":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/docs", renderDocsPage), UNLISTED_HTML_INIT);
+        case "/docs": {
+          const bytes = getStaticPageHtmlBytes(site, "/docs", renderDocsPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
-        case "/pro":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/pro", renderProPage), UNLISTED_HTML_INIT);
+        case "/pro": {
+          const bytes = getStaticPageHtmlBytes(site, "/pro", renderProPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
         case "/.well-known/glama.json": {
           const body = glamaClaimBody(env);
@@ -707,11 +838,15 @@ async function route(request, env, ctx, asked) {
           return cachedPage(request, isHead, bytes, await bytesEtag(bytes), HTML_CACHE_300_INIT);
         }
 
-        case "/privacy":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage), UNLISTED_HTML_INIT);
+        case "/privacy": {
+          const bytes = getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
-        case "/terms":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/terms", renderTermsPage), UNLISTED_HTML_INIT);
+        case "/terms": {
+          const bytes = getStaticPageHtmlBytes(site, "/terms", renderTermsPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
         case "/.well-known/openai-apps-challenge": {
           const token =
