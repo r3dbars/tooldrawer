@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: Full SHA of the reviewed public main commit
+        description: Full SHA of the reviewed dev or main commit
         required: true
         type: string
       version:
@@ -33,6 +33,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  REVIEWED_COMMIT: ${{ inputs.commit }}
   VERSION: ${{ inputs.version }}
   DIST_TAG: ${{ inputs.tag }}
   EXPECTED: ${{ inputs.integrity }}
@@ -48,9 +49,14 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          test "$COMMIT" = "$GITHUB_SHA"
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          # Dispatch from main. Build only the approved, pinned head.
+          if [[ "$COMMIT" != "$GITHUB_SHA" ]]; then
+            test "$COMMIT" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)"
+          fi
           [[ "$DIST_TAG" =~ ^(latest|beta|next)$ ]] || exit 1
           if [[ "$PUBLISH" == true || -n "$EXPECTED" ]]; then
             [[ "$EXPECTED" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] || exit 1
@@ -58,6 +64,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -67,6 +74,7 @@ jobs:
       - name: Verify package metadata and run the full package suite
         run: |
           set -eu
+          test "$(git rev-parse HEAD)" = "$REVIEWED_COMMIT"
           jq -e --arg version "$VERSION" '
             .name == "tooldrawer" and .version == $version and
             .repository.url == "git+https://github.com/r3dbars/tooldrawer.git" and
@@ -130,6 +138,9 @@ jobs:
           test "sha512-$(openssl dgst -sha512 -binary tooldrawer.tgz | openssl base64 -A)" = "$EXPECTED"
           tar -xOf tooldrawer.tgz package/package.json | jq -e --arg v "$VERSION" '.name == "tooldrawer" and .version == $v'
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if [[ "$REVIEWED_COMMIT" != "$GITHUB_SHA" ]]; then
+            test "$REVIEWED_COMMIT" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)"
+          fi
           curl -fsS --retry 2 https://registry.npmjs.org/tooldrawer > current.json
           jq -e --arg v "$VERSION" '(.versions | type == "object") and (.versions | has($v) | not)' current.json
           if [[ "$DIST_TAG" == latest ]]; then
