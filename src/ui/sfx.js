@@ -1,3 +1,4 @@
+import { readSound, saveSound } from "../sound-preference.js";
 import { control } from "./metrics.js";
 let ac = null;
 const EFFECT_GAIN = 10 ** (-2 / 20);
@@ -87,11 +88,7 @@ export function setupSound({ defaultOn = false, storageKey = "td-sound", volume 
     button.setAttribute("aria-pressed", String(on));
     button.title = on ? "Turn off sound effects" : "Turn on sound effects";
   }
-  let enabled = defaultOn;
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved !== null) enabled = saved === "on";
-  } catch {}
+  let enabled = readSound(storageKey) ?? defaultOn;
   apply(enabled);
   button.addEventListener("click", (event) => {
     enabled = !enabled;
@@ -99,17 +96,13 @@ export function setupSound({ defaultOn = false, storageKey = "td-sound", volume 
     apply(enabled);
     // The only source for this press, so the new state rides along.
     if (event?.isTrusted) control("extras.sound", { on: enabled });
-    try { localStorage.setItem(storageKey, enabled ? "on" : "off"); } catch {}
+    saveSound(enabled, storageKey);
     if (enabled) powerChime(true);
   });
   // Website only: follow the saved choice from other tabs and back/forward restores, silently.
   if (typeof __SITE_BUILD__ !== "undefined") {
     const sync = () => {
-      let next = defaultOn;
-      try {
-        const saved = localStorage.getItem(storageKey);
-        if (saved !== null) next = saved === "on";
-      } catch {}
+      const next = readSound(storageKey) ?? defaultOn;
       if (next !== enabled) apply(enabled = next);
     };
     addEventListener("storage", e => { if (e.key === storageKey || e.key === null) sync(); });

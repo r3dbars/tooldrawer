@@ -20,6 +20,14 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Mount contract | `src/ui/app.js`, the list above `def.mount` | A custom panel. The shell calls or reads each member if it exists. | Return the members your panel needs, such as `acceptFiles(files, { via })`. The list says when each one is used. |
 | Warm model | `src/tools/warm.js`, `inference.js` and `warm` in the tool's row in `studio.js`; on the website also `src/ui/model-note.js` | A model that should be ready before the job. In a chat, opening the panel loads only a saved copy. On the website the model line loads it on open, or on Choose if opening did not, and shows any download. Both skip slow connections and data saver. | The drawer shell does this for you: `prepareModel(type, tool)` in a chat, `preloadModel(report, signal, savedOnly)` for the model line. Underneath: `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
 
+### Drawer faces and artwork
+
+Use the shared switcher in `src/ui/components/header.js`. The blue pixel drawer opens the tool list. Its chevron follows the expanded state. Keep the tool's own picture beside its name and the result clear of decorative layers.
+
+The build scopes `atelier/apps.css` and `atelier/transport.css` to both the site and chat. A generated drawer inherits the picker and header through the shell. Use the existing primary button or the action key for the next step. The orange edge sits inside a studio button or under the moving key cap. Keep the cap opaque and let the press handler move it. Keep gold for playback and progress.
+
+Use the site's bundled Inter and the host font stack in chat. Avoid importing the homepage stylesheet or stage. At 320 px, check a long name, a held key, keyboard focus and the current choice in forced colors. The name and chevron must still work without the artwork.
+
 ### Controls and output
 
 | Piece | Where | Use it when | API |

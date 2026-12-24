@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
-import { websiteApps } from "../src/website.js";
+import { featured } from "../src/home/parts/bits.mjs";
 import { DESCRIPTION } from "../src/worker/landing.js";
 import { publicAssets } from "./build-output.mjs";
 
@@ -18,9 +18,10 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   assert.match(lede, /Turn a script into a voiceover.*no account.*files stay on your device/);
   assert.ok(html.includes("<title>ToolDrawer | Free AI tools that run on your device</title>"));
   assert.doesNotMatch(html, /data:(?:audio|font)|asset:|file:\/\//);
-  for (const [id] of Object.entries(websiteApps)) {
-    assert.ok(html.split('id="tools"')[1].split("</section>")[0].includes('href="/' + id + '"'));
-  }
+  const opening = html.split('id="tools"')[1].split("</section>")[0];
+  assert.deepEqual([...opening.matchAll(/href="\/([^"]+)"/g)].map(m => m[1]),
+    [...featured.map(tool => tool.path), "tools"]);
+  assert.match(opening, /href="\/tools">View all tools/);
   assert.equal(DESCRIPTION, "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup, image upscaling and video editing. No account needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + DESCRIPTION + '">'), tag);

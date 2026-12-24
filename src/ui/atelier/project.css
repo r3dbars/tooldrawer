@@ -9,9 +9,9 @@ header nav:has(.feedback-link) a[aria-label="ToolDrawer home"] { margin-right:au
   letter-spacing:-.02em; border-radius:11px;
 }
 :is(header nav,#topbar) .github { width:44px }
-:is(header nav,#topbar) .feedback-link { padding:0 12px; background:#f3c443; color:#19150b }
-:is(header nav,#topbar) .feedback-link:hover { background:#ffdb7c; color:#19150b }
-#topbar .td-handle { fill:#f3c443; stroke:#f3c443 }
+:is(header nav,#topbar) .feedback-link { padding:0 12px; background:#191a20; color:#f7f7f8 }
+:is(header nav,#topbar) .feedback-link:hover { background:#292a32; color:#fff }
+#topbar .td-handle { fill:#ff5428; stroke:#ff5428 }
 :is(header,#topbar):has(.feedback-link) .td-wordmark { width:152px; height:auto; display:block }
 #topbar .tb-brand { flex:none; width:auto }
 @media(max-width:500px) {

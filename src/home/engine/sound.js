@@ -1,6 +1,7 @@
 // Every sound the page itself makes is built here, in the browser: wood, soft mallets, air. No files.
 // Voice clips and recordings are real files, and play through clip() and pair().
 // Rules: quiet, short, wooden. Nothing plays before the visitor has clicked something.
+import { readSound, saveSound } from '../../sound-preference.js';
 import { clamp, mix } from './ease.js';
 
 // One scale for the whole site, so any two things that ring at once sound right together. D major pentatonic.
@@ -67,9 +68,24 @@ export const createSound = () => {
   const awake = async () => { try { ctx ??= new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); } catch { return false; } if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 400))]); return ctx.state === 'running'; };
   const stop = (fade = .15) => { if (!bus) return; const b = bus; bus = null; b.out.gain.cancelScheduledValues(ctx.currentTime); b.out.gain.setTargetAtTime(0, ctx.currentTime, fade / 3); setTimeout(() => b.out.disconnect(), fade * 1000 + 250); };
 
+  let choice = readSound();
+  on = choice ?? false;
+  const apply = value => {
+    on = value;
+    for (const output of [bus, ui]) {
+      if (output) output.out.gain.setTargetAtTime(on ? VOLUME : 0, ctx.currentTime, .03);
+    }
+    listeners.forEach(f => f(on));
+  };
   const api = {
     get on() { return on; }, get ctx() { return ctx; }, add, stop,
-    set(v) { on = !!v; try { localStorage.setItem('td-sound', on ? '1' : '0'); } catch {} if (bus) bus.out.gain.setTargetAtTime(on ? VOLUME : 0, ctx.currentTime, .03); listeners.forEach(f => f(on)); if (on && navigator.userActivation?.hasBeenActive !== false) awake(); },
+    get hasChoice() { return choice !== undefined; },
+    set(v) {
+      choice = !!v;
+      saveSound(choice);
+      apply(choice);
+      if (on && navigator.userActivation?.hasBeenActive !== false) awake();
+    },
     onchange(f) { listeners.add(f); f(on); },
     // Plays a score from any point and returns a clock, so the picture can follow the sound. null if the browser said no.
     async score(name, from = 0) { if (!(await awake())) return null; stop(.05); bus = makeBus(ctx, on ? VOLUME : 0); const f = typeof from === 'function' ? from() : from, t0 = ctx.currentTime + .04 - f, k = kit(bus); scores[name].forEach(([t, fn]) => { if (t >= f - .001) fn(k, t0 + t); }); return () => ctx.currentTime - t0; },
@@ -125,7 +141,12 @@ export const createSound = () => {
   };
   // In another tab the film and its music wait together. A recording somebody asked for plays on.
   document.addEventListener('visibilitychange', () => { if (!ctx) return; if (!document.hidden) ctx.resume(); else if (!playing) ctx.suspend(); });
-  try { on = localStorage.getItem('td-sound') === '1'; } catch {}
+  const sync = () => {
+    choice = readSound();
+    if ((choice ?? false) !== on) apply(choice ?? false);
+  };
+  addEventListener('storage', e => { if (e.key === 'td-sound' || e.key === null) sync(); });
+  addEventListener('pageshow', e => { if (e.persisted) sync(); });
   // A returning visitor who had sound on gets it back with their first click or key.
   const wake = () => { if (on) awake(); }; addEventListener('pointerdown', wake, { once: true }); addEventListener('keydown', wake, { once: true });
   return api;
