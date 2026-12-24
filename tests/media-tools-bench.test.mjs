@@ -2,10 +2,15 @@
 // benchmark references, fail-closed missing-fixture checks, scoring math and runner wiring.
 // Real model runs use `npm run bench:models -- --run <task>` in Chrome.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import {
+  buildSavedStemCase,
   composeDialogue,
+  decodeStereoPcm16Wav,
   formatMissingFixtures,
   mixSpeechAndMusic,
   planMomentsTimeline,
@@ -14,12 +19,12 @@ import {
   scoreRemoveMusicCase,
   splitCases,
 } from "../scripts/bench/tasks/media-tools-refs.mjs";
+import { mediaContentType, resolveLocalBenchMedia } from "../scripts/bench/local-media.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
 import { formatScorecard } from "../scripts/bench/scorecard.mjs";
 import { GROUPS, SHIPPED, TOOL_METRICS } from "../scripts/bench/tool-metrics.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
 import { rankQueryMoments } from "../src/tools/find-moments/core.js";
-import { synthesizeMusicBedStereo } from "../src/tools/remove-music/sample.js";
 
 const read = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
 const readJson = (f) => JSON.parse(read(f));
@@ -50,10 +55,24 @@ test("reference specs reuse only existing authorized repository assets and mark 
   }
 
   const rmSplit = splitCases(rm);
-  assert.deepEqual(rmSplit.missingFixtures, []);
-  assert.deepEqual(rmSplit.runnable.map((c) => c.name), ["0db", "neg3db", "pauses"]);
-  for (const c of rmSplit.runnable) {
-    for (const seg of c.segments) {
+  assert.deepEqual(rmSplit.runnable, []);
+  assert.deepEqual(rmSplit.missingFixtures.map((c) => c.name), ["0db", "neg3db", "pauses"]);
+  assert.match(formatMissingFixtures("remove-music", rmSplit.missingFixtures), /remove-music: 0db/);
+  const rmReady = splitCases(rm, {
+    localMedia: { "0db": { ready: true }, neg3db: { ready: true }, pauses: { ready: true } },
+  });
+  assert.deepEqual(rmReady.missingFixtures, []);
+  assert.deepEqual(rmReady.runnable.map((c) => c.name), ["0db", "neg3db", "pauses"]);
+  for (const c of rmReady.runnable) {
+    assert.equal(c.fixtureSource, "external_local");
+    assert.equal(c.fixtureEnv, "TOOLDRAWER_BENCH_MEDIA_DIR");
+    assert.ok(Object.keys(c.files || {}).length > 0, `expected pinned files for ${c.name}`);
+    for (const [name, meta] of Object.entries(c.files)) {
+      assert.match(meta.sha256, /^[a-f0-9]{64}$/, `valid sha256 pin for ${name}`);
+      assert.ok(Number.isInteger(meta.bytes) && meta.bytes > 44, `valid byte count for ${name}`);
+      assert.ok(typeof meta.provenance === "string" && meta.provenance.length > 10, `provenance for ${name}`);
+    }
+    for (const seg of c.segments || []) {
       const clipPath = `../public/examples/speech/v1/${seg.clip}.mp3`;
       assert.ok(existsSync(new URL(clipPath, import.meta.url)), "missing authorized speech clip " + seg.clip);
     }
@@ -178,17 +197,20 @@ test("identify-speakers dialogue composition and 250 ms collar DER behave accura
 });
 
 test("remove-music mixture SNR calibration and SI-SDR / pause suppression scoring are exact and fail-closed", () => {
-  const sr = 44100;
-  const bed = synthesizeMusicBedStereo(sr, 5.0);
-  const speech = Float32Array.from({ length: Math.round(1.6 * sr) }, (_, i) => 0.4 * Math.sin((2 * Math.PI * 190 * i) / sr));
+  // Orthogonal deterministic unit-test vectors (no music synthesis) verify SNR calibration,
+  // pause-window extraction, SI-SDR and suppression scoring, plus saved-stem WAV validation.
+  const sr = 10;
+  const bedL = new Float32Array(40).fill(0.25);
+  const bedR = new Float32Array(40).fill(-0.25);
+  const speech = Float32Array.of(0.4, -0.4, -0.4, 0.4);
   const { input, reference } = mixSpeechAndMusic(
     { name: "0db", seed: 7101, speechToMusicDb: 0 },
     [{ atSec: 1.5, pcm: speech }],
-    bed.mixL,
-    bed.mixR,
+    bedL,
+    bedR,
     sr,
   );
-  assert.equal(input.mixL.length, bed.mixL.length);
+  assert.equal(input.mixL.length, bedL.length);
   assert.ok(reference.pauseWindows.length >= 2, "expected lead-in and tail music-only pause windows");
 
   // Oracle clean voice yields high SI-SDR and high pause music suppression.
@@ -201,9 +223,20 @@ test("remove-music mixture SNR calibration and SI-SDR / pause suppression scorin
   assert.ok(Math.abs(passthrough.vocalSisdrDb) < 0.5, "expected ~0 dB SI-SDR at 0 dB mix, got " + passthrough.vocalSisdrDb);
   assert.ok(Math.abs(passthrough.musicSuppressionDb) < 0.01, "expected 0 dB suppression, got " + passthrough.musicSuppressionDb);
 
+  const mix = { left: input.mixL, right: input.mixR, sampleRate: sr };
+  const voice = { left: reference.voiceL, right: reference.voiceR, sampleRate: sr };
+  const music = { left: reference.musicL, right: reference.musicR, sampleRate: sr };
+  const spec = { name: "0db", speechWindowsSec: [[1.5, 1.9]], pauseWindowsSec: [[0.1, 1]] };
+  assert.deepEqual(buildSavedStemCase(spec, { mix, voice, music }).input, input);
+  assert.throws(() => decodeStereoPcm16Wav(new Uint8Array(10)), /too short/);
+  assert.throws(() => buildSavedStemCase({ ...spec, durationSec: 2 }, { mix, voice, music }), /Duration mismatch/);
+  assert.throws(() => buildSavedStemCase({ ...spec, pauseWindowsSec: [[0, 9]] }, { mix, voice, music }), /Out-of-bounds/);
+  const broken = { ...mix, left: mix.left.map(v => v + 0.2) };
+  assert.throws(() => buildSavedStemCase(spec, { mix: broken, voice, music }), /linearity check failed/);
+
   // Non-finite or mismatched lengths fail closed.
   const corrupt = new Float32Array(reference.voiceL);
-  corrupt[100] = NaN;
+  corrupt[10] = NaN;
   assert.throws(() => scoreRemoveMusicCase(reference, { voiceL: corrupt, voiceR: reference.voiceR }), /Non-finite/);
   assert.throws(() => scoreRemoveMusicCase(reference, { voiceL: reference.voiceL.subarray(1), voiceR: reference.voiceR }), /Length mismatch/);
 
@@ -224,6 +257,82 @@ test("remove-music mixture SNR calibration and SI-SDR / pause suppression scorin
   assert.equal(recs.find((r) => r.metric === "vocal_sisdr_db.0db").verdict, "pass");
   assert.equal(recs.find((r) => r.metric === "music_suppression_db.pauses").verdict, "fail");
   assert.match(formatScorecard({ results: [row] }), /Vocal SI-SDR \/ suppression 0db/);
+});
+
+test("resolveLocalBenchMedia verifies byte length and SHA-256 across search dirs and fails closed", (t) => {
+  const dirA = mkdtempSync(join(tmpdir(), "bench-media-a-"));
+  const dirB = mkdtempSync(join(tmpdir(), "bench-media-b-"));
+  const refDir = mkdtempSync(join(tmpdir(), "bench-refs-"));
+  t.after(() => {
+    rmSync(dirA, { recursive: true, force: true });
+    rmSync(dirB, { recursive: true, force: true });
+    rmSync(refDir, { recursive: true, force: true });
+  });
+
+  const wavBytes = Buffer.from("RIFF0000WAVEfmt test-audio");
+  const mp4Bytes = Buffer.from("ftypmp42test-video");
+  const sha = (buf) => createHash("sha256").update(buf).digest("hex");
+  writeFileSync(join(dirA, "clip.mp4"), mp4Bytes);
+  writeFileSync(join(dirB, "stem.wav"), wavBytes);
+
+  writeFileSync(join(refDir, "sample-task.json"), JSON.stringify({
+    cases: [
+      {
+        name: "ok_case",
+        fixtureSource: "external_local",
+        fixtureEnv: "TEST_MEDIA_DIR",
+        blocker: "Set TEST_MEDIA_DIR",
+        files: {
+          "clip.mp4": { bytes: mp4Bytes.length, sha256: sha(mp4Bytes) },
+          "stem.wav": { bytes: wavBytes.length, sha256: sha(wavBytes) },
+        },
+      },
+      {
+        name: "missing_case",
+        fixtureSource: "external_local",
+        fixtureEnv: "TEST_MEDIA_DIR",
+        blocker: "Set TEST_MEDIA_DIR",
+        files: { "absent.wav": { bytes: 10, sha256: "0".repeat(64) } },
+      },
+      {
+        name: "bad_hash_case",
+        fixtureSource: "external_local",
+        fixtureEnv: "TEST_MEDIA_DIR",
+        blocker: "Set TEST_MEDIA_DIR",
+        files: { "stem.wav": { bytes: wavBytes.length, sha256: "f".repeat(64) } },
+      },
+      {
+        name: "bad_bytes_case",
+        fixtureSource: "external_local",
+        fixtureEnv: "TEST_MEDIA_DIR",
+        blocker: "Set TEST_MEDIA_DIR",
+        files: { "stem.wav": { bytes: wavBytes.length + 1, sha256: sha(wavBytes) } },
+      },
+    ],
+  }));
+
+  const unset = resolveLocalBenchMedia("sample-task", { env: {}, refDir });
+  assert.equal(unset.statusByCase.ok_case.ready, false);
+  assert.match(unset.statusByCase.ok_case.error, /Set TEST_MEDIA_DIR/);
+  assert.equal(unset.verifiedFiles.size, 0);
+
+  const got = resolveLocalBenchMedia("sample-task", {
+    env: { TEST_MEDIA_DIR: `${dirA}${delimiter}${dirB}` },
+    refDir,
+  });
+  assert.equal(got.statusByCase.ok_case.ready, true);
+  assert.equal(got.verifiedFiles.get("clip.mp4").contentType, "video/mp4");
+  assert.equal(got.verifiedFiles.get("stem.wav").contentType, "audio/wav");
+  writeFileSync(join(dirB, "stem.wav"), "replaced after verification");
+  assert.deepEqual(got.verifiedFiles.get("stem.wav").body, wavBytes);
+  assert.equal(got.statusByCase.missing_case.ready, false);
+  assert.match(got.statusByCase.missing_case.error, /Missing cleared fixture absent\.wav/);
+  assert.equal(got.statusByCase.bad_hash_case.ready, false);
+  assert.match(got.statusByCase.bad_hash_case.error, /SHA-256 mismatch/);
+  assert.equal(got.statusByCase.bad_bytes_case.ready, false);
+  assert.match(got.statusByCase.bad_bytes_case.error, /Byte length mismatch/);
+  assert.equal(mediaContentType("test.wav"), "audio/wav");
+  assert.equal(mediaContentType("test.mp4"), "video/mp4");
 });
 
 test("runner, fixtures, models and browser wire all three media tools to their real workers and core modules", () => {
@@ -248,4 +357,6 @@ test("runner, fixtures, models and browser wire all three media tools to their r
     assert.ok(taskSrc.includes(workerFile), `media-tools.mjs spawns ${workerFile}`);
     assert.ok(taskSrc.includes(`"/${coreMod}"`), `media-tools.mjs imports /${coreMod}`);
   }
+  assert.ok(!taskSrc.includes("synthesizeMusicBedStereo"), "media-tools.mjs must not synthesize music");
+  assert.ok(!runSrc.includes("remove-music/sample.js"), "run.mjs must not bundle remove-music/sample.js");
 });
