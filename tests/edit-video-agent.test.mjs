@@ -255,6 +255,64 @@ test("a failed analysis or save gives a message that can be shown", async () => 
   await fails(file, "encode_failed", /save the new video/);
 });
 
+test("captions mode validates timings as invalid_input and supports cachedTimings with width/height", async t => {
+  const file = await video({ seconds: 2 });
+  await assert.rejects(
+    run(file, { captions: { style: "mark", color: "#ffdc41", timings: [{ text: "Late", start: 0.1, end: 50 }] } }),
+    error => error.plain === true && error.code === "invalid_input" && /ordered timed words/.test(error.message),
+  );
+  assert.equal(workers.length, 0);
+
+  const prevFetch = globalThis.fetch, prevFontFace = globalThis.FontFace, prevDocument = globalThis.document;
+  const prevCanvas = globalThis.OffscreenCanvas;
+  t.after(() => {
+    globalThis.fetch = prevFetch;
+    if (prevFontFace === undefined) delete globalThis.FontFace;
+    else globalThis.FontFace = prevFontFace;
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    globalThis.OffscreenCanvas = prevCanvas;
+  });
+  globalThis.fetch = async () => new Response(new Uint8Array([0, 1, 2, 3]));
+  globalThis.FontFace = class { async load() { return this; } };
+  globalThis.document = { fonts: { add() {} } };
+  const fakeCtx = canvas => ({
+    canvas,
+    save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, drawImage() {},
+    beginPath() {}, roundRect() {}, fill() {}, strokeText() {}, fillText() {},
+    measureText: text => ({ width: text.length * 8 }),
+    getImageData: () => ({ data: new Uint8ClampedArray(canvas.width * canvas.height * 4) }),
+  });
+  globalThis.OffscreenCanvas = class {
+    constructor(width, height) { this.width = width; this.height = height; }
+    getContext() { return fakeCtx(this); }
+  };
+
+  // Valid cachedTimings skips the speech worker and marks analysisCached: true.
+  const cachedWords = [{ text: "Good", start: 0.1, end: 0.5 }, { text: "morning", start: 0.5, end: 1.0 }];
+  const cached = await run(file, {
+    captions: { style: "mark", color: "#ffdc41", position: "bottom", cachedTimings: cachedWords, returnWords: true },
+  });
+  assert.equal(workers.length, 0);
+  assert.equal(cached.analysisCached, true);
+  assert.equal(cached.width, 32);
+  assert.equal(cached.height, 32);
+  assert.equal(cached.wordCount, 2);
+  assert.deepEqual(cached.words, cachedWords);
+
+  // Out-of-range cachedTimings is treated as a cache miss and falls back to recognition.
+  script = worker => worker.onmessage({ data: { result: { words: cachedWords } } });
+  const fresh = await run(file, {
+    captions: { style: "mark", color: "#ffdc41", position: "bottom", cachedTimings: [{ text: "Bad", start: 0.1, end: 50 }], returnWords: true },
+  });
+  assert.equal(workers.length, 1);
+  assert.equal(fresh.analysisCached, false);
+  assert.equal(fresh.width, 32);
+  assert.equal(fresh.height, 32);
+  assert.equal(fresh.wordCount, 2);
+  assert.equal(fresh.words.length, 2);
+});
+
 test("the bundle is one browser module without the page, its reports or Node", async () => {
   const { outputFiles: [{ text }], metafile } = await build({
     entryPoints: ["src/tools/edit-video/agent.js"], absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
@@ -262,7 +320,7 @@ test("the bundle is one browser module without the page, its reports or Node", a
   });
   assert.match(text, /new URL\("\.\/worker\.js",import\.meta\.url\)/);
   const own = Object.keys(metafile.inputs).filter(name => !name.includes("node_modules/")).sort();
-  assert.deepEqual(own, [...["agent", "caption-paint", "caption-text", "cut-short", "cuts", "edits", "media", "scratch", "support"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
+  assert.deepEqual(own, [...["agent", "caption-paint", "caption-text", "cut-short", "cuts", "edits", "media", "scratch", "split-scenes", "support"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
   const [bundle] = Object.values(metafile.outputs);
   assert.deepEqual(bundle.exports, ["run"]);
   assert.deepEqual(bundle.imports, []);

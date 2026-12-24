@@ -7,6 +7,7 @@ import {
 import { keptLength, tidyRanges } from "./cuts.js";
 import { checkWhole } from "./cut-short.js";
 import { scratchFolder } from "./scratch.js";
+import { splitScenes } from "./split-scenes.js";
 import { VIDEO_FOLDER } from "./support.js";
 
 // FADE hides the click at each join. JITTER is how far a timestamp may stray
@@ -467,7 +468,13 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
     await checkSaved(blob, total);
     stop.signal.throwIfAborted();
     onProgress(1);
-    return { blob, mp4: format.mp4, length: total, scratch: store.name };
+    return {
+      blob,
+      mp4: format.mp4,
+      length: total,
+      scratch: store.name,
+      ...(canvas && { width: canvas.canvas.width, height: canvas.canvas.height }),
+    };
   } catch (error) {
     halt(error);
     if (output && output.state !== "finalized") await output.cancel().catch(() => {});
@@ -552,4 +559,71 @@ export async function protectScenes(file, pieces, signal) {
     input?.dispose();
   }
   signal?.throwIfAborted();
+}
+
+// Portrait videos from Reframe Video carry a dark horizontal divider between
+// stacked speakers. Sample 10 center strips per second so auto captions can
+// center on the seam instead of covering the lower speaker.
+export async function detectSplitScenes(file, signal) {
+  signal?.throwIfAborted();
+  let input;
+  const wake = () => input?.dispose();
+  signal?.addEventListener("abort", wake, { once: true });
+  try {
+    const opened = await open(file);
+    input = opened.input;
+    signal?.throwIfAborted();
+    const { video, length } = opened;
+    if (!await video.canDecode()) return [];
+    const sideways = (await video.getRotation()) % 180 !== 0;
+    const w = await video.getSquarePixelWidth(), h = await video.getSquarePixelHeight();
+    const width = sideways ? h : w, height = sideways ? w : h;
+    if (!(height > width && height >= 320)) return [];
+    const count = Math.floor(length * 10 + 1e-6);
+    if (count < 3) return [];
+    const samples = new Uint8Array(count * 512);
+    const ctx = new OffscreenCanvas(64, 8).getContext("2d", { willReadFrequently: true });
+    if (!ctx) return [];
+    ctx.imageSmoothingQuality = "high";
+    const sink = new VideoSampleSink(video);
+    const luma = new Uint8Array(512);
+    let next = 0, last = null;
+    const fill = (sample, until) => {
+      if (next >= count || next / 10 >= until) return;
+      const dh = sample.displayHeight, dw = sample.displayWidth;
+      sample.draw(ctx, 0, Math.floor((dh - 8) / 2), dw, 8, 0, 0, 64, 8);
+      const rgba = ctx.getImageData(0, 0, 64, 8).data;
+      for (let i = 0, p = 0; i < 512; i++, p += 4) {
+        luma[i] = (77 * rgba[p] + 150 * rgba[p + 1] + 29 * rgba[p + 2] + 128) >> 8;
+      }
+      while (next < count && next / 10 < until) {
+        samples.set(luma, next * 512);
+        next++;
+      }
+    };
+    try {
+      for await (const sample of sink.samples()) {
+        const shown = last;
+        last = sample;
+        try {
+          signal?.throwIfAborted();
+          if (shown) fill(shown, sample.timestamp);
+        } finally {
+          shown?.close();
+        }
+        if (next >= count) break;
+      }
+      signal?.throwIfAborted();
+      if (last && next < count) fill(last, length + 1);
+    } finally {
+      last?.close();
+    }
+    return splitScenes(samples.subarray(0, next * 512), length);
+  } catch {
+    signal?.throwIfAborted();
+    return [];
+  } finally {
+    signal?.removeEventListener("abort", wake);
+    input?.dispose();
+  }
 }
