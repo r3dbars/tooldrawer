@@ -181,7 +181,10 @@ async function tryLoadSpeechMono(sampleRate, maxSec, signal) {
   }
 }
 
-export async function removeMusicSample(ctx) {
+export async function removeMusicSample(ctx, {
+  musicBed = synthesizeMusicBedStereo,
+  fallback = synthesizeSampleStereo,
+} = {}) {
   ctx?.signal?.throwIfAborted();
   const maxSpeechSec = SAMPLE_DURATION_SEC - SPEECH_OFFSET_SEC - 0.3;
   const speech = await tryLoadSpeechMono(SCNET_SAMPLE_RATE, maxSpeechSec, ctx?.signal);
@@ -190,7 +193,7 @@ export async function removeMusicSample(ctx) {
   let mixL;
   let mixR;
   if (speech && speech.length > 0) {
-    const bed = synthesizeMusicBedStereo(SCNET_SAMPLE_RATE, SAMPLE_DURATION_SEC);
+    const bed = musicBed(SCNET_SAMPLE_RATE, SAMPLE_DURATION_SEC);
     mixL = bed.mixL;
     mixR = bed.mixR;
     // Normalize real speech peak to ~0.62 so voice and stereo music sit naturally together.
@@ -213,7 +216,7 @@ export async function removeMusicSample(ctx) {
       mixR[idx] = Math.max(-0.94, Math.min(0.94, mixR[idx] * 0.85 + v));
     }
   } else {
-    ({ mixL, mixR } = synthesizeSampleStereo(SCNET_SAMPLE_RATE, SAMPLE_DURATION_SEC));
+    ({ mixL, mixR } = fallback(SCNET_SAMPLE_RATE, SAMPLE_DURATION_SEC));
   }
 
   ctx?.signal?.throwIfAborted();
