@@ -98,7 +98,14 @@ test("CLI and stdio MCP render reviewed words offline without Chrome or speech m
   assert.deepEqual(response.structuredContent.words, words);
   assert.equal((await readFile(outputPath)).toString("ascii", 4, 8), "ftyp");
   await writeFile(wordsPath, JSON.stringify([{ ...words[0], end: 50 }]));
-  await assert.rejects(addCaptions({ inputPath, wordsPath, outputPath, overwrite: true }), /ordered timed words/);
+  const prevEngine = process.env.TOOLDRAWER_VIDEO_ENGINE;
+  process.env.TOOLDRAWER_VIDEO_ENGINE = "ffmpeg";
+  try {
+    await assert.rejects(addCaptions({ inputPath, wordsPath, outputPath, overwrite: true }), /ordered timed words/);
+  } finally {
+    if (prevEngine === undefined) delete process.env.TOOLDRAWER_VIDEO_ENGINE;
+    else process.env.TOOLDRAWER_VIDEO_ENGINE = prevEngine;
+  }
   assert.equal((await readFile(outputPath)).length, response.structuredContent.bytes);
 });
 

@@ -529,15 +529,12 @@ export async function reframeVideo({
       if (dir) await rm(dir, REMOVE);
     }
   };
+  const engine = process.env.TOOLDRAWER_VIDEO_ENGINE;
   let opening = true;
   try {
-    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "chrome") {
+    if (canRender && engine === "ffmpeg") {
       opening = false;
-      if (process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
-      const { nativeSupport } = await import("../core/native-support.mjs");
-      const { ffprobe, h264, aac, speakerTracking } = await nativeSupport(stop.signal);
-      if (ffprobe && h264 && aac && (!needsAnalysis || speakerTracking)) return await render();
-      opening = true;
+      return await render();
     }
     tell({ stage: "start", message: "Opening Chrome in the background" });
     const chromium = parts.chromium ?? await loadChrome("reframe-video");
@@ -700,7 +697,11 @@ export async function reframeVideo({
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
-    if (opening && canRender && !process.env.TOOLDRAWER_CHROME_PATH && !process.env.TOOLDRAWER_VIDEO_ENGINE) return await render();
+    if (opening && canRender && !process.env.TOOLDRAWER_CHROME_PATH && !engine) {
+      const { nativeSupport } = await import("../core/native-support.mjs");
+      const { ffprobe, h264, aac, speakerTracking } = await nativeSupport(stop.signal);
+      if (ffprobe && h264 && aac && (!needsAnalysis || speakerTracking)) return await render();
+    }
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {
