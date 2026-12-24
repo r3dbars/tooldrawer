@@ -19,6 +19,7 @@ import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { createMediaTools } from "./mcp-media-tools.mjs";
+import { enableTwoStageDiscovery, MAX_DIRECT_LOCAL_TOOLS, TWO_STAGE_LOCAL_INSTRUCTIONS } from "./mcp-discovery.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
@@ -218,9 +219,11 @@ export const LOCAL_INSTRUCTIONS = [
 
 export function createMcpServer({
   version = DEFAULT_VERSION, speechDir, idleMs, repeatMs, jobs = createJobs({ idleMs, repeatMs }),
+  discoveryMode = process.env.TOOLDRAWER_MCP_MODE || "auto",
 } = {}) {
+  const twoStage = discoveryMode === "two-stage" || (discoveryMode === "auto" && LOCAL_TOOLS.length > MAX_DIRECT_LOCAL_TOOLS);
   const server = new McpServer({ name: "tooldrawer", version }, {
-    instructions: LOCAL_INSTRUCTIONS,
+    instructions: twoStage ? TWO_STAGE_LOCAL_INSTRUCTIONS : LOCAL_INSTRUCTIONS,
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
   // Models live in a child process that ends when it has been idle for a while.
@@ -878,6 +881,10 @@ export function createMcpServer({
         return batchReply(result, batchIndexes);
       }, signal)),
   );
+
+  if (twoStage) {
+    enableTwoStageDiscovery(server, { tools: LOCAL_TOOLS, failedCall });
+  }
 
   return server;
 }

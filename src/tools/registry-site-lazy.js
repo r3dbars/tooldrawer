@@ -107,7 +107,8 @@ function namedAs(tool, name) {
 export function resolveTool(hint) {
   if (!hint) return null;
   const h = String(hint).trim().toLowerCase();
-  return TOOL_REGISTRY.find((t) => t.id === h || t.mcpToolName === h || namedAs(t, h)) || null;
+  return TOOL_REGISTRY.find((t) => t.id === h || t.mcpToolName === h) ||
+    TOOL_REGISTRY.find((t) => namedAs(t, h)) || null;
 }
 
 export function toolInCategory(tool, categoryId) {

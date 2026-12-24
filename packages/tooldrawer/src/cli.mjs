@@ -8,6 +8,7 @@ import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { compositionFor } from "./core/composition.mjs";
 import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { searchLocalTools } from "./mcp-discovery.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
@@ -771,26 +772,42 @@ async function executeCli(args, io) {
           args: rest,
           strict: true,
           allowPositionals: false,
-          options: PRINT_OPTIONS,
+          options: {
+            ...PRINT_OPTIONS,
+            query: { type: "string" },
+            limit: { type: "string" },
+          },
         });
         if (values.help) {
           writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
+        const queryText = typeof values.query === "string" ? values.query.trim() : "";
+        const limitVal = values.limit !== undefined
+          ? parseFiniteNumber(values.limit, "--limit", { type: "integer", minimum: 1, maximum: 100 })
+          : undefined;
+        const listed = queryText
+          ? searchLocalTools(queryText, LOCAL_TOOLS, limitVal ? { limit: limitVal } : {}).matches
+          : LOCAL_TOOLS;
         if (jsonMode) {
           writeOut(
             JSON.stringify({
               ok: true,
               name: "tooldrawer",
               version: VERSION,
-              count: LOCAL_TOOLS.length,
+              ...(queryText ? { query: queryText, total: LOCAL_TOOLS.length } : {}),
+              count: listed.length,
               batch: aboutTool(BATCH),
-              tools: LOCAL_TOOLS.map(aboutTool),
+              tools: listed.map(aboutTool),
             }),
           );
         } else {
-          writeOut(formatHumanList());
+          writeOut(queryText
+            ? (listed.length
+              ? listed.map((t) => `  ${t.cliName.padEnd(18)} ${t.summary}`).join("\n")
+              : `No local tools matched "${queryText}".`)
+            : formatHumanList());
         }
         return EXIT_CODES.OK;
       }
@@ -990,6 +1007,7 @@ async function executeCli(args, io) {
           strict: true,
           allowPositionals: false,
           options: {
+            "two-stage": { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -999,7 +1017,10 @@ async function executeCli(args, io) {
           return EXIT_CODES.OK;
         }
         const { startMcpServer } = await import("./mcp-server.mjs");
-        await startMcpServer({ version: VERSION });
+        await startMcpServer({
+          version: VERSION,
+          ...(values["two-stage"] ? { discoveryMode: "two-stage" } : {}),
+        });
         return EXIT_CODES.OK;
       }
 

@@ -84,8 +84,11 @@ function namedAs(tool, name) {
 export function resolveTool(hint) {
   if (!hint) return null;
   const h = String(hint).trim().toLowerCase();
+  // Exact live ID or MCP call name always takes precedence over labels and aliases.
   return (
-    TOOL_REGISTRY.find((t) => t.id === h || t.mcpToolName === h || namedAs(t, h)) || null
+    TOOL_REGISTRY.find((t) => t.id === h || t.mcpToolName === h) ||
+    TOOL_REGISTRY.find((t) => namedAs(t, h)) ||
+    null
   );
 }
 

@@ -24,6 +24,11 @@ const boundaryClip = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|films?|movies?|r
 // "Before I post it" is not about a post.
 const photoOrPost = "(?:photos?|pictures?|pics?|images?|selfies?|screenshots?|png|jpe?g|memes?|(?<!(?:i|we|to|can) )posts?)";
 
+const imagePairRe = new RegExp(String.raw`\b(${boundaryImage})(?: (?:files?|images?|photos?|pictures?|pics?))? (?:in)?to (?:an? )?(${boundaryImage})\b`);
+const mediaPairRe = new RegExp(String.raw`\b(${boundaryMedia}|videos?|audio|recordings?)(?: files?)? (?:in)?to (?:an? )?(${boundaryMedia}|gif)\b`);
+const mediaSourceRe = new RegExp(`^(?:${boundaryMedia})$`);
+const photoCaptionRe = new RegExp(String.raw`\bcaptions? (?:\w+ ){0,3}${photoOrPost}\b|\b${photoOrPost} caption`);
+
 const boundaryRules = [
   {
     id: "word-file",
@@ -53,7 +58,7 @@ const boundaryRules = [
     message: "ToolDrawer can't convert image formats.",
     test: (q) => {
       if (boundaryPhotoJob.test(q)) return false;
-      const pair = q.match(new RegExp(String.raw`\b(${boundaryImage})(?: (?:files?|images?|photos?|pictures?|pics?))? (?:in)?to (?:an? )?(${boundaryImage})\b`));
+      const pair = q.match(imagePairRe);
       if (pair && pair[1].replace("jpeg", "jpg") !== pair[2].replace("jpeg", "jpg")) return true;
       return /\b(?:convert\w*|change|save) (?:\w+ ){0,4}(?:to|into|as) (?:an? )?(?:heic|jpe?g|webp|bmp|tiff?|avif|ico|svg)\b/.test(q) ||
         /\bconvert\w* (?:\w+ ){0,2}(?:heic|heif|webp|avif|bmp|tiff?)\b/.test(q);
@@ -63,9 +68,9 @@ const boundaryRules = [
     id: "media-format",
     message: "ToolDrawer can't convert audio or video formats.",
     test: (q) => {
-      const pair = q.match(new RegExp(String.raw`\b(${boundaryMedia}|videos?|audio|recordings?)(?: files?)? (?:in)?to (?:an? )?(${boundaryMedia}|gif)\b`));
+      const pair = q.match(mediaPairRe);
       // A named media file ("a.m4a to mp3") is the source even when a folder is called "notes".
-      if (pair && pair[1] !== pair[2] && (new RegExp(`^(?:${boundaryMedia})$`).test(pair[1]) || !boundaryTextSource.test(q))) return true;
+      if (pair && pair[1] !== pair[2] && (mediaSourceRe.test(pair[1]) || !boundaryTextSource.test(q))) return true;
       return /\bconvert\w* (?:\w+ ){0,4}(?:to|into|as) (?:an? )?(?:mp3|mp4|m4a|mov|avi|mkv|ogg|flac|aac|webm)\b/.test(q) && !boundaryTextSource.test(q);
     },
   },
@@ -124,7 +129,7 @@ const boundaryRules = [
     id: "photo-caption",
     message: "ToolDrawer can't caption photos or write captions for posts.",
     test: (q) => !boundaryClip.test(q) &&
-      new RegExp(String.raw`\bcaptions? (?:\w+ ){0,3}${photoOrPost}\b|\b${photoOrPost} caption`).test(q.replace(/\b(?:in|on)(?:to)? the picture\b/g, "")),
+      photoCaptionRe.test(q.replace(/\b(?:in|on)(?:to)? the picture\b/g, "")),
   },
   {
     id: "translate",
@@ -139,15 +144,36 @@ const boundaryRules = [
   },
 ];
 
+export function normalizeBoundaryText(query) {
+  return " " + String(query ?? "").slice(0, 512).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+}
+
+/**
+ * Returns every matching boundary rule for `query` as { id, message, instead, rule }.
+ * Used by catalog search to retire rules that a live tool now covers while keeping
+ * every remaining boundary active.
+ */
+export function matchingBoundaries(query, more = []) {
+  const q = normalizeBoundaryText(query);
+  if (q.length < 4) return [];
+  const rules = more.length ? [...boundaryRules, ...more] : boundaryRules;
+  const hits = [];
+  for (const rule of rules) {
+    if (rule.test(q)) hits.push({ id: rule.id, message: rule.message, instead: [...(rule.instead ?? [])], rule });
+  }
+  return hits;
+}
+
 /**
  * Returns { id, message, instead } when ToolDrawer has no tool for the request,
  * otherwise null. `id` is a fixed label; `instead` holds tool ids. `more` adds
  * rules checked after these: find_tool passes the ones in search-boundary-more.js.
  */
 export function searchBoundary(query, more = []) {
-  const q = " " + String(query ?? "").slice(0, 512).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  const q = normalizeBoundaryText(query);
   if (q.length < 4) return null;
-  for (const rule of more.length ? [...boundaryRules, ...more] : boundaryRules) {
+  const rules = more.length ? [...boundaryRules, ...more] : boundaryRules;
+  for (const rule of rules) {
     if (rule.test(q)) return { id: rule.id, message: rule.message, instead: [...(rule.instead ?? [])] };
   }
   return null;

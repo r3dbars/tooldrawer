@@ -34,13 +34,13 @@ export function rankTools(query, tools) {
   const q = String(query ?? "").trim().slice(0, 512);
   if (!q) return { tools, matched: tools.length, message: "" };
   const byId = Object.fromEntries(tools.map(t => [t.id, t]));
-  const { liveMatches, boundary, clear } = searchCatalog(q, byId);
+  const { liveMatches, boundary, clear, strongCatalog } = searchCatalog(q, byId);
   // Only filler words, like "what do you have": browse, in the usual order.
   if (clear === undefined && liveMatches.length === tools.length) return { tools, matched: tools.length, message: "" };
   // Pauses and words cut from a video are an edit. From sound alone, pauses are Clean Up Audio's job.
   // Checked here, not in intentFor, which must stay free of imports.
   const video = clear && ["add-captions", "edit-video", "reframe-video"].includes(liveMatches[0]?.id);
-  const intent = boundary || video ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" :
+  const intent = boundary || video || strongCatalog ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" :
     wantsVerticalVideo(q.toLowerCase()) ? "reframe-video" : intentFor(q);
   const likely = [...new Set([intent, ...liveMatches.map(t => t.id)])].map(id => byId[id]).filter(Boolean);
   // One or two letters are a word being typed, not a miss.
