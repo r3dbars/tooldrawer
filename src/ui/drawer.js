@@ -87,8 +87,9 @@ function createDrawerView(state, chatRow) {
   function syncDrawerCats() {
     const q = state.drawerQuery.trim();
     if (drawerClear) drawerClear.hidden = !state.drawerQuery;
-    // Before search loads, a typed request matches nothing, so Enter cannot open an unrelated tool.
-    found = getIntentHelpers()?.rankTools(state.drawerQuery, startingTools) ??
+    // Before both search and the catalog load, a typed request matches nothing, so Enter cannot open an unrelated tool.
+    const helpers = catalogReady() ? getIntentHelpers() : null;
+    found = helpers?.rankTools(state.drawerQuery, startingTools) ??
       { tools: startingTools, matched: q ? 0 : startingTools.length, message: "" };
     const clearHits = q && !found.message && found.matched > 0 ? found.tools.slice(0, found.matched) : null;
     drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
@@ -361,6 +362,9 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     expandWindow, hasMoreBrowseRows, totalInView, syncDrawerBrowse, drawerFocusables, fitDrawer, scheduleFit, cancelFit,
   } = createDrawerView(state, chatRow);
 
+  let catalogPending = null;
+  let enterVersion = 0;
+
   function openDrawer(opener = document.activeElement) {
     if (state.drawerOpen || state.modalOpen || !drawerEl) return;
     state.drawerOpen = true;
@@ -380,18 +384,23 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
       syncDrawerCats();
       renderDrawerList();
       // Home has no current tool. Keep a Tab stop without preselecting a result.
-      if (state.activeTab === null) {
+      if (state.activeTab === null && !state.drawerQuery.trim()) {
         drawerList.querySelector(".kb")?.classList.remove("kb");
         state.drawerKb = -1;
       }
-      if (!finePointer() && !drawerEl.contains(document.activeElement)) {
+      if (!state.drawerQuery.trim() && !finePointer() && !drawerEl.contains(document.activeElement)) {
         (drawerList.querySelector('[aria-current="true"]') || drawerSheet).focus({ preventScroll: true });
       }
     };
     if (catalogReady()) {
       populate();
     } else {
-      ensureCatalog().then(populate, populate);
+      // Enter must wait for the full list to render, even if ranking loads first.
+      const pending = ensureCatalog().then(populate, populate);
+      catalogPending = pending;
+      pending.then(() => {
+        if (catalogPending === pending) catalogPending = null;
+      });
     }
     syncDrawerBrowse();
     tick(true);
@@ -420,6 +429,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
   function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
     if (!state.drawerOpen) return;
     state.drawerOpen = false;
+    enterVersion++;
     onToggle?.(false);
     drawerEl.inert = true;
     window.visualViewport?.removeEventListener("resize", scheduleFit);
@@ -453,6 +463,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
 
   function selectCategory(catId, { focusChip = false } = {}) {
     if (catId === state.drawerCat) return;
+    enterVersion++;
     const chips = [...drawerCats.querySelectorAll("button[data-cat]")];
     const chip = chips.find((b) => b.dataset.cat === catId);
     if (chip) control("app.drawer_category", { index: chips.indexOf(chip) });
@@ -493,6 +504,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
 
     if (onSearch) drawerSearch.addEventListener("change", onSearch);
     drawerSearch.addEventListener("input", () => {
+      enterVersion++;
       state.drawerQuery = drawerSearch.value;
       state.drawerShowAll = false;
       state.drawerWindow = BROWSE_WINDOW;
@@ -503,6 +515,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     });
 
     drawerClear?.addEventListener("click", () => {
+      enterVersion++;
       drawerSearch.value = "";
       state.drawerQuery = "";
       state.drawerShowAll = false;
@@ -614,11 +627,11 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
             e.preventDefault();
             e.stopPropagation();
             const open = () => drawerList.querySelector("button.dr-item.kb")?.click();
-            const pending = pendingSearch();
-            if (pending && state.drawerQuery.trim()) {
-              const query = state.drawerQuery;
-              pending.then(() => {
-                if (state.drawerOpen && document.activeElement === drawerSearch && state.drawerQuery === query) open();
+            const version = ++enterVersion;
+            const search = pendingSearch();
+            if ((search || catalogPending) && state.drawerQuery.trim()) {
+              Promise.all([search, catalogPending]).then(() => {
+                if (version === enterVersion && state.drawerOpen && document.activeElement === drawerSearch) open();
               });
             } else open();
             return;
