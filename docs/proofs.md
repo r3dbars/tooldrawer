@@ -2,6 +2,15 @@
 
 Run `npm run release:status` to see which checks passed, failed, or still need evidence for the current commit. Use `npm run release:status -- --json` for automation. The command only reads saved results. It never publishes a release. For a second check on the actual files, [audit saved outputs](output-audit.md) from a parity run made with `--keep`.
 
+### What a release status covers
+
+- **Before release**, the candidate can supply check, discovery, package, required browser QA, parity and benchmark scores. `npm run release` requires stored candidate scores for the checks it does not run, reruns check (including discovery) and the quick package verifier, then calls the [score gate](../scripts/loop/release-scores.mjs). The broader `release:status` report also checks freshness, skips and proof receipts. Its exit code does not control the release script.
+- **Package coverage** requires a fresh full run and quick run on the same clean commit, tarball and environment. Every deliberate omission must match passing checks, including all downloads and cache checks. Older totals alone cannot prove this. Run `npm run verify:local-package -- --release --perf warn` and the quick variant with `--skip-models` on the candidate. Keep both sets of scores. Quick timings still face the performance gate.
+- **Production** proof `production` compares the released site with its live tag. `live-detection` checks production data and requires Keychain access. `iphone-six` and `iphone-files` exercise the live site on a physical phone. Before deployment these runs describe the previous release. Recording signed-in host evidence with `npm run verify:connectors` separately requires the live SHA to match the checkout.
+- **Hybrid** proof `ios-retry-device` loads candidate code into the production page on a physical phone. It can run before release but depends on production assets and services. The local `ios-download-retry` proof cannot replace it.
+
+The local proofs `field-regression`, `panel-outcome`, `muted-script-errors` and `ios-download-retry` can all run before deployment. Missing proof or host evidence stays outstanding.
+
 `npm run proof` runs every end-to-end proof again from scratch and writes a dated report. A proof exercises a whole flow and asserts on its real output: a ledger status, a transcript, decoded audio, pixels in an exported PNG. A screenshot or a "done" message never counts.
 
 ```sh

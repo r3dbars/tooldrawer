@@ -29,6 +29,7 @@ import { BUDGETS, budgetFor } from "../loop/budgets.mjs";
 import { scoreKey } from "../loop/contracts.mjs";
 import { scoresDir } from "../loop/gate-scores.mjs";
 import { gitRunner, loadScores, loopHome, storeDir } from "../loop/history.mjs";
+import { coveredByFull } from "../loop/package-coverage.mjs";
 import { loadNoise } from "../loop/noise.mjs";
 import { gated, requiredChecks, scoreGate } from "../loop/release-scores.mjs";
 import { compareScores, FAILING, groupScores, headFailures } from "../loop/score-cli.mjs";
@@ -266,9 +267,23 @@ function evaluateScoreCheck(req, {
 
   if (req.check === "local-package") {
     // Both variants emit their totals together. Never borrow a zero from another run.
-    for (const [label, rows] of [["quick", mine], ["full", fullPkg]]) {
-      const at = newestAt(rows);
-      const run = rows.filter(r => r.at === at);
+    const quickAt = newestAt(mine);
+    const fullAt = newestAt(fullPkg);
+    const quick = mine.filter(r => r.at === quickAt);
+    const full = fullPkg.filter(r => r.at === fullAt);
+    const totals = ["checks_skipped", "checks_failed", "checks_passed"];
+    if (totals.some(metric => !quick.some(r => r.metric === metric && r.value !== null))) {
+      ownFailures.push("incomplete quick package totals");
+    }
+    const covered = !fresh.stale && !inspectFreshness(fullAt, nowMs, maxAgeMs).stale &&
+      coveredByFull(quick, full);
+    for (const [label, run] of [["quick", quick], ["full", full]]) {
+      if (run.some(r => r.verdict === "fail")) ownFailures.push(label + " package run reported failure");
+      if (label === "quick" && covered) {
+        item.covered_steps = run.find(r => r.metric === "checks_skipped").value;
+        item.covered_by = fullAt;
+        continue;
+      }
       const skipped = Math.max(run.find(r => r.metric === "checks_skipped")?.value ?? 0,
         run.filter(r => r.verdict === "skip").length);
       if (skipped > 0) {
@@ -327,6 +342,7 @@ function evaluateScoreCheck(req, {
 
   item.status = "passed";
   item.detail = `passed cleanly (${fresh.age_days}d)`;
+  if (item.covered_steps) item.detail += `, ${item.covered_steps} quick omissions covered by full run at ${item.covered_by}`;
   return { item, subcheckSkip };
 }
 

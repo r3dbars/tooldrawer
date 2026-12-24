@@ -111,12 +111,15 @@ export function headGuard(records, { start = RUN_START.head, now = readHead(RUN_
 
 let cachedGit;
 export function gitState(cwd = process.cwd()) {
-  if (cachedGit) return cachedGit;
+  return cachedGit ??= readGitState(cwd);
+}
+
+export function readGitState(cwd) {
   try {
     const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" }).trim();
     const dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd, encoding: "utf8" }).trim() !== "";
-    return (cachedGit = { commit, dirty });
-  } catch { return (cachedGit = { commit: "0000000", dirty: true }); }
+    return { commit, dirty };
+  } catch { return { commit: "0000000", dirty: true }; }
 }
 
 export function envLabels(host) {
