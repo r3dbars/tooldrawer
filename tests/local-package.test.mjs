@@ -192,6 +192,39 @@ describe("model hosts", () => {
 });
 
 describe("Edit Video on this computer", () => {
+  it("requires the right offline error for each video engine", async t => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "td-video-refusal-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const native = { ffprobe: true, h264: true, aac: true, captions: true };
+    for (const name of ["edit-video", "add-captions"]) {
+      const fixture = FIXTURES.find(f => f.cliName === name);
+      const fallback = fixture.blocker("no_mp4", { native });
+      const refused = fixture.blocker("no_mp4", {});
+      assert.equal(fallback.fallback, true);
+      assert.equal(refused.fallback, false);
+      assert.equal(fixture.blocker("no_mp4", { native: { ...native, captions: false } }).fallback, name === "edit-video");
+      const check = (blocker, error) => fixture.refusal({
+        dir, state: { updateMp4: path.join(dir, "update.mp4") },
+        async cli(args, { expectExit }) {
+          assert.equal(args[0], name);
+          assert.ok(args.includes("--offline"));
+          assert.equal(expectExit, blocker.fallback ? 3 : 4);
+          return { json: { ok: false, error } };
+        },
+      }, blocker);
+      const miss = { code: "network_error", message: "Model missing, offline mode is on.",
+        hint: "Run `tooldrawer cache prepare " + name + "` while online." };
+      const unsupported = { code: "unsupported", message: "This browser cannot save an MP4.", hint: "Use Mac or Windows." };
+      await check(fallback, miss);
+      await check(refused, unsupported);
+      await assert.rejects(check(fallback, unsupported), /network_error/);
+      await assert.rejects(check(refused, miss), /unsupported/);
+      await assert.rejects(check(fallback, { ...miss, message: "Connection reset" }), /offline/);
+      await assert.rejects(check(fallback, { ...miss, hint: "Run `tooldrawer cache prepare speak`" }), /cache command/);
+      await assert.rejects(check(refused, { ...unsupported, message: "Unsupported input" }), /MP4/);
+    }
+  });
+
   it("checks actual encoder support and refuses an inconclusive probe", () => {
     const fit = FIXTURES.find(f => f.cliName === "reframe-video"), cut = FIXTURES.find(f => f.cliName === "edit-video");
     assert.equal(fit.blocker("no_mp4", { canReframeAac: true }), null, "the test clip already has AAC sound");
