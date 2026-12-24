@@ -17,7 +17,7 @@ import {
 import { assetBase } from "../asset-base.js";
 import { MAX_VIDEO_MINUTES } from "../limits.js";
 import { videoWorker } from "../video-worker.js";
-import { CLIP_SIZE, rgbToClipTensor } from "./core.js";
+import { AUDIO_RMS_RATE, CLIP_SIZE, audioRmsSampleWindows, rgbToClipTensor } from "./core.js";
 
 const FORMATS = [MP4, QTFF, MATROSKA, WEBM];
 const SEEK_TIMEOUT_MS = 5000;
@@ -207,30 +207,25 @@ export async function tryDecodeAudioRms(file, timestamps, stepSec, signal) {
   try {
     const buf = await file.arrayBuffer();
     signal?.throwIfAborted();
-    audioCtx = OfflineCtx ? new OfflineCtx(1, 1, 16000) : new LiveCtx();
+    audioCtx = OfflineCtx ? new OfflineCtx(1, 1, AUDIO_RMS_RATE) : new LiveCtx();
     const decoded = await audioCtx.decodeAudioData(buf);
     signal?.throwIfAborted();
     const rate = decoded.sampleRate;
     const chCount = decoded.numberOfChannels;
     const channels = Array.from({ length: chCount }, (_, c) => decoded.getChannelData(c));
     const len = decoded.length;
-    const half = Math.max(0.25, stepSec * 0.5);
+    const windows = audioRmsSampleWindows(timestamps, stepSec, rate, { maxSamples: len });
 
-    return timestamps.map((t) => {
-      const s0 = Math.max(0, Math.floor((t - half) * rate));
-      const s1 = Math.min(len, Math.ceil((t + half) * rate));
+    return windows.map(([s0, s1]) => {
       if (s1 <= s0) return 0;
-      const stride = Math.max(1, Math.floor((s1 - s0) / 4000));
       let sumSq = 0;
-      let count = 0;
-      for (let i = s0; i < s1; i += stride) {
+      for (let i = s0; i < s1; i++) {
         let mono = 0;
         for (let c = 0; c < chCount; c++) mono += channels[c][i];
         mono /= chCount;
         sumSq += mono * mono;
-        count++;
       }
-      return count ? Math.sqrt(sumSq / count) : 0;
+      return Math.sqrt(sumSq / (s1 - s0));
     });
   } catch {
     // Gracefully degrade to visual-only highlights when audio decode fails or track is absent.
@@ -259,7 +254,9 @@ export async function rasterReferenceImage(file) {
   canvas.height = CLIP_SIZE;
   const g = canvas.getContext("2d", { willReadFrequently: true });
   try {
-    // Full-frame resize to 224x224 (fit: fill), never center-crop.
+    // Full-frame high-quality resize to 224x224 (fit: fill), never center-crop.
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
     g.drawImage(source, 0, 0, CLIP_SIZE, CLIP_SIZE);
     const { data } = g.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE);
     const pixels = rgbToClipTensor(data, CLIP_SIZE, CLIP_SIZE);

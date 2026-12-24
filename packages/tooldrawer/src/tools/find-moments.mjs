@@ -24,16 +24,19 @@ import {
 import { step as stageStep } from "../core/stage.mjs";
 import {
   CLIP_SIZE,
+  DEFAULT_TOP,
   adaptiveFps,
   averageEmbeddings,
   clampFps,
   createClipTokenizer,
+  defaultHighlightMinGap,
   formatChapters,
   l2Normalize,
   queryPrompts,
   rankHighlightMoments,
   rankQueryMoments,
   rgbToClipTensor,
+  sampleTimestamps,
 } from "../shared/find-moments/core.js";
 import {
   checkAndProbeVideo,
@@ -266,7 +269,7 @@ async function encodeReferenceImage(runtime, imagePath, signal) {
   const { data } = await sharp(resolved)
     .rotate()
     .removeAlpha()
-    .resize(CLIP_SIZE, CLIP_SIZE, { fit: "fill", kernel: "cubic" })
+    .resize(CLIP_SIZE, CLIP_SIZE, { fit: "fill", kernel: "mitchell" })
     .raw()
     .toBuffer({ resolveWithObject: true });
 
@@ -298,7 +301,7 @@ export async function findMoments({
   queries,
   imagePath,
   highlights = false,
-  top = 5,
+  top = DEFAULT_TOP,
   fps,
   padSec = 2,
   minScore,
@@ -433,9 +436,18 @@ export async function findMoments({
 
   if (!frames) {
     emitProgress(onProgress, { stage: "decode", message: "Indexing video frames", progress: 0.36 });
-    const estimatedFrames = Math.max(1, Math.round(windowDur * resolvedFps));
+    const expectedTimestamps = sampleTimestamps(durationSec, resolvedFps, {
+      startSec: rangeStart,
+      endSec: effectiveEnd,
+    });
+    const estimatedFrames = Math.max(1, expectedTimestamps.length);
     const audioPromise = probe.hasAudio
-      ? extractAudioRmsStreaming(input, stepSec, { startSec: rangeStart, endSec: effectiveEnd, signal })
+      ? extractAudioRmsStreaming(input, stepSec, {
+          timestamps: expectedTimestamps,
+          startSec: rangeStart,
+          endSec: effectiveEnd,
+          signal,
+        })
       : Promise.resolve(null);
 
     const [{ embeddings, dim }, audioRms] = await Promise.all([
@@ -444,6 +456,7 @@ export async function findMoments({
         startSec: rangeStart,
         endSec: effectiveEnd,
         estimatedFrames,
+        maxFrames: expectedTimestamps.length,
         encodeBatch: (rgbBatch, batchSignal) => encodeImageBatch(runtime, rgbBatch, batchSignal),
         signal,
         onProgress,
@@ -456,7 +469,9 @@ export async function findMoments({
       throw inputError("No frames could be extracted from this video.", "Check startSec/endSec and try again.");
     }
 
-    const timestamps = embeddings.map((_, idx) => round2(Math.min(effectiveEnd, rangeStart + (idx + 0.5) * stepSec)));
+    const timestamps = embeddings.map(
+      (_, idx) => expectedTimestamps[idx] ?? round2(Math.min(effectiveEnd, rangeStart + (idx + 0.5) * stepSec)),
+    );
     const hasAudioRms = Array.isArray(audioRms) && audioRms.length > 0;
     frames = timestamps.map((t, idx) => ({
       t,
@@ -536,6 +551,7 @@ export async function findMoments({
       top: topN,
       padSec: pad,
       durationSec,
+      ...(rangeStart > 0 || rangeEnd !== null ? { minGapSec: defaultHighlightMinGap(windowDur) } : {}),
     });
   }
 

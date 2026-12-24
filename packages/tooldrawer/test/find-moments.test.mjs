@@ -11,6 +11,7 @@ import {
   findMomentsModels,
   prepareFindMomentsModels,
 } from "../src/tools/find-moments.mjs";
+import { indexCachePath, readIndexCache, writeIndexCache } from "../src/tools/find-moments-media.mjs";
 
 function hasFfmpeg() {
   try {
@@ -34,8 +35,10 @@ test("findMomentsModels exposes pinned TinyCLIP model and tokenizer", async () =
 
 test("findMomentsCacheStatus and prepareFindMomentsModels honor offline mode on empty cache", async () => {
   const prevCache = process.env.TOOLDRAWER_CACHE_DIR;
+  const prevQaDir = process.env.QA_MODEL_DIR;
   const emptyDir = await mkdtemp(join(tmpdir(), "td-fm-empty-cache-"));
   process.env.TOOLDRAWER_CACHE_DIR = emptyDir;
+  process.env.QA_MODEL_DIR = emptyDir;
   try {
     const status = await findMomentsCacheStatus();
     assert.equal(status.ready, false);
@@ -49,7 +52,48 @@ test("findMomentsCacheStatus and prepareFindMomentsModels honor offline mode on 
   } finally {
     if (prevCache === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
     else process.env.TOOLDRAWER_CACHE_DIR = prevCache;
+    if (prevQaDir === undefined) delete process.env.QA_MODEL_DIR;
+    else process.env.QA_MODEL_DIR = prevQaDir;
     await rm(emptyDir, { recursive: true, force: true });
+  }
+});
+
+test("findMoments index cache uses v2 format and ignores stale v1 entries", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "td-fm-cache-v2-"));
+  const v1Path = join(workDir, "v1.json");
+  const v2Path = join(workDir, "v2.json");
+  try {
+    const { writeFile } = await import("node:fs/promises");
+    const emb = new Float32Array([1, 0, 0, 0]);
+    const b64 = Buffer.from(emb.buffer).toString("base64");
+    await writeFile(v1Path, JSON.stringify({
+      v: 1,
+      durationSec: 9,
+      fps: 1,
+      dim: 4,
+      timestamps: [0.5],
+      audioRms: [0.05],
+      embeddingsBase64: b64,
+    }));
+    assert.equal(await readIndexCache(v1Path), null);
+
+    await writeIndexCache(v2Path, {
+      durationSec: 9,
+      fps: 1,
+      dim: 4,
+      frames: [{ t: 0.5, embedding: emb, audioRms: 0.05 }],
+    });
+    const loaded = await readIndexCache(v2Path);
+    assert.equal(loaded?.durationSec, 9);
+    assert.equal(loaded?.frames?.length, 1);
+    assert.equal(loaded?.frames?.[0].t, 0.5);
+    assert.equal(loaded?.frames?.[0].audioRms, 0.05);
+
+    const pA = indexCachePath({ modelSha256: "a", filePath: "/tmp/x.mp4", size: 100, mtimeMs: 1000, fps: 1, startSec: 0, endSec: null });
+    const pB = indexCachePath({ modelSha256: "a", filePath: "/tmp/x.mp4", size: 100, mtimeMs: 1000, fps: 0.5, startSec: 0, endSec: null });
+    assert.notEqual(pA, pB);
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
   }
 });
 
@@ -100,6 +144,67 @@ test("findMoments validates inputs before loading models", async () => {
     );
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("findMoments preserves configurable top, fps, padSec and start/end while aligning short-video highlights", async (t) => {
+  if (!hasFfmpeg()) {
+    t.skip("ffmpeg not available on PATH");
+    return;
+  }
+  const cacheStatus = await findMomentsCacheStatus();
+  if (!cacheStatus.ready) {
+    t.skip("TinyCLIP model not cached locally");
+    return;
+  }
+
+  const examplesDir = new URL("../../../public/examples/", import.meta.url);
+  const pics = ["daisy.png", "macaw.webp", "podcast.webp"].map((name) => new URL(name, examplesDir).pathname);
+  const speech = new URL("speech/v1/af_heart-draft.mp3", examplesDir).pathname;
+  if (!pics.every((p) => existsSync(p)) || !existsSync(speech)) {
+    t.skip("Repo example media not present in checkout");
+    return;
+  }
+
+  const workDir = await mkdtemp(join(tmpdir(), "td-fm-align-"));
+  const videoPath = join(workDir, "scenes-9s.mp4");
+  try {
+    const filter = pics.map((_, i) => `[${i}:v]scale=640:360:force_original_aspect_ratio=increase,crop=640:360,setsar=1,fps=15[v${i}]`).join(";") +
+      ";[v0][v1][v2]concat=n=3:v=1:a=0[v]";
+    execFileSync("ffmpeg", [
+      "-v", "error", "-y",
+      ...pics.flatMap((pic) => ["-loop", "1", "-t", "3", "-framerate", "15", "-i", pic]),
+      "-i", speech,
+      "-filter_complex", filter,
+      "-map", "[v]", "-map", "3:a", "-t", "9",
+      "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+      "-map_metadata", "-1", "-bitexact",
+      videoPath,
+    ]);
+
+    // Default short-video highlights return all 3 scenes (matching browser minGapSec) and 9 sampled frames.
+    const hlDefault = await findMoments({ inputPath: videoPath, highlights: true, noIndexCache: true, offline: true });
+    assert.equal(hlDefault.sampledFrames, 9);
+    assert.equal(hlDefault.moments.length, 3);
+    assert.deepEqual(hlDefault.moments.map((m) => m.peakSec), [6.5, 3.5, 0.5]);
+
+    // Configurable top and padSec still apply.
+    const hlTop2 = await findMoments({ inputPath: videoPath, highlights: true, top: 2, padSec: 1, noIndexCache: true, offline: true });
+    assert.equal(hlTop2.moments.length, 2);
+    assert.equal(hlTop2.moments[0].start, 5.5);
+    assert.equal(hlTop2.moments[0].end, 7.5);
+
+    // Configurable fps=0.5 caps to canonical sampleTimestamps(9, 0.5) => 4 frames ([1, 3, 5, 7]).
+    const hlHalfFps = await findMoments({ inputPath: videoPath, highlights: true, fps: 0.5, noIndexCache: true, offline: true });
+    assert.equal(hlHalfFps.sampledFrames, 4);
+
+    // Configurable startSec/endSec window works cleanly.
+    const hlWindow = await findMoments({ inputPath: videoPath, highlights: true, startSec: 2, endSec: 7, noIndexCache: true, offline: true });
+    assert.equal(hlWindow.sampledFrames, 5);
+    assert.ok(hlWindow.moments.every((m) => m.peakSec >= 2 && m.peakSec <= 7));
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
   }
 });
 

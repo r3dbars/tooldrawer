@@ -8,6 +8,8 @@ export const CLIP_STD = Object.freeze([0.26862954, 0.26130258, 0.27577711]);
 export const CLIP_MAX_LEN = 77;
 export const CLIP_BOS_ID = 49406;
 export const CLIP_EOS_ID = 49407;
+export const DEFAULT_TOP = 5;
+export const AUDIO_RMS_RATE = 16000;
 
 function buildByteEncoder() {
   const bs = [];
@@ -224,6 +226,59 @@ export function clampFps(fps) {
   return Math.max(0.1, Math.min(2.0, v));
 }
 
+/**
+ * Computes the canonical frame-sampling timestamps (in seconds) for a video window.
+ * Shared across browser and CLI/MCP so every surface samples the same frame centers.
+ */
+export function sampleTimestamps(durationSec, fps, { startSec = 0, endSec } = {}) {
+  const start = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
+  const rawEnd = Number.isFinite(endSec) && endSec > start ? endSec : Number(durationSec);
+  const end = Number.isFinite(durationSec) && durationSec > 0 ? Math.min(durationSec, rawEnd) : rawEnd;
+  const windowDur = end - start;
+  if (!(Number.isFinite(windowDur) && windowDur > 0)) return [];
+  const rate = clampFps(fps);
+  const step = 1 / rate;
+  const out = [];
+  for (let idx = 0; ; idx++) {
+    const t = start + (idx + 0.5) * step;
+    if (t >= end - 0.05) break;
+    out.push(round2(t));
+  }
+  if (!out.length) out.push(round2(start + windowDur * 0.5));
+  return out;
+}
+
+/** Half-window in seconds around each frame timestamp for audio RMS calculation. */
+export function audioRmsHalfWindow(stepSec) {
+  const step = Number(stepSec);
+  return Math.max(0.25, (Number.isFinite(step) && step > 0 ? step : 1) * 0.5);
+}
+
+/**
+ * Maps frame timestamps to `[startSample, endSample)` audio RMS windows at `sampleRate`,
+ * relative to `offsetSec` (0 for full-file decode, `startSec` for trimmed streams).
+ */
+export function audioRmsSampleWindows(timestamps, stepSec, sampleRate = AUDIO_RMS_RATE, { offsetSec = 0, maxSamples = Infinity } = {}) {
+  if (!Array.isArray(timestamps) || !timestamps.length) return [];
+  const half = audioRmsHalfWindow(stepSec);
+  const rate = Number(sampleRate) > 0 ? Number(sampleRate) : AUDIO_RMS_RATE;
+  const offset = Number.isFinite(offsetSec) ? offsetSec : 0;
+  const cap = Number.isFinite(maxSamples) ? Math.max(0, Math.floor(maxSamples)) : Infinity;
+  return timestamps.map((t) => {
+    const rel = Number(t) - offset;
+    const s0 = Math.max(0, Math.min(cap, Math.floor((rel - half) * rate)));
+    const s1 = Math.max(s0, Math.min(cap, Math.ceil((rel + half) * rate)));
+    return [s0, s1];
+  });
+}
+
+/** Default temporal diversity spacing between ranked highlight moments. */
+export function defaultHighlightMinGap(durationSec) {
+  const dur = Number(durationSec);
+  if (!Number.isFinite(dur) || dur <= 0) return 8;
+  return dur < 24 ? Math.max(2.5, dur / 4) : Math.max(8, dur * 0.05);
+}
+
 function round2(n) {
   return Math.round(n * 100) / 100;
 }
@@ -262,7 +317,7 @@ export function rankQueryMoments(
   frames,
   queryEmbed,
   {
-    top = 5,
+    top = DEFAULT_TOP,
     padSec = 2,
     minScore = 0.16,
     durationSec,
@@ -274,7 +329,7 @@ export function rankQueryMoments(
   } = {},
 ) {
   if (!Array.isArray(frames) || !frames.length || !queryEmbed?.length) return [];
-  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || 5)));
+  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || DEFAULT_TOP)));
   const pad = Math.max(0, Number.isFinite(padSec) ? padSec : 2);
   const threshold = Number.isFinite(minScore) ? minScore : 0.16;
   const resolvedStep = Number.isFinite(stepSec) && stepSec > 0
@@ -433,12 +488,12 @@ function median(values) {
  * Discovers highlight moments automatically by combining rolling-window visual
  * novelty (`zNov`), adjacent semantic scene jump (`zJump`), and audio RMS energy
  * (`zAudio`), gated against silent/flat intro & outro edges and filtered with
- * temporal diversity NMS (`minGapSec = Math.max(8, durationSec * 0.05)`).
+ * temporal diversity NMS (`defaultHighlightMinGap(durationSec)`).
  */
 export function rankHighlightMoments(
   frames,
   {
-    top = 5,
+    top = DEFAULT_TOP,
     padSec = 2,
     durationSec,
     mode = "auto",
@@ -447,7 +502,7 @@ export function rankHighlightMoments(
   } = {},
 ) {
   if (!Array.isArray(frames) || !frames.length) return [];
-  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || 5)));
+  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || DEFAULT_TOP)));
   const pad = Math.max(0, Number.isFinite(padSec) ? padSec : 2);
 
   const valid = [];
@@ -589,7 +644,7 @@ export function rankHighlightMoments(
 
   pool.sort((a, b) => b.score - a.score || a.t - b.t);
 
-  const gap = Number.isFinite(minGapSec) && minGapSec >= 0 ? minGapSec : Math.max(8, dur * 0.05);
+  const gap = Number.isFinite(minGapSec) && minGapSec >= 0 ? minGapSec : defaultHighlightMinGap(dur);
   const picked = [];
   for (const c of pool) {
     if (picked.every((p) => Math.abs(p.t - c.t) >= gap - 1e-6)) {
