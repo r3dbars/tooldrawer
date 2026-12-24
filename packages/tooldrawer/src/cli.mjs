@@ -2,13 +2,11 @@ import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diag
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { compositionFor } from "./core/composition.mjs";
 import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
-import { searchLocalTools } from "./mcp-discovery.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
@@ -787,9 +785,12 @@ async function executeCli(args, io) {
         const limitVal = values.limit !== undefined
           ? parseFiniteNumber(values.limit, "--limit", { type: "integer", minimum: 1, maximum: 100 })
           : undefined;
-        const listed = queryText
-          ? searchLocalTools(queryText, LOCAL_TOOLS, limitVal ? { limit: limitVal } : {}).matches
-          : LOCAL_TOOLS;
+        let listed = LOCAL_TOOLS;
+        if (queryText) {
+          // Discovery also loads the MCP SDK and Zod. Only a filtered list needs it.
+          const { searchLocalTools } = await import("./mcp-discovery.mjs");
+          listed = searchLocalTools(queryText, LOCAL_TOOLS, limitVal ? { limit: limitVal } : {}).matches;
+        }
         if (jsonMode) {
           writeOut(
             JSON.stringify({
@@ -887,6 +888,7 @@ async function executeCli(args, io) {
         if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values["skip-check"] || values.offline) {
           throw inputError("Only `cache prepare` takes a tool, --voice, --no-compact, --skip-check or --offline.");
         }
+        const { clearCache, getCacheDir, listCache } = await import("./core/assets.mjs");
         if (action === "status" || action === "list") {
           const info = await listCache();
           const normalized = Array.isArray(info)
