@@ -296,7 +296,7 @@ export function detectBottlenecks(summaries) {
       leave_heap_delta_mb: topMem.leave_heap_delta_mb,
       leave_footprint_delta_mb: topMem.leave_footprint_delta_mb,
       peak_footprint_mb: topMem.peak_footprint_mb,
-      detail: `${topMem.id} retained the most memory after leaving: JS heap delta ${topMem.leave_heap_delta_mb ?? "n/a"} MB (warm delta ${topMem.warm_heap_delta_mb ?? "n/a"} MB), OS footprint delta ${topMem.leave_footprint_delta_mb ?? "n/a"} MB (peak ${topMem.peak_footprint_mb ?? "n/a"} MB), live URLs ${topMem.urls_after_leave}, open AudioContexts ${topMem.audio_contexts_open_after_leave}, WASM ${topMem.wasm_mb_after_leave} MB.`,
+      detail: `${topMem.id} retained the most memory after leaving: JS heap delta ${topMem.leave_heap_delta_mb ?? "n/a"} MB (warm delta ${topMem.warm_heap_delta_mb ?? "n/a"} MB), OS footprint delta ${topMem.leave_footprint_delta_mb ?? "n/a"} MB (peak ${topMem.peak_footprint_mb ?? "n/a"} MB), page URLs at exit ${topMem.urls_after_leave}, open AudioContexts ${topMem.audio_contexts_open_after_leave}, WASM ${topMem.wasm_mb_after_leave} MB.`,
       ranking: byMem.map(s => ({
         flow: s.id,
         warm_heap_delta_mb: s.warm_heap_delta_mb,
@@ -320,6 +320,7 @@ export function formatMarkdownReport(report) {
     "",
     `- Generated: ${report.timestamp}`,
     `- Flows: ${report.options.flows.join(", ")} (${report.options.runs} runs/flow in one tab)`,
+    `- UI sound effects: ${report.options.soundOff ? "off" : "site default"}`,
     `- WebGPU: ${report.options.offWebgpu ? "disabled (--off-webgpu)" : "browser default"}`,
     `- Integrity: valid_outputs=${report.integrity.all_outputs_valid}, page_errors=${report.integrity.page_errors.length}, unexpected_external_requests=${report.integrity.external_blocked.length}, audit_events_captured=${report.integrity.audit_events_count}`,
     "",
@@ -339,11 +340,18 @@ export function formatMarkdownReport(report) {
     "",
     "## Workers & Retained Memory (Post-GC)",
     "",
-    "| Flow | Created | Warm growth | Live after leave (top+threads) | Warm heap Δ (MB) | Leave heap Δ (MB) | Leave footprint Δ (MB) | Peak footprint (MB) | URLs left | AudioCtx open | WASM left (MB) |",
+    "| Flow | Created | Warm growth | Live after leave (top+threads) | Warm heap Δ (MB) | Leave heap Δ (MB) | Leave footprint Δ (MB) | Peak footprint (MB) | Page URLs at exit (cumulative) | AudioCtx open | WASM left (MB) |",
     "| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
   );
   for (const s of report.summary) {
     lines.push(`| ${s.id} | ${s.workers_created_total} | ${s.worker_growth_across_warm} | ${s.workers_after_leave}+${s.nested_threads_after_leave} | ${s.warm_heap_delta_mb ?? "-"} | ${s.leave_heap_delta_mb ?? "-"} | ${s.leave_footprint_delta_mb ?? "-"} | ${s.peak_footprint_mb ?? "-"} | ${s.urls_after_leave} | ${s.audio_contexts_open_after_leave} | ${s.wasm_mb_after_leave} |`);
+  }
+  const cleanup = report.download_cleanup;
+  if (cleanup) {
+    const expected = report.options.flows.length * report.options.runs;
+    lines.push("", "## Browser download cleanup", "",
+      `Matched ${cleanup.matched}/${expected} downloads to page object URLs. ${cleanup.pending} pending at final exit, ${cleanup.remaining} still live after the save grace period.`,
+      `Page URLs: ${cleanup.before} at final exit, ${cleanup.after} at recheck. Click to revocation (ms): ${cleanup.revocation_ms.map(ms => ms ?? "unobserved").join(", ") || "unobserved"}.`);
   }
   lines.push("", "## Measured Bottlenecks", "");
   for (const b of report.bottlenecks) {
