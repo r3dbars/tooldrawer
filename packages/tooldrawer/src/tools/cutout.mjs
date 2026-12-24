@@ -1,3 +1,4 @@
+import { restoreInterior } from "../shared/cutout-interior.js";
 import ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
@@ -321,6 +322,18 @@ export async function cutout({
   });
 
   const totalPixels = width * height;
+  // Keep the background RGB available until the same interior check as
+  // the CPU worker has run. Source transparency always takes precedence.
+  let opaque = true;
+  for (let i = 0; i < totalPixels; i++) {
+    const p = i * 4 + 3;
+    const alpha = origRgba[p];
+    if (alpha !== 255) opaque = false;
+    const predicted = maskFull[i] < 5 ? 0 : maskFull[i] > 250 ? 255 : maskFull[i];
+    origRgba[p] = alpha === 255 ? predicted : Math.round((alpha * predicted) / 255);
+  }
+  if (opaque && !solidBackground) restoreInterior(origRgba, width, height);
+
   let transparentCount = 0;
   let strictMinX = width;
   let strictMinY = height;
@@ -336,13 +349,7 @@ export async function cutout({
     for (let x = 0; x < width; x++) {
       const i = rowOffset + x;
       const p = i * 4;
-      const origAlpha = origRgba[p + 3];
-      // Match the web app: a faint 1 to 4 becomes clear and 251 to 254 solid.
-      const predAlpha = maskFull[i] < 5 ? 0 : maskFull[i] > 250 ? 255 : maskFull[i];
-      const combinedAlpha =
-        origAlpha === 255 ? predAlpha : Math.round((origAlpha * predAlpha) / 255);
-      origRgba[p + 3] = combinedAlpha;
-
+      const combinedAlpha = origRgba[p + 3];
       if (combinedAlpha === 0) {
         origRgba[p] = 0;
         origRgba[p + 1] = 0;

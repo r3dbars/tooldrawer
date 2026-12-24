@@ -630,6 +630,17 @@ describe("Local MCP run_batch real multi-step non-speech folder workflow", mcpOp
       expectedHeight: 224,
       expectAlphaSeparation: true,
     });
+    // A translucent bird can pass a foreground/background separation check.
+    // Probe the same interior and feather as the mobile saved-PNG proof.
+    const alpha = await sharp(macawCut.path).extractChannel("alpha").raw().toBuffer();
+    assert.equal(alpha[4 * 224 + 4], 0);
+    assert.equal(alpha[112 * 224 + 112], 255);
+    assert.equal(alpha[24 * 224 + 200], 255);
+    const feather = alpha[65 * 224 + 17];
+    assert.ok(feather > 0 && feather < 255);
+    assert.ok(alpha.filter(a => a === 255).length > alpha.length * 0.5);
+    assert.ok(alpha.filter(a => a === 0).length > alpha.length * 0.1);
+
     await verifyPngOnDisk(macawUp, manifest1, outputDir, {
       expectedWidth: 672,
       expectedHeight: 672,
