@@ -300,7 +300,10 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       const w = format.picture?.width ?? await video.getSquarePixelWidth();
       const h = format.picture?.height ?? await video.getSquarePixelHeight();
       const even = n => Math.max(2, Math.round(n / 2) * 2);
-      canvas = new OffscreenCanvas(even(sideways ? h : w), even(sideways ? w : h)).getContext("2d", { alpha: false });
+      // Every painted frame goes back to the encoder. Prefer a CPU canvas so
+      // accelerated text rasterization cannot change the edges of the words.
+      canvas = new OffscreenCanvas(even(sideways ? h : w), even(sideways ? w : h))
+        .getContext("2d", { alpha: false, willReadFrequently: true });
       if (!canvas) throw plain("Could not draw the captions. Try a smaller video.", "encode_failed");
       format.turn = format.picture = undefined;
     }
