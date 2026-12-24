@@ -12,6 +12,9 @@ async function toolScore(task, reference, out, input) {
   }
   if (task === "edit-video") return (await import("./tasks/edit-video.mjs")).editVideoScore(reference, out, input);
   if (task === "reframe-video") return (await import("./tasks/reframe-video.mjs")).reframeVideoScore(reference, out);
+  if (task === "find-moments") return (await import("./tasks/media-tools.mjs")).findMomentsScore(reference, out);
+  if (task === "identify-speakers") return (await import("./tasks/media-tools.mjs")).identifySpeakersScore(reference, out);
+  if (task === "remove-music") return (await import("./tasks/media-tools.mjs")).removeMusicScore(reference, out);
   if (task === "cutout-hard") {
     const scores = maskScores(reference, out), truth = binaryMask(reference), cut = binaryMask(out);
     const holes = enclosedHoles(truth, cut, 512, 512);
@@ -26,22 +29,47 @@ async function toolScore(task, reference, out, input) {
   }
 }
 
+async function hashInput(input) {
+  if (input instanceof HTMLCanvasElement) {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input.toDataURL()))).toHex();
+  }
+  if (typeof input === "string") {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input))).toHex();
+  }
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", input)).toHex();
+  }
+  if (Array.isArray(input)) {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(input)))).toHex();
+  }
+  if (input && typeof input === "object") {
+    const parts = [];
+    for (const k of Object.keys(input).sort()) {
+      const v = input[k];
+      parts.push([k, ArrayBuffer.isView(v) ? await hashInput(v) : v]);
+    }
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)))).toHex();
+  }
+  throw Error("Unsupported benchmark input for hashing");
+}
+
 // guard: score the task's guard set instead of its tuning cases, with the same code. The guard
 // run skips the three timing repeats: only its quality values are recorded.
 export async function prepare(task, id, { guard = false } = {}) {
   const cases = await fixtures(task, { guard });
-  const hashes = [];
-  for (const { input } of cases) {
-    const value = input instanceof HTMLCanvasElement ? input.toDataURL() : Array.isArray(input) ? JSON.stringify(input) : input;
-    const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
-    hashes.push(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex());
+  const missingFixtures = Array.isArray(cases.missingFixtures) ? cases.missingFixtures : [];
+  if (!cases.length && missingFixtures.length) {
+    throw Error("No runnable fixtures for " + task + ": " + missingFixtures.map((m) => `${m.name} (${m.blocker})`).join("; "));
   }
+  const hashes = [];
+  for (const { input } of cases) hashes.push(await hashInput(input));
   let infer;
   const outputs = [];
   const clips = [];
   const timings = [];
   return {
     hashes,
+    missingFixtures,
     async first() {
       const start = performance.now();
       infer = await load(id, task);
@@ -66,7 +94,7 @@ export async function prepare(task, id, { guard = false } = {}) {
         const output = await infer(cases[0].input);
         timings.push(performance.now() - start);
         if (task === "voice" || task === "cleanup") audioStats(output, task === "voice" ? 24000 : 48000);
-        else if (!(output.length ?? output.pieces?.length ?? output.segments?.length ?? output.words?.length)) throw Error("Empty repeat");
+        else if (!(output.length ?? output.pieces?.length ?? output.segments?.length ?? output.words?.length ?? output.turns?.length ?? output.voiceL?.length ?? output.rankings?.length)) throw Error("Empty repeat");
       }
       for (const c of cases.slice(1)) outputs.push(await infer(c.input));
       return { repeatMs: timings, medianMs: guard ? null : [...timings].sort((a, b) => a - b)[1] };

@@ -59,6 +59,9 @@ export async function fixtures(task, { guard = false } = {}) {
   }
   if (task === "edit-video") return (await import("./tasks/edit-video.mjs")).editVideoCases();
   if (task === "reframe-video") return (await import("./tasks/reframe-video.mjs")).reframeVideoCases();
+  if (task === "find-moments") return (await import("./tasks/media-tools.mjs")).findMomentsCases();
+  if (task === "identify-speakers") return (await import("./tasks/media-tools.mjs")).identifySpeakersCases();
+  if (task === "remove-music") return (await import("./tasks/media-tools.mjs")).removeMusicCases();
   const tool = await toolFixtures(task, { guard });
   if (tool) return tool;
   // The first fixed cases stay, so their scores continue; seeded tiers follow (tasks/legacy.mjs).

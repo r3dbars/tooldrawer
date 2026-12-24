@@ -108,6 +108,9 @@ export async function load(id, task) {
   }
   if (id === "cohere-nano") return (await import("./tasks/edit-video.mjs")).editVideoAdapter();
   if (id === "framing-planner") return (await import("./tasks/reframe-video.mjs")).reframeVideoAdapter();
+  if (id === "tinyclip-40m-32") return (await import("./tasks/media-tools.mjs")).findMomentsAdapter();
+  if (id === "nemotron-3-diarization") return (await import("./tasks/media-tools.mjs")).identifySpeakersAdapter();
+  if (id === "scnet") return (await import("./tasks/media-tools.mjs")).removeMusicAdapter();
   // Once per page: a fixture or grader may load a second model after the first.
   delivered ||= (installDelivery(files, self), true);
   // Edit Video's narrator and grader (tasks/edit-video.mjs) keep the page loaders they were

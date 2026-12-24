@@ -3,7 +3,7 @@
   "model": "rostrumstudios/scnet",
   "revision": "03ed13573ff7657544aa54579d497eaea0b592e5",
   "license": "MIT",
-  "about": "Synthetic 44.1 kHz stereo speech-over-music mixtures for Remove Background Music. Known clean speech and instrumental music beds are mixed at fixed ratios and scored against SCNet ONNX for speech preservation and music suppression.",
+  "about": "Stereo 44.1 kHz speech-over-music mixtures composed at run time from existing authorized speech in public/examples/speech/v1/ and the existing stereo music bed in src/tools/remove-music/sample.js. Scores active-speech vocal SI-SDR and music-only pause suppression against SCNet ONNX.",
   "assets": {
     "scnet.onnx": {
       "bytes": 42769577,
@@ -12,33 +12,35 @@
   },
   "cases": [
     {
-      "name": "voice-over-soft-music",
+      "name": "0db",
       "seed": 7101,
       "sampleRate": 44100,
-      "channels": 2,
-      "durationSec": 6.0,
-      "speechToMusicDb": 6,
-      "minSpeechSdrGainDb": 6.0,
-      "minMusicSuppressionDb": 12.0
+      "durationSec": 8.5,
+      "speechToMusicDb": 0,
+      "segments": [
+        { "clip": "af_heart-radio", "fromSec": 0.0, "toSec": 6.475, "atSec": 1.0 }
+      ]
     },
     {
-      "name": "voice-over-loud-music",
+      "name": "neg3db",
       "seed": 7102,
       "sampleRate": 44100,
-      "channels": 2,
-      "durationSec": 6.0,
-      "speechToMusicDb": 0,
-      "minSpeechSdrGainDb": 8.0,
-      "minMusicSuppressionDb": 14.0
+      "durationSec": 8.5,
+      "speechToMusicDb": -3,
+      "segments": [
+        { "clip": "af_heart-radio", "fromSec": 0.0, "toSec": 6.475, "atSec": 1.0 }
+      ]
     },
     {
-      "name": "speech-only-passthrough",
+      "name": "pauses",
       "seed": 7103,
       "sampleRate": 44100,
-      "channels": 2,
-      "durationSec": 4.0,
-      "speechToMusicDb": null,
-      "minSpeechPreservationSnrDb": 14.0
+      "durationSec": 9.5,
+      "speechToMusicDb": 0,
+      "segments": [
+        { "clip": "af_heart-draft", "fromSec": 0.0, "toSec": 2.1, "atSec": 1.2 },
+        { "clip": "af_heart-draft", "fromSec": 6.3, "toSec": 8.625, "atSec": 5.5 }
+      ]
     }
   ]
 }
