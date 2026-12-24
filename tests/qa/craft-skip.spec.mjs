@@ -1,3 +1,4 @@
+import { websiteApps } from "../../src/website.js";
 import { test, expect } from "./fixture.mjs";
 
 // The first Tab stop is a visible "Skip to …" link. Activating it from the
@@ -20,7 +21,7 @@ const focused = (page) =>
     };
   });
 
-for (const path of ["/", "/tools", "/voice"]) {
+for (const path of ["/", "/tools", ...Object.keys(websiteApps).map(id => "/" + id)]) {
   test(`@craft keyboard skip link on ${path}`, async ({ page }) => {
     await page.goto(path === "/" ? "/#second" : path);
     await page.locator("body").focus();
