@@ -16,14 +16,16 @@ Issues and forks are public. Use made-up examples. Leave personal files, chat hi
 
 ## Make a change
 
-The public repo is a snapshot of the released app. It has one branch, `main`. Development happens separately. To propose a patch, [fork the public repo](https://github.com/r3dbars/tooldrawer/fork) and work on a branch in **your fork**. The maintainer can bring the change into development for a future snapshot. A merged development change and a live release are separate steps.
+Development happens on `dev`. [Fork the public repo](https://github.com/r3dbars/tooldrawer/fork) and work on a branch in **your fork**. Target `dev` with your pull request. The maintainer releases approved changes to `main`.
 
 For a typo, use GitHub’s pencil icon and preview the change. For code, install Node.js 24 or 26, npm, [Bun](https://bun.sh/) at the [pinned version](.bun-version) and Chrome. Replace YOUR-USERNAME with your GitHub name.
 
 ```sh
 git clone https://github.com/YOUR-USERNAME/tooldrawer.git
 cd tooldrawer
-git switch -c fix-sample
+git remote add upstream https://github.com/r3dbars/tooldrawer.git
+git fetch upstream dev
+git switch -c fix-sample upstream/dev
 npm ci
 npm ci --prefix packages/tooldrawer
 npm run dev -- --ip 127.0.0.1 --port 18735 --local-upstream 127.0.0.1:18735 --inspector-port 0
@@ -68,6 +70,6 @@ git commit -m "Describe the change in a sentence"
 git push -u origin fix-sample
 ```
 
-Open a pull request from your fork to `r3dbars/tooldrawer` on `main`. Link the issue and describe what changed for the person using it. Include your device, checks, any skips and a safe screenshot if it helps. If a new release lands, compare your patch with the latest snapshot.
+Open a pull request from your fork to `r3dbars/tooldrawer` on `dev`. Link the issue and describe what changed for the person using it. Include your device, checks, any skips and a safe screenshot if it helps. Update your branch from upstream dev before submitting.
 
 Be kind in reviews. Explain what you tried and what you saw. If you disagree, share a case the other person can try.
