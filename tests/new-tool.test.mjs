@@ -86,14 +86,21 @@ test("a drawer lands in every contract list and --remove restores each file byte
 
     // A second run must refuse rather than insert twice.
     assert.match(run(root, drawer).out, /already used in src\/tools\/drawers\.js/);
-    // Rendered icons are removed with the rest.
-    writeFileSync(join(root, "public/art/paper-lantern.webp"), "x");
+    // Starter artwork files (WebP + switcher SVG) are generated directly and removed with the rest.
+    const webp = readFileSync(join(root, "public/art/paper-lantern.webp"));
+    assert.equal(webp.toString("ascii", 0, 4), "RIFF");
+    assert.equal(webp.toString("ascii", 8, 12), "WEBP");
+    assert.equal(webp.toString("ascii", 12, 16), "VP8X");
+    assert.equal(webp.readUIntLE(24, 3) + 1, 360);
+    assert.equal(webp.readUIntLE(27, 3) + 1, 360);
+    assert.ok(webp.length < 32 * 1024);
+    assert.match(read(root, "public/art/tools/paper-lantern.svg"), /viewBox="0 0 88 60"/);
 
     const gone = run(root, ["paper-lantern", "--remove"]);
     assert.equal(gone.status, 0, gone.out);
     assert.deepEqual(snapshot(root), before);
     for (const file of ["src/tools/paper-lantern.js", "tests/qa/paper-lantern.spec.mjs", "public/art/paper-lantern.webp",
-      "scripts/bench/references/paper-lantern.json"])
+      "public/art/tools/paper-lantern.svg", "scripts/bench/references/paper-lantern.json"])
       assert.equal(existsSync(join(root, file)), false, file);
   } finally {
     rmSync(root, { recursive: true, force: true });
