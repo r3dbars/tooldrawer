@@ -8,6 +8,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { captionFileKey, writeCachedCaptionWords } from "../src/core/caption-cache.mjs";
 import { nativeSupport } from "../src/core/native-support.mjs";
@@ -283,6 +284,44 @@ test("reframe-video falls back to FFmpeg on Chrome launch or MP4-encode failure 
   const native = await reframeVideo({ inputPath, analysisIn: analysisPath, outputPath: join(dir, "ffmpeg.mp4"), offline: true });
   assert.equal(native.engine, "ffmpeg");
   assert.equal(native.layout, "follow");
+});
+
+test("default Chrome burns supplied captions into video-only MP4 without adding sound", async t => {
+  if (!(await nativeSupport()).captions) return t.skip("Requires native caption preflight");
+  const dir = await scratch(t);
+  withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "chrome", TOOLDRAWER_CHROME_PATH: undefined, TOOLDRAWER_CACHE_DIR: dir });
+  const browser = await checkVideoSupport({ tool: "edit-video" });
+  if (browser.chrome !== "ready") return t.skip(`Requires Chrome MP4 encoding (got ${browser.chrome})`);
+  delete process.env.TOOLDRAWER_VIDEO_ENGINE;
+
+  const inputPath = join(dir, "video-only.mp4"), wordsPath = join(dir, "words.json");
+  const example = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  await run("ffmpeg", ["-v", "error", "-i", example, "-map", "0:v", "-c", "copy", inputPath]);
+  await writeFile(wordsPath, JSON.stringify([{ text: "Good", start: 1, end: 1.5 }, { text: "morning!", start: 1.5, end: 2 }]));
+  const options = { inputPath, offline: true, cache: false };
+  const dry = await addCaptions({ ...options, wordsPath, dryRun: true });
+  assert.equal(dry.dryRun, true);
+  const result = await addCaptions({ ...options, wordsPath, outputPath: join(dir, "captioned.mp4") });
+  assert.equal(result.engine, "chrome");
+  assert.equal(result.wordCount, 2);
+  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", result.path]);
+  const { streams } = JSON.parse(stdout);
+  assert.deepEqual(streams.map(s => s.codec_type), ["video"]);
+  assert.ok(Math.abs(Number(streams[0].duration) - 4.75) < 0.05);
+
+  async function frame(path, time) {
+    const { stdout } = await run("ffmpeg", ["-v", "error", "-ss", String(time), "-i", path,
+      "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    assert.equal(stdout.length, 800 * 450);
+    return stdout;
+  }
+  for (const time of [0.5, 1.25, 1.75, 2.5]) {
+    const source = await frame(inputPath, time), saved = await frame(result.path, time);
+    const changed = saved.reduce((n, value, i) => n + (Math.abs(value - source[i]) > 80), 0);
+    assert.ok(time > 1 && time < 2 ? changed > 200 : changed < 100, `${changed} pixels changed at ${time}s`);
+  }
+  await assert.rejects(addCaptions({ ...options, outputPath: join(dir, "missing.mp4") }),
+    error => error.code === "invalid_input" && error.errCode === "empty_input" && /no sound/.test(error.message));
 });
 
 test("default Chrome add-captions keeps receipt fields, split auto-placement, word cache and pre-launch validation", async t => {
