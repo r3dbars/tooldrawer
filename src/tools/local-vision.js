@@ -303,28 +303,30 @@ export async function raster(source, validateSize, { maxSide = 3200, maxPixels, 
   }
 }
 
-export async function png(canvas, releaseAfter = false) {
-  try {
-    if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof (canvas.convertToBlob ?? canvas.toBlob) !== "function") {
-      const e = new Error("Image too large to export.");
-      reportOnce("output", fault("encode_failed"), {}, e);
-      throw e;
-    }
-    // Only an OffscreenCanvas has convertToBlob. Firefox gives it an old toBlob
-    // too, which never calls back. Safari encodes a page canvas on the page's
-    // own thread and freezes it, so try a worker first.
-    const blob = canvas.convertToBlob
-      ? await canvas.convertToBlob()
-      : await encodePng(canvas) ?? await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!blob?.size) {
-      const e = new Error("Image too large to export.");
-      reportOnce("output", fault("encode_failed"), {}, e);
-      throw e;
-    }
-    return blob;
-  } finally {
-    if (releaseAfter && canvas) release(canvas);
+// Export never consumes the canvas. It may still be the enhanced comparison layer.
+export async function png(canvas) {
+  if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof (canvas.convertToBlob ?? canvas.toBlob) !== "function") {
+    const e = new Error("Image too large to export.");
+    reportOnce("output", fault("encode_failed"), {}, e);
+    throw e;
   }
+  // Only an OffscreenCanvas has convertToBlob. Firefox gives it an old toBlob
+  // too, which never calls back. Safari encodes a page canvas on the page's
+  // own thread and freezes it, so try a worker first.
+  const blob = canvas.convertToBlob
+    ? await canvas.convertToBlob()
+    : await encodePng(canvas) ?? await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob?.size) {
+    const e = new Error("Image too large to export.");
+    reportOnce("output", fault("encode_failed"), {}, e);
+    throw e;
+  }
+  return blob;
+}
+
+export async function pngAndRelease(canvas) {
+  try { return await png(canvas); }
+  finally { if (canvas) release(canvas); }
 }
 // Draw finished pixels on a canvas and free the originals.
 function paint(pixels) {
@@ -435,7 +437,7 @@ export async function cutout(ctx, file) {
     }
     // Pass the PNG Blob directly into the worker instead of a blob: URL so
     // sandboxed chat iframes that block worker fetch("blob:...") still decode it.
-    input = await png(original, true);
+    input = await pngAndRelease(original);
     blob = await infer(ctx, "cutout", input);
     ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
     if (!blob || !blob.size) {
@@ -578,7 +580,7 @@ export async function cutout(ctx, file) {
         const g = canvas.getContext("2d");
         g.imageSmoothingQuality = "high";
         g.drawImage(await picture(), 0, 0, w, h);
-        input = await png(canvas, true);
+        input = await pngAndRelease(canvas);
       }
       if (inactive() || revision !== ctx.activation) return;
       ctx.openLocal("upscale", new File([input], outputName(file.name, "cutout.png"), { type: "image/png" }));

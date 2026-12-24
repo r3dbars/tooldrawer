@@ -1,4 +1,8 @@
 // Run from the repo root. Dry by default. See --help.
+import { registerOrigins } from "./origins.mjs";
+import { execFileSync } from "node:child_process";
+import { dirname } from "node:path";
+import { mkdirSync } from "node:fs";
 import { qualify } from "./evidence.mjs";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -6,9 +10,9 @@ import { main } from "../../../../scripts/new-tool.mjs";
 import { findTool } from "../../../../packages/tooldrawer/src/catalog.mjs";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-  apply: { type: "boolean" }, evidence: { type: "string" }, help: { type: "boolean" },
+  origins: { type: "string" }, apply: { type: "boolean" }, evidence: { type: "string" }, help: { type: "boolean" },
 } });
-const usage = "node scaffold.mjs intake.json id title sentence accepts inputExt outputExt [--apply --evidence checks.json]";
+const usage = "node scaffold.mjs intake.json id title sentence accepts inputExt outputExt [--origins manifest.json] [--apply --evidence checks.json]";
 if (values.help) { console.log(usage); process.exit(0); }
 const [file, id, title, description, accepts, input, output] = positionals;
 const sentence = description?.trim().replace(/\.?$/, ".");
@@ -20,10 +24,11 @@ if (positionals.length !== 7 || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.
 const { model, status, revision, blocked } = JSON.parse(readFileSync(file, "utf8"));
 if (!["candidate", "review"].includes(status) || blocked.length || !/^[\w.-]+\/[\w.-]+$/.test(model)
     || !/^[a-f0-9]{40}$/.test(revision)) throw Error("Blocked or invalid intake");
+let run;
 if (values.apply) {
   if (!values.evidence) throw Error("Provide --evidence checks.json after rights review and CPU trial");
   const checks = JSON.parse(readFileSync(values.evidence, "utf8"));
-  qualify(JSON.parse(readFileSync(file, "utf8")), checks, id);
+  run = qualify(JSON.parse(readFileSync(file, "utf8")), checks, id);
 }
 const root = "packages/tooldrawer/src/";
 const snake = id.replaceAll("-", "_");
@@ -45,6 +50,7 @@ function insert(name, anchor, code, after = false) {
   if (source.split(anchor).length !== 2) throw Error("Check anchor in " + path);
   updates.set(path, source.replace(anchor, () => after ? anchor + code : code + anchor));
 }
+const direct = values.origins && registerOrigins({ file: values.origins, id, camel, title, model, revision, insert, updates, todo, run });
 insert("scripts/check-fast.mjs", "export const PANELS = {\n", '  ' + q(id) + ': ' + q("src/tools/" + id + ".js") + ',\n', true);
 insert("src/ui/model-note.js", "export const models = {\n", '  // ' + todo + ': verify model files and wire cache deletion.\n  ' + q(id) + ': { name: ' + q(model.split("/")[1]) + ', repo: ' + q(model) + ' },\n', true);
 insert("src/website.js", '  upscale: "Image Upscaler",', '  ' + q(id) + ': ' + q(title) + ',\n');
@@ -52,12 +58,12 @@ insert("src/worker/local-events.js", '"upscale","cutout"', q(id) + ",");
 insert("src/connectors.js", '  upscale: "npx', '  "' + id + '": "npx -y tooldrawer ' + id + ' ./sample.' + input + ' -o result.' + output + ' --json",\n');
 insert("src/connectors.js", '    upscale: "Choose', '    "' + id + '": ' + q(sentence) + ',\n');
 insert("index.mjs", "export { upscale }", `export { ${camel} } from "./tools/${id}.mjs";\n`);
-insert("core/prepare.mjs", '  "upscale",', `  // ${todo}: map PREPARE_TARGETS in assets.mjs before enabling cache preparation.\n`);
+if (!direct) insert("core/prepare.mjs", '  "upscale",', `  // ${todo}: map PREPARE_TARGETS in assets.mjs before enabling cache preparation.\n`);
 insert("mcp-server.mjs", '  "Saves return', '  ' + q("Use " + snake + " for ."+ input + " files. " + sentence) + ',\n');
 insert("catalog.mjs", '  Object.freeze({\n    id: "upscale",', `  Object.freeze({
     id: "${id}", cliName: "${id}", mcpName: "${snake}", title: ${q(title)},
     mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/${id}" },
-    model: "${model}", approxSize: "${todo}", summary: ${q(sentence)},
+    model: "${model}", approxSize: "${direct?.size ?? todo}", summary: ${q(sentence)},
     inputSummary: "Local .${input} file", outputSummary: ".${output} file, bytes and SHA-256",
     exampleCli: "tooldrawer ${id} sample.${input} -o result.${output} --json",
     jsonSchema: {
@@ -102,7 +108,7 @@ insert("cli.mjs", '      case "upscale":', `      case "${id}": {
 `);
 insert("mcp-server.mjs", "    upscale: \"Choose", `    "${id}": ${q(sentence)},
 `);
-insert("mcp-server.mjs", "  // upscale (", `  // ${todo}: include actual model size, limits, sibling exclusions and a tested next step.
+insert("mcp-file-tools.mjs", "  // upscale (", `  // ${todo}: include actual model size, limits, sibling exclusions and a tested next step.
   server.registerTool("${snake}", {
     title: ${q(title)}, _meta: { "tooldrawer.app/composition": compositionFor("${id}") },
     description: ${q(sentence)} + " Use it offline after the first model download. The input stays on this device. Replace existing output only when overwrite is true. Pass an absolute .${input} inputPath or {} for guidance. Saves a local .${output} and returns path, bytes and SHA-256.",
@@ -121,6 +127,7 @@ updates.set(adapter, `import { extname } from "node:path";
 import { inputError, ToolError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 
+${direct?.loader ?? ""}
 // ${todo}: validate and decode the input, run ${model}@${revision} and return encoded bytes.
 async function infer() {
   throw new ToolError("Model adapter pending.");
@@ -142,7 +149,18 @@ console.log("Model trial: replace the generated placeholder panel and sample spe
 for (const path of updates.keys()) console.log("Local:", path);
 main([id, "--root", process.cwd(), "--title", title, "--does", sentence, "--model", model,
   "--accepts", accepts, ...(values.apply ? [] : ["--dry-run"])]);
-if (values.apply) for (const [path, source] of updates) writeFileSync(path, source, { flag: path === adapter ? "wx" : "w" });
+if (values.apply) {
+  for (const [path, source] of updates) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, source, { flag: path === adapter || path.startsWith("src/tools/" + id + "/") ? "wx" : "w" });
+  }
+  if (direct) {
+    const drawer = "src/tools/drawers.js";
+    writeFileSync(drawer, readFileSync(drawer, "utf8").replace(q(id) + ': "TODO"', q(id) + ": " + q(direct.size)));
+    for (const script of ["scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs"])
+      execFileSync(process.execPath, [script], { stdio: "inherit" });
+  }
+}
 
 // The base generator deliberately demonstrates a placeholder export. A model
 // trial must never pass on that result. Require an independent expected file.
@@ -167,8 +185,12 @@ test("@${id} saves the expected result", async ({ page }) => {
   const button = panel.getByRole("button", { name: "Save ${output.toUpperCase()}", exact: true });
   await expect(button).toBeVisible({ timeout: 120_000 });
   const saved = await download(page, button, /\\.${output}$/);
-  expect(saved.equals(expected)).toBe(true);
   if (process.env.TD_TRIAL_EXPORT) await writeFile(process.env.TD_TRIAL_EXPORT, saved, { flag: "wx" });
+  if (process.env.TD_TRIAL_SCORER) {
+    const { imageScore } = await import("../../.agents/skills/new-tool/scripts/evidence.mjs");
+    imageScore({ scorer: process.env.TD_TRIAL_SCORER, input: TD_TRIAL_INPUT, expected: TD_TRIAL_EXPECTED,
+      modelOff: process.env.TD_TRIAL_MODEL_OFF }, process.env.TD_TRIAL_EXPORT);
+  } else expect(saved.equals(expected)).toBe(true);
 });
 `);
   const panel = "src/tools/" + id + ".js";

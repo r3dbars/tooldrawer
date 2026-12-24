@@ -162,3 +162,47 @@ test("a blocked intake or later rights stop offers no preview or review session"
     assert.doesNotMatch(result.stdout, /td_probe|founder review|export — pending/);
   }
 });
+
+import { createRequire } from "node:module";
+import { imageScore } from "./evidence.mjs";
+import { assess } from "./requirements.mjs";
+
+test("PNG proof scores independent pixels, rejects bypasses and keeps exact mode strict", async t => {
+  const { dir, put } = setup(t);
+  const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.json", import.meta.url))("sharp");
+  const png = async (name, offset, level = 1, width = 16) => {
+    const file = join(dir, name + ".png");
+    const raw = Buffer.from(Array.from({ length: width * 16 * 3 }, (_, i) => offset + Math.floor(i/3) % 100));
+    await sharp(raw, { raw: { width, height: 16, channels: 3 } }).png({ compressionLevel: level }).toFile(file);
+    return file;
+  };
+  const c = { scorer: "png-rmse", input: await png("input", 80), expected: await png("truth", 5), modelOff: await png("off", 32) };
+  const cli = await png("cli", 9), web = await png("web", 9, 9);
+  assert.notEqual(fingerprint(cli).sha256, fingerprint(web).sha256);
+  assert.equal(imageScore(c, cli, web).scores[1].max, 0);
+  assert.throws(() => contrast(c.expected, cli, c.modelOff), /missed/);
+  for (const bad of [c.expected, await png("copy", 5, 9), await png("pass", 80), await png("wrong", 11),
+    await png("size", 9, 1, 17), put("fake", "invalid")]) assert.throws(() => imageScore(c, cli, bad));
+  assert.throws(() => imageScore({ ...c, scorer: "custom" }, cli));
+  assert.throws(() => imageScore({ ...c, modelOff: web }, cli), /also passes/);
+});
+
+test("review binds observable requirements to saved files and blocks omissions and stale claims", t => {
+  const { pair, put } = setup(t);
+  const evidence = inspect("example", [pair(0), pair(1)]);
+  const brief = { original: "Save matching labels. No upload.", requirements: [
+    { instruction: "Save matching labels", mandatory: true, check: "Compare each exported label" },
+    { instruction: "No upload", mandatory: true, check: "Inspect network capture" },
+  ] };
+  const findings = [{ instruction: "Save matching labels", status: "pass", observation: "Both labels match the reference",
+    files: evidence.map(e => e.files[2]) }];
+  assert.equal(assess(brief, findings, evidence).complete, false);
+  findings.push({ instruction: "No upload", status: "missed", observation: "Capture missing", files: [] });
+  assert.equal(assess(brief, findings, evidence).rows[1].status, "missed");
+  Object.assign(findings[1], { status: "pass", observation: "Zero requests in capture", files: [fingerprint(put("capture", "[]"))] });
+  assert.equal(assess(brief, findings, evidence).complete, true);
+  findings[0].files.pop();
+  assert.equal(assess(brief, findings, evidence).complete, false);
+  put("capture", "changed");
+  assert.throws(() => assess(brief, findings, evidence), /Stale/);
+});

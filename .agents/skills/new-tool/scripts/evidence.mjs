@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { openSync, readSync, closeSync, readFileSync, statSync, realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { isAbsolute } from "node:path";
 
 export function fingerprint(path) {
@@ -56,7 +58,9 @@ export function qualify(intake, checks, id) {
   assert.equal(output.sha256, run.outputSha256);
   assert.notEqual(input.sha256, output.sha256, "Use a transformative CPU example");
   assert(![checks.licenseEvidence, checks.cpuEvidence, checks.qualityEvidence].map(fingerprint).some(f => f.key === output.key));
-  contrast(run.expected, checks.outputEvidence, checks.modelOff);
+  if (checks.scorer !== undefined) {
+    imageScore({ ...run, scorer: checks.scorer, modelOff: checks.modelOff }, checks.outputEvidence);
+  } else contrast(run.expected, checks.outputEvidence, checks.modelOff);
   return run;
 }
 
@@ -65,4 +69,13 @@ export function contrast(expected, cpu, disabled) {
   assert.notEqual(reference.key, enabled.key, "Independent hard reference required");
   assert.equal(enabled.sha256, reference.sha256, "Hard CPU result missed reference");
   assert.notEqual(off.sha256, enabled.sha256, "Model-off result also passes");
+}
+
+export function imageScore({ scorer, input, expected, modelOff }, ...outputs) {
+  const files = [expected, input, modelOff, ...outputs].map(fingerprint);
+  assert.equal(new Set(files.map(f => f.key)).size, files.length, "Reused image evidence");
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("./image-score.mjs", import.meta.url)),
+    scorer, ...files.map(f => f.path)], { encoding: "utf8", timeout: 30000 });
+  assert.equal(result.status, 0, result.stderr || "Scoring failed");
+  return JSON.parse(result.stdout);
 }

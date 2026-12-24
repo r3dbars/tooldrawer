@@ -1,6 +1,7 @@
 // Check deterministic file outputs with an independent expected file.
 // node prove-local.mjs id input expected externalDirectory
 import { createRequire } from "node:module";
+import { fingerprint, imageScore } from "./evidence.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -26,8 +27,17 @@ const output = mkdtempSync(join(resolve(dir), "proof-"));
 const path = surface => join(output, surface + extname(expected));
 const audit = () => ({ ...process.env, TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID().replaceAll("-", "").slice(0, 10) });
 const proof = { id, sha256, bytes: reference.length };
+const scorer = process.env.TD_TRIAL_SCORER;
 function check(surface, receipt) {
   assert.equal(receipt.path, path(surface));
+  if (scorer) {
+    const actual = fingerprint(receipt.path);
+    assert.equal(receipt.bytes, actual.bytes);
+    assert.equal(receipt.sha256, actual.sha256);
+    if (surface === "cli") Object.assign(proof, { bytes: actual.bytes, sha256: actual.sha256 });
+    proof[surface] = receipt.path;
+    return;
+  }
   assert.equal(receipt.bytes, reference.length);
   assert.equal(receipt.sha256, sha256);
   assert(readFileSync(receipt.path).equals(reference), "Saved file differs from expected output");
@@ -51,8 +61,13 @@ try {
 const batch = cli("batch", resolve(input), "--steps", id, "-o", join(output, "batch"));
 assert.equal(batch.succeeded, 1);
 const saved = JSON.parse(readFileSync(batch.manifestPath, "utf8")).items[0].outputs[0];
-assert.equal(saved.sha256, sha256);
-assert(readFileSync(saved.path).equals(reference));
+if (scorer) {
+  assert.equal(saved.sha256, fingerprint(saved.path).sha256);
+  imageScore({ scorer, input, expected, modelOff: process.env.TD_TRIAL_MODEL_OFF }, proof.cli, proof.stdio, saved.path);
+} else {
+  assert.equal(saved.sha256, sha256);
+  assert(readFileSync(saved.path).equals(reference));
+}
 proof.batch = saved.path;
 writeFileSync(join(output, "proof.json"), JSON.stringify(proof, null, 2));
 console.log(output);

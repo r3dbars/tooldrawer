@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { fingerprint } from "./evidence.mjs";
+
+const meaningful = s => typeof s === "string" && s.trim().length > 0 && !/^(todo|pending|unknown|n\/a|pass)$/i.test(s.trim());
+
+export function validateBrief({ original, requirements }) {
+  assert(meaningful(original), "Preserve the original brief verbatim");
+  assert(Array.isArray(requirements) && requirements.length, "Map every instruction to an observable check");
+  for (const r of requirements) {
+    assert(meaningful(r.instruction) && meaningful(r.check) && typeof r.mandatory === "boolean", "Incomplete requirement");
+  }
+  assert(requirements.some(r => r.mandatory), "Identify the required outcome");
+  assert.equal(new Set(requirements.map(r => r.instruction)).size, requirements.length);
+}
+
+export function assess(brief, findings, evidence) {
+  validateBrief(brief);
+  const inspected = new Set();
+  const rows = brief.requirements.map(r => {
+    const results = findings.filter(f => f.instruction === r.instruction);
+    const f = results[0];
+    let status = "unverified";
+    if (results.length === 1 && f.status === "missed") status = "missed";
+    if (results.length === 1 && f.status === "pass" && meaningful(f.observation) && f.observation !== r.check &&
+        Array.isArray(f.files) && f.files.length) {
+      for (const { path, sha256 } of f.files) {
+        assert.equal(fingerprint(path).sha256, sha256, "Stale observation");
+        inspected.add(path);
+      }
+      status = "pass";
+    }
+    return { ...r, status, observation: f?.observation ?? "" };
+  });
+  const missing = evidence.filter(({ files }) => !files.slice(2).some(file => inspected.has(file.path)));
+  const complete = !missing.length && rows.every(r => !r.mandatory || r.status === "pass");
+  return { complete, rows, uninspected: missing.map(e => e.files[0].path) };
+}

@@ -1,7 +1,8 @@
 import { isMain } from "../../../../scripts/args.mjs";
+import { validateBrief, assess } from "./requirements.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { clearRights, qualify, fingerprint } from "./evidence.mjs";
+import { clearRights, qualify, fingerprint, imageScore } from "./evidence.mjs";
 import { readFileSync, writeFileSync, realpathSync, mkdtempSync, existsSync } from "node:fs";
 import { join, resolve, sep, extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,7 +24,8 @@ function candidate(id) {
 export function inspect(id, cases) {
   assert.equal(cases.length, 2);
   const seen = new Set();
-  const records = cases.map(({ input, expected, web, local }) => {
+  const records = cases.map(c => {
+    const { input, expected, web, local } = c;
     const receipt = read(local);
     assert.equal(receipt.id, id);
     const files = [input, expected, web, receipt.cli, receipt.stdio, receipt.batch].map(fingerprint);
@@ -33,12 +35,24 @@ export function inspect(id, cases) {
     }
     const [source, reference, ...outputs] = files;
     assert.notEqual(source.sha256, reference.sha256, "Pass-through");
+    if (c.scorer !== undefined) {
+      assert.equal(receipt.sha256, outputs[1].sha256);
+      assert.equal(receipt.bytes, outputs[1].bytes);
+      const score = imageScore(c, receipt.cli, web, receipt.stdio, receipt.batch);
+      return { files, receipt: fingerprint(local), score };
+    }
     assert.equal(receipt.sha256, reference.sha256);
     assert.equal(receipt.bytes, reference.bytes);
     for (const output of outputs) assert.equal(output.sha256, reference.sha256, "Export mismatch");
     return { files, receipt: fingerprint(local) };
   });
   for (const index of [0, 1]) assert.notEqual(records[0].files[index].sha256, records[1].files[index].sha256, "Need contrasting cases");
+  assert.equal(cases[0].scorer, cases[1].scorer);
+  if (records[0].score) {
+    const [a,b] = records.map(r => r.score);
+    assert(a.input !== b.input && a.truth !== b.truth, "Need distinct decoded fixtures");
+    assert(!a.scores.some(x => b.scores.some(y => x.digest === y.digest)), "Constant output");
+  }
   return records;
 }
 
@@ -80,10 +94,12 @@ function main([action, directory, ...args]) {
     }
     if (upstream?.sha256) assert.equal(pin.sha256, upstream.sha256, "Graph differs from pinned metadata");
   }
-  const { cases } = rights;
+  const { cases, brief } = rights;
+  if (brief !== undefined) validateBrief(brief);
   assert(Array.isArray(cases) && cases.length === 2);
+  assert.equal(cases[0].scorer, cases[1].scorer);
   const clearance = [path("intake.json"), path("rights.json"), rights.licenseEvidence, license.file,
-    ...cases.flatMap(c => [c.input, c.expected, ...(c.companion ? [c.companion] : [])])].map(fingerprint);
+    ...cases.flatMap(c => [c.input, c.expected, ...(c.scorer !== undefined ? [c.modelOff] : []), ...(c.companion ? [c.companion] : [])])].map(fingerprint);
   if (action === "pack") {
     const packing = rights.pins.map(({ file, sha256 }) => JSON.parse(execFileSync(process.execPath, [helper("pack-check"), file, sha256])));
     save("baseline.json", { clearance, packing });
@@ -100,6 +116,8 @@ function main([action, directory, ...args]) {
   assert(typeof id === "string" && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id));
   assert(checks.model === model && checks.revision === revision && checks.rights === "pass" && checks.cpu === "pass");
   assert(licenseEvidence === rights.licenseEvidence);
+  assert.equal(checks.scorer, cases[1].scorer);
+  if (checks.scorer !== undefined) assert.equal(modelOff, cases[1].modelOff);
   const run = qualify(intake, checks, id);
   assert(run.input === cases[1].input && run.expected === cases[1].expected && rights.pins.some(p => p.sha256 === run.modelSha256));
   const basis = [...clearance, ...[path("checks.json"), checks.cpuEvidence, qualityEvidence, outputEvidence, modelOff].map(fingerprint)];
@@ -114,12 +132,17 @@ function main([action, directory, ...args]) {
       const dir = mkdtempSync(path("run-"));
       const web = join(dir, "web" + extname(c.expected));
       execFileSync("npm", ["run", "qa", "--", "tests/qa/" + id + ".spec.mjs"], {
-        stdio: "inherit", env: { ...process.env, TD_TRIAL_COMPANION: c.companion || "", TD_TRIAL_INPUT: resolve(c.input), TD_TRIAL_EXPECTED: resolve(c.expected), TD_TRIAL_EXPORT: web },
+        stdio: "inherit", env: { ...process.env, TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "", TD_TRIAL_COMPANION: c.companion || "", TD_TRIAL_INPUT: resolve(c.input), TD_TRIAL_EXPECTED: resolve(c.expected), TD_TRIAL_EXPORT: web },
       });
-      assert.equal(fingerprint(web).sha256, fingerprint(c.expected).sha256);
+      if (c.scorer !== undefined) imageScore(c, web);
+      else assert.equal(fingerprint(web).sha256, fingerprint(c.expected).sha256);
       const output = execFileSync(process.execPath, [helper("prove-local"), id, c.input, c.expected, dir,
-        ...(c.companion ? [c.option, c.companion] : [])], { encoding: "utf8" }).trim();
+        ...(c.companion ? [c.option, c.companion] : [])], { encoding: "utf8", env: { ...process.env, TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "" } }).trim();
       const local = join(output, "proof.json");
+      if (c.scorer !== undefined) {
+        const receipt = read(local);
+        imageScore(c, receipt.cli, web, receipt.stdio, receipt.batch);
+      }
       assert.equal(candidate(id), stamp.commit);
       save(name, { ...stamp, web, local, download: fingerprint(web), proof: fingerprint(local) });
     }
@@ -133,8 +156,19 @@ function main([action, directory, ...args]) {
   const evidence = inspect(id, results);
   if (action === "prove" && !existsSync(path("verified.json"))) save("verified.json", { stamp, evidence });
   assert.deepEqual(read(path("verified.json")), { stamp, evidence });
+  if (action === "review") {
+    assert(brief, "Unverified requirements. Freeze the brief in rights.json before packing.");
+    const findings = existsSync(path("findings.json")) ? read(path("findings.json")) : [];
+    const report = assess(brief, findings, evidence);
+    console.log(brief.original, JSON.stringify(report, null, 2));
+    if (!report.complete) {
+      console.error("Incomplete review. Report missed and unverified requirements.");
+      process.exitCode = 2;
+      return;
+    }
+  } else console.log("File proof only. Inspect saved outputs and verify requirements before handoff.");
   console.log([
-    "# " + outcome, "Local deterministic export comparison only — " + id + " @ " + stamp.commit,
+    "# " + outcome, "Local export comparison only — " + id + " @ " + stamp.commit,
     model + " @ " + revision, "Local route to verify — /" + id + "?td_probe=audit", founder(id),
     "Input → reference → downloaded file → local receipts",
     ...results.map(c => [c.input, c.expected, c.web, c.local].join(" → ")),

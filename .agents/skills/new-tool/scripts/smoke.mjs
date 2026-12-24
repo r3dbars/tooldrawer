@@ -20,7 +20,7 @@ console.log(cwd);
 const local = name => join(cwd, name);
 const read = name => readFileSync(local(name), "utf8");
 const write = (name, content) => writeFileSync(local(name), content);
-for (const name of ["src", "tests", "scripts/check-fast.mjs", "scripts/bench/tool-metrics.mjs", "packages/tooldrawer/bin",
+for (const name of ["LICENSE", "AGENTS.md", "src", "tests", "scripts/check-fast.mjs", "scripts/edit-video-runtime.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs", "scripts/args.mjs", "scripts/bench/tool-metrics.mjs", "packages/tooldrawer/bin",
   "packages/tooldrawer/src", "packages/tooldrawer/test/options.test.mjs", "packages/tooldrawer/package.json", "package.json"]) cpSync(name, local(name), { recursive: true });
 symlinkSync(resolve("packages/tooldrawer/node_modules"), local("packages/tooldrawer/node_modules"), "dir");
 const audit = () => ({ ...process.env, TOOLDRAWER_CACHE_DIR: local("cache"), TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID().replaceAll("-", "").slice(0,10) });
@@ -68,7 +68,43 @@ write("cpu.json", JSON.stringify({ ...identity, id, backend: "cpu", elapsedMs: 1
 write("checks.json", JSON.stringify({ ...identity, id, rights: "pass", cpu: "pass", licenseEvidence: local("license.json"),
   cpuEvidence: local("cpu.json"), outputEvidence: local("category"), modelOff: local("disabled"), qualityEvidence: local("quality") }));
 run(scaffold, ["review.json", ...args.slice(1), "--apply", "--evidence", "checks.json"], false);
-write("apply.log", run(scaffold, [...args, "--apply", "--evidence", "checks.json"]));
+write("model.onnx", read("synthetic-weights"));
+write("model.onnx.data", "Synthetic tensor bytes");
+run(resolve("scripts/add-model.mjs"), [metadata.id, "--revision", metadata.sha, "--files", "model.onnx,model.onnx.data",
+  "--from", cwd, "--manifest", "pins.json", "--out", local("packed")]);
+const direct = [...args, "--origins", "pins.json"];
+run(scaffold, direct);
+assert(!existsSync(local("src/tools/label-note/assets.js")));
+write("apply.log", run(scaffold, [...direct, "--apply", "--evidence", "checks.json"]));
+assert(read("AGENTS.md").includes("| Label Note | `label-note` | `label_note` |"));
+run("scripts/sync-cli-shared.mjs", ["--check"]);
+run("scripts/model-labels.mjs", ["--check"]);
+assert(read("src/telemetry/model-labels.js").includes(metadata.id));
+const browser = await import(local("src/tools/label-note/assets.js"));
+assert.equal(browser.assets.length, 2);
+const { ownedBuckets, downloadMB } = await import(local("src/tools/model-storage.js"));
+assert(ownedBuckets.includes("td-label-note-v1") && downloadMB[id] > 0);
+run("--check", ["src/ui/model-note.js"]);
+run("--check", ["scripts/edit-video-runtime.mjs"]);
+write("offline.mjs", `import assert from "node:assert/strict";
+import { mkdirSync, copyFileSync } from "node:fs";
+import { loadAssets } from "./packages/tooldrawer/src/tools/label-note.mjs";
+import { prepareCache } from "./packages/tooldrawer/src/core/prepare.mjs";
+import { modelIdentity } from "./packages/tooldrawer/src/core/model-identity.mjs";
+import { assets } from "./src/tools/label-note/assets.js";
+globalThis.fetch = () => { throw Error("Unexpected network"); };
+await assert.rejects(loadAssets({ offline: true }), /Label Note.*offline/);
+mkdirSync("cache/label-note", { recursive: true });
+for (const { key, file, pin } of assets) {
+  assert(modelIdentity(key, file, "cache").model_rev);
+  copyFileSync(file, "cache/label-note/" + pin.sha256 + ".bin");
+}
+const found = await loadAssets({ offline: true });
+assert.equal(found.size, 2);
+assert([...found.values()].every(a => a.cached));
+assert.equal((await prepareCache("label-note", { offline: true })).hashes.length, 2);
+`);
+run("offline.mjs", []);
 run(scaffold, args, false);
 write("options.log", run("--test", ["packages/tooldrawer/test/options.test.mjs"]));
 run("--check", ["tests/qa/" + id + ".spec.mjs"]);

@@ -246,8 +246,11 @@ async function runAdd(opts, log) {
   }
   const key = opts.key ?? opts.repo.split("/")[1];
   const manifestFile = path.resolve(opts.manifest ?? MANIFEST);
-  const text = await readFile(manifestFile, "utf8");
-  const manifest = JSON.parse(text);
+  const text = await readFile(manifestFile, "utf8").catch(error => {
+    if (error.code === "ENOENT" && manifestFile !== MANIFEST && !opts.update) return null;
+    throw error;
+  });
+  const manifest = JSON.parse(text ?? "{}");
   if (manifest[key] && !opts.update) throw new UsageError(`"${key}" is already in the manifest. Pass --update to replace its files.`);
   const out = path.resolve(opts.out ?? path.join(ROOT, "dist/model-onboard", key));
 
@@ -283,7 +286,8 @@ async function runAdd(opts, log) {
     log.log("\nDry run: the manifest was not changed.");
     return 0;
   }
-  await writeFile(manifestFile, formatManifest(next));
+  if (text === null) await mkdir(path.dirname(manifestFile), { recursive: true });
+  await writeFile(manifestFile, formatManifest(next), { flag: text === null ? "wx" : "w" });
   log.log(`\nWrote "${key}" to ${path.relative(process.cwd(), manifestFile) || manifestFile}.`);
   if (manifestFile === MANIFEST) {
     const result = await syncSharedFiles();

@@ -178,3 +178,13 @@ test("--check needs exactly one pin and an exact npm version", () => {
   assert.deepEqual(checkManifest({ m: { npm: "pkg@1.0.0", revision: COMMIT, files: { f: file } } }), ["m: needs exactly one pin: revision, base or npm"]);
   assert.deepEqual(checkManifest({ m: { files: { f: file } } }), ["m: needs exactly one pin: revision, base or npm"]);
 });
+
+test("a new alternate manifest needs no seed file and dry-run leaves it absent", async t => {
+  const { dir, out } = await sandbox(t);
+  const file = path.join(dir, "new", "origins.json");
+  const args = ["example/model", "--revision", COMMIT, "--files", "config.json", "--from", path.dirname(fixture), "--manifest", file, "--out", out];
+  assert.equal(await main([...args, "--dry-run"], quiet()), 0);
+  assert.equal(existsSync(file), false);
+  assert.equal(await main(args, quiet()), 0);
+  assert.equal(await main(["--check", "--manifest", file], quiet()), 0);
+});

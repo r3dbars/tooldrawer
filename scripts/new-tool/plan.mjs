@@ -26,6 +26,8 @@ export function plan(o) {
   const add = (file, where, anchor, text, why) => edits.push({ file, where, anchor, text, why });
   const sampleText = "A red kite flew over the harbor. The boats looked like paper folded into the blue.";
   const borrowed = SAMPLE_FROM[o.accepts];
+  add("AGENTS.md", "before", "\nA command's code is",
+    "| " + o.title.replaceAll("|", "&#124;") + " | `" + o.id + "` | `" + o.snake + "` | `" + o.id + "` | `src/tools/" + o.id + ".js` |\n", "tool index");
 
   files.push({ file: `src/tools/${o.id}.js`, content: t.runModule(o), why: "placeholder run code" });
   files.push({ file: `art/tools/${o.id}.svgfrag`, content: t.glyph(o), why: "icon source stub" });

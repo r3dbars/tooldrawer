@@ -61,7 +61,7 @@ test("Transcribe: the bench runs the panel's cuts and the same engine worker for
 // Chat panels, phones and computers without a usable GPU run this worker. The
 // website's GPU worker has its own tests (tests/cutout-gpu.test.mjs).
 test("Background Remover: the bench runs the panel's CPU cutout worker, and reads the PNG it returns", () => {
-  has("src/tools/local-vision.js", 'import { cutoutOnGpu, infer } from "./inference.js"', "input = await png(original, true);",
+  has("src/tools/local-vision.js", 'import { cutoutOnGpu, infer } from "./inference.js"', "input = await pngAndRelease(original);",
     'blob = await infer(ctx, "cutout", input);');
   has("src/tools/inference.js", 'type === "cutout" ? pipelineScript(type, models)', "let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];");
   has(run, "cutout: pipelineScript(\"cutout\", modelFiles)");

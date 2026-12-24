@@ -84,7 +84,7 @@ test("a tool that gains or loses a surface without a parity case fails", () => {
   const added = [...matrix, { tool: "new-tool", surfaces: { web: "/new-tool", panel: "new_tool" } }];
   assert.match(parityGaps(added, PARITY_CASES).join("\n"), /new-tool: runs on web, panel with no parity case/);
   // The stdio surface is what the server registers: dropping a registration changes the matrix.
-  const source = readFileSync(new URL("../packages/tooldrawer/src/mcp-server.mjs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../packages/tooldrawer/src/mcp-file-tools.mjs", import.meta.url), "utf8");
   const fewer = surfaceMatrix({ hosted: hosted ?? undefined, mcpNames: localMcpNames(source.replace(/registerTool\(\s*"upscale"/, 'registerTool("upscale_off"')) });
   assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, directory, cli but its parity case names web, panel, directory, cli, local-mcp/);
 });

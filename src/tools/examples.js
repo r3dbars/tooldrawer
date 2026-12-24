@@ -1,5 +1,5 @@
 // Samples use the same file-processing path as user selections.
-import { png } from "./local-vision.js";
+import { pngAndRelease } from "./local-vision.js";
 import { assetBase } from "./asset-base.js";
 export { assetBase };
 
@@ -68,7 +68,7 @@ export async function examples(id, ctx) {
     } finally {
       pic.close?.();
     }
-    blob = await png(canvas, true);
+    blob = await pngAndRelease(canvas);
   }
   return [new File([blob], id === "cutout" ? "Drawer.png" : path.split("/").pop(), { type: blob.type })];
 }
