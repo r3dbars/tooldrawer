@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CLOCK, wavBytes } from "./media.mjs";
 import { sampleTrack, trimPadding } from "../../src/tools/edit-video/sample.js";
+import { encodeStereoWav, SCNET_SAMPLE_RATE } from "../../src/tools/remove-music/core.js";
+import { synthesizeMusicBedStereo } from "../../src/tools/remove-music/sample.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ORIGIN = "http://127.0.0.1:1";
@@ -108,7 +110,46 @@ async function wideTalk(path) {
     "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
     "-map_metadata", "-1", "-bitexact", path]);
 }
-const FFMPEG = { "recording.mp3": recording, "edit-video.mp4": talkingVideo, "reframe-video.mp4": wideTalk };
+// Three distinct visual scenes (3 seconds each) with real speech so Find Video Moments sees
+// genuine visual novelty, scene shifts and audio energy rather than a static still image.
+async function multiSceneVideo(path) {
+  const pics = ["daisy.png", "macaw.webp", "podcast.webp"].map(name => join(ROOT, "public/examples", name));
+  const sound = join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3");
+  const filter = pics.map((_, i) => `[${i}:v]scale=640:360:force_original_aspect_ratio=increase,crop=640:360,setsar=1,fps=15[v${i}]`).join(";") +
+    ";[v0][v1][v2]concat=n=3:v=1:a=0[v]";
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-y",
+    ...pics.flatMap(pic => ["-loop", "1", "-t", "3", "-framerate", "15", "-i", pic]),
+    "-i", sound, "-filter_complex", filter,
+    "-map", "[v]", "-map", "3:a", "-t", "9",
+    "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-map_metadata", "-1", "-bitexact", path]);
+}
+
+// Five seconds of real speech over a deterministic stereo musical bed at SCNet's native 44.1 kHz
+// stereo rate (short enough to fit in one chunk on both desktop browser and Node).
+async function voiceWithMusic(path) {
+  const dur = 5;
+  const { mixL, mixR } = synthesizeMusicBedStereo(SCNET_SAMPLE_RATE, dur);
+  const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error",
+    "-i", join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3"),
+    "-t", String(dur - 0.6), "-ac", "1", "-ar", String(SCNET_SAMPLE_RATE), "-f", "f32le", "-"],
+    { encoding: "buffer", maxBuffer: 1 << 26 });
+  const speech = new Float32Array(stdout.buffer, stdout.byteOffset, stdout.byteLength / 4);
+  const start = Math.round(0.4 * SCNET_SAMPLE_RATE);
+  for (let i = 0; i < speech.length && start + i < mixL.length; i++) {
+    mixL[start + i] = Math.max(-0.85, Math.min(0.85, mixL[start + i] * 0.85 + speech[i] * 0.6));
+    mixR[start + i] = Math.max(-0.85, Math.min(0.85, mixR[start + i] * 0.85 + speech[i] * 0.6));
+  }
+  await writeFile(path, encodeStereoWav(mixL, mixR, SCNET_SAMPLE_RATE));
+}
+
+const FFMPEG = {
+  "recording.mp3": recording,
+  "edit-video.mp4": talkingVideo,
+  "reframe-video.mp4": wideTalk,
+  "find-moments.mp4": multiSceneVideo,
+  "remove-music.wav": voiceWithMusic,
+};
 
 // Writes each input file the cases name to <dir> and returns { file: { path, sha256, bytes } }.
 export async function buildInputs(files, dir) {

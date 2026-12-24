@@ -175,7 +175,7 @@ async function runSurfaces(p, { dir, port, tools, run_id, log }) {
             for (const problem of problems) log(`parity: ${c.id} ${s} saved a wrong result: ${problem}\n`);
             failed ||= problems.length > 0;
           }
-        } catch (e) { log(`parity: ${c.id} ${s} failed: ${e.message}\n`); }
+        } catch (e) { log(`parity: ${c.id} ${s} failed: ${e.message}\n`); failed = true; }
       }
     } finally { await mcp?.close(); }
   }
