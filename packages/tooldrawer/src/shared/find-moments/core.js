@@ -461,9 +461,11 @@ export function rankQueryMoments(
   });
 }
 
-function zScores(values) {
+const VIS_FLAT_FLOOR = 0.04;
+
+function zScoreStats(values, minSd = 0) {
   const n = values.length;
-  if (!n) return [];
+  if (!n) return { sd: 0, z: [] };
   let mean = 0;
   for (let i = 0; i < n; i++) mean += values[i];
   mean /= n;
@@ -473,8 +475,9 @@ function zScores(values) {
     variance += d * d;
   }
   const sd = Math.sqrt(variance / n);
-  if (!(sd > 1e-9)) return new Array(n).fill(0);
-  return values.map((v) => (v - mean) / sd);
+  const denom = Math.max(sd, minSd);
+  if (!(denom > 1e-9)) return { sd, z: new Array(n).fill(0) };
+  return { sd, z: values.map((v) => (v - mean) / denom) };
 }
 
 function median(values) {
@@ -569,12 +572,19 @@ export function rankHighlightMoments(
   const hasAudioSignal = valid.some((v) => v.audioRms !== null && v.audioRms > 1e-6);
   const audioMedian = hasAudioSignal ? median(audioVals.filter((v) => v > 0)) : 0;
 
-  const zNov = zScores(visNov);
-  const zJump = zScores(visJump);
-  const zAudio = hasAudioSignal ? zScores(audioVals) : new Array(n).fill(0);
+  // Regularize visual cosine-distance z-scores by VIS_FLAT_FLOOR so near-static
+  // clips (e.g. single-frame Zoom interviews where visual SD is below the
+  // quantized embedding noise floor) cannot inflate sub-noise jitter into
+  // high-confidence visual reveals.
+  const novStats = zScoreStats(visNov, VIS_FLAT_FLOOR);
+  const jumpStats = zScoreStats(visJump, VIS_FLAT_FLOOR);
+  const zNov = novStats.z;
+  const zJump = jumpStats.z;
+  const zAudio = hasAudioSignal ? zScoreStats(audioVals).z : new Array(n).fill(0);
 
   // Determine whether audio has meaningful variance.
   const useAudio = hasAudioSignal && zAudio.some((z) => Math.abs(z) > 1e-4);
+  const visReliability = Math.min(1, Math.max(novStats.sd, jumpStats.sd) / VIS_FLAT_FLOOR);
 
   const edgeSec = dur * 0.05;
   const candidates = [];
@@ -585,9 +595,9 @@ export function rankHighlightMoments(
     const prevJump = visJump[i];
     const nextJump = i + 1 < n ? 1 - cosineSim(valid[i].emb, valid[i + 1].emb) : 0;
     const isFlatAtEdge =
-      Math.max(prevJump, nextJump) < 0.04 ||
-      (t >= dur - edgeSec && nextJump < 0.04) ||
-      (t <= edgeSec && prevJump < 0.04);
+      Math.max(prevJump, nextJump) < VIS_FLAT_FLOOR ||
+      (t >= dur - edgeSec && nextJump < VIS_FLAT_FLOOR) ||
+      (t <= edgeSec && prevJump < VIS_FLAT_FLOOR);
     const isSilentEdge = useAudio
       ? (audioVals[i] <= audioMedian * 0.25 || zAudio[i] < -0.5)
       : false;
@@ -606,9 +616,15 @@ export function rankHighlightMoments(
     if (mode === "visual") {
       score = 0.6 * posNov + 0.4 * posJump;
     } else if (mode === "energy" && useAudio) {
-      score = 0.25 * posNov + 0.2 * posJump + 0.55 * posAudio;
+      const wNov = 0.25 * visReliability;
+      const wJump = 0.2 * visReliability;
+      const wAudio = 1 - wNov - wJump;
+      score = wNov * posNov + wJump * posJump + wAudio * posAudio;
     } else if (useAudio) {
-      score = 0.45 * posNov + 0.3 * posJump + 0.25 * posAudio;
+      const wNov = 0.45 * visReliability;
+      const wJump = 0.3 * visReliability;
+      const wAudio = 1 - wNov - wJump;
+      score = wNov * posNov + wJump * posJump + wAudio * posAudio;
     } else {
       score = 0.6 * posNov + 0.4 * posJump;
     }

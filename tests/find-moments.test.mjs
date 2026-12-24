@@ -244,6 +244,49 @@ test("rankHighlightMoments surfaces visual reveals & energy peaks while suppress
   }
 });
 
+test("rankHighlightMoments does not promote near-static visual jitter into confident reveals and lets audio energy lead", () => {
+  // 42-second static talking-head clip (mimicking a fixed Zoom grid) where visual
+  // embeddings only vary by tiny quantized-runtime jitter (cosine distance ~0.01-0.02,
+  // SD < 0.01) while audio has distinct speech energy peaks at t=6.5, 16.5, 28.5.
+  const makeStaticFrames = (jitterPeakIdx, withAudio) => {
+    const frames = [];
+    for (let i = 0; i < 42; i++) {
+      const t = i + 0.5;
+      // Keep every frame within ~0.015 cosine distance of [1, 0, 0, 0]
+      const eps = i === jitterPeakIdx ? 0.22 : (i % 3 === 0 ? 0.14 : 0.10);
+      const emb = l2Normalize([1, eps, (i % 5) * 0.02, 0]);
+      let audioRms = null;
+      if (withAudio) {
+        audioRms = 0.03;
+        if (i === 6) audioRms = 0.075;
+        else if (i === 16) audioRms = 0.065;
+        else if (i === 28) audioRms = 0.058;
+      }
+      frames.push({ t, embedding: emb, audioRms });
+    }
+    return frames;
+  };
+
+  // Silent near-static video: tiny visual jitter must NEVER produce high/medium confidence visual reveals.
+  const silentHighlights = rankHighlightMoments(makeStaticFrames(38, false), { durationSec: 42 });
+  assert.ok(silentHighlights.length >= 1);
+  assert.ok(
+    silentHighlights.every((m) => m.confidence === "low" && m.score < 0.7),
+    `Expected near-static silent clip to stay low confidence, got: ${JSON.stringify(silentHighlights)}`,
+  );
+
+  // Near-static video with real speech audio: changing which frame gets a tiny visual jitter
+  // spike (frame 26 vs frame 38, like CLI vs Web INT8 drift) must NOT flip audio-driven highlights.
+  const audioA = rankHighlightMoments(makeStaticFrames(26, true), { durationSec: 42 });
+  const audioB = rankHighlightMoments(makeStaticFrames(38, true), { durationSec: 42 });
+  assert.deepEqual(audioA.slice(0, 3).map((m) => m.peakSec), [6.5, 16.5, 28.5]);
+  assert.deepEqual(audioB.slice(0, 3).map((m) => m.peakSec), [6.5, 16.5, 28.5]);
+  assert.ok(audioA.slice(0, 3).every((m) => m.reason === "High energy"));
+  assert.ok(audioB.slice(0, 3).every((m) => m.reason === "High energy"));
+  assert.equal(audioA[0].confidence, "high");
+  assert.equal(audioB[0].confidence, "high");
+});
+
 test("formatChapters, formatTimestamp, and formatMomentsCsv", () => {
   assert.equal(formatTimestamp(12), "0:12");
   assert.equal(formatTimestamp(75), "1:15");
