@@ -31,7 +31,7 @@ test("every tool on two or more surfaces has a parity case that compares each su
   assert.deepEqual(parityGaps(matrix, PARITY_CASES), []);
   assert.deepEqual(parityGaps(matrix.filter(r => SECOND_CASES[r.tool]), SECOND_CASES), []);
   assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.leftOut).map(c => c.id + " without " + Object.keys(c.leftOut)),
-    ["upscale without web", "edit-video+second without cli,local-mcp"]);
+    ["edit-video+second without cli,local-mcp"]);
   assert.equal(multiSurface(matrix).length, 11, "the matrix reads the whole catalog");
 });
 
@@ -200,19 +200,42 @@ test("web vs 3× needs both releases and the default save, while the 3× pairs s
   assert.ok(f.pixel_mae > limitFor("upscale", "panel:cli", "pixel_mae"));
 });
 
+test("an interpolated 4× copy fails even when both website saves agree on every pixel", async t => {
+  const { sharp } = await import("../scripts/parity/media.mjs");
+  const dir = tmp();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const c = PARITY_CASES.upscale;
+  const input = (await buildInputs([c.input.file], dir))[c.input.file];
+  const copy = await sharp(input.path).resize(960, 720, { kernel: "cubic" }).png().toBuffer();
+  for (const name of ["web", "web-default"]) {
+    writeFileSync(join(dir, name + ".png"), copy);
+    writeFileSync(join(dir, name + ".meta.json"), JSON.stringify({ backend: "wasm" }));
+  }
+  const result = await compareCase({ ...c, surfaces: ["web"] }, dir);
+  assert.equal(result.photos.webDefault.ok, true);
+  assert.equal(result.photos.outputs.web.sizeMatch, true);
+  assert.equal(result.photos.outputs.web.pixelMatch, false);
+  assert.equal(photosPass(result), false);
+});
+
 test("matching blank saves cannot replace shipped results, even when checking just one tool on one surface", async () => {
   const { sharp } = await import("../scripts/parity/media.mjs");
   const png = width => sharp({ create: { width, height: 3 * width / 4, channels: 4, background: "white" } }).png().toBuffer();
   const web = await png(960), small = await png(720), meta = JSON.stringify({ backend: "wasm" });
-  const dir = results({ "web.png": web, "web.meta.json": meta, "panel.png": small, "cli.png": small, "local-mcp.png": small });
-  const c = { ...PARITY_CASES.upscale, surfaces: ["web", "panel", "cli", "local-mcp"] };
+  const dir = results({ "web.png": web, "web.meta.json": meta, "panel.png": small, "directory.png": small, "cli.png": small, "local-mcp.png": small });
+  const c = PARITY_CASES.upscale;
   const missing = await compareCase(c, dir);
   assert.ok(missing.pairs[0].failing.includes("web_default_equal"));
   writeFileSync(join(dir, "web-default.png"), web);
   writeFileSync(join(dir, "web-default.meta.json"), meta);
   const wrong = await compareCase(c, dir);
   assert.ok(wrong.photos.webDefault.ok);
-  for (const p of wrong.pairs) assert.deepEqual(p.failing, ["reference_pixels_equal"]);
+  assert.equal(wrong.pairs.length, 10);
+  for (const p of wrong.pairs) {
+    assert.deepEqual(p.failing, ["reference_pixels_equal"]);
+    if (p.pair.startsWith("web:")) assert.equal(p.basis, "shipped-models");
+    else assert.equal(p.fields.pixel_mae, 0);
+  }
   writeFileSync(join(dir, "web.png"), small);
   const resized = await compareCase(c, dir);
   assert.ok(resized.pairs[0].failing.includes("reference_size_equal"));
@@ -486,8 +509,7 @@ test("the second cases bring what the short ones cannot show", async () => {
   const video = async options => (await plan({ tools: ["edit-video"], ...options })).cases.map(c => c.id + " " + c.surfaces.join(","));
   assert.deepEqual(await video(), ["edit-video " + SURFACES.join(","), "edit-video+second web,panel,directory"]);
   assert.deepEqual(await video({ surfaces: ["cli", "local-mcp"] }), ["edit-video cli,local-mcp"]);
-  // The website's upscaler makes another size, so there is nothing it could agree with.
-  assert.deepEqual((await plan({ tools: ["upscale"] })).cases.map(c => c.surfaces.join(",")), ["panel,directory,cli,local-mcp"]);
+  assert.deepEqual((await plan({ tools: ["upscale"] })).cases.map(c => c.surfaces.join(",")), [SURFACES.join(",")]);
 });
 
 test("a second case scores beside the first: second.<pair>.<field>, with its own limits", async () => {
@@ -521,7 +543,7 @@ test("a failed browser run still reports, and a run of nothing is refused", asyn
   assert.equal(failed.records.find(r => r.metric === "pairs_failed").value, 10);
   assert.ok(failed.records.some(r => r.check === "parity.partial"), "never release evidence");
   // Cutout has no second case, and one surface compares with nothing.
-  for (const args of [["--tools", "cutout", "--variants", "second"], ["--tools", "cutout", "--surfaces", "cli"], ["--tools", "upscale", "--surfaces", "web,cli"]]) {
+  for (const args of [["--tools", "cutout", "--variants", "second"], ["--tools", "cutout", "--surfaces", "cli"], ["--tools", "upscale", "--surfaces", "web"]]) {
     const none = await run(args, () => assert.fail("nothing to run"));
     assert.equal(none.code, 2);
     assert.match(none.said, /No case has two surfaces to compare/);

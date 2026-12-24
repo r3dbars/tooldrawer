@@ -58,8 +58,7 @@ export const PARITY_CASES = named("first", {
   transcribe: transcribe("transcribe.wav"),
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
-  upscale: { ...image("upscale", "upscale.png"), surfaces: ["panel", "directory", "cli", "local-mcp"],
-    leftOut: { web: "The website makes 4x with a larger model. The others make 3x." } },
+  upscale: image("upscale", "upscale.png"),
   "add-captions": {
     // Also check each normal export against that surface's repeatable software render.
     encoder: true, softwareReference: true,
