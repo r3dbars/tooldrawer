@@ -197,11 +197,28 @@ async function inspectPngPixels(page, bytes) {
       near,
       lowEdge,
       highEdge,
+      blue: pixelAt(200, 24),
+      edge: pixelAt(17, 65),
       topLeft: pixelAt(4, 4),
       bottomRight: pixelAt(width - 5, height - 5),
       center: pixelAt(width / 2, height / 2),
     };
   }, bytes.toString("base64"));
+}
+
+async function assertMacawCutoutQuality(page, png) {
+  const macawHeader = parsePngHeader(png);
+  expect(macawHeader).toEqual({ width: 224, height: 224 });
+  const macawStats = await inspectPngPixels(page, png);
+  expect(macawStats.topLeft[3], "macaw mint corner becomes transparent").toBe(0);
+  expect(macawStats.center[3], "macaw subject center stays opaque").toBe(255);
+  expect(macawStats.clear, "macaw transparent background").toBeGreaterThan(macawStats.total * 0.1);
+  expect(macawStats.solid, "macaw opaque subject").toBeGreaterThan(macawStats.total * 0.5);
+  expect(macawStats.faint, "macaw faint background artifacts").toBe(0);
+  expect(macawStats.near, "macaw near-opaque artifacts").toBe(0);
+  expect(macawStats.blue[3], "blue plumage stays opaque").toBe(255);
+  expect(macawStats.edge[3], "feather against mint retains partial alpha").toBeGreaterThan(0);
+  expect(macawStats.edge[3]).toBeLessThan(255);
 }
 
 function assertDaisyCutoutQuality(header, stats) {
@@ -592,15 +609,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     expect(thirdLayout.issues, "direct replacement result layout and tap targets at 320px").toEqual([]);
 
     const macawPng = await download(page, btn("Save transparent PNG"), /^macaw-cutout\.png$/);
-    const macawHeader = parsePngHeader(macawPng);
-    expect(macawHeader).toEqual({ width: 224, height: 224 });
-    const macawStats = await inspectPngPixels(page, macawPng);
-    expect.soft(macawStats.topLeft[3], "macaw mint corner becomes transparent").toBe(0);
-    expect.soft(macawStats.center[3], "macaw subject center stays opaque").toBe(255);
-    expect.soft(macawStats.clear, "macaw transparent background").toBeGreaterThan(macawStats.total * 0.1);
-    expect.soft(macawStats.solid, "macaw opaque subject").toBeGreaterThan(macawStats.total * 0.5);
-    expect.soft(macawStats.faint, "macaw faint background artifacts").toBe(0);
-    expect.soft(macawStats.near, "macaw near-opaque artifacts").toBe(0);
+    await assertMacawCutoutQuality(page, macawPng);
 
     // 4. Mid-flight replacement: start sample under decode delay, immediately drop daisy.png,
     // and verify the newer input wins and the cancelled sample never overwrites it.
@@ -684,3 +693,25 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     assertDaisyCutoutQuality(header, stats);
   });
 });
+
+for (const surface of ["web", "panel"]) {
+  test(`@mobile ${surface === "panel" ? "@mcp @embedded" : "@site"} @cutout macaw cold and after daisy on ${surface}`, async ({ page, request }) => {
+    const panel = surface === "panel";
+    await page.setViewportSize(panel ? { width: 390, height: 700 } : { width: 320, height: 568 });
+    const card = panel && await openMobileCard(page, request, { safeAreaInsets: CARD_SAFE_INSETS, allowInference: true });
+    const main = panel ? await card.openTool("cutout") : await openWebTool(page, { path: "/cutout", id: "cutout" });
+    const save = main.getByRole("button", { name: "Save transparent PNG" });
+    const exports = [];
+    for (const path of [MACAW_PATH, DAISY_PATH, MACAW_PATH]) {
+      await main.locator('.studio input[type="file"]').setInputFiles(path);
+      await expect(main.locator(".filename")).toHaveText(path.split("/").pop());
+      await expect(save).toBeEnabled({ timeout: 150_000 });
+      const suffix = path === MACAW_PATH ? /macaw-cutout\.png$/ : /daisy-cutout\.png$/;
+      const png = panel ? (await card.saveViaHost(save, suffix)).bytes : await download(page, save, suffix);
+      if (path === MACAW_PATH) await assertMacawCutoutQuality(page, png);
+      else assertDaisyCutoutQuality(parsePngHeader(png), await inspectPngPixels(page, png));
+      exports.push(png);
+    }
+    expect(exports[0].equals(exports[2])).toBe(true);
+  });
+}
