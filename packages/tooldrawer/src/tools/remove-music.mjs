@@ -1,12 +1,11 @@
 // Native Node CLI & local MCP implementation for Remove Background Music.
 // Separates voice and background music at 44.1 kHz stereo with SCNet via
-// onnxruntime-node, streaming decode -> overlap-add -> incremental WAV output
+// the bundled ONNX Runtime Web, streaming decode -> overlap-add -> incremental WAV output
 // in bounded memory (supporting multi-hour VODs), with lossless video
 // stream-copy remux for MP4/MOV/MKV/WebM via ffmpeg.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import ort from "onnxruntime-node";
 import { inputError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, hashFile } from "../core/io.mjs";
 import {
@@ -110,13 +109,17 @@ async function loadScnetSession({ offline = false, signal, onProgress } = {}) {
       },
     });
     signal?.throwIfAborted();
+    // Native CPU kernels round SCNet differently enough to change PCM16 samples.
+    // Use the browser worker's bundled WASM kernels, with no extra download.
+    const ort = await import("../video-runtime/ort.wasm.min.mjs");
+    ort.env.wasm.numThreads = 1;
     const session = await stageStep("model_session", () =>
-      ort.InferenceSession.create(asset.path || asset.bytes, {
-        executionProviders: ["cpu"],
+      ort.InferenceSession.create(asset.bytes, {
+        executionProviders: ["wasm"],
         logSeverityLevel: 3,
       }),
     );
-    return { session, sha256: sessionKey };
+    return { ort, session, sha256: sessionKey };
   })().catch((err) => {
     if (cachedSessionPromise === promise) {
       cachedSessionPromise = null;
@@ -186,7 +189,7 @@ export async function removeMusic({
   signal?.throwIfAborted();
 
   onProgress({ stage: "model", message: "Loading SCNet music separation model", progress: 0.05 });
-  const { session } = await loadScnetSession({ offline, signal, onProgress });
+  const { ort, session } = await loadScnetSession({ offline, signal, onProgress });
   signal?.throwIfAborted();
 
   const sampleRate = SCNET_SAMPLE_RATE;

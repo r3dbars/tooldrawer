@@ -22,6 +22,7 @@ import {
   encodeStereoWav,
   parsePcmWavBuffer,
   resampledLength,
+  separateTracks,
   SCNET_DEFAULT_CHUNK_SEC,
   SCNET_SAMPLE_RATE,
   SOFT_LIMIT_CEILING,
@@ -185,6 +186,39 @@ test("removeMusic validates stem, input path, keepVideo, and overwrite safety", 
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("streamed SCNet stems match browser WASM samples across chunk boundaries", async (t) => {
+  const [model] = await removeMusicModels();
+  const cached = join(getCacheDir(), "remove-music", model.sha256 + ".bin");
+  if (!(await fileExists(cached))) return t.skip("Requires cached SCNet");
+
+  const dir = await mkdtemp(join(tmpdir(), "td-scnet-parity-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const result = await removeMusic({
+    inputPath: recording,
+    outputPath: join(dir, "voice.wav"),
+    musicOutputPath: join(dir, "music.wav"),
+    stem: "both",
+    offline: true,
+  });
+
+  // Run the browser's in-memory path independently of the streaming package.
+  const ort = await import("../src/video-runtime/ort.wasm.min.mjs");
+  ort.env.wasm.numThreads = 1;
+  const session = await ort.InferenceSession.create(await readFile(cached), { executionProviders: ["wasm"] });
+  t.after(() => session.release());
+  const input = await readFile(recording);
+  const { mixL, mixR } = decodePcmWavToStereo44k(input, parsePcmWavBuffer(input));
+  const stems = await separateTracks(mixL, mixR, async (data, dims) => {
+    const spec = new ort.Tensor("float32", data, dims);
+    const { y } = await session.run({ spec });
+    return y.data;
+  });
+  for (const [stem, path] of [["voice", result.path], ["music", result.musicPath]]) {
+    const expected = encodeStereoWav(stems[stem + "L"], stems[stem + "R"]);
+    assert.ok((await readFile(path)).equals(Buffer.from(expected)), stem + " WAV differs from browser");
   }
 });
 
