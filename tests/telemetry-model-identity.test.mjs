@@ -9,7 +9,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { collect, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { collect } from "../src/worker/observability.js";
+import { stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { BASIC_FIELD_SET } from "../src/telemetry/basic.js";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
@@ -97,7 +98,7 @@ test("every modelLabels call in src names a pinned manifest entry and a pinned l
       else if (p.endsWith(".js")) files.push(p);
     }
   };
-  walk(path.join(ROOT, "src"));
+  walk(path.join(ROOT, "src/"));
   let calls = 0;
   for (const file of files) {
     const src = readFileSync(file, "utf8");

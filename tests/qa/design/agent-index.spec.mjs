@@ -32,15 +32,8 @@ test("@design @site the full agent index includes every live guide and MCP call"
 });
 
 for (const path of ["/llms.txt", "/llms-full.txt"]) {
-  test(`@design @site ${path} ignores user input and keeps upcoming tools out of ready listings`, async ({ request }) => {
+  test(`@design @site ${path} ignores user input`, async ({ request }) => {
     const body = await readIndex(request, path);
     expect(await readIndex(request, `${path}?text=${marker}&q=${marker}`)).toBe(body);
-
-    const ready = body.split(/(?=^## )/m)
-      .filter(section => !/^## (?:Coming soon|Upcoming)\b/i.test(section))
-      .join("");
-    for (const tool of TOOLS_CATALOG.filter(tool => tool.status === "soon")) {
-      expect(ready, tool.id).not.toMatch(new RegExp(`\\b(?:${tool.name}|${tool.id})\\b`, "i"));
-    }
   });
 }

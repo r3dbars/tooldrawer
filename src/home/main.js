@@ -57,9 +57,12 @@ const small = matchMedia('(max-width:699px)'), away = { 'edit-video': 'fillers',
 /* ---------- header ---------- */
 const hd = $('#hd'), mark = $('.mark svg'), T = $('.mark .initial'), handle = $('.mark .td-handle'), snd = $('#snd'), waves = $$('#snd .w1,#snd .w2');
 const bigNames = $$('.name'), watch = new IntersectionObserver(l => { for (const e of l) e.target.__seen = e.isIntersecting; hd.classList.toggle('on', !bigNames.some(n => n.__seen)); }, { rootMargin: '-60px 0px 0px 0px' }); bigNames.forEach(n => watch.observe(n)); if (!bigNames.length) hd.classList.add('on');
-sound.onchange(on => { snd.setAttribute('aria-pressed', on); $('#quiet').textContent = on ? 'Mute' : 'Unmute'; });
+sound.onchange(on => { snd.setAttribute('aria-pressed', on); $('#quiet').textContent = (on || !sound.hasChoice) ? 'Mute' : 'Unmute'; });
 // While a recording plays, a press here always means silence.
-snd.addEventListener('click', () => { if (sound.talking) { sound.quiet(); if (sound.on) sound.set(false); return; } sound.set(!sound.on); setTimeout(() => sound.ui('note', { n: 9 }), 60); }); $('#quiet').addEventListener('click', () => sound.set(!sound.on));
+snd.addEventListener('click', () => { if (sound.talking) { sound.quiet(); if (sound.on) sound.set(false); return; } sound.set(!sound.on); setTimeout(() => sound.ui('note', { n: 9 }), 60); }); $('#quiet').addEventListener('click', () => {
+  sound.set(sound.hasChoice && !sound.on);
+  if (sound.on && I?.on && I.state !== 'wait' && !I.clock) begin(true);
+});
 document.addEventListener('pointerdown', e => { if (e.target.closest('.btn,.pill')) sound.ui('tok', { v: .5 }); });
 
 if (S) {
@@ -91,12 +94,11 @@ addEventListener('keydown', e => { if (e.key === 'Tab') root.classList.add('keys
 
 /* ---------- the first visit ---------- */
 // A click starts picture and sound together, because browsers keep a page silent until someone clicks.
-const seen = { get: () => { try { return localStorage.getItem('td-intro'); } catch { return null; } }, set: () => { try { localStorage.setItem('td-intro', '1'); } catch {} } }, hint = $('#hint'), invite = hint.innerHTML, I = S?.intro; let auto = 0, before = false, started = 0;
+const seen = { get: () => { try { return localStorage.getItem('td-intro'); } catch { return null; } }, set: () => { try { localStorage.setItem('td-intro', '1'); } catch {} } }, hint = $('#hint'), invite = hint.innerHTML, I = S?.intro; let auto = 0, started = 0;
 // Somebody who only looks gets the film too, without sound.
 const wait = () => { clearTimeout(auto); auto = setTimeout(() => (document.hidden ? wait() : I.state === 'wait' && begin(false)), 6000); };
 const first = () => {
   if (!I || still || I.on) return; scrollTo({ top: 0, behavior: 'instant' }); root.classList.add('intro', 'lock'); root.classList.remove('playing', 'hush'); hint.innerHTML = invite; appear(hint, { delay: 300 });
-  before = sound.on; sound.set(true);
   I.begin({
     land: () => {
       // Links work from this frame. Someone can leave before the film's last frame.
@@ -110,16 +112,19 @@ const first = () => {
 };
 const begin = async loud => {
   clearTimeout(auto); if (!I?.on) return;
+  // Only an explicit start can enable first-visit sound. A saved mute wins.
+  if (loud && !sound.hasChoice) sound.set(true);
+  loud = loud && sound.on;
   if (I.state === 'wait') {
     started = performance.now(); root.classList.add('playing');
     if (loud) { I.ready(); const c = await sound.score('intro', 0); if (I.state !== 'wait') { sound.stop(.05); return; } I.go(); I.clock = c; }
-    else { I.go(); hint.textContent = `${matchMedia('(hover:none)').matches ? 'Tap' : 'Click'} for sound`; root.classList.add('hush'); }
+    else { I.go(); if (sound.hasChoice && !sound.on) return; hint.textContent = `${matchMedia('(hover:none)').matches ? 'Tap' : 'Click'} for sound`; root.classList.add('hush'); }
   }
   else if (loud && !I.clock) { root.classList.remove('hush'); I.clock = await sound.score('intro', () => I.t); }
 };
 $('#enter').addEventListener('pointerdown', () => { if (I) I.over = true; }); $('#enter').addEventListener('click', () => begin(true));
 // Skipping without ever opening the drawer leaves the sound as it was.
-const skip = () => { if (!I?.on) return; clearTimeout(auto); if (I.state === 'wait' || !I.clock) sound.set(before); sound.stop(.3); I.skip(); };
+const skip = () => { if (!I?.on) return; clearTimeout(auto); sound.stop(.3); I.skip(); };
 // Scrolling at the closed drawer means "go on": it opens. Scrolling again during the film means "I want the page".
 let moved = 0; const onward = () => { if (!I?.on) return; const now = performance.now(), fresh = now - moved > 260; moved = now; if (I.state === 'wait') begin(false); else if (fresh && now - started > 1300) skip(); };
 addEventListener('wheel', onward, { passive: true }); addEventListener('touchmove', onward, { passive: true }); addEventListener('keydown', e => { if (['ArrowDown', 'PageDown', 'End'].includes(e.key)) onward(); }); $('#skip').addEventListener('click', skip); addEventListener('keydown', e => { if (e.key === 'Escape') skip(); });

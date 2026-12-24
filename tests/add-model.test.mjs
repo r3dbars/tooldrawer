@@ -1,15 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
 import { installDelivery } from "../src/tools/delivery.js";
 import { BLOCK, GZIP_MIN_SAVING, MANIFEST, checkManifest, fileEntry, gzipWorthIt, hashFile, main } from "../scripts/add-model.mjs";
 
-const fixture = new URL("./fixtures/add-model/config.json", import.meta.url).pathname;
+const fixture = fileURLToPath(new URL("./fixtures/add-model/config.json", import.meta.url));
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const quiet = () => {
   const out = [];
@@ -176,4 +178,186 @@ test("--check needs exactly one pin and an exact npm version", () => {
   assert.deepEqual(checkManifest({ m: { npm: "pkg@next", files: { f: file } } }), ["m: npm must be package@exact.version"]);
   assert.deepEqual(checkManifest({ m: { npm: "pkg@1.0.0", revision: COMMIT, files: { f: file } } }), ["m: needs exactly one pin: revision, base or npm"]);
   assert.deepEqual(checkManifest({ m: { files: { f: file } } }), ["m: needs exactly one pin: revision, base or npm"]);
+});
+
+test("a new alternate manifest needs no seed file and dry-run leaves it absent", async t => {
+  const { dir, out } = await sandbox(t);
+  const file = path.join(dir, "new", "origins.json");
+  const args = ["example/model", "--revision", COMMIT, "--files", "config.json", "--from", path.dirname(fixture), "--manifest", file, "--out", out];
+  assert.equal(await main([...args, "--dry-run"], quiet()), 0);
+  assert.equal(existsSync(file), false);
+  assert.equal(await main(args, quiet()), 0);
+  assert.equal(await main(["--check", "--manifest", file], quiet()), 0);
+});
+
+test("interrupted downloads clean .partial files and resume verified downloads without re-fetching", async t => {
+  const { dir, out } = await sandbox(t);
+  const manifest = path.join(dir, "model-files.json");
+  await writeFile(manifest, "{}\n");
+  const fetchLog = path.join(dir, "fetch.log");
+  const mockScript = path.join(dir, "mock-fetch.mjs");
+  await writeFile(mockScript, `
+import { appendFileSync } from "node:fs";
+globalThis.fetch = async (url) => {
+  appendFileSync(${JSON.stringify(fetchLog)}, String(url) + "\\n");
+  if (String(url).endsWith("/a.bin")) {
+    const body = new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode("A".repeat(80000))); c.close(); }
+    });
+    return new Response(body, { status: 200 });
+  }
+  if (String(url).endsWith("/b.bin")) {
+    const fail = process.env.TD_FAIL_SECOND === "1";
+    const body = new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode("B".repeat(16384)));
+        if (fail) c.error(new Error("Simulated mid-stream TCP reset"));
+        else { c.enqueue(new TextEncoder().encode("B".repeat(64000))); c.close(); }
+      }
+    });
+    return new Response(body, { status: 200 });
+  }
+  return new Response(null, { status: 404 });
+};
+`);
+  const scriptPath = fileURLToPath(new URL("../scripts/add-model.mjs", import.meta.url));
+  const baseArgs = [
+    "--import", mockScript, scriptPath,
+    "example/demo-onnx", "--revision", COMMIT, "--files", "a.bin,b.bin",
+    "--manifest", manifest, "--out", out,
+  ];
+  const r1 = spawnSync(process.execPath, baseArgs, {
+    encoding: "utf8", env: { ...process.env, TD_FAIL_SECOND: "1" },
+  });
+  assert.equal(r1.status, 1);
+  assert.equal(existsSync(path.join(out, "files/b.bin.partial")), false, "b.bin.partial must be cleaned up on stream error");
+  assert.equal(existsSync(path.join(out, "files/a.bin")), true);
+
+  const r2 = spawnSync(process.execPath, baseArgs, {
+    encoding: "utf8", env: { ...process.env, TD_FAIL_SECOND: "0" },
+  });
+  assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+  const urls = (await readFile(fetchLog, "utf8")).trim().split("\n");
+  assert.equal(urls.filter(u => u.endsWith("/a.bin")).length, 1, "Verified a.bin must not be redownloaded on rerun");
+  assert.equal(urls.filter(u => u.endsWith("/b.bin")).length, 2);
+});
+
+test("preflight validates inputs, manifests, duplicate --files, repo changes and stale .gz before writing", async t => {
+  const { dir } = await sandbox(t);
+  const manifest = path.join(dir, "model-files.json");
+  await writeFile(manifest, "{}\n");
+  const commit2 = "2".repeat(40);
+  const srcV1 = path.join(dir, "v1");
+  const srcV2 = path.join(dir, "v2");
+  await mkdir(srcV1, { recursive: true });
+  await mkdir(srcV2, { recursive: true });
+  await writeFile(path.join(srcV1, "weights.bin"), "Z".repeat(90000));
+  await writeFile(path.join(srcV1, "config.json"), '{"v":1}\n');
+  await writeFile(path.join(srcV2, "weights.bin"), randomBytes(90000));
+  await writeFile(path.join(srcV2, "config.json"), '{"v":2}\n');
+  const stageDir = path.join(dir, "stage");
+
+  assert.equal(await main(["example/model", "--revision", COMMIT, "--files", "weights.bin,config.json",
+    "--from", srcV1, "--manifest", manifest, "--out", stageDir], quiet()), 0);
+  assert.equal(existsSync(path.join(stageDir, "gzip/weights.bin.gz")), true);
+
+  // Omitted file on revision change must fail BEFORE hashing/gzipping weights.bin.
+  const ioMiss = quiet();
+  assert.equal(await main(["example/model", "--revision", commit2, "--files", "weights.bin",
+    "--from", srcV2, "--manifest", manifest, "--out", stageDir, "--update"], ioMiss), 2);
+  assert.doesNotMatch(ioMiss.out.join("\n"), /weights\.bin: 90000 bytes/);
+  assert.match(ioMiss.out.join("\n"), /not listed: config\.json/);
+
+  // Updating compressible -> incompressible must remove stale stage/gzip/weights.bin.gz.
+  assert.equal(await main(["example/model", "--revision", commit2, "--files", "weights.bin,config.json",
+    "--from", srcV2, "--manifest", manifest, "--out", stageDir, "--update"], quiet()), 0);
+  assert.equal(existsSync(path.join(stageDir, "gzip/weights.bin.gz")), false, "Stale .gz must be removed");
+
+  // Duplicate filename in --files must fail before hashing or printing duplicate upload commands.
+  const ioDup = quiet();
+  assert.equal(await main(["example/dup-model", "--revision", COMMIT, "--files", "config.json,config.json",
+    "--from", srcV1, "--manifest", manifest, "--out", path.join(dir, "stage-dup")], ioDup), 2);
+  assert.match(ioDup.out.join("\n"), /Duplicate file/);
+
+  // Missing 2nd file must fail before writing 1st file's gzip artifact to disk.
+  const stagePartial = path.join(dir, "stage-partial");
+  assert.equal(await main(["example/partial-model", "--revision", COMMIT, "--files", "weights.bin,does-not-exist.json",
+    "--from", srcV1, "--manifest", manifest, "--out", stagePartial], quiet()), 2);
+  assert.equal(existsSync(path.join(stagePartial, "gzip/weights.bin.gz")), false);
+
+  // Preexisting broken manifest must fail before hashing/gzipping.
+  const brokenManifest = path.join(dir, "broken-manifest.json");
+  await writeFile(brokenManifest, JSON.stringify({ broken: { revision: "not-a-sha", files: {} } }, null, 2) + "\n");
+  const stageBroken = path.join(dir, "stage-broken");
+  const ioBroken = quiet();
+  assert.equal(await main(["example/new-model", "--revision", COMMIT, "--files", "weights.bin",
+    "--from", srcV1, "--manifest", brokenManifest, "--out", stageBroken], ioBroken), 1);
+  assert.equal(existsSync(path.join(stageBroken, "gzip/weights.bin.gz")), false);
+  assert.match(ioBroken.out.join("\n"), /fails the manifest check/);
+
+  // --update with same revision under a different repo must refuse omitted files instead of mixing repos.
+  const ioRepo = quiet();
+  assert.equal(await main(["other-org/model", "--revision", commit2, "--files", "config.json",
+    "--from", srcV2, "--manifest", manifest, "--out", stageDir, "--update"], ioRepo), 2);
+  assert.match(ioRepo.out.join("\n"), /changes the repo.*weights\.bin/);
+  const unchanged = JSON.parse(await readFile(manifest, "utf8")).model;
+  assert.equal(unchanged.repo, "example/model");
+});
+
+test("default-manifest add-model syncs only model-files.json and preflights model-labels atomically", async t => {
+  const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+  const copyRoot = await mkdtemp(path.join(tmpdir(), "add-model-repo-"));
+  const work = await mkdtemp(path.join(tmpdir(), "add-model-src-"));
+  t.after(() => Promise.all([
+    rm(copyRoot, { recursive: true, force: true }),
+    rm(work, { recursive: true, force: true }),
+  ]));
+  for (const rel of [
+    "package.json", "LICENSE",
+    "scripts/args.mjs", "scripts/add-model.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs",
+    "src/tools/model-files.json", "src/tools/kokoro-voices.js", "src/tools/phonon-voice-ids.js",
+    "src/connectors.js", "src/telemetry/vocab.js", "src/telemetry/model-labels.js",
+    "src/telemetry/fallback.js", "src/telemetry/scrub.js",
+    "packages/tooldrawer/src/shared/model-files.json", "packages/tooldrawer/src/shared/connectors.js",
+  ]) {
+    await mkdir(path.dirname(path.join(copyRoot, rel)), { recursive: true });
+    await cp(path.join(repoRoot, rel), path.join(copyRoot, rel));
+  }
+  await writeFile(path.join(work, "config.json"), '{"hello":"world"}\n');
+
+  // Unrelated user edit in packages/tooldrawer/src/shared/connectors.js MUST survive default-manifest add-model.
+  const pkgConnectors = path.join(copyRoot, "packages/tooldrawer/src/shared/connectors.js");
+  const marker = "// PREEXISTING USER EDIT IN CLI SHARED CONNECTORS\n";
+  await writeFile(pkgConnectors, marker + await readFile(pkgConnectors, "utf8"));
+
+  const addModel = path.join(copyRoot, "scripts/add-model.mjs");
+  const r1 = spawnSync(process.execPath, [
+    addModel, "example/tiny-pin", "--revision", COMMIT, "--files", "config.json",
+    "--from", work, "--out", path.join(work, "stage1"),
+  ], { cwd: copyRoot, encoding: "utf8" });
+  assert.equal(r1.status, 0, r1.stdout + r1.stderr);
+  assert.match(await readFile(pkgConnectors, "utf8"), /PREEXISTING USER EDIT/, "Unrelated shared/connectors.js edit must be preserved");
+  assert.equal(
+    await readFile(path.join(copyRoot, "src/tools/model-files.json"), "utf8"),
+    await readFile(path.join(copyRoot, "packages/tooldrawer/src/shared/model-files.json"), "utf8"),
+  );
+
+  // Duplicate telemetry label collision (`tiny-pin` vs `tiny_pin`) must fail BEFORE mutating model-files.json or model-labels.js.
+  const manifestBefore = await readFile(path.join(copyRoot, "src/tools/model-files.json"), "utf8");
+  const labelsBefore = await readFile(path.join(copyRoot, "src/telemetry/model-labels.js"), "utf8");
+  const r2 = spawnSync(process.execPath, [
+    addModel, "example/tiny_pin", "--revision", COMMIT, "--files", "config.json",
+    "--from", work, "--out", path.join(work, "stage2"),
+  ], { cwd: copyRoot, encoding: "utf8" });
+  assert.equal(r2.status, 1);
+  assert.match(r2.stderr, /duplicate label tiny-pin-0123456/);
+  assert.equal(await readFile(path.join(copyRoot, "src/tools/model-files.json"), "utf8"), manifestBefore, "model-files.json must remain clean");
+  assert.equal(await readFile(path.join(copyRoot, "src/telemetry/model-labels.js"), "utf8"), labelsBefore, "model-labels.js must remain clean");
+});
+
+test("--check allows optional boolean mirror flag and rejects non-boolean values", () => {
+  const file = { bytes: 1, parts: ["x".repeat(43) + "="], sha256: "a".repeat(64) };
+  assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: false, files: { f: file } } }), []);
+  assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: true, files: { f: file } } }), []);
+  assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: "yes", files: { f: file } } }), ["m: mirror must be true or false"]);
 });

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { QA_WINDOWS, outsideQa, qaWindow, voiceDashboard } from "../scripts/analytics/voice-dashboard.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { ADOPTION_SQL, NOT_DEBUG_SQL } from "../scripts/posthog-scope.mjs";
 
 const script = fileURLToPath(new URL("../scripts/analytics/voice-dashboard.mjs", import.meta.url));

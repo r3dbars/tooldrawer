@@ -66,7 +66,7 @@ test("@design AI setup stays readable on the dark website, with increased contra
     // The header link appears once its counterpart on the first screen scrolls away.
     ["/", '#open a[href="#ask"]', "Use it in ChatGPT or Claude", "rgb(247, 247, 248)", "rgb(25, 26, 32)"],
     ["/#tools", 'header a[href="#ask"]', "Use it in ChatGPT or Claude", "rgb(185, 187, 198)", "rgba(0, 0, 0, 0)"],
-    ["/voice", "#topbar .add-btn", "Add to AI", "rgb(243, 196, 67)", "rgb(41, 41, 44)"],
+    ["/voice", "#topbar .add-btn", "Add to AI", "rgb(169, 185, 255)", "rgb(25, 26, 32)"],
   ]) {
     await page.emulateMedia({ colorScheme: "light", contrast: "no-preference" });
     await page.goto(url);
@@ -136,7 +136,7 @@ test("@design @mcp @embedded Voice preserves edits, selection and control hierar
       await expect(selected).toHaveText("Classic");
       await expectContrast(selected, 4.5);
       await expect(play).toBeEnabled();
-      await expect(play.locator(".cap")).toHaveCSS("background-color", theme === "dark" ? "rgb(250, 250, 250)" : "rgb(23, 23, 23)");
+      await expect(play.locator(".cap")).toHaveCSS("background-color", theme === "dark" ? "rgb(247, 247, 248)" : "rgb(23, 23, 23)");
       await expectContrast(play.locator(".cap"), 4.5);
       await expectContrast(play.locator(".i-play"), 3);
       await expect(speed).toBeVisible();
@@ -188,25 +188,30 @@ test("@voice @mcp a host script survives auditioning another voice on a phone", 
   expect(await panel.locator("body").evaluate(el => el.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("@site-art the dark site pairs light controls with a white Play key and a gold accent", async ({ page }) => {
-  await page.goto("/voice");
-  // Shared speech controls: a white Play key with an ink label, light controls
-  // around it and a gold accent on the wordmark.
-  const play = page.locator("#v-playBtn .cap");
-  await expect(play).toHaveCSS("color", "rgb(38, 38, 38)");
-  await expect(play).toHaveCSS("background-color", "rgb(250, 250, 250)");
-  await expect(play).toHaveCSS("font-size", "18px");
-  await expectContrast(play, 4.5);
-  for (const selector of ["#toolSwitch", "#sound", "#v-voiceMeta"]) {
-    await expect(page.locator(selector)).toHaveCSS("color", "rgb(238, 238, 240)");
-  }
-  await expect(page.locator("#v-speed")).toHaveCSS("color", "rgb(250, 250, 250)");
-  await page.evaluate(() => document.fonts.ready);
-  const lines = await page.locator("#toolSwitchName").evaluate(el => el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight));
-  expect(lines).toBeCloseTo(1, 1);
-  const brand = page.locator(".tb-brand");
-  await expect(brand).toHaveCSS("color", "rgb(238, 238, 240)");
-  await expect(brand.locator("svg .td-handle")).toHaveCSS("fill", "rgb(243, 196, 67)");
-  await page.emulateMedia({ contrast: "more" });
-  await expectContrast(play, 4.5);
-});
+for (const [device, width, hasTouch] of [["phone", 390, true], ["tablet", 720, true], ["desktop", 1280, false]]) {
+  test.describe(device, () => {
+    test.use({ viewport: { width, height: 900 }, hasTouch });
+    test("@site-art the dark site pairs light controls with a white Play key and a vermilion accent", async ({ page }) => {
+      await page.goto("/voice");
+      await expect(page.locator("body")).toHaveCSS("background-color", "rgb(5, 5, 6)");
+      const play = page.locator("#v-playBtn .cap");
+      await expect(play).toHaveCSS("color", "rgb(38, 38, 38)");
+      await expect(play).toHaveCSS("background-color", "rgb(247, 247, 248)");
+      await expect(play).toHaveCSS("font-size", "18px");
+      await expectContrast(play, 4.5);
+      for (const selector of ["#toolSwitch", "#sound", "#v-voiceMeta"]) {
+        await expect(page.locator(selector)).toHaveCSS("color", "rgb(247, 247, 248)");
+        await expectContrast(page.locator(selector), 4.5);
+      }
+      await expect(page.locator("#v-speed")).toHaveCSS("color", "rgb(247, 247, 248)");
+      await page.evaluate(() => document.fonts.ready);
+      const lines = await page.locator("#toolSwitchName").evaluate(el => el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight));
+      expect(lines).toBeCloseTo(1, 1);
+      const brand = page.locator(".tb-brand");
+      await expect(brand).toHaveCSS("color", "rgb(247, 247, 248)");
+      await expect(brand.locator("svg .td-handle")).toHaveCSS("fill", "rgb(255, 84, 40)");
+      await page.emulateMedia({ contrast: "more" });
+      await expectContrast(play, 4.5);
+    });
+  });
+}

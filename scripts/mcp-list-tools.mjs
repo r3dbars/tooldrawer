@@ -7,12 +7,10 @@
 // Exit 1 if the server does not answer, or writes anything to stdout that is
 // not JSON-RPC (that breaks real MCP clients).
 import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
+import { refuse } from "./args.mjs";
 
 const [command, ...args] = process.argv.slice(2);
-if (!command) {
-  console.error("Usage: node scripts/mcp-list-tools.mjs <command> [args...]");
-  process.exit(2);
-}
+if (!command || command.startsWith("-")) refuse("Name the command that starts the server.", import.meta);
 const client = new StdioMcpClient({ command, args, env: process.env, name: "tooldrawer-tools-list" }).start();
 try {
   const init = await client.initialize({ timeoutMs: 300_000 });

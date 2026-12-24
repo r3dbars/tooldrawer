@@ -2,12 +2,14 @@
 // module stays small. Pages that change only with a deploy revalidate by ETag.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { brotliDecompressSync } from "node:zlib";
 import { GENERATED_CHUNK, writeStaticFiles } from "../scripts/build-html.mjs";
-import { publicAssets } from "./build-output.mjs";
+import { changedSinceBuild, publicAssets } from "./build-output.mjs";
+import { uiSources } from "../scripts/ui-sources.mjs";
 import { bytesEtag, cachedPage, etagMatches } from "../src/worker/etag.js";
 
 test("writeStaticFiles replaces the previous build's files and keeps everything else", () => {
@@ -42,7 +44,7 @@ test("generated chunk names are the ones .gitignore and _headers cover", () => {
   const root = new URL("../", import.meta.url);
   const ignore = readFileSync(new URL(".gitignore", root), "utf8").split("\n");
   const headers = readFileSync(new URL("public/_headers", root), "utf8").split("\n");
-  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local", "edit-video-local"]) {
+  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local", "edit-video-local", "media-tools-local", "tool-local"]) {
     assert.ok(GENERATED_CHUNK.test(prefix + "-abc123.js"), prefix);
     assert.ok(ignore.includes(`public/${prefix}-*.js`), `.gitignore ${prefix}`);
     assert.ok(headers.includes(`/${prefix}-*`), `_headers ${prefix}`);
@@ -51,6 +53,17 @@ test("generated chunk names are the ones .gitignore and _headers cover", () => {
   assert.ok(headers.includes("/static/*"));
   // Tracked files in public/ never look like build output.
   assert.equal(GENERATED_CHUNK.test("favicon.svg") || GENERATED_CHUNK.test("panel.js"), false);
+});
+
+test("app_build covers every module that a page or chat card loads", () => {
+  const inputs = uiSources(fileURLToPath(new URL("../", import.meta.url)));
+  const missing = new Set();
+  for (const file of inputs.filter(name => /^src\/.*\.js$/.test(name)))
+    for (const [, spec] of readFileSync(new URL("../" + file, import.meta.url), "utf8").matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"'?]+\.js)["']/g)) {
+      const used = path.posix.join(path.posix.dirname(file), spec);
+      if (!inputs.includes(used)) missing.add(used);
+    }
+  assert.deepEqual([...missing].sort(), [], "Add these to uiSources in scripts/ui-sources.mjs.");
 });
 
 test("scripts and styles go out as built Brotli to browsers that take it", { skip: !existsSync(new URL("../src/worker/html.generated.js", import.meta.url)) && "run npm run build:ui first" }, async () => {
@@ -84,6 +97,24 @@ test("scripts and styles go out as built Brotli to browsers that take it", { ski
   const bare = { ASSETS: { fetch: request => new URL(request.url).pathname.endsWith(".br") ? new Response(null, { status: 404 }) : publicAssets.fetch(request) } };
   const fallback = await get(url, { "accept-encoding": "br" }, { env: bare });
   assert.deepEqual([fallback.status, fallback.headers.get("content-encoding")], [200, null]);
+});
+
+const current = existsSync(new URL("../src/worker/html.generated.js", import.meta.url)) && !changedSinceBuild();
+test("a build is old when a source changed, not when its files only have a new time", { skip: !current && "run npm run build:ui first" }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "td-static-"));
+  try {
+    for (const name of ["src", "scripts", "package-lock.json"]) cpSync(new URL("../" + name, import.meta.url), path.join(dir, name), { recursive: true });
+    const source = path.join(dir, "src/ui/app.js"), later = new Date(Date.now() + 10_000);
+    utimesSync(source, later, later);
+    assert.equal(changedSinceBuild(dir), null, "nothing changed");
+    appendFileSync(source, "// new\n");
+    utimesSync(source, later, later);
+    assert.equal(changedSinceBuild(dir), "src/ui/app.js");
+    rmSync(path.join(dir, "scripts/compact-chat.mjs"));
+    assert.equal(changedSinceBuild(dir), "src/ui/app.js", "a file that is gone is no error");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("ETag helpers answer conditional requests", async () => {

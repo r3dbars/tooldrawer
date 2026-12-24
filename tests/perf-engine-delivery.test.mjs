@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import vm from "node:vm";
 import { installDelivery } from "../src/tools/delivery.js";
 import { makeWorker } from "../src/tools/engine-runtime.js";
-import { infer, joinWindow } from "../src/tools/inference.js";
-import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload } from "../src/tools/engine.js";
+import { infer } from "../src/tools/inference.js";
+import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed } from "../src/tools/engine.js";
 import { canCompile, diagnostics, recordBlock } from "../src/tools/capabilities.js";
 import { VERSION } from "../src/version.js";
 
@@ -28,7 +28,7 @@ function makeLock(data) {
   };
 }
 
-test("installDelivery and joinWindow are 100% self-contained when serialized via .toString()", async () => {
+test("installDelivery is 100% self-contained when serialized via .toString()", async () => {
   const standaloneInstall = new Function("return " + installDelivery.toString())();
   assert.equal(typeof standaloneInstall, "function");
 
@@ -54,11 +54,6 @@ test("installDelivery and joinWindow are 100% self-contained when serialized via
   assert.equal(stats.transfer_kb, data.length / 1024);
   assert.ok(stats.download_ms >= 0 && stats.verify_ms > 0);
   assert.equal(stats.mirror_fallback, undefined);
-
-  const standaloneJoin = new Function("return " + joinWindow.toString())();
-  const words = [{ start: 23.0, end: 23.4, text: "Hello" }, { start: 23.5, end: 23.9, text: "World" }];
-  standaloneJoin(words, [{ start: 23.52, end: 23.92, text: "world" }, { start: 24.1, end: 24.5, text: "next" }], 24);
-  assert.deepEqual(words.map(w => w.text), ["Hello", "world", "next"]);
 });
 
 test("delivery rejects single-bit corruption across block boundaries and oversized multi-block chunks", async () => {
@@ -146,7 +141,7 @@ test("makeWorker caches immutable Blobs and emits valid standalone scripts", asy
   assert.doesNotThrow(() => new vm.Script(src2));
 });
 
-test("infer keeps buffers the caller still needs and emits valid worker scripts", async () => {
+test("infer emits a valid cutout worker script", async () => {
   const blobs = [];
   const restore = { url: URL.createObjectURL, revoke: URL.revokeObjectURL, worker: globalThis.Worker };
   URL.createObjectURL = value => { blobs.push(value); return "blob:test"; };
@@ -154,31 +149,14 @@ test("infer keeps buffers the caller still needs and emits valid worker scripts"
   globalThis.Worker = class {
     postMessage(data, transfer) {
       structuredClone(data, transfer ? { transfer } : undefined);
-      // Speech workers answer one window at a time with its words.
-      queueMicrotask(() => this.onmessage?.({ data: { result: data.type === "speech" ? [] : "ok" } }));
+      queueMicrotask(() => this.onmessage?.({ data: { result: "ok" } }));
     }
     terminate() {}
   };
   const ctx = { signal: new AbortController().signal, status() {} };
   try {
-    const eraseRgb = new Uint8ClampedArray(64);
-    eraseRgb[0] = 42;
-    const eraseMask = new Uint8Array(16);
-    await infer(ctx, "erase", { width: 4, height: 4, rgb: eraseRgb, mask: eraseMask });
-    assert.equal(eraseRgb.byteLength, 64, "erase MUST retain rgb buffer for compositing");
-    assert.equal(eraseRgb[0], 42);
-
-    const turnsPcm = new Float32Array(32);
-    turnsPcm[0] = 0.5;
-    await infer(ctx, "speaker-turns", turnsPcm);
-    assert.equal(turnsPcm.byteLength, 128, "speaker-turns MUST retain pcm for audio playback");
-
-    // Verify speech and cutout scripts parse cleanly as standalone JS
-    await infer(ctx, "speech", new Float32Array(16));
     await infer(ctx, "cutout", "blob:img");
-    const speechSrc = await blobs.at(-2).text();
     const cutoutSrc = await blobs.at(-1).text();
-    assert.doesNotThrow(() => new vm.Script(speechSrc));
     assert.doesNotThrow(() => new vm.Script(cutoutSrc));
   } finally {
     URL.createObjectURL = restore.url;
@@ -217,10 +195,6 @@ test("engine memoizes WebGPU adapter probes per navigator.gpu and preserves cach
   });
   assert.equal(await createEngine("voice").canAccelerate(), false);
   assert.equal(probes2, 1);
-
-  assert.equal(deferVoiceDownload({ effectiveType: "4g", saveData: false }), false);
-  assert.equal(deferVoiceDownload({ effectiveType: "3g", saveData: false }), true);
-  assert.equal(deferVoiceDownload({ effectiveType: "4g", saveData: true }), true);
 
   let raw = null;
   Object.defineProperty(globalThis, "localStorage", {

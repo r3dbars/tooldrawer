@@ -1,15 +1,20 @@
 // Shared tool picker for the homepage, standalone apps and chat panels.
 import { closest } from "./closest.js";
-import { control } from "./metrics.js";
+import { control, reportError } from "./metrics.js";
 import { assetBase } from "../tools/asset-base.js";
 import { getIntentHelpers, loadIntentHelpers } from "./app-extras.js";
-import { websiteApps, websiteArt, websiteIcon } from "../website.js";
+import { websiteArt, websiteIcon } from "../website-art.js";
 import { directoryBuild } from "../edition.js";
+import { categoryLabel, expandTitleMatches } from "../tools/categories.js";
 import {
-  TOOL_CATEGORIES,
+  categoriesFor,
   startingTools,
   toolById,
   toolInCategory,
+  ensureCatalog,
+  catalogReady,
+  startingToolsCount,
+  isWebsiteApp,
 } from "../tools/registry.js";
 
 // Used only when the page is opened from a non-web origin (file://, about:srcdoc).
@@ -17,13 +22,16 @@ export const FALLBACK_ORIGIN = "https://tooldrawer.app";
 
 export const site = typeof __SITE_BUILD__ !== "undefined";
 
+const BROWSE_WINDOW = 16;
+const PAGE_STEP = 6;
+
 export const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // Only the active tool and visible drawer rows should request artwork.
 export const toolIcon = id => {
-  if (site && Object.hasOwn(websiteApps, id)) {
-    return websiteArt(id);
+  if (site && isWebsiteApp(id)) {
+    return websiteArt(id, { lazy: true });
   }
   const src = (site ? "" : assetBase) + websiteIcon(id);
   return `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${src}">`;
@@ -36,6 +44,7 @@ function createDrawerView(state, chatRow) {
   const drawerList = document.getElementById("drawerList");
   const drawerCount = document.getElementById("drawerCount");
   const drawerBrowse = document.getElementById("drawerBrowse");
+  const drawerClear = document.getElementById("drawerClear");
   const switchBtn = document.getElementById("toolSwitch");
 
   // Search loads on first use. Until then, or offline, the list keeps its order.
@@ -51,60 +60,167 @@ function createDrawerView(state, chatRow) {
       }
     }, () => { /* app-extras reported it. */ searchPending = null; });
   }
-  // Warm search when the user reaches for the switcher.
+  // Warm search and the full catalog when the user reaches for the switcher.
   if (site && switchBtn) {
-    for (const type of ["pointerenter", "focus"]) switchBtn.addEventListener(type, () => loadSearch(), { passive: true });
+    for (const type of ["pointerenter", "focus"]) {
+      switchBtn.addEventListener(type, () => {
+        loadSearch();
+        if (!catalogReady()) ensureCatalog().catch(err => reportError("network", err, { err_site: "lazy_chunk" }));
+      }, { passive: true });
+    }
   }
 
-  // Every tool stays listed. A search only moves the likely ones up.
   let found;
+  let totalInView = 0;
+  let renderedInView = 0;
+  const rowCache = new Map();
 
   function renderDrawerCats() {
-    drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => startingTools.some(t => toolInCategory(t, c.id))).map(
-      (c) =>
-        `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="false">${escapeHtml(
+    drawerCats.innerHTML = categoriesFor(startingTools, toolInCategory).map(
+      (c, i) =>
+        `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="${i === 0 ? "true" : "false"}" tabindex="${i === 0 ? "0" : "-1"}">${escapeHtml(
           c.label
         )}<span class="n"></span></button>`
     ).join("");
   }
 
   function syncDrawerCats() {
-    // Before search loads, a typed request matches nothing, so Enter cannot open an unrelated tool.
-    found = getIntentHelpers()?.rankTools(state.drawerQuery, startingTools) ??
-      { tools: startingTools, matched: state.drawerQuery.trim() ? 0 : startingTools.length, message: "" };
+    const q = state.drawerQuery.trim();
+    if (drawerClear) drawerClear.hidden = !state.drawerQuery;
+    // Before both search and the catalog load, a typed request matches nothing, so Enter cannot open an unrelated tool.
+    const helpers = catalogReady() ? getIntentHelpers() : null;
+    found = helpers?.rankTools(state.drawerQuery, startingTools) ??
+      { tools: startingTools, matched: q ? 0 : startingTools.length, message: "" };
+    const clearHits = q && !found.message && found.matched > 0 ? found.tools.slice(0, found.matched) : null;
     drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
       const cat = b.dataset.cat;
-      b.setAttribute("aria-pressed", String(cat === state.drawerCat));
-      b.querySelector(".n").textContent = startingTools.filter((t) => toolInCategory(t, cat)).length;
+      const active = cat === state.drawerCat;
+      const count = clearHits
+        ? clearHits.filter((t) => toolInCategory(t, cat)).length
+        : startingTools.filter((t) => toolInCategory(t, cat)).length;
+      b.setAttribute("aria-pressed", String(active));
+      b.tabIndex = active ? 0 : -1;
+      b.dataset.empty = String(Boolean(clearHits) && count === 0);
+      b.querySelector(".n").textContent = count;
     });
   }
 
-  function liveRow(t, i) {
+  function rowNode(t, i) {
     const active = t.id === state.activeTab;
     const here = site ? {} : chatRow(t.id);
     const spec = !site && (here.blocked ? "On the website" : [t.model, here.size || t.size].filter(Boolean).join(" \u00b7 "));
-    return `<li><button type="button" class="dr-item" id="drawer-${escapeHtml(t.id)}" data-tool="${escapeHtml(
-      t.id
-    )}" data-i="${i}"${active ? ' aria-current="true"' : ""}>
+    const key = t.id;
+    let entry = rowCache.get(key);
+    if (!entry || entry.spec !== spec) {
+      const li = document.createElement("li");
+      li.innerHTML = `<button type="button" class="dr-item" id="drawer-${escapeHtml(t.id)}" data-tool="${escapeHtml(t.id)}">
     <span class="dr-ico">${toolIcon(t.id)}</span>
     <span class="dr-tx">
       <span class="dr-name"><b>${escapeHtml(t.label)}</b>${spec ? `<em>${escapeHtml(spec)}</em>` : ""}</span>
       ${site ? "" : `<span class="dr-blurb">${escapeHtml(t.blurb || t.shortDesc || "")}</span>`}
     </span>
-  </button></li>`;
+  </button>`;
+      entry = { li, btn: li.firstElementChild || li.childNodes[0], spec };
+      rowCache.set(key, entry);
+    }
+    entry.btn.dataset.i = String(i);
+    if (active) entry.btn.setAttribute("aria-current", "true");
+    else entry.btn.removeAttribute("aria-current");
+    entry.btn.classList.remove("kb");
+    entry.btn.tabIndex = -1;
+    return entry.li;
   }
 
-  function renderDrawerList() {
-    const live = found.tools.filter(t => toolInCategory(t, state.drawerCat));
+  function appendList(parent, tools, startIndex) {
+    const ul = document.createElement("ul");
+    ul.className = "dr-list";
+    const frag = document.createDocumentFragment();
+    for (let j = 0; j < tools.length; j++) frag.appendChild(rowNode(tools[j], startIndex + j));
+    ul.appendChild(frag);
+    parent.appendChild(ul);
+  }
+
+  function renderDrawerList({ keepScroll = false } = {}) {
+    const prevScroll = keepScroll ? drawerList.scrollTop : 0;
+    const q = state.drawerQuery.trim();
+    const live = found.tools.filter((t) => toolInCategory(t, state.drawerCat));
     // Only likely tools in the chosen category count as matches.
-    const matched = found.tools.slice(0, found.matched).filter(t => live.includes(t)).length;
+    const rawMatched = found.message ? [] : found.tools.slice(0, found.matched).filter((t) => toolInCategory(t, state.drawerCat));
+    const matchedList = q && rawMatched.length ? expandTitleMatches(q, rawMatched, live) : rawMatched;
+    const matched = matchedList.length;
     // A search that got a note is reported as a miss, so unmet demand still shows.
     state.drawerMatched = found.message ? 0 : matched;
-    const count = live.length === 1 ? "1 tool" : live.length + " tools";
-    drawerCount.textContent = [found.message, count].filter(Boolean).join(" ");
-    drawerList.innerHTML = (found.message ? `<h3 class="dr-sec-hd">${escapeHtml(found.message)}</h3>` : "") +
-      `<ul class="dr-list">${live.map(liveRow).join("")}</ul>`;
-    drawerList.scrollTop = 0;
+
+    const hasClearSearch = Boolean(q && !found.message && matched > 0);
+    const catMismatch = Boolean(q && state.drawerCat !== "all" && !found.message && matched === 0 && found.matched > 0);
+    const frag = document.createDocumentFragment();
+
+    if (found.message) {
+      const hd = document.createElement("h3");
+      hd.className = "dr-sec-hd";
+      hd.textContent = found.message;
+      frag.appendChild(hd);
+    } else if (catMismatch) {
+      const hint = document.createElement("div");
+      hint.className = "dr-cat-hint";
+      hint.innerHTML = `<span>No matches in ${escapeHtml(categoryLabel(state.drawerCat))}.</span>` +
+        `<button type="button" class="dr-more-inline" data-cat="all">Show ${found.matched} in All</button>`;
+      frag.appendChild(hint);
+    }
+
+    totalInView = live.length;
+    if (hasClearSearch) {
+      const matchedSet = new Set(matchedList);
+      const rest = live.filter((t) => !matchedSet.has(t));
+      appendList(frag, matchedList, 0);
+      renderedInView = matchedList.length;
+      if (rest.length > 0 && !state.drawerShowAll) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "dr-more";
+        more.dataset.showAll = "true";
+        const scope = state.drawerCat === "all" ? "" : `${categoryLabel(state.drawerCat)} `;
+        more.textContent = `Show ${rest.length} other ${scope}${rest.length === 1 ? "tool" : "tools"}`;
+        frag.appendChild(more);
+      } else if (rest.length > 0) {
+        const sub = document.createElement("h3");
+        sub.className = "dr-sec-hd dr-sec-sub";
+        sub.textContent = "Other tools";
+        frag.appendChild(sub);
+        const cap = Math.min(rest.length, state.drawerWindow);
+        appendList(frag, rest.slice(0, cap), matchedList.length);
+        renderedInView = matchedList.length + cap;
+        if (cap < rest.length) {
+          const more = document.createElement("button");
+          more.type = "button";
+          more.className = "dr-more";
+          more.dataset.moreRows = "true";
+          more.textContent = `Show more (${renderedInView} of ${live.length})`;
+          frag.appendChild(more);
+        }
+      }
+    } else {
+      const limit = live.length <= BROWSE_WINDOW ? live.length : Math.min(live.length, state.drawerWindow);
+      appendList(frag, live.slice(0, limit), 0);
+      renderedInView = limit;
+      if (limit < live.length) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "dr-more";
+        more.dataset.moreRows = "true";
+        more.textContent = `Show more (${limit} of ${live.length})`;
+        frag.appendChild(more);
+      }
+    }
+
+    drawerList.replaceChildren(frag);
+    drawerList.scrollTop = prevScroll;
+
+    const countLabel = hasClearSearch
+      ? (matched === 1 ? "1 matching tool" : `${matched} matching tools`)
+      : (live.length === 1 ? "1 tool" : `${live.length} tools`);
+    drawerCount.textContent = [found.message, countLabel].filter(Boolean).join(" ");
+
     setDrawerKb(state.drawerKb, { scroll: false });
     if (!matched) {
       // Nothing to suggest, so Enter opens nothing until a row is chosen.
@@ -113,8 +229,26 @@ function createDrawerView(state, chatRow) {
     }
   }
 
+  function hasMoreBrowseRows() {
+    const q = state.drawerQuery.trim();
+    const hasClearSearch = Boolean(q && !found?.message && state.drawerMatched > 0);
+    if (hasClearSearch && !state.drawerShowAll) return false;
+    return renderedInView < totalInView;
+  }
+
+  function expandWindow(minNeeded = state.drawerWindow + BROWSE_WINDOW) {
+    if (!hasMoreBrowseRows()) return false;
+    state.drawerWindow = Math.max(state.drawerWindow + BROWSE_WINDOW, minNeeded);
+    renderDrawerList({ keepScroll: true });
+    return true;
+  }
+
   function setDrawerKb(i, { focusItem = false, scroll = true, announce = false } = {}) {
-    const items = drawerList.querySelectorAll("button.dr-item[data-tool]");
+    let items = drawerList.querySelectorAll("button.dr-item[data-tool]");
+    if (i >= items.length && hasMoreBrowseRows()) {
+      expandWindow(i + BROWSE_WINDOW);
+      items = drawerList.querySelectorAll("button.dr-item[data-tool]");
+    }
     const next = Math.min(items.length - 1, Math.max(0, i));
     state.drawerKb = next;
     if (next < 0) return;
@@ -185,6 +319,9 @@ function createDrawerView(state, chatRow) {
     syncDrawerCats,
     renderDrawerList,
     setDrawerKb,
+    expandWindow,
+    hasMoreBrowseRows,
+    totalInView: () => totalInView,
     syncDrawerBrowse,
     drawerFocusables,
     fitDrawer,
@@ -201,6 +338,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
   const drawerSheet = document.getElementById("drawerSheet");
   const drawerSearch = document.getElementById("drawerSearch");
   const drawerSearchBox = document.getElementById("drawerSearchBox");
+  const drawerClear = document.getElementById("drawerClear");
   const drawerCats = document.getElementById("drawerCats");
   const drawerList = document.getElementById("drawerList");
   const drawerBrowse = document.getElementById("drawerBrowse");
@@ -221,8 +359,11 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
 
   const {
     loadSearch, pendingSearch, renderDrawerCats, syncDrawerCats, renderDrawerList, setDrawerKb,
-    syncDrawerBrowse, drawerFocusables, fitDrawer, scheduleFit, cancelFit,
+    expandWindow, hasMoreBrowseRows, totalInView, syncDrawerBrowse, drawerFocusables, fitDrawer, scheduleFit, cancelFit,
   } = createDrawerView(state, chatRow);
+
+  let catalogPending = null;
+  let enterVersion = 0;
 
   function openDrawer(opener = document.activeElement) {
     if (state.drawerOpen || state.modalOpen || !drawerEl) return;
@@ -232,17 +373,38 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     state.drawerLastFocus = opener;
     state.drawerQuery = "";
     state.drawerCat = "all";
+    state.drawerShowAll = false;
     drawerSearch.value = "";
-    state.drawerKb = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
-    syncDrawerCats();
-    renderDrawerList();
-    // Home has no current tool. Keep a Tab stop without preselecting a result.
-    if (state.activeTab === null) {
-      drawerList.querySelector(".kb")?.classList.remove("kb");
-      state.drawerKb = -1;
+    const populate = () => {
+      if (!state.drawerOpen) return;
+      if (!drawerCats.childElementCount) renderDrawerCats();
+      const activeIndex = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
+      state.drawerKb = state.drawerQuery.trim() ? 0 : activeIndex;
+      state.drawerWindow = Math.max(BROWSE_WINDOW, activeIndex + 4);
+      syncDrawerCats();
+      renderDrawerList();
+      // Home has no current tool. Keep a Tab stop without preselecting a result.
+      if (state.activeTab === null && !state.drawerQuery.trim()) {
+        drawerList.querySelector(".kb")?.classList.remove("kb");
+        state.drawerKb = -1;
+      }
+      if (!state.drawerQuery.trim() && !finePointer() && !drawerEl.contains(document.activeElement)) {
+        (drawerList.querySelector('[aria-current="true"]') || drawerSheet).focus({ preventScroll: true });
+      }
+    };
+    if (catalogReady()) {
+      populate();
+    } else {
+      // Enter must wait for the full list to render, even if ranking loads first.
+      const pending = ensureCatalog().then(populate, populate);
+      catalogPending = pending;
+      pending.then(() => {
+        if (catalogPending === pending) catalogPending = null;
+      });
     }
     syncDrawerBrowse();
-    tick(true);
+    const opened = enterVersion;
+    tick(true, () => state.drawerOpen && opened === enterVersion);
     drawerEl.hidden = false;
     drawerEl.inert = false;
     fitDrawer();
@@ -268,6 +430,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
   function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
     if (!state.drawerOpen) return;
     state.drawerOpen = false;
+    enterVersion++;
     onToggle?.(false);
     drawerEl.inert = true;
     window.visualViewport?.removeEventListener("resize", scheduleFit);
@@ -299,15 +462,34 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     switchBtn.focus({ preventScroll: true });
   }
 
+  function selectCategory(catId, { focusChip = false } = {}) {
+    if (catId === state.drawerCat) return;
+    enterVersion++;
+    const chips = [...drawerCats.querySelectorAll("button[data-cat]")];
+    const chip = chips.find((b) => b.dataset.cat === catId);
+    if (chip) control("app.drawer_category", { index: chips.indexOf(chip) });
+    tick(true);
+    state.drawerCat = catId;
+    state.drawerShowAll = false;
+    state.drawerWindow = BROWSE_WINDOW;
+    state.drawerKb = 0;
+    syncDrawerCats();
+    renderDrawerList();
+    if (chip) {
+      chip.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      if (focusChip) chip.focus({ preventScroll: true });
+    }
+  }
+
   function setupDrawer() {
     if (!drawerEl || !switchBtn) return;
     if (typeof __SITE_BUILD__ !== "undefined") {
       drawerEl.querySelector(".dr-esc")?.remove();
       drawerEl.querySelector(".dr-ft")?.remove();
-      drawerSearch.placeholder = "Search " + startingTools.length + " tools";
+      drawerSearch.placeholder = "Search " + startingToolsCount() + " tools";
     }
     drawerSheet.tabIndex = -1;
-    renderDrawerCats();
+    if (catalogReady()) renderDrawerCats();
 
     if (!site) drawerBrowse.addEventListener("click", () => control("app.drawer_browse"));
 
@@ -323,11 +505,47 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
 
     if (onSearch) drawerSearch.addEventListener("change", onSearch);
     drawerSearch.addEventListener("input", () => {
+      enterVersion++;
       state.drawerQuery = drawerSearch.value;
+      state.drawerShowAll = false;
+      state.drawerWindow = BROWSE_WINDOW;
       loadSearch();
       state.drawerKb = 0;
       syncDrawerCats();
       renderDrawerList();
+    });
+
+    drawerClear?.addEventListener("click", () => {
+      enterVersion++;
+      drawerSearch.value = "";
+      state.drawerQuery = "";
+      state.drawerShowAll = false;
+      state.drawerWindow = BROWSE_WINDOW;
+      state.drawerKb = 0;
+      syncDrawerCats();
+      renderDrawerList();
+      drawerSearch.focus({ preventScroll: true });
+    });
+
+    drawerList.addEventListener("scroll", () => {
+      if (!hasMoreBrowseRows()) return;
+      if (drawerList.scrollTop + drawerList.clientHeight >= drawerList.scrollHeight - 160) {
+        expandWindow();
+      }
+    }, { passive: true });
+
+    drawerCats.addEventListener("keydown", (e) => {
+      const chip = closest(e.target, "button[data-cat]");
+      if (!chip || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const chips = [...drawerCats.querySelectorAll("button[data-cat]")];
+      const idx = chips.indexOf(chip);
+      const next =
+        e.key === "Home" ? 0
+          : e.key === "End" ? chips.length - 1
+            : (idx + (e.key === "ArrowRight" ? 1 : -1) + chips.length) % chips.length;
+      if (chips[next]) selectCategory(chips[next].dataset.cat, { focusChip: true });
     });
 
     drawerEl.addEventListener("click", (e) => {
@@ -344,19 +562,21 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
         chooseTool(item.dataset.tool);
         return;
       }
-      const cat = closest(e.target, "button[data-cat]");
-      if (cat) {
-        if (cat.dataset.cat !== state.drawerCat) {
-          control("app.drawer_category", { index: [...drawerCats.querySelectorAll("button[data-cat]")].indexOf(cat) });
-          tick(true);
-          state.drawerCat = cat.dataset.cat;
-          state.drawerKb = 0;
-          syncDrawerCats();
-          renderDrawerList();
-        }
+      if (closest(e.target, "[data-show-all]")) {
+        state.drawerShowAll = true;
+        renderDrawerList({ keepScroll: true });
         return;
       }
-      if (drawerSearchBox.contains(e.target) && e.target !== drawerSearch) {
+      if (closest(e.target, "[data-more-rows]")) {
+        expandWindow();
+        return;
+      }
+      const cat = closest(e.target, "button[data-cat]");
+      if (cat) {
+        selectCategory(cat.dataset.cat);
+        return;
+      }
+      if (drawerSearchBox.contains(e.target) && e.target !== drawerSearch && !closest(e.target, "button")) {
         drawerSearch.focus({ preventScroll: true });
       }
     });
@@ -388,23 +608,31 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
             closeDrawer();
             return;
           }
-          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "PageDown" || e.key === "PageUp") {
             e.preventDefault();
             e.stopPropagation();
-            setDrawerKb(state.drawerKb + (e.key === "ArrowDown" ? 1 : -1), {
+            const delta = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : e.key === "PageDown" ? PAGE_STEP : -PAGE_STEP;
+            setDrawerKb(state.drawerKb + delta, {
               focusItem: e.target !== drawerSearch, announce: e.target === drawerSearch,
             });
+            return;
+          }
+          if ((e.key === "Home" || e.key === "End") && e.target !== drawerSearch && !drawerCats.contains(e.target)) {
+            e.preventDefault();
+            e.stopPropagation();
+            const target = e.key === "Home" ? 0 : Math.max(0, totalInView() - 1);
+            setDrawerKb(target, { focusItem: true });
             return;
           }
           if (e.key === "Enter" && e.target === drawerSearch) {
             e.preventDefault();
             e.stopPropagation();
             const open = () => drawerList.querySelector("button.dr-item.kb")?.click();
-            const pending = pendingSearch();
-            if (pending && state.drawerQuery.trim()) {
-              const query = state.drawerQuery;
-              pending.then(() => {
-                if (state.drawerOpen && document.activeElement === drawerSearch && state.drawerQuery === query) open();
+            const version = ++enterVersion;
+            const search = pendingSearch();
+            if ((search || catalogPending) && state.drawerQuery.trim()) {
+              Promise.all([search, catalogPending]).then(() => {
+                if (version === enterVersion && state.drawerOpen && document.activeElement === drawerSearch) open();
               });
             } else open();
             return;

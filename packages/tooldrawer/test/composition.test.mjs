@@ -1,18 +1,61 @@
-// The file contracts agents use to chain tools. No models, no network.
+// The file contracts agents use to chain tools, and every place a tool in the
+// catalog has to be added to. No models, no network.
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { LOAD } from "../src/core/batch-execute.mjs";
+import { planBatch } from "../src/core/batch-plan.mjs";
 import { compositionFor } from "../src/core/composition.mjs";
 import { IMAGE_TYPES } from "../src/core/image-error.mjs";
+import { prepareCache } from "../src/core/prepare.mjs";
+import { receiptFor } from "../src/core/receipt.mjs";
 import { transcriptFormat } from "../src/core/transcript-format.mjs";
+import * as index from "../src/index.mjs";
 
 const NAMES = LOCAL_TOOLS.map((tool) => tool.cliName);
 const summaryOf = (name) => LOCAL_TOOLS.find((tool) => tool.cliName === name);
 const nextTools = (name) => compositionFor(name).next.map((step) => step.tool);
 
+describe("a catalog tool is registered everywhere", () => {
+  let dir;
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "td-registered-"));
+    Object.assign(process.env, { TOOLDRAWER_CACHE_DIR: dir, QA_MODEL_DIR: dir }); // no models
+  });
+  after(() => rm(dir, { recursive: true, force: true }));
+
+  for (const name of NAMES) {
+    it(name, async () => {
+      assert.ok(compositionFor(name), `add ${name} to src/core/composition.mjs`);
+      const exported = name.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
+      assert.equal(typeof index[exported], "function", `export ${exported} from src/index.mjs`);
+      assert.equal(await LOAD[name]?.(), index[exported], `add ${name} to LOAD in src/core/batch-execute.mjs`);
+      assert.doesNotThrow(() => receiptFor(name, { path: "/out/a" }), `add ${name} to src/core/receipt.mjs`);
+
+      const input = join(dir, `input${compositionFor(name).accepts[0]}`);
+      await writeFile(input, "");
+      const [{ steps }] = await planBatch({ inputs: [input], steps: [name], outputDir: join(dir, "out") });
+      assert.equal(steps[0].tool, name);
+
+      // Offline with nothing saved, a tool needs no model files or says how to get them.
+      const files = await prepareCache(name, { offline: true }).catch((error) => error);
+      if (!files.hashes) {
+        assert.equal(files.errCode, "offline", `add ${name} to PREPARE_TARGETS in src/core/assets.mjs`);
+        assert.ok(files.hint.includes(`tooldrawer cache prepare ${name}`), files.hint);
+      }
+    });
+  }
+});
+
 describe("tool composition", () => {
-  it("covers the eight catalog tools", () => {
-    assert.deepEqual([...NAMES].sort(), ["add-captions", "clean-audio", "cutout", "edit-video", "reframe-video", "speak", "transcribe", "upscale"]);
+  it("covers the eleven catalog tools", () => {
+    assert.deepEqual([...NAMES].sort(), [
+      "add-captions", "clean-audio", "cutout", "edit-video", "find-moments",
+      "identify-speakers", "reframe-video", "remove-music", "speak", "transcribe", "upscale",
+    ]);
     for (const name of NAMES) assert.ok(compositionFor(name), name);
   });
 
@@ -46,7 +89,14 @@ describe("tool composition", () => {
     assert.ok(nextTools("edit-video").includes("transcribe"));
     assert.ok(compositionFor("transcribe").accepts.includes(".mp4"));
     assert.ok(nextTools("clean-audio").includes("transcribe"));
+    assert.ok(nextTools("clean-audio").includes("identify-speakers"));
     assert.ok(nextTools("transcribe").includes("speak"));
+    assert.ok(nextTools("find-moments").includes("reframe-video"));
+    assert.ok(nextTools("find-moments").includes("edit-video"));
+    assert.ok(nextTools("remove-music").includes("transcribe"));
+    assert.ok(nextTools("remove-music").includes("clean-audio"));
+    assert.ok(nextTools("remove-music").includes("identify-speakers"));
+    assert.ok(nextTools("remove-music").includes("edit-video"));
   });
 
   it("speaks plain text, never subtitles or data", () => {
@@ -70,7 +120,7 @@ describe("tool composition", () => {
 
   it("covers every media type the catalog promises", () => {
     for (const name of ["transcribe", "edit-video"]) {
-      const promised = summaryOf(name).input.match(/\b(WAV|MP3|M4A|OGG|WebM|FLAC|MP4|MOV)\b/g);
+      const promised = summaryOf(name).inputSummary.match(/\b(WAV|MP3|M4A|OGG|WebM|FLAC|MP4|MOV)\b/g);
       assert.ok(promised.length);
       for (const type of promised) assert.ok(compositionFor(name).accepts.includes(`.${type.toLowerCase()}`), `${name} ${type}`);
     }

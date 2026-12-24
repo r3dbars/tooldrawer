@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { SEARCH_PAGES, plainText } from "../src/search-pages.js";
 import { SEARCH_PATHS, searchPageTool } from "../src/search-paths.js";
-import { renderGuide } from "../src/guides.js";
+import { guides, renderGuide } from "../src/guides.js";
 import { websiteApps } from "../src/website.js";
 
 const legacyApps = { ...websiteApps };
@@ -37,6 +37,13 @@ test("legacy task links still open their original tools", () => {
   }
   assert.equal(searchPageTool("/voice"), undefined);
   assert.equal(searchPageTool("/constructor"), undefined);
+});
+
+test("page data is plain text", () => {
+  for (const data of [SEARCH_PAGES, guides]) {
+    const escaped = JSON.stringify(data).match(/.{0,40}&(?:amp|lt|gt|quot|#\d+);.{0,20}/)?.[0];
+    assert.equal(escaped, undefined, "write plain text, the renderer escapes it");
+  }
 });
 
 test("task page copy links only to pages the site serves", async () => {
@@ -226,7 +233,7 @@ test("a browser gets a small 404 page and other clients keep the short reply", a
   for (const accept of [undefined, "*/*", "application/json"]) {
     const plain = await get("/redact", accept ? { headers: { accept } } : undefined);
     assert.equal(plain.status, 404);
-    assert.equal(await plain.text(), "Not Found");
+    assert.match(await plain.text(), /^Not Found\. See https:\/\/tooldrawer\.app\/llms\.txt [^\n]*$/);
   }
   const head = await get("/redact", { method: "HEAD", headers: { accept: "text/html" } });
   assert.equal(head.status, 404);
@@ -262,7 +269,7 @@ test("audio and image guides describe the checks and exports available in the br
   }
 });
 
-test("the six free tools have a worked example in the initial HTML with a direct sample link", async () => {
+test("each tool's main search page has a worked example in the initial HTML with a direct sample link", async () => {
   for (const [path, tool, check] of [
     ["/remove-background-noise", "clean-audio", "Save clean WAV"],
     ["/remove-background", "cutout", "Save transparent PNG"],
@@ -379,7 +386,7 @@ test("the documentation omits duplicate task links", async () => {
 });
 
 test("the launch pages, tasks and benchmark appear in the sitemap, with other routes available by direct link", async () => {
-  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
+  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video", "/find-moments", "/identify-speakers", "/remove-music", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
   const xml = await (await get("/sitemap.xml")).text();
   assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
   const { tools } = await (await get("/tools.json")).json();

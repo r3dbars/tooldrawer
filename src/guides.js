@@ -1,6 +1,7 @@
-import { websiteApps } from "./website.js";
+import { websiteApps, websiteFacts } from "./website.js";
 import { examples } from "./examples.js";
-import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
+import { DOWNLOAD_SIZE, DRAWERS } from "./tools/drawers.js";
+import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
 import { searchPagesFor } from "./search-paths.js";
@@ -11,7 +12,7 @@ const MODELS = {
   voice: "Kokoro 82M",
   transcribe: "Moonshine Tiny",
   ...Object.fromEntries(DRAWERS.map(d => [d.id, d.model])),
-  upscale: "Real-ESRGAN General x4v3",
+  upscale: websiteFacts.upscale.model,
   "reframe-video": "LR-ASD",
 };
 const LICENSES = {
@@ -23,6 +24,9 @@ const LICENSES = {
   "add-captions": "Apache 2.0",
   "edit-video": "Apache 2.0",
   "reframe-video": "MIT",
+  "find-moments": "MIT",
+  "identify-speakers": "OpenMDW 1.1",
+  "remove-music": "MIT",
 };
 const names = voices => voices.map(v => v.name).join(", ");
 const accent = reg => names(KOKORO_VOICES.filter(v => v.reg === reg));
@@ -31,6 +35,66 @@ export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
+  "find-moments": {
+    summary: "Search a video locally by plain-English description, a reference photo or automatic visual and audio highlights. Jump straight to matching moments, save a clip or frame, and copy timestamps. Your video stays on this device.",
+    input: "One MP4, MOV or WebM video, plus an optional reference photo",
+    output: "Ranked timestamps with preview frames, saved MP4 clips, PNG frames or JSON timestamps",
+    limit: "Videos up to 30 minutes. Visual search matches what is visible on screen rather than spoken words. Check each clip before posting.",
+    modelNote: ". TinyCLIP ViT-40M-32 (MIT) indexes frames on your device so follow-up searches run in milliseconds. Full notices are at /licenses/find-moments.txt",
+    downloadNote: ". Once indexed, new queries on the same video run instantly without re-scanning",
+    linkText: "Find moments in a video",
+    title: "Find Video Moments | Search Footage by Description or Photo",
+    description: "Find specific scenes or standout highlight moments in a video on your device. Search by text or reference photo and save clips or timestamps.",
+    heading: "How to find moments in a video",
+    steps: [
+      "Choose a video or try the sample. Your browser scans frames locally and highlights top moments automatically.",
+      "Type a plain-English description or choose a reference photo to re-rank instantly, then click any thumbnail or gold marker to jump straight to that moment.",
+      "Save a clip, save a still frame, or copy the timestamp list.",
+    ],
+    question: "Can I turn found clips into vertical shorts?",
+    answer: "Yes. Save a clip here, then open it in Reframe Video and Add Captions, or run all three steps from the ToolDrawer CLI.",
+    related: ["reframe-video", "add-captions"],
+  },
+  "identify-speakers": {
+    summary: "Identify who spoke when in any audio or video recording, right on your device. See up to 8 speakers on a color-coded timeline, listen to a short voice sample for each person, rename or merge speakers, and export JSON, SRT, VTT or TXT.",
+    input: "One WAV, MP3, M4A or video recording, plus an optional JSON, SRT or VTT transcript",
+    output: "Speaker-labeled turns and speaking-time breakdown as JSON, SRT, VTT or TXT",
+    limit: "Up to 8 speakers per recording. Very similar voices or heavy background music can confuse boundaries, so check turns and rename speakers before exporting.",
+    modelNote: ". Nemotron-3-Diarization (OpenMDW 1.1) detects up to 8 speakers including overlapping speech in any language. Full notices are at /licenses/identify-speakers.txt",
+    downloadNote: ". Works in any language without uploading your recording",
+    linkText: "Identify speakers in a recording",
+    title: "Identify Speakers | Local Speaker Diarization in Your Browser",
+    description: "Detect who spoke when across an interview, podcast or meeting on your device. Rename speakers, inspect overlaps and export JSON, SRT, VTT or TXT.",
+    heading: "How to identify speakers in a recording",
+    steps: [
+      "Choose an audio or video recording, or try the sample. Drop a matching transcript file alongside it if you want speaker-labeled dialogue.",
+      "Click the play button on each speaker chip to hear a 3-second voice sample, then type real names to update every turn at once.",
+      "Check any overlapping turns on the timeline and save as JSON, SRT, VTT or TXT.",
+    ],
+    question: "Can I attach a transcript to the speaker labels?",
+    answer: "Yes. Transcribe the recording first in Speech to Text, then attach the JSON, SRT or VTT file here to label each line by speaker.",
+    related: ["transcribe", "remove-music"],
+  },
+  "remove-music": {
+    summary: "Separate spoken voice from background music and soundtracks on your device. Flip instantly between Voice only, Original and Music only at the exact same second at matched loudness, then save a clean voice WAV or music WAV.",
+    input: "One WAV, MP3, M4A or video recording with voice and background music",
+    output: "A 44.1 kHz stereo Voice WAV and an optional Music-only WAV (the CLI can also copy the original video stream without re-encoding)",
+    limit: "Best for separating speech or singing from music beds and soundtracks. For fan hum, mic hiss or room noise without music, use Clean Up Audio instead.",
+    modelNote: ". SCNet (MIT) separates vocals from accompaniment on your device. Full notices are at /licenses/remove-music.txt",
+    downloadNote: ". Runs faster than real time on most laptops",
+    linkText: "Remove background music from a recording",
+    title: "Remove Background Music | Isolate Voice Locally in Your Browser",
+    description: "Remove background music and soundtracks from audio or video on your device. Compare Voice only, Original and Music only, then save a clean WAV.",
+    heading: "How to remove background music",
+    steps: [
+      "Choose an audio or video file with background music, or try the sample.",
+      "Press Play and switch between Voice only, Original and Music only at the same timestamp to verify the speech survived cleanly.",
+      "Save the voice WAV, or open More options to save the music-only track.",
+    ],
+    question: "How is this different from Clean Up Audio?",
+    answer: "Clean Up Audio reduces steady mic noise like fan hum, static and room hiss. Remove Background Music separates songs and music beds from dialogue.",
+    related: ["clean-audio", "transcribe"],
+  },
   "reframe-video": {
     summary: `Free vertical video maker, in your browser. Turn a wide video up to ${MAX_VIDEO_MINUTES} minutes into a 9:16 one that follows the person talking. Check every scene, change any of them and save the vertical copy. No account, and the video stays on your device.`,
     input: "One wide MP4, MOV or WebM video",
@@ -97,6 +161,8 @@ export const guides = {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
     input: "Small JPG, PNG or WebP",
     output: "PNG up to 4× the original width and height",
+    // Machine-readable copy only. Name the page: /claude/upscale stops at 3× too.
+    agentNote: "In chat and from a terminal the result is up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
     title: "Image Upscaler | Enlarge a Small Image 4×",
@@ -294,13 +360,14 @@ const guideHtmlCache = Object.create(null);
 /** The facts about a tool as [label, value] rows, for the page, its Markdown and its schema. */
 export function guideFacts(id) {
   const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guides[id];
+  const size = websiteFacts[id]?.size ?? DOWNLOAD_SIZE[id];
   return [
     ["Input", input],
     ["Output", output],
     ...extra,
     ["Limits", limit],
     ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
-    ["Download", `About ${id === "upscale" ? "8 MB" : DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
+    ["Download", /\d/.test(size) ? `About ${size} on first use, then kept in the browser${downloadNote}` : size],
   ];
 }
 

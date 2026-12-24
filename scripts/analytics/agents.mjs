@@ -11,8 +11,9 @@
 // The report prints labels and counts. No ID ever leaves this script. See docs/telemetry.md.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
+import { savedRows } from "./export.mjs";
 import { appendScores, score } from "../loop/contracts.mjs";
 import { linkReason } from "./handoffs.mjs";
 
@@ -129,24 +130,12 @@ export function agentsCfQuery({ days: n = DEFAULT_DAYS } = {}) {
 
 // ---- Reading ----
 
-function table(input, columns) {
-  let data = typeof input === "string" ? JSON.parse(input) : input;
-  if (data && !Array.isArray(data)) {
-    if (data.hasMore || data.has_more || data.next) throw Error("The response has another page. Narrow --days.");
-    const cols = data.columns || columns;
-    data = (data.results || data.rows || data.data || []).map(r => (Array.isArray(r) ? Object.fromEntries(cols.map((c, i) => [c, r[i]])) : r));
-  } else if (Array.isArray(data)) {
-    data = data.map(r => (Array.isArray(r) ? Object.fromEntries(columns.map((c, i) => [c, r[i]])) : r));
-  } else throw Error("Unrecognized response");
-  return data;
-}
-
-const clean = v => (v === undefined || v === "" ? null : v);
+const clean = v => (v === undefined || v === "" || v === "(null)" ? null : v);
 
 // Keep a row only when its event, window and scope are known, every label is a fixed label and
 // every ID is a UUID. Anything else is dropped and counted.
 export function agentRows(input) {
-  const raw = table(input, COLUMNS);
+  const raw = savedRows(input, COLUMNS);
   if (raw.length >= MAX_ROWS) throw Error(`${raw.length} rows reach the ${MAX_ROWS} limit. Narrow --days.`);
   const rows = [];
   let rejected = 0;
@@ -164,7 +153,7 @@ export function agentRows(input) {
 }
 
 export function cfRows(input) {
-  const raw = table(input, ["period", "scope", "client", "requests"]);
+  const raw = savedRows(input, ["period", "scope", "client", "requests"]);
   return raw.filter(r => PERIODS.includes(r.period) && SCOPES.includes(r.scope) && Number.isFinite(Number(r.requests)))
     .map(r => ({ period: r.period, scope: r.scope, client: LABEL.test(String(r.client)) ? r.client : "other", requests: Number(r.requests) }));
 }
@@ -197,7 +186,7 @@ export function outcomeCategory(row) {
   if (o === "panel_offered") return "panel";
   if (o === "matches" || o === "no_matches") return "search";
   if (o === "ok") return "ok";
-  if (o === "soon" || o === "not_found") return "unavailable";
+  if (o === "not_found") return "unavailable";
   if (o === "error") return "tool_error";
   if (o === "-32602") return "invalid_params";
   if (o === "exception") return "exception";
@@ -611,7 +600,6 @@ export function parseArgs(argv) {
     else if (a === "--scores") o.scores = true;
     else if (a === "--days") o.days = days(Number(value()));
     else if (a === "--cf") o.cf = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : true;
-    else if (a === "--help" || a === "-h") o.help = true;
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else o.files.push(a);
   }
@@ -629,7 +617,6 @@ function readMeta(file) {
 
 export function main(argv = process.argv.slice(2), { log = console.log } = {}) {
   const o = parseArgs(argv);
-  if (o.help) return log(USAGE);
   if (o.query) {
     if (o.cf) return log(agentsCfQuery({ days: o.days }));
     log(`-- Run read-only in PostHog project ${PROJECT_ID}, or use: npm run telemetry:pull -- agents`);
@@ -660,7 +647,8 @@ export function main(argv = process.argv.slice(2), { log = console.log } = {}) {
   log(render(summary, { meta, rejected }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("report:agents", USAGE);
   try { main(); } catch (err) {
     console.error(err.message);
     console.error(USAGE);

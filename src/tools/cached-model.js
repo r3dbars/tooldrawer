@@ -116,15 +116,3 @@ export async function dropDamaged(models, name) {
   } catch { /* Without storage there is no saved copy to repair. */ }
   return dropped;
 }
-
-export function modelBytes(url, sha, size, signal, note) {
-  const integrity = "sha256-" + btoa(String.fromCharCode(...sha.match(/../g).map(x => parseInt(x, 16))));
-  return cachedModel(url, integrity, size, signal, async () => {
-    const response = await fetch(url, {
-      integrity, credentials: "omit", referrerPolicy: "no-referrer", signal,
-    });
-    // The status tells a refused download from a lost connection.
-    if (!response.ok) throw Object.assign(Error("Model download failed"), { status: response.status });
-    return new Uint8Array(await response.arrayBuffer());
-  }, undefined, note);
-}

@@ -1,5 +1,7 @@
 // Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
-import { pathToFileURL } from "node:url";
+//
+//   node scripts/outcomes-dashboard.mjs   prints them as JSON
+import { isMain, readArgs } from "./args.mjs";
 import { ADOPTION_FILTERS, PARKED_DETAILED, park } from "./posthog-scope.mjs";
 // Offline scripts in scripts/analytics/ remain the source for cross-event joins,
 // retry recovery episodes and release regression comparisons.
@@ -105,5 +107,7 @@ export const insights = [
     [eq("retry", "true")],
   ), PARKED_DETAILED),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   console.log(JSON.stringify({ dashboard, insights }, null, 2));
+}

@@ -1,0 +1,351 @@
+// Progressive enhancement for /tools: job-first search, live category filters,
+// and keyboard/touch grid navigation over the server-rendered tool links.
+import { categoriesFor, categoryId, categoryLabel, expandTitleMatches, quickMatch, toolMatchesCategory } from "../../tools/categories.js";
+import { classifyIntent } from "../../tools/intent-category.js";
+import { metric, reportError } from "../metrics.js";
+
+const isTextEntry = (el) =>
+  Boolean(el && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
+    (el.tagName === "INPUT" && !["button", "checkbox", "radio", "range", "submit", "reset", "file", "color", "image"].includes((el.type || "").toLowerCase()))));
+
+export function installDirectory() {
+  const grid = document.getElementById("tools");
+  const search = document.getElementById("dirSearch");
+  const searchBox = document.getElementById("dirSearchBox");
+  const clearBtn = document.getElementById("dirClear");
+  const catsEl = document.getElementById("dirCats");
+  const noteEl = document.getElementById("dirNote");
+  const statusEl = document.getElementById("dirStatus");
+  const totalEl = document.getElementById("dirTotal");
+  const moreEl = document.getElementById("dirMore");
+  const moreBtn = moreEl?.querySelector("[data-dir-show-all]");
+  if (!grid || !search) return;
+
+  const cards = [...grid.querySelectorAll("a.tool")];
+  const catalog = cards.map((el, index) => ({
+    el,
+    id: el.dataset.tool || "",
+    name: el.querySelector("h2")?.textContent?.trim() || "",
+    tagline: el.querySelector("p")?.textContent?.trim() || "",
+    category: categoryId(el.dataset.category),
+    index,
+  }));
+  const catButtons = catsEl ? [...catsEl.querySelectorAll("button[data-dir-cat]")] : [];
+  const baseCounts = new Map(categoriesFor(catalog).map((c) => [c.id, c.count]));
+
+  let activeCat = "all";
+  let showAll = false;
+  let intentMod = null;
+  let intentPending = null;
+  let lastMatched = catalog.length;
+  let lastClearMatch = null;
+  let lastQuery = "";
+
+  function loadIntent() {
+    if (intentMod || intentPending) return intentPending;
+    intentPending = import("../../tools/intent.js").then(
+      (mod) => {
+        intentMod = mod;
+        intentPending = null;
+        if (search.value.trim()) render();
+        return mod;
+      },
+      (err) => {
+        intentPending = null;
+        reportError("network", err, { err_site: "lazy_chunk" });
+        return null;
+      },
+    );
+    return intentPending;
+  }
+
+  for (const type of ["pointerenter", "focus"]) {
+    search.addEventListener(type, () => { loadIntent(); }, { passive: true, once: true });
+  }
+
+  function syncCats(found, query) {
+    const clearHits = query && !found.message && found.matched > 0 ? found.tools.slice(0, found.matched) : null;
+    for (const btn of catButtons) {
+      const id = btn.dataset.dirCat;
+      const active = id === activeCat;
+      const count = clearHits
+        ? (id === "all" ? clearHits.length : clearHits.filter((t) => toolMatchesCategory(t, id)).length)
+        : (baseCounts.get(id) ?? 0);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      btn.dataset.empty = String(Boolean(clearHits) && count === 0);
+      const badge = btn.querySelector(".dir-n");
+      if (badge) badge.textContent = String(count);
+    }
+  }
+
+  function setNote(text, actionLabel, onAction) {
+    if (!noteEl) return;
+    if (!text) {
+      noteEl.hidden = true;
+      noteEl.replaceChildren();
+      return;
+    }
+    noteEl.hidden = false;
+    noteEl.replaceChildren();
+    const p = document.createElement("p");
+    p.textContent = text;
+    noteEl.append(p);
+    if (actionLabel && onAction) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dir-note-btn";
+      btn.textContent = actionLabel;
+      btn.addEventListener("click", onAction);
+      noteEl.append(btn);
+    }
+  }
+
+  function render() {
+    const query = search.value.trim();
+    if (clearBtn) clearBtn.hidden = !search.value;
+    const found = query
+      ? (intentMod ? intentMod.rankTools(query, catalog) : quickMatch(query, catalog))
+      : { tools: catalog, matched: catalog.length, message: "" };
+
+    syncCats(found, query);
+
+    const inCat = found.tools.filter((t) => toolMatchesCategory(t, activeCat));
+    const rawMatched = found.message
+      ? []
+      : found.tools.slice(0, found.matched).filter((t) => toolMatchesCategory(t, activeCat));
+    const matchedInCat = query && rawMatched.length ? expandTitleMatches(query, rawMatched, inCat) : rawMatched;
+    const hasClearMatches = Boolean(query && !found.message && matchedInCat.length > 0);
+    lastMatched = hasClearMatches ? matchedInCat.length : 0;
+    lastClearMatch = hasClearMatches ? matchedInCat[0] : null;
+    lastQuery = query;
+
+    // Reorder existing SSR links in place without recreating nodes or artwork.
+    const visibleSet = new Set(hasClearMatches && !showAll ? matchedInCat : inCat);
+    const ordered = hasClearMatches
+      ? [...matchedInCat, ...inCat.filter((t) => !matchedInCat.includes(t))]
+      : inCat;
+    const hiddenItems = catalog.filter((t) => !visibleSet.has(t));
+
+    const frag = document.createDocumentFragment();
+    for (const item of ordered) {
+      const show = visibleSet.has(item);
+      item.el.hidden = !show;
+      item.el.classList.toggle("is-top", hasClearMatches && item === matchedInCat[0]);
+      if (show) frag.appendChild(item.el);
+    }
+    for (const item of hiddenItems) {
+      item.el.hidden = true;
+      item.el.classList.remove("is-top");
+      frag.appendChild(item.el);
+    }
+    grid.appendChild(frag);
+
+    // Honest notes & one-tap recovery when searching.
+    if (query && !hasClearMatches) {
+      if (activeCat !== "all" && !found.message && found.matched > 0) {
+        setNote(
+          `No matches in ${categoryLabel(activeCat)}.`,
+          `Show ${found.matched} ${found.matched === 1 ? "match" : "matches"} in All`,
+          () => {
+            activeCat = "all";
+            showAll = false;
+            render();
+            search.focus({ preventScroll: true });
+          },
+        );
+      } else if (found.message || query.length >= 3) {
+        setNote(
+          found.message || "No clear match for this request.",
+          "Clear search",
+          () => {
+            search.value = "";
+            showAll = false;
+            render();
+            search.focus({ preventScroll: true });
+          },
+        );
+      } else {
+        setNote("");
+      }
+    } else {
+      setNote("");
+    }
+
+    // Collapsible overflow for non-matching tools during a matched search.
+    const restCount = hasClearMatches ? inCat.length - matchedInCat.length : 0;
+    if (moreEl && moreBtn) {
+      if (hasClearMatches && !showAll && restCount > 0) {
+        moreEl.hidden = false;
+        const scope = activeCat === "all" ? "" : `${categoryLabel(activeCat)} `;
+        moreBtn.textContent = `Show ${restCount} other ${scope}${restCount === 1 ? "tool" : "tools"}`;
+      } else {
+        moreEl.hidden = true;
+      }
+    }
+
+    const shown = visibleSet.size;
+    const summary = hasClearMatches
+      ? (matchedInCat.length === 1 ? "1 matching tool" : `${matchedInCat.length} matching tools`)
+      : activeCat === "all"
+        ? (shown === 1 ? "1 tool" : `${shown} tools`)
+        : `${shown} ${categoryLabel(activeCat)} ${shown === 1 ? "tool" : "tools"}`;
+    if (totalEl) totalEl.textContent = summary;
+    if (statusEl) {
+      statusEl.textContent = [query && !hasClearMatches ? (found.message || "") : "", summary].filter(Boolean).join(" ");
+    }
+  }
+
+  function visibleCards() {
+    return [...grid.querySelectorAll("a.tool:not([hidden])")];
+  }
+
+  function columnCount(list) {
+    if (list.length < 2) return 1;
+    const top0 = list[0].getBoundingClientRect().top;
+    let cols = 1;
+    while (cols < list.length && Math.abs(list[cols].getBoundingClientRect().top - top0) < 8) cols++;
+    return cols;
+  }
+
+  search.addEventListener("input", () => {
+    showAll = false;
+    loadIntent();
+    render();
+  });
+
+  search.addEventListener("change", () => {
+    const q = search.value.trim();
+    if (!q) return;
+    metric("action_taken", lastMatched ? "search_hit" : "search_empty", {
+      matches: lastMatched,
+      intent: classifyIntent(q),
+    });
+  });
+
+  search.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (lastClearMatch) {
+        lastClearMatch.el.click();
+      } else if (intentPending && search.value.trim()) {
+        const pendingQuery = search.value;
+        intentPending.then(() => {
+          if (search.value === pendingQuery && lastClearMatch) lastClearMatch.el.click();
+        });
+      }
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      const first = visibleCards()[0];
+      if (first) {
+        e.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (search.value) {
+        search.value = "";
+        showAll = false;
+        render();
+      } else {
+        search.blur();
+      }
+    }
+  });
+
+  clearBtn?.addEventListener("click", () => {
+    search.value = "";
+    showAll = false;
+    render();
+    search.focus({ preventScroll: true });
+  });
+
+  searchBox?.addEventListener("click", (e) => {
+    if (e.target !== search && !e.target.closest("button")) search.focus({ preventScroll: true });
+  });
+
+  moreBtn?.addEventListener("click", () => {
+    showAll = true;
+    render();
+  });
+
+  catsEl?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-dir-cat]");
+    if (!btn) return;
+    if (btn.dataset.dirCat !== activeCat) {
+      activeCat = btn.dataset.dirCat;
+      showAll = false;
+      render();
+      btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  });
+
+  catsEl?.addEventListener("keydown", (e) => {
+    const btn = e.target.closest("button[data-dir-cat]");
+    if (!btn || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const idx = catButtons.indexOf(btn);
+    const next =
+      e.key === "Home" ? 0
+        : e.key === "End" ? catButtons.length - 1
+          : (idx + (e.key === "ArrowRight" ? 1 : -1) + catButtons.length) % catButtons.length;
+    const target = catButtons[next];
+    if (!target) return;
+    activeCat = target.dataset.dirCat;
+    showAll = false;
+    render();
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  });
+
+  grid.addEventListener("keydown", (e) => {
+    const card = e.target.closest("a.tool");
+    if (!card) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      search.focus();
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+    const vis = visibleCards();
+    const idx = vis.indexOf(card);
+    if (idx < 0) return;
+    const cols = columnCount(vis);
+    let next = idx;
+    if (e.key === "ArrowRight") next = Math.min(vis.length - 1, idx + 1);
+    else if (e.key === "ArrowLeft") next = Math.max(0, idx - 1);
+    else if (e.key === "ArrowDown") next = Math.min(vis.length - 1, idx + cols);
+    else if (e.key === "ArrowUp") next = idx - cols;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = vis.length - 1;
+    e.preventDefault();
+    if (next < 0) {
+      search.focus();
+      return;
+    }
+    vis[next]?.focus();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== "/" || document.querySelector("dialog[open]") || isTextEntry(e.target)) return;
+    e.preventDefault();
+    search.focus();
+    search.select();
+  });
+
+  grid.addEventListener("click", (e) => {
+    const link = e.target.closest("a.tool");
+    if (!link) return;
+    const vis = visibleCards();
+    const rank = vis.indexOf(link) + 1;
+    const extra = lastQuery ? { tool: link.dataset.tool, rank, intent: classifyIntent(lastQuery) } : { tool: link.dataset.tool, rank };
+    metric("action_taken", "tool_card", extra);
+  });
+
+  render();
+}

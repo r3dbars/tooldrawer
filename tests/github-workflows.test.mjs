@@ -5,7 +5,7 @@ import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 
 const read = name => readFile(new URL(`../.github/${name}`, import.meta.url), "utf8");
 
-test("npm publication requires a manual request for the exact reviewed main or dev commit", async () => {
+test("npm publication requires a manual request for the exact public main commit", async () => {
   const yml = await read("workflows/publish-npm.yml");
   assert.match(yml, /^  workflow_dispatch:/m);
   assert.doesNotMatch(yml, /^  (push|pull_request|workflow_run|schedule):/m);
@@ -13,10 +13,7 @@ test("npm publication requires a manual request for the exact reviewed main or d
   const guard = "github.repository == 'r3dbars/tooldrawer' && github.ref == 'refs/heads/main'";
   assert.ok(yml.includes("if: " + guard));
   assert.ok(yml.includes("if: inputs.publish && " + guard));
-  assert.ok(yml.includes('[[ "$COMMIT" != "$GITHUB_SHA" ]]'));
-  assert.ok(yml.includes('ref: ${{ inputs.commit }}'));
-  assert.equal(yml.split('repos/$GITHUB_REPOSITORY/commits/dev').length, 3);
-  assert.ok(yml.includes('test "$(git rev-parse HEAD)" = "$REVIEWED_COMMIT"'));
+  assert.ok(yml.includes('test "$COMMIT" = "$GITHUB_SHA"'));
   assert.ok(yml.includes('repos/$GITHUB_REPOSITORY/commits/main'));
   assert.match(yml, /^ {4}environment: npm-publish$/m);
 });
@@ -81,13 +78,11 @@ test("dependabot watches both npm projects and the workflow actions", async () =
   assert.equal(yml.match(/interval: weekly/g)?.length, 3);
 });
 
-test("MCP publication requires the public live main, npm and a matching registry receipt", async () => {
+test("MCP publication requires the private live main, npm and a matching registry receipt", async () => {
   const yml = await read("workflows/publish-mcp.yml");
   assert.match(yml, /^on:\n  workflow_dispatch:\npermissions:\n  contents: read\n  id-token: write\njobs:/m);
   assert.equal(yml.match(/^ {4}if: (.+)$/m)?.[1],
-    "github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer'");
-  assert.ok(yml.includes('expected="$GITHUB_SHA"'));
-  assert.match(yml, /== 0\.10\.0 [^]+?[a-f0-9]{64}  server.json[^]+?expected=[a-f0-9]{40}\n +fi/);
+    "github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer-dev'");
   const publish = yml.indexOf("./mcp-publisher publish --skip-existing");
   assert.ok(yml.includes('qa_run=$(node scripts/loop/qa-run.mjs)'));
   assert.ok(yml.includes('audit=(-H "X-ToolDrawer-Probe: audit" -H "X-ToolDrawer-QA-Run: $qa_run")'));

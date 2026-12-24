@@ -48,17 +48,21 @@ test("shared downloads time out on missing bytes and missing EOF, then retry cle
   assert.equal(calls[2], calls[0]);
 });
 
-test("each read gets a fresh timeout and consumer pauses do not count as stalls", async t => {
+test("each read gets a fresh timeout, consumer pauses do not count as stalls, and a stalled mirror falls back cleanly", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const data = Buffer.alloc(stride + 2, 7);
   const reads = Array.from({ length: 3 }, () => Promise.withResolvers());
-  let calls = 0, pulls = 0, cancelled = false;
+  let calls = 0, pulls = 0, cancelled = false, failAll = true;
   const scope = worker(data, () => {
-    if (++calls > 1) return new Response(data);
-    return new Response(new ReadableStream({
-      pull(controller) { reads[pulls++].resolve(controller); },
-      cancel() { cancelled = true; },
-    }, { highWaterMark: 0 }));
+    calls++;
+    if (calls === 1) {
+      return new Response(new ReadableStream({
+        pull(controller) { reads[pulls++].resolve(controller); },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }));
+    }
+    if (failAll) return new Response("down", { status: 404 });
+    return new Response(data);
   });
 
   const reader = (await scope.fetch(url)).body.getReader();
@@ -74,13 +78,15 @@ test("each read gets a fresh timeout and consumer pauses do not count as stalls"
   assert.equal(pulls, 2);
   assert.equal(cancelled, false);
 
-  const stalled = assert.rejects(reader.read(), /Model download timed out/);
+  const stalled = assert.rejects(reader.read(), /Model download/);
   await reads[2].promise;
   t.mock.timers.tick(12000);
   await new Promise(resolve => process.nextTick(resolve));
   assert.equal(cancelled, true);
   await stalled;
-  assert.equal(calls, 1);
+  assert.equal(calls, 2, "stalled mirror fell back to pinned source before failing");
+
+  failAll = false;
   assert.deepEqual(Buffer.from(await (await scope.fetch(url)).arrayBuffer()), data);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
 });

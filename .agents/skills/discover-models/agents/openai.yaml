@@ -1,0 +1,3 @@
+interface:
+  display_name: "Discover Models"
+  short_description: "Find obscure local AI models across Hugging Face, GitHub and papers"

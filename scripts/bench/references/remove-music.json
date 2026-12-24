@@ -1,0 +1,117 @@
+{
+  "tool": "remove-music",
+  "model": "rostrumstudios/scnet",
+  "revision": "03ed13573ff7657544aa54579d497eaea0b592e5",
+  "license": "MIT",
+  "about": "Stereo 44.1 kHz speech-over-music cases backed by pinned saved authorized WAV stems loaded from TOOLDRAWER_BENCH_MEDIA_DIR with byte-length and SHA-256 verification and fail-closed missing-fixture checks (no runtime music synthesis). Scores active-speech vocal SI-SDR and music-only pause suppression against SCNet ONNX.",
+  "assets": {
+    "scnet.onnx": {
+      "bytes": 42769577,
+      "gzip": 39298659
+    }
+  },
+  "cases": [
+    {
+      "name": "0db",
+      "seed": 7101,
+      "fixtureSource": "external_local",
+      "fixtureEnv": "TOOLDRAWER_BENCH_MEDIA_DIR",
+      "blocker": "Set TOOLDRAWER_BENCH_MEDIA_DIR to a local directory containing the pinned saved remove-music WAV fixtures from the versioned fixture suite (no evaluation audio is committed in the repository).",
+      "sampleRate": 44100,
+      "durationSec": 8.5,
+      "speechToMusicDb": 0,
+      "files": {
+        "music-voice-0db-standard.wav": {
+          "bytes": 1499444,
+          "sha256": "3e107d27ace6ce533692e77f6bee323cbdceb86b9d1ea82679b563ec930df3f2",
+          "provenance": "Permanent Versioned Fixture Suite v1.0.0 aud-music-voice-0db-standard (cleared af_heart-radio.mp3 + saved stereo bed)"
+        },
+        "music-voice-0db-standard.voice.wav": {
+          "bytes": 1499444,
+          "sha256": "288d0544b9637e23ba1deacb38130445a298cbe4b90468ce1382459f447abb30",
+          "provenance": "Permanent Versioned Fixture Suite v1.0.0 aud-music-voice-0db-standard voice stem"
+        },
+        "music-voice-0db-standard.music.wav": {
+          "bytes": 1499444,
+          "sha256": "d3d367995b670446e82cfc097f34cac587db09503c68e0a4304b880ef52b17e9",
+          "provenance": "Permanent Versioned Fixture Suite v1.0.0 aud-music-voice-0db-standard music stem"
+        }
+      },
+      "mixFile": "music-voice-0db-standard.wav",
+      "voiceFile": "music-voice-0db-standard.voice.wav",
+      "musicFile": "music-voice-0db-standard.music.wav",
+      "speechWindowsSec": [
+        [1.0, 6.8]
+      ],
+      "pauseWindowsSec": [
+        [0.1, 0.75],
+        [7.6, 8.3]
+      ]
+    },
+    {
+      "name": "neg3db",
+      "seed": 7102,
+      "fixtureSource": "external_local",
+      "fixtureEnv": "TOOLDRAWER_BENCH_MEDIA_DIR",
+      "blocker": "Set TOOLDRAWER_BENCH_MEDIA_DIR to a local directory containing the pinned saved remove-music WAV fixtures from the versioned fixture suite (no evaluation audio is committed in the repository).",
+      "sampleRate": 44100,
+      "durationSec": 8.5,
+      "speechToMusicDb": -3,
+      "files": {
+        "music-voice-neg3db-difficult.wav": {
+          "bytes": 1499444,
+          "sha256": "0e2927483be0448cb1330b68edba7edcd430f097b91687f77e481e556a0e56c7",
+          "provenance": "Permanent Versioned Fixture Suite v1.0.0 aud-music-voice-neg3db-difficult (cleared af_heart-radio.mp3 + saved stereo bed at -3 dB)"
+        },
+        "music-voice-neg3db-difficult.voice.wav": {
+          "bytes": 1499444,
+          "sha256": "288d0544b9637e23ba1deacb38130445a298cbe4b90468ce1382459f447abb30",
+          "provenance": "Permanent Versioned Fixture Suite v1.0.0 aud-music-voice-neg3db-difficult voice stem"
+        },
+        "music-voice-neg3db-difficult.music.wav": {
+          "bytes": 1499444,
+          "sha256": "aea088ff470140a368e665869b70e34482d17a20cc3f83e320ca55d654ed6380",
+          "provenance": "Permanent Versioned Fixture Suite v1.0.0 aud-music-voice-neg3db-difficult music stem"
+        }
+      },
+      "mixFile": "music-voice-neg3db-difficult.wav",
+      "voiceFile": "music-voice-neg3db-difficult.voice.wav",
+      "musicFile": "music-voice-neg3db-difficult.music.wav",
+      "speechWindowsSec": [
+        [1.0, 6.8]
+      ],
+      "pauseWindowsSec": [
+        [0.1, 0.75],
+        [7.6, 8.3]
+      ]
+    },
+    {
+      "name": "pauses",
+      "seed": 7103,
+      "fixtureSource": "external_local",
+      "fixtureEnv": "TOOLDRAWER_BENCH_MEDIA_DIR",
+      "blocker": "Set TOOLDRAWER_BENCH_MEDIA_DIR to a local directory containing the pinned saved remove-music WAV fixtures from the versioned fixture suite (no evaluation audio is committed in the repository).",
+      "sampleRate": 44100,
+      "durationSec": 8.5,
+      "speechToMusicDb": 0,
+      "files": {
+        "af_heart-draft.mp3": {
+          "repoSpeech": true,
+          "bytes": 103532,
+          "sha256": "f1163543645bcbb748dc29413b1b54dd01dd5e72260437cff9c3b057ac75b049",
+          "provenance": "Fixture suite v1.0.0 clearedSources af_heart-draft"
+        },
+        "music-voice-0db-standard.music.wav": {
+          "bytes": 1499444,
+          "sha256": "d3d367995b670446e82cfc097f34cac587db09503c68e0a4304b880ef52b17e9",
+          "provenance": "Permanent Versioned Fixture Suite v1.0.0 aud-music-voice-0db-standard saved stereo music stem"
+        }
+      },
+      "musicBedFile": "music-voice-0db-standard.music.wav",
+      "segments": [
+        { "clip": "af_heart-draft", "fromSec": 0.0, "toSec": 2.1, "atSec": 0.9 },
+        { "clip": "af_heart-draft", "fromSec": 6.3, "toSec": 8.625, "atSec": 4.8 }
+      ]
+    }
+  ]
+}

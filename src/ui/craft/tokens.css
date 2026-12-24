@@ -1,17 +1,17 @@
 /* Craft tokens shared by the standalone tools and the home page.
    Values follow the Atelier palettes. light-dark() follows each page's color-scheme. */
 :where(body) {
-  --td-ink: light-dark(#29292c, #eeeef0);
-  --td-quiet: light-dark(#6b6b72, #aaaab1);
+  --td-ink: light-dark(#29292c, #f7f7f8);
+  --td-quiet: light-dark(#6b6b72, #b2b4c1);
   --td-line: light-dark(#e5e5e8, #323235);
   --td-paper: light-dark(#fff, #101011);
-  --td-soft: light-dark(#f6f6f7, #1c1c1e);
+  --td-soft: light-dark(#f6f6f7, #191a20);
   --td-gold: light-dark(#b78c0f, #efc95e);
   --td-accent: light-dark(#86620a, #efc95e);
   --td-ring: light-dark(#48484c, #d0d0d3);
   --td-fast: 110ms;
   --td-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --td-radius: 10px;
+  --td-radius: 12px;
 }
 @media (forced-colors: active) {
   :where(body) {

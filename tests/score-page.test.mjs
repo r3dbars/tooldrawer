@@ -10,13 +10,12 @@ import { TOOL_METRICS, PENDING } from "../scripts/bench/tool-metrics.mjs";
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), D = "d".repeat(40);
 const DATES = { [A]: "2026-12-18T12:00:00-06:00", [B]: "2026-12-17T12:00:00-06:00", [C]: "2026-12-16T12:00:00-06:00", [D]: "2026-12-15T12:00:00-06:00" };
 
-// A small fixture TOOL_METRICS: one tool with an easy and a hard tier, one shared, one with a reference.
+// A small fixture TOOL_METRICS: one tool with an easy and a hard tier, one with a reference.
 const METRICS = {
   "fixture-tool": { tasks: ["fixture-task"], reference: "scripts/bench/references.mjs",
     thresholds: { "fixture-task": { "f1.easy": { op: ">=", value: 0.9 }, "f1.hard": { op: ">=", value: 0.5 } } } },
   "slow-tool": { tasks: ["slow-task"], reference: "scripts/bench/fixtures.mjs",
     thresholds: { "slow-task": { "wer.clean": { op: "<=", value: 0.05 } } } },
-  "shared-tool": { same: "fixture-tool" },
 };
 
 const bench = (commit, task, tool, metric, value, threshold, extra = {}) => score({ check: "bench." + task, tool, metric, value,
@@ -72,7 +71,7 @@ test("every TOOL_METRICS tool gets a row and every PENDING tool is listed", () =
   for (const tool of Object.keys(TOOL_METRICS)) assert.match(html, new RegExp(`<th scope="rowgroup"[^>]*>${esc(tool)}</th>`), tool);
   for (const tool of PENDING) assert.ok(html.includes(`<span>${esc(tool)}</span>`), tool);
   // With nothing stored, no gated metric passes.
-  assert.ok(model.tools.filter(t => !t.same).every(t => t.status === "missing" || t.status === "info"));
+  assert.ok(model.tools.every(t => t.status === "missing" || t.status === "info"));
   assert.ok(!html.includes('class="st st-pass"'));
 });
 
@@ -102,6 +101,14 @@ test("releases are marked on the axis and regressions compare against them", () 
   assert.match(html, /1 quality · 1 time or size/);
   assert.match(html, /<line class="rel"[^>]*><title>live-20261216-ccccccc<\/title>/);
   assert.match(html, /Regressions since live-20261216-ccccccc/);
+});
+
+test("the page judges package runs as the release gate does: a full run is not compared with a quick one", () => {
+  const run = (commit, minute, passed, extra = []) => [["checks_passed", passed, "count", "higher"], ...extra].map(([metric, value, unit, better]) =>
+    score({ check: "local-package", metric, value, unit, better, git: { commit, dirty: false }, at: `${DATES[commit].slice(0, 10)}T12:0${minute}:00Z` }));
+  const model = buildModel({ commits: commitsOf({ [A]: run(A, 1, 33), [C]: [...run(C, 1, 33), ...run(C, 2, 41, [["cache.prepare:cutout", 9000, "ms", "lower"]])] }),
+    releases: [{ tag: "live-20261216-ccccccc", sha: C, pos: 2 }], metrics: METRICS, pending: [] });
+  assert.deepEqual([model.regressions.compared, model.regressions.rows.length], [1, 0]);
 });
 
 test("a release without stored scores is no baseline, not zero regressions", () => {

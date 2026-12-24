@@ -13,7 +13,7 @@ export const SAVED_NAME = /-edited\.(?:mp4|webm)$/;
 // the local Worker really sends, so a card run never tests what production has. Models are not
 // covered here: see routeModels.
 export function routeVideoRuntime(page, request) {
-  return page.route(/^https:\/\/tooldrawer\.app\/edit-video-(?:runtime\/|local-)/, async route => {
+  return page.route(/^https:\/\/tooldrawer\.app\/(?:edit-video-runtime\/|(?:edit-video|media-tools)-local-)/, async route => {
     const { pathname, search } = new URL(route.request().url());
     try {
       await route.fulfill({ response: await request.get(pathname + search) });

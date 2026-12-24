@@ -134,7 +134,7 @@ export const makeRow = (S, c, tools, name) => {
     // The tool you choose stays out and does its job, while the others go home and the drawer shuts, until the next page is there.
     // With a key held down that page opens somewhere else, and then nothing has to happen here.
     a.addEventListener('click', e => {
-      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if (a.hash || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       setTimeout(() => { // after the browser has followed the link
         chosen = i;
         leaving = true;

@@ -19,7 +19,7 @@ function padOnes(s, n) {
 
 function allocF32(shape, len, pool) {
   if (!Number.isSafeInteger(len) || len < 0 || len > 32000000)
-    throw Object.assign(Error("Invalid Kokoro tensor " + shape + " length undefined"), { code: "inference_failed" });
+    throw Object.assign(Error("Invalid Kokoro tensor " + shape + " length " + len), { code: "inference_failed" });
   if (pool !== null && len > 0) {
     const bucket = pool.f32.get(len);
     if (bucket !== undefined && bucket.length > 0) return { s: shape, d: bucket.pop() };
@@ -29,7 +29,7 @@ function allocF32(shape, len, pool) {
 
 function allocU8(shape, len, pool) {
   if (!Number.isSafeInteger(len) || len < 0 || len > 32000000)
-    throw Object.assign(Error("Invalid Kokoro tensor " + shape + " length undefined"), { code: "inference_failed" });
+    throw Object.assign(Error("Invalid Kokoro tensor " + shape + " length " + len), { code: "inference_failed" });
   if (pool !== null && len > 0) {
     const bucket = pool.u8.get(len);
     if (bucket !== undefined && bucket.length > 0) return { s: shape, d: bucket.pop() };

@@ -1,8 +1,19 @@
+import { websiteApps } from "../../src/website.js";
 import { test, expect, rpc } from "./fixture.mjs";
 import { routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
 
 // Simulated iOS 27 Safari floating bottom liquid-glass pill occlusion (~96px).
 const SIMULATED_PILL_HEIGHT = 96;
+
+// Measure the mounted panel once its text has settled. Background network
+// requests can continue long after the controls are ready.
+async function openTool(page, id) {
+  await page.goto("/" + id, { waitUntil: "domcontentloaded" });
+  const main = page.getByRole("main");
+  await expect(main).toHaveAttribute("data-panel", id);
+  await expect(main.locator(":scope > *").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+}
 
 test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () => {
   for (const [label, viewport] of [
@@ -15,10 +26,9 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
       if (modelOrigin) await routeModels(ctx, modelOrigin);
       const page = await ctx.newPage();
       try {
-        for (const path of ["/voice", "/cutout", "/transcribe", "/upscale"]) {
-          await page.goto(path, { waitUntil: "networkidle" });
-          const main = page.getByRole("main");
-          await expect(main).toBeVisible();
+        for (const id of Object.keys(websiteApps)) {
+          const path = "/" + id;
+          await openTool(page, id);
 
           // On /voice, the primary Play control stays visible at rest, and at 390x844
           // the footer sits cleanly above the floating bottom pill zone even at scrollTop = 0.
@@ -149,6 +159,27 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
     }
   });
 
+  test("the shared frame follows any visible tool panel, including future tools", async ({ page }) => {
+    await openTool(page, "cutout");
+    const panel = page.getByRole("main");
+    await expect(panel).toBeVisible();
+    await panel.evaluate(el => {
+      el.dataset.panel = "future-tool";
+      const home = document.createElement("main");
+      home.dataset.panel = "home";
+      el.after(home);
+      el.hidden = true;
+    });
+    const app = page.locator("#app");
+    await expect(app).toHaveCSS("border-radius", "0px");
+    await page.locator('main[data-panel="future-tool"]').evaluate(el => {
+      el.nextElementSibling.hidden = true;
+      el.hidden = false;
+    });
+    await expect(app).toHaveCSS("max-width", "648px");
+    await expect(app).toHaveCSS("border-radius", "18px");
+  });
+
   test("desktop standalone and embedded chat panels preserve compact bottom spacing", async ({ browser, request, baseURL }) => {
     // 1. Desktop standalone stays compact (32px bottom padding, no mobile inflation).
     const desktopCtx = await browser.newContext({
@@ -160,13 +191,12 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
     });
     const desktopPage = await desktopCtx.newPage();
     try {
-      await desktopPage.goto("/voice", { waitUntil: "networkidle" });
-      const desktopPad = await desktopPage.evaluate(() => parseFloat(getComputedStyle(document.body).paddingBottom));
-      expect(desktopPad, "desktop /voice keeps compact 32px bottom padding").toBe(32);
-
-      await desktopPage.goto("/cutout", { waitUntil: "networkidle" });
-      const cutoutPad = await desktopPage.evaluate(() => parseFloat(getComputedStyle(document.body).paddingBottom));
-      expect(cutoutPad, "desktop /cutout keeps compact 32px bottom padding").toBe(32);
+      for (const id of Object.keys(websiteApps)) {
+        await openTool(desktopPage, id);
+        await expect(desktopPage.locator("body")).toHaveCSS("padding-bottom", "32px");
+        // Reframe shows two previews side by side.
+        await expect(desktopPage.locator("#app")).toHaveCSS("max-width", id === "reframe-video" ? "832px" : "648px");
+      }
 
       await desktopPage.goto("/install", { waitUntil: "networkidle" });
       const installPad = await desktopPage.evaluate(() => parseFloat(getComputedStyle(document.querySelector("footer.foot")).paddingBottom));

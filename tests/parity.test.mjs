@@ -3,7 +3,7 @@
 // comparison and its score records behave as the runner relies on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { surfaceMatrix, hostedSurfaces, hostedEditions, EDITION_SURFACES, SURFACES, localMcpNames, cliForWebTool, multiSurface, parityGaps, surfacesOf } from "../scripts/parity/inventory.mjs";
@@ -11,13 +11,13 @@ import { PARITY_CASES, SECOND_CASES, VARIANTS, VOICE_SCRIPT, SAME_RUNTIME, pairs
 import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { checkDefaultExport, compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
-import { buildInputs } from "../scripts/parity/inputs.mjs";
+import { canonicalJson, checkDefaultExport, compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
+import { buildInputs, PINNED_EXTERNAL_INPUTS, resolvePinnedExternalInput } from "../scripts/parity/inputs.mjs";
 import { checkDefault, checkPhotoPair, fingerprint, photosPass } from "../scripts/parity/photos.mjs";
 import upscaleReference from "../scripts/parity/upscale-reference.json" with { type: "json" };
 import { recordEnv, sameEncoderInput, watchEncoder } from "../scripts/parity/encoder.mjs";
-import { CLOCK, cropOf, editSpans, framingProblems, reframeReportProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
-import { runPackage } from "../scripts/parity/package.mjs";
+import { CLOCK, cropOf, editSpans, findMomentsProblems, framingProblems, identifySpeakersProblems, reframeReportProblems, removeMusicProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
+import { assertPathInside, runPackage, validateCliArgs, validateMcpCall } from "../scripts/parity/package.mjs";
 import { sampleTrack } from "../src/tools/edit-video/sample.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { GATES } from "../scripts/loop/gate-scores.mjs";
@@ -27,13 +27,12 @@ const matrix = surfaceMatrix({ hosted: hosted ?? undefined });
 const git = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false };
 const tmp = () => mkdtempSync(join(tmpdir(), "parity-"));
 
-test("every tool on two or more surfaces has a parity case covering exactly its surfaces", () => {
+test("every tool on two or more surfaces has a parity case that compares each surface or says why not", () => {
   assert.deepEqual(parityGaps(matrix, PARITY_CASES), []);
-  // A second case runs on the same surfaces as its tool's first. One that needs a page says why.
-  for (const [tool, c] of Object.entries(SECOND_CASES))
-    assert.deepEqual(c.surfaces, c.pageOnly ? ["web", "panel", "directory"] : PARITY_CASES[tool].surfaces, tool);
-  assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.pageOnly).map(c => c.id), ["edit-video+second"]);
-  assert.equal(multiSurface(matrix).length, 8, "the matrix reads the whole catalog");
+  assert.deepEqual(parityGaps(matrix.filter(r => SECOND_CASES[r.tool]), SECOND_CASES), []);
+  assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.leftOut).map(c => c.id + " without " + Object.keys(c.leftOut)),
+    ["edit-video+second without cli,local-mcp"]);
+  assert.equal(multiSurface(matrix).length, 11, "the matrix reads the whole catalog");
 });
 
 test("the matrix comes from the surfaces' own code", () => {
@@ -70,7 +69,7 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.equal(inDirectory.length, 8, "the directory edition's tools");
+  assert.equal(inDirectory.length, 11, "the directory edition's tools");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
 });
 
@@ -78,16 +77,16 @@ test("a tool that leaves the directory edition without its case changing fails",
   const hostedNow = hosted ?? { panel: undefined, directory: undefined };
   const allDir = hostedNow.directory ?? TOOLS_CATALOG.filter(t => directoryIds.includes(t.id)).map(t => t.mcpToolName);
   const left = surfaceMatrix({ hosted: { ...hostedNow, directory: allDir.filter(n => n !== "upscale") } });
-  assert.match(parityGaps(left, PARITY_CASES).join("\n"), /upscale: runs on web, panel, cli, local-mcp but its parity case covers web, panel, directory, cli, local-mcp/);
+  assert.match(parityGaps(left, PARITY_CASES).join("\n"), /upscale: runs on web, panel, cli, local-mcp but its parity case names web, panel, directory, cli, local-mcp/);
 });
 
 test("a tool that gains or loses a surface without a parity case fails", () => {
   const added = [...matrix, { tool: "new-tool", surfaces: { web: "/new-tool", panel: "new_tool" } }];
   assert.match(parityGaps(added, PARITY_CASES).join("\n"), /new-tool: runs on web, panel with no parity case/);
   // The stdio surface is what the server registers: dropping a registration changes the matrix.
-  const source = readFileSync(new URL("../packages/tooldrawer/src/mcp-server.mjs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../packages/tooldrawer/src/mcp-file-tools.mjs", import.meta.url), "utf8");
   const fewer = surfaceMatrix({ hosted: hosted ?? undefined, mcpNames: localMcpNames(source.replace(/registerTool\(\s*"upscale"/, 'registerTool("upscale_off"')) });
-  assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, directory, cli but its parity case covers web, panel, directory, cli, local-mcp/);
+  assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, directory, cli but its parity case names web, panel, directory, cli, local-mcp/);
 });
 
 test("pairs: same-runtime pairs must be exact, cross-runtime pairs use measured tolerances", () => {
@@ -201,19 +200,42 @@ test("web vs 3× needs both releases and the default save, while the 3× pairs s
   assert.ok(f.pixel_mae > limitFor("upscale", "panel:cli", "pixel_mae"));
 });
 
+test("an interpolated 4× copy fails even when both website saves agree on every pixel", async t => {
+  const { sharp } = await import("../scripts/parity/media.mjs");
+  const dir = tmp();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const c = PARITY_CASES.upscale;
+  const input = (await buildInputs([c.input.file], dir))[c.input.file];
+  const copy = await sharp(input.path).resize(960, 720, { kernel: "cubic" }).png().toBuffer();
+  for (const name of ["web", "web-default"]) {
+    writeFileSync(join(dir, name + ".png"), copy);
+    writeFileSync(join(dir, name + ".meta.json"), JSON.stringify({ backend: "wasm" }));
+  }
+  const result = await compareCase({ ...c, surfaces: ["web"] }, dir);
+  assert.equal(result.photos.webDefault.ok, true);
+  assert.equal(result.photos.outputs.web.sizeMatch, true);
+  assert.equal(result.photos.outputs.web.pixelMatch, false);
+  assert.equal(photosPass(result), false);
+});
+
 test("matching blank saves cannot replace shipped results, even when checking just one tool on one surface", async () => {
   const { sharp } = await import("../scripts/parity/media.mjs");
   const png = width => sharp({ create: { width, height: 3 * width / 4, channels: 4, background: "white" } }).png().toBuffer();
   const web = await png(960), small = await png(720), meta = JSON.stringify({ backend: "wasm" });
-  const dir = results({ "web.png": web, "web.meta.json": meta, "panel.png": small, "cli.png": small, "local-mcp.png": small });
-  const c = { ...PARITY_CASES.upscale, surfaces: ["web", "panel", "cli", "local-mcp"] };
+  const dir = results({ "web.png": web, "web.meta.json": meta, "panel.png": small, "directory.png": small, "cli.png": small, "local-mcp.png": small });
+  const c = PARITY_CASES.upscale;
   const missing = await compareCase(c, dir);
   assert.ok(missing.pairs[0].failing.includes("web_default_equal"));
   writeFileSync(join(dir, "web-default.png"), web);
   writeFileSync(join(dir, "web-default.meta.json"), meta);
   const wrong = await compareCase(c, dir);
   assert.ok(wrong.photos.webDefault.ok);
-  for (const p of wrong.pairs) assert.deepEqual(p.failing, ["reference_pixels_equal"]);
+  assert.equal(wrong.pairs.length, 10);
+  for (const p of wrong.pairs) {
+    assert.deepEqual(p.failing, ["reference_pixels_equal"]);
+    if (p.pair.startsWith("web:")) assert.equal(p.basis, "shipped-models");
+    else assert.equal(p.fields.pixel_mae, 0);
+  }
   writeFileSync(join(dir, "web.png"), small);
   const resized = await compareCase(c, dir);
   assert.ok(resized.pairs[0].failing.includes("reference_size_equal"));
@@ -487,6 +509,7 @@ test("the second cases bring what the short ones cannot show", async () => {
   const video = async options => (await plan({ tools: ["edit-video"], ...options })).cases.map(c => c.id + " " + c.surfaces.join(","));
   assert.deepEqual(await video(), ["edit-video " + SURFACES.join(","), "edit-video+second web,panel,directory"]);
   assert.deepEqual(await video({ surfaces: ["cli", "local-mcp"] }), ["edit-video cli,local-mcp"]);
+  assert.deepEqual((await plan({ tools: ["upscale"] })).cases.map(c => c.surfaces.join(",")), [SURFACES.join(",")]);
 });
 
 test("a second case scores beside the first: second.<pair>.<field>, with its own limits", async () => {
@@ -510,7 +533,9 @@ test("a failed browser run still reports, and a run of nothing is refused", asyn
   t.after(() => rmSync(new URL("../dist/parity-9399", import.meta.url), { recursive: true, force: true }));
   const run = async (args, runner) => {
     const said = [], records = [];
-    const code = await main(["--port", "9399", ...args], { log: s => said.push(s), write: (_, r) => records.push(...r), run: runner });
+    const archive = tmp();
+    t.after(() => rmSync(archive, { recursive: true, force: true }));
+    const code = await main(["--port", "9399", ...args], { archive, log: s => said.push(s), write: (_, r) => records.push(...r), run: runner });
     return { code, said: said.join(""), records };
   };
   // The browser run fails before any surface saves a file.
@@ -519,10 +544,12 @@ test("a failed browser run still reports, and a run of nothing is refused", asyn
   assert.match(failed.said, /cutout +web:panel +FAILED \(no result from web, panel\)/);
   assert.equal(failed.records.find(r => r.metric === "pairs_failed").value, 10);
   assert.ok(failed.records.some(r => r.check === "parity.partial"), "never release evidence");
-  // Cutout has no second case.
-  const none = await run(["--tools", "cutout", "--variants", "second"], () => assert.fail("nothing to run"));
-  assert.equal(none.code, 2);
-  assert.match(none.said, /No cases selected/);
+  // Cutout has no second case, and one surface compares with nothing.
+  for (const args of [["--tools", "cutout", "--variants", "second"], ["--tools", "cutout", "--surfaces", "cli"], ["--tools", "upscale", "--surfaces", "web"]]) {
+    const none = await run(args, () => assert.fail("nothing to run"));
+    assert.equal(none.code, 2);
+    assert.match(none.said, /No case has two surfaces to compare/);
+  }
 });
 
 test("a transcript's words are compared, not the website's start times", async () => {
@@ -530,4 +557,184 @@ test("a transcript's words are compared, not the website's start times", async (
   const web = "[00:00] The boat leaves at noon.\n\n[00:24] It is back [by] nine.\n";
   assert.equal((await compareCase(c, results({ "web.txt": web, "cli.txt": "The boat leaves at noon. It is back [by] nine." }))).pairs[0].match, 1);
   assert.equal((await compareCase(c, results({ "web.txt": web, "cli.txt": "The boat leaves at noon. It is back by nine." }))).pairs[0].match, 0);
+});
+
+test("every package parity case builds valid CLI and MCP arguments whose explicit outputs stay inside the parity dir", () => {
+  const ext = { wav: ".wav", png: ".png", text: ".txt", json: ".json", video: ".mp4" };
+  const dir = tmp();
+  for (const c of Object.values(VARIANTS).flatMap(Object.values)) {
+    const input = c.input.file ? join(dir, c.input.file) : null;
+    if (c.surfaces.includes("cli")) {
+      const out = c.output === "text" ? undefined : join(dir, "cli" + ext[c.output]);
+      assert.doesNotThrow(() => validateCliArgs(c.cli({ input, out }), dir), `${c.id} cli`);
+    }
+    if (c.surfaces.includes("local-mcp")) {
+      const out = c.output === "text" ? undefined : join(dir, "local-mcp" + ext[c.output]);
+      assert.doesNotThrow(() => validateMcpCall(c.mcp({ input, out }), dir), `${c.id} local-mcp`);
+    }
+  }
+  assert.throws(() => validateCliArgs(["find-moments", "/in/a.mp4", "-o", undefined], dir), /Invalid CLI args/);
+  assert.throws(() => validateCliArgs(["find-moments", "/in/a.mp4", "-o", "undefined.json"], dir), /outside parity dir/);
+  assert.throws(() => validateMcpCall(["identify_speakers", { inputPath: "/in/a.wav", outputPath: undefined }], dir), /Undefined MCP arg/);
+  assert.throws(() => validateMcpCall(["identify_speakers", { inputPath: "/in/a.wav", outputPath: "/tmp/outside.json" }], dir), /outside parity dir/);
+  assert.throws(() => assertPathInside(dir, join(dir, "../escape.json"), "test"), /outside parity dir/);
+});
+
+test("runPackage writes JSON outputs inside the parity dir and refuses a reported path outside it", async () => {
+  const dir = tmp(), inputs = "/in", out = join(dir, "local-mcp.json");
+  const payload = JSON.stringify({
+    durationSec: 4.7, speakerCount: 1, transcriptAligned: false,
+    speakers: [{ id: "speaker_1", label: "Speaker 1", speakingSec: 2, share: 1, turnCount: 1, sampleStartSec: 0.2, sampleEndSec: 2.2 }],
+    turns: [{ id: "turn_1", speakerId: "speaker_1", speaker: "Speaker 1", start: 0.2, end: 2.2, durationSec: 2, overlap: false }],
+  });
+  const mcp = { call: async (_name, args) => { writeFileSync(args.outputPath, payload); return { tool: "identify-speakers", path: args.outputPath, bytes: Buffer.byteLength(payload), sha256: sha256(Buffer.from(payload)) }; } };
+  const ok = await runPackage(PARITY_CASES["identify-speakers"], "local-mcp", { inputs, dir, mcp });
+  assert.deepEqual([ok.file, ok.problems], [out, []]);
+  const escaped = { call: async () => ({ tool: "identify-speakers", path: join(dir, "../undefined.json") }) };
+  await assert.rejects(runPackage(PARITY_CASES["identify-speakers"], "local-mcp", { inputs, dir, mcp: escaped }), /outside parity dir/);
+});
+
+test("compare: structured JSON results for find-moments and identify-speakers enforce exact semantic parity", async () => {
+  const fmWeb = {
+    tool: "find-moments", source: "find-moments.mp4", mode: "highlights", durationSec: 9, sampledFrames: 9,
+    moments: [{ rank: 1, start: 4.5, end: 8.5, peakSec: 6.5, score: 1.407, confidence: "high", reason: "Scene shift" }],
+    chapters: "0:04 Scene shift",
+  };
+  const fmCli = {
+    tool: "find-moments", inputPath: "/in/find-moments.mp4", outputPath: "/out/cli.json", mode: "highlights", query: null,
+    durationSec: 9, fps: 1, sampledFrames: 9, matchCount: 1, topScore: 1.407,
+    moments: [{ rank: 1, start: 4.5, end: 8.5, peakSec: 6.5, score: 1.407, confidence: "high", reason: "Scene shift" }],
+    exportedClips: [], thumbnails: [], indexCached: false, chapters: "0:04 Scene shift",
+  };
+  const fmMcp = { ...fmCli, outputPath: "/out/local-mcp.json" };
+  const fmDiff = { ...fmCli, moments: [{ ...fmCli.moments[0], score: 1.244, confidence: "medium" }] };
+  assert.deepEqual(canonicalJson("find-moments", fmWeb), canonicalJson("find-moments", fmCli));
+  const fmOk = await compareCase({ tool: "find-moments", surfaces: ["web", "cli", "local-mcp"] }, results({
+    "web.json": JSON.stringify(fmWeb), "cli.json": JSON.stringify(fmCli), "local-mcp.json": JSON.stringify(fmMcp),
+  }));
+  assert.deepEqual(fmOk.pairs.map(p => p.match), [1, 1, 1]);
+  const fmBad = await compareCase({ tool: "find-moments", surfaces: ["web", "cli"] }, results({
+    "web.json": JSON.stringify(fmWeb), "cli.json": JSON.stringify(fmDiff),
+  }));
+  assert.equal(fmBad.pairs[0].match, 0);
+  assert.equal(fmBad.pairs[0].fields.score_diff, 0.163);
+  assert.deepEqual(fmBad.pairs[0].failing.sort(), ["json_equal", "score_diff"]);
+
+  const isWeb = {
+    durationSec: 4.735, speakerCount: 1, transcriptAligned: false,
+    speakers: [{ id: "speaker_1", label: "Speaker 1", speakingSec: 2.96, share: 1, turnCount: 2, sampleStartSec: 0.29, sampleEndSec: 2.08 }],
+    turns: [
+      { id: "turn_1", speakerId: "speaker_1", speaker: "Speaker 1", start: 0.29, end: 2.08, durationSec: 1.79, overlap: false },
+      { id: "turn_2", speakerId: "speaker_1", speaker: "Speaker 1", start: 2.96, end: 4.13, durationSec: 1.17, overlap: false },
+    ],
+  };
+  const isCli = {
+    ...isWeb,
+    speakers: [{ ...isWeb.speakers[0], speakingSec: 2.95 }],
+    turns: [isWeb.turns[0], { ...isWeb.turns[1], start: 2.97, durationSec: 1.16 }],
+  };
+  const isBad = await compareCase({ tool: "identify-speakers", surfaces: ["web", "cli"] }, results({
+    "web.json": JSON.stringify(isWeb), "cli.json": JSON.stringify(isCli),
+  }));
+  assert.equal(isBad.pairs[0].match, 0);
+  assert.equal(isBad.pairs[0].fields.timing_diff_ms, 10);
+  assert.deepEqual(isBad.pairs[0].failing.sort(), ["json_equal", "timing_diff_ms"]);
+
+  // Corrupt JSON is a missing result, never a match, and valid score records emit cleanly.
+  const corrupt = await compareCase({ tool: "identify-speakers", surfaces: ["web", "cli"] }, results({
+    "web.json": "{bad", "cli.json": JSON.stringify(isCli),
+  }));
+  assert.deepEqual(corrupt.pairs[0].missing, ["web"]);
+  assert.equal(corrupt.pairs[0].match, null);
+  const records = parityScores({ cases: [fmOk, fmBad, isBad] }, { git });
+  assert.ok(records.some(r => r.check === "parity.find-moments" && r.metric === "web:cli.score_diff"));
+  assert.ok(records.some(r => r.check === "parity.identify-speakers" && r.metric === "web:cli.timing_diff_ms"));
+});
+
+test("compare: stereo WAV duration_diff_ms divides by channels as well as sample rate", async () => {
+  const { encodeStereoWav } = await import("../src/tools/remove-music/core.js");
+  const wav = frames => Buffer.from(encodeStereoWav(new Float32Array(frames).fill(0.1), new Float32Array(frames).fill(0.1), 44100));
+  const diff = await fieldDiff(
+    { type: "wav", sha: "a", bytes: wav(44100) },
+    { type: "wav", sha: "b", bytes: wav(44101) },
+  );
+  assert.equal(diff.rate_equal, 1);
+  assert.ok(Math.abs(diff.duration_diff_ms - 1000 / 44100) < 1e-9);
+});
+
+test("output validators for find-moments, identify-speakers and remove-music catch broken files and bad receipts", async () => {
+  const { encodeStereoWav } = await import("../src/tools/remove-music/core.js");
+  const dir = tmp();
+
+  const fmFile = join(dir, "fm.json");
+  const fmBytes = Buffer.from(JSON.stringify({
+    tool: "find-moments", mode: "highlights", durationSec: 9, sampledFrames: 9,
+    moments: [{ rank: 1, start: 4.5, end: 8.5, peakSec: 6.5, score: 1.2, confidence: "medium", reason: "Scene shift" }],
+  }));
+  writeFileSync(fmFile, fmBytes);
+  assert.deepEqual(await findMomentsProblems(fmFile, { tool: "find-moments", bytes: fmBytes.length, sha256: sha256(fmBytes), indexCached: false }), []);
+  assert.ok((await findMomentsProblems(fmFile, { tool: "find-moments", bytes: 1, sha256: "0", indexCached: true })).length >= 3);
+
+  const isFile = join(dir, "is.json");
+  const isBytes = Buffer.from(JSON.stringify({
+    durationSec: 4.7, speakerCount: 1,
+    speakers: [{ id: "speaker_1", label: "Speaker 1" }],
+    turns: [{ id: "turn_1", speakerId: "speaker_1", start: 0.2, end: 2.0 }],
+  }));
+  writeFileSync(isFile, isBytes);
+  assert.deepEqual(await identifySpeakersProblems(isFile, { tool: "identify-speakers", bytes: isBytes.length, sha256: sha256(isBytes) }), []);
+  writeFileSync(isFile, JSON.stringify({ durationSec: 4.7, speakerCount: 2, speakers: [{ id: "speaker_1" }], turns: [] }));
+  assert.ok((await identifySpeakersProblems(isFile)).length >= 2);
+
+  const rmFile = join(dir, "rm.wav");
+  const l = Float32Array.from({ length: 88200 }, (_, i) => 0.2 * Math.sin(i / 20));
+  const rmBytes = Buffer.from(encodeStereoWav(l, l, 44100));
+  writeFileSync(rmFile, rmBytes);
+  assert.deepEqual(await removeMusicProblems(rmFile, { tool: "remove-music", bytes: rmBytes.length, sha256: sha256(rmBytes), sampleRate: 44100, channels: 2 }), []);
+  writeFileSync(rmFile, Buffer.from(encodeStereoWav(new Float32Array(88200), new Float32Array(88200), 44100)));
+  assert.match((await removeMusicProblems(rmFile)).join("; "), /silent/);
+});
+
+test("remove-music parity input uses a pinned saved external WAV and fails closed when missing or altered", async (t) => {
+  const inputsSrc = readFileSync(new URL("../scripts/parity/inputs.mjs", import.meta.url), "utf8");
+  assert.ok(!inputsSrc.includes("synthesizeMusicBedStereo"), "parity inputs.mjs must not synthesize music");
+
+  const pin = PINNED_EXTERNAL_INPUTS["remove-music.wav"];
+  assert.equal(pin.env, "TOOLDRAWER_PARITY_MEDIA_DIR");
+  assert.equal(pin.filename, "remove-music-44k.wav");
+  assert.match(pin.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(pin.bytes, 882044);
+  assert.equal(pin.sampleRate, 44100);
+  assert.equal(pin.channels, 2);
+
+  // Missing env var fails closed.
+  await assert.rejects(
+    resolvePinnedExternalInput("remove-music.wav", { env: {} }),
+    /Missing required external parity fixture for remove-music\.wav/,
+  );
+
+  // Missing file in configured directory fails closed.
+  const mediaDir = tmp();
+  t.after(() => {
+    rmSync(mediaDir, { recursive: true, force: true });
+  });
+  await assert.rejects(
+    resolvePinnedExternalInput("remove-music.wav", { env: { TOOLDRAWER_PARITY_MEDIA_DIR: mediaDir } }),
+    /Missing pinned parity fixture remove-music-44k\.wav/,
+  );
+
+  // Wrong byte length and wrong SHA-256 fail closed.
+  const badPath = join(mediaDir, "remove-music-44k.wav");
+  writeFileSync(badPath, Buffer.from("short"));
+  await assert.rejects(
+    resolvePinnedExternalInput("remove-music.wav", { env: { TOOLDRAWER_PARITY_MEDIA_DIR: mediaDir } }),
+    /Byte length mismatch/,
+  );
+
+  writeFileSync(badPath, Buffer.alloc(pin.bytes));
+  await assert.rejects(
+    buildInputs(["remove-music.wav"], mediaDir, { env: { TOOLDRAWER_PARITY_MEDIA_DIR: mediaDir } }),
+    /SHA-256 mismatch/,
+  );
+  assert.ok(!existsSync(join(mediaDir, "remove-music.wav")));
 });

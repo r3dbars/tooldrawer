@@ -2,11 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { VERSION } from "../src/version.js";
 import { VERSION as PACKAGE_VERSION } from "../packages/tooldrawer/src/version.mjs";
 import { diagnostics } from "../src/tools/capabilities.js";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const json = (file) => JSON.parse(readFileSync(join(root, file), "utf8"));
 const version = json("package.json").version;
 
@@ -37,7 +38,7 @@ test("source code never hard-codes the release version", () => {
     if (entry.isDirectory()) return walk(file);
     return /\.m?js$/.test(entry.name) && !entry.name.includes(".generated.") ? [file] : [];
   });
-  const found = [...walk("src"), ...walk("packages/tooldrawer/src")]
+  const found = [...walk("src/"), ...walk("packages/tooldrawer/src")]
     .filter((file) => readFileSync(join(root, file), "utf8").split("\n")
       .some((line) => line.includes(literal) && !line.trimEnd().endsWith("// minimum release")));
   assert.deepEqual(found, [], "import the version from src/version.js or packages/tooldrawer/src/version.mjs instead");

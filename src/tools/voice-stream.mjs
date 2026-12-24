@@ -1,13 +1,12 @@
 import { reportError } from "../ui/metrics.js";
-
-const REPORTED=Symbol.for("td.reported");
+import { markReported } from "../telemetry/reported.js";
 
 // Best effort. Never throws into the audio path.
 function report(error,code,name){
   try{
     if(code&&!(error instanceof Error))error=Object.assign(new Error(error),{code},name?{name}:{});
     reportError("playback",error,{tool:"voice"});
-    if(error&&typeof error==="object")error[REPORTED]=true;
+    markReported(error);
   }catch{}
 }
 

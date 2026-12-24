@@ -24,7 +24,7 @@ const panel = () => noteToolResult(tagReply(new Response("{}"), { structuredCont
 const data = (sc) => noteToolResult(tagReply(new Response("{}"), { structuredContent: sc }), TOOL_RESULT_DATA);
 const rpcError = (code, reason) => tagReply(new Response("{}"), null, code, reason);
 
-async function run(entries, { env: e = env, headers = {} } = {}) {
+async function run(entries, { env: e = env, headers = {}, list = tools, from = server } = {}) {
   const bodies = [];
   const pending = [];
   const realFetch = globalThis.fetch;
@@ -32,7 +32,7 @@ async function run(entries, { env: e = env, headers = {} } = {}) {
   try {
     const request = new Request("https://tooldrawer.test/mcp", { method: "POST", headers });
     const body = entries.length === 1 ? entries[0][0] : entries.map(([m]) => m);
-    const a = await mcpAnalytics(e, { waitUntil: (p) => pending.push(p) }, request, body, tools, server);
+    const a = await mcpAnalytics(e, { waitUntil: (p) => pending.push(p) }, request, body, list, from);
     for (const [msg, response, elapsed = 3, thrown] of entries) a.record(msg, response, elapsed, crypto.randomUUID(), thrown);
     a.flush();
     await Promise.all(pending);
@@ -110,18 +110,21 @@ test("JSON-RPC errors carry a bounded name, code and JSON-RPC code, never the me
 test("thrown exceptions record err_name and err_code but no message", async () => {
   const thrown = new TypeError("Cannot read properties of undefined (reading '" + CANARY + "') timed out");
   const odd = Object.assign(new Error(CANARY), { name: CANARY });
+  const unreadable = { get name() { throw new Error(CANARY); } };
   const { raw, events } = await run([
     [call(1, "read_aloud", { text: "hello" }), undefined, 4, thrown],
     [call(2, "read_aloud", { text: "hello" }), undefined, 4, odd],
+    [call(3, "read_aloud", { text: "hello" }), undefined, 4, unreadable],
   ]);
   assert.ok(!raw.includes(CANARY));
   assert.ok(!raw.includes("Cannot read"));
-  const [a, b] = events.map((e) => e.properties);
+  const [a, b, c] = events.map((e) => e.properties);
   assert.deepEqual([a.outcome, a.outcome_category, a.err_name, a.err_code, a.jsonrpc_code], ["exception", "exception", "TypeError", "timeout", -32603]);
   assert.equal(a.http_status, 500);
   assert.equal(a.$mcp_is_error, true);
   assert.ok(ERROR_NAMES.includes(b.err_name) && ERROR_CODES.includes(b.err_code));
   assert.equal(b.err_name, "Error");
+  assert.deepEqual([c?.err_name, c?.err_code], ["other", "unknown"], "a value that throws when it is read still makes a report");
 });
 
 test("latency and result shape are present on successful calls", async () => {
@@ -168,6 +171,16 @@ test("HTTP client family is a fixed label", () => {
     ["python-httpx/0.27", "python"], ["curl/8.4.0", "curl"], ["Mozilla/5.0 " + CANARY, "other"], [null, "other"], ["", "other"],
   ];
   for (const [ua, family] of cases) assert.equal(httpClientFamily(ua), family, String(ua));
+});
+
+test("a server with no name and a tool with no input schema still send whole events", async () => {
+  const nameless = await run([[{ jsonrpc: "2.0", id: 1, method: "tools/list" }, panel()]], { from: {} });
+  assert.deepEqual(nameless.events.map((e) => e.event), ["$mcp_tools_list"]);
+  const bare = await run([[call(1, "bare", { text: CANARY }), panel()]], { list: [{ name: "bare" }] });
+  assert.ok(!bare.raw.includes(CANARY));
+  assert.equal(bare.events.length, 1);
+  const p = bare.events[0].properties;
+  assert.deepEqual([p.$mcp_tool_name, p.arg_count, p.known_arg_count, p.unknown_arg_count], ["bare", 1, 0, 1]);
 });
 
 test("batches stay at 50 events per PostHog request and probes stay suppressed", async () => {

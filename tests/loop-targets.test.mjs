@@ -1,14 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TARGETS, KINDS, validateTargets, validateTarget, commandRefs, targetScores, headroom, rankTargets,
-  formatRanking, measureTargets, withHeavySlot, targetProgress, main } from "../scripts/loop/targets.mjs";
+  formatRanking, measureTargets, targetProgress, main } from "../scripts/loop/targets.mjs";
 import { pageAssets, staticImports, measurePage, pageScores, gzipBytes, assetsBinding, workerFetcher } from "../scripts/loop/page-bytes.mjs";
-import { fromMcpPerf, DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
+import { fromMcpPerf, discoveryPrefix } from "../scripts/loop/collect.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
-import { SHIPPED } from "../scripts/bench/tool-metrics.mjs";
+import { GROUPS } from "../scripts/bench/tool-metrics.mjs";
+import { unmappedThresholds } from "../scripts/bench/metric-bar.mjs";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const runSource = readFileSync("scripts/bench/run.mjs", "utf8");
@@ -37,7 +38,7 @@ test("catalog: every command, file and scope path exists", () => {
     const task = /bench:models -- --run --shipped ([a-z-]+)/.exec(t.score)?.[1];
     if (t.score.includes("bench:models")) {
       assert.ok(task, `${t.id}: bench command must use --run --shipped <task>`);
-      assert.match(runSource, RegExp(`"?${task}"?: \\["${SHIPPED[task]}"`), `${t.id}: unknown bench task ${task}`);
+      assert.ok(GROUPS[task], `${t.id}: unknown bench task ${task}`);
       assert.equal(t.check, "bench." + task, `${t.id}: check must be the shipped bench check`);
       assert.ok(t.heavy, `${t.id}: bench runs are heavy`);
     }
@@ -47,7 +48,7 @@ test("catalog: every command, file and scope path exists", () => {
 
 test("catalog: metric names match what the scorers write", () => {
   // Discovery: per-tool rates from tests/discovery-bench.mjs, with the set's prefix.
-  const prefixes = Object.values(DISCOVERY_PREFIX);
+  const prefixes = Object.keys(DISCOVERY_SETS).map(discoveryPrefix);
   for (const t of TARGETS.filter(t => t.check === "discovery")) {
     assert.ok(prefixes.some(p => RegExp(`^${p}top[13]_rate$`).test(t.metric)), t.id);
   }
@@ -62,9 +63,10 @@ test("catalog: metric names match what the scorers write", () => {
     app: { "app|voice": { "1x": { fcpMs: 1, readyMs: 2, longTaskMs: 0 } } } };
   const mcp = fromMcpPerf(report).map(r => `${r.tool ?? "-"}|${r.metric}`);
   for (const t of TARGETS.filter(t => t.check === "mcp-perf")) assert.ok(mcp.includes(`${t.tool ?? "-"}|${t.metric}`), t.id);
-  // Bench: the shipped task's thresholds and quality names (scripts/bench/scores.mjs).
+  // Bench: a metric scripts/bench/scores.mjs writes for the task, better in the same direction.
   for (const t of TARGETS.filter(t => t.check.startsWith("bench."))) {
-    assert.match(t.metric, /^(face_recall|cell_f1\.[a-z]+|word_mean_ms\.[a-z0-9]+|wer_hard|chrf\.[a-z]+|empty_cues|repeat_ms|pair_f1\.[a-z]+|speaker_accuracy\.[a-z0-9-]+|top1_related\.[a-z-]+)$/, t.id);
+    const gate = { op: t.better === "lower" ? "<=" : ">=", value: t.goal };
+    assert.deepEqual(unmappedThresholds({ thresholds: { [t.check.slice("bench.".length)]: { [t.metric]: gate } } }), [], t.id);
   }
 });
 
@@ -145,6 +147,9 @@ test("targetProgress: improved only past the run-to-run spread, else the budget"
   // One run each side: the budget tolerance (10% for ms) decides.
   assert.equal(progress([at(100)], [at(95)]).verdict, "unchanged");
   assert.equal(progress([at(100)], [at(80)]).verdict, "improved");
+  // A budget past 100% can still see a tool get faster: a third of the time is three times the speed.
+  const wide = ms => targetProgress(target, [at(100)], [at(ms)], { budgets: [{ unit: "ms", rel: 1.9 }] }).verdict;
+  assert.deepEqual([33, 36, 280, 300].map(wide), ["improved", "unchanged", "unchanged", "worse"]);
   // An exact metric (bytes, quality) moves on any change when both sides repeat exactly.
   const q = T("q", {});
   const r = (v) => rec({ check: "c.q", tool: "voice", metric: "m", value: v });
@@ -167,22 +172,6 @@ test("measureTargets runs each command once per repeat, cheap first, heavy in on
   assert.equal(slots.length, 0);
   assert.equal(runs.length, 6);
   assert.deepEqual(errors, { h2: 2 });
-});
-
-test("withHeavySlot takes a free slot, records its owner and gives it back", async () => {
-  const home = mkdtempSync(join(tmpdir(), "loop-targets-"));
-  mkdirSync(join(home, "locks", "slot-1"), { recursive: true });
-  mkdirSync(join(home, "locks", "slot-2"));
-  let seen;
-  const n = await withHeavySlot("test owner", (slot) => {
-    seen = readFileSync(join(home, "locks", "slot-" + slot, "owner"), "utf8");
-    return slot;
-  }, { home, shared: false, log: () => {} });
-  assert.equal(n, 3);
-  assert.match(seen, /^test owner pid \d+ host \S+ started \d{4}-/);
-  assert.deepEqual(readdirSync(join(home, "locks")).sort(), ["slot-1", "slot-2"]);
-  mkdirSync(join(home, "locks", "slot-3"));
-  await assert.rejects(withHeavySlot("x", () => 1, { home, shared: false, pollMs: 5, timeoutMs: 20, log: () => {} }), /No heavy-job slot/);
 });
 
 test("page-bytes: first-load assets, static imports only, each asset once", async () => {

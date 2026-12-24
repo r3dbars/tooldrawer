@@ -1,9 +1,12 @@
-// Run from the repository root with node scripts/render-brand.mjs.
 // Use the shared vector artwork for the app icons and the static share card.
+// Run from the repository root with node scripts/render-brand.mjs and Chrome installed.
 import { execFileSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { appIconSvg, appIconDarkSvg, iconBackground, purple, cream, wordmarkSvg, tagline } from "../src/brand.js";
+import { readArgs } from "./args.mjs";
+
+readArgs(null, import.meta);
 
 function wrapPngAsIco(png, size) {
   const header = Buffer.alloc(22);
@@ -58,8 +61,7 @@ try {
   writeFileSync("public/favicon.ico", wrapPngAsIco(await renderPng(32, appIconSvg, false), 32));
 
   const font = readFileSync("public/fonts/inter.woff2").toString("base64");
-  // Use the same drawing function as the website, frozen at the open pose.
-  const script = execFileSync("bun", ["build", "src/ui/intro-drawer.js", "--target=browser", "--minify"]);
+  const script = execFileSync("bun", ["build", "scripts/brand-drawer.mjs", "--target=browser", "--minify"]);
   await page.setContent(`<!doctype html><meta charset="utf-8"><style>
     @font-face{font-family:Inter;src:url(data:font/woff2;base64,${font});font-weight:100 900}
     body{margin:0;text-align:center;color:${cream};background:${purple};overflow:hidden}
@@ -71,9 +73,9 @@ try {
   <p>${tagline}</p>
   <canvas></canvas>`);
   await page.evaluate(async url => {
-    const { createDrawer } = await import(url);
-    const draw = createDrawer(document.querySelector("canvas").getContext("2d"), 855);
-    draw({ size: 4.33, open: 1, stem: 0, compact: 0, time: 1334, waveTime: 1180, angle: 1, flat: 0 });
+    const { drawBrandDrawer } = await import(url);
+    const draw = drawBrandDrawer(document.querySelector("canvas").getContext("2d"), 855);
+    draw({ size: 4.33, open: 1, stem: 0, time: 1334, angle: 1, flat: 0 });
     await document.fonts.ready;
   }, "data:text/javascript;base64," + script.toString("base64"));
   await page.screenshot({ path: "public/art/minimal/share.jpg", type: "jpeg", quality: 85 });

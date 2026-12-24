@@ -2,10 +2,13 @@
 // the whole file in memory, so a long recording works on a small machine.
 import {
   Input, BlobSource, MP4, QTFF, MATROSKA, WEBM, AudioSampleSink, VideoSampleSink, EncodedPacketSink, AudioSample, AudioSampleSource,
-  VideoSample, VideoSampleSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget, canEncodeAudio, canEncodeVideo,
+  VideoSample, VideoSampleSource, Output, Mp4OutputFormat, WebMOutputFormat, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { keptLength, tidyRanges } from "./cuts.js";
 import { checkWhole } from "./cut-short.js";
+import { scratchFolder } from "./scratch.js";
+import { splitScenes } from "./split-scenes.js";
+import { VIDEO_FOLDER } from "./support.js";
 
 // FADE hides the click at each join. JITTER is how far a timestamp may stray
 // from the sample count before it means a real gap. Over a cut shorter than
@@ -17,15 +20,15 @@ const FORMATS = [MP4, QTFF, MATROSKA, WEBM];
 // `code` is one of the fixed labels in src/telemetry/vocab.js.
 const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
 
-async function open(file) {
+async function open(file, { allowSilent = false } = {}) {
   await checkWhole(file);
   const input = new Input({ source: new BlobSource(file), formats: FORMATS });
   const unreadable = cause => { throw plain("This file could not be opened. Try an MP4, MOV or WebM video.", "unsupported_format", cause); };
   try {
     const [video, audio] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]).catch(unreadable);
     if (!video) throw plain("There is no picture in this file. Choose a video.", "unsupported_format");
-    if (!audio) throw plain("This video has no sound, so there are no words to edit.", "empty_input");
-    if (!await audio.canDecode()) throw plain("This browser cannot read the sound in this video. Try an MP4 copy.", "unsupported_format");
+    if (!audio && !allowSilent) throw plain("This video has no sound, so there are no words to edit.", "empty_input");
+    if (audio && !await audio.canDecode()) throw plain("This browser cannot read the sound in this video. Try an MP4 copy.", "unsupported_format");
     const length = await input.computeDuration().catch(unreadable);
     if (!(length > 0 && length < Infinity)) unreadable();
     return { input, video, audio, length };
@@ -37,19 +40,19 @@ async function open(file) {
 
 // Also checks that this browser can read the picture and save the result, so
 // nobody waits through the analysis for a video that could never be saved.
-export async function openVideo(file) {
-  const opened = await open(file);
+export async function openVideo(file, options) {
+  const opened = await open(file, options);
   try {
     if (!await opened.video.canDecode()) throw plain("This browser cannot read the picture in this video. Try an MP4 copy.", "unsupported_format");
-    const shape = await soundShape(opened.audio);
-    return { ...opened, shape, format: await saveFormat(opened.video, shape) };
+    const shape = opened.audio ? await soundShape(opened.audio) : null;
+    return { ...opened, shape, format: await saveFormat(opened.video, shape, options?.preferSoftware) };
   } catch (error) {
     opened.input.dispose();
     throw error;
   }
 }
 
-function planesOf(sample) {
+export function planesOf(sample) {
   return Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
     const plane = new Float32Array(sample.numberOfFrames);
     sample.copyTo(plane, { planeIndex, format: "f32-planar" });
@@ -63,7 +66,7 @@ function monoOf(sample) {
 }
 // Surround sound keeps its center channel, which is where the voice usually is.
 // Order: left, right, center, bass, then the surrounds. Four channels have no center.
-function mixTo(channels, planes) {
+export function mixTo(channels, planes) {
   if (planes.length === channels) return planes;
   if (planes.length < channels) return [planes[0], planes[0]];
   if (channels === 1) return [planes[0].map((_, i) => planes.reduce((sum, plane) => sum + plane[i], 0) / planes.length)];
@@ -78,7 +81,7 @@ function mixTo(channels, planes) {
 // Decoded sound carrying the file's own clock. Browsers may close small gaps in
 // AAC, which adds up to seconds of drift over a long recording. Each packet
 // decodes to one block, so take the time from the packet.
-async function* timedSamples(track, from, to) {
+export async function* timedSamples(track, from, to) {
   const samples = new AudioSampleSink(track).samples(from, to);
   if (await track.getCodec() !== "aac") {
     yield* samples;
@@ -188,7 +191,8 @@ async function soundShape(audio) {
 // MP4 where the browser can make one, WebM where it cannot. H.264 needs even
 // sides and browsers only make AAC at 44.1 or 48 kHz, so convert to fit. A
 // picture too large for this device's encoder is made smaller, not refused.
-async function saveFormat(video, { rate, channels }) {
+async function saveFormat(video, shape, preferSoftware) {
+  const { rate, channels } = shape ?? {};
   const [codedWidth, codedHeight, squareWidth, squareHeight, rotation, flip, codec, hdr, stats] = await Promise.all([
     video.getCodedWidth(), video.getCodedHeight(), video.getSquarePixelWidth(), video.getSquarePixelHeight(), video.getRotation(),
     video.getFlip(), video.getCodec(), video.hasHighDynamicRange(), video.computePacketStats(200),
@@ -201,8 +205,8 @@ async function saveFormat(video, { rate, channels }) {
   const soundAt = sampleRate => sampleRate !== rate && { sound: { sampleRate } };
 
   let aac;
-  for (const sampleRate of new Set([rate, 48000])) if (!aac && await canHear("aac", sampleRate)) aac = sampleRate;
-  if (aac) {
+  if (shape) for (const sampleRate of new Set([rate, 48000])) if (!aac && await canHear("aac", sampleRate)) aac = sampleRate;
+  if (!shape || aac) {
     const long = Math.max(squareWidth, squareHeight);
     for (const side of [long, 1920, 1280]) {
       if (side > long) continue;
@@ -211,10 +215,15 @@ async function saveFormat(video, { rate, channels }) {
       const drawn = smaller || hdr || codedWidth % 2 || codedHeight % 2;
       const width = drawn ? even(squareWidth * scale) : codedWidth, height = drawn ? even(squareHeight * scale) : codedHeight;
       const bitrate = bitrateFor(width, height, scale);
-      if (await canEncodeVideo("avc", { width, height, bitrate })) return {
-        mp4: true, video: "avc", audio: "aac", bitrate, turn: { rotation, flip },
+      // Chrome's hardware H.264 encoder can quantize identical frames differently
+      // between saves. Keep the same resolution if only the default encoder works.
+      const config = { width, height, bitrate };
+      const software = preferSoftware && await canEncodeVideo("avc", { ...config, hardwareAcceleration: "prefer-software" });
+      if (software || await canEncodeVideo("avc", config)) return {
+        ...software && { hardwareAcceleration: "prefer-software" },
+        mp4: true, video: "avc", bitrate, turn: { rotation, flip },
         ...drawn && { picture: smaller ? { width, height } : { force: true } },
-        ...soundAt(aac),
+        ...shape && { audio: "aac", ...soundAt(aac) },
       };
     }
   }
@@ -222,85 +231,24 @@ async function saveFormat(video, { rate, channels }) {
   const turned = rotation !== 0 || flip, drawn = turned || hdr, sideways = rotation % 180 !== 0;
   const size = drawn ? [even(squareWidth), even(squareHeight)] : [codedWidth, codedHeight], [width, height] = sideways ? size.reverse() : size;
   const bitrate = bitrateFor(width, height);
-  for (const codec of ["vp9", "vp8"]) if (await canEncodeVideo(codec, { width, height, bitrate }) && await canHear("opus", 48000))
-    return { mp4: false, video: codec, audio: "opus", bitrate, ...drawn && { picture: { force: true } }, ...soundAt(48000) };
+  for (const codec of ["vp9", "vp8"]) if (await canEncodeVideo(codec, { width, height, bitrate }) && (!shape || await canHear("opus", 48000)))
+    return { mp4: false, video: codec, bitrate, ...drawn && { picture: { force: true } }, ...shape && { audio: "opus", ...soundAt(48000) } };
   throw plain("This browser cannot save video. Use Chrome on a computer.", "not_supported");
 }
-const soundRate = channels => channels > 1 ? 192e3 : 128e3;
+export const soundRate = channels => channels > 1 ? 192e3 : 128e3;
 
-// ---- Where the new file is written ----
-// A file in the browser's private storage, so a long export never sits in
-// memory. Each has its own name and a lock this page holds while the file is
-// still wanted. Whatever a closed or crashed page left behind has no lock.
-const FOLDER = "edited-videos", DAY = 864e5, holds = new Map();
-const folder = async create => (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER, { create });
-const lockName = name => FOLDER + "/" + name;
-const hold = name => new Promise(ready => {
-  if (!navigator.locks) return ready();
-  navigator.locks.request(lockName(name), () => {
-    ready();
-    return new Promise(free => holds.set(name, free));
-  }).catch(ready);
-});
+const files = scratchFolder(VIDEO_FOLDER);
+export const clearSaved = files.clear;
 
-// With the `scratch` name of a finished export, deletes that file: call it once
-// the video is no longer needed. Without one, deletes what other visits left.
-export async function clearSaved(name) {
-  try {
-    const place = await folder(false);
-    if (name) {
-      holds.get(name)?.();
-      holds.delete(name);
-      return await place.removeEntry(name);
-    }
-    for await (const [old, handle] of place.entries()) {
-      // Exports take the lock before creating their unique file. Query after
-      // seeing the entry so a concurrent save in another tab is protected.
-      const wanted = navigator.locks
-        ? (await navigator.locks.query()).held.some(lock => lock.name === lockName(old))
-        : Date.now() - (await handle.getFile()).lastModified < DAY;
-      if (!wanted) await place.removeEntry(old).catch(() => {});
-    }
-  } catch { /* No storage here, or nothing in it. */ }
-}
-
-// A download may still be reading the file on pagehide. Let the browser
-// release locks at unload and the next visit sweep any leftover exports.
-async function scratch() {
-  let name;
-  try {
-    const place = await folder(true);
-    name = crypto.randomUUID();
-    await hold(name);
-    const handle = await place.getFileHandle(name, { create: true }), writer = await handle.createWritable();
-    return {
-      name,
-      target: new StreamTarget(new WritableStream({
-        write: chunk => writer.write({ type: "write", data: chunk.data, position: chunk.position }),
-        close: () => writer.close(),
-        abort: () => writer.abort().catch(() => {}),
-      }), { chunked: true }),
-      result: async type => new Blob([await handle.getFile()], { type }),
-      async discard() {
-        await writer.abort().catch(() => {});
-        await clearSaved(name);
-      },
-    };
-  } catch {
-    if (name) await clearSaved(name);
-    const target = new BufferTarget();
-    return { name: null, target, result: async type => new Blob([target.buffer], { type }), async discard() {} };
-  }
-}
-
-// Reopens the finished file. A save only counts if it holds both tracks at the
+// Reopens the finished file. A save only counts if it holds the original tracks at the
 // length the cuts add up to.
-async function checkSaved(blob, total) {
+async function checkSaved(blob, total, hasAudio) {
   const input = new Input({ source: new BlobSource(blob), formats: FORMATS });
   let cause;
   try {
     const tracks = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
-    const lengths = await Promise.all(tracks.map(track => track?.computeDuration() ?? 0));
+    if (!tracks[0] || Boolean(tracks[1]) !== hasAudio) throw new Error("Unexpected saved tracks");
+    const lengths = await Promise.all(tracks.filter(Boolean).map(track => track.computeDuration()));
     if (lengths.every(length => Math.abs(length - total) < 0.15)) return;
     cause = new Error("Expected " + total + " s, saved " + lengths.join(" and "));
   } catch (error) {
@@ -331,7 +279,7 @@ export function planReads(ranges, nearby = NEARBY) {
 // stored file behind the blob, or is null when the blob is in memory.
 export async function exportVideo(file, kept, { onProgress = () => {}, signal, overlay } = {}) {
   signal?.throwIfAborted();
-  const { input, video, audio, length, shape: { rate, channels }, format } = await openVideo(file);
+  const { input, video, audio, length, shape, format } = await openVideo(file, { allowSilent: Boolean(overlay), preferSoftware: !overlay });
   // One track failing, or a cancel, stops the other. Closing the input wakes a
   // loop that is waiting for its next frame.
   const stop = new AbortController(), halt = reason => {
@@ -346,7 +294,7 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
     const ranges = tidyRanges(kept, length), total = keptLength(ranges), runs = planReads(ranges);
     if (!ranges.length) throw plain("Nothing is left to save. Put some words back.", "empty_input");
     await clearSaved();
-    store = await scratch();
+    store = await files.create();
     stop.signal.throwIfAborted();
     output = new Output({ format: format.mp4 ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(), target: store.target });
     // An overlay sees the upright picture, including the source rotation and flip.
@@ -357,22 +305,25 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       const w = format.picture?.width ?? await video.getSquarePixelWidth();
       const h = format.picture?.height ?? await video.getSquarePixelHeight();
       const even = n => Math.max(2, Math.round(n / 2) * 2);
-      canvas = new OffscreenCanvas(even(sideways ? h : w), even(sideways ? w : h)).getContext("2d", { alpha: false });
+      // Every painted frame goes back to the encoder. Prefer a CPU canvas so
+      // accelerated text rasterization cannot change the edges of the words.
+      canvas = new OffscreenCanvas(even(sideways ? h : w), even(sideways ? w : h))
+        .getContext("2d", { alpha: false, willReadFrequently: true });
       if (!canvas) throw plain("Could not draw the captions. Try a smaller video.", "encode_failed");
       format.turn = format.picture = undefined;
     }
     const picture = new VideoSampleSource({
-      codec: format.video, bitrate: format.bitrate, keyFrameInterval: 2,
+      codec: format.video, bitrate: format.bitrate, keyFrameInterval: 2, hardwareAcceleration: format.hardwareAcceleration,
       // A screen or call recording can change size partway through.
       sizeChangeBehavior: format.picture ? "fill" : "contain", ...format.picture && { transform: format.picture },
     });
-    const sound = new AudioSampleSource({ codec: format.audio, bitrate: soundRate(channels), ...format.sound && { transform: format.sound } });
+    const sound = audio && new AudioSampleSource({ codec: format.audio, bitrate: soundRate(shape.channels), ...format.sound && { transform: format.sound } });
     output.addVideoTrack(picture, format.turn);
-    output.addAudioTrack(sound);
+    if (sound) output.addAudioTrack(sound);
     await output.start();
 
     // Two loops, one clock: both place everything by its time in the new video.
-    let seen = 0, heard = 0, told = -1;
+    let seen = 0, heard = sound ? 0 : total, told = -1;
     const report = () => {
       const fraction = Math.min(1, Math.min(seen, heard) / total);
       if (fraction - told < 0.002) return;
@@ -450,6 +401,7 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       picture.close();
     }
     async function sounds() {
+      const { rate, channels } = shape;
       const block = Math.round(rate / 10), planes = Array.from({ length: channels }, () => new Float32Array(block));
       let written = 0, filled = 0;
       const push = async () => {
@@ -519,15 +471,22 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       heard = total;
       sound.close();
     }
-    tasks = [pictures(), sounds()];
+    tasks = [pictures()];
+    if (sound) tasks.push(sounds());
     await Promise.all(tasks);
     stop.signal.throwIfAborted();
     await output.finalize();
     const blob = await store.result(format.mp4 ? "video/mp4" : "video/webm");
-    await checkSaved(blob, total);
+    await checkSaved(blob, total, Boolean(audio));
     stop.signal.throwIfAborted();
     onProgress(1);
-    return { blob, mp4: format.mp4, length: total, scratch: store.name };
+    return {
+      blob,
+      mp4: format.mp4,
+      length: total,
+      scratch: store.name,
+      ...(canvas && { width: canvas.canvas.width, height: canvas.canvas.height }),
+    };
   } catch (error) {
     halt(error);
     if (output && output.state !== "finalized") await output.cancel().catch(() => {});
@@ -612,4 +571,71 @@ export async function protectScenes(file, pieces, signal) {
     input?.dispose();
   }
   signal?.throwIfAborted();
+}
+
+// Portrait videos from Reframe Video carry a dark horizontal divider between
+// stacked speakers. Sample 10 center strips per second so auto captions can
+// center on the seam instead of covering the lower speaker.
+export async function detectSplitScenes(file, signal) {
+  signal?.throwIfAborted();
+  let input;
+  const wake = () => input?.dispose();
+  signal?.addEventListener("abort", wake, { once: true });
+  try {
+    const opened = await open(file, { allowSilent: true });
+    input = opened.input;
+    signal?.throwIfAborted();
+    const { video, length } = opened;
+    if (!await video.canDecode()) return [];
+    const sideways = (await video.getRotation()) % 180 !== 0;
+    const w = await video.getSquarePixelWidth(), h = await video.getSquarePixelHeight();
+    const width = sideways ? h : w, height = sideways ? w : h;
+    if (!(height > width && height >= 320)) return [];
+    const count = Math.floor(length * 10 + 1e-6);
+    if (count < 3) return [];
+    const samples = new Uint8Array(count * 512);
+    const ctx = new OffscreenCanvas(64, 8).getContext("2d", { willReadFrequently: true });
+    if (!ctx) return [];
+    ctx.imageSmoothingQuality = "high";
+    const sink = new VideoSampleSink(video);
+    const luma = new Uint8Array(512);
+    let next = 0, last = null;
+    const fill = (sample, until) => {
+      if (next >= count || next / 10 >= until) return;
+      const dh = sample.displayHeight, dw = sample.displayWidth;
+      sample.draw(ctx, 0, Math.floor((dh - 8) / 2), dw, 8, 0, 0, 64, 8);
+      const rgba = ctx.getImageData(0, 0, 64, 8).data;
+      for (let i = 0, p = 0; i < 512; i++, p += 4) {
+        luma[i] = (77 * rgba[p] + 150 * rgba[p + 1] + 29 * rgba[p + 2] + 128) >> 8;
+      }
+      while (next < count && next / 10 < until) {
+        samples.set(luma, next * 512);
+        next++;
+      }
+    };
+    try {
+      for await (const sample of sink.samples()) {
+        const shown = last;
+        last = sample;
+        try {
+          signal?.throwIfAborted();
+          if (shown) fill(shown, sample.timestamp);
+        } finally {
+          shown?.close();
+        }
+        if (next >= count) break;
+      }
+      signal?.throwIfAborted();
+      if (last && next < count) fill(last, length + 1);
+    } finally {
+      last?.close();
+    }
+    return splitScenes(samples.subarray(0, next * 512), length);
+  } catch {
+    signal?.throwIfAborted();
+    return [];
+  } finally {
+    signal?.removeEventListener("abort", wake);
+    input?.dispose();
+  }
 }

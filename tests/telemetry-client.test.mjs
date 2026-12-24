@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { hostApp, osMajor, isWebview } from "../src/telemetry/host-app.js";
-import { formatEntry, formatSummary } from "../src/ui/diagnostics-view.js";
+import { formatEntry } from "../src/ui/diagnostics-view.js";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
 
 // Area lists fill in separately. Until one has a label, exercise the gate with a
@@ -170,10 +170,17 @@ test("a recovered error does not hide the final failure that follows it inside 2
   assert.deepEqual(errors.map(e => [e.err_code, e.fallback ?? false, e.attempt]), [["fetch_failed", true, 1], ["fetch_failed", false, 2]]);
 });
 
+test("two tools that fail the same way inside 2 s are two reports", async t => {
+  const { m, events } = await page(t, { consent: true, clock: { now: 1000 } });
+  const full = () => Object.assign(new Error("x"), { name: "QuotaExceededError" });
+  for (const tool of ["edit-video", "add-captions", "edit-video"]) m.reportError("export", full(), { tool });
+  assert.deepEqual(events().filter(e => e.event === "error").map(e => e.tool), ["edit-video", "add-captions"]);
+});
+
 test("modelTimer reports per-stage and cumulative timings and ignores marks after the end", async t => {
   const clock = { now: 0 };
   const { m, events } = await page(t, { consent: true, clock });
-  const timer = m.modelTimer("kokoro_compact", { backend: "webgpu", attempt: 1 });
+  const timer = m.modelTimer("kokoro", { backend: "webgpu", attempt: 1 });
   const at = (ms, stage, extra) => { clock.now = ms; timer.mark(stage, extra); };
   at(10, "start");
   at(20, "fetch_start");
@@ -198,24 +205,24 @@ test("modelTimer reports per-stage and cumulative timings and ignores marks afte
   assert.equal(by.ready.session_ms, 500);
   assert.equal(by.ready.load_ms, 1500);
   assert.equal(by.first_infer.first_infer_ms, 200);
-  assert.ok(loads.every(e => e.model_id === "kokoro_compact" && e.backend === "webgpu" && e.attempt === 1));
+  assert.ok(loads.every(e => e.model_id === "kokoro" && e.backend === "webgpu" && e.attempt === 1));
   assert.equal(events().filter(e => e.event === "error").length, 0);
 
   clock.now = 2000;
-  const failing = m.modelTimer("whisper", { backend: "wasm" });
+  const failing = m.modelTimer("moonshine", { backend: "wasm" });
   failing.mark("fetch_start");
   clock.now = 2300;
   failing.fail(Object.assign(new Error("HTTP 503"), { status: 503 }));
   failing.fail(new Error("again"));
   failing.mark("ready");
   const sent = events();
-  const failed = sent.filter(e => e.event === "model_load" && e.model_id === "whisper" && e.action === "failed");
+  const failed = sent.filter(e => e.event === "model_load" && e.model_id === "moonshine" && e.action === "failed");
   assert.equal(failed.length, 1);
   assert.equal(failed[0].err_code, "http_503");
   assert.equal(failed[0].load_ms, 300);
   const error = sent.find(e => e.event === "error");
   assert.equal(error.action, "model_fetch");
-  assert.equal(error.model_id, "whisper");
+  assert.equal(error.model_id, "moonshine");
   assert.equal(error.status, 503);
   assert.ok(sent.every(validEvent));
 });
@@ -285,9 +292,9 @@ test("basic panel diagnostics send errors, model loads and panel events but neve
   assert.equal(local.fields.err_msg, "Load failed", "the local log keeps the message");
 });
 
-// 14 of 39 real card runs once arrived with no host_app: all from five card builds
-// of 2026-12-17 whose basic events carried no device fields. Every basic run event
-// must now name a host_app in every chat host, before and after the host names itself.
+// Card runs once arrived with no host_app, from builds whose basic events carried no
+// device fields. Every basic run event must name a host_app in every chat host, before
+// and after the host names itself.
 test("every basic card run event names a host app in each chat host", async t => {
   const hosts = [
     [{ ua: UA.iosWebview, origin: CLAUDE_ORIGIN }, "Claude", "claude_ios"],
@@ -382,13 +389,12 @@ test("muted script errors from other origins are not reported and leave the cap 
 test("the diagnostics view formats entries as plain text", () => {
   assert.equal(formatEntry({ t: 1500, event: "error", action: "ui", fields: { err_code: "unknown" }, sent: false }),
     "    1.5s local error ui err_code=unknown");
-  assert.equal(formatSummary({ reporting: "off", visit: undefined, debug: false }), "reporting: off\ndebug: false");
 });
 
 test("modelTimer keeps a caller-timed stage, and asset and transfer reach load and error events", async t => {
   const clock = { now: 0 };
   const { m, events } = await page(t, { consent: true, clock });
-  const timer = m.modelTimer("kokoro", { backend: "webgl" });
+  const timer = m.modelTimer("kokoro", { backend: "javascript" });
   clock.now = 10; timer.mark("fetch_start", { asset: "weights", transfer: "stream" });
   clock.now = 20; timer.mark("fetch_done", { ms: 1830.4, asset: "weights", transfer: "smuggled" });
   clock.now = 30; timer.mark("decode_done", { ms: 412 });
@@ -403,22 +409,25 @@ test("modelTimer keeps a caller-timed stage, and asset and transfer reach load a
   assert.equal(by.fetch_done.transfer, undefined, "an unknown transfer label is dropped");
   assert.equal(by.decode_done.ms, 412);
   assert.equal(by.failed.decode_ms, 412);
-  assert.equal(by.failed.backend, "webgl");
+  assert.equal(by.failed.backend, "javascript");
   const error = sent.find(e => e.event === "error");
-  assert.deepEqual([error.asset, error.transfer, error.bytes_mb, error.backend], ["lexicon", "gzip", 3, "webgl"]);
+  assert.deepEqual([error.asset, error.transfer, error.bytes_mb, error.backend], ["lexicon", "gzip", 3, "javascript"]);
 });
 
-test("reportError keeps format and size; panelEvent keeps on; setBackend knows webgl", async t => {
+test("reportError keeps format and size; panelEvent keeps on; setBackend takes any case and any name", async t => {
   const { m, events } = await page(t, { consent: true });
-  m.setBackend("WebGL2");
+  m.setBackend("WebGPU");
   m.reportError("export", new RangeError("Invalid array length"), { format: "audio", bytes_mb: 48.6, name: "Avery.wav" });
+  m.setBackend("WebGL2");
   m.reportError("output", new Error("x"), { format: "spreadsheet" });
   m.panelEvent("ticket", { on: false });
   const sent = events();
   assert.ok(sent.every(validEvent), JSON.stringify(sent.filter(e => !validEvent(e))));
   const exp = sent.find(e => e.event === "error" && e.action === "export");
-  assert.deepEqual([exp.format, exp.bytes_mb, exp.backend, exp.name], ["audio", 49, "webgl", undefined]);
-  assert.equal(sent.find(e => e.action === "output").format, undefined, "an unknown format is dropped");
+  assert.deepEqual([exp.format, exp.bytes_mb, exp.backend, exp.name], ["audio", 49, "webgpu", undefined]);
+  const out = sent.find(e => e.action === "output");
+  assert.equal(out.format, undefined, "an unknown format is dropped");
+  assert.equal(out.backend, "other", "a backend with no label of its own is other");
   assert.equal(sent.find(e => e.event === "panel").on, false);
 });
 
@@ -441,7 +450,7 @@ test("detailed events carry elapsed_ms, and eight of them still fit one 8 KiB ba
   assert.ok(JSON.stringify(errors).length < 8192, "eight full detailed errors fit in 8 KiB");
 });
 
-test("basic card diagnostics keep asset, transfer and on, and clearDiagnostics empties the local log", async t => {
+test("basic card diagnostics keep asset, transfer and on", async t => {
   const { m, events } = await page(t, { embedded: true, ua: UA.iosWebview, origin: CLAUDE_ORIGIN });
   m.connected("Claude", {});
   m.acceptPanelTicket(TICKET);
@@ -456,10 +465,6 @@ test("basic card diagnostics keep asset, transfer and on, and clearDiagnostics e
   assert.deepEqual([error.asset, error.transfer, error.err_msg], ["voice", "native", undefined]);
   assert.equal(sent.find(e => e.event === "panel").on, true);
   assert.ok(m.diagnosticLog().length > 0);
-  m.clearDiagnostics();
-  assert.deepEqual(m.diagnosticLog(), []);
-  m.panelEvent("theme");
-  assert.equal(m.diagnosticLog().length, 1, "the log keeps recording after a clear");
 });
 
 test("review fixes: escaped quotes are scrubbed, host errors never send a message", async t => {

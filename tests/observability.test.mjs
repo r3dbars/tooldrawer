@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { audioControls, eventSchema, collect, forward, observeRpc, tagReply, validEvent, MCP_METHODS, methodLabel, rpcSummary } from "../src/worker/observability.js";
+import { collect, forward, observeRpc, tagReply, MCP_METHODS, methodLabel, rpcSummary } from "../src/worker/observability.js";
+import { audioControls, eventSchema, validEvent } from "../src/worker/event-schema.js";
 
 const site = "https://tooldrawer.app";
 const request = (events, origin = site, method = "POST") =>
@@ -191,7 +192,7 @@ test("every reporting action, category and numeric bound survives the event cont
     for (const action of variants) examples.push({
       ...event, id: crypto.randomUUID(), event: name, action,
       ...(name === "audio_control" && {tool:Object.keys(audioControls).find(id => audioControls[id].includes(action))}),
-      ...(name === "quality" && {check:"sheet_rows",items:1,issues:0}),
+      ...(name === "quality" && {check:"cutout_images",items:1,issues:0}),
       ...(name === "host" && action === "linked" && {surface:"panel",call_id:crypto.randomUUID()}),
     });
   }

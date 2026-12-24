@@ -8,12 +8,13 @@
 // Every file is checked against its pinned SHA-256 before it is kept, whatever its source.
 // `npm run models -- --cache` runs this too.
 import { createHash } from "node:crypto";
-import { constants, createReadStream, createWriteStream, realpathSync } from "node:fs";
+import { constants, createReadStream, createWriteStream } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "../args.mjs";
 import origins from "../../src/tools/edit-video/origins.json" with { type: "json" };
 import clarity from "../../src/tools/edit-video/clarity-origin.json" with { type: "json" };
 import reframe from "../../src/tools/reframe-video/origins.json" with { type: "json" };
@@ -80,11 +81,7 @@ export async function cacheVideoModels({ from = [], dir = QA_MODELS, pins = VIDE
   return count;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2), from = [];
-  while (args.length) {
-    if (args.shift() !== "--from" || !args.length) throw Error("Usage: node scripts/qa/video-models.mjs [--from <folder>]...");
-    from.push(args.shift());
-  }
+if (isMain(import.meta)) {
+  const { from = [] } = readArgs(null, import.meta, { from: { type: "string", multiple: true } });
   console.log("Edit Video models:", await cacheVideoModels({ from }));
 }

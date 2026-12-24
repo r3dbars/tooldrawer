@@ -36,10 +36,15 @@ async function run(answers) {
   return { asked, counts, reasons, result };
 }
 
-test("our gzip copy is enough, and its decoded bytes are counted", async () => {
-  const { asked, counts, reasons, result } = await run({ [GZIP]: body(GOOD) });
+test("our gzip copy is enough, and its decoded bytes are counted honestly", async () => {
+  const { asked, counts, reasons, result } = await run({ [GZIP]: () => new Response(GOOD, { headers: { "content-encoding": "gzip" } }) });
   assert.deepEqual(result, GOOD);
   assert.deepEqual([asked, counts, reasons], [[GZIP], [[5000, true]], []]);
+
+  // If server serves raw bytes on .bin.gz without Content-Encoding, unpacking must be false.
+  const raw = await run({ [GZIP]: body(GOOD) });
+  assert.deepEqual(raw.result, GOOD);
+  assert.deepEqual(raw.counts, [[5000, false]]);
 });
 
 test("any failure moves to the next host and names the first reason once", async t => {

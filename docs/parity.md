@@ -4,7 +4,7 @@ A tool can run in five places: the website, the chat panel (the hosted MCP resou
 
 ## Run it
 
-It starts a local Worker and Chrome, so run it in a heavy-job slot with your own `QA_PORT`:
+It starts a local Worker and Chrome, so run it in a [heavy-job slot](agent-loop.md#heavy-job-slots) with your own `QA_PORT`:
 
 ```sh
 npm run parity -- --port 9371                          # every case on every surface
@@ -13,7 +13,7 @@ npm run parity -- --port 9371 --surfaces cli,local-mcp # no browser
 npm run parity -- --port 9371 --variants second        # only the second cases
 ```
 
-It exits 0 when every pair matches, 1 when a pair differs or a surface saved nothing, and 2 on bad arguments or when they select no case. The report is `dist/parity-<port>/report.json`. Inputs and saved results are deleted at the end unless you pass `--keep`; `--compare-only` then compares a kept run again without running the surfaces, for example after changing a tolerance. `--no-scores` compares without writing records.
+It exits 0 when every pair matches, 1 when a pair differs or a surface saved nothing, and 2 on bad arguments or when they leave no case with two surfaces to compare. The report is `dist/parity-<port>/report.json`. Inputs and saved results are deleted at the end unless you pass `--keep`; `--compare-only` then compares a kept run again without running the surfaces, for example after changing a tolerance. `--no-scores` compares without writing records.
 
 The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the package and the browser both read (`QA_MODEL_CACHE=1` is set when that folder exists). Remove Fillers & Pauses and Reframe Video also need Google Chrome. Their models are about 580 MB and 23 MB.
 
@@ -31,16 +31,23 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-Seven of the eight tools run on all five surfaces (Add Captions runs on the three browser surfaces). Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
+Image Upscaler runs on all five surfaces. The website makes a 4× PNG and the other four surfaces make 3× PNGs. Each must match its own [released reference](#checking-the-photo-tools). Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
-Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that covers exactly its surfaces. `tests/parity.test.mjs` fails when one does not, so a tool that gains a surface needs a case before `npm run check` passes.
+Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that names each of them: in `surfaces` to compare it, or in `leftOut` with the reason it cannot give the same result. `tests/parity.test.mjs` fails when one is missing, so a tool that gains a surface needs a case before `npm run check` passes.
 
-Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. The runner builds the inputs at run time (`scripts/parity/inputs.mjs`) except for one fixed synthetic PNG.
+Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. The runner builds the inputs at run time (`scripts/parity/inputs.mjs`) except for one fixed synthetic PNG and pinned saved audio inputs kept outside Git.
+
+For Remove Background Music, use the saved `remove-music-44k.wav` from the five-second parity probe. [The input loader](../scripts/parity/inputs.mjs) checks its length, SHA-256 and stereo 44.1 kHz PCM format before copying it unchanged. It searches `TOOLDRAWER_PARITY_MEDIA_DIR` first, then `TOOLDRAWER_BENCH_MEDIA_DIR`. A missing or changed recording stops the run.
+
+```sh
+export TOOLDRAWER_PARITY_MEDIA_DIR="$HOME/tooldrawer-lab/next-dec24/4/probe/in"
+QA_PORT=9371 npm run loop:slot -- run --owner parity-audio -- npm run parity -- --port 9371 --tools remove-music --no-scores
+```
 
 There are two sets of cases:
 
 - **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Remove Fillers & Pauses cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay. Reframe Video gets a wide picture of one person at a microphone, left of the middle. Each saved file has to be 720 × 1280, as long as the original, and an undistorted cut of it around that person.
-- **Second cases**, for the three audio tools and Remove Fillers & Pauses. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Remove Fillers & Pauses gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case is marked `pageOnly` and leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
+- **Second cases**, for the three audio tools and Remove Fillers & Pauses. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Remove Fillers & Pauses gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
 
 ## What is compared
 
@@ -106,13 +113,13 @@ On December 21, 2026, on an M5 Mac (macOS, Node 24, Chrome), `QA_PORT` 9377, in 
 | `clean-audio` | exact bytes | `pcm_mae` 1.82e-5 (limit 1.9e-5) |
 | `clean-audio`, second case | exact bytes | `pcm_mae` 1.18e-5 (limit 1.2e-5); one sample longer in Node (limit 0.021 ms) |
 | `cutout` | exact bytes | `pixel_mae` 0.00298, `alpha_iou` 0.99823, `alpha_mae` 0.00130 (limits 0.0031, 0.998, 0.0014) |
-| `upscale` | exact bytes | `pixel_mae` 0.00136 (limit 0.0014) |
+| `upscale` | exact bytes | `pixel_mae` 0.00136 (limit 0.0014), without the website |
 
 The video tools are not in this table. Remove Fillers & Pauses’ cleanup case has not been measured on the CLI and local MCP yet, and Reframe Video's case has run only there, not on the pages. If a pair differs there, find out why before adding a limit.
 
 Why four of the tools are not exact between the browser and Node:
 
-- **Text to Speech.** The website's CPU voice runs Kokoro in the app's own graph engine (`src/tools/kokoro-js`); the package runs the same Q8 model in onnxruntime-node, on a Mac with its [convolutions in float](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path). The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so a take is about 4% longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead. Both split the script into the same sentences, so the pauses fall in the same places.
+- **Text to Speech.** The website's CPU voice runs Kokoro through the npm library kokoro-js in WebAssembly (not `src/tools/kokoro-js`, the engine for chats that block WebAssembly); the package runs the same Q8 model in onnxruntime-node, on a Mac with its [convolutions in float](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path). The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so a take is about 4% longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead. Both split the script into the same sentences, so the pauses fall in the same places.
 - **Clean Up Audio.** The same RNNoise build (same SHA-256) gets the same samples in Chrome and in Node and still returns slightly different output. Our code around it matches, including the plain average of the channels.
 - **Background Remover.** The website resizes the photo to the model's 1024 square, and the mask back, with canvas; the package uses sharp. Only edge pixels differ.
 - **Image Upscaler.** The panels and package share the 3× model. The smooth base under the detail comes from canvas in the browser and a bicubic sharp affine in Node. The website has its own 4× reference.
@@ -128,3 +135,11 @@ On December 21, 2026, on 15 synthesized recordings whose sentence times are know
 Parity is one of the release's required checks (`requiredChecks()` in `scripts/loop/release-scores.mjs`). The candidate needs all three totals from one clean, full run. `npm run score:candidate` runs parity when those totals are missing. Filtered runs and `--compare-only` store totals under `parity.partial` for diagnosis. The run totals (`pairs_matched`, `pairs_mismatched`, `pairs_failed`) are gated, so a pair that stops matching fails the release; the per-tool `parity.<tool>` records stay in history for `npm run score -- compare`.
 
 `npm run score:seed` has a `parity` part that runs the commit's own `npm run parity -- --port <port>`. A commit from before parity has no `scripts/parity/run.mjs`: the seed leaves the part out without failing, and the gate then shows the candidate's parity keys as new, not missing. `tests/release-candidate.test.mjs` covers seeding. `tests/release-scores.test.mjs` verifies that a mismatch in the candidate's first parity run still fails.
+
+## Failed comparisons
+
+Before scratch cleanup, fresh runs save failed cases in `~/.local/share/tooldrawer-loop/parity-failures/`. Each numbered directory holds one case with its input, saved results, default exports, metadata and [offline replay instructions](output-audit.md#reopen-a-failed-comparison). If a surface run fails without an identified case, the runner attempts to preserve the selected cases. A comparison exception preserves the case being read and still throws.
+
+Only known built-in fixtures are archived automatically. Use `--retain-external` only with permission to retain outside media and its derivatives. The pinned Remove Background Music fixture requires this opt-in. As before, `--keep` explicitly keeps **all** scratch media including outside inputs until the port is reused. `--compare-only` does not create archives.
+
+Eight slots hold at most 96 MiB each, including the manifest. The runner logs missing or oversized files and warns when full. It never evicts earlier evidence. Ask the storage owner to move reviewed slots before another run. Successful runs clean up as usual.

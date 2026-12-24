@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
-import { websiteApps } from "../src/website.js";
+import { featured } from "../src/home/parts/bits.mjs";
 import { DESCRIPTION } from "../src/worker/landing.js";
 import { publicAssets } from "./build-output.mjs";
 
@@ -18,9 +18,10 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   assert.match(lede, /Turn a script into a voiceover.*no account.*files stay on your device/);
   assert.ok(html.includes("<title>ToolDrawer | Free AI tools that run on your device</title>"));
   assert.doesNotMatch(html, /data:(?:audio|font)|asset:|file:\/\//);
-  for (const [id] of Object.entries(websiteApps)) {
-    assert.ok(html.split('id="tools"')[1].split("</section>")[0].includes('href="/' + id + '"'));
-  }
+  const opening = html.split('id="tools"')[1].split("</section>")[0];
+  assert.deepEqual([...opening.matchAll(/href="\/([^"]+)"/g)].map(m => m[1]),
+    [...featured.map(tool => tool.path), "tools"]);
+  assert.match(opening, /href="\/tools">View all tools/);
   assert.equal(DESCRIPTION, "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup, image upscaling and video editing. No account needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + DESCRIPTION + '">'), tag);
@@ -39,7 +40,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
     ["mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback", "Feedback"],
   ]);
   assert.deepEqual([...html.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
-    ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"]);
+    ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
   assert.equal(hero.includes("No ToolDrawer account needed"), false);
 });
 
@@ -48,7 +49,7 @@ test("addresses of the retired homepages show today's homepage or a useful page"
   for (const query of ["?tour=1", "?classic=1", "?atelier=1", "?demo=1"])
     assert.equal(await (await get("/" + query)).text(), home, query);
   // Old chapter bookmarks open the tool they named.
-  assert.ok(home.includes('["#m-voice","#m-transcribe","#m-cutout","#m-clean-audio","#m-upscale","#m-edit-video","#m-add-captions","#m-reframe-video"].includes(location.hash)) location.replace("/" + location.hash.slice(3))'));
+  assert.ok(home.includes('["#m-voice","#m-transcribe","#m-cutout","#m-clean-audio","#m-upscale","#m-edit-video","#m-add-captions","#m-reframe-video","#m-find-moments","#m-identify-speakers","#m-remove-music"].includes(location.hash)) location.replace("/" + location.hash.slice(3))'));
   const compare = await get("/compare-apps?tool=cutout", { redirect: "manual" });
   assert.equal(compare.status, 308);
   assert.equal(compare.headers.get("location"), "https://tooldrawer.app/install");

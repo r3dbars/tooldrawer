@@ -28,6 +28,9 @@ const HEARTBEAT_MS = 5000;
 // A lock on this computer is free once its process is gone. Anything else must
 // miss ten minutes of heartbeats, then one more after the computer wakes.
 const STALE_MS = 10 * 60_000;
+// A truncated or 0-byte lock only happens if a process died mid-create; wait
+// briefly so a concurrent writer can finish before treating it as abandoned.
+const TRUNCATED_GRACE_MS = 200;
 const MAX_ERROR_TEXT = 500;
 
 const locksHeld = new Set();
@@ -59,7 +62,15 @@ async function readLock(path) {
 }
 
 async function isAbandoned(path, lock) {
-  const { owner } = lock;
+  let current = lock;
+  if (!current.owner) {
+    if (current.age < TRUNCATED_GRACE_MS) await delay(TRUNCATED_GRACE_MS - current.age + 25);
+    const again = await readLock(path);
+    if (!again) return false;
+    if (!again.owner) return again.text === current.text && again.mtimeMs === current.mtimeMs;
+    current = again;
+  }
+  const { owner } = current;
   if (owner?.host === hostname() && Number.isInteger(owner.pid) && owner.pid > 0) {
     // This process's own number, but not its lock: an earlier process had it.
     if (owner.pid === process.pid) return !locksHeld.has(owner.token);
@@ -69,27 +80,50 @@ async function isAbandoned(path, lock) {
       if (err.code === "ESRCH") return true;
     }
   }
-  if (lock.age < STALE_MS) return false;
+  if (current.age < STALE_MS) return false;
   await delay(HEARTBEAT_MS * 1.5);
-  return (await readLock(path))?.mtimeMs === lock.mtimeMs;
+  return (await readLock(path))?.mtimeMs === current.mtimeMs;
+}
+
+async function createLockFile(path, payload, token) {
+  const tmp = `${path}.${token}.tmp`;
+  try {
+    const file = await open(tmp, "wx", 0o600);
+    try {
+      await file.writeFile(payload);
+    } finally {
+      await file.close();
+    }
+    try {
+      await link(tmp, path);
+      return;
+    } catch (err) {
+      if (err?.code === "EEXIST") throw err;
+      // Filesystems without hard links: fall back to direct exclusive create.
+      const direct = await open(path, "wx", 0o600);
+      try {
+        await direct.writeFile(payload);
+      } catch (writeErr) {
+        await unlink(path).catch(() => {});
+        throw writeErr;
+      } finally {
+        await direct.close();
+      }
+    }
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
+  }
 }
 
 async function takeLock(outputDir) {
   const path = join(outputDir, LOCK_NAME), token = randomUUID();
+  const payload = JSON.stringify({ token, pid: process.pid, host: hostname() });
   // Held before the file exists, so another call here never sees it as abandoned.
   locksHeld.add(token);
   try {
     for (let tries = 0; ; tries += 1) {
       try {
-        const file = await open(path, "wx", 0o600);
-        try {
-          await file.writeFile(JSON.stringify({ token, pid: process.pid, host: hostname() }));
-        } catch (err) {
-          await unlink(path).catch(() => {});
-          throw err;
-        } finally {
-          await file.close();
-        }
+        await createLockFile(path, payload, token);
         break;
       } catch (err) {
         if (err?.code !== "EEXIST") throw err;
@@ -235,9 +269,13 @@ function describeError(err, tool, stagedDir, target) {
 // Persist a short, typed set of facts, never raw replies, scripts or transcripts.
 function outputFacts(reply, step) {
   const facts = {};
-  for (const key of ["durationSec", "wordCount", "removedSec", "fillerCuts", "pauseCuts", "width", "height", "transparentRatio", "segments"]) {
+  for (const key of [
+    "durationSec", "wordCount", "removedSec", "fillerCuts", "pauseCuts", "width", "height", "transparentRatio", "segments",
+    "matchCount", "speakerCount", "turnCount", "musicRemovedDb",
+  ]) {
     if (Number.isFinite(reply?.[key])) facts[key] = reply[key];
   }
+  if (typeof reply?.lowVoiceWarning === "boolean") facts.lowVoiceWarning = reply.lowVoiceWarning;
   if (step.voice) facts.voice = step.voice;
   return Object.keys(facts).length ? facts : undefined;
 }
@@ -256,8 +294,7 @@ function outputFacts(reply, step) {
  * `skipped` counts the successes that needed no work this time.
  */
 export async function runBatch({
-  inputs, steps, outputDir, format, voice, width, keepPauses, solidBackground, offline = false, signal, onProgress, execute,
-  includeOutputIndex = false,
+  inputs, steps, outputDir, format, offline = false, signal, onProgress, execute, includeOutputIndex = false, ...settings
 } = {}) {
   signal?.throwIfAborted();
   if (typeof outputDir !== "string" || !outputDir.trim()) {
@@ -269,7 +306,7 @@ export async function runBatch({
   // Only existing subtitle jobs may have legacy filenames. Under the lock
   // below, always reread and verify the actual checkpoints before reuse.
   const priorOutputs = format === "srt" || format === "vtt" ? (await readManifest(manifestPath))?.checkpoints : undefined;
-  const plan = await planBatch({ inputs, steps, outputDir: root, format, voice, width, keepPauses, solidBackground }, omitted, priorOutputs);
+  const plan = await planBatch({ inputs, steps, outputDir: root, format, ...settings }, omitted, priorOutputs);
   checkPlan(plan, root, new Set([manifestPath, join(root, LOCK_NAME)]));
   const run = execute ?? (await import("./batch-execute.mjs")).executeStep;
 
@@ -301,7 +338,7 @@ export async function runBatch({
       await lock.check();
       await atomicWriteFile(manifestPath, `${JSON.stringify({
         kind: KIND, version: VERSION, state, startedAt, updatedAt: new Date().toISOString(),
-        steps, format: format ?? null, voice, width, keepPauses, solidBackground, workDir: state === "running" ? workName : null,
+        steps, format: format ?? null, ...settings, workDir: state === "running" ? workName : null,
         summary: count(), items, checkpoints: Object.fromEntries(checkpoints),
       }, null, 2)}\n`);
     };

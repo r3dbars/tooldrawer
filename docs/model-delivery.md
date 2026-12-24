@@ -15,14 +15,14 @@ The [reframing models](reframe-video.md#model-files) come from pinned Hugging Fa
 - [`src/tools/model-files.json`](../src/tools/model-files.json) is the manifest. It pins each file's source revision, byte size, SHA-256 and one SHA-256 per 4 MiB block.
 - Files are served from the public R2 bucket `tooldrawer-models` at `https://models.tooldrawer.app/v1/<sha256>.bin`. The key is the lowercase hex SHA-256 of the original file. Objects never change.
 - A file with a `gzip` size is first requested as `<sha256>.bin.gz`. The browser decodes it, and the decoded bytes are checked against the original hashes.
-- A file with a `compact` entry (the two Kokoro weight files and the Erase MI-GAN file) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
+- A file with a `compact` entry (the two Kokoro weight files) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
 - If the preferred copy fails, the next one is tried: compact, then gzip, then the original R2 object, then the pinned Hugging Face revision. The CLI and local MCP server use the same order, in [`assets.mjs`](../packages/tooldrawer/src/core/assets.mjs). They also keep the start of an interrupted download and ask the original R2 object for the rest with `Range`, since R2 ignores `Range` on a gzip object.
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
-- A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Audio Enhancer) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
+- A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Clean Up Audio) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
 
 Image Upscaler has its own loaders and two models. Both are checked against a pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again.
 
-- **Website, 4x.** The 4.9 MB model is pinned in [`upscale-model.json`](../src/tools/upscale-model.json). The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js) workers share [`downloadPinned`](../src/tools/pinned-download.js), which uses the order above: gzip copy, original copy, then the pinned Hugging Face revision. A 404, a 5xx, a lost connection, 12 seconds without data or wrong bytes moves on to the next. It checks the whole file before handing it over, so unlike `installDelivery` it can still switch hosts when the second block is bad. The saved copy is keyed by the Hugging Face URL in `tooldrawer-compact-v1`, whichever host it came from. A switch is reported as `mirror_fallback` and `fallback_reason` on the load's `ready` mark.
+- **Website, 4x.** The 4.9 MB model is pinned in [`upscale-model.json`](../src/tools/upscale-model.json). The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js) workers share [`downloadPinned`](../src/tools/pinned-download.js), which uses the order above: gzip copy, original copy, then the pinned Hugging Face revision. A 404, a 5xx, a lost connection, 12 seconds without data or wrong bytes moves on to the next. The saved copy is keyed by the Hugging Face URL in `tooldrawer-compact-v1`, whichever host it came from. A switch is reported as `mirror_fallback` and `fallback_reason` on the load's `ready` mark.
 - **Chat panels and the CLI, 3x.** The 240 KB model comes only from a pinned Hugging Face revision. In a panel the browser verifies the whole response before exposing bytes. Allow 30 seconds per attempt and retry once on timeout, a network error or a server error. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them.
 
 The [CPU upscaler worker](../src/tools/compact-worker.js) uses the same pinned ONNX Runtime version on the website and in chat. After 12 seconds without progress loading the runtime it can switch once from jsDelivr to its Fastly endpoint, taking the module and WASM together. Each new chunk restarts the WASM timer. The worker stops timing once it has all the bytes, so slow compilation does not count as a stalled download.
@@ -33,7 +33,7 @@ The rest of this guide covers the shared manifest path.
 
 Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Agents do not run Wrangler.
 
-1. **Pin the source.** Choose a Hugging Face repo and a 40-character commit, not `main`. Confirm the license allows redistribution. Add the license under `public/licenses/` and a source link in the README's "Serving model files" section.
+1. **Pin the source.** Choose a Hugging Face repo and a 40-character commit, not `main`. Confirm the license allows redistribution. Add the license and a link to the source under `public/licenses/`.
 2. **Run the add-model command.** It downloads the exact files, hashes them, decides gzip, writes the manifest entry and syncs the CLI copy:
 
    ```bash
@@ -61,17 +61,17 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
    npm run check
    ```
 
-   Then load the tool in a browser and check its output with a realistic sample ([browser QA](browser-qa.md)). For inference changes also run the browser benchmark (README, "Audio performance").
+   Then load the tool in a browser and check its output with a realistic sample ([browser QA](browser-qa.md)). For inference changes also run the [browser benchmark](model-benchmarks.md#reproduce).
 
 ## Runtime modules
 
-Audio Enhancer's RNNoise is one self-contained JavaScript file with its weights compiled in. The manifest pins it as `"rnnoise": { "npm": "@shiguredo/rnnoise-wasm@2025.1.5", "files": { "dist/rnnoise.js": ... } }`, and the CLI bundles the same file from npm.
+Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights compiled in. The manifest pins it as `"rnnoise": { "npm": "@shiguredo/rnnoise-wasm@2025.1.5", "files": { "dist/rnnoise.js": ... } }`, and the CLI bundles the same file from npm.
 
 - Pin one with `npm run add-model -- --npm <package>@<exact version> --files <path> --key <key>`. It downloads from jsDelivr, refuses tags and ranges, and prints `Content-Type: text/javascript` for both mirror objects.
 - `deliveredImport` in [`verified-import.js`](../src/tools/verified-import.js) installs delivery on a private `fetch` (the page's `fetch` stays untouched), reads the verified bytes and runs them from a blob URL. Its source URL is `https://cdn.jsdelivr.net/npm/<npm>/<file>`.
 - A host whose policy refuses blob: modules imports the URL that served the checked bytes, then the jsDelivr URL. That is why the mirror copy needs a script type: `node scripts/models.mjs --verify` checks it for `.js` files.
-- There is no Cache Storage here, so the first mirror attempt may use the HTTP cache. A warm load downloads nothing.
-- A two-block file streams, so delivery cannot switch hosts after a bad block. `deliveredImport` then loads the jsDelivr copy with its own integrity check, and records the reason as a fallback. Nothing from the bad copy runs.
+- On the website the checked file stays in Cache Storage (`tooldrawer-compact-v1`, key `/models/rnnoise/<sha256>`) and is checked again on every read, so a warm load downloads nothing. A chat panel keeps no copy, so its first mirror attempt may use the HTTP cache.
+- Multi-block runtime modules verify every 4 MiB block as it streams and can recover mid-stream from the next host on Load #1; if every mirror host fails, `deliveredImport` falls back to the jsDelivr copy with its own integrity check and records the reason. Nothing from a bad copy runs.
 - Telemetry keeps the package labels (`rnnoise-weights-<version>`, `rnnoise-<version>`). An `npm` entry gets no `MODEL_REVS` label of its own. A host switch adds `mirror_fallback` and `fallback_reason` to the load's `ready` mark.
 
 ## Rules
@@ -80,25 +80,25 @@ Audio Enhancer's RNNoise is one self-contained JavaScript file with its weights 
 | --- | --- |
 | Every manifest file has `bytes`, `sha256` (64 lowercase hex) and `parts`. | `scripts/models.mjs` (`assert.match(sha256, ...)`); `delivery.js` at load time |
 | `parts.length` must equal `ceil(bytes / 4 MiB)`. Each part is base64 SHA-256 of one 4 MiB block. | `checkedBody` in `delivery.js` throws `truncated` otherwise; `scripts/models.mjs`; `tests/delivery.test.mjs` |
-| Mirror keys are `v1/<sha256>.bin`, `v1/<sha256>.bin.gz`, and `v1/<sha256>/eng.traineddata.gz` for OCR. | `delivery.js`, `scripts/models.mjs`, `local-vision.js` |
-| An `npm` pin is an exact version. Each entry has exactly one of `revision`, `base` or `npm`. JavaScript mirror objects are served as `text/javascript`. | `checkManifest` in `scripts/add-model.mjs`; `scripts/models.mjs --verify`; `tests/add-model.test.mjs` |
+| Mirror keys are `v1/<sha256>.bin` and `v1/<sha256>.bin.gz`. | `delivery.js`, `scripts/models.mjs` |
+| An `npm` pin is an exact version. Each entry has exactly one of `revision`, `base` (a fixed folder URL) or `npm`. `delivery.js` cannot fetch a `base` pin, so only the video tools' own `origins.json` files may use one. JavaScript mirror objects are served as `text/javascript`. | `checkManifest` in `scripts/add-model.mjs`; `scripts/models.mjs --verify`; `tests/add-model.test.mjs`; `tests/pinned-models.test.mjs` |
 | A runtime module runs only after its blocks and SHA-256 match, from any host. Mirror 404s, 5xx and bad bytes fall back to jsDelivr. | `deliveredImport`; `tests/delivered-import.test.mjs` |
 | Every block is hashed as it arrives. A bad block, short body, extra bytes or missing EOF fails the download. | `checkedBody`; `tests/delivery.test.mjs` ("reject incomplete, altered or oversized streams") |
 | A stalled network read fails after 12 s of no data. Hashing time does not count. | `inactivityMs` in `delivery.js`; `tests/stalled-read.test.mjs` |
 | The gzip object must decode to the original bytes. Hashes and sizes stay those of the original. | `checkedBody` with `compressed`; `tests/delivery.test.mjs` ("gzip delivery preserves decoded length") |
 | Gzip objects need `Content-Encoding: gzip` and `no-transform`. All objects need `immutable` and `Access-Control-Allow-Origin: *`. | `scripts/models.mjs --verify`, run by `scripts/release.mjs` |
-| Only `onnx/model.onnx` and `onnx/model_quantized.onnx` (Kokoro) and `migan_pipeline_v2.onnx` (Erase) have `compact` entries. Compact entries have exactly `bytes`, `parts`, `sha256`, `decoded`, no `gzip`, and `decoded` never equals the original hash. | `tests/kokoro-compact.test.mjs` ("manifest pins both compact Kokoro objects"); `tests/compact-delivery.test.mjs` ("manifest pins the compact Erase file") |
+| Only `onnx/model.onnx` and `onnx/model_quantized.onnx` (Kokoro) have `compact` entries. Compact entries have exactly `bytes`, `parts`, `sha256`, `decoded`, no `gzip`, and `decoded` never equals the original hash. | `tests/kokoro-compact.test.mjs` ("manifest pins both compact Kokoro objects") |
 | Decoded compact bytes must match `bytes` and the `decoded` SHA-256 before any loader sees them. | `expand` in `delivery.js`; `tests/kokoro-compact.test.mjs` |
 | Decoded compact responses carry `x-tooldrawer-decoded: <decoded sha256>`. That header follows them into Cache Storage. Readers that expect the original file must skip entries with it. | `respond` in `delivery.js`; `kokoro-patch.js`; `tests/kokoro-compact.test.mjs` ("the Q8 rebuild skips a decoded FP32 entry") |
 | Displayed Kokoro sizes match the compact byte counts. | `tests/kokoro-compact.test.mjs` ("visible Kokoro sizes") |
-| `installDelivery`, `decodeKokoroCompact` and `cachedKokoroQ8` are serialized into workers with `toString()`. They must not import anything or use outer variables. | `tests/kokoro-compact.test.mjs` ("built chat and speech-frame bundles keep the decoder source self-contained") |
+| A function sent to a worker as text (`name.toString()`), such as `installDelivery`, `decodeKokoroCompact` or `cachedKokoroQ8`, must not use an import or an outside variable. The worker gets only its text. | `tests/source-rules.test.mjs`; `tests/kokoro-compact.test.mjs` checks the decoder's text in the built bundles |
 | Probes (`Range: bytes=0-0` or `HEAD`) and warm-ups never download weights. No request for a manifest URL reaches the network unverified: other headers are ignored, a signal cancels only that caller's transfer, and other methods or ranges fail with `not_supported`. | `tests/delivery.test.mjs` ("no request for a manifest URL reaches the network unverified") |
 | Without Web Crypto, manifest files fail with `not_supported` instead of loading unverified. The direct (no-worker) runtime installs delivery regardless. | `scope.fetch` in `delivery.js`; `directRuntime` in `engine-runtime.js`; `tests/runtime-timing.test.mjs` |
 | Concurrent callers share a small file's verified bytes, never a stream. Each gets its own body. | `scope.fetch`/`respond` in `delivery.js`; `tests/coalesce.test.mjs` |
 | An early transfer starts only on an explicit load of a multi-block file that is not cached. | `startTransfer`; `tests/delivery.test.mjs` ("no speculative transfer...") |
 | Only the first mirror attempt may use the HTTP cache, and only when Cache Storage is blocked. Retries use `no-store`. | `download`/`transfer` in `delivery.js`; `tests/delivery.test.mjs` ("denied storage...") |
 | Failure messages carry a fixed `code`, contain the word "download", and never include URLs or file names. | comment in `delivery.js`; `tests/telemetry-delivery.test.mjs` |
-| The manifest and its CLI copy must be byte-identical. | `node scripts/sync-cli-shared.mjs --check` (not run by `npm run check`) |
+| The manifest and its CLI copy must be byte-identical. | `node scripts/sync-cli-shared.mjs --check`, run by `npm run check` |
 | `cachedModel` stores only complete, size-checked bytes and rechecks the SHA-256 on every cache read. | `cached-model.js`; `tests/cached-model.test.mjs` |
 | The model libraries read their own saved files without checking them. When a CPU model fails to start, `dropDamaged` deletes each saved file that does not match its pin. Background Remover then downloads it and finishes the same job. The speech tools ask the person to try again. | `cached-model.js`, `inference.js`, `engine-runtime.js`; `tests/perf-tool-warm.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
 | After a failed session, the next load in that worker imports a fresh copy of the library, because Transformers.js keeps the failed one. | `load` in `inference.js` and `engine-runtime.js`; `tests/perf-tool-warm.test.mjs` |
@@ -115,7 +115,7 @@ Order for one file, in `download()` in `delivery.js`:
 
 The last host for the original file is tried once more, after 500 ms, when it answers 5xx or the request fails or times out before its headers. A 404, bad bytes or the compact file is not retried. Each attempt has 12 s for its headers, so four attempts stay inside the engine's 60 s stall limit. When every host fails, the error reported is the most severe one (`hash_mismatch`, then `size_mismatch`, then `truncated`, then the latest network or HTTP error). A header timeout reports `timeout`. A caller's signal cancels the transfer without trying another host.
 
-Delivery can switch hosts until it hands the response to the model loader. If a later block fails verification, the load fails and the partial file is discarded.
+Multi-block streams (`checkedBody`) verify each 4 MiB block before releasing it to the loader and keep memory bounded to one block. If block 0 or a later block fails verification, truncates, stalls or fails decompression on a mirror copy, delivery switches to the next host in the same load (requesting the remaining bytes via validated `Range`, or skipping verified blocks if a host replies `200`). If every host fails, the load fails and no unverified block is released.
 
 For Background Remover, Voice and Speech to Text, the page remembers interrupted downloads in [host-choice.js](../src/tools/host-choice.js) after the worker closes. After two interrupted loads, the next attempt requests the original file from its pinned source first, then tries the compressed and original mirror copies. A compact file still goes first where available. The same pins and checks apply. This can download more data because the source file may be larger. Each try starts at the beginning.
 
@@ -125,16 +125,13 @@ The count resets after a successful load, a page reload or an interrupted attemp
 
 Other limits: the engine stops after 60 s without progress and each inference step has 90 s (`createEngine` in [`engine.js`](../src/tools/engine.js)). `cachedModel` waits at most 30 s for another tab's download lock, then loads on its own. `npm run models` runs three downloads at once. Its metadata HEADs time out after 10 s and retry up to 3 times. Full downloads time out after 300 s and never retry. A failed hash is never retried.
 
-OCR is different. `local-vision.js` gives Tesseract `v1/<sha256>` as its language path, then falls back to the jsDelivr `base`. That `fallback` mark carries a `fallback_reason` too. Tesseract does not check the manifest hash in the browser; only `npm run models` does.
-
 ## What not to do
 
 - Do not change bytes behind an existing key. Content changes get a new hash and a new key.
 - Do not delete old R2 objects when a model changes. Open tabs and caches still point at them.
 - Do not point the manifest at `main` or any moving revision.
 - Do not change the Cache Storage keys (`.../resolve/main/<file>` in `transformers-cache` and `kokoro-voices`, `tooldrawer-compact-v1`). Changing them throws away every user's cached models.
-- Do not import anything into `installDelivery`, `decodeKokoroCompact` or `cachedKokoroQ8`. They run from their source text in workers.
 - Do not add a gzip copy keyed by the gzip file's own hash. It is keyed by the original hash plus `.gz`.
-- Do not hand a stream to the loader before it is verified, and do not retry after handing it over.
+- Do not release any unverified block to the loader. Only verified blocks may cross the stream boundary.
 - Do not put user data, URLs or file names in the bucket, in error messages or in telemetry.
 - Do not upload, deploy or run Wrangler without Justin's request.

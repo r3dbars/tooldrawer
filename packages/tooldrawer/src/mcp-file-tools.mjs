@@ -1,0 +1,33 @@
+import { z } from "zod";
+import { compositionFor } from "./core/composition.mjs";
+
+export function registerFileTools(server, { FULL_RESULT, WRITE_LOCAL_ANNOTATIONS, measured, enqueueInference, toolReply, jobs }) {
+  // upscale (Super Resolution 10)
+  server.registerTool(
+    "upscale",
+    {
+      title: "Image Upscaler",
+      _meta: { "tooldrawer.app/composition": compositionFor("upscale") },
+      description:
+        "Enlarge a small local still image to 3x its width and height by default and save a PNG that preserves transparency. " +
+        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
+        "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
+        "Not for large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
+        "The first call downloads a small (240 KB) model once, then runs offline; the image is never uploaded. " +
+        "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. The PNG can go to cutout next.",
+      inputSchema: z.strictObject({
+        inputPath: z.string().trim().min(1).optional().describe("Absolute path to a local still image (PNG, JPEG, WebP, TIFF, AVIF, GIF), up to 1,024 px per side."),
+        outputPath: z.string().trim().min(1).optional().describe("Optional absolute destination PNG path. Default: <name>-upscaled.png beside the input. Refuses an existing file unless overwrite is true."),
+        overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
+        width: z.number().int().min(1).max(3072).optional().describe("Target output width in pixels, up to 3x the original width (default 3x)."),
+        detail: z.number().int().min(0).max(100).optional().describe("Strength of added super-resolution detail from 0 to 100 (default 50)."),
+        offline: z.boolean().optional().describe("Fail instead of downloading missing model assets (default false)."),
+        full: FULL_RESULT,
+      }),
+      annotations: WRITE_LOCAL_ANNOTATIONS,
+    },
+    measured("upscale", async ({ full, ...args }, { signal, onProgress }) => {
+      return enqueueInference(async () => toolReply("upscale", await jobs.run("upscale", args, { signal, onProgress }), "image/png", { full }), signal);
+    }),
+  );
+}

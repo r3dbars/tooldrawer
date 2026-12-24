@@ -1,0 +1,547 @@
+// Run from the repo root. Dry by default. See --help.
+import { originEdits, originFiles, originLoader, registerOrigins } from "./origins.mjs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
+import assert from "node:assert/strict";
+import { clearRights, frozenFiles, qualify } from "./evidence.mjs";
+import { existsSync, readdirSync, readFileSync, rmSync, rmdirSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { atomicWriteFileSync, buildOptions, commitTransaction, hasToolReference, prepareGenerate, prepareRemove } from "../../../../scripts/new-tool.mjs";
+import { HEADER, OPTIONS_PREFIX } from "../../../../scripts/new-tool/templates.mjs";
+
+const TYPES = {
+  webp: "image/webp", md: "text/markdown", srt: "application/x-subrip", vtt: "text/vtt", webm: "video/webm",
+  txt: "text/plain", png: "image/png", jpg: "image/jpeg", wav: "audio/wav",
+  json: "application/json", mp4: "video/mp4", csv: "text/csv", pdf: "application/pdf",
+};
+const RESERVED_LOCAL = new Set(["help", "version", "list", "schema", "cache", "doctor", "install", "mcp", "batch", "run-batch"]);
+const JS_KEYWORDS = /^(await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|let|new|null|return|static|super|switch|this|throw|true|try|typeof|var|void|while|with|yield)$/;
+const PKG_ROOT = "packages/tooldrawer/src/";
+const SCAFFOLD_PREFIX = "// scaffold options: ";
+const q = JSON.stringify;
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+const count = (text, needle) => text.split(needle).length - 1;
+const toRel = (name) => /^(src|scripts)\//.test(name) ? name : PKG_ROOT + name;
+
+const usage = [
+  "node scaffold.mjs intake.json id title sentence accepts inputExt[,ext2,...]|* outputExt [--origins manifest.json] [--apply --evidence checks.json]",
+  "node scaffold.mjs --remove id [--dry-run] [--force]",
+].join("\n");
+
+function parseInputSpec(raw) {
+  if (raw === "*") {
+    return {
+      raw: "*",
+      wildcard: true,
+      exts: [],
+      acceptsList: ["*"],
+      sampleFile: "sample",
+      summary: "Any local file",
+      argDesc: "Absolute path to a local input file.",
+      cliMissing: "Choose one local file.",
+      usageDesc: "any local file",
+    };
+  }
+  const parts = String(raw ?? "").split(",").map((s) => s.trim().toLowerCase());
+  if (!parts.length || parts.some((p) => !/^[a-z0-9]+$/.test(p))) return null;
+  const unique = [...new Set(parts)];
+  const exts = unique.map((ext) => "." + ext);
+  const first = unique[0];
+  const listed = exts.length === 1
+    ? exts[0]
+    : exts.length <= 4
+      ? exts.slice(0, -1).join(", ") + " or " + exts.at(-1)
+      : exts.slice(0, 3).join(", ") + " and " + (exts.length - 3) + " more formats";
+  return {
+    raw: unique.join(","),
+    wildcard: false,
+    exts,
+    acceptsList: exts,
+    sampleFile: "sample." + first,
+    summary: exts.length === 1 ? `Local ${exts[0]} file` : `Local ${listed} file`,
+    argDesc: exts.length === 1
+      ? `Absolute path to a local ${exts[0]} file.`
+      : `Absolute path to a local file (${exts.join(", ")}).`,
+    cliMissing: exts.length === 1 ? `Choose one ${exts[0]} file.` : `Choose one supported input file (${listed}).`,
+    usageDesc: exts.length === 1 ? `local ${exts[0]} files` : `local ${listed} files`,
+  };
+}
+
+function relatedMcpFor(accepts, snake) {
+  const candidate = { audio: "transcribe", video: "edit_video", image: "cutout" }[accepts] ?? "transcribe";
+  return candidate === snake ? "cutout" : candidate;
+}
+
+function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize }) {
+  const direct = originsSize !== null && originsSize !== undefined;
+  const relatedMcp = relatedMcpFor(accepts, snake);
+  const edits = [];
+  const add = (name, anchor, code, after = false) => edits.push({ name, anchor, code, after });
+  add("src/ui/model-note.js", "export const models = {\n", "  // " + todo + ": verify model files and wire cache deletion.\n  " + q(id) + ": { name: " + q(model.split("/")[1]) + ", repo: " + q(model) + " },\n", true);
+  add("src/website.js", '  upscale: "Image Upscaler",', "  " + q(id) + ": " + q(title) + ",\n");
+  add("src/worker/local-events.js", '"upscale","cutout"', q(id) + ",");
+  add("src/connectors.js", '  upscale: "npx', '  "' + id + '": "npx -y tooldrawer ' + id + " ./" + inputSpec.sampleFile + " -o result." + output + ' --json",\n');
+  add("src/connectors.js", '    upscale: "Choose', '    "' + id + '": ' + q(sentence) + ",\n");
+  add("index.mjs", "export { upscale }", `export { ${camel} } from "./tools/${id}.mjs";\n`);
+  if (!direct) add("core/prepare.mjs", '  "upscale",', `  // ${todo}: map PREPARE_TARGETS in assets.mjs before enabling cache preparation.\n`);
+  add("mcp-server.mjs", ". Use run_batch", ", " + snake);
+  add("catalog.mjs", '  Object.freeze({\n    id: "upscale",', `  Object.freeze({
+    id: "${id}", cliName: "${id}", mcpName: "${snake}", title: ${q(title)},
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/${id}" },
+    model: "${model}", approxSize: "${direct ? originsSize : todo}", summary: ${q(sentence)},
+    inputSummary: ${q(inputSpec.summary)}, outputSummary: ".${output} file, bytes and SHA-256",
+    exampleCli: "tooldrawer ${id} ${inputSpec.sampleFile} -o result.${output} --json",
+    jsonSchema: {
+      input: { type: "object", additionalProperties: false, required: ["inputPath"], properties: {
+        inputPath: { type: "string", minLength: 1, description: ${q(inputSpec.argDesc)} },\n          outputPath: { type: "string", minLength: 1, description: "Optional absolute destination .${output} path (CLI: --out)." },
+        overwrite: { type: "boolean", default: false, description: "Replace outputPath if a file already exists (default false)." },\n          offline: { type: "boolean", default: false, description: "Use cached model files only (default false)." }, full: FULL,
+      } },
+      output: { type: "object", required: SAVED, properties: {
+        tool: { type: "string", const: "${id}" }, inputPath: { type: "string" }, path: { type: "string" },
+        outputPath: OUTPUT_PATH, bytes: { type: "integer" }, sha256: { type: "string" },
+      } },
+    },
+  }),
+`);
+  add("core/composition.mjs", "  upscale: {", `  // ${todo}: add a proven next step and limits.
+  "${id}": { accepts: ${JSON.stringify(inputSpec.acceptsList)}, produces: [".${output}"], purpose: ${q(sentence)}, next: [] },
+`);
+  add("core/batch-execute.mjs", "  upscale: async", `  "${id}": async () => (await import("../tools/${id}.mjs")).${camel},
+`);
+  add("core/receipt.mjs", "  upscale: {", `  "${id}": {},
+`);
+  add("cli.mjs", "  upscale: [", `  "${id}": ["Usage: tooldrawer ${id} <file> [-o, --out result.${output}] [--overwrite] [--offline] [--json] [--full] [-q, --quiet] [-h, --help]", ${q(sentence)}].join("\\n"),
+`);
+  add("cli.mjs", '      case "upscale":', `      case "${id}": {
+        const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
+          out: { type: "string", short: "o" }, overwrite: { type: "boolean" }, offline: { type: "boolean" },
+          json: { type: "boolean" }, full: { type: "boolean" }, quiet: { type: "boolean", short: "q" },
+          help: { type: "boolean", short: "h" },
+        } });
+        if (values.help) { writeHelp(command); return EXIT_CODES.OK; }
+        jsonMode = Boolean(values.json);
+        if (positionals.length !== 1) throw inputError(${q(inputSpec.cliMissing)});
+        const { ${camel}: run } = await import("./tools/${id}.mjs");
+        const work = cancelled => run({ inputPath: positionals[0], outputPath: values.out, signal: cancelled,
+          offline: values.offline, overwrite: values.overwrite,
+          onProgress: createProgressLogger(msg => writeErr(msg, values.quiet), values.quiet) });
+        const result = await (signal ? work(signal) : cancelOnSignal(work));
+        if (jsonMode) writeSaved("${id}", result, values.full);
+        else writeOut(result.path);
+        return EXIT_CODES.OK;
+      }
+`);
+  add("mcp-server.mjs", '    upscale: "Choose', `    "${id}": ${q(sentence)},
+`);
+  add("mcp-file-tools.mjs", "  // upscale (", `  // ${todo}: include actual model size, limits, sibling exclusions and a tested next step.
+  server.registerTool("${snake}", {
+    title: ${q(title)}, _meta: { "tooldrawer.app/composition": compositionFor("${id}") },
+    description: ${q(sentence)} + " Use it locally for ${inputSpec.usageDesc} without uploading files. Not for unrelated edits or other formats (use ${relatedMcp}). Runs offline after the first download; the input is never uploaded. Pass inputPath or {} for a browser link. Saves a local .${output} copy (only replaces if overwrite is true) and returns path, bytes and SHA-256.",
+    inputSchema: z.strictObject({
+      inputPath: z.string().trim().min(1).optional().describe(${q(inputSpec.argDesc)}),
+      outputPath: z.string().trim().min(1).optional().describe("Optional absolute destination .${output} path."),
+      overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists (default false)."),
+      offline: z.boolean().optional().describe("Use cached model files only and fail if missing (default false)."), full: FULL_RESULT,
+    }),
+    annotations: WRITE_LOCAL_ANNOTATIONS,
+  }, measured("${id}", async ({ full, ...args }, { signal, onProgress }) =>
+    enqueueInference(async () => toolReply("${id}", await jobs.run("${id}", args, { signal, onProgress }), "${TYPES[output]}", { full }), signal)));
+
+`);
+  return edits;
+}
+
+function adapterContent({ id, camel, inputSpec, output, model, revision, todo, loader }) {
+  const extImport = inputSpec.wildcard ? "" : 'import { extname } from "node:path";\n';
+  const allowedConst = !inputSpec.wildcard && inputSpec.exts.length > 1
+    ? `const ALLOWED_EXTS = new Set(${JSON.stringify(inputSpec.exts)});\n\n`
+    : "";
+  const extCheck = inputSpec.wildcard
+    ? ""
+    : inputSpec.exts.length === 1
+      ? `  if (extname(input).toLowerCase() !== "${inputSpec.exts[0]}") throw inputError("Choose a ${inputSpec.exts[0]} file.");\n`
+      : `  if (!ALLOWED_EXTS.has(extname(input).toLowerCase())) throw inputError("Choose a supported input file (${inputSpec.exts.join(", ")}).");\n`;
+  return `${extImport}import { inputError, ToolError } from "../core/errors.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
+
+${allowedConst}${loader ?? ""}
+// ${todo}: validate and decode the input, run ${model}@${revision} and return encoded bytes.
+async function infer() {
+  throw new ToolError("Model adapter pending.");
+}
+
+export async function ${camel}({ inputPath, outputPath, overwrite = false, offline = false, signal, onProgress } = {}) {
+  signal?.throwIfAborted();
+  const input = await ensureReadableFile(inputPath);
+${extCheck}  const path = await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "${output}", "-${id}"), { overwrite, inputPaths: [input] });
+  const data = await infer(input, { offline, signal, onProgress });
+  signal?.throwIfAborted();
+  if (!(data instanceof Uint8Array) || !data.length) throw inputError("No result to save.");
+  await writeOutputFile(path, data, { overwrite, inputPaths: [input], signal });
+  return { tool: "${id}", inputPath: input, path, bytes: data.length, sha256: sha256(data) };
+}
+`;
+}
+
+function trialSpecContent({ id, output, todo }) {
+  return `import { readFile, writeFile } from "node:fs/promises";
+import { capture } from "./capture-metrics.mjs";
+import { test, expect, download } from "./fixture.mjs";
+
+// ${todo}: replace trial paths with a repeatable synthetic fixture and domain assertions.
+test("@${id} saves the expected result", async ({ page }) => {
+  const { TD_TRIAL_INPUT, TD_TRIAL_EXPECTED } = process.env;
+  if (!TD_TRIAL_INPUT || !TD_TRIAL_EXPECTED) throw Error("Set TD_TRIAL_INPUT and TD_TRIAL_EXPECTED to synthetic fixture paths.");
+  const expected = await readFile(TD_TRIAL_EXPECTED);
+  await capture(page);
+  await page.goto("/${id}?td_probe=audit");
+  const panel = page.locator('[data-panel="${id}"]');
+  await panel.locator('input[type="file"]').setInputFiles(TD_TRIAL_INPUT);
+  const button = panel.getByRole("button", { name: "Save ${output.toUpperCase()}", exact: true });
+  await expect(button).toBeVisible({ timeout: 120_000 });
+  const saved = await download(page, button, /\\.${output}$/);
+  if (process.env.TD_TRIAL_EXPORT) await writeFile(process.env.TD_TRIAL_EXPORT, saved, { flag: "wx" });
+  if (process.env.TD_TRIAL_SCORER) {
+    const { imageScore } = await import("../../.agents/skills/new-tool/scripts/evidence.mjs");
+    imageScore({ scorer: process.env.TD_TRIAL_SCORER, input: TD_TRIAL_INPUT, expected: TD_TRIAL_EXPECTED,
+      modelOff: process.env.TD_TRIAL_MODEL_OFF }, process.env.TD_TRIAL_EXPORT);
+  } else expect(saved.equals(expected)).toBe(true);
+});
+`;
+}
+
+function trialPanelContent({ id, output, model, revision, todo, newToolOpts, scaffoldMeta }) {
+  const header = "// Model trial from " + model + "@" + revision + ". Review the full branch diff before reverting.";
+  const text = output === "txt";
+  const show = text ? `  const area = editor(await result.text(), "Review result");
+  ctx.signal.throwIfAborted();
+  ctx.show(area, actions(ctx, area, ctx.tool.id).bar);` : `  // ${todo}: show the result and a meaningful comparison next to this export.
+  ctx.show(button("Save ${output.toUpperCase()}", () => save(result, outputName(file.name, "${id}.${output}")), true));`;
+  return `${HEADER}
+${OPTIONS_PREFIX}${JSON.stringify(newToolOpts)}
+${SCAFFOLD_PREFIX}${JSON.stringify(scaffoldMeta)}
+${header}
+import { ${text ? "actions, editor" : "button, outputName, save"} } from "./controls.js";
+
+// ${todo}: run the pinned CPU worker, pass measured progress and honor ctx.signal.
+async function infer() {
+  throw Error("Model adapter pending.");
+}
+
+export async function run(ctx, [file]) {
+  ctx.status("Reading the file…");
+  const result = await infer(file, ctx);
+  ctx.signal.throwIfAborted();
+  if (!(result instanceof Blob) || result.type !== "${TYPES[output]}" || !result.size) throw Error("No usable result.");
+  // ${todo}: measure real quality issues before displaying the result.
+${show}
+}
+`;
+}
+
+function removeScaffold(cwd, id, { dry, force }) {
+  if (!id || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.length > 40) throw Error(usage);
+  const panelRel = `src/tools/${id}.js`;
+  const panelPath = join(cwd, panelRel);
+  if (!existsSync(panelPath)) throw Error(`${panelRel} is missing, so there is nothing scaffolded to remove for "${id}".`);
+  const panelSrc = readFileSync(panelPath, "utf8");
+  const lines = panelSrc.split("\n");
+  const metaLine = lines.find((l) => l.startsWith(SCAFFOLD_PREFIX));
+  if (!metaLine) {
+    throw Error(`${panelRel} has no scaffold metadata header. Use scripts/new-tool.mjs ${id} --remove for plain generator tools.`);
+  }
+  let meta;
+  try {
+    meta = JSON.parse(metaLine.slice(SCAFFOLD_PREFIX.length));
+  } catch {
+    throw Error(`${panelRel} has a truncated or invalid scaffold metadata header.`);
+  }
+  if (!meta || meta.id !== id) throw Error(`${panelRel} scaffold metadata does not match "${id}".`);
+
+  const snake = id.replaceAll("-", "_");
+  const camel = id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
+  const todo = "TODO(new-tool " + id + ")";
+  const newToolOpts = buildOptions(id, { title: meta.title, does: meta.sentence, model: meta.model, accepts: meta.accepts, cli: true });
+  const inputSpec = parseInputSpec(meta.input);
+  if (!inputSpec) throw Error(`${panelRel} has an invalid scaffold input specification: ${meta.input}`);
+  const loader = meta.originsMb !== null && meta.originsMb !== undefined ? originLoader({ id, title: meta.title }) : "";
+
+  const expectedPanel = trialPanelContent({ id, output: meta.output, model: meta.model, revision: meta.revision, todo, newToolOpts, scaffoldMeta: meta });
+  const expectedSpec = trialSpecContent({ id, output: meta.output, todo });
+  const expectedAdapter = adapterContent({ id, camel, inputSpec, output: meta.output, model: meta.model, revision: meta.revision, todo, loader });
+  const adapterRel = PKG_ROOT + "tools/" + id + ".mjs";
+  const specRel = `tests/qa/${id}.spec.mjs`;
+  const extraFiles = new Map([
+    [panelRel, expectedPanel],
+    [specRel, expectedSpec],
+    [adapterRel, expectedAdapter],
+  ]);
+  const originDeletes = [];
+  if (meta.originsMb !== null && meta.originsMb !== undefined) {
+    const oFiles = originFiles({ id, todo, originsText: null });
+    for (const [rel, body] of Object.entries(oFiles)) extraFiles.set(rel, body);
+    originDeletes.push(`src/tools/${id}/origins.json`, `packages/tooldrawer/src/shared/${id}-origins.json`);
+  }
+
+  if (!force) {
+    const modified = [];
+    for (const [rel, expected] of extraFiles) {
+      const full = join(cwd, rel);
+      if (!existsSync(full)) continue;
+      if (sha256(readFileSync(full)) !== sha256(Buffer.from(expected, "utf8"))) modified.push(rel);
+    }
+    if (modified.length) {
+      throw Error(`Refusing to delete edited scaffold file(s) without --force:\n  ${modified.join("\n  ")}`);
+    }
+  }
+
+  // First prepare Phase A revert (allowing panel and spec which scaffold replaced, and fixing embedded/drawers first in memory).
+  const edited = new Map();
+  const readMut = (rel) => {
+    const full = join(cwd, rel);
+    if (!edited.has(full)) edited.set(full, readFileSync(full, "utf8"));
+    return edited.get(full);
+  };
+  const handEdited = [];
+  const revertEdit = (name, anchor, code, after = false) => {
+    const rel = toRel(name);
+    const full = join(cwd, rel);
+    if (!existsSync(full)) return;
+    const src = readMut(rel);
+    const joined = after ? anchor + code : code + anchor;
+    if (count(src, joined) === 1) edited.set(full, src.replace(joined, () => anchor));
+    else if (count(src, code) === 1) edited.set(full, src.replace(code, () => ""));
+    else if (!src.includes(code)) {
+      if (hasToolReference(src, id, snake)) handEdited.push(`${rel} (edited by hand while "${id}" still exists there)`);
+    } else {
+      throw Error(`${rel}: scaffold entry appears more than once. Remove it by hand.`);
+    }
+  };
+
+  const bEdits = [
+    ...phaseBEdits({ id, snake, camel, title: meta.title, sentence: meta.sentence, accepts: meta.accepts, inputSpec, output: meta.output, model: meta.model, todo, originsSize: meta.originsSize }),
+    ...(meta.originsMb !== null && meta.originsMb !== undefined ? originEdits({ id, camel, title: meta.title, mb: meta.originsMb }) : []),
+  ];
+  for (const e of [...bEdits].reverse()) revertEdit(e.name, e.anchor, e.code, e.after);
+  if (handEdited.length) {
+    throw Error("Some scaffold edits were modified by hand and cannot be reverted safely:\n  " + handEdited.join("\n  "));
+  }
+
+  // Revert Phase C in-place patches to Phase A files in memory before invoking Phase A prepareRemove.
+  const overrides = new Map();
+  const embeddedFull = join(cwd, "tests/qa/embedded.spec.mjs");
+  if (existsSync(embeddedFull)) {
+    const src = readFileSync(embeddedFull, "utf8");
+    const target = `${q(id)}: "Save ${meta.output.toUpperCase()}"`;
+    const orig = `${q(id)}: "Save TXT"`;
+    if (meta.output !== "txt" && src.includes(target)) {
+      overrides.set(embeddedFull, src.replace(target, orig));
+    }
+  }
+  if (meta.originsSize) {
+    const drawersFull = join(cwd, "src/tools/drawers.js");
+    if (existsSync(drawersFull)) {
+      const src = readFileSync(drawersFull, "utf8");
+      const target = `${q(id)}: ${q(meta.originsSize)}`;
+      const orig = `${q(id)}: "TODO"`;
+      if (src.includes(target)) overrides.set(drawersFull, src.replace(target, orig));
+    }
+  }
+
+  const prep = prepareRemove(cwd, id, { force, allowModified: new Set([panelRel, specRel]), overrides });
+
+  // Merge Phase B edits and sync reverted src/connectors.js -> packages/tooldrawer/src/shared/connectors.js.
+  const updates = new Map(prep.updates);
+  for (const [full, content] of edited) {
+    if (readFileSync(full, "utf8") !== content) updates.set(full, content);
+  }
+  const srcConnFull = join(cwd, "src/connectors.js");
+  const pkgConnFull = join(cwd, "packages/tooldrawer/src/shared/connectors.js");
+  if (updates.has(srcConnFull) && existsSync(pkgConnFull)) {
+    const nextConn = updates.get(srcConnFull);
+    if (readFileSync(pkgConnFull, "utf8") !== nextConn) updates.set(pkgConnFull, nextConn);
+  }
+
+  const deleteRels = [...new Set([
+    ...prep.doomed,
+    adapterRel,
+    ...extraFiles.keys(),
+    ...originDeletes,
+  ])].filter((rel) => existsSync(join(cwd, rel)));
+  const deletes = deleteRels.map((rel) => join(cwd, rel));
+
+  console.log(`${dry ? "Would remove" : "Removing"} scaffold "${id}"`);
+  for (const rel of deleteRels) console.log("  delete ", rel);
+  for (const full of updates.keys()) console.log("  revert ", full.startsWith(cwd + "/") ? full.slice(cwd.length + 1) : full);
+  if (dry) { console.log("\nDry run: nothing changed."); return; }
+
+  const originals = new Map();
+  for (const full of updates.keys()) originals.set(full, readFileSync(full));
+  const deletedOriginals = new Map();
+  for (const full of deletes) deletedOriginals.set(full, readFileSync(full));
+
+  commitTransaction({ updates, deletes });
+  if (meta.originsMb !== null && meta.originsMb !== undefined) {
+    try {
+      execFileSync(process.execPath, [join(cwd, "scripts/model-labels.mjs")], { cwd, stdio: "inherit" });
+    } catch (err) {
+      for (const [full, data] of deletedOriginals) { try { atomicWriteFileSync(full, data); } catch {} }
+      for (const [full, data] of originals) { try { atomicWriteFileSync(full, data); } catch {} }
+      throw err;
+    }
+    for (const relDir of [`src/tools/${id}`, `packages/tooldrawer/src/shared/${id}`]) {
+      const fullDir = join(cwd, relDir);
+      try { if (existsSync(fullDir) && readdirSync(fullDir).length === 0) rmdirSync(fullDir); } catch {}
+    }
+  }
+  console.log(`Removed scaffold "${id}".`);
+}
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    origins: { type: "string" }, apply: { type: "boolean" }, evidence: { type: "string" },
+    remove: { type: "boolean" }, "dry-run": { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean" },
+  },
+});
+if (values.help) { console.log(usage); process.exit(0); }
+
+const cwd = process.cwd();
+if (values.remove) {
+  if (positionals.length !== 1) throw Error(usage);
+  removeScaffold(cwd, positionals[0], { dry: !!values["dry-run"], force: !!values.force });
+  process.exit(0);
+}
+
+const [file, id, title, description, accepts, input, output] = positionals;
+const sentence = description?.trim().replace(/\.?$/, ".");
+const inputSpec = parseInputSpec(input);
+if (positionals.length !== 7 || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.length > 40 || !/^[A-Z][^.]*\.$/.test(sentence) || !inputSpec
+    || !Object.hasOwn(TYPES, output) || !["image", "text", "docs", "pdf", "video", "audio", "any"].includes(accepts)
+    || !/^[\w .&-]+$/.test(title) || /[\r\n<>$]/.test(sentence)) throw Error(usage);
+
+const intake = JSON.parse(readFileSync(file, "utf8"));
+const { model, status, revision, blocked } = intake;
+if (!["candidate", "review"].includes(status) || blocked.length || !/^[\w.-]+\/[\w.-]+$/.test(model)
+    || !/^[a-f0-9]{40}$/.test(revision)) throw Error("Blocked or invalid intake");
+
+let run;
+if (values.apply) {
+  if (!values.evidence) throw Error("Provide --evidence checks.json after rights review and CPU trial");
+  const checks = JSON.parse(readFileSync(values.evidence, "utf8"));
+  run = qualify(intake, checks, id);
+  if (checks.scorer !== undefined) {
+    assert.equal(output, "png");
+    const pathOf = name => join(dirname(resolve(file)), name);
+    const rights = JSON.parse(readFileSync(pathOf("rights.json"), "utf8"));
+    const baseline = JSON.parse(readFileSync(pathOf("baseline.json"), "utf8"));
+    assert.deepEqual(baseline.clearance, frozenFiles(resolve(file), pathOf("rights.json"), rights, clearRights(intake, rights)));
+    assert.equal(rights.cases.length, 2);
+    assert(rights.cases.every(c => c.scorer === checks.scorer));
+    const hard = rights.cases[1];
+    assert(hard.input === run.input && hard.expected === run.expected && hard.modelOff === checks.modelOff);
+    assert(rights.licenseEvidence === checks.licenseEvidence && rights.pins.some(p => p.sha256 === run.modelSha256));
+  }
+}
+
+const snake = id.replaceAll("-", "_");
+const camel = id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
+if (JS_KEYWORDS.test(camel)) throw Error("Choose an action name that is not a JavaScript keyword");
+const adapterRel = PKG_ROOT + "tools/" + id + ".mjs";
+const todo = "TODO(new-tool " + id + ")";
+
+// Check target checkout (cwd) — never static imports from the script's own checkout.
+const indexPath = join(cwd, PKG_ROOT + "index.mjs");
+if (readFileSync(indexPath, "utf8").match(new RegExp("\\b" + camel + "\\b"))) {
+  throw Error("Package export already exists: " + camel);
+}
+const catalogPath = join(cwd, PKG_ROOT + "catalog.mjs");
+if (RESERVED_LOCAL.has(id) || existsSync(join(cwd, adapterRel)) || hasToolReference(readFileSync(catalogPath, "utf8"), id, snake)) {
+  throw Error("Local name in use");
+}
+
+// Step 1: Preflight Phase A (scripts/new-tool.mjs) completely in memory.
+const newToolOpts = buildOptions(id, { title, does: sentence, model, accepts, cli: true });
+const phaseA = prepareGenerate(cwd, newToolOpts);
+
+// Step 2: Preflight Phase B (scaffold + optional --origins) in memory on top of Phase A.
+const creates = new Map(phaseA.creates);
+const updates = new Map(phaseA.updates);
+const localCreates = new Map();
+const localTouched = new Set();
+
+function insert(name, anchor, code, after = false) {
+  const rel = toRel(name);
+  const full = join(cwd, rel);
+  if (!localTouched.has(rel)) {
+    const raw = readFileSync(full, "utf8");
+    if (hasToolReference(raw, id, snake)) throw Error(`The id "${id}" is already used in ${rel}.`);
+    localTouched.add(rel);
+  }
+  const source = updates.get(full) ?? readFileSync(full, "utf8");
+  if (source.split(anchor).length !== 2) throw Error("Check anchor in " + rel);
+  updates.set(full, source.replace(anchor, () => after ? anchor + code : code + anchor));
+}
+
+const direct = values.origins && registerOrigins({
+  file: values.origins, graphs: intake.graphs, id, camel, title, model, revision,
+  insert, creates: localCreates, todo, run, cwd,
+});
+for (const edit of phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize: direct?.size ?? null })) {
+  insert(edit.name, edit.anchor, edit.code, edit.after);
+}
+localCreates.set(adapterRel, adapterContent({ id, camel, inputSpec, output, model, revision, todo, loader: direct?.loader ?? "" }));
+
+// Step 3: Apply Phase C transforms in memory (keep HEADER + OPTIONS_PREFIX + SCAFFOLD_PREFIX for undo!).
+const scaffoldMeta = {
+  id, title, sentence, accepts, input: inputSpec.raw, output, model, revision,
+  originsSize: direct?.size ?? null,
+  originsMb: direct?.mb ?? null,
+};
+const embeddedFull = join(cwd, "tests/qa/embedded.spec.mjs");
+const embeddedSrc = updates.get(embeddedFull) ?? readFileSync(embeddedFull, "utf8");
+const saveLabel = q(id) + ': "Save TXT"';
+if (!embeddedSrc.includes(saveLabel)) throw Error("Check embedded.spec.mjs save label for " + id);
+updates.set(embeddedFull, embeddedSrc.replace(saveLabel, q(id) + ': "Save ' + output.toUpperCase() + '"'));
+
+if (direct) {
+  const drawersFull = join(cwd, "src/tools/drawers.js");
+  const drawersSrc = updates.get(drawersFull) ?? readFileSync(drawersFull, "utf8");
+  updates.set(drawersFull, drawersSrc.replace(q(id) + ': "TODO"', q(id) + ": " + q(direct.size)));
+}
+
+creates.set(join(cwd, "tests/qa/" + id + ".spec.mjs"), trialSpecContent({ id, output, todo }));
+creates.set(join(cwd, "src/tools/" + id + ".js"), trialPanelContent({ id, output, model, revision, todo, newToolOpts, scaffoldMeta }));
+for (const [rel, body] of localCreates) creates.set(join(cwd, rel), body);
+
+// Scoped sync of src/connectors.js -> packages/tooldrawer/src/shared/connectors.js (never touch unrelated shared files).
+const srcConnFull = join(cwd, "src/connectors.js");
+const pkgConnFull = join(cwd, "packages/tooldrawer/src/shared/connectors.js");
+if (updates.has(srcConnFull) && existsSync(pkgConnFull)) {
+  updates.set(pkgConnFull, updates.get(srcConnFull));
+}
+
+console.log("Model trial: replace the generated placeholder panel and sample spec with a guarded adapter and export comparison.");
+for (const rel of [...localTouched, ...localCreates.keys()]) console.log("Local:", rel);
+if (!values.apply) {
+  console.log(`Would create "${id}" (${title})`);
+  console.log("\nDry run: nothing written.");
+  process.exit(0);
+}
+
+// Single atomic transaction with full rollback on error (including post-commit model-labels failure).
+const originals = new Map();
+for (const full of updates.keys()) originals.set(full, readFileSync(full));
+
+commitTransaction({ creates, updates });
+
+if (direct) {
+  try {
+    execFileSync(process.execPath, [join(cwd, "scripts/model-labels.mjs")], { cwd, stdio: "inherit" });
+  } catch (err) {
+    for (const [full, data] of originals) { try { atomicWriteFileSync(full, data); } catch {} }
+    for (const full of creates.keys()) { try { rmSync(full, { force: true }); } catch {} }
+    throw err;
+  }
+}

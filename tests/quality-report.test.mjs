@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { quality, LIVE_TOOLS } from "../scripts/analytics/quality.mjs";
 
 let n = 0;

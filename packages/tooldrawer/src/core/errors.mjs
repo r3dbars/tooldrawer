@@ -6,12 +6,28 @@ export const EXIT_CODES = Object.freeze({
   UNSUPPORTED: 4,
 });
 
+// Every error code and its exit code. The table in docs/agent-cli.md says what to do
+// about each one. A failed system call keeps its own code, such as ENOSPC, and exits 1.
+export const CODES = Object.freeze({
+  invalid_input: EXIT_CODES.INPUT,
+  network_error: EXIT_CODES.NETWORK,
+  unsupported: EXIT_CODES.UNSUPPORTED,
+  batch_incomplete: EXIT_CODES.ERROR,
+  aborted: EXIT_CODES.ERROR,
+  cache_error: EXIT_CODES.ERROR,
+  runtime_missing: EXIT_CODES.ERROR,
+  server_error: EXIT_CODES.ERROR,
+  model_error: EXIT_CODES.ERROR,
+  inference_failed: EXIT_CODES.ERROR,
+  error: EXIT_CODES.ERROR,
+});
+
 export class ToolError extends Error {
   constructor(
     message,
     {
       code = "error",
-      exitCode = EXIT_CODES.ERROR,
+      exitCode = CODES[code] ?? EXIT_CODES.ERROR,
       hint = null,
       details = undefined,
       cause = undefined,
@@ -27,28 +43,28 @@ export class ToolError extends Error {
 }
 
 export const inputError = (message, hint, details) =>
-  new ToolError(message, {
-    code: "invalid_input",
-    exitCode: EXIT_CODES.INPUT,
-    hint,
-    details,
-  });
+  new ToolError(message, { code: "invalid_input", hint, details });
 
 export const networkError = (message, hint, details) =>
-  new ToolError(message, {
-    code: "network_error",
-    exitCode: EXIT_CODES.NETWORK,
-    hint,
-    details,
-  });
+  new ToolError(message, { code: "network_error", hint, details });
 
 export const unsupportedError = (message, hint, details) =>
-  new ToolError(message, {
-    code: "unsupported",
-    exitCode: EXIT_CODES.UNSUPPORTED,
-    hint,
-    details,
+  new ToolError(message, { code: "unsupported", hint, details });
+
+// Some files of a batch are left. The CLI and MCP replies carry it beside the counts.
+export const batchError = ({ total, failed, manifestPath }) =>
+  new ToolError(failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.", {
+    code: "batch_incomplete",
+    hint: `Check ${manifestPath} for details. Fix the failed inputs or output conflicts, then run the same batch again.`,
   });
+
+// The video tools run built files inside Chrome. npm ships them, and a checkout builds its own.
+export const IN_CHECKOUT = !import.meta.url.includes("/node_modules/");
+export const missingRuntime = (name, file) =>
+  Object.assign(new ToolError(`The ${name} is missing a file: ${file}`, {
+    code: "runtime_missing",
+    hint: IN_CHECKOUT ? "Run `npm run build:video-cli`." : "Reinstall the tooldrawer package.",
+  }), { errCode: "module_load_failed" });
 
 export function serializeError(err) {
   if (err instanceof ToolError) {

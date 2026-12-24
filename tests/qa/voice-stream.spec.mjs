@@ -43,7 +43,7 @@ test.beforeEach(async ({page})=>{
   await expect(page.locator("#v-wavBtn")).toBeDisabled();
 });
 
-test("@voice early playback queues contiguous PCM, exports every sentence and resumes in place",async({page})=>{
+test("@voice early playback queues contiguous PCM, exports every sentence and resumes in place",{tag:"@required"},async({page})=>{
   const play=page.locator("#v-playBtn");
   await expect(page.locator("#v-wavBtn")).toBeEnabled();
   const schedule=await page.evaluate(()=>window.schedule);

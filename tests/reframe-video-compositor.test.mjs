@@ -11,7 +11,7 @@ import { MAX_REFRAME_MINUTES, canReframeVideo, handheld, previewLead } from "../
 import { createScratch, drawRegion, guideTransform, paintFrame, paintGuide } from "../src/tools/reframe-video/compositor.js";
 import { createReframePlayer, faceAt, frameTime, pickLabel, placeName } from "../src/tools/reframe-video/player.js";
 import {
-  cellStats, checkSaved, clearSaved, exportReframed, fineness, joinRanges, openVideo, outputSize, readAudioPcm, readFaceCrops, readPass1, savedRate, ticker,
+  cellStats, checkSaved, fineness, joinRanges, openVideo, outputSize, readAudioPcm, readFaceCrops, readPass1, savedRate, ticker,
 } from "../src/tools/reframe-video/media.js";
 
 // ---- A canvas ----

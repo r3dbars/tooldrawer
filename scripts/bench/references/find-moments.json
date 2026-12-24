@@ -1,0 +1,88 @@
+{
+  "tool": "find-moments",
+  "model": "onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX",
+  "revision": "737108a175dc6c043d9e64cf738baa91a272f7cb",
+  "license": "MIT",
+  "about": "Visual retrieval cases for Find Video Moments: repository image scenes (synthetic) and cleared multi-scene Creative Commons interview footage loaded from TOOLDRAWER_BENCH_MEDIA_DIR with SHA-256 verification and fail-closed missing-fixture checks. Scores text-to-frame Precision@1 and Precision@3 via TinyCLIP ViT-40M-32 and src/tools/find-moments/core.js.",
+  "assets": {
+    "onnx/model_quantized.onnx": {
+      "bytes": 85618595,
+      "gzip": 60728009
+    },
+    "tokenizer.json": {
+      "bytes": 3642073,
+      "gzip": 599697
+    }
+  },
+  "cases": [
+    {
+      "name": "synthetic",
+      "seed": 5101,
+      "fps": 1,
+      "sceneDurationSec": 4,
+      "scenes": [
+        { "image": "/examples/butterfly.png", "prompt": "a black and yellow butterfly" },
+        { "image": "/examples/daisy.png", "prompt": "a flower with dark petals and a yellow center" },
+        { "image": "/examples/macaw.webp", "prompt": "a blue and yellow macaw parrot" },
+        { "image": "/examples/podcast.webp", "prompt": "a woman speaking into an orange microphone" },
+        { "image": "/examples/studio.webp", "prompt": "yellow studio headphones on a table" },
+        { "image": "/examples/dial.webp", "prompt": "a metal radio dial with a glowing meter" }
+      ]
+    },
+    {
+      "name": "interview",
+      "seed": 5102,
+      "fixtureSource": "external_local",
+      "fixtureEnv": "TOOLDRAWER_BENCH_MEDIA_DIR",
+      "blocker": "Set TOOLDRAWER_BENCH_MEDIA_DIR to a local directory containing the 8 cleared Creative Commons multi-scene interview clips (no footage of real faces is committed in the repository).",
+      "fps": 1,
+      "sceneDurationSec": 4,
+      "clips": {
+        "0.mp4": {
+          "sha256": "ce4ae1ca500ec8c4b272c47aa645f0d52d66b7f9ef052845e85966b0b0f0a07f",
+          "license": "CC BY 3.0"
+        },
+        "1.mp4": {
+          "sha256": "c44849102300af2593bf59cd3b49f0071a3c32c42109b497cd3f52eef822a69d",
+          "license": "CC BY 3.0"
+        },
+        "2.mp4": {
+          "sha256": "37edd77299511d1df74c8eb9da82c5e9ddc083d36c4483b966aec63b51d85c07",
+          "license": "CC BY-SA 3.0"
+        },
+        "3.mp4": {
+          "sha256": "92ff0aceb4ce9d3ece3f611655d3b462b80aae908921e5e8cd4203560a6613d0",
+          "license": "CC BY 3.0"
+        },
+        "5.mp4": {
+          "sha256": "3fd730fbcb7cfac6d7678810cdb8f779928b222492bdbf251bf079af86e00fed",
+          "license": "CC BY 2.5"
+        },
+        "6.mp4": {
+          "sha256": "4912708064094108769cc7bb4b89b945d38615c275c94ea8a10eb8f5fa8c9237",
+          "license": "CC BY-SA 4.0"
+        },
+        "7.mp4": {
+          "sha256": "839062882db39aa36f8ecc7f2dcf4101727c1999ba446a9366b20ee157bd52ad",
+          "license": "CC BY 3.0"
+        },
+        "8.mp4": {
+          "sha256": "7847afb565885a9a59614219a0ff77e9294df3328ae3d93ebd312857f2e3de16",
+          "license": "CC BY-SA 4.0"
+        }
+      },
+      "scenes": [
+        { "clip": "0.mp4", "clipStartSec": 26, "prompt": "a blonde woman in a red sweater in front of wooden shelves" },
+        { "clip": "1.mp4", "clipStartSec": 10, "prompt": "a man with glasses wearing a red t-shirt" },
+        { "clip": "1.mp4", "clipStartSec": 68.5, "prompt": "two men sitting across a table beside a tall blue banner" },
+        { "clip": "2.mp4", "clipStartSec": 20, "prompt": "a woman outdoors with a red car behind a railing" },
+        { "clip": "3.mp4", "clipStartSec": 57, "prompt": "a blue title card with white text on a white background" },
+        { "clip": "5.mp4", "clipStartSec": 2, "prompt": "an older man outdoors by water with red and white striped smokestacks" },
+        { "clip": "5.mp4", "clipStartSec": 20, "prompt": "a man with glasses beside a glowing table lamp and bookshelves" },
+        { "clip": "6.mp4", "clipStartSec": 10, "prompt": "a split screen video call with two women side by side" },
+        { "clip": "7.mp4", "clipStartSec": 68, "prompt": "two men in dark suits sitting across from each other in an office" },
+        { "clip": "8.mp4", "clipStartSec": 25, "prompt": "a man sitting next to a large white Wikipedia banner" }
+      ]
+    }
+  ]
+}

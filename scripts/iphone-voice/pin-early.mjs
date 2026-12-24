@@ -1,10 +1,14 @@
 // Regenerate the workerless trial's finer checkpoints from the existing
 // verified compact object. No extra files to host or downloads at runtime.
+//
+//   node scripts/iphone-voice/pin-early.mjs [compact-file]   default: the one in dist/qa-models
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import lock from "../../src/tools/model-files.json" with { type: "json" };
+import { guardArgs } from "../args.mjs";
 
+guardArgs(null, import.meta);
 const { compact } = lock["Kokoro-82M-v1.0-ONNX"].files["onnx/model_quantized.onnx"];
 const bytes = readFileSync(process.argv[2] || `dist/qa-models/${compact.sha256}.bin`);
 assert.equal(bytes.length, compact.bytes);

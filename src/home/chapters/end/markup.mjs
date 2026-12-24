@@ -1,5 +1,5 @@
 // The last page: everything goes back in the drawer, and one button brings it out again.
-import { SITE, TOOLS, wordmark, wordmarkStack } from '../../parts/bits.mjs';
+import { SITE, featured, wordmark, wordmarkStack } from '../../parts/bits.mjs';
 
 // On a phone every name takes two lines, so what is under them lines up. This is where they break.
 const BREAK_AFTER = /^(Text to|Speech|Clean Up|Background|Image|Remove Fillers|Add|Reframe) /;
@@ -17,13 +17,13 @@ export default `<section class="ch end" id="end" style="--hold:1.8"><div class="
 <div class="above">
 <div class="line"><h2>That’s everything.</h2></div>
 <div class="do">
-<p class="small">Free. No account.</p>
+<a class="btn catalog" href="${SITE}/tools">View all tools</a>
 <button class="btn hi toggle" data-live aria-expanded="false" aria-controls="end-tools">
 <span>Open the drawer</span><span>Close the drawer</span>
 </button>
-<a class="btn hi plain" href="${SITE}/tools">Open the drawer</a>
+<a class="btn hi plain" href="${SITE}/tools">View all tools</a>
 </div>
 </div>
-<ul id="end-tools">${TOOLS.map(tool).join('')}</ul>
+<ul id="end-tools">${featured.map(tool).join('')}</ul>
 <a class="logo" href="${SITE}/tools" tabindex="-1" aria-hidden="true" aria-label="ToolDrawer">${wordmark}${wordmarkStack}</a>
 </div></section>`;

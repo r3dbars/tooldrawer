@@ -6,7 +6,7 @@ permissions:
   id-token: write
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer'
+    if: github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer-dev'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -22,14 +22,7 @@ jobs:
           qa_run=$(node scripts/loop/qa-run.mjs)
           echo "Registry verification QA run $qa_run"
           audit=(-H "X-ToolDrawer-Probe: audit" -H "X-ToolDrawer-QA-Run: $qa_run")
-          expected="$GITHUB_SHA"
-          # 0.10.0 went live before this repository owned releases. Only
-          # its original manifest can use the previous deployment ID.
-          if [[ "$(jq -r .version server.json)" == 0.10.0 ]]; then
-            echo "62935dfe1fcd996acc88cda9e5e4100199eef05462eda84d33554058d3d1c84d  server.json" | sha256sum --check
-            expected=f970d01437e48d84e4666fd009c293d183066e3c
-          fi
-          curl -fsS "${audit[@]}" https://tooldrawer.app/health | jq -e --arg sha "$expected" '.ok and .release == $sha'
+          curl -fsS "${audit[@]}" https://tooldrawer.app/health | jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha'
           curl -fsS "${audit[@]}" https://tooldrawer.app/mcp/server-card | jq -e --slurpfile expected server.json '
             .name == $expected[0].name and .version == $expected[0].version and
             .packages == $expected[0].packages and .remotes == $expected[0].remotes'

@@ -3,10 +3,10 @@ import { guides, guideFacts } from "../guides.js";
 import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
+import { bytesEtag, cachedPage } from "./etag.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { websiteApps } from "../website.js";
-import { hostedMcpOmits } from "../edition.js";
 
 function callLabel(tool) {
   return `\`${tool.mcpToolName}\``;
@@ -17,8 +17,6 @@ const encoder = new TextEncoder();
 
 const tools = TOOLS_CATALOG.filter(tool => tool.status === "live");
 const catalogToolById = new Map(tools.map(tool => [tool.id, tool]));
-// The hosted MCP endpoint omits these (src/edition.js); they run in the browser and the CLI.
-const hostedCall = t => hostedMcpOmits.includes(t.id) ? "Browser or CLI only" : callLabel(t);
 // The homepage tools lead every agent list. The rest keep catalog order.
 const LEAD_IDS = Object.keys(websiteApps);
 const leadFirst = [...LEAD_IDS.map(id => catalogToolById.get(id)), ...tools.filter(t => !LEAD_IDS.includes(t.id))];
@@ -97,14 +95,26 @@ const QUICK_JOBS = [
   ["add-captions", "Add word-by-word captions to a video"],
   ["edit-video", "Cut words, ums and pauses from a video"],
   ["reframe-video", "Make a wide video vertical, following the speaker"],
+  ["find-moments", "Find moments or highlights in a video"],
+  ["identify-speakers", "Identify who spoke when in a recording"],
+  ["remove-music", "Remove background music from speech or video"],
   ["upscale", "Enlarge a small image (4× on the web, 3× in chat or locally)"],
 ];
-const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json" };
+const DEV_CLI_COMMANDS = {
+  "find-moments": "find-moments ./demo.mp4 --highlights -o moments.json --json",
+  "identify-speakers": "identify-speakers ./interview.wav -o speakers.json --json",
+  "remove-music": "remove-music ./vlog.mp4 -o vlog-voice.mp4 --json",
+};
 function quickRow(site, [id, job]) {
   const t = catalogToolById.get(id);
-  const cli = QUICK_CLI[id] ?? (LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "");
-  const local = cli ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; ums and long pauses only" : ""})` : "") : "Hosted or browser only";
-  return `| ${job} | ${hostedCall(t)} | ${local} | ${site}${t.path} |`;
+  const cli = LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "";
+  const devCli = DEV_CLI_COMMANDS[id] || "";
+  const local = cli
+    ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; ums and long pauses only" : ""})` : "")
+    : devCli
+      ? "`" + devCli + "` (development build)"
+      : "Hosted or browser only";
+  return `| ${job} | ${callLabel(t)} | ${local} | ${site}${t.path} |`;
 }
 const quickStart = site => `## Three ways to use it
 
@@ -171,7 +181,7 @@ In ${BATCH_SINCE} or later, saving a file returns its \`path\` and a short summa
 Run \`npx -y tooldrawer schema <command>\` to check the \`composition\` section. It lists the file types the tool \`accepts\` and \`produces\` and suggests a useful \`next\` tool.`;
 
 // Links an agent can write when nothing is connected. The page reads them in applyQueryPrefill
-// (src/ui/app.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
+// (src/ui/boot.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
 const LINK_EXAMPLE_TEXT = "The red kite sailed over the dunes.";
 const LINK_VOICES = KOKORO_VOICES.map(voice => "`" + voice.id + "`").join(", ");
 const linkRules = site => `Percent-encode the text the way \`encodeURIComponent\` does. A space becomes \`%20\` and a new line \`%0A\`. To pick a narrator, add \`?voice=<id>\` before the \`#\`: ${LINK_VOICES}. Links under 2,000 characters are safest because some chat apps shorten longer ones. The page reads up to 8,000 characters of text. For longer text, link to ${site}/voice and ask the person to paste it. Text after the \`#\` stays in the browser and is not sent to ToolDrawer.`;
@@ -265,7 +275,7 @@ function getAgentIndexEntry(site) {
     const t = leadFirst[i];
     const g = guides[t.id];
     if (i > 0) toolLines += "\n";
-    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): ${hostedCall(t)} · ${toolDescription(g)}`;
+    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): ${callLabel(t)} · ${toolDescription(g)}`;
   }
 
   let taskLines = "";
@@ -341,9 +351,7 @@ function renderToolMarkdown(tool, site, level) {
   const { id, name, path } = tool;
   const g = guides[id];
   const steps = staticStepsById.get(id) ?? g.steps.map((step, i) => (i + 1) + ". " + step).join("\n");
-  const call = hostedMcpOmits.includes(id)
-    ? `The hosted MCP endpoint does not offer it. Use the browser link, or the local CLI and stdio MCP, where the tool is ${callLabel(tool)}.`
-    : `Use \`open_tool\` with \`{"tool_id":"${id}"}\` for private input. The direct MCP tool is ${callLabel(tool)}.`;
+  const call = `Use \`open_tool\` with \`{"tool_id":"${id}"}\` for private input. The direct MCP tool is ${callLabel(tool)}.`;
   let related = "";
   for (let i = 0; i < g.related.length; i++) {
     const key = g.related[i];
@@ -462,70 +470,16 @@ export function agentLinks(path) {
   return `<https://tooldrawer.app${path}>; rel="canonical", <${path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`;
 }
 
-let cachedCatalogCard = null;
-let cachedServerCard = null;
-let pendingCatalogCard = null;
-let pendingServerCard = null;
-
-async function buildCardEntry(catalog) {
-  const body = catalog ? aiCatalogJson : serverCardJson;
-  const bodyBytes = encoder.encode(body);
-  const hash = await crypto.subtle.digest("SHA-256", bodyBytes);
-  const hashBytes = new Uint8Array(hash);
-  let hex = '"';
-  for (let i = 0; i < hashBytes.length; i++) {
-    const b = hashBytes[i];
-    hex += (b < 16 ? "0" : "") + b.toString(16);
-  }
-  hex += '"';
-  const headers = new Headers({
-    "content-type": catalog ? "application/ai-catalog+json" : "application/mcp-server-card+json",
-    "cache-control": "public, max-age=3600",
-    "access-control-allow-origin": "*",
-    "access-control-expose-headers": "etag",
-    etag: hex,
-  });
-  const entry = {
-    bodyBytes,
-    etag: hex,
-    init200: Object.freeze({ status: 200, headers }),
-    init304: Object.freeze({ status: 304, headers }),
-  };
-  if (catalog) {
-    cachedCatalogCard = entry;
-    pendingCatalogCard = null;
-  } else {
-    cachedServerCard = entry;
-    pendingServerCard = null;
-  }
-  return entry;
-}
-
-function etagMatches(header, etag) {
-  if (!header) return false;
-  if (header === etag || header === "*") return true;
-  const parts = header.split(",");
-  for (let i = 0; i < parts.length; i++) {
-    const trimmed = parts[i].trim();
-    if (trimmed === "*" || (trimmed.startsWith("W/") ? trimmed.slice(2) : trimmed) === etag) {
-      return true;
-    }
-  }
-  return false;
-}
+const cardInit = (type) => ({ headers: {
+  "content-type": type,
+  "cache-control": "public, max-age=3600",
+  "access-control-allow-origin": "*",
+  "access-control-expose-headers": "etag",
+} });
+const CATALOG_CARD = [encoder.encode(aiCatalogJson), cardInit("application/ai-catalog+json")];
+const SERVER_CARD = [encoder.encode(serverCardJson), cardInit("application/mcp-server-card+json")];
 
 export async function cardResponse(request, catalog) {
-  let entry = catalog ? cachedCatalogCard : cachedServerCard;
-  if (!entry) {
-    if (catalog) {
-      entry = await (pendingCatalogCard ??= buildCardEntry(true));
-    } else {
-      entry = await (pendingServerCard ??= buildCardEntry(false));
-    }
-  }
-  const matches = etagMatches(request.headers.get("if-none-match"), entry.etag);
-  return new Response(
-    matches || request.method === "HEAD" ? null : entry.bodyBytes,
-    matches ? entry.init304 : entry.init200
-  );
+  const [bytes, init] = catalog ? CATALOG_CARD : SERVER_CARD;
+  return cachedPage(request, request.method === "HEAD", bytes, await bytesEtag(bytes), init);
 }

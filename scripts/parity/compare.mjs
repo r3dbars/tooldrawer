@@ -28,7 +28,7 @@ import { sameEncoderInput } from "./encoder.mjs";
 // Every surface is deterministic, so the runs agree exactly and the limit is that value, rounded
 // up in its second significant digit: a change that widens the gap fails.
 export const TOLERANCES = {
-  // The website's CPU voice runs Kokoro in the app's own graph engine (src/tools/kokoro-js); the
+  // The website's CPU voice runs Kokoro through the npm library kokoro-js in WebAssembly; the
   // package runs the same Q8 model in onnxruntime-node. Same tokens, same style vector, but the
   // duration predictor rounds differently, so the take is 125 ms longer in Node and every sample
   // after the first shifted word moves. Samples cannot be compared; the words heard and the length can.
@@ -51,7 +51,8 @@ export const TOLERANCES = {
 };
 
 const EXACT = { reference_size_equal: 1, reference_pixels_equal: 1, web_default_equal: 1, pcm_mae: 0, duration_diff_ms: 0, rate_equal: 1, heard_wer: 0, size_equal: 1, pixel_mae: 0, alpha_iou: 1, alpha_mae: 0,
-  text_equal: 1, wer: 0, cer: 0, tracks_equal: 1, frames_diff: 0, encoder_input_equal: 1, default_export_ok: 1 };
+  text_equal: 1, wer: 0, cer: 0, json_equal: 1, count_diff: 0, timing_diff_ms: 0, score_diff: 0,
+  tracks_equal: 1, frames_diff: 0, encoder_input_equal: 1, default_export_ok: 1 };
 // The direction a field improves in, and its unit.
 const FIELDS = {
   hash_equal: ["bool", "none"],
@@ -61,11 +62,12 @@ const FIELDS = {
   size_equal: ["bool", "higher"], pixel_mae: ["ratio", "lower"], alpha_iou: ["ratio", "higher"], alpha_mae: ["ratio", "lower"],
   encoder_input_equal: ["bool", "higher"], tracks_equal: ["bool", "higher"], frames_diff: ["count", "lower"],
   text_equal: ["bool", "higher"], wer: ["ratio", "lower"], cer: ["ratio", "lower"],
+  json_equal: ["bool", "higher"], count_diff: ["count", "lower"], timing_diff_ms: ["ms", "lower"], score_diff: ["ratio", "lower"],
 };
 const opFor = better => (better === "higher" ? ">=" : "<=");
 
 // A result file's type from its extension.
-const TYPES = { ".wav": "wav", ".png": "png", ".txt": "text", ".mp4": "video", ".webm": "video" };
+const TYPES = { ".wav": "wav", ".png": "png", ".txt": "text", ".json": "json", ".mp4": "video", ".webm": "video" };
 // The words of a transcript. The website's TXT puts each part of a long recording in its own
 // paragraph after its start time ("[00:24] "); the CLI and local MCP return the words alone.
 export const transcriptWords = s => String(s).replace(/^\[(?:\d+:)?\d+:\d{2}\] /gm, "").replace(/\s+/g, " ").trim();
@@ -77,7 +79,7 @@ export async function readResults(dir) {
   let names = [];
   try { names = await readdir(dir); } catch { return out; }
   for (const name of names) {
-    const m = /^(web|panel|directory|cli|local-mcp)(\.(?:wav|png|txt|mp4|webm))$/.exec(name);
+    const m = /^(web|panel|directory|cli|local-mcp)(\.(?:wav|png|txt|json|mp4|webm))$/.exec(name);
     if (!m) continue;
     const [, surface, ext] = m;
     const bytes = await readFile(join(dir, name));
@@ -86,6 +88,8 @@ export async function readResults(dir) {
       result.path = join(dir, name);
       try { result.video = await readVideo(result.path); } catch { continue; }
       result.encoder = await readFile(join(dir, surface + ".encoder.json"), "utf8").then(JSON.parse).catch(() => null);
+    } else if (result.type === "json") {
+      try { result.json = JSON.parse(bytes.toString("utf8")); } catch { continue; }
     }
     out[surface] = result;
   }
@@ -103,15 +107,86 @@ async function heardWer(a, b, hear) {
   return x ? errors(x, y, "word").rate : (y ? 1 : 0);
 }
 
+// Canonical semantic payload for structured JSON results so filesystem paths (`source` vs
+// `inputPath`/`outputPath`) never mask real semantic differences or falsely break cli:local-mcp.
+export function canonicalJson(tool, data) {
+  if (!data || typeof data !== "object") return data;
+  if (tool === "find-moments") {
+    return {
+      tool: data.tool ?? null,
+      mode: data.mode ?? null,
+      query: data.query ?? null,
+      durationSec: data.durationSec ?? null,
+      sampledFrames: data.sampledFrames ?? null,
+      moments: Array.isArray(data.moments) ? data.moments.map(m => ({
+        rank: m.rank, start: m.start, end: m.end, peakSec: m.peakSec,
+        score: m.score, confidence: m.confidence, reason: m.reason,
+        ...(m.query != null ? { query: m.query } : {}),
+      })) : [],
+      chapters: data.chapters ?? "",
+    };
+  }
+  if (tool === "identify-speakers") {
+    return {
+      durationSec: data.durationSec ?? null,
+      speakerCount: data.speakerCount ?? null,
+      transcriptAligned: Boolean(data.transcriptAligned),
+      speakers: Array.isArray(data.speakers) ? data.speakers.map(s => ({
+        id: s.id, label: s.label, speakingSec: s.speakingSec, share: s.share,
+        turnCount: s.turnCount, sampleStartSec: s.sampleStartSec, sampleEndSec: s.sampleEndSec,
+      })) : [],
+      turns: Array.isArray(data.turns) ? data.turns.map(t => ({
+        id: t.id, speakerId: t.speakerId, speaker: t.speaker, start: t.start, end: t.end,
+        durationSec: t.durationSec, overlap: Boolean(t.overlap),
+        ...(t.text != null ? { text: t.text } : {}),
+      })) : [],
+    };
+  }
+  return data;
+}
+
+function diffJson(tool, rawA, rawB) {
+  const a = canonicalJson(tool, rawA), b = canonicalJson(tool, rawB);
+  const f = { json_equal: isDeepStrictEqual(a, b) ? 1 : 0 };
+  if (tool === "find-moments") {
+    f.duration_diff_ms = Math.abs((a.durationSec ?? 0) - (b.durationSec ?? 0)) * 1000;
+    f.count_diff = Math.abs(a.moments.length - b.moments.length);
+    const n = Math.min(a.moments.length, b.moments.length);
+    let maxTime = 0, maxScore = 0;
+    for (let i = 0; i < n; i++) {
+      const x = a.moments[i], y = b.moments[i];
+      maxTime = Math.max(maxTime, Math.abs(x.start - y.start), Math.abs(x.end - y.end), Math.abs(x.peakSec - y.peakSec));
+      maxScore = Math.max(maxScore, Math.abs(x.score - y.score));
+    }
+    f.timing_diff_ms = Math.round(maxTime * 1000 * 1000) / 1000;
+    f.score_diff = Math.round(maxScore * 1e6) / 1e6;
+  } else if (tool === "identify-speakers") {
+    f.duration_diff_ms = Math.abs((a.durationSec ?? 0) - (b.durationSec ?? 0)) * 1000;
+    f.count_diff = Math.abs((a.speakerCount ?? 0) - (b.speakerCount ?? 0)) + Math.abs(a.turns.length - b.turns.length);
+    let maxTime = 0;
+    for (let i = 0; i < Math.min(a.turns.length, b.turns.length); i++) {
+      const x = a.turns[i], y = b.turns[i];
+      maxTime = Math.max(maxTime, Math.abs(x.start - y.start), Math.abs(x.end - y.end));
+    }
+    for (let i = 0; i < Math.min(a.speakers.length, b.speakers.length); i++) {
+      const x = a.speakers[i], y = b.speakers[i];
+      maxTime = Math.max(maxTime, Math.abs(x.speakingSec - y.speakingSec),
+        Math.abs(x.sampleStartSec - y.sampleStartSec), Math.abs(x.sampleEndSec - y.sampleEndSec));
+    }
+    f.timing_diff_ms = Math.round(maxTime * 1000 * 1000) / 1000;
+  }
+  return f;
+}
+
 // Field differences between two results of the same type. `hear` turns a WAV into words, for
 // audio that two engines render with different timing (speech): the words should still agree.
-export async function fieldDiff(a, b, { hear, encoder } = {}) {
+export async function fieldDiff(a, b, { hear, encoder, tool } = {}) {
   const f = { hash_equal: a.sha === b.sha ? 1 : 0 };
   if (a.type !== b.type) return { ...f, size_equal: 0 };
   if (a.type === "wav") {
     const x = readWav(a.bytes), y = readWav(b.bytes);
     f.rate_equal = x.rate === y.rate && x.channels === y.channels ? 1 : 0;
-    f.duration_diff_ms = Math.abs(x.samples.length - y.samples.length) / x.rate * 1000;
+    f.duration_diff_ms = Math.abs(x.samples.length - y.samples.length) / (x.rate * x.channels) * 1000;
     f.pcm_mae = meanDiff(x.samples, y.samples, 32768);
     if (hear) f.heard_wer = await heardWer(a, b, hear);
   } else if (a.type === "png") {
@@ -130,6 +205,9 @@ export async function fieldDiff(a, b, { hear, encoder } = {}) {
     f.text_equal = x === y ? 1 : 0;
     f.wer = x ? errors(x, y, "word").rate : (y ? 1 : 0);
     f.cer = x ? errors(x, y, "char").rate : (y ? 1 : 0);
+  } else if (a.type === "json") {
+    const x = a.json ?? JSON.parse(a.bytes.toString("utf8")), y = b.json ?? JSON.parse(b.bytes.toString("utf8"));
+    Object.assign(f, diffJson(tool, x, y));
   }
   return f;
 }
@@ -179,7 +257,7 @@ export async function compareCase(c, dir, { hear } = {}) {
     const [a, b] = pair.split(":");
     if (!results[a] || !results[b]) { pairs.push({ pair, missing: [a, b].filter(s => !results[s]), fields: {}, match: null }); continue; }
     const heard = c.heard && hear ? memo(hear) : undefined;
-    const fields = await fieldDiff(results[a], results[b], { hear: heard, encoder: c.encoder });
+    const fields = await fieldDiff(results[a], results[b], { hear: heard, encoder: c.encoder, tool: c.tool });
     if (c.softwareReference) fields.default_export_ok = Number(defaults[a].ok && defaults[b].ok);
     const basis = photos && checkPhotoPair(c.tool, photos, a, b, fields);
     const failing = Object.entries(fields).filter(([k, v]) => {

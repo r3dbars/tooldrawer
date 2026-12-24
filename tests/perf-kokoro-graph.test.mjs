@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { synthesize, synthesizeInPage } from "../src/tools/kokoro-js/graph.js";
-import { tensor } from "../src/tools/kokoro-js/kernels.js";
 
 function rng(seed = 12345) {
   let a = seed >>> 0;
@@ -701,4 +700,12 @@ test("cancelling between in-card slices leaves the next render independent", asy
   }, controller.signal), {name:"AbortError"});
   assert.deepEqual(seen, [0]);
   assert.deepEqual(await synthesizeInPage(graph, [1], dummyStyle), synthesize(graph, [1], dummyStyle));
+});
+
+test("a tensor that would be too large says how large", () => {
+  const side = new Float32Array(8000);
+  const g = makeGraph({ a: { s: [8000, 1], d: side }, b: { s: [1, 8000], d: side } }, [
+    { op: "Add", attrs: {}, inputs: ["a", "b"], outputs: ["waveform"] },
+  ]);
+  assert.throws(() => synthesize(g, [1], dummyStyle), /tensor 8000,8000 length 64000000$/);
 });

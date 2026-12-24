@@ -6,7 +6,7 @@
 // A run with no ending counts as `incomplete` and, as in voiceOutcomes, as `pending` until
 // graceMs after its start, measured from `now` or the latest voice event, then `unresolved`.
 // Output holds allowlisted categories and counts only: no ids, timestamps or free text.
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { VOICE_GRACE_MS } from "./voice-outcomes.mjs";
 import { eventTime, parseIsoTimestamp, qselect, DEDUPED_UUIDS } from "./journeys.mjs";
 

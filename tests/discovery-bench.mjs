@@ -3,41 +3,17 @@
 // Each set is a folder of tests/<set>/<tool id>.json files with ten requests per
 // live tool. A set may also hold unsupported.json: requests no tool can do, which
 // pass only when search returns no ready tool and an unsupported label.
-// See docs/search-measurement.md for the sets and which ones were tuned on.
+// The sets and their minimums are in discovery-sets.mjs. docs/search-measurement.md says which
+// ones were tuned on.
+//
+//   npm run bench:discovery -- [--set <name> | --holdout] [--verbose | --quiet]   default set: queries
+//   --check      exit 1 below the set's minimum
+//   --no-scores  do not save score records
 import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { parseArgs } from "node:util";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "../scripts/args.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
-
-// Minimum first-choice and top-three rates per set, checked by --check. Each
-// floor sits at or just under the score measured when the set was added, so a
-// drop shows up. Which sets were seen during tuning is in docs/search-measurement.md.
-export const DISCOVERY_SETS = {
-  queries: { top1: 0.98, top3: 0.99 },
-  holdout: { top1: 0.98, top3: 0.99 },
-  "adversarial-dev": { top1: 0.98, top3: 0.99 },
-  "dev-2": { top1: 0.98, top3: 0.99, minPerTool: 5 },
-  "dev-3": { top1: 0.97, top3: 0.98, minPerTool: 5 },
-  "holdout-v2": { top1: 0.98, top3: 0.99 },
-  adversarial: { top1: 0.98, top3: 0.99 },
-  // The second sealed round. Exact duplicates of training phrases dropped, so 5 to 10 per tool.
-  "holdout-v3": { top1: 0.96, top3: 0.98, minPerTool: 5 },
-  "adversarial-v2": { top1: 0.95, top3: 0.97, minPerTool: 5 },
-  // Plain requests written between rounds two and three, scored once, then trained on.
-  "dev-4": { top1: 0.98, top3: 0.99 },
-  // Plain (dev-5) and agent-style (dev-6) requests, scored once, then trained on.
-  "dev-5": { top1: 0.95, top3: 0.97, minPerTool: 5 },
-  "dev-6": { top1: 0.95, top3: 0.97, minPerTool: 5 },
-  // Plain requests written as different people, near duplicates of other sets dropped.
-  "dev-7": { top1: 0.98, top3: 0.99 },
-  "dev-8": { top1: 0.98, top3: 0.99 },
-  "dev-9": { top1: 0.98, top3: 0.99 },
-  // Jobs the five tools took over when others were retired (subtitles, audiobooks), plus
-  // short, misspelled and indirect requests. Written for training, never an independent score.
-  "dev-10": { top1: 0.98, top3: 0.99 },
-};
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 const NEGATIVES = "unsupported.json";
 
@@ -126,11 +102,9 @@ function report(label, { top1, top3, total }) {
 }
 
 async function main() {
-  const { values } = parseArgs({
-    options: {
-      check: { type: "boolean" }, holdout: { type: "boolean" }, set: { type: "string" },
-      verbose: { type: "boolean" }, scores: { type: "boolean" }, "no-scores": { type: "boolean" }, quiet: { type: "boolean" },
-    },
+  const values = readArgs("bench:discovery", import.meta, {
+    check: { type: "boolean" }, holdout: { type: "boolean" }, set: { type: "string" },
+    verbose: { type: "boolean" }, scores: { type: "boolean" }, "no-scores": { type: "boolean" }, quiet: { type: "boolean" },
   });
   const folder = values.set ?? (values.holdout ? "holdout" : "queries");
   if (!DISCOVERY_SETS[folder]) throw new Error(`Unknown set ${folder}. Sets: ${Object.keys(DISCOVERY_SETS).join(", ")}`);
@@ -167,7 +141,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   try {
     await main();
   } catch (error) {

@@ -2,16 +2,17 @@
 // seeded builders the model benchmark uses (scripts/bench/fixtures.mjs and tool-fixtures.mjs). They
 // draw on a canvas and decode audio, so they run in Chrome on a virtual loopback origin with no
 // listener, as scripts/bench/run.mjs does. The recording and the video are made with ffmpeg from the
-// site's own voice samples. The one fixed input is the text PNG, so a change of system fonts
+// site's own voice samples. The text PNG is fixed, so a change of system fonts
 // cannot change the pixels we compare with the released upscalers.
 import { chromium } from "playwright";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { CLOCK, wavBytes } from "./media.mjs";
+import { CLOCK, readWav, wavBytes } from "./media.mjs";
 import { sampleTrack, trimPadding } from "../../src/tools/edit-video/sample.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -22,7 +23,7 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 // canvas or data URL, a WAV from Float32 PCM at the fixture's rate as 16-bit mono.
 const BROWSER = {
   "transcribe.wav": { task: "transcribe", name: "clean", rate: 16000 },
-  "clean-audio.wav": { task: "clean-audio", name: "10dB", rate: 48000 },
+  "clean-audio.wav": { task: "cleanup", name: "10dB", rate: 48000 },
   "cutout.png": { task: "cutout", name: "striped" },
 };
 
@@ -33,8 +34,6 @@ async function inputPage(browser) {
   await page.route(ORIGIN + "/**", route => {
     const path = new URL(route.request().url()).pathname.slice(1);
     if (!path) return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Parity inputs</title>" });
-    // /verified-import.js imports this shared, side-effect-free reason mapper.
-    if (path === "telemetry/fallback.js") return route.fulfill({ path: "src/telemetry/fallback.js" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
     if (/^examples\/speech\/v1\/[a-z0-9_-]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
@@ -110,17 +109,99 @@ async function wideTalk(path) {
     "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
     "-map_metadata", "-1", "-bitexact", path]);
 }
-const FFMPEG = { "recording.mp3": recording, "edit-video.mp4": talkingVideo, "reframe-video.mp4": wideTalk };
+// Three distinct visual scenes (3 seconds each) with real speech so Find Video Moments sees
+// genuine visual novelty, scene shifts and audio energy rather than a static still image.
+async function multiSceneVideo(path) {
+  const pics = ["daisy.png", "macaw.webp", "podcast.webp"].map(name => join(ROOT, "public/examples", name));
+  const sound = join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3");
+  const filter = pics.map((_, i) => `[${i}:v]scale=640:360:force_original_aspect_ratio=increase,crop=640:360,setsar=1,fps=15[v${i}]`).join(";") +
+    ";[v0][v1][v2]concat=n=3:v=1:a=0[v]";
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-y",
+    ...pics.flatMap(pic => ["-loop", "1", "-t", "3", "-framerate", "15", "-i", pic]),
+    "-i", sound, "-filter_complex", filter,
+    "-map", "[v]", "-map", "3:a", "-t", "9",
+    "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-map_metadata", "-1", "-bitexact", path]);
+}
+
+// Pinned saved authorized inputs that stay outside Git. Missing or altered files fail closed
+// rather than synthesizing music at parity run time.
+export const PINNED_EXTERNAL_INPUTS = Object.freeze({
+  "remove-music.wav": Object.freeze({
+    env: "TOOLDRAWER_PARITY_MEDIA_DIR",
+    fallbackEnv: "TOOLDRAWER_BENCH_MEDIA_DIR",
+    filename: "remove-music-44k.wav",
+    bytes: 882044,
+    sha256: "a8b1d70e307c88e16c4d482d8ef22691c63bb892d60047d27390108b57f40c92",
+    sampleRate: 44100,
+    channels: 2,
+    provenance: "Saved 5s 44.1 kHz stereo WAV outside Git (cleared public/examples/speech/v1/af_heart-draft.mp3 over stereo bed; see docs/parity.md).",
+  }),
+});
+
+const SAFE_EXTERNAL_NAME = /^[a-zA-Z0-9._-]+\.(?:wav|mp4|webm|mov|png)$/;
+
+function parseSearchDirs(raw) {
+  return String(raw || "")
+    .split(delimiter)
+    .map(d => d.trim())
+    .filter(Boolean)
+    .map(d => resolve(d));
+}
+
+export async function resolvePinnedExternalInput(file, { env = process.env } = {}) {
+  const spec = PINNED_EXTERNAL_INPUTS[file];
+  if (!spec) throw Error(`No pinned external parity input declared for ${file}`);
+  if (!SAFE_EXTERNAL_NAME.test(spec.filename) || spec.filename.includes("..")) {
+    throw Error(`Unsafe external parity filename ${spec.filename} for ${file}`);
+  }
+  const envNames = [spec.env, ...(spec.fallbackEnv ? [spec.fallbackEnv] : [])];
+  const dirs = envNames.flatMap(name => parseSearchDirs(env[name]));
+  if (!dirs.length) {
+    throw Error(`Missing required external parity fixture for ${file}: set ${envNames.join(" or ")} to a directory containing ${spec.filename} (sha256 ${spec.sha256}).`);
+  }
+  const sourcePath = dirs.map(d => join(d, spec.filename)).find(p => existsSync(p));
+  if (!sourcePath) {
+    throw Error(`Missing pinned parity fixture ${spec.filename} for ${file} in ${envNames.join(" / ")} (expected sha256 ${spec.sha256}).`);
+  }
+  const bytes = await readFile(sourcePath);
+  if (bytes.length !== spec.bytes) {
+    throw Error(`Byte length mismatch for parity fixture ${spec.filename}: expected ${spec.bytes}, got ${bytes.length}.`);
+  }
+  const actualSha = sha(bytes);
+  if (actualSha !== spec.sha256) {
+    throw Error(`SHA-256 mismatch for parity fixture ${spec.filename}: expected ${spec.sha256}, got ${actualSha}.`);
+  }
+  if (spec.sampleRate || spec.channels) {
+    const wav = readWav(bytes);
+    if ((spec.sampleRate && wav.rate !== spec.sampleRate) || (spec.channels && wav.channels !== spec.channels)) {
+      throw Error(`WAV format mismatch for parity fixture ${spec.filename}: expected ${spec.sampleRate} Hz ${spec.channels} ch, got ${wav.rate} Hz ${wav.channels} ch.`);
+    }
+  }
+  return { sourcePath, bytes, sha256: actualSha, bytesLength: bytes.length, provenance: spec.provenance };
+}
+
+const FFMPEG = {
+  "recording.mp3": recording,
+  "edit-video.mp4": talkingVideo,
+  "reframe-video.mp4": wideTalk,
+  "find-moments.mp4": multiSceneVideo,
+};
 
 // Writes each input file the cases name to <dir> and returns { file: { path, sha256, bytes } }.
-export async function buildInputs(files, dir) {
+export async function buildInputs(files, dir, { env = process.env } = {}) {
   const wanted = [...new Set(files)];
   const made = await browserInputs(wanted.filter(file => BROWSER[file]));
   const out = {};
   for (const file of wanted) {
     const path = join(dir, file);
     if (file === "upscale.png") await writeFile(path, await readFile(new URL("./upscale-text.png", import.meta.url)));
-    else if (made[file]) await writeFile(path, made[file]);
+    else if (Object.hasOwn(PINNED_EXTERNAL_INPUTS, file)) {
+      const resolved = await resolvePinnedExternalInput(file, { env });
+      await writeFile(path, resolved.bytes);
+      out[file] = { path, sha256: resolved.sha256, bytes: resolved.bytesLength };
+      continue;
+    } else if (made[file]) await writeFile(path, made[file]);
     else await FFMPEG[file](path);
     const bytes = await readFile(path);
     out[file] = { path, sha256: sha(bytes), bytes: bytes.length };

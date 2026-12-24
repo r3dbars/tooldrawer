@@ -1,74 +1,114 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, parse } from "node:path";
+import { LOCAL_TOOLS } from "../catalog.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
 import { compositionFor } from "./composition.mjs";
 import { inputError } from "./errors.mjs";
 import { assertOutputFolder, localPath, sha256 } from "./io.mjs";
 
-const OUTPUT_TYPES = new Map([
-  ["speak", ".wav"],
-  ["transcribe", ".txt"],
-  ["cutout", ".png"],
-  ["clean-audio", ".wav"],
-  ["upscale", ".png"],
-  ["edit-video", ".mp4"],
-  ["add-captions", ".mp4"],
-  ["reframe-video", ".mp4"],
-]);
+const ANY_TOOL = `Use any of: ${LOCAL_TOOLS.map((tool) => tool.cliName).join(", ")}.`;
 const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
+const SPEAKER_TYPES = new Map([["json", ".json"], ["srt", ".srt"], ["vtt", ".vtt"], ["txt", ".txt"], ["text", ".txt"]]);
+const VIDEO_EXTS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv"]);
+
+function removeMusicExt(inputExt) {
+  if (!VIDEO_EXTS.has(inputExt)) return ".wav";
+  if (inputExt === ".webm" || inputExt === ".mov") return inputExt;
+  return ".mp4";
+}
+
+function stepOutputExt(step, inputExt) {
+  return step.tool === "remove-music" ? removeMusicExt(inputExt) : step.ext;
+}
+
+// What can be set for a whole batch. A setting applies to every step of its tool, and its
+// label joins the file name, so a result made with another setting is never reused.
+const SETTINGS = {
+  voice: { tool: "speak", label: (voice) => voice },
+  width: { tool: "upscale", label: (width) => width },
+  keepPauses: { tool: "edit-video", label: () => "keep-pauses" },
+  solidBackground: { tool: "cutout", label: () => "solid" },
+};
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const statOrNull = (path) => stat(path).catch(() => null);
 const fileId = (info) => `${info.dev}:${info.ino}`;
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const shortHash = (text) => sha256(text).slice(0, 12);
+const acceptsExt = (accepts, ext) => accepts.includes("*") || accepts.includes(ext);
+const formatAccepts = (accepts) => (accepts.includes("*") ? "any regular file" : accepts.join(", "));
 
-// Each setting applies to one kind of step across the whole job. Resolve voices
-// before naming files so aliases share a checkpoint and raw input never enters a path.
-function planChain(steps, format, { voice, width, keepPauses, solidBackground }) {
+function planChain(steps, format, settings) {
   if (!Array.isArray(steps) || !steps.length) {
-    throw inputError("steps must be a list of tool names.", `Use any of: ${[...OUTPUT_TYPES.keys()].join(", ")}.`);
+    throw inputError("steps must be a list of tool names.", ANY_TOOL);
   }
   for (const tool of steps) {
-    if (!OUTPUT_TYPES.has(tool)) {
-      throw inputError(`Unknown step: ${String(tool)}`, `Use any of: ${[...OUTPUT_TYPES.keys()].join(", ")}.`);
-    }
+    if (!compositionFor(tool)) throw inputError(`Unknown step: ${String(tool)}`, ANY_TOOL);
   }
   if (format !== undefined) {
-    if (!TRANSCRIPT_TYPES.has(format)) {
-      throw inputError(`Unknown transcript format: ${String(format)}`, "Use text, srt, vtt or json.");
-    }
-    if (steps.at(-1) !== "transcribe") {
-      throw inputError("format needs transcribe as the last step.", "Remove format, or end the steps with transcribe.");
+    const lastTool = steps.at(-1);
+    if (lastTool === "transcribe") {
+      if (!TRANSCRIPT_TYPES.has(format)) {
+        throw inputError(`Unknown transcript format: ${String(format)}`, "Use text, srt, vtt or json.");
+      }
+    } else if (lastTool === "identify-speakers") {
+      if (!SPEAKER_TYPES.has(format)) {
+        throw inputError(`Unknown speaker format: ${String(format)}`, "Use json, srt, vtt or txt.");
+      }
+    } else {
+      throw inputError(
+        "format needs transcribe or identify-speakers as the last step.",
+        "Remove format, or end the steps with transcribe or identify-speakers.",
+      );
     }
   }
 
-  for (const [option, value, required] of [
-    ["voice", voice, "speak"], ["width", width, "upscale"],
-    ["keepPauses", keepPauses, "edit-video"], ["solidBackground", solidBackground, "cutout"],
-  ]) {
-    if (value !== undefined && !steps.includes(required)) throw inputError(`${option} needs a ${required} step.`);
+  const given = Object.entries(settings).filter(([, value]) => value !== undefined);
+  for (const [name] of given) {
+    if (!Object.hasOwn(SETTINGS, name)) throw inputError(`Unknown setting: ${name}`, `Use any of: ${Object.keys(SETTINGS).join(", ")}.`);
+    if (!steps.includes(SETTINGS[name].tool)) throw inputError(`${name} needs a ${SETTINGS[name].tool} step.`);
   }
+  const { voice, width } = settings;
   if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 3072)) throw inputError("width must be an integer from 1 to 3072.");
   if (voice !== undefined && !isText(voice)) throw inputError("Choose a voice by name.");
-  const settings = {
-    speak: voice === undefined ? {} : { voice: resolveVoice(voice) },
-    upscale: width === undefined ? {} : { width },
-    "edit-video": keepPauses ? { keepPauses: true } : {},
-    cutout: solidBackground ? { solidBackground: true } : {},
-  };
+  // Resolve voices before naming files so aliases share a checkpoint and raw input never enters a path.
+  const chosen = given.filter(([, value]) => value !== false)
+    .map(([name, value]) => [name, name === "voice" ? resolveVoice(value) : value]);
   const chain = steps.map((tool, i) => {
-    // Earlier transcripts stay plain text so speak can read them.
-    const saved = tool !== "transcribe" ? null : i === steps.length - 1 ? (format ?? "text") : "text";
-    return { tool, ...settings[tool], ext: saved ? TRANSCRIPT_TYPES.get(saved) : OUTPUT_TYPES.get(tool), ...(saved && { format: saved }) };
+    const own = chosen.filter(([name]) => SETTINGS[name].tool === tool);
+    const label = [tool, ...own.map(([name, value]) => SETTINGS[name].label(value))].join("-");
+    const isLast = i === steps.length - 1;
+    if (tool === "transcribe") {
+      // Earlier transcripts stay plain text so speak can read them.
+      const saved = isLast ? (format ?? "text") : "text";
+      return { tool, ...Object.fromEntries(own), label, ext: TRANSCRIPT_TYPES.get(saved), format: saved };
+    }
+    if (tool === "identify-speakers") {
+      const saved = isLast && format !== undefined ? (format === "text" ? "txt" : format) : null;
+      return {
+        tool,
+        ...Object.fromEntries(own),
+        label,
+        ext: saved ? SPEAKER_TYPES.get(saved) : compositionFor(tool).produces[0],
+        ...(saved && { format: saved }),
+      };
+    }
+    return { tool, ...Object.fromEntries(own), label, ext: compositionFor(tool).produces[0] };
   });
-  for (let i = 1; i < chain.length; i += 1) {
-    const { accepts } = compositionFor(chain[i].tool);
-    if (!accepts.includes(chain[i - 1].ext)) {
-      throw inputError(
-        `${chain[i].tool} cannot open the ${chain[i - 1].ext} file from ${chain[i - 1].tool}.`,
-        `${chain[i].tool} opens ${accepts.join(", ")}. Change the order of the steps.`,
-      );
+  let possible = new Set(compositionFor(chain[0].tool).accepts);
+  for (let i = 0; i < chain.length; i += 1) {
+    const produced = new Set([...possible].map((ext) => stepOutputExt(chain[i], ext)));
+    if (i + 1 < chain.length) {
+      const { accepts } = compositionFor(chain[i + 1].tool);
+      const nextPossible = new Set([...produced].filter((ext) => acceptsExt(accepts, ext)));
+      if (!nextPossible.size) {
+        const sampleExt = [...produced][0];
+        throw inputError(
+          `${chain[i + 1].tool} cannot open the ${sampleExt} file from ${chain[i].tool}.`,
+          `${chain[i + 1].tool} opens ${formatAccepts(accepts)}. Change the order of the steps.`,
+        );
+      }
+      possible = nextPossible;
     }
   }
   return chain;
@@ -86,14 +126,15 @@ async function listFolder(folder, accepts, omitted) {
     // Dotfiles include macOS sidecars and unfinished downloads.
     if (entry.name.startsWith(".")) continue;
     if (entry.isDirectory()) { omitted.folders++; continue; }
-    if (!accepts.includes(extname(entry.name).toLowerCase())) { omitted.files++; continue; }
+    if (!acceptsExt(accepts, extname(entry.name).toLowerCase())) { omitted.files++; continue; }
     // Keep a broken link, so its run reports a failure instead of losing the file.
     const info = entry.isSymbolicLink() ? await statOrNull(join(folder, entry.name)) : entry;
     if (!info || info.isFile()) names.push(entry.name);
-    else omitted.folders++;
+    else if (info.isDirectory()) omitted.folders++;
+    else omitted.files++;
   }
   if (!names.length) {
-    throw inputError(`No supported files in this folder: ${folder}`, `The first step opens ${accepts.join(", ")}.`, { path: folder });
+    throw inputError(`No supported files in this folder: ${folder}`, `The first step opens ${formatAccepts(accepts)}.`, { path: folder });
   }
   return names.sort(byName).map((name) => join(folder, name));
 }
@@ -124,8 +165,8 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
       paths = await listFolder(path, accepts, omitted);
     } else if (!info.isFile()) {
       throw inputError(`Path is not a regular file: ${input}`, "Provide a path to a regular file or folder.", { path });
-    } else if (!accepts.includes(extname(path).toLowerCase())) {
-      throw inputError(`The first step cannot open this file: ${input}`, `It opens ${accepts.join(", ")}.`, { path });
+    } else if (!acceptsExt(accepts, extname(path).toLowerCase())) {
+      throw inputError(`The first step cannot open this file: ${input}`, `It opens ${formatAccepts(accepts)}.`, { path });
     }
     // A file named twice, or listed beside its folder, runs once.
     for (const item of paths) {
@@ -139,7 +180,8 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
 // Names depend only on the input's real path and the steps so far. Adding files or
 // retrying one never renames another, and a different recipe never reuses a result.
 function outputName(real, tools, ext) {
-  const stem = Buffer.from(parse(real).name).subarray(0, 80).toString().replace(/\uFFFD+$/, "");
+  const rawStem = parse(real).name.replace(/^\.+/, "") || "file";
+  const stem = Buffer.from(rawStem).subarray(0, 80).toString().replace(/\uFFFD+$/, "");
   const recipe = tools.join(".");
   // Leave room for the temporary suffix that atomic writes add to a file name.
   const label = recipe.length <= 90 ? recipe : `${shortHash(recipe)}.${tools.at(-1)}`;
@@ -149,32 +191,44 @@ function outputName(real, tools, ext) {
 /**
  * Plan one chain of tools over many files. Reads the file system, writes nothing.
  * Outputs that already exist stay in the plan, so a runner can resume.
- * Returns [{ inputPath, steps: [{ tool, outputPath, format? }] }] with absolute paths.
- * Each step after the first reads the outputPath of the step before it.
+ * Returns [{ inputPath, steps: [{ tool, outputPath, format?, …its settings }] }] with
+ * absolute paths. Each step after the first reads the outputPath of the step before it.
  */
-export async function planBatch({ inputs, steps, outputDir, format, voice, width, keepPauses, solidBackground } = {}, omitted = { files: 0, folders: 0 }, previous = {}) {
-  const chain = planChain(steps, format, { voice, width, keepPauses, solidBackground });
-  const labels = chain.map(({ tool, voice, width, keepPauses, solidBackground }) =>
-    [tool, voice, width, keepPauses && "keep-pauses", solidBackground && "solid"].filter(Boolean).join("-"));
+export async function planBatch({ inputs, steps, outputDir, format, ...settings } = {}, omitted = { files: 0, folders: 0 }, previous = {}) {
+  const chain = planChain(steps, format, settings);
+  const labels = chain.map((step) => step.label);
   if (!isText(outputDir)) throw inputError("outputDir must be a folder path.", "Pass the folder to save results in.");
   const folder = localPath(outputDir);
   await assertOutputFolder(folder);
 
-  const found = await collectInputs(inputs, compositionFor(chain[0].tool).accepts, await statOrNull(folder), omitted);
-  const plan = [...found].map(([real, inputPath]) => ({
-    inputPath,
-    steps: chain.map(({ ext, ...step }, i) => {
-      // Players pair subtitles with media by basename. A standalone transcript
-      // still needs its own label as the source lives in a different folder.
-      const sidecar = i > 0 && (ext === ".srt" || ext === ".vtt");
-      const name = outputName(real, labels.slice(0, i + 1), ext);
-      // Keep an earlier batch's .transcribe.srt path so its verified results
-      // can resume. Never take paths directly from a manifest.
-      const filename = sidecar && !Object.hasOwn(previous, name)
-        ? outputName(real, labels.slice(0, i), ext) : name;
-      return { ...step, outputPath: join(folder, filename) };
-    }),
-  }));
+  const firstAccepts = compositionFor(chain[0].tool).accepts.filter((inputExt) => {
+    let cur = inputExt;
+    for (let i = 0; i < chain.length; i += 1) {
+      cur = stepOutputExt(chain[i], cur);
+      if (i + 1 < chain.length && !acceptsExt(compositionFor(chain[i + 1].tool).accepts, cur)) return false;
+    }
+    return true;
+  });
+  const found = await collectInputs(inputs, firstAccepts, await statOrNull(folder), omitted);
+  const plan = [...found].map(([real, inputPath]) => {
+    let prevExt = extname(inputPath).toLowerCase();
+    return {
+      inputPath,
+      steps: chain.map(({ ext: defaultExt, label, ...step }, i) => {
+        const ext = step.tool === "remove-music" ? removeMusicExt(prevExt) : defaultExt;
+        prevExt = ext;
+        // Players pair subtitles with media by basename. A standalone transcript
+        // still needs its own label as the source lives in a different folder.
+        const sidecar = i > 0 && (ext === ".srt" || ext === ".vtt");
+        const name = outputName(real, labels.slice(0, i + 1), ext);
+        // Keep an earlier batch's .transcribe.srt path so its verified results
+        // can resume. Never take paths directly from a manifest.
+        const filename = sidecar && !Object.hasOwn(previous, name)
+          ? outputName(real, labels.slice(0, i), ext) : name;
+        return { ...step, outputPath: join(folder, filename) };
+      }),
+    };
+  });
 
   // Compare by device and inode, so symlinks and hard links count.
   const sources = new Set();

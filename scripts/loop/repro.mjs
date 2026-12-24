@@ -9,8 +9,8 @@
 // Each match lists what it covers and what it does not; a dimension no flow covers is reported,
 // never assumed. See docs/agent-loop.md.
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { guardArgs, isMain, refuse } from "../args.mjs";
 import { validateFinding } from "./contracts.mjs";
 import { suites, playwrightArgs } from "../fleet/plan.mjs";
 
@@ -236,11 +236,12 @@ export function readFindings(file) {
 }
 
 async function main() {
+  guardArgs(null, import.meta);
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: { json: { type: "boolean" }, port: { type: "string" }, top: { type: "string", default: "3" }, listing: { type: "string" } },
   });
-  if (positionals.length !== 1) throw Error("Usage: node scripts/loop/repro.mjs <findings.json> [--json] [--port N] [--top N] [--listing flows.json]");
+  if (positionals.length !== 1) refuse("Name one findings file.", import.meta);
   const port = values.port == null ? undefined : Number(values.port);
   if (port !== undefined && !(Number.isInteger(port) && port >= 1024 && port <= 65535)) throw Error("--port must be 1024–65535");
   const top = Number(values.top);
@@ -252,5 +253,5 @@ async function main() {
   process.stdout.write(values.json ? JSON.stringify({ plans }, null, 2) + "\n" : format(plans));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url))
+if (isMain(import.meta))
   main().catch(e => { console.error(e.message); process.exit(1); });

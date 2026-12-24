@@ -1,11 +1,15 @@
 // Optional Chrome integration check. No request routing: intercepting traffic
 // would change the browser's cache behaviour. Only use an isolated profile.
+//
+//   node tests/model-cache-bench.mjs [origin] [--opaque]   default http://127.0.0.1:8787
 import { strict as assert } from "node:assert";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { guardArgs } from "../scripts/args.mjs";
 
+guardArgs(null, import.meta);
 const base = new URL(process.argv[2] || "http://127.0.0.1:8787").origin;
 assert.equal(new URL(base).hostname, "127.0.0.1");
 const bundle = await readFile(new URL("../src/worker/html.generated.js", import.meta.url), "utf8");

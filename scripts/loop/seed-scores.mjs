@@ -8,7 +8,7 @@
 //
 //   npm run score:seed -- --baseline --port 9341        the newest live-* tag reachable from HEAD
 //   npm run score:seed -- <sha|tag> --port 9341         any commit
-//   options: --only check,local-package,bench,parity  --tasks voice,ocr  --keep (leave the worktree)  --dry-run
+//   options: --only check,local-package,bench,parity  --tasks voice,cutout  --keep (leave the worktree)  --dry-run
 //            --install (npm ci the commit's own dependencies instead of linking this checkout's)
 //
 // What each part records:
@@ -21,12 +21,13 @@
 //                  comparison then shows it as new.
 // Before anything runs it checks the worktree has the pinned wrangler, packages/tooldrawer/node_modules
 // and the model cache (dist/qa-models), and fails in seconds with the exact fix.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { guardArgs, isMain } from "../args.mjs";
 import { fromBench, fromLocalPackage } from "./collect.mjs";
 import { score, validateScore } from "./contracts.mjs";
 import { GATES, writeGateScores } from "./gate-scores.mjs";
@@ -61,12 +62,12 @@ export function seedPlan({ commit, port, only = PARTS, tasks = benchTasks(), wor
   return { commit, worktree, port, steps };
 }
 
-// What the commit's own scripts support, read from its files: the bench tasks its run.mjs lists and
-// whether its verify-local-package takes --report.
+// What the commit's own scripts support, read from its files: the bench tasks it lists (GROUPS in
+// tool-metrics.mjs, in run.mjs before that) and whether its verify-local-package takes --report.
 export function scriptsAt(worktree, { read = f => readFileSync(f, "utf8") } = {}) {
   const text = f => { try { return read(join(worktree, f)); } catch { return ""; } };
   const bench = text("scripts/bench/run.mjs");
-  const groups = bench.match(/const groups = \{([\s\S]*?)\n\};/)?.[1] ?? "";
+  const groups = (text("scripts/bench/tool-metrics.mjs") + bench).match(/const (?:GROUPS|groups) = \{([\s\S]*?)\n\};/)?.[1] ?? "";
   const tasks = new Set([...groups.matchAll(/^\s*"?([a-z0-9-]+)"?\s*:/gm)].map(m => m[1]));
   return { parity: !!text("scripts/parity/run.mjs"), tasks: bench ? tasks : null, report: text("scripts/verify-local-package.mjs").includes("report: {") };
 }
@@ -225,9 +226,8 @@ export async function main(argv, io = {}) {
   try {
     ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
       baseline: { type: "boolean" }, port: { type: "string" }, only: { type: "string" }, tasks: { type: "string" },
-      keep: { type: "boolean" }, install: { type: "boolean" }, "dry-run": { type: "boolean" }, help: { type: "boolean", short: "h" } } }));
+      keep: { type: "boolean" }, install: { type: "boolean" }, "dry-run": { type: "boolean" } } }));
   } catch (e) { error(e.message + "\n" + USAGE); return 2; }
-  if (values.help) { log(USAGE); return 0; }
   const only = values.only ? values.only.split(",") : PARTS;
   if (only.some(p => !PARTS.includes(p)) || positionals.length > 1 || (values.baseline && positionals.length)) { error(USAGE); return 2; }
   try {
@@ -237,4 +237,7 @@ export async function main(argv, io = {}) {
   } catch (e) { error(e.message); return 2; }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) process.exitCode = await main(process.argv.slice(2));
+if (isMain(import.meta)) {
+  guardArgs("score:seed", USAGE);
+  process.exitCode = await main(process.argv.slice(2));
+}

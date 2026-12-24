@@ -403,9 +403,12 @@ test("pauses measured block by block are cut the same as in the whole take", () 
 });
 
 test("the transcript format is the one asked for, then the file name's, then text", () => {
-  for (const [name, format] of [["a.srt", "srt"], ["a.VTT", "vtt"], ["a.json", "json"], ["a.txt", "text"], ["a", "text"], ["srt", "text"], [undefined, "text"]]) {
+  for (const [name, format] of [["a.srt", "srt"], ["a.VTT ", "vtt"], ["a.json", "json"], ["a.txt", "text"], ["a.md", "text"], ["a", "text"], ["take v1.2", "text"], ["srt", "text"], [undefined, "text"]]) {
     assert.equal(transcriptFormat(undefined, name), format, String(name));
   }
   assert.equal(transcriptFormat("json", "a.srt"), "json");
+  for (const format of [undefined, "text"]) {
+    assert.throws(() => transcriptFormat(format, "notes.docx"), { code: "invalid_input", message: /TXT, SRT, VTT and JSON files, not DOCX/, hint: /^Use notes\.txt / });
+  }
   assert.throws(() => transcriptFormat("docx", "a.srt"), /Unsupported output format/);
 });

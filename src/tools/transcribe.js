@@ -1,4 +1,5 @@
-import { allowDownload } from "./model-storage.js";
+import { allowDownload, sampleBucket } from "./model-storage.js";
+import { handheld } from "./device.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon, revealSendError } from "../ui/components/controls.js";
 import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
@@ -11,7 +12,8 @@ import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from ".
 import { mixInSteps } from "./mono.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { assetBase } from "./asset-base.js";
-import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./drawers.js";
+import { DOWNLOAD_SIZE } from "./drawers.js";
+import { MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./limits.js";
 import { outputName, resetPicker, save } from "./controls.js";
 import { quoteReview } from "./quote-review.js";
 import { tick } from "../ui/sfx.js";
@@ -120,7 +122,6 @@ export function createTranscribeTool({
   const toolId = "transcribe";
   const speech = { tool: toolId, model_id: "moonshine", backend: "wasm" };
   const site = typeof __SITE_BUILD__ !== "undefined";
-  const simple = site;
   const sample = '<button type="button" class="tx-sample" id="tx-sampleBtn"></button>';
   container.innerHTML = `
     <div class="tx">
@@ -159,7 +160,7 @@ export function createTranscribeTool({
         ${reviewPlayer("tx")}
         <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
         <div class="tx-out" id="tx-output" tabindex="0"></div>
-        ${textExports("tx", simple ? "Download TXT" : "TXT", { share: !site, compact: !simple })}
+        ${textExports("tx", site ? "Download TXT" : "TXT", { share: !site, compact: !site })}
       </div>
 
       <div class="err" role="alert" id="tx-err" hidden></div>
@@ -176,8 +177,7 @@ export function createTranscribeTool({
   // which needs no microphone permission in the card. iOS only offers video
   // capture to web pages; the transcript uses the sound track.
   let captureInput = $("#tx-capture");
-  const phone = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const phone = handheld();
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel") captureInput.accept = "video/*";
   const canCapture = () => phone && !isStandalone();
   let micBlocked = false;
@@ -189,7 +189,7 @@ export function createTranscribeTool({
   const status = $("#tx-status");
   const progDeck = $("#tx-progDeck");
   // The web status and controls share one row so the input never jumps.
-  if (simple) $(".tx-actions").after(progDeck);
+  if (site) $(".tx-actions").after(progDeck);
   const progLabel = $("#tx-progLabel");
   const meter = site ? processingMeter(progLabel, "transcribe") : null;
   const progPct = $("#tx-progPct");
@@ -197,7 +197,7 @@ export function createTranscribeTool({
   const cancelBtn = $("#tx-cancel");
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
-  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), showError, simple);
+  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), showError, site);
   // Fixed labels for the capture and replay controls a person used. No text,
   // names or positions.
   const control = action => metric("audio_control", action, { tool: "transcribe" });
@@ -308,10 +308,10 @@ export function createTranscribeTool({
     return count;
   }
   const review = quoteReview(() => lastTranscript);
-  if (!simple) $(".tx-deck-acts").after(review);
+  if (!site) $(".tx-deck-acts").after(review);
   const nextTools = document.createElement("div");
   nextTools.className = "tx-next";
-  if (!simple) {
+  if (!site) {
     function addAction(label, action, id) {
       const button = document.createElement("button");
       button.type = "button";
@@ -572,7 +572,7 @@ export function createTranscribeTool({
       const sampleUrl = SAMPLES[filename]?.url;
       if (!source) {
         try {
-          sampleCache = await caches.open("tooldrawer-sample-v1");
+          sampleCache = await caches.open(sampleBucket);
           source = await sampleCache.match(sampleUrl);
         } catch (err) {
           // Storage is optional.
@@ -833,10 +833,10 @@ export function createTranscribeTool({
       hasTranscript = true;
       lastFilename = filename;
       lastTranscript = segments.join("\n\n");
-      lastLabel = simple && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
+      lastLabel = site && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
       const words = updateMeta(lastLabel);
       if (!words) metaEl.textContent = lastLabel;
-      if (simple) $(".tx-deck-acts").hidden = !words;
+      if (site) $(".tx-deck-acts").hidden = !words;
       edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
       if (words) firstWords();
@@ -1255,32 +1255,24 @@ export function createTranscribeTool({
     sendBtn.classList.remove("done");
     sending = sendBtn.disabled = true;
     const sent = lastTranscript;
-    let ok;
-    try {
-      ok = await onSendToHost?.({
-        tool: "transcribe_audio",
-        summary: `Local transcript from ToolDrawer:\n\n${lastTranscript}`,
-        structured: { source: "tooldrawer", tool: "transcribe_audio", transcript: lastTranscript },
-      });
-    } catch (err) {
-      // Host may reject context updates.
-      reportError("host", err, { tool: toolId });
-      ok = null;
-    }
+    // sendSilentContext() in app.js never rejects, and reports a failure itself.
+    const ok = await onSendToHost?.({
+      tool: "transcribe_audio",
+      summary: `Local transcript from ToolDrawer:\n\n${lastTranscript}`,
+      structured: { source: "tooldrawer", tool: "transcribe_audio", transcript: lastTranscript },
+    });
     if (revision !== resultRevision) return;
     sending = false;
     sendBtn.disabled = copyBtn.disabled;
     if (sent !== lastTranscript) return;
     if (ok) flashDone(sendBtn);
     else {
-      if (ok !== null) reportError("host", { name: "Error", message: "Send to chat refused", code: "host_refused" }, { tool: toolId });
       showError("Could not send to chat. Use Copy and paste the transcript into chat.");
       revealSendError(errEl);
     }
   });
 
   return {
-    id: container.dataset.panel,
     get modelReady() { return engine.ready; },
     get modelBusy() { return busy || !!recorder; },
     // For the website's model line. savedOnly: read the copy on this device and
@@ -1324,14 +1316,14 @@ export function createTranscribeTool({
       syncHostButton();
     },
     dispose() { cancelJob(); dropSpare(); clearAudio(); keepTake(null); engine.clear(); },
-    get isRecording() { return !!recorder || (busy && !job); },
+    get isRecording() { return !!recorder; },
     clearCache() {
       cancelJob();
       dropSpare();
       engine.clear();
       sourceStatus();
     },
-    transcribeFile(file, via) {
+    acceptFiles([file], { via } = {}) {
       return handleFile(file, via);
     },
   };

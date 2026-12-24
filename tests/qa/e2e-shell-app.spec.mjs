@@ -1,6 +1,6 @@
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 import { capture } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 const SCRIPT = "The lighthouse keeper counted nine gulls before breakfast.";
 const controls = (events, action) => events.filter(e => e.event === "control" && e.action === action);

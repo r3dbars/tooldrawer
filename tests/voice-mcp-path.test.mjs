@@ -8,7 +8,7 @@ import { normalizeProperties } from "../scripts/analytics/export.mjs";
 import { journeys } from "../scripts/analytics/journeys.mjs";
 import { handoffs } from "../scripts/analytics/handoffs.mjs";
 import { verifyVoice } from "../scripts/analytics/voice.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { report } from "../scripts/agent-report.mjs";
 
 // html.generated.js is a git-ignored UI build. Replace only that module, so the

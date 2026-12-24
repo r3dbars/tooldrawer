@@ -2,8 +2,10 @@ import { loadModel, showModelNote, refreshModelNote, stopModelDownloads } from "
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
-import { websiteApps, websiteArt, websiteIntros } from "../website.js";
+import { websiteArt } from "../website-art.js";
 import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
+import { reportHostError as hostFailed } from "./host-error.js";
+import { legacyCopy } from "./legacy-copy.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { remember } from "./recent-tools.js";
@@ -12,8 +14,9 @@ import { getLibrary, loadLibrary } from "./app-extras.js";
 import { chatRow } from "./chat-limits.js";
 import { canCompile, diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
-import { TOOL_REGISTRY, startingTools, toolById, loadTool } from "../tools/registry.js";
+import { TOOL_REGISTRY, toolById, loadTool, catalogReady, startingToolsCount, isWebsiteApp, websiteIntroFor } from "../tools/registry.js";
 import { browserLink } from "../tools/controls.js";
+import { ownedBuckets } from "../tools/model-storage.js";
 import { tick } from "./sfx.js";
 import { renderChunkRecovery } from "./chunk-recovery.js";
 import { site, toolIcon, createDrawer } from "./drawer.js";
@@ -44,7 +47,7 @@ const cacheInfoEl = document.getElementById("cacheInfo");
 export const state = {
   connected: false,
   standalone: false,
-  activeTab: TOOL_REGISTRY[0].id,
+  activeTab: TOOL_REGISTRY[0]?.id || "voice",
   mountedTools: new Map(),
   nudged: false,
   modalOpen: false,
@@ -54,6 +57,13 @@ export const state = {
   drawerCat: "all",
   drawerKb: -1,
   drawerLastFocus: null,
+  pendingTab: null, // the tool to open once its code has loaded
+  chosePanel: false, // the person picked a tool, so the chat's first hint no longer may
+  panelRevision: 0, // counts those picks, so a late chat reply cannot undo one
+  shared: undefined, // what the last Send to chat gave the chat
+  // Handed over by the entry file through boot().
+  syncPage: undefined,
+  grokVoice: undefined,
 };
 
 const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
@@ -63,19 +73,7 @@ const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 // A lazy chunk that fails to import is a network failure; anything else that
 // rejects while clearing storage is a storage failure.
 export const loadStage = (err, other = "ui") => classifyError(err) === "module_load_failed" ? "network" : other;
-export const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
-// Same classification as reportHostError in host-input.js, which only the panel loads.
-function hostFailed(err, data) {
-  try {
-    const message = typeof err?.message === "string" ? err.message : "";
-    const code = err == null ? "host_refused"
-      : err.code === -32001 || /timed? ?out/i.test(message) ? "host_timeout"
-      : err.code === -32601 || /method not found|not supported|unsupported/i.test(message) ? "host_unsupported"
-      : undefined;
-    reportError("host", !code ? err : err ? { name: err.name, message, status: err.status, code }
-      : { name: "Error", message: "Host refused the request", code }, data);
-  } catch {}
-}
+const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
 
 // A status is { strong, rest } (strong shows in bold) or plain text. Built
 // with text nodes so a tool or model name can never become markup.
@@ -91,8 +89,18 @@ function setStatus(status) {
   statusTextEl.replaceChildren(...parts);
 }
 
+const finishFirst = "Finish recording before switching tools.";
+const recording = () => state.mountedTools.get(state.activeTab)?.isRecording;
 function setBusy(on) {
   appEl.classList.toggle("busy", Boolean(on));
+  // That notice only applies until the recording is over.
+  if (!recording() && document.getElementById("hostStatus").textContent === finishFirst) hostNotice("");
+}
+// Opening another tool throws away the recording in progress, so refuse.
+export function keepsRecording(id) {
+  if (id === state.activeTab || !recording()) return false;
+  hostNotice(finishFirst, true);
+  return true;
 }
 
 export async function copyText(text) {
@@ -104,21 +112,13 @@ export async function copyText(text) {
     // Fall through to the legacy path (non-secure contexts, some iframes).
     clipboardError = err;
   }
-  const ta = document.createElement("textarea");
   try {
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
+    const ok = legacyCopy(text);
     if (!ok) reportError("ui", clipboardError, { tool: state.activeTab });
     return ok;
   } catch (err) {
     reportError("ui", clipboardError || err, { tool: state.activeTab });
     return false;
-  } finally {
-    ta.remove();
   }
 }
 
@@ -194,7 +194,7 @@ export function syncTitle(tabId) {
   document.title = def?.title ? `${def.title} \u00b7 ToolDrawer` : SITE_TITLE;
 }
 
-function syncUrl(tabId) {
+export function syncUrl(tabId) {
   if (!canWriteUrl()) return;
   const def = toolById(tabId);
   if (!def?.path) return;
@@ -241,16 +241,25 @@ export function showToolLoadRecovery(tabId, { embedded = false, switching = fals
   });
 }
 
+/** Runs `use` once the tool's code is here. If it cannot load, the person is told and can reload. */
+export function withToolCode(id, use, stage = "network") {
+  if (toolById(id)?.mount || state.mountedTools.has(id)) return use();
+  loadTool(id).then(use, (err) => {
+    lazyFailed(id, stage)(err);
+    showToolLoadRecovery(id, { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
+  });
+}
+
 export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (tabId === "home") return showLibrary();
   const def = toolById(tabId);
-  if (!def) return;
-  if (!def.mount && !state.mountedTools.has(tabId)) {
+  if (!def && catalogReady()) return;
+  if ((!def || !def.mount) && !state.mountedTools.has(tabId)) {
     const target = (state.pendingTab = tabId);
     loadTool(tabId).then(() => {
       if (state.pendingTab === target) {
         state.pendingTab = null;
-        setActiveTab(tabId, playSound, { updateUrl });
+        if (toolById(tabId)) setActiveTab(tabId, playSound, { updateUrl });
       }
     }).catch((err) => {
       if (state.pendingTab === target) state.pendingTab = null;
@@ -355,9 +364,29 @@ export function ensureTool(id) {
   }
   panel.hidden = id !== state.activeTab;
   try {
+    // The panel contract: every member the shell calls or reads on what a tool's
+    // mount returns. All are optional. A panel returns the ones it needs.
+    //   onActivate: the tool opened, or came back with the page.
+    //   onDeactivate: another tool opened, the page is leaving or the chat cancelled. Stop work and sound.
+    //   dispose: the chat closed the panel for good.
+    //   onStandaloneReady: the panel is on a web page, not in a chat.
+    //   onHostConnected: the chat app answered, so what it can do is known.
+    //   onHashChange: the part of the address after # changed.
+    //   onResize: the app changed size.
+    //   prepareOnOpen: the chat asked again for the tool that is already open.
+    //   acceptFiles(files, { via }): files were dropped, pasted or sent by another tool.
+    //   applyInput({ text, voice }, { host }): input from a link, another tool or the chat (host). Return false to refuse it.
+    //   preloadModel(report, signal, savedOnly): get the model ready before there is a job.
+    //   modelReady: the model is loaded.
+    //   modelBusy: a job is using the model.
+    //   releaseModel: the saved model is being deleted and no job is using it. Let go of the loaded copy.
+    //   clearCache(deletion): every saved model is being deleted, even during a job. Stop it and let go.
+    //     (The shell uses one of these two if the panel lacks the other.)
+    //   hasAudioWork: clearing would discard finished audio, so ask first. Text to Speech only.
+    //   isRecording: opening another tool would lose a recording, so refuse.
+    //   changes: counts edits and runs, so a late chat reply cannot claim them.
     const instance = def.mount({
       container: panel,
-      mountTabAudio: state.mountTabAudio,
       appEl,
       onStatus: (status) => {
         if (state.activeTab === def.id) setStatus(status);
@@ -383,37 +412,22 @@ export function ensureTool(id) {
       openLocal(id, payload) {
         metric("action_taken","handoff",{tool:id});
         control("host.handoff_tool", { tool: id });
-        const finish = () => {
+        withToolCode(id, () => {
           setActiveTab(id, true);
           const target = state.mountedTools.get(id);
           if (!target) return;
-          if (payload instanceof File) {
-            if (target.transcribeFile) target.transcribeFile(payload, "other");
-            else target.acceptFiles?.([payload], false, false, false, "other");
-          }
+          if (payload instanceof File) target.acceptFiles?.([payload], { via: "other" });
           else target.applyInput?.(payload);
-        };
-        if (!toolById(id)?.mount && !state.mountedTools.has(id)) {
-          loadTool(id).then(finish, (err) => {
-            lazyFailed(id, "panel")(err);
-            showToolLoadRecovery(id, { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
-          });
-        } else finish();
+        }, "panel");
       },
-      onOpenInVoice: !toolById("voice") ? null : (text) => {
+      onOpenInVoice: !(site || toolById("voice")) ? null : (text) => {
         metric("action_taken","handoff",{tool:"voice"});
         control("host.handoff_voice");
-        const finish = () => {
+        withToolCode("voice", () => {
           setActiveTab("voice", false);
           state.mountedTools.get("voice")?.applyInput?.({ text });
           document.getElementById("v-playBtn")?.focus();
-        };
-        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) {
-          loadTool("voice").then(finish, (err) => {
-            lazyFailed("voice", "panel")(err);
-            showToolLoadRecovery("voice", { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
-          });
-        } else finish();
+        }, "panel");
       },
       isConnected: canSendContext,
       isStandalone: () => state.standalone,
@@ -449,15 +463,15 @@ export function syncSwitcher(tabId) {
   const sound = document.getElementById("sound");
   const audioTool = ["transcribe", "clean-audio"].includes(tabId);
   const target = appEl.querySelector(!site && (tabId === "voice" || audioTool) ? ".hd" : ".tool-info");
-  target.classList.toggle("site-sound", site && Boolean(websiteApps[tabId]));
+  target.classList.toggle("site-sound", site && isWebsiteApp(tabId));
   if (site) showModelNote(tabId, target, () => state.mountedTools.get(tabId));
   if (sound.parentElement !== target) target.append(sound);
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = (site ? websiteIntros[tabId] : audioTool ? "" : undefined) ?? def.blurb + ".";
-  switchIconEl.innerHTML = site && websiteApps[tabId] ? websiteArt(tabId) : toolIcon(def.id);
+  introEl.querySelector("p").textContent = (site ? websiteIntroFor(tabId) : audioTool ? "" : undefined) ?? def.blurb + ".";
+  switchIconEl.innerHTML = site && isWebsiteApp(tabId) ? websiteArt(tabId, { lazy: false }) : toolIcon(def.id);
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
-  const ready = startingTools.length;
+  const ready = startingToolsCount();
   switchBtn.setAttribute(
     "aria-label",
     `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
@@ -476,8 +490,6 @@ export const { openDrawer, closeDrawer, setupDrawer, renderDrawerList } = create
   },
 });
 
-const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", "tooldrawer-compact-v1", "td-edit-video-v1", "td-reframe-video-v1"]);
-
 // Shared by the web header button and the library's Device & privacy button,
 // so the app.clear_cache control is counted here once for either.
 export async function clearDownloads(button) {
@@ -495,7 +507,7 @@ export async function clearDownloads(button) {
   try {
     let denied = false;
     const deletion = (async () => {
-      const names = (await caches.keys()).filter(name => ownedCaches.has(name));
+      const names = (await caches.keys()).filter(name => ownedBuckets.includes(name));
       await Promise.all(names.map(name => caches.delete(name)));
     })().catch(err => { denied = true; reportError("storage", err, { err_site: "clear_caches" }); });
     for (const tool of state.mountedTools.values()) {
@@ -519,10 +531,7 @@ export function showLibrary() {
   // The standalone build uses the website home. Only chat and the focused
   // directory build mount a library inside the panel.
   if (typeof __SITE_BUILD__ !== "undefined") return;
-  if (state.mountedTools.get(state.activeTab)?.isRecording) {
-    hostNotice("Finish recording before switching tools.", true);
-    return;
-  }
+  if (keepsRecording("home")) return;
   stopActiveTool();
   if (state.drawerOpen) closeDrawer({ restoreFocus: false });
   let home = state.mountedTools.get("home");
@@ -567,9 +576,10 @@ export function showLibrary() {
 }
 
 function chooseTool(id) {
-  if (!toolById(id)) return;
+  if (!toolById(id) && catalogReady()) return;
+  if (keepsRecording(id)) return closeDrawer({ focusSwitcher: true });
   state.chosePanel = true;
-  state.panelRevision = (state.panelRevision || 0) + 1;
+  state.panelRevision++;
   if (drawerSearch.value.trim()) {
     const rank = [...drawerList.querySelectorAll("button.dr-item")].findIndex(b => b.dataset.tool === id) + 1;
     if (rank) metric("action_taken", "tool_card", {tool:id, rank, intent:classifyIntent(drawerSearch.value)});

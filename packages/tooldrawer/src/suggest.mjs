@@ -14,7 +14,11 @@ const UTILITY_NAMES = {
   doctor: ["health", "check", "diagnose", "diagnostics", "status", "selftest"],
 };
 
-// Every known name, folded, and its command.
+// Every known name, folded, and its command. Exact live CLI/MCP tool names always take
+// precedence over legacy synonyms in OTHER_NAMES so new tools cannot be hijacked.
+const LIVE_COMMAND_FOR = new Map(
+  LOCAL_TOOLS.flatMap((tool) => [tool.cliName, tool.id, tool.mcpName].map((name) => [fold(name), tool.cliName])),
+);
 const COMMAND_FOR = new Map([
   ...UTILITY_COMMANDS.map((name) => [name, name]),
   ...Object.entries(UTILITY_NAMES).flatMap(([command, names]) => names.map((name) => [fold(name), command])),
@@ -23,6 +27,7 @@ const COMMAND_FOR = new Map([
     const command = id === "voice" ? "speak" : id;
     return [id, ...names].map((name) => [fold(name), command]);
   }),
+  ...LIVE_COMMAND_FOR,
 ]);
 
 // Commands that left after 0.6.0, by CLI name. MCP names differ for three.
@@ -35,6 +40,13 @@ export function retiredCommand(query) {
   const name = RETIRED_AS[raw] ?? raw;
   if (!RETIRED.includes(name)) return null;
   return `"${query}" was removed after ToolDrawer 0.6.0, and 0.6.0 still has it: \`npx -y tooldrawer@0.6.0 ${name}\`.`;
+}
+
+/** The page of a tool that only the website has, such as Add Captions, or null. */
+export function websiteOnly(query) {
+  const id = COMMAND_FOR.get(fold(query));
+  const local = UTILITY_COMMANDS.includes(id) || LOCAL_TOOLS.some((tool) => tool.cliName === id);
+  return id && !local ? `https://tooldrawer.app/${id}` : null;
 }
 
 function normalize(query) {

@@ -63,47 +63,59 @@ test("a corrupt backup cannot poison the voice cache", async () => {
   await assert.rejects(scope.fetch(url), /Corrupt model download/);
 });
 
-test("reject incomplete, altered or oversized streams without starting a second large download", async () => {
+test("reject incomplete, altered or oversized streams across every host without returning corrupt bytes", async () => {
   const original = Buffer.alloc(4194305, 2);
   for (const body of [original.subarray(0, -1), Buffer.alloc(4194305, 1), Buffer.alloc(4194306)]) {
     let calls = 0;
     const scope = fixture(original, () => { calls++; return new Response(body); });
     await assert.rejects((await scope.fetch(url)).arrayBuffer(), /model download/);
-    assert.equal(calls, 1);
+    assert.equal(calls, 2, "tries mirror then pinned source before failing");
   }
 });
 
 for (const failure of ["Incomplete", "Corrupt"]) {
-  test(failure + " final block fails after verified progress and allows a clean retry", async () => {
+  test(failure + " final block recovers mid-stream when backup is healthy, and fails cleanly when every host is bad", async () => {
     const blockSize = 4 * 1024 * 1024;
     const data = Buffer.alloc(blockSize + 37, 42);
     data.fill(7, blockSize);
     const tail = Buffer.from(data.subarray(blockSize));
     if (failure === "Corrupt") tail[tail.length - 1] ^= 1;
+    const object = "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin";
+    const pinned = url.replace("/main/", "/pinned/");
+    const badStream = () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(data.subarray(0, blockSize + 5));
+        controller.enqueue(tail.subarray(5, failure === "Incomplete" ? -1 : tail.length));
+        controller.close();
+      },
+    }));
 
+    // 1. Healthy pinned origin recovers automatically on Load #1 via mid-stream fallback:
+    const recoveredCalls = [];
+    const recoveredScope = fixture(data, path => {
+      recoveredCalls.push(path);
+      return path === object ? badStream() : new Response(data);
+    });
+    assert.deepEqual(Buffer.from(await (await recoveredScope.fetch(url)).arrayBuffer()), data);
+    assert.deepEqual(recoveredCalls, [object, pinned]);
+
+    // 2. When every host has the bad final block, fails after verified block 0 and allows a clean retry:
     const calls = [];
+    let broken = true;
     const scope = fixture(data, path => {
       calls.push(path);
-      if (calls.length > 1) return new Response(data);
-      return new Response(new ReadableStream({
-        start(controller) {
-          controller.enqueue(data.subarray(0, blockSize + 5));
-          controller.enqueue(tail.subarray(5, failure === "Incomplete" ? -1 : tail.length));
-          controller.close();
-        },
-      }));
+      return broken ? badStream() : new Response(data);
     });
-
     const reader = (await scope.fetch(url)).body.getReader();
     const first = await reader.read();
     assert.deepEqual(Buffer.from(first.value), data.subarray(0, blockSize));
     await assert.rejects(reader.read(), new RegExp(failure + " model download"));
-    const object = "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin";
-    assert.deepEqual(calls, [object]);
+    assert.deepEqual(calls, [object, pinned]);
 
+    broken = false;
     const retry = await scope.fetch(url);
     assert.deepEqual(Buffer.from(await retry.arrayBuffer()), data);
-    assert.deepEqual(calls, [object, object]);
+    assert.deepEqual(calls, [object, pinned, object]);
   });
 }
 
@@ -335,19 +347,25 @@ test("optional stats record network wait, verification, size and mirror fallback
   assert.equal(clean.transfer_kb, 5 / 1024);
 });
 
-test("gzip delivery preserves decoded length, validates blocks and counts wire bytes", async () => {
+test("gzip delivery preserves decoded length, validates blocks and counts wire bytes only when gzip-encoded", async () => {
   const data = Buffer.alloc(4194304 + 37, 42);
   const stats = {}, calls = [];
   const scope = fixture(data, path => {
     calls.push(path);
     // Fetch has decoded the body by the time the delivery layer reads it.
-    return new Response(data);
+    return new Response(data, { headers: { "content-encoding": "gzip" } });
   }, stats, 4096);
   const response = await scope.fetch(url);
   assert.equal(Number(response.headers.get("content-length")), data.length);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), data);
   assert.deepEqual(calls, ["https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin.gz"]);
   assert.equal(stats.transfer_kb, 4);
+
+  // Without Content-Encoding: gzip (raw bytes on .bin.gz), never overclaim gzip savings:
+  const rawStats = {};
+  const rawScope = fixture(data, () => new Response(data), rawStats, 4096);
+  assert.deepEqual(Buffer.from(await (await rawScope.fetch(url)).arrayBuffer()), data);
+  assert.equal(rawStats.transfer_kb, data.length / 1024);
 });
 
 test("missing or corrupt gzip falls back to the original R2 object, then pinned upstream", async () => {
@@ -460,7 +478,7 @@ test("UI counts real reads before block verification, including expanded gzip by
         controller.enqueue(data.subarray(17123));
         controller.close();
       },
-    })), {}, gzip);
+    }), gzip ? { headers: { "content-encoding": "gzip" } } : undefined), {}, gzip);
     const reads = [];
     scope.start.onBytes = (...args) => reads.push(args);
     await (await scope.fetch(url)).arrayBuffer();

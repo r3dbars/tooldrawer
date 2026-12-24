@@ -39,7 +39,7 @@ export const layOut = (hd, drawer, links) => {
   // Two lines of a name, sometimes the small print, and a little air.
   const noted = getComputedStyle(drawer.querySelector('small')).display !== 'none', under = 2.26 * px(links[0], 'font-size') + (noted ? px(hd, '--note') : 0) + 10;
   // The open drawer should leave you about half of the window.
-  const bar = hd.offsetHeight, room = innerHeight / 2 + 30 - bar;
+  const bar = hd.offsetHeight, room = innerHeight / 2 + 30 - bar - px(drawer, '--catalog-height');
   const { sheet, cell, up, row } = fit({ slot: (width - 2 * edge) / cols, rows, beside, under, room, page: px(document.documentElement, '--cell') });
 
   const across = Math.ceil(width / cell);

@@ -1,6 +1,7 @@
 // Phonon 31M in a real browser: verifies all 42 voices in the picker, audition
 // preview, pinned Q8 loading in the inference worker, real speech synthesis,
 // WAV export, seamless second-voice switching without contacting the compact mirror.
+// These voices are paused: the picker shows them only with ?phonon=1.
 import { createServer } from "node:http";
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";

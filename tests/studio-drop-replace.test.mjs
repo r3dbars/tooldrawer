@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mountDrawer } from "../src/tools/studio.js";
+import { checkReports } from "./reports.mjs";
 
 class MockClassList {
   constructor() {
@@ -88,6 +89,7 @@ class MockNode extends EventTarget {
 }
 
 function setupStudio(t, toolOverrides = {}) {
+  checkReports(t, toolOverrides.id ?? "upscale");
   const prevDoc = globalThis.document;
   const prevCreateUrl = URL.createObjectURL;
   const prevRevokeUrl = URL.revokeObjectURL;
@@ -160,12 +162,12 @@ test("studio replaces an active job or completed result on new drop without bloc
 
   // First drop starts a run.
   const first = new File([new Uint8Array([1, 2, 3])], "first.png", { type: "image/png" });
-  drawer.acceptFiles([first], false, false, false, "drop");
+  drawer.acceptFiles([first], { via: "drop" });
   assert.equal(fileName.textContent, "first.png");
 
   // Second drop while first job is still in flight replaces it immediately instead of dropping it.
   const second = new File([new Uint8Array([4, 5, 6])], "second.png", { type: "image/png" });
-  drawer.acceptFiles([second], false, false, false, "drop");
+  drawer.acceptFiles([second], { via: "drop" });
   assert.equal(fileName.textContent, "second.png");
   assert.doesNotMatch(notice.textContent, /Choose Start over/);
 
@@ -174,7 +176,7 @@ test("studio replaces an active job or completed result on new drop without bloc
   face.hidden = true;
   body.append(new MockNode("div"));
   const third = new File([new Uint8Array([7, 8, 9])], "third.png", { type: "image/png" });
-  drawer.acceptFiles([third], false, false, false, "other");
+  drawer.acceptFiles([third], { via: "other" });
   assert.equal(fileName.textContent, "third.png");
   assert.doesNotMatch(notice.textContent, /Choose Start over/);
   assert.equal(body.children.length, 0);
@@ -189,13 +191,13 @@ test("studio keeps an existing result intact when an invalid drop arrives", (t) 
   // Two files dropped on a single-file tool warn without wiping the current result.
   const a = new File([new Uint8Array([1])], "a.png", { type: "image/png" });
   const b = new File([new Uint8Array([2])], "b.png", { type: "image/png" });
-  drawer.acceptFiles([a, b], false, false, false, "drop");
+  drawer.acceptFiles([a, b], { via: "drop" });
   assert.equal(notice.textContent, "Choose one file at a time.");
   assert.equal(face.hidden, true);
   assert.equal(body.children[0], resultNode);
 
   // Empty file warns without wiping the current result.
-  drawer.acceptFiles([new File([], "empty.png", { type: "image/png" })], false, false, false, "drop");
+  drawer.acceptFiles([new File([], "empty.png", { type: "image/png" })], { via: "drop" });
   assert.equal(notice.textContent, "Empty file. Choose another copy.");
   assert.equal(face.hidden, true);
   assert.equal(body.children[0], resultNode);

@@ -1,7 +1,9 @@
 import { TOOL_IDS, eventTime, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
-import { eventSchema, MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
+import { MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 import { CALL_LINKS } from "../../src/telemetry/vocab.js";
+import { guardArgs, isMain, refuse } from "../args.mjs";
 
 // Aggregate the MCP hand-off funnel from exported PostHog events:
 // panel offered by the server -> host.result in the panel with the same call_id
@@ -11,6 +13,8 @@ import { CALL_LINKS } from "../../src/telemetry/vocab.js";
 // for the result only beside that exact run, never alongside a host.result.
 // Output holds counts only. Any join that is ambiguous, out of order or across
 // tools is dropped and counted under `dropped`, never guessed.
+//
+//   node scripts/analytics/handoffs.mjs events.json
 
 // The MCP protocol distinguishes individual clients within host families.
 // Every label the Worker can record (src/worker/observability.js MCP_CLIENT_NAMES).
@@ -20,7 +24,6 @@ export const mcpClient = name => mcpClients.has(name) ? name : "unknown";
 export const MAX_EVENTS = 200_000;
 const ENDINGS = ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"];
 const EXPORTS = eventSchema.actions.export;
-const CONTEXT = ["context_sent", "context_failed"];
 const ENDING_SET = new Set(ENDINGS);
 const EXPORT_BIT = new Map(EXPORTS.map((k, i) => [k, 1 << i]));
 const HOST_CONFIRMED_BIT = EXPORT_BIT.get("host_confirmed");
@@ -35,7 +38,6 @@ const CALL_LINK_SET = new Set(CALL_LINKS);
 export const linkReason = v => v === undefined || v === null ? "not_sent" : CALL_LINK_SET.has(v) ? v : "invalid";
 
 const validUuid = (v) => (typeof v === "string" && v.length === 36 && uuid.test(v) ? v : undefined);
-const validTool = (v) => (typeof v === "string" && v.length >= 1 && v.length <= 64 && toolId.test(v) ? v : undefined);
 
 function bump(obj, key, n = 1) {
   if (n) obj[key] = (obj[key] || 0) + n;
@@ -562,13 +564,10 @@ export function handoffs(events) {
   return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const { readFile } = await import("node:fs/promises");
-  const file = process.argv[2];
-  if (!file) {
-    console.error("usage: node scripts/analytics/handoffs.mjs events.json");
-    process.exit(2);
-  }
+  const file = process.argv[2] || refuse("Name the file of exported events.", import.meta);
   const data = JSON.parse(await readFile(file, "utf8"));
   console.log(JSON.stringify(handoffs(Array.isArray(data) ? data : data.results), null, 2));
 }

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { networkError } from "../src/core/errors.mjs";
 import { errorCode } from "../src/core/reasons.mjs";
 import { checkFacts, saveMp4 } from "../src/core/video-output.mjs";
-import { editVideo, insidePage, launchError, pageError } from "../src/tools/edit-video.mjs";
+import { addCaptions, editVideo, insidePage, launchError, pageError } from "../src/tools/edit-video.mjs";
 
 const BASE = "http://127.0.0.1:4100/secret/";
 const FACTS = { originalDurationSec: 12.34567, durationSec: 10, removedSec: 2.34567, fillerCuts: 2, pauseCuts: 1, held: 0 };
@@ -99,7 +99,8 @@ describe("edit video", () => {
     const { channel, headless, serviceWorkers, args } = seen.launch;
     assert.deepEqual({ channel, headless, serviceWorkers }, { channel: "chrome", headless: true, serviceWorkers: "block" });
     assert.ok(args.includes("--mute-audio"));
-    assert.ok(args.some((arg) => arg.startsWith("--host-resolver-rules=MAP * ~NOTFOUND")));
+    for (const lock of ["--no-proxy-server", "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE [::1]"]) assert.ok(args.includes(lock), lock);
     const asked = async (url) => {
       let answer;
       await seen.route({ request: () => ({ url: () => url }), continue: async () => { answer = "sent"; }, abort: async () => { answer = "blocked"; } });
@@ -228,5 +229,47 @@ describe("edit video", () => {
       assert.throws(() => checkFacts({ ...FACTS, ...wrong }), /did not come out right/);
     }
     assert.throws(() => checkFacts(undefined), /did not come out right/);
+  });
+
+  it("caches Chrome caption word timings across re-style runs and honors cache: false", async (t) => {
+    const cacheDir = path.join(dir, "cache");
+    const prevCache = process.env.TOOLDRAWER_CACHE_DIR;
+    process.env.TOOLDRAWER_CACHE_DIR = cacheDir;
+    t.after(() => {
+      if (prevCache === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
+      else process.env.TOOLDRAWER_CACHE_DIR = prevCache;
+    });
+    const WORDS = [{ text: "Good", start: 0.05, end: 0.45 }, { text: "morning!", start: 0.45, end: 0.9 }];
+
+    // First run: cache miss -> asks Chrome to return words, persists them, omits words from short result.
+    const first = stage({
+      edit: () => ({ facts: { wordCount: 2, durationSec: 1, width: 180, height: 320, analysisCached: false, words: WORDS }, size: MP4.length }),
+    });
+    const r1 = await addCaptions({ inputPath: clip, outputPath: path.join(dir, "c1.mp4") }, first.parts);
+    assert.equal(first.seen.options.edits.captions.cachedTimings, undefined);
+    assert.equal(first.seen.options.edits.captions.returnWords, true);
+    assert.equal(r1.engine, "chrome");
+    assert.equal(r1.width, 180);
+    assert.equal(r1.height, 320);
+    assert.equal(r1.analysisCached, false);
+    assert.equal(r1.words, undefined);
+
+    // Second run: cache hit -> passes cachedTimings to Chrome without redoing transcription.
+    const second = stage({
+      edit: () => ({ facts: { wordCount: 2, durationSec: 1, width: 180, height: 320, analysisCached: true, words: WORDS }, size: MP4.length }),
+    });
+    const r2 = await addCaptions({ inputPath: clip, style: "karaoke", outputPath: path.join(dir, "c2.mp4") }, second.parts);
+    assert.deepEqual(second.seen.options.edits.captions.cachedTimings, WORDS);
+    assert.equal(r2.engine, "chrome");
+    assert.equal(r2.analysisCached, true);
+
+    // Third run with cache: false -> bypasses cache completely.
+    const third = stage({
+      edit: () => ({ facts: { wordCount: 2, durationSec: 1, width: 180, height: 320, analysisCached: false }, size: MP4.length }),
+    });
+    const r3 = await addCaptions({ inputPath: clip, cache: false, outputPath: path.join(dir, "c3.mp4") }, third.parts);
+    assert.equal(third.seen.options.edits.captions.cachedTimings, undefined);
+    assert.equal(third.seen.options.edits.captions.returnWords, undefined);
+    assert.equal(r3.analysisCached, false);
   });
 });

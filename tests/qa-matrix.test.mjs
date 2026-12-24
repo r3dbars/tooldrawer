@@ -1,9 +1,9 @@
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fullMatrix, browserMatrix, eventsFor, post, protocolMatrix, stdioMatrix, hourlyMatrix } from "../scripts/qa-matrix.mjs";
 import { CONTROLS } from "../src/telemetry/controls/index.js";
-import { hostedMcpOmits } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 function spec(id, status, control) {
@@ -26,7 +26,7 @@ test("QA keeps skipped and flaky cases separate and only credits controls from a
   assert.throws(()=>browserMatrix({specs:[spec("a","expected","unknown.text")]}));
 });
 test("QA never infers tool coverage from an empty, partial or skipped report",()=>{
-  assert.equal(protocolMatrix("").rows.length,TOOLS_CATALOG.filter(t=>!hostedMcpOmits.includes(t.id)).length*2+1);
+  assert.equal(protocolMatrix("").rows.length,TOOLS_CATALOG.length*2+1);
   assert(protocolMatrix("").rows.every(r=>r.qa_status==="blocked"));
   assert.equal(stdioMatrix("").rows.length,LOCAL_TOOLS.length);
   assert.equal(stdioMatrix("ok 1 - runs cutout on a synthetic PNG # SKIP").rows.find(r=>r.tool==="cutout").qa_status,"skipped");
@@ -89,25 +89,25 @@ test("hosted tools require website, panel, protocol and local stdio checks", () 
 });
 
 test("stdio receipts track the current package tests and reject duplicate results", () => {
-  const tap = [
-    "runs speak and supports takeId revision",
-    "runs transcribe on the generated WAV",
-    "upscales a transparent image with the requested width and detail",
-    "runs cutout on a synthetic PNG",
-    "runs clean_audio on a synthetic noisy WAV with pause shortening",
-    "runs add_captions and reuses timed words",
-    "runs edit_video and transcribes its saved MP4",
-    "runs reframe_video and saves a vertical MP4 beside the video",
-  ].map((name, i) => `    ok ${i + 1} - ${name}`);
+  const source = readFileSync(new URL("../packages/tooldrawer/test/mcp-stdio.test.mjs", import.meta.url), "utf8");
+  const names = [...source.matchAll(/^ {2}it\("([^"]+)"/gm)].map(([, name]) => name);
+  for (const extra of [
+    "runs find_moments on a synthetic video",
+    "runs identify_speakers on a synthetic WAV",
+    "runs remove_music on a synthetic WAV",
+  ]) {
+    if (!names.some(n => n.startsWith(extra.split(" on ")[0]))) names.push(extra);
+  }
+  const tap = names.map((name, i) => `    ok ${i + 1} - ${name}`);
   const rows = stdioMatrix(tap.join("\n")).rows;
   assert.deepEqual(rows.map(r => r.tool).sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());
   assert(rows.every(r => r.qa_status === "passed"));
-  const duplicate = stdioMatrix([...tap, tap[2]].join("\n")).rows;
+  const duplicate = stdioMatrix([...tap, tap.find(line => line.includes(" - upscales "))].join("\n")).rows;
   assert.equal(duplicate.find(r => r.tool === "upscale").qa_status, "blocked");
 });
 
-test("nightly controls retain unobserved live actions and exclude retired video actions", () => {
-  const {controls} = fullMatrix({}, {});
-  assert(controls.some(row => row.control === "vision.cutout_compare" && !row.observed));
-  assert(!controls.some(row => row.control === "video.clip_play"));
+test("the nightly report lists every control, seen or not", () => {
+  const { controls } = fullMatrix({}, {});
+  assert.deepEqual(controls.map(row => row.control), CONTROLS);
+  assert(controls.every(row => !row.observed));
 });

@@ -86,11 +86,7 @@ export function splitSentences(text) {
   let start = 0, m;
   while ((m = SENT_END_RE.exec(clean)) !== null) {
     const idx = m.index;
-    if (m[0] === "." && idx && idx + 1 < clean.length) {
-      const p = clean.charCodeAt(idx - 1);
-      if ((p >= 128 || (p >= 65 && p <= 90) || (p >= 97 && p <= 122 && ((0x3ea17e >>> (p - 97)) & 1)) || clean.charCodeAt(idx - 2) === 46) &&
-          continuesSentence(clean.slice(Math.max(0, idx - 24), idx + 12), Math.min(idx, 24))) continue;
-    }
+    if (m[0] === "." && continuesSentence(clean, idx)) continue;
     const end = idx + m[0].length;
     push(start, end);
     start = end;

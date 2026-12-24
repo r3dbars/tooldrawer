@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sha12 = text => crypto.createHash("sha256").update(text).digest("hex").slice(0, 12);
 
 // Keep presentation assets in the same versioned build as the tool bundles.
-export async function siteAssets(ui, minifyCss, appBuild) {
+export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
   const read = file => ui("atelier/" + file);
   const css = (...names) => minifyCss(names.map(name => read(name + ".css")).join("\n"));
   const craft = (...names) => minifyCss(names.map(name => ui("craft/" + name + ".css")).join("\n"));
@@ -16,6 +16,10 @@ export async function siteAssets(ui, minifyCss, appBuild) {
 
   const build = await Bun.build({
     entrypoints: ["home/start.js", "ui/craft/pages.js"].map(p => path.join(root, "src", p)),
+    plugins: chunkOf ? [{ name: "shared-chunks", setup(builder) {
+      builder.onResolve({ filter: /\/diagnostics-view\.js$/ }, () => ({ path: chunkOf("src/ui/diagnostics-view.js"), external: true }));
+      builder.onResolve({ filter: /\/tools\/intent\.js$/ }, () => ({ path: chunkOf("src/tools/intent.js"), external: true }));
+    } }] : [],
     target: "browser", minify: true, write: false,
     define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
   });

@@ -392,6 +392,20 @@ describe("files that are already there", () => {
     assert.deepEqual([calls.length, intruder.calls.length], [2, 0]);
   });
 
+  it("recovers from a 0-byte or truncated lock file left by an interrupted process", async (t) => {
+    const box = await sandbox(t);
+    const plan = { inputs: await makeClips(box, 2), steps: ["clean-audio"], outputDir: box.outputDir };
+    await mkdir(box.outputDir, { recursive: true });
+    await writeFile(path.join(box.outputDir, ".tooldrawer-batch.lock"), "");
+    const first = fakeExecutor();
+    assertCounts(await runBatch({ ...plan, execute: first.execute }), { total: 2, succeeded: 2, failed: 0, skipped: 0 });
+
+    await writeFile(path.join(box.outputDir, ".tooldrawer-batch.lock"), '{"token":');
+    const second = fakeExecutor();
+    assertCounts(await runBatch({ ...plan, execute: second.execute }), { total: 2, succeeded: 2, failed: 0, skipped: 2 });
+    assert.equal(second.calls.length, 0);
+  });
+
   it("does not feed results back in when they are saved inside the input folder", async (t) => {
     const box = await sandbox(t);
     await makeClips(box, 5);
@@ -405,6 +419,28 @@ describe("files that are already there", () => {
     assert.equal(calls.length, 0);
     const now = await snapshot(folder);
     for (const [name, file] of originals) assert.deepEqual(now.get(name), file, `${name} is an original`);
+  });
+  it("persists summary facts for find-moments, identify-speakers and remove-music in the manifest", async (t) => {
+    const box = await sandbox(t);
+    const clip = box.at("clips/episode.mp4");
+    await put(clip, "video");
+    const execute = async (step) => {
+      await put(step.outputPath, step.tool);
+      if (step.tool === "remove-music") return { tool: step.tool, path: step.outputPath, durationSec: 12, musicRemovedDb: 15.3, lowVoiceWarning: false };
+      if (step.tool === "identify-speakers") return { tool: step.tool, path: step.outputPath, durationSec: 12, speakerCount: 2, turnCount: 8 };
+      return { tool: step.tool, path: step.outputPath, matchCount: 3 };
+    };
+    const res = await runBatch({ inputs: [clip], steps: ["remove-music", "identify-speakers"], outputDir: box.outputDir, format: "srt", execute });
+    assertCounts(res, { total: 1, succeeded: 1, failed: 0, skipped: 0 });
+    const manifest = JSON.parse(await readFile(res.manifestPath, "utf8"));
+    const [rmOut, isOut] = manifest.items[0].outputs;
+    assert.deepEqual(rmOut.facts, { durationSec: 12, musicRemovedDb: 15.3, lowVoiceWarning: false });
+    assert.deepEqual(isOut.facts, { durationSec: 12, speakerCount: 2, turnCount: 8 });
+
+    const out2 = box.at("moments-out");
+    const res2 = await runBatch({ inputs: [clip], steps: ["find-moments"], outputDir: out2, execute });
+    const manifest2 = JSON.parse(await readFile(res2.manifestPath, "utf8"));
+    assert.deepEqual(manifest2.items[0].outputs[0].facts, { matchCount: 3 });
   });
 });
 

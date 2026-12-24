@@ -4,9 +4,12 @@
 // from the page, so it cannot leave this computer.
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
-import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
+import { CHROME_ARGS, LOOPBACK, chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
+import { captionFileKey, readCachedCaptionWords, writeCachedCaptionWords } from "../core/caption-cache.mjs";
+import { subtitleWords } from "../core/subtitle-input.mjs";
 import { checkFacts, saveMp4 } from "../core/video-output.mjs";
+import { readWordTimes } from "../shared/caption-paint.js";
 
 const START_MS = 60_000;
 // A half-hour video on a slow computer, after a slow first download, still fits.
@@ -14,13 +17,6 @@ const LIMIT_MS = 4 * 60 * 60_000;
 // The download only copies a finished file from one place on this disk to another.
 const COPY_MS = 10 * 60_000;
 const CLOSE_MS = 5000;
-
-const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
-const CHROME_ARGS = [
-  "--mute-audio", "--no-proxy-server",
-  // A second lock behind the request filter, for anything Chrome itself might look up.
-  `--host-resolver-rules=MAP * ~NOTFOUND , ${LOOPBACK.map((host) => `EXCLUDE ${host}`).join(" , ")}`,
-];
 
 // ---- Runs inside the page, so each must stay self-contained ----
 async function editInPage({ agent, edits }) {
@@ -107,28 +103,81 @@ export function editVideo(options, parts) {
 const styles = { highlight: "mark", karaoke: "sing", classic: "classic", stack: "stack", editorial: "serif", solo: "solo" };
 const colors = { gold: "#ffdc41", mint: "#77ffbc", pink: "#ff98d1", sky: "#92e4ff", white: "#ffffff" };
 
-async function readSidecar(path) {
+async function readSidecar(path, subtitles = false) {
   const { readFile, stat } = await import("node:fs/promises");
-  if ((await stat(path)).size > 4e6) throw inputError("Choose a JSON file under 4 MB.");
+  const maxReviewBytes = 4_000_000;
+  if ((await stat(path)).size > maxReviewBytes) throw inputError("Choose a review file up to 4 MB.");
+  const raw = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
+  if (subtitles && /\.(srt|vtt)$/i.test(path)) return subtitleWords(raw);
   try {
-    return JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
+    return JSON.parse(raw);
   } catch {
     throw inputError("Choose a readable JSON file.");
   }
 }
 
-export async function addCaptions({ style = "highlight", color = "gold", wordsPath, layoutPath, full = false, ...options } = {}, parts) {
+export async function captionConfig(file) {
+  const data = await readSidecar(await ensureReadableFile(file));
+  const keys = ["style", "color", "position", "maxWords", "maxLines", "fontSize", "font", "textColor", "highlightColor", "safeMargin"];
+  if (!data || Array.isArray(data) || typeof data !== "object" || Object.entries(data).some(([key, value]) =>
+    !keys.includes(key) || !["string", "number"].includes(typeof value))) {
+    throw inputError("Use only caption style settings in the JSON file.", "Allowed keys: " + keys.join(", "));
+  }
+  return data;
+}
+
+async function probeDuration(inputPath, signal) {
+  try {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const { source } = await import("../core/local-video.mjs");
+    const { stdout } = await promisify(execFile)(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", ...source(inputPath)],
+      { signal, timeout: 5000, windowsHide: true },
+    );
+    const duration = Number(String(stdout).trim());
+    return Number.isFinite(duration) && duration > 0 ? duration : null;
+  } catch {
+    signal?.throwIfAborted();
+    return null;
+  }
+}
+
+export async function addCaptions({
+  style = "highlight", color = "gold", wordsPath, layoutPath, position = "auto", cache = true, full = false,
+  maxWords, maxLines, fontSize, font, textColor, highlightColor, safeMargin, previewStart = 0, previewDuration, dryRun = false, configPath, ...options
+} = {}, parts) {
   if (!Object.hasOwn(styles, style) || !Object.hasOwn(colors, color)) {
     throw inputError("Unknown caption style or color.", "See tooldrawer add-captions --help.");
   }
-  const captions = { style: styles[style], color: colors[color], includeWords: full === true };
-  const inputs = [];
+  if (!["auto", "top", "center", "bottom"].includes(position) || typeof cache !== "boolean") throw inputError("Choose a valid caption position and cache setting.");
+  for (const [key, value, min, max] of [["maxWords", maxWords, 1, 12], ["maxLines", maxLines, 1, 2], ["fontSize", fontSize, 8, 256]]) {
+    if (value !== undefined && (!Number.isInteger(value) || value < min || value > max)) throw inputError(key + " must be an integer from " + min + " to " + max + ".");
+  }
+  if (safeMargin !== undefined && (!Number.isFinite(safeMargin) || safeMargin < 0 || safeMargin > 0.4)) throw inputError("Use a safe margin between 0 and 40%.");
+  if (font !== undefined && (typeof font !== "string" || !/^[a-zA-Z][a-zA-Z0-9 -]{0,63}$/.test(font))) throw inputError("Choose an installed font family by name.");
+  for (const tint of [textColor, highlightColor]) {
+    if (tint !== undefined && (typeof tint !== "string" || !/^#[a-f0-9]{6}$/i.test(tint))) throw inputError("Use a six-digit hex color such as #FFD700.");
+  }
+  if (!Number.isFinite(previewStart) || previewStart < 0 || (previewStart && previewDuration === undefined) ||
+      (previewDuration !== undefined && (!Number.isFinite(previewDuration) || previewDuration <= 0))) {
+    throw inputError("Choose a non-negative preview start and a positive duration in seconds.");
+  }
+  const captions = { position, cache, dryRun, previewStart, previewDuration, style: styles[style], color: highlightColor ?? colors[color], includeWords: full === true,
+    maxWords, maxLines, fontSize, font, textColor, safeMargin };
+  const inputs = configPath ? [await ensureReadableFile(configPath)] : [];
   if (wordsPath !== undefined) {
     const path = await ensureReadableFile(wordsPath);
     inputs.push(path);
-    const data = await readSidecar(path);
+    const data = await readSidecar(path, true);
     captions.timings = data?.words ?? data;
     if (!Array.isArray(captions.timings)) throw inputError("Choose a JSON array of timed words or a full caption result.");
+    try {
+      readWordTimes(captions.timings, Infinity);
+    } catch {
+      throw inputError("Choose ordered timed words that fit this video.");
+    }
   }
   if (layoutPath !== undefined) {
     const path = await ensureReadableFile(layoutPath);
@@ -188,16 +237,51 @@ async function runVideo({
   }), "timeout")), parts.limitMs ?? LIMIT_MS);
   const tell = (event) => { if (!stop.signal.aborted) onProgress?.(event); };
 
-  let launching, starting;
-  const canRender = !parts.chromium && (!captions || (captions.style === "mark" && !captions.timings && !captions.scenes));
+  let launching, starting, chromeActive = true, opening = false, wroteOutput = false;
+  const engine = process.env.TOOLDRAWER_VIDEO_ENGINE;
+  const canRender = (parts.allowFallback ?? !parts.chromium) && engine !== "chrome";
+  const needsNative = Boolean(captions?.dryRun || captions?.previewDuration);
   const render = async () => {
     const { localVideo } = await import("../core/local-video.mjs");
-    return localVideo({ tool, captions, removeFillers, shortenPauses, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
+    return localVideo({ tool, captions, inputPaths, removeFillers, shortenPauses, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
   };
-  let opening = true;
+  const closeChrome = async () => {
+    chromeActive = false;
+    const closingLaunch = launching, closingServer = starting;
+    launching = starting = undefined;
+    await settle(Promise.allSettled([
+      closingLaunch?.then(context => context.close()),
+      closingServer?.then(server => server.close()),
+    ]), parts.closeMs ?? CLOSE_MS);
+  };
   try {
-    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
+    if (canRender && (needsNative || engine === "ffmpeg")) {
+      const { nativeSupport } = await import("../core/native-support.mjs");
+      if (!captions || (await nativeSupport(stop.signal)).captions) return await render();
+      if (engine === "ffmpeg") throw unsupportedError("The FFmpeg caption engine is unavailable.", "Check tooldrawer doctor --offline --json for missing codecs, ffprobe or the platform canvas package.");
+    }
+    if (captions?.dryRun) throw unsupportedError("Caption preflight requires FFmpeg and ffprobe.");
+    if (captions?.previewDuration) throw unsupportedError("Caption previews require FFmpeg and ffprobe.", "Install FFmpeg with libx264 and AAC.");
+    if (captions && !parts.chromium && (captions.timings || captions.scenes)) {
+      const duration = await probeDuration(absInput, stop.signal);
+      if (duration !== null) {
+        if (captions.scenes?.at(-1)?.end > duration + 0.1) throw inputError("The layout extends past this video.");
+        if (captions.timings) {
+          try {
+            readWordTimes(captions.timings, duration);
+          } catch {
+            throw inputError("Choose ordered timed words that fit this video.");
+          }
+        }
+      }
+    }
+    let captionCacheKey = null, cachedTimings = null;
+    if (captions && !captions.timings && captions.cache) {
+      captionCacheKey = await captionFileKey(absInput);
+      cachedTimings = await readCachedCaptionWords(captionCacheKey, stop.signal);
+    }
     tell({ stage: "start", message: "Opening Chrome in the background" });
+    opening = true;
     const chromium = parts.chromium ?? await loadChrome(tool);
     stop.signal.throwIfAborted();
     // Chrome first: without it there is no reason to download the models. An
@@ -219,7 +303,7 @@ async function runVideo({
     });
     const context = await orStop(launching).catch((error) => { throw stop.signal.aborted ? error : launchError(error, tool); });
     opening = false;
-    context.on("close", () => stop.abort(chromeStopped()));
+    context.on("close", () => { if (chromeActive) stop.abort(chromeStopped()); });
 
     const startServer = parts.startVideoServer ?? await loadServer();
     starting = startServer({ offline, signal: stop.signal, onProgress: tell });
@@ -229,7 +313,7 @@ async function runVideo({
       ? route.continue() : route.abort("blockedbyclient")).catch(() => {})));
 
     const page = context.pages()[0] ?? await orStop(context.newPage());
-    page.on("crash", () => stop.abort(chromeStopped()));
+    page.on("crash", () => { if (chromeActive) stop.abort(chromeStopped()); });
     await orStop(page.exposeFunction("tooldrawerProgress", (fraction) => {
       if (Number.isFinite(fraction)) tell({ stage: "edit", message: captions ? (fraction < 0.68 ? "Timing words" : "Adding captions") : progressMessage(fraction), progress: Math.min(0.97, Math.max(0, fraction)) });
     }));
@@ -237,7 +321,13 @@ async function runVideo({
     // Chrome opens the file itself. Its contents never pass through this process.
     await orStop(page.locator("input[type=file]").setInputFiles(absInput, { timeout: START_MS }));
 
-    const edited = await orStop(page.evaluate(editInPage, { agent: `${base}agent.js`, edits: captions ? { captions } : { removeFillers, shortenPauses } }));
+    const captureWords = Boolean(captions && !captions.timings && captions.cache);
+    const captionsForPage = captions ? {
+      ...captions,
+      ...(cachedTimings && { cachedTimings }),
+      ...(captureWords && { returnWords: true }),
+    } : undefined;
+    const edited = await orStop(page.evaluate(editInPage, { agent: `${base}agent.js`, edits: captionsForPage ? { captions: captionsForPage } : { removeFillers, shortenPauses } }));
     if (edited.failure) {
       // A model that failed to load is the better explanation, unless the video itself is the problem.
       const cause = INPUT_CODES.has(edited.failure.code) ? null : server.error();
@@ -245,12 +335,24 @@ async function runVideo({
     }
     let facts;
     if (captions) {
-      const { wordCount, durationSec, words } = edited.facts ?? {};
+      const { wordCount, durationSec, width, height, analysisCached, words } = edited.facts ?? {};
       if (!Number.isSafeInteger(wordCount) || wordCount <= 0 || !Number.isFinite(durationSec) || durationSec <= 0 ||
-          (captions.includeWords && (!Array.isArray(words) || words.length !== wordCount))) {
+          !Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0 ||
+          ((captions.includeWords || captureWords) && (!Array.isArray(words) || words.length !== wordCount))) {
         throw new ToolError("Could not verify the captioned video.");
       }
-      facts = { wordCount, durationSec, ...(captions.includeWords && { words }) };
+      if (captureWords && captionCacheKey && !analysisCached) {
+        await writeCachedCaptionWords(captionCacheKey, words, stop.signal);
+      }
+      facts = {
+        wordCount,
+        durationSec,
+        width,
+        height,
+        engine: "chrome",
+        analysisCached: Boolean(analysisCached),
+        ...(captions.includeWords && { words }),
+      };
     } else facts = checkFacts(edited.facts);
 
     tell({ stage: "output", message: "Saving the MP4", progress: 0.98 });
@@ -259,6 +361,7 @@ async function runVideo({
     const copied = await orStop(Promise.race([download.path(), new Promise((_, reject) => {
       slow = setTimeout(() => reject(chromeStopped()), COPY_MS);
     })])).finally(() => clearTimeout(slow));
+    wroteOutput = true;
     const saved = await saveMp4(copied, outPath, {
       expectedBytes: edited.size, overwrite, inputPaths, signal: stop.signal,
     });
@@ -267,7 +370,27 @@ async function runVideo({
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
-    if (opening && canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "ffmpeg") return await render();
+    const chromeUnsupported = !wroteOutput && (error?.errCode === "not_supported" || error?.code === "not_supported");
+    if ((opening || chromeUnsupported) && canRender && !process.env.TOOLDRAWER_CHROME_PATH?.trim() && !engine) {
+      if (!captions) {
+        if (opening) {
+          await closeChrome();
+          return await render();
+        }
+        const { nativeSupport } = await import("../core/native-support.mjs");
+        const { ffprobe, h264, aac } = await nativeSupport(stop.signal);
+        if (ffprobe && h264 && aac) {
+          await closeChrome();
+          return await render();
+        }
+      } else {
+        const { nativeSupport } = await import("../core/native-support.mjs");
+        if ((await nativeSupport(stop.signal)).captions) {
+          await closeChrome();
+          return await render();
+        }
+      }
+    }
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {
@@ -278,9 +401,6 @@ async function runVideo({
     // startup. A late launch still closes. Playwright owns the temporary Chrome
     // process and enforces its own launch and shutdown deadlines. Don't block
     // the MCP queue for their entire duration.
-    await settle(Promise.allSettled([
-      launching?.then(context => context.close()),
-      starting?.then(server => server.close()),
-    ]), parts.closeMs ?? CLOSE_MS);
+    await closeChrome();
   }
 }

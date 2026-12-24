@@ -11,34 +11,32 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { hostedMcpOmits } from "../src/edition.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_PACKAGE } from "../src/connectors.js";
 import { clientSetup } from "../src/client-setup.js";
 import { localBatch } from "../src/worker/discovery.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
 
-const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
+const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const PUBLIC_DIR = path.join(ROOT, "public");
 const ORIGIN = new URL(HOSTED_MCP_URL).origin;
 const generated = existsSync(path.join(ROOT, "src/worker/html.generated.js"));
 const readJson = (file) => JSON.parse(readFileSync(path.join(ROOT, file), "utf8"));
 const server = readJson("server.json");
 const LIVE = TOOLS_CATALOG.filter((tool) => tool.status === "live");
-// Live on the website and in the CLI, but on neither hosted endpoint (src/edition.js).
-const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 10, "/mcp/claude": 10, local: 8 };
+const COUNTS = { "/mcp": 13, "/mcp/claude": 13, local: 11 };
 
 test("the signed-in review tables include every hosted media tool", () => {
-  for (const [file, heading] of [["directory-acceptance.md", "| Panel | Call |"], ["connector-submission.md", "| App and expected call | Prompt |"], ["connector-submission.md", "| # | Call | Prompt |"]]) {
-    const body = readFileSync(path.join(ROOT, "docs", file), "utf8");
+  for (const [file, heading] of [["docs/directory-acceptance.md", "| Panel | Call |"], ["docs/connector-submission.md", "| App and expected call | Prompt |"], ["docs/connector-submission.md", "| # | Call | Prompt |"]]) {
+    const body = readFileSync(path.join(ROOT, file), "utf8");
     const table = body.split(/\n\s*\n/).find(block => block.includes(heading));
     assert.ok(table, file);
-    for (const tool of HOSTED) assert.ok(table.includes(tool.mcpToolName), file + " needs a test for " + tool.mcpToolName);
+    for (const tool of LIVE) assert.ok(table.includes(tool.mcpToolName), file + " needs a test for " + tool.mcpToolName);
   }
 });
 
@@ -116,8 +114,7 @@ test("MCP surfaces list the promised number of tools", { skip: !generated && "ru
   const focused = await mcpTools("/mcp/claude");
   assert.equal(full.length, COUNTS["/mcp"], "/mcp tools/list");
   assert.equal(focused.length, COUNTS["/mcp/claude"], "/mcp/claude tools/list");
-  for (const tool of HOSTED) if (tool.mcpToolName) assert.ok(full.includes(tool.mcpToolName), `/mcp lists the call for ${tool.id}`);
-  for (const id of hostedMcpOmits) assert.ok(!full.includes(TOOLS_CATALOG.find((t) => t.id === id).mcpToolName), `/mcp omits ${id}`);
+  for (const tool of LIVE) assert.ok(full.includes(tool.mcpToolName), `/mcp lists the call for ${tool.id}`);
   for (const name of focused) assert.ok(full.includes(name), `/mcp/claude tool ${name} is also on /mcp`);
   assert.equal(LOCAL_TOOLS.length, COUNTS.local, "local package tools");
 });
@@ -131,18 +128,27 @@ test("llms.txt names every live tool, its call and the install commands", { skip
   assert.ok(text.includes(`MCP endpoint (Streamable HTTP): ${HOSTED_MCP_URL}`));
   for (const tool of LIVE) {
     assert.ok(text.includes(`${ORIGIN}${tool.path}.md`), `llms.txt links ${tool.path}.md`);
-    if (tool.mcpToolName && HOSTED.includes(tool)) assert.ok(namesCall(text, tool), `llms.txt names the call for ${tool.id}`);
+    assert.ok(namesCall(text, tool), `llms.txt names the call for ${tool.id}`);
   }
-  if (hostedMcpOmits.length) assert.ok(text.includes("Browser or CLI only"), "llms.txt marks browser or CLI only tools");
   assert.ok(text.includes(LOCAL_MCP_COMMAND), "llms.txt gives the local MCP command");
   await assertCliCommands("/llms.txt", text, { min: Object.keys(LOCAL_CLI_EXAMPLES).length });
+});
+
+// These are the first commands an agent reads. Without -o, a long recording comes back as text in its context.
+test("every local command in the job table is valid and saves a file", { skip: !generated && "run npm run build:ui first" }, async () => {
+  for (const page of ["/llms.txt", "/llms-full.txt"]) {
+    const table = (await (await get(page)).text()).split("## Which tool to call\n\n")[1].split("\n\n")[0];
+    const lines = [...table.matchAll(/^\| [^|]+ \| `[^`]+` \| `([^`]+)`/gm)].map((m) => "tooldrawer " + m[1]);
+    assert.equal(lines.length, LOCAL_TOOLS.length, `${page} has a command for each local tool`);
+    for (const argv of await assertCliCommands(page, lines.join("\n"))) assert.ok(argv.includes("-o"), `${page}: add -o to \`tooldrawer ${argv.join(" ")}\``);
+  }
 });
 
 test("llms-full.txt has a section for every live tool and valid local commands", { skip: !generated && "run npm run build:ui first" }, async () => {
   const text = await (await get("/llms-full.txt")).text();
   for (const tool of LIVE) {
     assert.match(text, new RegExp(`^## ${tool.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\|`, "m"), `llms-full.txt section for ${tool.id}`);
-    if (tool.mcpToolName) assert.ok(namesCall(text, tool), `llms-full.txt names the call for ${tool.id}`);
+    assert.ok(namesCall(text, tool), `llms-full.txt names the call for ${tool.id}`);
   }
   await assertCliCommands("/llms-full.txt", text);
 });
@@ -154,9 +160,7 @@ test("tools.json describes every live tool and every localCli runs in the CLI", 
   assert.deepEqual(json.tools.map((tool) => tool.id).sort(), LIVE.map((tool) => tool.id).sort());
   for (const entry of json.tools) {
     const tool = LIVE.find((item) => item.id === entry.id);
-    const hosted = HOSTED.includes(tool);
-    assert.equal(entry.mcpToolName ?? null, hosted ? tool.mcpToolName : null, entry.id);
-    assert.equal(entry.hostedMcp, hosted ? undefined : false, `${entry.id} hostedMcp`);
+    assert.equal(entry.mcpToolName, tool.mcpToolName, entry.id);
     assert.equal(entry.webUrl, ORIGIN + tool.path, entry.id);
     assert.equal(entry.localCli, LOCAL_CLI_EXAMPLES[entry.id], `${entry.id} localCli comes from LOCAL_CLI_EXAMPLES`);
   }
@@ -275,6 +279,9 @@ test("every LOCAL_CLI_EXAMPLES command is accepted by the CLI", async () => {
   for (const [id, command] of Object.entries(LOCAL_CLI_EXAMPLES)) {
     assert.match(command, /^npx -y tooldrawer \S/, id);
     await assertCliCommands(`LOCAL_CLI_EXAMPLES.${id}`, command);
+    const local = LOCAL_TOOLS.find((tool) => tool.cliName === command.split(" ")[3]);
+    const page = ORIGIN + LIVE.find((tool) => tool.id === id).path;
+    assert.equal(local.mcpEmptyInput.webUrl, page, `${local.mcpName}: its mcpEmptyInput in the package's catalog has to name ${page}`);
   }
 });
 
@@ -292,8 +299,42 @@ test("server card and AI catalog match server.json", { skip: !generated && "run 
   assert.equal(catalog.entries[0].type, "application/mcp-server-card+json");
 });
 
+// Before 0.9.0 there is no batch, so each folder script goes file by file.
+test("the folder scripts run without batch, and a folder without files is no success", () => {
+  for (const [skill, folder, files, first] of [
+    ["audio-cleanup", "recordings", ["a b.wav", "c.m4a"], ["clean-audio", "recordings/a b.wav", "-o", "cleaned/a b.wav.wav"]],
+    ["free-text-to-speech", "scripts", ["01-intro.txt", "02-end.txt"], ["speak", "--text-file", "scripts/01-intro.txt", "-v", "Heart", "-o", "narration/01-intro.txt.wav"]],
+    ["meeting-transcription", "meetings", ["a b.wav", "c.m4a"], ["transcribe", "meetings/a b.wav", "--format", "srt", "-o", "transcripts/a b.wav.srt"]],
+  ]) {
+    const [, script] = /```sh\n(set -eu[\s\S]+?)```/.exec(readFileSync(path.join(PUBLIC_DIR, skillPath(skill)), "utf8"));
+    const dir = mkdtempSync(path.join(tmpdir(), "folder-skill-")), log = path.join(dir, "calls");
+    try {
+      mkdirSync(path.join(dir, "bin"));
+      writeFileSync(path.join(dir, "bin/tooldrawer"), `#!/bin/sh
+[ "$1" = help ] && exit 1
+for arg in "$@"; do printf '%s\\t' "$arg" >> "$CALLS"; done
+printf '\\n' >> "$CALLS"
+exit "\${BROKEN:-0}"
+`, { mode: 0o755 });
+      const run = (vars) => spawnSync("/bin/sh", ["-c", script], { cwd: dir, encoding: "utf8", env: { PATH: path.join(dir, "bin") + ":/usr/bin:/bin", CALLS: log, ...vars } });
+      const nothing = () => { const { status, stderr } = run(); assert.deepEqual([status, stderr], [1, `No ${skill === "free-text-to-speech" ? ".txt files" : "files"} in ${folder}\n`], skill); };
+      nothing();
+      mkdirSync(path.join(dir, folder));
+      nothing();
+      for (const file of files) writeFileSync(path.join(dir, folder, file), "x");
+      assert.equal(run().status, 0, skill);
+      const calls = readFileSync(log, "utf8").trimEnd().split("\n").map((line) => line.replace(/\t$/, "").split("\t"));
+      assert.deepEqual([calls.length, calls[0]], [2, first]);
+      const broken = run({ BROKEN: "7" });
+      assert.deepEqual([broken.status, broken.stderr], [1, files.map((file) => `Failed: ${folder}/${file}\n`).join("")], skill);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("installers can read every skill description as one plain YAML value", () => {
-  const base = path.join(PUBLIC_DIR, ".well-known/agent-skills");
+  const base = path.join(ROOT, "public/.well-known/agent-skills");
   for (const { name, description } of JSON.parse(readFileSync(path.join(base, "index.json"), "utf8")).skills) {
     const text = readFileSync(path.join(base, name, "SKILL.md"), "utf8");
     const line = /^---\nname: [^\n]+\ndescription: ([^\n]+)\n---\n/.exec(text)?.[1];
@@ -324,9 +365,9 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   }
 
   // Every hosted tool and call.
-  for (const tool of HOSTED) {
+  for (const tool of LIVE) {
     assert.ok(skill.includes("`" + tool.id + "`"), `skill table has ${tool.id}`);
-    if (tool.mcpToolName) assert.ok(namesCall(skill, tool), `skill names the call for ${tool.id}`);
+    assert.ok(namesCall(skill, tool), `skill names the call for ${tool.id}`);
   }
   // Every local command, each accepted by the CLI.
   const commands = await assertCliCommands("SKILL.md", skill, { min: LOCAL_TOOLS.length });
@@ -385,7 +426,7 @@ test("the seven local recipes match stdio schemas and link the output checks fro
 });
 
 for (const endpoint of ["/mcp", "/mcp/claude"]) {
-  test(endpoint + " exposes verified skill resources independently of the UI panel", {skip: !generated}, async () => {
+  test(endpoint + " exposes verified skill resources independently of the UI panel", { skip: !generated && "run npm run build:ui first" }, async () => {
     const index = await (await get("/.well-known/agent-skills/index.json")).json();
     async function rpc(method, params = {}) {
       const res = await worker.fetch(new Request(ORIGIN + endpoint, {

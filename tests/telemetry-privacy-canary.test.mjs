@@ -23,7 +23,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
-import { audioControls, eventSchema, forward, observeServerError, schemaFields, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { observeServerError } from "../src/worker/observability.js";
+import { audioControls, eventSchema, schemaFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { ERROR_NAMES, ERROR_STAGES, FALLBACK_REASONS, isScrubbedMessage, scrubMessage } from "../src/telemetry/vocab.js";
@@ -71,7 +72,6 @@ const RELEASE = "abc123def456";
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
 const LIVE = TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id);
 const TOOL_IDS = new Set(["home", ...LIVE]);
-const ALL_ACTIONS = new Set([...Object.values(eventSchema.actions).flat(), ...CONTROLS]);
 const LABEL = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -345,7 +345,7 @@ test("every field the collector accepts has a canary classification", (t) => {
   const kinds = Object.entries(KINDS);
   const allowed = new Set(["enum", "number", "flag", "id", "scrubbed", "envelope"]);
   for (const [key, kind] of kinds)
-    assert.ok(allowed.has(kind), `collector field ${key} is ${kind}. Give it a rule of a known kind (bounded enum, number, flag or id) in src/worker/observability.js; free text is never a field.`);
+    assert.ok(allowed.has(kind), `collector field ${key} is ${kind}. Give it a rule of a known kind (bounded enum, number, flag or id) in src/worker/event-schema.js; free text is never a field.`);
   // Bounded enums hold fixed labels only. Error constructor names are the one capitalized list.
   for (const [key, list] of Object.entries(eventSchema.options))
     for (const v of list)
@@ -381,11 +381,13 @@ function samples(event) {
 
 async function post(env, surface, events, ticket) {
   const body = JSON.stringify(surface === "panel" ? { ticket, events } : events);
-  return surface === "panel"
+  const res = await (surface === "panel"
     ? hit(env, "/api/panel-events?ref=" + encodeURIComponent(CANARY.url), { method: "POST",
       headers: noisyHeaders({ origin: CARD_ORIGIN, "content-type": "text/plain;charset=UTF-8" }), body })
     : hit(env, "/api/events?q=" + encodeURIComponent(CANARY.sentence), { method: "POST",
-      headers: noisyHeaders({ origin: SITE, "content-type": "application/json" }), body });
+      headers: noisyHeaders({ origin: SITE, "content-type": "application/json" }), body }));
+  assert.notEqual(res.status, 413, "a body over the size limit is refused before any event in it is checked");
+  return res;
 }
 
 test("canaries in every schema field reach no sink, from either collector, at basic or detailed", async (t) => {
@@ -410,7 +412,7 @@ test("canaries in every schema field reach no sink, from either collector, at ba
         accepted += Number(res.headers.get("x-accepted-events") || 0);
         // A detailed err_msg of unquoted free text keeps the shape of a developer
         // message, so the collector cannot tell it from one. That is the documented
-        // limit (docs/telemetry.md#scrubbing-and-limits): it is checked below, apart.
+        // limit (docs/telemetry-reference.md#scrubbing-and-limits): it is checked below, apart.
         const sent = s.posthog.splice(before);
         for (const body of sent) {
           for (const row of JSON.parse(body).batch) {
@@ -460,7 +462,7 @@ test("canary keys and values on every event type and action reach no sink", asyn
   const junk = { text: CANARY.sentence, filename: CANARY.file, url: CANARY.url, email: CANARY.email, message: CANARY.long,
     query: CANARY.rpc, name: CANARY.client, label: CANARY.sentence, title: CANARY.file, value: CANARY.rpc,
     transcript: CANARY.long, [CANARY.file]: CANARY.email };
-  let valid = 0, sentForward = 0;
+  let valid = 0;
   for (const surface of ["web", "panel"]) {
     for (const basic of [true, false]) {
       const plain = [], dirty = [];
@@ -474,19 +476,15 @@ test("canary keys and values on every event type and action reach no sink", asyn
           dirty.push({ ...e, id: randomUUID(), ...junk });
         }
       }
-      for (const list of [plain, dirty])
-        for (let i = 0; i < list.length; i += 8) await post(env, surface, list.slice(i, i + 8), ticket);
+      for (let i = 0; i < plain.length; i += 8) await post(env, surface, plain.slice(i, i + 8), ticket);
+      // One at a time: a few of these fill a request. A basic event goes out without the extra keys, a detailed one is refused.
+      for (const e of dirty)
+        assert.equal((await post(env, surface, [e], ticket)).status, basic ? 202 : 400, `${surface} ${e.event}/${e.action}`);
       valid += plain.length;
-      // The untrusted serializer gets only what the collector would accept.
-      const kept = dirty.map((e) => stripUnsafeFields({ ...e })).filter(validEvent);
-      if (kept.length) {
-        sentForward += kept.length;
-        await forward(env, kept, globalThis.fetch);
-      }
       entry(`event type × action (${surface}, ${basic ? "basic" : "detailed"})`, dirty.length);
     }
   }
-  t.diagnostic(`${valid} valid base events (every event type and action), each sent again with canary keys and values; ${sentForward} kept events through the untrusted serializer`);
+  t.diagnostic(`${valid} valid base events (every event type and action), each sent again with canary keys and values`);
   audit(s, "event types");
 });
 
@@ -605,10 +603,8 @@ function driveClient(m, id = "cutout") {
   m.firstValue(id, CANARY.file, data);
   m.outcome("export", id)("browser_started", data);
   m.outcome(CANARY.email, CANARY.rpc)(CANARY.long, data);
-  m.runStage(id, CANARY.sentence);
   m.bindCall(id, CANARY.rpc, false);
   const finish = m.begin(id, "paste", data);
-  m.runStage(id, "infer");
   finish("failed", data, Object.assign(new Error(CANARY.long), { name: "QuotaExceededError" }));
   m.begin(CANARY.file, CANARY.url, data)(CANARY.sentence, data, new Error(CANARY.long));
   m.opened(CANARY.client, "route");
@@ -688,7 +684,8 @@ test("chat host payloads with canaries reach no sink, before and after a detaile
   const s = sinks(t);
   // host-input.js imports the plain metrics module, so this test drives that one instance.
   const p = await page(t, s, { embedded: true, plain: true });
-  const { connectHost, reportHostError } = await import("../src/ui/host-input.js");
+  const { connectHost } = await import("../src/ui/host-input.js");
+  const { reportHostError } = await import("../src/ui/host-error.js");
   const ticket = await issueTicket(KEY, Date.now(), "claude");
   const app = new EventTarget();
   let handshake;

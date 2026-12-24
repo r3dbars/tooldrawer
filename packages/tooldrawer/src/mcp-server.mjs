@@ -1,3 +1,4 @@
+import { registerFileTools } from "./mcp-file-tools.mjs";
 import { skillList, skillByUri } from "./skills.mjs";
 import { McpError, ErrorCode, ReadResourceRequestSchema, ListResourcesRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { measure } from "./core/diagnostics.mjs";
@@ -9,22 +10,24 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ToolError, inputError } from "./core/errors.mjs";
+import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { MANIFEST_NAME } from "./core/batch.mjs";
 import { localPath, resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor } from "./core/composition.mjs";
-import { receiptFor } from "./core/receipt.mjs";
+import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
-import { LOCAL_TOOLS } from "./catalog.mjs";
-import { retiredCommand, suggestCommand } from "./suggest.mjs";
+import { BATCH, LOCAL_TOOLS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
+import { createMediaTools } from "./mcp-media-tools.mjs";
+import { enableTwoStageDiscovery, MAX_DIRECT_LOCAL_TOOLS, TWO_STAGE_LOCAL_INSTRUCTIONS } from "./mcp-discovery.mjs";
+import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
 const BATCH_STEPS = LOCAL_TOOLS.map((tool) => tool.cliName);
 
-// Process-wide queue so concurrent heavy ONNX/WASM/OCR calls never OOM or corrupt shared sessions.
+// Process-wide queue so concurrent heavy ONNX/WASM calls never OOM or corrupt shared sessions.
 // A failed or cancelled job can never poison the queue.
 let inferenceQueue = Promise.resolve();
 
@@ -44,38 +47,6 @@ function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function sanitizeValue(value) {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
-  if (Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-    return undefined;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeValue(item)).filter((item) => item !== undefined);
-  }
-  if (typeof value === "object") {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      const cleaned = sanitizeValue(v);
-      if (cleaned !== undefined) out[k] = cleaned;
-    }
-    return out;
-  }
-  return undefined;
-}
-
-function sanitizeResult(result) {
-  const cleaned = sanitizeValue(result);
-  return cleaned && typeof cleaned === "object" && !Array.isArray(cleaned) ? cleaned : { result: cleaned };
-}
-
 function mimeForTranscriptFormat(format) {
   switch (format) {
     case "json":
@@ -93,7 +64,7 @@ function mimeForTranscriptFormat(format) {
 // transcript to keep one. Nothing saved, or full: true, returns the whole result.
 // `more` holds fields the short receipt leaves out but nobody should miss.
 async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more } = {}) {
-  const whole = sanitizeResult(rawResult);
+  const whole = withoutBytes(rawResult);
   if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
   const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
   const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
@@ -130,9 +101,10 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
   return { structuredContent: structured, content };
 }
 
-// Counts and paths only. The manifest on disk has one entry per file.
+// Counts, paths and the next step. The manifest on disk has one entry per file.
 function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, outputIndex }, indexes) {
-  const structured = sanitizeResult({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure });
+  const { error } = ok ? {} : serializeError(batchError({ total, failed, manifestPath }));
+  const structured = withoutBytes({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error });
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
     const uri = pathToFileURL(resolve(manifestPath)).href;
@@ -151,11 +123,15 @@ function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outpu
   return { structuredContent: structured, content, ...(failed > 0 && !succeeded && !skipped && { isError: true }) };
 }
 
-function formatToolError(err) {
-  if (err instanceof ToolError) {
-    return err.hint ? `${err.message} Hint: ${err.hint}` : err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
+// The CLI's error object, and the same in words for clients that show only text.
+function failedCall(err) {
+  const { ok, error } = serializeError(err);
+  if (error.exitCode === EXIT_CODES.INPUT) error.hint ??= "Check this tool's inputSchema in tools/list.";
+  return {
+    isError: true,
+    structuredContent: { ok, error },
+    content: [{ type: "text", text: error.hint ? `${error.message} Hint: ${error.hint}` : error.message }],
+  };
 }
 
 const PROGRESS_MS = 1000;
@@ -196,11 +172,13 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
 }
 
 // Agents carry names over from the hosted connector and from older releases.
-function unknownToolMessage(name) {
-  const cliName = suggestCommand(name, { toolsOnly: true });
-  const match = LOCAL_TOOLS.find((tool) => tool.cliName === cliName);
-  return retiredCommand(name) ?? `This server has no tool named "${name}". ` +
-    (match ? `Call ${match.mcpName}.` : `Its tools are ${[...new Set([...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"])].join(", ")}.`);
+function unknownToolError(name) {
+  const page = websiteOnly(name);
+  if (page) return inputError(`"${name}" runs in the browser, not on this server.`, `Give the person this link: ${page}.`);
+  const retired = retiredCommand(name);
+  const match = !retired && findTool(suggestCommand(name, { toolsOnly: true }));
+  return inputError(retired ?? `This server has no tool named "${name}".`, match ? `Call ${match.mcpName}.`
+    : `This server's tools are ${[...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName).join(", ")}.`);
 }
 
 function wrapHandler(fn) {
@@ -208,10 +186,7 @@ function wrapHandler(fn) {
     try {
       return await fn(args, extra ?? {});
     } catch (err) {
-      return {
-        isError: true,
-        content: [{ type: "text", text: formatToolError(err) }],
-      };
+      return failedCall(err);
     }
   };
 }
@@ -224,8 +199,8 @@ const FULL_RESULT = z
 // Annotations describe the whole tool, not one call. A tool that can write a file is not
 // read-only, and since it can replace a file already at its output path (overwrite: true) it is destructive.
 // Repeating a call with the same arguments leaves the same file (it is rewritten with overwrite: true
-// and refused without), so writers are idempotent unless they name a new file each time. Model downloads come from ToolDrawer's own pinned
-// mirror and do not make a tool open-world; reaching public sites such as YouTube does.
+// and refused without), so writers are idempotent unless they name a new file each time. A tool
+// fetches nothing but its pinned model files, so no tool is open-world.
 const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
   readOnlyHint: false,
   destructiveHint: true,
@@ -236,42 +211,27 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 // The local server runs on the machine with the files. Distinguish jobs by
 // the requested result and keep the limits visible before any call.
 export const LOCAL_INSTRUCTIONS = [
-  "ToolDrawer provides free browser tools on phones and computers as well as local file processing. No account, payment or API key is required.",
-  "Use absolute paths for inputs and outputs. Relative paths start in the server's launch folder, which may be a different project from the one open in the client.",
-  "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout, upscale, edit_video, add_captions and reframe_video. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
-  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak or transcribe times out, repeat the same call to continue it. clean_audio, edit_video, add_captions and reframe_video start over. If a video call times out, run `tooldrawer edit-video <file>`, `tooldrawer add-captions <file>` or `tooldrawer reframe-video <file>` in a terminal, away from the client's time limit. If clean_audio keeps timing out, split a very long recording. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
-  "Speech and audio",
-  "- speak makes an English voiceover WAV from text with a preset voice. No voice cloning or impersonation. https://tooldrawer.app/voice",
-  "- transcribe turns an English recording into text or timed subtitles. No speaker labels or translation. https://tooldrawer.app/transcribe",
-  "- clean_audio denoises speech and saves a mono WAV. Set shortenPauses to true to also shorten quiet gaps between phrases. Leave it off to keep the timing. https://tooldrawer.app/clean-audio",
-  "Images",
-  "- cutout isolates the main subject of a photo as a transparent or solid-background PNG. https://tooldrawer.app/cutout",
-  "- upscale adds detail when enlarging a small image up to 3x. https://tooldrawer.app/upscale",
-  "Video",
-  "- add_captions burns English captions into a new MP4. Pass the path from reframe_video to caption a vertical copy.",
-  "- edit_video cuts filler words and shortens long pauses in a local English video up to 30 minutes and saves a re-encoded H.264/AAC MP4. It needs Google Chrome on a Mac or Windows computer, because Chrome on Linux usually cannot make AAC sound. It downloads about 580 MB once. To choose which words to cut, use https://tooldrawer.app/edit-video in desktop Chrome.",
-  "- reframe_video crops a local wide video up to 30 minutes to a vertical 9:16 MP4 (720x1280 or 1080x1920) that follows whoever is speaking. Pass analyzeOnly=true to inspect scenes first, then pass overrides to adjust single scenes or ranges quickly from local cache. It needs Chrome with H.264 encoding and downloads about 23 MB once. Silent video and compatible AAC audio work without an AAC encoder. The choice of speaker can be wrong, so check scenes and watch the result. For a visual preview, use https://tooldrawer.app/reframe-video in desktop Chrome.",
-  "Many files",
-  "- run_batch runs one or more of these steps over many files or folders in one call and saves the results. Use it instead of repeating single calls. If it times out, retry once. If no new files finish, use tooldrawer batch with the same output folder in a terminal or raise the timeout.",
-  "For a saved TXT script use run_batch with steps [\"speak\"] and the path in inputs. A result's path can be the inputPath of another tool. For example, pass the MP4 from edit_video to transcribe for subtitles that match the edit, or to reframe_video for a shorter vertical video.",
-  "A saved file returns a short receipt with its path, not its contents. Open the file only if the request needs what is in it, or set full to true for every field.",
-  "These tools cannot generate music, convert office documents or write new content.",
+  "ToolDrawer runs locally. Use supplied inputs and absolute paths (relative paths start in the server folder). Models download once. Call any tool with {} for its free browser link.",
+  "Cut ums and pauses in video with edit_video; reframe_video crops vertical; add_captions burns captions; find_moments searches scenes.",
+  "Tools: speak (English TTS, no voice cloning), transcribe, identify_speakers, clean_audio, remove_music, cutout, upscale. Use run_batch for many files.",
+  "Saves return a short receipt with path. Check output after timeouts; repeat speak, transcribe, find_moments, identify_speakers or remove_music to resume. Use CLI for long video.",
 ].join("\n");
 
 export function createMcpServer({
   version = DEFAULT_VERSION, speechDir, idleMs, repeatMs, jobs = createJobs({ idleMs, repeatMs }),
+  discoveryMode = process.env.TOOLDRAWER_MCP_MODE || "auto",
 } = {}) {
+  const twoStage = discoveryMode === "two-stage" || (discoveryMode === "auto" && LOCAL_TOOLS.length > MAX_DIRECT_LOCAL_TOOLS);
   const server = new McpServer({ name: "tooldrawer", version }, {
-    instructions: LOCAL_INSTRUCTIONS,
+    instructions: twoStage ? TWO_STAGE_LOCAL_INSTRUCTIONS : LOCAL_INSTRUCTIONS,
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
   // Models live in a child process that ends when it has been idle for a while.
   server.server.onclose = jobs.stop;
-  // The SDK answers an unknown name with this message and nothing else.
-  const createToolError = server.createToolError.bind(server);
+  // The SDK answers an unknown name or refused arguments with this message and nothing else.
   server.createToolError = (message) => {
     const name = /: Tool (.+) not found$/.exec(message)?.[1];
-    return createToolError(name ? unknownToolMessage(name) : message);
+    return failedCall(name ? unknownToolError(name) : inputError(message));
   };
   const readSkill = uri => {
     const entry = skillByUri.get(uri);
@@ -298,23 +258,26 @@ export function createMcpServer({
   );
   // Empty arguments are a request for guidance, never a processing attempt.
   // Handle them before diagnostics, model loading, or resolving input paths.
+  // The catalog has the address of each page. This says what to do there.
   const browser = {
-    speak: ["voice", "Paste your English script, choose a voice, listen and save the WAV."],
-    transcribe: ["transcribe", "Choose a recording or record English speech. Replay it to check the words, then copy the text or save a TXT file."],
-    "clean-audio": ["clean-audio", "Choose your speech recording, compare Original and Cleaned, then save the WAV."],
-    cutout: ["cutout", "Choose a photo, inspect the subject edges and save the transparent PNG."],
-    upscale: ["upscale", "Choose a small image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check fine edges at 100% and save the enlarged PNG."],
-    "add-captions": ["add-captions", "Choose an English video in desktop Chrome, review the words and save the captioned video."],
-    "edit-video": ["edit-video", "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB."],
-    "reframe-video": ["reframe-video", "Use desktop Chrome. Choose a wide video up to 30 minutes, play the vertical preview, change any scene that follows the wrong person and save the video. The first use downloads about 23 MB."],
+    speak: "Paste your English script, choose a voice, listen and save the WAV.",
+    transcribe: "Choose a recording or record English speech. Replay it to check the words, then copy the text or save a TXT file.",
+    "clean-audio": "Choose your speech recording, compare Original and Cleaned, then save the WAV.",
+    cutout: "Choose a photo, inspect the subject edges and save the transparent PNG.",
+    upscale: "Choose a small image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check fine edges at 100% and save the enlarged PNG.",
+    "add-captions": "Choose an English video in desktop Chrome, review the words and save the captioned video.",
+    "edit-video": "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB.",
+    "reframe-video": "Use desktop Chrome. Choose a wide video up to 30 minutes, play the vertical preview, change any scene that follows the wrong person and save the video. The first use downloads about 23 MB.",
+    "find-moments": "Choose a local video, search in plain English, by reference photo or for highlights, review ranked moments and save clips.",
+    "identify-speakers": "Choose an audio or video recording, review who spoke when, optionally align a transcript and save the speaker timeline.",
+    "remove-music": "Choose an audio or video file, compare Original, Voice and Music stems, then save the clean voice WAV or video.",
   };
   const measured = (tool, fn) => wrapHandler((args, extra) => {
     if (browser[tool]) {
       if (Object.keys(args).length === 0) {
-        const [path, next] = browser[tool];
-        const webUrl = "https://tooldrawer.app/" + path;
-        const note = "No input was processed or file created. Open " + webUrl + " to work privately in your browser. " + next;
-        return { structuredContent: { status: "awaiting_input", completed: false, webUrl, note }, content: [{ type: "text", text: note }] };
+        const { mcpEmptyInput } = findTool(tool);
+        const note = `No input was processed or file created. Open ${mcpEmptyInput.webUrl} to work privately in your browser. ${browser[tool]}`;
+        return { structuredContent: { ...mcpEmptyInput, note }, content: [{ type: "text", text: note }] };
       }
       if (tool === "speak" && !args.text && !args.takeId) throw inputError("Supply English text or a previous takeId, or pass {} for the browser link.");
       if (tool !== "speak" && !args.inputPath) throw inputError("Provide inputPath to process a local file, or pass {} for the browser link.");
@@ -363,7 +326,7 @@ export function createMcpServer({
           .string()
           .trim()
           .min(1)
-          .max(30000)
+          .max(MAX_SPEECH_CHARS)
           .optional()
           .describe("English script to synthesize. Omit when revising an existing takeId."),
         takeId: z
@@ -409,8 +372,8 @@ export function createMcpServer({
       // Each new take is a new file with its own takeId, so repeats are not idempotent.
       annotations: { ...WRITE_LOCAL_ANNOTATIONS, idempotentHint: false },
     },
-    measured("speak", async (args, { signal, onProgress }) => {
-      const prev = args.takeId ? lookupTake(args.takeId) : null;
+    measured("speak", async ({ full, takeId: prevId, ...args }, { signal, onProgress }) => {
+      const prev = prevId ? lookupTake(prevId) : null;
       const text = args.text ?? prev?.text;
       if (!text) {
         throw inputError("Supply English text or a previous takeId.");
@@ -440,7 +403,7 @@ export function createMcpServer({
           if (!existingBytes) continue;
           signal?.throwIfAborted();
           const { text: _script, compact: _compact, ...publicTake } = take;
-          return await toolReply("speak", publicTake, "audio/wav", { full: args.full, size: existingBytes.length });
+          return await toolReply("speak", publicTake, "audio/wav", { full, size: existingBytes.length });
         }
 
         const takeId = randomUUID();
@@ -448,13 +411,13 @@ export function createMcpServer({
         const targetPath = explicitOut ?? join(defaultSpeechDir, `${voiceSlug}-${takeId}.wav`);
 
         const raw = await jobs.run("speak", {
+          ...args,
           text,
           voice,
           speed,
           outputPath: targetPath,
           overwrite: Boolean(explicitOut && args.overwrite),
           compact,
-          offline: args.offline,
         }, { signal, onProgress });
         // The worker returns only after it publishes the WAV. If a cancellation
         // crossed that write, keep its receipt so an identical retry can find
@@ -470,7 +433,7 @@ export function createMcpServer({
               : 0;
 
         const result = {
-          ...sanitizeResult(raw),
+          ...withoutBytes(raw),
           tool: "speak",
           takeId,
           path: savedPath,
@@ -488,7 +451,7 @@ export function createMcpServer({
         }
 
         signal?.throwIfAborted();
-        return await toolReply("speak", result, "audio/wav", { full: args.full, size: wavBytes.length });
+        return await toolReply("speak", result, "audio/wav", { full, size: wavBytes.length });
       }, signal);
     }),
   );
@@ -503,8 +466,8 @@ export function createMcpServer({
         "Transcribe English speech in a local recording into plain text, timed segments or subtitles with Moonshine Tiny. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it for voice memos, interviews or meetings. To save a transcript or subtitles, set outputPath, e.g. talk.srt; the reply is then a short receipt with the path, without the words, unless full is true. " +
-        "Not for YouTube links, speaker labels, non-English audio or as a step in voice cloning. For a denoised recording use clean_audio. For many files use run_batch. " +
-        "WAV works directly; MP3, M4A, OGG, WebM, FLAC and MP4 need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
+        "Not for YouTube links, non-English audio or voice cloning. For speaker labels use identify_speakers. For a denoised recording use clean_audio. For many files use run_batch. " +
+        "WAV works directly; other formats need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
         "Without outputPath it returns text, timed segments, SRT, WebVTT and durationSec. Replaces a file only when overwrite is true.",
       inputSchema: z.strictObject({
         inputPath: z
@@ -527,6 +490,8 @@ export function createMcpServer({
           .enum(["json", "text", "srt", "vtt"])
           .optional()
           .describe("Format of the saved transcript: text, json, srt or vtt. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text."),
+        wordTimestamps: z.boolean().optional().describe("Save word timings in JSON for add_captions. English, up to 30 minutes, ~547 MB first use."),
+        cache: z.boolean().optional().describe("Reuse recognized words locally when wordTimestamps is enabled."),
         chunkSec: z
           .number()
           .min(5)
@@ -544,17 +509,10 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("transcribe", async (args, { signal, onProgress }) => {
+    measured("transcribe", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("transcribe", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          format: args.format,
-          chunkSec: args.chunkSec,
-          offline: args.offline,
-        }, { signal, onProgress });
-        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full: args.full });
+        const result = await jobs.run("transcribe", args, { signal, onProgress });
+        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full });
       }, signal);
     }),
   );
@@ -566,9 +524,9 @@ export function createMcpServer({
       title: "Background Remover",
       _meta: { "tooldrawer.app/composition": compositionFor("cutout") },
       description:
-        "Remove the background from a local photo with OR-MBG and save the main subject as a transparent PNG by default. " +
+        "Remove the background from a local photo and save a transparent PNG by default. Pass inputPath to mask the original subject without redrawing faces or products. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. It masks the original subject without generating a new one. " +
+        "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. " +
         "Not for erasing objects inside the picture, enlarging small images (use upscale), or other edits. Pass background, trim or square only when a filled, tight or square result is wanted. " +
         "The first call downloads a ~30 MB model once; the image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. To enlarge a small cutout pass path to upscale.",
@@ -615,19 +573,10 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("cutout", async (args, { signal, onProgress }) => {
+    measured("cutout", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("cutout", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          background: args.background,
-          trim: args.trim,
-          solidBackground: args.solidBackground,
-          square: args.square,
-          offline: args.offline,
-        }, { signal, onProgress });
-        return await toolReply("cutout", result, "image/png", { full: args.full });
+        const result = await jobs.run("cutout", args, { signal, onProgress });
+        return await toolReply("cutout", result, "image/png", { full });
       }, signal);
     }),
   );
@@ -640,12 +589,12 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("clean-audio") },
       description:
         "Reduce noise in speech recordings and optionally shorten long pauses. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for podcasts or memos. Set shortenPauses=true to tighten gaps of at least 900 ms to 450 ms by default. Omit it to preserve timing. " +
-        "Not for music, separating speakers or transcription (use transcribe). For video pauses use edit_video. " +
+        "For how-to questions or missing input, call with {} for a free browser tool. No account or upload needed. " +
+        "Use it for podcasts or memos. Set shortenPauses=true to tighten gaps of at least 900 ms to 450 ms by default. Omit it to keep timing. " +
+        "Not for music, speaker labels (use identify_speakers) or transcription (use transcribe). For removing background music use remove_music. For video pauses use edit_video. " +
         "RNNoise always denoises first. Pause cuts crossfade room tone and leave leading and trailing silence in place. " +
-        "Downloads nothing and uses no network. WAV works directly; other formats need ffmpeg on PATH. " +
-        "Writes a 48 kHz mono WAV to <name>-clean.wav beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, durations and pause cuts. For a transcript pass path to transcribe.",
+        "Downloads nothing and uses no network. WAV works directly; other formats need ffmpeg. " +
+        "Writes a 48 kHz mono WAV to <name>-clean.wav or outputPath (only replaces if overwrite is true) and returns path, durations and pause cuts.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -687,49 +636,15 @@ export function createMcpServer({
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("clean-audio", async (args, { signal, onProgress }) => {
+    measured("clean-audio", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
-        const result = await jobs.run("clean-audio", {
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          shortenPauses: args.shortenPauses,
-          keepPauseMs: args.keepPauseMs,
-          minPauseMs: args.minPauseMs,
-        }, { signal, onProgress });
-        return await toolReply("clean-audio", result, "audio/wav", { full: args.full });
+        const result = await jobs.run("clean-audio", args, { signal, onProgress });
+        return await toolReply("clean-audio", result, "audio/wav", { full });
       }, signal);
     }),
   );
 
-  // upscale (Super Resolution 10)
-  server.registerTool(
-    "upscale",
-    {
-      title: "Image Upscaler",
-      _meta: { "tooldrawer.app/composition": compositionFor("upscale") },
-      description:
-        "Enlarge a small local still image to 3x its width and height by default and save a PNG that preserves transparency. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
-        "Not for large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
-        "The first call downloads a small (240 KB) model once, then runs offline; the image is never uploaded. " +
-        "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. The PNG can go to cutout next.",
-      inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).optional().describe("Absolute path to a local still image (PNG, JPEG, WebP, TIFF, AVIF, GIF), up to 1,024 px per side."),
-        outputPath: z.string().trim().min(1).optional().describe("Optional absolute destination PNG path. Default: <name>-upscaled.png beside the input. Refuses an existing file unless overwrite is true."),
-        overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
-        width: z.number().int().min(1).max(3072).optional().describe("Target output width in pixels, up to 3x the original width (default 3x)."),
-        detail: z.number().int().min(0).max(100).optional().describe("Strength of added super-resolution detail from 0 to 100 (default 50)."),
-        offline: z.boolean().optional().describe("Fail instead of downloading missing model assets (default false)."),
-        full: FULL_RESULT,
-      }),
-      annotations: WRITE_LOCAL_ANNOTATIONS,
-    },
-    measured("upscale", async ({ full, ...args }, { signal, onProgress }) => {
-      return enqueueInference(async () => toolReply("upscale", await jobs.run("upscale", args, { signal, onProgress }), "image/png", { full }), signal);
-    }),
-  );
+  registerFileTools(server, { FULL_RESULT, WRITE_LOCAL_ANNOTATIONS, measured, enqueueInference, toolReply, jobs });
 
   // edit_video (filler and pause cuts in a headless Chrome)
   server.registerTool(
@@ -738,12 +653,12 @@ export function createMcpServer({
       title: "Remove Fillers & Pauses",
       _meta: { "tooldrawer.app/composition": compositionFor("edit-video") },
       description:
-        "Cut filler words and shorten long pauses in a local English talking-head video and save a re-encoded H.264/AAC MP4. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or upload needed. " +
-        "Use it for interviews and lessons up to 30 minutes. Not for cutting chosen words, captions or music. For vertical crop use reframe_video. For captions use add_captions. For audio use clean_audio. " +
-        "Made for Mac and Windows; Chrome on Linux usually lacks AAC. Needs Google Chrome installed. The first call downloads ~580 MB once; the video is never uploaded. " +
-        "If a long video times out, run `tooldrawer edit-video` in a terminal: repeats start over. Large frames may shrink; HDR becomes SDR. " +
-        "Writes <name>-edited.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path and cut counts. Pass path to transcribe for subtitles.",
+        "Remove filler words (um, uh) and shorten long pauses in English video. Cut both tracks together. Save H.264/AAC MP4. " +
+        "For how-to questions or missing input, call with {} for a free browser tool. No account or upload needed. " +
+        "Use it for interviews and lessons up to 30 minutes. Not for cutting chosen words, captions or music. For moments use find_moments, music use remove_music, vertical crop use reframe_video, captions use add_captions, audio use clean_audio. " +
+        "Made for Mac and Windows; Chrome on Linux usually lacks AAC. Needs Google Chrome installed. The first call downloads ~580 MB once; never uploaded. " +
+        "If long video times out, run `tooldrawer edit-video` in a terminal. Large frames may shrink; HDR becomes SDR. " +
+        "Writes <name>-edited.mp4 or outputPath (only replaces if overwrite is true) and returns path and cut counts. Pass path to transcribe.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -794,13 +709,25 @@ export function createMcpServer({
       title: "Add Captions",
       _meta: { "tooldrawer.app/composition": compositionFor("add-captions") },
       description: "Burn word-timed English captions into a new local MP4. Use it after reframe_video to highlight each spoken word. " +
-        "Use desktop Chrome with H.264/AAC for videos up to 30 minutes. The first call downloads about 547 MB unless wordsPath is supplied. " +
-        "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. Returns the saved path, duration and word count. Full results include the spoken words.",
+        "Use FFmpeg and ffprobe or Chrome for videos up to 30 minutes. The first call downloads about 547 MB unless wordsPath is supplied. " +
+        "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. " +
+        "Writes <name>-captioned.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, duration and word count. Full results include the spoken words.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional().describe("Local MP4, MOV or WebM path."),
         outputPath: z.string().trim().min(1).optional().describe("Default path is <name>-captioned.mp4."),
         layoutPath: z.string().trim().min(1).optional().describe("Optional path to full Reframe Video JSON to center captions between stacked speakers."),
-        wordsPath: z.string().trim().min(1).optional().describe("Optional path to timed words JSON from the same timeline."),
+        previewStart: z.number().min(0).max(1800).optional().describe("Preview start in seconds, with previewDuration."),
+        previewDuration: z.number().min(0.01).max(1800).optional().describe("Render this many seconds with FFmpeg."),
+        font: z.string().max(64).optional().describe("Installed font family, for example Arial. Defaults to the preset font."),
+        fontSize: z.number().int().min(8).max(256).optional().describe("Font size in pixels, 8 to 256. Default scales with video size."),
+        maxWords: z.number().int().min(1).max(12).optional().describe("Maximum words per phrase, 1 to 12 (default 5)."),
+        maxLines: z.number().int().min(1).max(2).optional().describe("Maximum lines per phrase, 1 or 2 (default 2)."),
+        safeMargin: z.number().min(0).max(0.4).optional().describe("Horizontal inset on each side as a fraction of width."),
+        textColor: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional().describe("Plain word color as hex, for example #FFFFFF."),
+        highlightColor: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional().describe("Accent hex color such as #FFD700. Overrides color."),
+        position: z.enum(["auto", "top", "center", "bottom"]).optional().describe("Default auto uses supplied scenes or looks for stacked panels in portrait video with FFmpeg."),
+        cache: z.boolean().optional().describe("Reuse locally cached words with FFmpeg. Set false to skip reading and saving them."),
+        wordsPath: z.string().trim().min(1).optional().describe("Timed words JSON or SRT/VTT with estimated word times from the same timeline."),
         style: z.enum(["highlight", "karaoke", "classic", "stack", "editorial", "solo"]).optional().describe("Caption appearance (default highlight)."),
         color: z.enum(["gold", "mint", "pink", "sky", "white"]).optional().describe("Accent color (default gold)."),
         overwrite: z.boolean().optional().describe("Allow replacing an existing output file (default false)."),
@@ -815,7 +742,7 @@ export function createMcpServer({
     }, signal)),
   );
 
-  // reframe_video (wide to vertical in a headless Chrome)
+  // reframe_video (wide to vertical with local speaker tracking)
   const reframeOverrideSchema = z.strictObject({
     scene: z.number().int().min(1).optional()
       .describe("Scene number from scenes, counted before any override, with the same mode, size and autoSplit. Where a reply says null, use start and end instead."),
@@ -840,12 +767,12 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("reframe-video") },
       description:
         "Crop a local wide video to vertical 9:16 so it follows whoever is speaking, and save a new H.264/AAC MP4 (720x1280 or 1080x1920). " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. " +
-        "Use it for interviews, podcasts and calls up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from the local cache. " +
-        "Not for trimming. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
-        "Needs Google Chrome installed. The first call downloads ~23 MB. The video is never uploaded. " +
+        "For how-to questions or missing input, call with {} for a free browser tool. " +
+        "Use it for interviews, podcasts and calls up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from cache. " +
+        "Not for trimming. For moments use find_moments. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
+        "Uses FFmpeg and ffprobe or Chrome. The first call downloads ~23 MB once; the video is never uploaded. " +
         "The choice of speaker can be wrong. Watch the result and use full=true to see each scene. " +
-        "Writes <name>-vertical.mp4 beside the input unless overwrite=false blocks it or analyzeOnly=true, and returns path, size, counts, bytes and sha256 (or full scenes with analyzeOnly=true or full=true).",
+        "Writes <name>-vertical.mp4 or outputPath (only replaces if overwrite is true) and returns path, size, counts, bytes and sha256. analyzeOnly=true returns scenes without saving; full=true adds them.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional()
           .describe("Absolute path to a local wide video up to 30 minutes long, e.g. interview.mp4 (MP4, MOV or WebM)."),
@@ -884,6 +811,20 @@ export function createMcpServer({
     }),
   );
 
+  // Media tools (find_moments, identify_speakers, remove_music)
+  const mediaTools = createMediaTools({
+    FULL_RESULT,
+    WRITE_LOCAL_ANNOTATIONS,
+    jobs,
+    measured,
+    enqueueInference,
+    toolReply,
+    mimeForTranscriptFormat,
+  });
+  server.registerTool("find_moments", mediaTools.find_moments.config, mediaTools.find_moments.handler);
+  server.registerTool("identify_speakers", mediaTools.identify_speakers.config, mediaTools.identify_speakers.handler);
+  server.registerTool("remove_music", mediaTools.remove_music.config, mediaTools.remove_music.handler);
+
   // run_batch (one plan over many files, in the same worker and queue)
   server.registerTool(
     "run_batch",
@@ -901,7 +842,7 @@ export function createMcpServer({
           .min(1)
           .describe('Absolute file or folder paths the user supplied, e.g. ["/recordings"]. A folder adds only the supported files directly inside it.'),
         steps: z
-          .array(z.enum(BATCH_STEPS))
+          .array(z.preprocess((name) => findTool(name)?.cliName ?? name, z.enum(BATCH_STEPS)))
           .min(1)
           .describe('Steps to run on each file in order, such as ["edit-video", "transcribe"]. Each must accept what the step before it saves. speak reads .txt files.'),
         outputDir: z
@@ -916,7 +857,7 @@ export function createMcpServer({
         format: z
           .enum(["text", "srt", "vtt", "json"])
           .optional()
-          .describe("Format of the saved transcripts: text, srt, vtt or json (default text). Only when transcribe is the last step."),
+          .describe("Output format: text, srt, vtt or json (default text for transcribe, json for identify-speakers). Only when transcribe or identify-speakers is the last step."),
         offline: z
           .boolean()
           .optional()
@@ -941,6 +882,10 @@ export function createMcpServer({
       }, signal)),
   );
 
+  if (twoStage) {
+    enableTwoStageDiscovery(server, { tools: LOCAL_TOOLS, failedCall });
+  }
+
   return server;
 }
 
@@ -949,7 +894,7 @@ function describeFailure(err) {
 }
 
 // Keep a stray rejection from killing the session, log crashes to stderr (stdout
-// carries the protocol), and exit cleanly when the host closes stdin or stops us.
+// carries the protocol), and exit cleanly when the host closes a pipe or stops us.
 export function installProcessHandlers(server, { proc = process, stdin = process.stdin } = {}) {
   let stopping = false;
   const log = (text) => {
@@ -979,6 +924,7 @@ export function installProcessHandlers(server, { proc = process, stdin = process
   proc.on("SIGINT", onStop);
   stdin.on("end", onStop);
   stdin.on("close", onStop);
+  proc.stdout.on("error", onStop);
   return shutdown;
 }
 

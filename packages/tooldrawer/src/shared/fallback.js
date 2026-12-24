@@ -52,11 +52,3 @@ export function gpuReason(code, running = false) {
   if (GPU_INIT.has(code)) return "gpu_init_failed";
   return running ? "gpu_runtime_error" : "gpu_init_failed";
 }
-
-// A preferred model session could not start and a lighter one took over.
-export function sessionReason(code) {
-  return MEMORY.has(code) ? "out_of_memory" : "session_failed";
-}
-
-// Only known reasons leave a fallback record. Anything else is "other".
-export const fallbackReason = reason => FALLBACK_REASONS.includes(reason) ? reason : "other";

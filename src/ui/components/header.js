@@ -4,7 +4,14 @@ export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch
       <span class="sw-name" id="toolSwitchName">Text to Speech</span>
       <span class="sw-end" aria-hidden="true">
         <span class="kbd sw-kbd" id="toolSwitchKbd"></span>
-        <svg class="sw-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/></svg>
+        <svg class="sw-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g class="sw-tray" stroke="none" shape-rendering="crispEdges">
+          <path fill="#1b22c4" d="M2 6h20v15H2z"/>
+          <path fill="#ff5428" d="M4 4h16v6H4z"/>
+          <path fill="#3f55ff" d="M2 8h20v11H2z"/>
+          <path fill="#a9b9ff" d="M2 8h20v1H2zM2 9h2v2H2zM6 9h2v2H6zM4 11h2v2H4zM18 9h2v2h-2z"/>
+          <path fill="#1b22c4" d="M18 17h2v2h-2zM20 15h2v2h-2zM14 17h2v2h-2z"/>
+        </g>
+        <path d="M8 12l4 4 4-4"/></svg>
       </span>
     </button>`;
 

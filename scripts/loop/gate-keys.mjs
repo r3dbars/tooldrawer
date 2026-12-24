@@ -14,6 +14,7 @@ import { MIN_REPEATS, withoutSkippedQa, storedKey, runtimeKey } from "./noise.mj
 import { GUARD_TASKS } from "../bench/guards.mjs";
 import { SHIPPED } from "../bench/tool-metrics.mjs";
 import { flowLabel, specFiles } from "../qa/flows.mjs";
+import { retiredTool } from "../../src/tools/tool-names.js";
 
 export const GATE_KEYS_FILE = fileURLToPath(new URL("./gate-keys.json", import.meta.url));
 
@@ -69,7 +70,14 @@ export function currentCheck(check, { shipped = SHIPPED, flows = currentFlows() 
     return adapter !== String(shipped[task]).toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-");
   }
   if (check.startsWith("qa.")) return flows.has(check.slice(3));
+  if (check.startsWith("parity.")) return !retiredTool(check.slice(7));
   return true;
+}
+
+// Is a key about a check this code writes and, when it names a tool, one that was not removed?
+export function currentKey(key) {
+  const [check, tool] = key.split("|");
+  return currentCheck(check) && !retiredTool(tool);
 }
 
 let flowCache = null;
@@ -83,8 +91,9 @@ export function currentFlows() {
 // history (`ancestors`, from git rev-list HEAD) when there is one: another branch's gate may write
 // keys this code does not. Among those, the newest clean run wins; a dirty one only when the check
 // has no clean run. Returns { gates: { id: { key: { check, tool, metric, unit, commit, at, ours } } },
-// other, stale, skipped (QA flows whose last run skipped every test), unmeasured (null keys) }.
-export function lastRuns(records, { gates = GATES, current = c => currentCheck(c), ancestors = null } = {}) {
+// other, stale (removed checks and tools), skipped (QA flows whose last run skipped every test),
+// unmeasured (null keys) }.
+export function lastRuns(records, { gates = GATES, current = currentKey, ancestors = null } = {}) {
   const skipped = new Set(records.filter(r => r.check.startsWith("qa.") && r.tool == null && r.metric === "passed" && r.value === null).map(r => r.check));
   records = withoutSkippedQa(records);
   const byCheck = new Map();
@@ -105,7 +114,7 @@ export function lastRuns(records, { gates = GATES, current = c => currentCheck(c
   const last = records.filter(r => { const p = pick.get(r.check); return r.commit === p.commit && !!r.dirty === p.dirty; });
   for (const r of last) {
     const gate = gateOf(r.check, gates);
-    if (gate && !current(r.check)) { out.stale.add(r.check); continue; }
+    if (gate && !current(keyOf(r))) { out.stale.add(currentCheck(r.check) ? r.tool : r.check); continue; }
     // A null value is a skip, not a measurement: no noise to hold it to.
     if (r.value === null) { out.unmeasured.add(keyOf(r)); continue; }
     const into = gate ? out.gates[gate] : (out.other[r.check.split(".")[0]] ??= {});

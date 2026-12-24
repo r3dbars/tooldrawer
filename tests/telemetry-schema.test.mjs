@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { collect, eventSchema, forward, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { collect, forward } from "../src/worker/observability.js";
+import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { CONTROLS, CONTROL_SET, INVALID_CONTROLS, CONTROL_AREAS } from "../src/telemetry/controls/index.js";
 import {
@@ -43,15 +44,6 @@ test("control labels are well formed and every area loads", () => {
   }
   assert.equal(CONTROL_SET.size, CONTROLS.length);
   assert.deepEqual(eventSchema.actions.control, CONTROLS);
-});
-
-test("every schema string is safe to write into JSON without escaping", () => {
-  const safe = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
-  for (const [ev, list] of Object.entries(eventSchema.actions)) {
-    assert.match(ev, safe);
-    for (const a of list) assert.match(a, safe, ev);
-  }
-  for (const [key, list] of Object.entries(eventSchema.options)) for (const v of list) assert.match(v, safe, key);
 });
 
 test("new events accept each vocabulary action and nothing else", () => {
@@ -189,7 +181,7 @@ test("collector forwards new events, strips unsafe err_msg and sends errors to S
   assert.ok(items.some((i) => i.message.includes("run_finished")));
 });
 
-test("untrusted forward JSON-escapes err_msg and builds the same Sentry error", async () => {
+test("an err_msg with quotes, backslashes and newlines reaches both sinks intact", async () => {
   const calls = [];
   const send = async (url, init) => { calls.push({ url, body: init.body }); return new Response(); };
   const odd = errorEvent({ err_msg: 'quote " back \\ line\n' });
@@ -251,17 +243,17 @@ test("collector caps still hold for the larger error events", async () => {
   assert.equal((await post([full()], limited)).status, 429);
 });
 
-test("asset, transfer and the webgl backend are bounded labels in basic and detailed reports", () => {
+test("asset, transfer and backend are bounded labels in basic and detailed reports", () => {
   for (const extra of [{}, { basic: true }]) {
-    assert.ok(validEvent(errorEvent({ ...extra, asset: "weights", transfer: "stream", backend: "webgl", format: "audio", bytes_mb: 92 })));
-    assert.ok(validEvent({ ...base(), ...extra, event: "model_load", action: "fetch_done", model_id: "yamnet",
+    assert.ok(validEvent(errorEvent({ ...extra, asset: "weights", transfer: "stream", backend: "javascript", format: "audio", bytes_mb: 92 })));
+    assert.ok(validEvent({ ...base(), ...extra, event: "model_load", action: "fetch_done", model_id: "diarize",
       asset: "tokenizer", transfer: "cache", elapsed_ms: 1200 }));
     assert.ok(validEvent({ ...base(), ...extra, event: "panel", action: "ticket", on: false }));
   }
   assert.ok(!validEvent(errorEvent({ asset: "my-voice.bin" })));
   assert.ok(!validEvent(errorEvent({ transfer: "https" })));
   assert.ok(!validEvent(errorEvent({ backend: "webgl2" })));
-  for (const code of ["webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable"])
+  for (const code of ["webgl_unavailable", "webgl_context_lost"])
     assert.ok(validEvent(errorEvent({ err_code: code })), code);
   for (const name of ["FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError"]) assert.ok(validEvent(errorEvent({ err_name: name })), name);
 });

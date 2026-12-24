@@ -10,7 +10,6 @@ export const TOOL_IDS = new Set(live.map((t) => t.id));
 export const METHODS = new Set(["find_tool", "open_tool", ...live.map((t) => t.mcpToolName)]);
 // Matches the signed session lifetime, so a longer pause is a new visit.
 const GAP_MS = 30 * 60 * 1000;
-const MAX_PATH = 4;
 
 // Shared internal fast primitives for offline analytics modules.
 export const TS_STR = Symbol("td_ts_str");
@@ -119,7 +118,7 @@ export function qselect(arr, k, left = 0, right = arr.length - 1) {
 const str = (v) => (typeof v === "string" ? v : undefined);
 const failed = (outcome) => outcome === "error" || outcome === "exception" || outcome.startsWith("-");
 // A validated open_tool call can still name no usable tool.
-const unreached = (outcome) => failed(outcome) || outcome === "not_found" || outcome === "soon";
+const unreached = (outcome) => failed(outcome) || outcome === "not_found";
 const order = (x = "", y = "") => (x < y ? -1 : x > y ? 1 : 0);
 
 // PostHog stores UTC. Some exports drop the zone, which Date.parse would read as
@@ -327,7 +326,7 @@ export function journeys(events, { tools = TOOL_IDS, methods = METHODS, minCount
     sessions.continued++;
     let lastTool;
     let pathLen = 0;
-    let p0, p1, p2, p3;
+    let p0, p1, p2, p3; // A path shows its first four tools.
     let truncated = false;
     for (let i = 0; i < len; i++) {
       const e = list[i];

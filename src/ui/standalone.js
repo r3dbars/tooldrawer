@@ -16,8 +16,9 @@ async function syncPage(id, name) {
     const src = "/guides.js?v=__GUIDE_VERSION__";
     const module = await import(src).catch(() => null);
     if (active !== id) return;
-    if (module) module.updateGuide(guide, id, name);
-    else document.title = id + " | ToolDrawer";
+    const ok = module && await Promise.resolve(module.updateGuide(guide, id, name)).then(() => true, () => false);
+    if (active !== id) return;
+    if (!ok) document.title = id + " | ToolDrawer";
   }
   const controls = await enhancements;
   if (active !== id) return;

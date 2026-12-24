@@ -1,3 +1,4 @@
+import { readSound, saveSound } from "../sound-preference.js";
 import { control } from "./metrics.js";
 let ac = null;
 const EFFECT_GAIN = 10 ** (-2 / 20);
@@ -19,16 +20,51 @@ function synth(ctx, sec, fill, floor) {
   return buf;
 }
 
-export function getAudioContext() {
+let connecting = null;
+let useDefaultOutput = false;
+
+async function connectOutput(ctx) {
+  try {
+    await ctx.setSinkId("");
+    // Chrome briefly suspends the context even after setSinkId resolves.
+    await ctx.resume();
+  } catch {
+    useDefaultOutput = true;
+    if (ac === ctx) ac = null;
+    await ctx.close().catch(() => {});
+  }
+}
+
+export function getAudioContext(drawer = false) {
   if (document.documentElement.dataset.sound !== "on") return null;
-  if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording,.sharing-tab .tab-live:not([hidden])")) return null;
+  if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording")) return null;
   try {
     if (!ac || ac.state === "closed") {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
-      ac = new Ctx();
+      // Opening the physical output can block the click for hundreds of ms.
+      // Create and resume in the gesture, then attach the default output asynchronously.
+      const silent = drawer && !useDefaultOutput && Ctx.prototype.setSinkId &&
+        navigator.userActivation?.isActive;
+      connecting = null;
+      if (silent) {
+        try {
+          ac = new Ctx({ sinkId: { type: "none" } });
+        } catch {
+          useDefaultOutput = true;
+        }
+      }
+      if (!silent || useDefaultOutput) ac = new Ctx();
+      if (ac.sinkId?.type === "none") {
+        const ctx = ac;
+        connecting = connectOutput(ctx).finally(() => {
+          if (ac === ctx) connecting = null;
+        });
+      }
       cache.clear();
     }
+    // Never queue another effect (especially mute confirmation) on a silent sink.
+    if (connecting && !drawer) return null;
     if (ac.state === "suspended") ac.resume().catch(() => {});
     return ac;
   } catch {
@@ -36,9 +72,17 @@ export function getAudioContext() {
   }
 }
 
-export function tick(soft = false) {
-  const a = getAudioContext();
+export function tick(soft = false, stillOpen) {
+  const a = getAudioContext(!!stillOpen);
   if (!a) return;
+  if (stillOpen && connecting) {
+    const start = performance.now();
+    connecting.then(() => {
+      if (ac === a && a.state === "running" && !document.hidden &&
+          performance.now() - start < 200 && stillOpen()) tick(soft);
+    });
+    return;
+  }
   try {
     const t = a.currentTime + 0.002;
     const src = a.createBufferSource();
@@ -76,47 +120,6 @@ export function tick(soft = false) {
   }
 }
 
-const sounds = {
-  tick: [[0, 970, 0.045]],
-  click: [[0, 510, 0.08], [0.013, 330, 0.04]],
-  open: [[0, 380, 0.065], [0.043, 660, 0.055]],
-  close: [[0, 540, 0.05], [0.034, 270, 0.085]],
-};
-
-// A short contact transient followed by two damped resonances.
-export function cue(kind) {
-  if (!Object.hasOwn(sounds, kind)) return;
-  // Never queue animation sounds while the browser is waiting for user input.
-  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
-  const audio = getAudioContext();
-  if (!audio) return;
-  try {
-    const now = audio.currentTime;
-    // The attack is random noise. Synthesize it per play rather than caching it.
-    const parts = sounds[kind].map(([delay, hz, level]) => [
-      delay,
-      synth(audio, 0.065, (data, rate, len) => {
-        const w = 2 * Math.PI * hz / rate, ad = Math.exp(-850 / rate), bd = Math.exp(-125 / rate);
-        let att = 1, env = 1;
-        for (let i = 0; i < len; i++) {
-          const p = w * i;
-          data[i] = level * ((Math.random() - 0.5) * att + (Math.sin(p) + 0.32 * Math.sin(2.68 * p)) * env);
-          att *= ad;
-          env *= bd;
-        }
-      }),
-    ]);
-    for (const [delay, buffer] of parts) {
-      const source = audio.createBufferSource();
-      source.buffer = buffer;
-      source.connect(audio.destination);
-      source.start(now + delay);
-    }
-  } catch {
-    // Audio may be unavailable in an embedded browser.
-  }
-}
-
 // Each surface sets its initial preference. Some chat hosts disable storage.
 let effectVolume = 1;
 export function setupSound({ defaultOn = false, storageKey = "td-sound", volume = 1 } = {}) {
@@ -128,11 +131,7 @@ export function setupSound({ defaultOn = false, storageKey = "td-sound", volume 
     button.setAttribute("aria-pressed", String(on));
     button.title = on ? "Turn off sound effects" : "Turn on sound effects";
   }
-  let enabled = defaultOn;
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved !== null) enabled = saved === "on";
-  } catch {}
+  let enabled = readSound(storageKey) ?? defaultOn;
   apply(enabled);
   button.addEventListener("click", (event) => {
     enabled = !enabled;
@@ -140,17 +139,13 @@ export function setupSound({ defaultOn = false, storageKey = "td-sound", volume 
     apply(enabled);
     // The only source for this press, so the new state rides along.
     if (event?.isTrusted) control("extras.sound", { on: enabled });
-    try { localStorage.setItem(storageKey, enabled ? "on" : "off"); } catch {}
+    saveSound(enabled, storageKey);
     if (enabled) powerChime(true);
   });
   // Website only: follow the saved choice from other tabs and back/forward restores, silently.
   if (typeof __SITE_BUILD__ !== "undefined") {
     const sync = () => {
-      let next = defaultOn;
-      try {
-        const saved = localStorage.getItem(storageKey);
-        if (saved !== null) next = saved === "on";
-      } catch {}
+      const next = readSound(storageKey) ?? defaultOn;
       if (next !== enabled) apply(enabled = next);
     };
     addEventListener("storage", e => { if (e.key === storageKey || e.key === null) sync(); });

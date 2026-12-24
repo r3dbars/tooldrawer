@@ -11,18 +11,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
 import { MODEL_IDS, MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
-import { validEvent } from "../src/worker/observability.js";
-import { LABELS_OF as INFER_LABELS, TIMED } from "../src/tools/inference.js";
+import { validEvent } from "../src/worker/event-schema.js";
+import { LABELS_OF as INFER_LABELS } from "../src/tools/inference.js";
 import { LABELS_OF as VIDEO_LABELS, MODEL_OF as VIDEO_MODELS } from "../src/tools/edit-video/loads.js";
 import { LABELS_OF as REFRAME_LABELS, MODEL_OF as REFRAME_MODELS } from "../src/tools/reframe-video/loads.js";
 import { CHECKS as VIDEO_CHECKS } from "../src/tools/edit-video/precise.js";
 import { LABELS as FORWARD_LABELS, KITTEN_LABELS } from "../src/tools/kokoro-js/forward.js";
+import { RUNTIME_PIN } from "../scripts/model-labels.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = rel => readFileSync(path.join(ROOT, rel), "utf8");
 const KEYS = ["model_rev", "model_variant", "runtime"];
 
-function sourceFiles(dir = path.join(ROOT, "src")) {
+function sourceFiles(dir = path.join(ROOT, "src/")) {
   const out = [];
   for (const d of readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, d.name);
@@ -56,14 +57,18 @@ const LOAD_SITES = {
   "src/tools/reframe-video/asd.js": { loaders: 3, labels: "loads.js LABELS_OF: lr-asd (two halves of one model) and silero" },
   "src/tools/reframe-video/detectors.js": { loaders: 2, labels: "loads.js LABELS_OF: yunet and dfine" },
   "src/tools/reframe-video/shots.js": { loaders: 2, labels: "loads.js LABELS_OF: leanscene (two files of one model)" },
+  "src/tools/find-moments/worker.js": { loaders: 1, labels: "find-moments/assets.js FIND_MOMENTS_MODEL_LABELS: TinyCLIP q8 onnxruntime-web" },
+  "src/tools/identify-speakers/worker.js": { loaders: 1, labels: "identify-speakers/assets.js IDENTIFY_SPEAKERS_MODEL_LABELS: Nemotron-3 q4 onnxruntime-web" },
+  "src/tools/remove-music/worker.js": { loaders: 1, labels: "remove-music/assets.js REMOVE_MUSIC_MODEL_LABELS: SCNet fp32 onnxruntime-web" },
 };
 
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.
 const TIMERS = {
   "src/tools/edit-video/loads.js": 1,
   "src/tools/engine.js": 1,
-  "src/tools/inference.js": 3,
+  "src/tools/inference.js": 2,
   "src/tools/reframe-video/loads.js": 1,
+  "src/tools/worker-load.js": 1,
   "src/tools/sound.js": 2,
 };
 const SPREADS = /\.\.\.(?:modelLabels\(|LABELS_OF[[.]|WORKFLOW_LABELS\[|DENOISE_LABELS\b|labels\b)/;
@@ -161,6 +166,32 @@ test("every modelLabels call names a pinned file, a variant and a pinned library
   }
 });
 
+test("reports name the library versions that really load", () => {
+  // Workers are sent as text and cannot import a version, so each one is typed twice.
+  // A label is the bare "package@version". An address has more around it.
+  const labels = {}, loads = {};
+  for (const { npm } of Object.values(JSON.parse(read("src/tools/model-files.json")))) if (npm) loads[npm] = "src/tools/model-files.json";
+  for (const { rel, src } of files) {
+    if (rel === "src/telemetry/model-labels.js") continue; // Made from both.
+    const text = code(src);
+    for (const { 0: pin, index } of text.matchAll(RUNTIME_PIN)) {
+      const bare = text[index - 1] === '"' && text[index + pin.length] === '"';
+      (bare ? labels : loads)[pin] = rel;
+    }
+  }
+  // These two are built into public/edit-video-runtime/ for the video tools, from package.json
+  // and from the commit in scripts/edit-video-runtime.mjs.
+  const built = { "onnxruntime-web": "ort.wasm.min.mjs", "@huggingface/transformers": "transformers.min.js" };
+  for (const [pin, rel] of Object.entries(labels)) {
+    const at = pin.lastIndexOf("@"), file = built[pin.slice(0, at)];
+    assert.ok(loads[pin] || (file && read("public/edit-video-runtime/" + file).includes(`"${pin.slice(at + 1)}"`)),
+      `${rel} reports ${pin}, but nothing loads it. Name the version that loads now.`);
+  }
+  // kokoro-js 1.2.1 brings this copy itself, and its reports name kokoro-js.
+  delete loads["@huggingface/transformers@3.5.1"];
+  for (const [pin, rel] of Object.entries(loads)) assert.ok(labels[pin], `${rel} loads ${pin}, but no report names it`);
+});
+
 test("every pinned model file is named by a modelLabels call", () => {
   const named = new Set();
   for (const { src, args } of labelCalls)
@@ -170,12 +201,10 @@ test("every pinned model file is named by a modelLabels call", () => {
   assert.deepEqual(missing, [], "pinned model files whose loads send no model_rev");
 });
 
-test("every infer() job type has labels and a load timer", () => {
-  const types = ["upscale", "upscale-gpu", "cutout", "cutout-gpu", "cutout-gpu32"];
-  for (const type of types) {
-    assert.deepEqual(Object.keys(INFER_LABELS[type] ?? {}).sort(), [...KEYS].sort(), `${type} labels`);
-    assert.ok(TIMED.has(type), `${type}: infer() has no load timer for it`);
-  }
+test("every infer() job type has labels", () => {
+  assert.deepEqual(Object.keys(INFER_LABELS).sort(), ["cutout", "cutout-gpu", "cutout-gpu32", "upscale", "upscale-gpu"]);
+  for (const [type, labels] of Object.entries(INFER_LABELS))
+    assert.deepEqual(Object.keys(labels).sort(), [...KEYS].sort(), type);
 });
 
 test("every model the Edit Video worker starts has a model ID and labels", () => {

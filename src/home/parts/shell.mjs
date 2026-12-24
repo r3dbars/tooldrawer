@@ -1,5 +1,5 @@
 // What sits around the chapters: the header with its drawer, the first-visit gate and the footer.
-import { app, icon, wordmark, SITE, REPO, TOOLS } from './bits.mjs';
+import { app, icon, wordmark, SITE, REPO, featured } from './bits.mjs';
 
 // The last word is in <b>, because in narrow slots that is where the second line begins. "&" and "Pauses" stay together.
 const label = name => name.replace(/ (&? ?\S+)$/, ' <b>$1</b>').replace('& ', '&amp;&nbsp;');
@@ -32,10 +32,11 @@ export const header = `
       <button class="pill" id="pull" aria-expanded="false" aria-controls="drawer" aria-label="Open the tool drawer"><span>Open</span><span>Close</span></button>
     </nav>
   </div>
-  <nav id="drawer" aria-label="The eight tools" inert>
+  <nav id="drawer" aria-label="Featured tools and directory" inert>
     <canvas id="walls" aria-hidden="true"></canvas>
-    <ul>${TOOLS.map(slot).join('')}
+    <ul>${featured.map(slot).join('')}
     </ul>
+    <a class="btn catalog" href="${SITE}/tools">View all tools ${icon.arrow}</a>
     <canvas id="lip" aria-hidden="true"></canvas>
   </nav>
   <i id="grab" aria-hidden="true"><canvas></canvas></i>
@@ -57,7 +58,7 @@ export const footer = `
 
 export const gate = `
 <div id="gate">
-  <button id="enter" aria-label="Free AI tools in here. Open the drawer. Plays a short opening with sound."><span id="hint">Free AI tools in here. <span class="click">Click</span><span class="tap">Tap</span> to open.</span></button>
+  <button id="enter" aria-label="Free AI tools in here. Open the drawer. Plays a short opening."><span id="hint">Free AI tools in here. <span class="click">Click</span><span class="tap">Tap</span> to open.</span></button>
   <div class="gx">
     <button id="quiet">Mute</button>
     <button id="skip">Skip</button>

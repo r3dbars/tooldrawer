@@ -9,6 +9,9 @@ export const websiteApps = Object.freeze({
   "edit-video": "Remove Fillers & Pauses",
   "add-captions": "Add Captions",
   "reframe-video": "Reframe Video",
+  "find-moments": "Find Video Moments",
+  "identify-speakers": "Identify Speakers",
+  "remove-music": "Remove Background Music",
 });
 
 // The line under a tool's name on its own page. The server sends it and the app
@@ -22,10 +25,15 @@ export const websiteIntros = Object.freeze({
   "clean-audio": "",
   "edit-video": "Cut words, ums and long pauses from an English video.",
   "reframe-video": "Turn a wide video into a vertical one that follows the speaker.",
+  "find-moments": "Search a video by description, photo or highlights to jump straight to key moments.",
+  "identify-speakers": "Detect up to 8 speakers, see who spoke when and rename each voice.",
+  "remove-music": "Separate voice from background music and save a clean voice track.",
 });
 
-export const websiteArt = id => `<img alt="" width="60" height="42" src="/art/tools/${id}.svg">`;
+// The catalog describes each tool as it runs in chat and in the terminal. The website's
+// upscaler is a larger model, so the website has its own facts for it.
+export const websiteFacts = Object.freeze({
+  upscale: { model: "Real-ESRGAN General x4v3", size: "8 MB", tagline: websiteIntros.upscale },
+});
 
-export function websiteIcon(id) {
-  return `/art/flat/${id}.svg`;
-}
+export { websiteArt, websiteIcon } from "./website-art.js";

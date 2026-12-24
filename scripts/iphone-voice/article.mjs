@@ -1,5 +1,11 @@
 // Disposable, single-tool MCP fixture. Only the fixed article and built player are served.
-import { collect, validEvent } from "../../src/worker/observability.js";
+//
+//   node scripts/iphone-voice/article.mjs [--share [--resume]] [--inline | --recording]
+//   node scripts/iphone-voice/article.mjs --integrated [--diagnostics [--early]] [--share [--resume]]
+//
+// --share puts it on a public address for two hours. README.md here explains each mode.
+import { collect } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { issueTicket } from "../../src/worker/panel-ticket.js";
 import { inlineCard } from "./inline-card.mjs";
 import { createServer } from "node:http";
@@ -8,31 +14,30 @@ import { statSync, readFileSync, appendFileSync, mkdirSync, writeFileSync } from
 import { execFileSync, spawn } from "node:child_process";
 import * as generated from "../../src/worker/html.generated.js";
 import { withBuildFiles } from "../../tests/build-output.mjs";
+import { readArgs } from "../args.mjs";
 
+const on = { type: "boolean", default: false };
+const { share: shared, resume, inline, recording, integrated, diagnostics, early } = readArgs(null, import.meta,
+  { share: on, resume: on, inline: on, recording: on, integrated: on, diagnostics: on, early: on });
 const { UI_HTML, UI_HASH, CHUNKS } = withBuildFiles(generated);
 
-const early = process.argv.includes("--early");
 const port = early ? 10000 : 8443;
 const article = early ? "The red kite flew home." : readFileSync(new URL("river.txt", import.meta.url),"utf8").trim();
-const shared = process.argv.includes("--share");
 const base = shared ? "https://" + JSON.parse(execFileSync("tailscale",["status","--json"])).Self.DNSName.slice(0,-1) + ":" + port : "http://127.0.0.1:19526";
-const restore = shared && process.argv.includes("--resume");
+const restore = shared && resume;
 const link = "dist/grok-article/link";
 const prefix = restore ? new URL(readFileSync(link,"utf8")).pathname : "/" + randomUUID() + "/";
 if(!/^\/[0-9a-f-]{36}\/$/.test(prefix)) throw Error("Invalid test URL");
 const expiry = restore ? statSync(link).mtimeMs+7200000 : Date.now()+7200000;
 if (expiry<=Date.now()) throw Error("Article test expired");
-const inline = process.argv.includes("--inline");
-const diagnostics = process.argv.includes("--diagnostics");
 if (early && (!diagnostics || restore)) throw Error("Use --early with --integrated --diagnostics and a fresh URL");
 const secret = randomUUID() + randomUUID();
 const resourceTickets = new Set();
 const ticketForCard = () => issueTicket(secret, Date.now(), early ? "grok" : undefined, {audit:early, early});
-if (diagnostics && !process.argv.includes("--integrated")) throw Error("Use --integrated for diagnostics");
-const integrated = process.argv.includes("--integrated");
+if (diagnostics && !integrated) throw Error("Use --integrated for diagnostics");
 const enginePath = Object.keys(CHUNKS).find(path => /^\/kokoro-local-[a-f0-9]{12}\.js$/.test(path));
-if (integrated && (!enginePath || inline || process.argv.includes("--recording"))) throw Error("Use the integrated player alone");
-const audio = process.argv.includes("--recording") ? readFileSync("dist/grok-article/river.m4a") : null;
+if (integrated && (!enginePath || inline || recording)) throw Error("Use the integrated player alone");
+const audio = recording ? readFileSync("dist/grok-article/river.m4a") : null;
 const root = base + prefix;
 const uri = early ? "ui://river/early-"+UI_HASH+".html" : integrated ? "ui://river/main-"+UI_HASH+".html" : inline ? "ui://river/inline-v1.html" : "ui://river/voice-" + UI_HASH + (audio ? "-recording" : "") + ".html";
 const mimeType = "text/html;profile=mcp-app";

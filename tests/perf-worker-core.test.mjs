@@ -88,25 +88,6 @@ function refPrefersMarkdown(accept) {
   return (weights.get("text/markdown") ?? 0) > html;
 }
 
-function refParseCaptions(data) {
-  const cues = [];
-  let length = 0;
-  for (const event of data.events || []) {
-    const ms = event.tStartMs;
-    if (!Number.isSafeInteger(ms) || ms < 0 || !Array.isArray(event.segs)) continue;
-    const text = event.segs
-      .map((s) => (typeof s.utf8 === "string" ? s.utf8 : ""))
-      .join("")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!text) continue;
-    length += text.length;
-    if (length > 500000 || cues.length >= 15000) throw Error("Too large");
-    cues.push({ ms, text });
-  }
-  return cues;
-}
-
 test("prefersMarkdown matches reference across browser, mixed-case, Unicode, control-char and duplicate headers", () => {
   const cases = [
     null,
@@ -238,14 +219,14 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   // Hashed chunks are static files with their own headers, never Worker routes.
   assert.equal((await worker.fetch(new Request(origin + generatedMod.ENGINE_PATH), assetsEnv)).status, 404);
   const rules = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
-  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local", "edit-video-local"]) {
+  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local", "edit-video-local", "media-tools-local", "tool-local"]) {
     const block = rules.split(/\n\n+/).find(b => b.split("\n").includes(`/${prefix}-*`));
     assert.ok(block?.includes("Cache-Control: public, max-age=31536000, immutable"), prefix);
     assert.equal(block.includes("Access-Control-Allow-Origin: *"), !["chunk", "panel"].includes(prefix), prefix);
   }
   if (built) {
     for (const path of generatedRaw.CHUNK_PATHS) {
-      assert.match(path.slice(1), /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local)-[\w-]+\.js$/, path);
+      assert.match(path.slice(1), /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local|media-tools-local|tool-local)-[\w-]+\.js$/, path);
       assert.ok(existsSync(new URL("../public" + path, import.meta.url)), path);
     }
   }
@@ -280,11 +261,11 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   const devRobots = await (await worker.fetch(new Request("https://preview.workers.dev/robots.txt"), {})).text();
   assert.ok(devRobots.includes("Sitemap: https://tooldrawer.app/sitemap.xml"));
 
-  // Server card ETag variants (exact, weak, multi-tag, wildcard, mismatch)
+  // Server card ETag variants (exact, strong, multi-tag, wildcard, mismatch)
   const cardRes = await worker.fetch(new Request(origin + "/mcp/server-card"), {});
   const etag = cardRes.headers.get("etag");
-  assert.ok(etag && etag.startsWith('"') && etag.endsWith('"'));
-  for (const inm of [etag, `W/${etag}`, `"other", W/${etag}`, "*"]) {
+  assert.match(etag, /^W\/"[0-9a-f]{16}"$/);
+  for (const inm of [etag, etag.slice(2), `"other", ${etag}`, "*"]) {
     const r = await worker.fetch(new Request(origin + "/mcp/server-card", { headers: { "if-none-match": inm } }), {});
     assert.equal(r.status, 304, `If-None-Match: ${inm}`);
     assert.equal(await r.text(), "");

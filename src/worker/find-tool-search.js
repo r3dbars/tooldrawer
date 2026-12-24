@@ -4,7 +4,7 @@
 // src/tools/search-model.js as a second opinion. Kept apart from catalog.js so
 // the browser bundles, which also import the catalog, carry neither.
 // tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
-import { searchCatalog, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
+import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 export { toolResults } from "../tools/search-boundary-more.js";
@@ -53,19 +53,29 @@ function search(query, scope, rank, terms) {
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
   // Rules in catalog.js name these jobs outright, and the word model must not overrule them.
   if (current === "add-captions" || current === "reframe-video") return result;
+  const normalized = jobTerms.normalizeRequest(query);
+  if (current === "transcribe" && transcriptionFirst(normalized)) return result;
   const candidates = rank(query)
     .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
-    .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(jobTerms.normalizeRequest(query)))
-    .filter((r) => r.id !== "edit-video" || jobTerms.namesVideo(query))
-    .filter((r) => r.id !== "reframe-video" || wantsVerticalVideo(jobTerms.normalizeRequest(query)));
-  const challenger = candidates[0]?.id;
+    .filter((r) => !(result.strongCatalog && r.id === "unsupported"))
+    .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(normalized))
+    .filter((r) => r.id !== "find-moments" || !speechSearch(normalized))
+    .filter((r) => r.id !== "edit-video" || r.id === current || jobTerms.namesVideo(query))
+    .filter((r) => r.id !== "reframe-video" || wantsVerticalVideo(normalized));
+  // When a dedicated catalog tool matched rare, specific terms in its own listing,
+  // only allow the word model to reorder among the shortlisted catalog matches so
+  // training-set volume imbalances cannot hijack new tools back to older ones.
+  const pool = result.strongCatalog
+    ? candidates.filter((r) => result.liveMatches.some((t) => t.id === r.id))
+    : candidates;
+  const challenger = pool[0]?.id;
   const short = query.trim().split(/\s+/).length <= SHORT_WORDS;
   // On short requests, an input alone can push several plausible tools
   // above "unsupported". If the catalog found no job, require the model to
   // distinguish its winner from the next tool too (at least 3:1 odds).
-  if (result.boundary && challenger !== "unsupported" && candidates.length > 1
+  if (result.boundary && challenger !== "unsupported" && pool.length > 1
       && short
-      && candidates[0].score - candidates[1].score < Math.log(3)) return result;
+      && pool[0].score - pool[1].score < Math.log(3)) return result;
   // Limit repeated keyword evidence only when the catalog independently
   // shortlisted the model's alternative. An unrelated match in second place
   // is no reason to let a different job displace the catalog's choice.
@@ -73,7 +83,7 @@ function search(query, scope, rank, terms) {
   const bonus = LEAD_WEIGHT * (result.lead ?? 0);
   const margin = (short ? SHORT_MARGIN : MODEL_MARGIN)
     + (competing ? Math.min(COMPETING_BONUS_LIMIT, bonus) : bonus);
-  const ranked = candidates
+  const ranked = pool
     // The ranker's own pick keeps a head start: the model must beat it by the margin.
     .map((r) => ({ id: r.id, score: r.id === current ? r.score + margin : r.score }))
     .sort((a, b) => b.score - a.score);
@@ -82,7 +92,7 @@ function search(query, scope, rank, terms) {
   if (best.id === current) return result;
 
   if (best.id === "unsupported") {
-    return { ...result, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
+    return { ...result, liveMatches: [], boundary: NO_TOOL };
   }
   const chosen = live.get(best.id);
   const rest = result.boundary

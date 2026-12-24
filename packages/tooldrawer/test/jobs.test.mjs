@@ -9,7 +9,6 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { InferenceSession } from "onnxruntime-node";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { getCacheDir } from "../src/core/assets.mjs";
@@ -43,36 +42,11 @@ async function stopAndRepeat(run) {
 }
 
 describe("a repeated call continues", () => {
-  it("speech keeps the sentences it had finished", async t => {
-    // A CPU may retry an invalid waveform with a different graph, even on
-    // resume. Count usable inferences instead of timing that graph startup.
-    const infer = InferenceSession.prototype.run;
-    let rendered = 0, beforeFourth;
-    t.mock.method(InferenceSession.prototype, "run", async function (...args) {
-      const output = await infer.apply(this, args);
-      const pcm = output.waveform.data;
-      if (pcm.every(Number.isFinite) && pcm.some(x => Math.abs(x) >= 0.00001)) rendered++;
-      return output;
-    });
+  it("speech keeps the sentences it had finished", async () => {
     const outputPath = path.join(dir, "script.wav");
-    const { result, at } = await stopAndRepeat(extra => {
-      const resumed = !extra.signal;
-      if (resumed) {
-        assert.ok(rendered >= 3, "the cancelled run finished three sentences");
-        rendered = 0;
-      }
-      return speak({ text: SCRIPT.join(" "), outputPath, overwrite: true, ...extra,
-        onProgress(event) {
-          if (resumed && event.stage === "speech" && event.progress === 3 / SCRIPT.length) {
-            beforeFourth = rendered;
-          }
-          extra.onProgress(event);
-        },
-      });
-    });
+    const { result, at } = await stopAndRepeat((extra) => speak({ text: SCRIPT.join(" "), outputPath, overwrite: true, ...extra }));
     assert.equal(at.length, SCRIPT.length);
-    assert.equal(beforeFourth, 0, "resuming reused all three finished sentences");
-    assert.ok(rendered >= SCRIPT.length - 3, "the remaining sentences were voiced");
+    assert.ok(at[3] - at[0] < (at[7] - at[4]) / 4, `three kept sentences ${at[3] - at[0]} ms, three new ones ${at[7] - at[4]} ms`);
     assert.ok(result.durationSec > 12);
   });
 

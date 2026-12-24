@@ -33,11 +33,17 @@ export const makeHands = D => {
     Home: () => 0, End: () => links.length - 1,
   };
   // All of these would scroll the page, and that shuts the drawer. Space opens a tool, like Enter.
-  // Tab goes round: past either end of the tray is the button that shuts it.
+  // The directory follows the animated slots in native tab order.
+  const catalog = drawer.querySelector('.catalog');
   drawer.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const i = links.indexOf(e.target), to = KEYS[e.key];
-    if (e.key === 'Tab' && i === (e.shiftKey ? 0 : links.length - 1)) { e.preventDefault(); D.button.focus(); }
+    if (e.key === 'Tab' && (e.shiftKey ? i === 0 : e.target === catalog)) {
+      e.preventDefault();
+      D.button.focus();
+      return;
+    }
+    if (i < 0) return;
     if (!to && e.key !== ' ') return;
     e.preventDefault();
     if (to) reach(links[to(i)]); else if (!e.repeat) links[i]?.click();

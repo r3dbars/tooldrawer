@@ -9,22 +9,26 @@
 //   npm run parity -- --port 9371 --surfaces cli,local-mcp   skip the browser
 //   npm run parity -- --port 9371 --variants second     only the second cases (first, second)
 //   --keep         keep the inputs and saved results in dist/parity-<port> (report.json always stays)
+//   --retain-external   allow failure archives for outside fixtures too (requires clearance)
 //   --compare-only compare the results a --keep run left in dist/parity-<port> without running again
 //   --no-scores    compare without writing score records
 //   --json         print the report as JSON
 //
 // Heavy: it starts a local Worker and Chrome. Run it in a heavy-job slot with your own QA_PORT.
 // Exits 0 when every pair matches, 1 when any pair differs or a surface failed, 2 on bad arguments
-// or when they select no case.
+// or when they leave no case with two surfaces.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { guardArgs, isMain } from "../args.mjs";
 import { surfaceMatrix, hostedSurfaces, surfacesOf } from "./inventory.mjs";
 import { PARITY_CASES, VARIANTS } from "./cases.mjs";
-import { buildInputs } from "./inputs.mjs";
+import { saveFailure } from "../proof/output-audit.mjs";
+import { buildInputs, PINNED_EXTERNAL_INPUTS } from "./inputs.mjs";
 import { runPackage, stdioClient } from "./package.mjs";
 import { compareCase, parityScores } from "./compare.mjs";
 import { photosPass } from "./photos.mjs";
@@ -42,9 +46,9 @@ export async function plan({ tools, surfaces, variants = Object.keys(VARIANTS) }
   for (const row of matrix) for (const variant of variants) {
     const c = VARIANTS[variant][row.tool];
     if (!c || (tools && !tools.includes(row.tool))) continue;
-    // A pageOnly case leaves out surfaces its tool has.
     const on = surfacesOf(row).filter(s => c.surfaces.includes(s) && (!surfaces || surfaces.includes(s)));
-    if (on.length) cases.push({ ...c, surfaces: on });
+    // One surface alone has nothing to agree with.
+    if (on.length > 1) cases.push({ ...c, surfaces: on });
   }
   const mcp = Object.fromEntries(matrix.filter(r => r.surfaces.panel || r.surfaces.directory).map(r => [r.tool, r.surfaces.panel ?? r.surfaces.directory]));
   return { cases, mcp };
@@ -63,12 +67,13 @@ function playwright(dir, port, grep, runId, log) {
   });
 }
 
-export async function main(argv = process.argv.slice(2), { log = s => process.stderr.write(s), write = writeGateScores, run = runSurfaces } = {}) {
+export async function main(argv = process.argv.slice(2), { log = s => process.stderr.write(s), write = writeGateScores, run = runSurfaces,
+  scratch = join(ROOT, "dist"), archive = join(homedir(), ".local/share/tooldrawer-loop/parity-failures") } = {}) {
   let opts;
   try {
     ({ values: opts } = parseArgs({ args: argv, options: {
       port: { type: "string", default: process.env.QA_PORT }, tools: { type: "string" }, surfaces: { type: "string" }, variants: { type: "string" },
-      keep: { type: "boolean" }, "compare-only": { type: "boolean" }, "no-scores": { type: "boolean" }, json: { type: "boolean" } } }));
+      "retain-external": { type: "boolean" }, keep: { type: "boolean" }, "compare-only": { type: "boolean" }, "no-scores": { type: "boolean" }, json: { type: "boolean" } } }));
   } catch (e) { log(e.message + "\n"); return 2; }
   const port = Number(opts.port);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) { log("Give --port <QA_PORT> (or QA_PORT): each run needs its own port.\n"); return 2; }
@@ -78,20 +83,46 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
   if (surfaces?.some(s => ![...BROWSER, ...PACKAGE].includes(s))) { log("--surfaces takes " + [...BROWSER, ...PACKAGE].join(", ") + "\n"); return 2; }
 
   const git = gitState(ROOT), run_id = newQaRun(), at = new Date().toISOString();
-  const dir = join(ROOT, "dist", "parity-" + port);
+  const dir = join(scratch, "parity-" + port);
   const p = await plan({ tools, surfaces, variants });
   // A run of nothing must not read as every pair matching.
-  if (!p.cases.length) { log("No cases selected. Change --tools, --surfaces or --variants.\n"); return 2; }
+  if (!p.cases.length) { log("No case has two surfaces to compare. Change --tools, --surfaces or --variants.\n"); return 2; }
   const again = opts["compare-only"];
   if (again && !existsSync(join(dir, "out"))) { log(`No kept results in ${dir}. Run with --keep first.\n`); return 2; }
   // A final assertion can fail after a surface has saved its file.
   // Preserve diagnostics but never qualify such a run as release evidence.
-  const runFailed = !again && await run(p, { dir, port, tools, run_id, log });
+  const problems = new Set();
+  const runFailed = !again && await run(p, { dir, port, tools, run_id, log, problems });
 
   // 4. Compare and score.
   const report = { partial: !!(tools || surfaces || variants || again || runFailed), commit: git.commit, dirty: git.dirty, at, run_id, port, cases: [] };
   const hear = await listener(join(dir, "heard"));
-  for (const c of p.cases) report.cases.push(await compareCase(c, join(dir, "out", c.id), { hear }));
+  async function retain(c, reason) {
+    if (again) return;
+    const file = c.input.file;
+    const builtIn = file ? ["transcribe.wav", "recording.mp3", "clean-audio.wav", "cutout.png", "upscale.png",
+      "edit-video.mp4", "reframe-video.mp4", "find-moments.mp4"].includes(file) && !Object.hasOwn(PINNED_EXTERNAL_INPUTS, file)
+      : c.tool === "voice";
+    if (!builtIn && !opts["retain-external"]) {
+      log(`parity: ${c.id} outside fixture excluded from failure archive\n`);
+      return;
+    }
+    try {
+      const { dir: saved, omitted } = await saveFailure(archive, dir, c, report, reason);
+      log(`parity: ${c.id} failure saved in ${saved}${omitted.length ? " (missing, unsafe or over limit: " + omitted.join(", ") + ")" : ""}\n`);
+    } catch (e) { log(`parity: ${c.id} failure archive unavailable: ${e.message}\n`); }
+  }
+  for (const c of p.cases) {
+    let row;
+    try { row = await compareCase(c, join(dir, "out", c.id), { hear }); }
+    catch (error) { await retain(c, "comparison threw"); throw error; }
+    report.cases.push(row);
+    if (!photosPass(row) || row.pairs.some(p => p.match !== 1) || Object.values(row.defaults ?? {}).some(d => !d.ok))
+      problems.add(row.id);
+    if (problems.has(c.id)) await retain(c, "case failed");
+  }
+  if (runFailed && !problems.size)
+    for (const c of p.cases) await retain(c, "surface run failed without a case id");
   await writeFile(join(dir, "report.json"), JSON.stringify(report, null, 1));
   const records = parityScores(report, { git, at, run_id });
   if (!opts["no-scores"]) write("parity", records, { log: s => log(s + "\n") });
@@ -114,7 +145,7 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
       log(`${c.id.padEnd(28)} ${pr.pair.padEnd(20)} ${what}\n`);
     }
   }
-  // Inputs and results are synthetic, but they are large and nobody needs them after the comparison.
+  // Failure archives live outside this reusable scratch directory.
   if (!opts.keep) for (const sub of ["in", "out", "speech", "heard"]) await rm(join(dir, sub), { recursive: true, force: true });
   log(`parity: report in ${join(dir, "report.json")}\n`);
   const bad = report.cases.flatMap(c => c.pairs).filter(pr => pr.match !== 1).length;
@@ -139,7 +170,7 @@ async function listener(dir) {
 
 // Runs every case on its surfaces and leaves each saved result in <dir>/out/<case id>/<surface>.<ext>.
 // Returns true when the browser run failed or a package surface saved a wrong video.
-async function runSurfaces(p, { dir, port, tools, run_id, log }) {
+async function runSurfaces(p, { dir, port, tools, run_id, log, problems: failedCases }) {
   await rm(dir, { recursive: true, force: true });
   await mkdir(join(dir, "in"), { recursive: true });
   await writeFile(join(dir, "plan.json"), JSON.stringify({ cases: p.cases.map(c => ({ tool: c.tool, id: c.id, variant: c.variant, surfaces: c.surfaces })), mcp: p.mcp }, null, 1));
@@ -172,13 +203,17 @@ async function runSurfaces(p, { dir, port, tools, run_id, log }) {
               env: { ...env, PARITY_SOFTWARE: normal ? "0" : "1" }, mcp,
             });
             for (const problem of problems) log(`parity: ${c.id} ${s} saved a wrong result: ${problem}\n`);
+            if (problems.length) failedCases.add(c.id);
             failed ||= problems.length > 0;
           }
-        } catch (e) { log(`parity: ${c.id} ${s} failed: ${e.message}\n`); }
+        } catch (e) { failedCases.add(c.id); log(`parity: ${c.id} ${s} failed: ${e.message}\n`); failed = true; }
       }
     } finally { await mcp?.close(); }
   }
   return failed;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(await main());
+if (isMain(import.meta)) {
+  guardArgs("parity", import.meta);
+  process.exit(await main());
+}

@@ -6,7 +6,6 @@
 export function kittenRuntime(persist = false, report) {
   const cdn = "https://cdn.jsdelivr.net/npm/";
   let cachePromise;
-  const noop = () => {};
   // Telemetry: fixed labels, timings and sizes only. The page scrubs the
   // message before anything leaves the device.
   const now = () => performance.now();
@@ -35,6 +34,14 @@ export function kittenRuntime(persist = false, report) {
       report(record);
     } catch {}
   };
+  // Storage only saves a download, so its failures never stop the voice. Name each cause once.
+  const noted = new Set();
+  const storageNote = (error, code = "cache_unavailable", stage = "model_cache") => {
+    if (error?.name === "QuotaExceededError") code = "quota_exceeded";
+    if (noted.has(code)) return;
+    noted.add(code);
+    note("error", stage, undefined, { fallback: true }, { name: error?.name, code, message: "" });
+  };
   const valid = async (bytes, digest) =>
     [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("") === digest;
   // `marks` records the weights' timeline. The voice archive passes none.
@@ -43,48 +50,93 @@ export function kittenRuntime(persist = false, report) {
     const began = now();
     marks?.("fetch_start");
     if (persist) {
+      // Keep this cache name written out: scripts/compact-chat.mjs leaves worker code whole where it finds it.
       // A refused open is not remembered. The next load may try again.
-      try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); } catch { cachePromise = null; }
-      const hit = await cache?.match(url).catch(noop);
-      if (hit) {
-        const data = await hit.arrayBuffer();
-        if (await valid(data, digest)) {
-          marks?.("cache_hit", now() - began);
-          marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: true });
-          return data;
+      try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); }
+      catch (error) { cachePromise = null; storageNote(error); }
+      try {
+        const hit = await cache?.match(url);
+        if (hit) {
+          const data = await hit.arrayBuffer();
+          if (await valid(data, digest)) {
+            marks?.("cache_hit", now() - began);
+            marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: true });
+            return data;
+          }
+          storageNote(null, "hash_mismatch", "model_verify");
+          await cache.delete(url);
         }
-        await cache.delete(url).catch(noop);
-      }
+      } catch (error) { storageNote(error); }
       if (cache) marks?.("cache_miss", now() - began);
     }
     const path = new URL(url).pathname;
-    let response;
-    try {
-      response = await fetch(url, { credentials: "omit", cache: "no-store" });
-    } catch (error) {
-      throw tag(error, "model_fetch");
-    }
-    if (!response.ok) throw tag(coded(Error("Failed to load " + path), undefined, response.status), "model_fetch");
-    const total = Number(response.headers?.get("content-length"));
-    if (count && response.body && total > 0 && !response.headers.get("content-encoding")) {
-      let received = 0, last = -Infinity;
-      response = new Response(response.body.pipeThrough(new TransformStream({
-        transform(chunk, controller) {
-          received += chunk.byteLength;
-          if (now() - last >= 90 || received === total) {
+    const pullOnce = async () => {
+      const stop = new AbortController();
+      let timer;
+      const soon = work => Promise.race([work, new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = tag(coded(Error("Model download timed out"), "timeout"), "model_fetch");
+          stop.abort(err);
+          reject(err);
+        }, 20000);
+      })]).finally(() => clearTimeout(timer));
+      try {
+        let response;
+        try {
+          response = await soon(fetch(url, { credentials: "omit", cache: "no-store", signal: stop.signal }));
+        } catch (error) {
+          throw tag(error, "model_fetch");
+        }
+        if (!response.ok) throw tag(coded(Error("Failed to load " + path), undefined, response.status), "model_fetch");
+        const total = Number(response.headers?.get("content-length"));
+        if (!response.body) {
+          const data = await soon(response.arrayBuffer().catch(error => { throw tag(error, "model_fetch"); }));
+          if (total > 0 && !response.headers.get("content-encoding") && data.byteLength !== total) {
+            throw tag(coded(Error("Incomplete model download"), "truncated"), "model_fetch");
+          }
+          return data;
+        }
+        const reader = response.body.getReader();
+        const chunks = [];
+        let received = 0, last = -Infinity;
+        for (;;) {
+          const { done, value } = await soon(reader.read().catch(error => { throw tag(error, "model_fetch"); }));
+          if (done) break;
+          if (!value?.byteLength) continue;
+          chunks.push(value);
+          received += value.byteLength;
+          if (count && total > 0 && !response.headers.get("content-encoding") && (now() - last >= 90 || received === total)) {
             last = now();
             count(path, received, total, false);
           }
-          controller.enqueue(chunk);
-        },
-      })));
+        }
+        if (total > 0 && !response.headers.get("content-encoding") && received !== total) {
+          throw tag(coded(Error("Incomplete model download"), "truncated"), "model_fetch");
+        }
+        const out = new Uint8Array(received);
+        for (let off = 0, i = 0; i < chunks.length; off += chunks[i++].byteLength) out.set(chunks[i], off);
+        return out.buffer;
+      } catch (error) {
+        stop.abort();
+        throw error;
+      }
+    };
+    let data;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        data = await pullOnce();
+        break;
+      } catch (error) {
+        const retryable = error?.code === "timeout" || error?.code === "truncated" || (error?.status >= 500) || (error?.status === undefined && error?.code !== "hash_mismatch");
+        if (attempt > 0 || !retryable) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
     }
-    const data = await response.arrayBuffer().catch(error => { throw tag(error, "model_fetch"); });
     marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: false });
     const checked = now();
     if (!await valid(data, digest)) throw tag(coded(Error("Digest mismatch for " + path), "hash_mismatch"), "model_verify");
     marks?.("verify_done", now() - checked);
-    await cache?.put(url, new Response(data)).catch(noop);
+    await cache?.put(url, new Response(data)).catch(storageNote);
     return data;
   }
 

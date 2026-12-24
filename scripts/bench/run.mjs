@@ -12,27 +12,18 @@ import { speechCuts } from "../../src/tools/transcribe-chunks.js";
 import { compactScript } from "../../src/tools/compact-worker.js";
 import { engineScript } from "../../src/tools/engine-runtime.js";
 import modelFiles from "../../src/tools/model-files.json" with { type: "json" };
+import { guardArgs, refuse } from "../args.mjs";
 import { checkTransferBudget, trackTransfers } from "./transfers.mjs";
 import { benchScores } from "./scores.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
-import { SHIPPED } from "./tool-metrics.mjs";
-import { AUDIO_DEADLINES } from "./tasks/audio-refs.mjs";
+import { GROUPS, SHIPPED } from "./tool-metrics.mjs";
+import { GUARD_TASKS } from "./guards.mjs";
 import { fixtureCache, clearFixtureCache } from "./fixture-cache.mjs";
+import { resolveLocalBenchMedia } from "./local-media.mjs";
+import { formatMissingFixtures } from "./tasks/media-tools-refs.mjs";
 
-const groups = {
-  voice: ["kokoro", "kitten", "kitten08"],
-  transcribe: ["moonshine", "whisper"],
-  cutout: ["ormbg", "modnet"],
-  cleanup: ["rnnoise", "jitsi"],
-  "transcribe-hard": ["moonshine", "whisper"],
-  "cutout-hard": ["ormbg", "modnet"],
-  upscale: ["espcn"],
-  "add-captions": ["cohere-words"],
-  "edit-video": ["cohere-nano"],
-  "reframe-video": ["framing-planner"],
-};
 // Tasks that download far more than the rest. `all` leaves them out: name one to run it.
-const BY_NAME = { "add-captions": "downloads about 547 MB of speech models for each repeat", "edit-video": "downloads about 600 MB of speech models for each repeat" };
+const BY_NAME = { "add-captions": "downloads about 547 MB of speech models for each repeat", "edit-video": "downloads about 580 MB of speech models for each repeat" };
 const BUDGET_BYTES = { "add-captions": 600e6, "edit-video": 640e6 };
 // The panel's own modules, each bundled with whatever it imports, by the address the page uses.
 const PANEL_MODULES = {
@@ -40,7 +31,19 @@ const PANEL_MODULES = {
   "edit-video/cuts.js": "src/tools/edit-video/cuts.js",
   "edit-video/edits.js": "src/tools/edit-video/edits.js",
   "reframe-video/planner.js": "src/tools/reframe-video/planner.js",
+  "find-moments/core.js": "src/tools/find-moments/core.js",
+  "identify-speakers/core.js": "src/tools/identify-speakers/core.js",
+  "remove-music/core.js": "src/tools/remove-music/core.js",
 };
+const PANEL_TASKS = new Set(["edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
+const RUNTIME_WORKERS = {
+  "edit-video": "worker.js",
+  "add-captions": "worker.js",
+  "find-moments": "moments-worker.js",
+  "identify-speakers": "speakers-worker.js",
+  "remove-music": "music-worker.js",
+};
+const ISOLATED_TASKS = new Set(["edit-video", "add-captions", "find-moments", "identify-speakers", "remove-music"]);
 async function bundlePanel() {
   const { build } = await import("esbuild");
   return Object.fromEntries(await Promise.all(Object.entries(PANEL_MODULES).map(async ([path, entry]) => {
@@ -60,36 +63,44 @@ const CONTEXT = { serviceWorkers: "block", viewport: { width: 390, height: 844 }
 const OWN_PROFILE = new Set(["edit-video", "add-captions"]);
 // Text to Speech reads about three minutes of seeded passages on one CPU thread. Edit Video starts
 // its models again for each recording, as the panel does for each video.
-const DEADLINES = { ...AUDIO_DEADLINES, voice: 480000, "edit-video": 1800000 };
+const DEADLINES = { voice: 480000, "edit-video": 1800000, "find-moments": 300000, "identify-speakers": 300000, "remove-music": 300000 };
 // Reframe Video measures its planner on made-up boxes and scores, so it downloads nothing.
 const OFFLINE = new Set(["reframe-video"]);
-const NODE = {};
 // --repeat N runs the selected tasks N times in a row at one commit, each candidate in a fresh
 // browser, so every key gets N repeated score records for `npm run score -- noise build`.
 // --shipped runs only each task's shipped adapter (scripts/bench/tool-metrics.mjs SHIPPED).
 // --candidates runs only the other adapters, for their repeats.
+const USAGE = `Usage: npm run bench:models -- --run all | ${Object.keys(GROUPS).join(" | ")} [--repeat N] [--shipped | --candidates | --guard]
+Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.
+${Object.entries(BY_NAME).map(([task, why]) => `${task} ${why}, so --run all skips it. Use --run ${task}.`).join("\n")}
+--shipped skips candidate adapters and runs only what each tool ships.
+--guard scores the guard set of a hill-climb target's task instead: ${GUARD_TASKS.join(" | ")}`;
+guardArgs("bench:models", USAGE);
 const argv = process.argv.slice(2);
 const takeOpt = name => { const i = argv.indexOf(name); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v ?? ""; };
 const repeatArg = takeOpt("--repeat");
 const guard = argv.includes("--guard") && argv.splice(argv.indexOf("--guard"), 1).length > 0;
-const { GUARD_TASKS } = guard ? await import("./guards.mjs") : {};
 const shippedOnly = argv.includes("--shipped") && argv.splice(argv.indexOf("--shipped"), 1).length > 0;
 const candidatesOnly = argv.includes("--candidates") && argv.splice(argv.indexOf("--candidates"), 1).length > 0;
 const repeats = repeatArg === null ? 1 : Number(repeatArg);
 const [flag, ...tasks] = argv;
-if ((guard && (candidatesOnly || tasks.some(t => t !== "all" && !GUARD_TASKS.includes(t)))) || flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all") || !(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) {
-  console.log("npm run bench:models -- --run all | " + Object.keys(groups).join(" | ") + " [--repeat N] [--shipped | --candidates | --guard]");
-  console.log("Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.");
-  for (const [task, why] of Object.entries(BY_NAME)) console.log(`${task} ${why}, so --run all skips it. Use --run ${task}.`);
-  console.log("--shipped skips candidate adapters and runs only what each tool ships.");
-  console.log("--guard scores the guard set of a hill-climb target's task instead: " + (GUARD_TASKS ?? []).join(" | "));
-  process.exit(flag && flag !== "--help" ? 1 : 0);
+if (!process.argv[2]) {
+  console.log(USAGE);
+  process.exit(0);
 }
-if (tasks.some(t => OWN_PROFILE.has(t)) && !existsSync(RUNTIME + "worker.js")) {
-  console.error("Edit Video's analysis worker is not built. Run npm run build:ui first.");
-  process.exit(1);
+if (flag !== "--run" || !tasks.length) refuse("Name the tasks after --run.", USAGE);
+const known = guard ? GUARD_TASKS : Object.keys(GROUPS), unknown = tasks.filter(t => t !== "all" && !known.includes(t));
+if (unknown.length) refuse(`${unknown.join(", ")}: no such ${guard ? "guard set" : "task"}.`, USAGE);
+if (guard && candidatesOnly) refuse("Pick --guard or --candidates.", USAGE);
+if (!(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) refuse("--repeat takes a whole number from 1 to 20.", USAGE);
+for (const [task, workerFile] of Object.entries(RUNTIME_WORKERS)) {
+  const needs = tasks.includes(task) || (tasks.includes("all") && !Object.hasOwn(BY_NAME, task));
+  if (needs && !existsSync(RUNTIME + workerFile)) {
+    console.error(`${task}'s worker (${workerFile}) is not built. Run npm run build:ui first.`);
+    process.exit(1);
+  }
 }
-const panelModules = tasks.some(t => OWN_PROFILE.has(t) || t === "all" || t === "reframe-video") ? await bundlePanel() : {};
+const panelModules = tasks.some(t => PANEL_TASKS.has(t) || t === "all") ? await bundlePanel() : {};
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;
@@ -117,6 +128,7 @@ async function sample(cdp) {
 
 async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();
+  const localMedia = resolveLocalBenchMedia(row.task);
   const context = profile ?? await browser.newContext(CONTEXT);
   await context.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
   // The panel's modules carry its reporting. A benchmark never reports to the website.
@@ -126,31 +138,27 @@ async function measure(browser, row, voice, profile) {
   // A virtual loopback origin supplies only the benchmark and synthetic fixture. No listener.
   await page.route(origin + "/**", route => {
     const path = new URL(route.request().url()).pathname.slice(1);
-    const headers = OWN_PROFILE.has(row.task) ? ISOLATED : {};
+    const headers = ISOLATED_TASKS.has(row.task) ? ISOLATED : {};
     if (!path) return route.fulfill({ headers, contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
-    // /verified-import.js imports this shared, side-effect-free reason mapper.
-    if (path === "telemetry/fallback.js") return route.fulfill({ path: "src/telemetry/fallback.js" });
     if (Object.hasOwn(panelModules, path)) return route.fulfill({ body: panelModules[path], contentType: "text/javascript" });
     // The analysis worker and its libraries, as the build wrote them. Its models come from their public hosts.
     if (/^edit-video-runtime\/[a-z0-9.-]+\.(?:m?js|wasm)$/.test(path)) return route.fulfill({ headers, path: RUNTIME + path.split("/")[1],
       contentType: path.endsWith(".wasm") ? "application/wasm" : "text/javascript" });
     if (path === "podcast.mp3") return route.fulfill({ path: "public/examples/podcast.mp3" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
+    if (/^examples\/[a-z0-9-]+\.(?:png|webp)$/.test(path) && existsSync("public/" + path)) return route.fulfill({ path: "public/" + path });
     if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
-    if (/^tasks\/[a-z0-9-]+\.mjs$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
-    if (/^fixture-cache\/[a-z0-9-]+\.bin$/.test(path)) return fixtureCache(route, dir, path);
-    if (["delivery.js", "kitten.js", "model-files.json", "formats.js", "face-tiles.js", "photo-detail.js", "depth-map.js", "contact-match.js",
-      "passage-search.js", "speaker-labels.js", "voice-mix.js", "review-rules.js", "note-groups.js", "csv-rows.js",
-      "private-names.js", "erase-mask.js", "product-layout.js", "board-geometry.js", "visual-post.js", "visual-model.js",
-      "sticker-face.js", "searchable-pdf.js", "ticket-report.js", "estimate-compare.js", "form-fill.js", "figure-crops.js",
-      "redact-masks.js", "quote-search.js", "word-edit.js", "book-chapters.js", "sound-labels.js", "voice-sentences.js",
-      "voice-boundary.js", "verified-import.js", "ocr-settings.js", "ocr-setup.js", "kokoro-voices.js", "subtitle-cues.js"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
-    if (["browser", "guards", "metrics", "fixtures", "models", "quality", "references", "tool-fixtures", "text-bench", "text-references",
-      "text-quality", "image-tasks", "image-metrics", "quality-docs", "references-docs", "tasks/docs",
-      "references-legacy", "tasks/legacy"].some(n => path === n + ".mjs")) {
-      return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
+    if (path.startsWith("local-bench-media/")) {
+      const fileName = path.slice("local-bench-media/".length);
+      const verified = localMedia.verifiedFiles.get(fileName);
+      if (verified) return route.fulfill({ ...(verified.body ? { body: verified.body } : { path: verified.path }), contentType: verified.contentType });
+      return route.abort();
     }
+    if (/^fixture-cache\/[a-z0-9-]+\.bin$/.test(path)) return fixtureCache(route, dir, path);
+    // The bench's own modules end in .mjs, the app's in .js.
+    const file = (path.endsWith(".mjs") ? "scripts/bench/" : "src/tools/") + path;
+    if (/^(?:tasks\/)?[a-z0-9-]+\.(?:m?js|json)$/.test(path) && existsSync(file)) return route.fulfill({ path: file });
     return route.abort();
   });
   await page.goto(origin);
@@ -169,10 +177,11 @@ async function measure(browser, row, voice, profile) {
     width: screen.width, touch: navigator.maxTouchPoints, gpu: Boolean(navigator.gpu),
     isolated: self.crossOriginIsolated, userAgent: navigator.userAgent,
   }));
-  const hashes = await page.evaluate(async ([task, id, guard]) => {
+  const { hashes, missingFixtures } = await page.evaluate(async ([task, id, guard, mediaStatus]) => {
+    window.benchLocalMedia = mediaStatus;
     window.bench = await (await import("/browser.mjs")).prepare(task, id, { guard });
-    return window.bench.hashes;
-  }, [row.task, row.id, guard]);
+    return { hashes: window.bench.hashes, missingFixtures: window.bench.missingFixtures || [] };
+  }, [row.task, row.id, guard, localMedia.statusByCase]);
   report.fixtureHashes[row.task] ??= hashes;
   assert.deepEqual(hashes, report.fixtureHashes[row.task], "Mismatched input fixtures");
   const cdp = await browser.newBrowserCDPSession();
@@ -200,6 +209,13 @@ async function measure(browser, row, voice, profile) {
   }
   const { scores, clips } = await page.evaluate(() => window.bench.score());
   row.scores = scores;
+  if (missingFixtures.length) {
+    row.missingFixtures = missingFixtures;
+    // Preserve measured scores and costs (e.g. find-moments:synthetic) so scores.mjs records them
+    // while failing the missing gated metric(s) closed, and still exit nonzero visibly.
+    console.error(formatMissingFixtures(row.task, missingFixtures));
+    process.exitCode = 1;
+  }
   if (clips.length) voice.push({ row, clips });
   if (row.id === "moonshine") {
     for (const item of voice) {
@@ -218,20 +234,12 @@ let total = 0, file = null;
 for (let rep = 1; rep <= repeats; rep++) {
   if (repeats > 1) console.log(`Repeat ${rep} of ${repeats}`);
   const scored = [];
-  for (const [task, ids] of Object.entries(groups)) {
+  for (const [task, ids] of Object.entries(GROUPS)) {
     for (const id of ids) {
       if (!(selected(task) && wanted(task, id)) && !(id === "moonshine" && voice.length)) continue;
       const row = { task, id, ...(guard && { guard: true }), ...(repeats > 1 && { repeat: rep }) };
       report.results.push(row);
       console.log("Running", id);
-      if (NODE[task]) {
-        try { Object.assign(row, await (await import(NODE[task])).run(report)); }
-        catch (err) { row.error = err.message.slice(0, 600); process.exitCode = 1; }
-        console.log(JSON.stringify(row));
-        await writeFile(dir + "/results.json", JSON.stringify(report, null, 2) + "\n");
-        scored.push(row);
-        continue;
-      }
       const profile = OWN_PROFILE.has(task) ? await chromium.launchPersistentContext("", { ...LAUNCH, ...CONTEXT }) : null;
       const browser = profile ? profile.browser() : await chromium.launch(LAUNCH);
       let timer;

@@ -12,6 +12,9 @@ async function toolScore(task, reference, out, input) {
   }
   if (task === "edit-video") return (await import("./tasks/edit-video.mjs")).editVideoScore(reference, out, input);
   if (task === "reframe-video") return (await import("./tasks/reframe-video.mjs")).reframeVideoScore(reference, out);
+  if (task === "find-moments") return (await import("./tasks/media-tools.mjs")).findMomentsScore(reference, out);
+  if (task === "identify-speakers") return (await import("./tasks/media-tools.mjs")).identifySpeakersScore(reference, out);
+  if (task === "remove-music") return (await import("./tasks/media-tools.mjs")).removeMusicScore(reference, out);
   if (task === "cutout-hard") {
     const scores = maskScores(reference, out), truth = binaryMask(reference), cut = binaryMask(out);
     const holes = enclosedHoles(truth, cut, 512, 512);
@@ -26,25 +29,47 @@ async function toolScore(task, reference, out, input) {
   }
 }
 
+async function hashInput(input) {
+  if (input instanceof HTMLCanvasElement) {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input.toDataURL()))).toHex();
+  }
+  if (typeof input === "string") {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input))).toHex();
+  }
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", input)).toHex();
+  }
+  if (Array.isArray(input)) {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(input)))).toHex();
+  }
+  if (input && typeof input === "object") {
+    const parts = [];
+    for (const k of Object.keys(input).sort()) {
+      const v = input[k];
+      parts.push([k, ArrayBuffer.isView(v) ? await hashInput(v) : v]);
+    }
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)))).toHex();
+  }
+  throw Error("Unsupported benchmark input for hashing");
+}
+
 // guard: score the task's guard set instead of its tuning cases, with the same code. The guard
 // run skips the three timing repeats: only its quality values are recorded.
 export async function prepare(task, id, { guard = false } = {}) {
   const cases = await fixtures(task, { guard });
-  const hashes = [];
-  for (const { input, args } of cases) {
-    const value = input instanceof HTMLCanvasElement ? input.toDataURL()
-      : Array.isArray(input) ? JSON.stringify(input.map(v => v instanceof HTMLCanvasElement ? v.toDataURL() : v)) : input;
-    const bytes = typeof value === "string" ? new TextEncoder().encode(value + (args ? JSON.stringify(args) : "")) : value;
-    hashes.push(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex());
+  const missingFixtures = Array.isArray(cases.missingFixtures) ? cases.missingFixtures : [];
+  if (!cases.length && missingFixtures.length) {
+    throw Error("No runnable fixtures for " + task + ": " + missingFixtures.map((m) => `${m.name} (${m.blocker})`).join("; "));
   }
+  const hashes = [];
+  for (const { input } of cases) hashes.push(await hashInput(input));
   let infer;
-  // A case may carry more inputs for the adapter (a guard set's own search phrases).
-  const run = c => infer(c.input, ...(c.args ?? []));
   const outputs = [];
   const clips = [];
   const timings = [];
   return {
     hashes,
+    missingFixtures,
     async first() {
       const start = performance.now();
       infer = await load(id, task);
@@ -58,33 +83,20 @@ export async function prepare(task, id, { guard = false } = {}) {
           return texts.join(" ");
         };
       }
-      if (task === "missing-receipts") {
-        // One receipt photo per file.
-        const one = infer;
-        infer = async images => { const out = []; for (const image of images) out.push(await one(image)); return out; };
-      }
       const ready = performance.now();
-      outputs.push(await run(cases[0]));
+      outputs.push(await infer(cases[0].input));
       const done = performance.now();
       return { loadMs: ready - start, firstMs: done - start };
-    },
-    async firstDigest() {
-      const out = outputs[0];
-      if (!out?.length) throw Error("Empty first result");
-      if (task === "voice") audioStats(out, 24000);
-      const bytes = typeof out === "string" ? new TextEncoder().encode(out)
-        : ArrayBuffer.isView(out) ? out : new TextEncoder().encode(JSON.stringify(out));
-      return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
     },
     async repeat() {
       for (let i = 0; i < (guard ? 0 : 3); i++) {
         const start = performance.now();
-        const output = await run(cases[0]);
+        const output = await infer(cases[0].input);
         timings.push(performance.now() - start);
         if (task === "voice" || task === "cleanup") audioStats(output, task === "voice" ? 24000 : 48000);
-        else if (!(output.length ?? output.lines?.length ?? output.pieces?.length ?? output.segments?.length ?? output.words?.length)) throw Error("Empty repeat");
+        else if (!(output.length ?? output.pieces?.length ?? output.segments?.length ?? output.words?.length ?? output.turns?.length ?? output.voiceL?.length ?? output.rankings?.length)) throw Error("Empty repeat");
       }
-      for (const c of cases.slice(1)) outputs.push(await run(c));
+      for (const c of cases.slice(1)) outputs.push(await infer(c.input));
       return { repeatMs: timings, medianMs: guard ? null : [...timings].sort((a, b) => a - b)[1] };
     },
     async score() {
@@ -93,20 +105,7 @@ export async function prepare(task, id, { guard = false } = {}) {
         const out = outputs[i];
         const tool = await toolScore(task, reference, out, input);
         if (tool) {
-          // Synthetic words with times, for reading a result by eye in results.json.
-          const words = task === "caption" && {
-            words: reference.map(w => [w.text, +w.start.toFixed(3), +w.end.toFixed(3)]),
-            heard: out.map(w => [w.text, +w.start.toFixed(3), +w.end.toFixed(3)]),
-          };
-          // Turns heard, as [speaker, start, end], for the same reason.
-          const turns = task === "speaker-turns" && {
-            said: reference.map(t => [t.id, +t.start.toFixed(2), +t.end.toFixed(2)]),
-            heard: out.map(t => [t.id, +t.start.toFixed(2), +t.end.toFixed(2)]),
-          };
-          // Synthetic text read from each case (one per receipt), so a fixer that cannot run the
-          // bench can see what the app's parser was given.
-          const texts = Array.isArray(out) && out.length && out.every(t => typeof t === "string") && { texts: out };
-          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...tool, ...(typeof out === "string" && { text: out }), ...texts, ...words, ...turns });
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...tool, ...(typeof out === "string" && { text: out }) });
         } else if (task === "voice") {
           const stats = audioStats(out, 24000);
           const ctx = new OfflineAudioContext(1, Math.round(out.length * 2 / 3), 16000);
@@ -123,7 +122,7 @@ export async function prepare(task, id, { guard = false } = {}) {
         } else if (task === "cutout") {
           scores.push({ name, ...maskScores(reference, out) });
         } else {
-          scores.push({ name, ...(Number.isInteger(seed) && { seed }), text: out, ...errors(reference, out, task === "ocr" ? "char" : "word") });
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), text: out, ...errors(reference, out) });
         }
       }
       return { scores, clips };

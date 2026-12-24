@@ -46,7 +46,9 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
   });
   const json = async (...args) => {
     const { code, stdout } = await run(...args, "--json");
-    return { code, ...JSON.parse(stdout) };
+    const reply = JSON.parse(stdout);
+    assert.equal(Boolean(reply.error?.message && reply.error.hint), !reply.ok, "a failed reply says what to do next");
+    return { code, ...reply };
   };
   const cursor = async (text) => {
     await mkdir(path.dirname(cursorFile), { recursive: true });
@@ -113,6 +115,11 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     const guide = await read(file);
     assert.match(guide, /^---\nname: tooldrawer\n/);
     assert.ok(Buffer.byteLength(guide) < 1000, "keep the installed guide under 1 KB");
+    // Agents choose skills from the front matter before seeing command examples.
+    const description = guide.match(/^description: (.+)$/m)?.[1] ?? "";
+    assert.match(description, /tooldrawer edit-video.*filler words.*pauses.*video/i);
+    assert.match(description, /captions.*transcription.*voiceovers/i);
+    assert.match(description, /photo background removal.*transparent PNG/i);
     assert.match(guide, /--offline.*--json/);
     assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
     for (const tool of LOCAL_TOOLS) assert.ok(guide.includes("tooldrawer " + tool.cliName + " "));
@@ -147,6 +154,11 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.ok(stdout.includes(clientSetup("claude-code").local.command));
     assert.ok(stdout.includes(cursorFile));
     assert.ok(stdout.includes(JSON.stringify(ENTRY)));
+    const planned = (await json("--dry-run")).clients.map(({ status, action, command, entry, old }) => ({ status, action, command, entry, old }));
+    assert.deepEqual(planned, [
+      { status: "planned", action: "add", command: clientSetup("claude-code").local.command, entry: undefined, old: undefined },
+      { status: "planned", action: "add", command: undefined, entry: ENTRY, old: undefined },
+    ]);
     assert.deepEqual(await calls(), [], "no client and no npx ran");
     assert.equal(await read(cursorFile), '{"mcpServers":{}}');
     assert.deepEqual(await readdir(path.dirname(cursorFile)), ["mcp.json"]);
@@ -156,7 +168,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     await cursor();
     const human = await run("cursor");
     assert.equal(human.code, 2);
-    assert.match(human.stderr, /Nothing was changed\. Pass --yes/);
+    assert.match(human.stderr, /Nothing was changed\.\nHint: Pass --yes/);
     const machine = await json("cursor");
     assert.equal(machine.code, 2);
     assert.equal(machine.error.details.clients[0].status, "planned");
@@ -248,6 +260,9 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     const plan = await run("--dry-run");
     assert.equal(plan.stdout.match(/It now runs: npx -y/g).length, 3);
     assert.ok(!plan.stdout.includes("/audio"), "env values are not printed");
+    const { clients } = await json("--dry-run");
+    for (const { id, action, entry, old: runs } of clients) assert.deepEqual([action, entry, runs], ["update", ENTRY, "npx -y tooldrawer@0.5.0 mcp"], id);
+    assert.ok(!JSON.stringify(clients).includes("/audio"), "nor in JSON");
     assert.deepEqual(await Promise.all(files.map(read)), before);
 
     const result = await json("--yes");
@@ -551,6 +566,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.equal(failed.code, 1);
     assert.equal(failed.ok, false);
     assert.equal(failed.clients[0].message, "config is locked");
+    assert.equal(failed.error.message, "Codex: config is locked");
 
     const missing = await json("gemini", "--yes");
     assert.equal(missing.code, 1);
@@ -574,6 +590,8 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.equal(result.code, 1);
     assert.equal(result.clients[0].status, "added");
     assert.deepEqual(result.check, { ok: false, message: "npm error 404 Not Found" });
+    assert.match(result.error.message, /did not start: npm error 404/);
+    assert.match(result.error.hint, /tooldrawer doctor/);
   });
 
   it("asks in a terminal, takes no for an answer and stops if the file changed while it waited", async () => {

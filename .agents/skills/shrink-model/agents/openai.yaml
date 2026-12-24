@@ -1,0 +1,3 @@
+interface:
+  display_name: "Shrink Model"
+  short_description: "Compare model downloads and verify local output"

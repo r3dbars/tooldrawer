@@ -1,7 +1,7 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATASETS, PullError, main, metaPath, parseArgs, parseTime, posthogKey, sentryToken, cloudflareToken, pull, readKeychain } from "../scripts/telemetry-pull.mjs";
@@ -13,7 +13,7 @@ import { report } from "../scripts/agent-report.mjs";
 
 const KEY = "phx_test_" + "k".repeat(24);
 const NOW = Date.parse("2026-12-18T12:00:00Z");
-const tmp = () => mkdtempSync(join(tmpdir(), "td-pull-"));
+const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "td-pull-")); after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const read = file => JSON.parse(readFileSync(file, "utf8"));
 const uuid = i => "0192f0a0-0000-7000-8000-" + String(i).padStart(12, "0");
 
@@ -150,11 +150,21 @@ test("the newest row must be within --max-age", async () => {
 });
 
 test("HTTP errors fail loudly and server errors are retried", async () => {
-  await assert.rejects(pull("agent-current", {}, deps(fakePosthog(exportRows(5), { status: 403 }).fetch, tmp())),
-    e => e instanceof PullError && e.code === 1 && /403/.test(e.message) && !e.message.includes(KEY));
+  await assert.rejects(pull("agent-current", {}, deps(fakePosthog(exportRows(5), { status: 400 }).fetch, tmp())),
+    e => e instanceof PullError && e.code === 1 && /400/.test(e.message) && !e.message.includes(KEY));
   const flaky = fakePosthog(exportRows(5), { failFirst: 2 });
   assert.equal((await pull("agent-current", {}, deps(flaky.fetch, tmp()))).rows, 5);
   await assert.rejects(pull("agent-current", {}, deps(fakePosthog(exportRows(5), { failFirst: 3 }).fetch, tmp())), /502/);
+});
+
+test("a key PostHog refuses exits 2 and changes no file", async () => {
+  for (const status of [401, 403]) {
+    const dir = tmp();
+    writeFileSync(join(dir, "agent-current.json"), "from an earlier pull");
+    await assert.rejects(pull("agent-current", {}, deps(fakePosthog(exportRows(5), { status }).fetch, dir)),
+      e => e instanceof PullError && e.code === 2 && e.message.includes(status) && !e.message.includes(KEY));
+    assert.deepEqual(readdirSync(dir), ["agent-current.json"]);
+  }
 });
 
 test("no key exits 2 and changes no file", async () => {

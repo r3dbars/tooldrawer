@@ -157,8 +157,10 @@ meta  = u32 json_len | JSON header | ONNX skeleton (header.skel bytes) | side ar
 | 2 | `[2, off, n, a, c, base, A, steps, freq, blocks, nblk, word_off, delta_f16, step_fmt]` | ECSQ: rANS indices × per-row steps, written as FP32. `step_fmt` 1 means u8 minifloat steps, otherwise FP16 steps |
 | 3 | `[3, off, n, a, c, base, A, k, freq, blocks, nblk, word_off, zero, signed]` | Quantized codes: `byte = zero[r] + k[r] × (symbol + base)`, with u8 `k` and u8 or int8 `zero` per row. Writes `n` bytes |
 | 4 | `[4, off, n, side]` | `n` u8 minifloats (FP16 bits `k << 7`) widened to FP32 |
+| 5 | `[5, off, n, a, c, base, A, steps, freq, blocks, nblk, word_off]` | BF16 weights: rANS indices × per-row u8 minifloat steps, rounded to BF16. Writes `2n` bytes |
+| 6 | `[6, off, nblocks, step, base, A, scales, freq, blocks, nblk, word_off]` | GGUF Q8_0 blocks: a 2-byte FP16 scale copied from the side area, then 32 int8 codes, each `(symbol + base) × step`. Writes `34 × nblocks` bytes |
 
-**Lane layout** (kinds 2 and 3): the tensor's symbols are split into blocks of 65,536. Each block begins at `word_off` (for the first block) or right after the previous block. It starts with 4 states, each made of two u16 words (high word first). Symbol `k` of a block uses lane `k mod 4`. When a state drops below `2^15`, the decoder shifts in the next u16 word. The `blocks` array holds one u32 per block (its word count), so a future decoder can jump to any block. The current decoder runs the blocks in order. `A` is the alphabet size, `base` the smallest index, and `a` and `c` set the row rule `step[(k // a) % c]`.
+**Lane layout** (kinds 2, 3, 5 and 6): the tensor's symbols are split into blocks of 65,536. Each block begins at `word_off` (for the first block) or right after the previous block. It starts with 4 states, each made of two u16 words (high word first). Symbol `k` of a block uses lane `k mod 4`. When a state drops below `2^15`, the decoder shifts in the next u16 word. The `blocks` array holds one u32 per block (its word count), so a future decoder can jump to any block. The current decoder runs the blocks in order. `A` is the alphabet size, `base` the smallest index, and `a` and `c` set the row rule `step[(k // a) % c]`. Kind 6 has one `step` for all rows.
 
 Measured decode: about 0.27–0.36 s for the whole Kokoro model in Node on one thread (`lab/O33`). The research decoder is about 1.1 KB after brotli. Phone decode times are not measured yet, but telemetry records them as `decode_ms`.
 
@@ -250,7 +252,7 @@ Add a `compact` object to the file's entry in [`src/tools/model-files.json`](../
 - `bytes`, `parts` and `sha256` describe the `.tdk` file itself. `parts` holds one base64 SHA-256 per 4 MiB block, the same as for originals.
 - `decoded` is the hex SHA-256 of the decoded ONNX file. Its length must equal the original's `bytes`.
 - Use exactly these four keys. No `gzip` key: compact objects have no gzip copy. The test `tests/kokoro-compact.test.mjs` enforces this, and `scripts/build-html.mjs` packs exactly these four fields into the built manifest.
-- Only the two Kokoro loader files and the Erase MI-GAN file have compact entries today. `tests/kokoro-compact.test.mjs` and `tests/compact-delivery.test.mjs` assert them, so update those when you add one.
+- Only the two Kokoro loader files have compact entries today. `tests/kokoro-compact.test.mjs` asserts them, so update it when you add one.
 - A modified file needs a notice that says what changed. Add it to [`public/licenses/compact.txt`](../public/licenses/compact.txt). Apache-2.0 requires one for every changed file.
 
 ### Upload
@@ -293,8 +295,8 @@ For a new model, add a guard like this for any host where the compact path is no
 
 | model | path | original transfer (gzip) | compact | vs gzip | quality evidence | status |
 |---|---|---:|---:|---:|---|---|
-| Kokoro 82M | WebGPU (FP32 graph) | 301,263,805 B | 31,868,965 B (v5) | −89.4% | 288 held-out clips, paired, vs Q8 yardstick; listening | on `dev` (990220b), not released |
-| Kokoro 82M | CPU (Q8 graph) | 61,534,734 B | 34,536,397 B (q8small_v2) | −43.9% | same 288 clips; MCD a tie, all other means better | on `dev` (990220b), not released |
+| Kokoro 82M | WebGPU (FP32 graph) | 301,263,805 B | 31,868,965 B (v5) | −89.4% | 288 held-out clips, paired, vs Q8 yardstick; listening | shipped on the website and in chat panels |
+| Kokoro 82M | CPU (Q8 graph) | 61,534,734 B | 34,536,397 B (q8small_v2) | −43.9% | same 288 clips; MCD a tie, all other means better | shipped on the website, in chat panels and in the CLI |
 | Whisper tiny.en | encoder + decoder (int8) | 24,216,287 B | 17,717,729 B | −26.8% | 80 synthetic utterances, WER +0.40 pt vs shipped | research only (`lab/O18`) |
 | Moonshine tiny | encoder + decoder (int8) | 20,418,755 B | 15,676,869 B | −23.2% | 80 synthetic utterances, WER −0.13 pt vs shipped | research only (`lab/O18`) |
 | Kokoro FP32, lossless | WebGPU | 301,263,805 B | 268,398,097 B | −10.9% | byte-exact | research only (`lab/O15`) |
@@ -311,7 +313,7 @@ Other research results, for scale: vision models (`lab/O22`) reached 57% below g
 
 This is still unsolved. On iPhone and iPad, inside a Claude panel, one report ended with "Could not download the local model" after the compact path was enabled. The cause is unknown, and that was a research test build, not the shipped delivery code. With the guard removed (2026-12-18), the shipped build falls back to the original on any compact failure and reports the reason in `compact`. Check those reports from a real iPhone run before calling it solved.
 
-Possible causes (none verified): the operating system killing the worker during the about 360 MB decode peak, which skips the fallback; or the panel's sandbox treating the compact request or `DecompressionStream` differently. Next step: reproduce on a real device in the Claude app with metrics on, read `compact` and `decode_ms` from the `run_finished` ready event, and `errorStage` from any error report. Remove the guard only after it passes there.
+Possible causes (none verified): the operating system killing the worker during the about 360 MB decode peak, which skips the fallback; or the panel's sandbox treating the compact request or `DecompressionStream` differently. Next step: reproduce on a real device in the Claude app with metrics on, read `compact` and `decode_ms` from the `run_finished` ready event, and `errorStage` from any error report.
 
 ## 6. What did not help
 
@@ -365,7 +367,7 @@ Never commit model weights, `.tdk` files, captured activations or audio. The res
 - **Phone decode time and memory** have not been measured. Watch `decode_ms` and the `memory` fallback rate in telemetry.
 - **The iPhone Claude app case** is open (see above).
 - **Speech-to-text** results lack a held-out set.
-- **The decoder is Kokoro-named** (`decodeKokoroCompact`) but the format is general. The second model to use it should rename it and move the guard to a per-model setting.
+- **The decoder is Kokoro-named** (`decodeKokoroCompact`) but the format is general: the Phonon voices use it too. A guard for one model only would need a per-model setting.
 - **Phone-sized "medium" files** are untested: the CPU file still decodes to the full 92 MB Q8 graph, so it saves download time but not memory.
 
 ## Checklist for a new model

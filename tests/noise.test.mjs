@@ -1,9 +1,9 @@
-import { DISCOVERY_SETS } from "./discovery-bench.mjs";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 // Measured noise (docs/agent-loop.md, "Noise"): the stored table, how compare uses it, the repeat
 // runner, and the check that keeps every gated metric and budget backed by at least five repeats.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -15,7 +15,7 @@ import { budgetProblems, missingNoise, releaseRequired, requirements } from "../
 import { main as repeatMain, parseRepeat } from "../scripts/loop/repeat.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
-const rec = (commit, value, { metric = "repeat_ms", unit = "ms", better = "lower", check = "bench.ocr", tool = "extract", host = "m5", dirty = false, i = 0 } = {}) =>
+const rec = (commit, value, { metric = "repeat_ms", unit = "ms", better = "lower", check = "bench.transcribe", tool = "transcribe", host = "m5", dirty = false, i = 0 } = {}) =>
   score({ check, tool, metric, value, unit, better, host, git: { commit, dirty }, at: new Date(Date.UTC(2026, 11, 18, 10, 0, i)).toISOString() });
 const reps = (commit, values, o) => values.map((v, i) => rec(commit, v, { ...o, i }));
 const tableOf = entries => ({ v: 1, min_repeats: MIN_REPEATS, entries });
@@ -39,22 +39,22 @@ test("build: five clean non-null repeats at one commit, never pooled across comm
   const records = [
     ...reps(A, [100, 102, 96, 106, 90]),                       // 5 at A
     ...reps(B, [200, 200, 200, 200], { i: 10 }),               // only 4 at B
-    ...reps(C, [50, 50, 50, 50, 50], { metric: "cer", unit: "ratio", i: 20 }),
-    rec(C, null, { metric: "cer", unit: "ratio", i: 30 }),     // a skip does not count
+    ...reps(C, [50, 50, 50, 50, 50], { metric: "wer", unit: "ratio", i: 20 }),
+    rec(C, null, { metric: "wer", unit: "ratio", i: 30 }),     // a skip does not count
     ...reps(C, [1, 2, 3, 4, 5], { metric: "first_ms", dirty: true }), // dirty never counts
   ];
   const e = buildEntries(records);
-  assert.deepEqual(Object.keys(e).sort(), ["bench.ocr|extract|cer|m5", "bench.ocr|extract|repeat_ms|m5"]);
-  const ms = e["bench.ocr|extract|repeat_ms|m5"];
+  assert.deepEqual(Object.keys(e).sort(), ["bench.transcribe|transcribe|repeat_ms|m5", "bench.transcribe|transcribe|wer|m5"]);
+  const ms = e["bench.transcribe|transcribe|repeat_ms|m5"];
   assert.equal(ms.commit, A.slice(0, 10));
   assert.equal(ms.n, 5);
   assert.equal(ms.median, 100);
   assert.equal(ms.sigma, 5.9304);
-  assert.equal(e["bench.ocr|extract|cer|m5"].exact, true);
-  assert.equal(e["bench.ocr|extract|cer|m5"].sigma, 0);
+  assert.equal(e["bench.transcribe|transcribe|wer|m5"].exact, true);
+  assert.equal(e["bench.transcribe|transcribe|wer|m5"].sigma, 0);
   // The newest commit with five repeats wins.
   const newer = buildEntries([...records, ...reps(B, [300, 300, 300, 300, 310], { i: 40 })]);
-  assert.equal(newer["bench.ocr|extract|repeat_ms|m5"].commit, B.slice(0, 10));
+  assert.equal(newer["bench.transcribe|transcribe|repeat_ms|m5"].commit, B.slice(0, 10));
 });
 
 test("sessions: timings that vary also record the spread of per-commit medians; exact metrics never do", () => {
@@ -64,16 +64,16 @@ test("sessions: timings that vary also record the spread of per-commit medians; 
   const records = [
     ...reps(A, [100, 102, 96, 106, 90]),
     rec(B, 200, { i: 10 }), rec(C, 100, { i: 11 }),
-    ...reps(A, [0.5, 0.5, 0.5, 0.5, 0.5], { metric: "cer", unit: "ratio", i: 20 }), rec(B, 0.9, { metric: "cer", unit: "ratio", i: 30 }), rec(C, 0.1, { metric: "cer", unit: "ratio", i: 31 }),
+    ...reps(A, [0.5, 0.5, 0.5, 0.5, 0.5], { metric: "wer", unit: "ratio", i: 20 }), rec(B, 0.9, { metric: "wer", unit: "ratio", i: 30 }), rec(C, 0.1, { metric: "wer", unit: "ratio", i: 31 }),
   ];
   const e = buildEntries(records);
-  const ms = e["bench.ocr|extract|repeat_ms|m5"];
+  const ms = e["bench.transcribe|transcribe|repeat_ms|m5"];
   assert.equal(ms.sessions, 3);
   assert.equal(ms.session_rel_sigma, 0.289574);
-  assert.equal(e["bench.ocr|extract|cer|m5"].session_rel_sigma, undefined);
+  assert.equal(e["bench.transcribe|transcribe|wer|m5"].session_rel_sigma, undefined);
   // A single record is judged by the larger of the two: 0.289574 * 400 = 115.83 > the repeats' 5.93.
   const t = tableOf(e);
-  const s = storedSigma(t, { key: "bench.ocr|extract|repeat_ms|m5", check: "bench.ocr", tool: "extract", metric: "repeat_ms", median: 400 });
+  const s = storedSigma(t, { key: "bench.transcribe|transcribe|repeat_ms|m5", check: "bench.transcribe", tool: "transcribe", metric: "repeat_ms", median: 400 });
   assert.equal(s.from, "sessions");
   assert.ok(Math.abs(s.sigma - 115.8296) < 1e-3);
 });
@@ -96,12 +96,12 @@ test("merge keeps keys with no new evidence and the file has one entry per line"
 });
 
 test("stored sigma: the exact key, else the same measure on another host scaled by its relative sigma", () => {
-  const t = tableOf({ "bench.ocr|extract|repeat_ms|m5": { check: "bench.ocr", tool: "extract", metric: "repeat_ms", n: 5, sigma: 10, rel_sigma: 0.1 } });
-  assert.equal(storedSigma(t, { key: "bench.ocr|extract|repeat_ms|m5", check: "bench.ocr", tool: "extract", metric: "repeat_ms", median: 400 }).sigma, 10);
-  const other = storedSigma(t, { key: "bench.ocr|extract|repeat_ms|linux", check: "bench.ocr", tool: "extract", metric: "repeat_ms", median: 400 });
+  const t = tableOf({ "bench.transcribe|transcribe|repeat_ms|m5": { check: "bench.transcribe", tool: "transcribe", metric: "repeat_ms", n: 5, sigma: 10, rel_sigma: 0.1 } });
+  assert.equal(storedSigma(t, { key: "bench.transcribe|transcribe|repeat_ms|m5", check: "bench.transcribe", tool: "transcribe", metric: "repeat_ms", median: 400 }).sigma, 10);
+  const other = storedSigma(t, { key: "bench.transcribe|transcribe|repeat_ms|linux", check: "bench.transcribe", tool: "transcribe", metric: "repeat_ms", median: 400 });
   assert.equal(other.sigma, 40);
   assert.equal(other.scaled, true);
-  assert.equal(storedSigma(t, { key: "z", check: "bench.ocr", tool: "extract", metric: "first_ms", median: 1 }), null);
+  assert.equal(storedSigma(t, { key: "z", check: "bench.transcribe", tool: "transcribe", metric: "first_ms", median: 1 }), null);
   // Fewer than five repeats is not evidence.
   assert.equal(storedSigma(tableOf({ k: { check: "c", tool: null, metric: "m", n: 4, sigma: 1 } }), { key: "k", check: "c", tool: null, metric: "m" }), null);
 });
@@ -110,7 +110,7 @@ test("stored sigma: the exact key, else the same measure on another host scaled 
 //   tolerance = max(budget, 3 * sqrt(sigma_base^2 + sigma_head^2))
 // sigma of a side = its own robust sigma with 2+ records at the commit, else the stored sigma.
 test("compare: one record a side uses the stored sigma (worked examples)", () => {
-  const noise = tableOf({ "bench.ocr|extract|repeat_ms|m5": { check: "bench.ocr", tool: "extract", metric: "repeat_ms", n: 5, sigma: 10, rel_sigma: 0.025 } });
+  const noise = tableOf({ "bench.transcribe|transcribe|repeat_ms|m5": { check: "bench.transcribe", tool: "transcribe", metric: "repeat_ms", n: 5, sigma: 10, rel_sigma: 0.025 } });
   const one = (b, h, n = noise, budgets = ONLY_DEFAULT) => compareScores([rec(A, b)], [rec(B, h)], { budgets, noise: n }).rows[0];
   // 3 * sqrt(10^2 + 10^2) = 42.43: +40 ms is noise, +45 ms is a regression.
   let r = one(400, 440);
@@ -132,7 +132,7 @@ test("compare: one record a side uses the stored sigma (worked examples)", () =>
 });
 
 test("compare: repeats keep their own in-commit sigma; a single side borrows the stored one", () => {
-  const noise = tableOf({ "bench.ocr|extract|repeat_ms|m5": { check: "bench.ocr", tool: "extract", metric: "repeat_ms", n: 5, sigma: 10, rel_sigma: 0.025 } });
+  const noise = tableOf({ "bench.transcribe|transcribe|repeat_ms|m5": { check: "bench.transcribe", tool: "transcribe", metric: "repeat_ms", n: 5, sigma: 10, rel_sigma: 0.025 } });
   // Base 100, 110, 90: robust sigma 14.826. Head one record: stored 10. 3 * sqrt(14.826^2 + 10^2) = 53.6497.
   const r = compareScores(reps(A, [100, 110, 90]), [rec(B, 150)], { budgets: ONLY_DEFAULT, noise }).rows[0];
   assert.ok(Math.abs(r.tolerance - 53.6497) < 1e-3);
@@ -146,17 +146,17 @@ test("compare: repeats keep their own in-commit sigma; a single side borrows the
 });
 
 test("compare: an exact metric with sigma 0 stored regresses on any worse move", () => {
-  const noise = tableOf({ "bench.ocr|extract|cer|m5": { check: "bench.ocr", tool: "extract", metric: "cer", n: 5, sigma: 0, rel_sigma: 0, exact: true } });
-  const o = { metric: "cer", unit: "ratio" };
+  const noise = tableOf({ "bench.transcribe|transcribe|wer|m5": { check: "bench.transcribe", tool: "transcribe", metric: "wer", n: 5, sigma: 0, rel_sigma: 0, exact: true } });
+  const o = { metric: "wer", unit: "ratio" };
   const r = compareScores([rec(A, 0.02, o)], [rec(B, 0.021, o)], { budgets: ONLY_DEFAULT, noise }).rows[0];
   assert.equal(r.status, "regressed");
   assert.equal(r.noise, "stored");
 });
 
 test("compare: a timing-family noise budget never widens a key stored as exact", () => {
-  // Caption word timing is a quality metric in ms; it never varied in 5 repeats.
-  const noise = tableOf({ "bench.caption|caption|word_mean_ms.clean|m5": { check: "bench.caption", tool: "caption", metric: "word_mean_ms.clean", unit: "ms", n: 5, sigma: 0, rel_sigma: 0, exact: true } });
-  const o = { check: "bench.caption", tool: "caption", metric: "word_mean_ms.clean" };
+  // How far a caption's edges sit from the speech is a quality metric in ms; it never varied in 5 repeats.
+  const noise = tableOf({ "bench.add-captions|add-captions|phrase_edge_ms.clean|m5": { check: "bench.add-captions", tool: "add-captions", metric: "phrase_edge_ms.clean", unit: "ms", n: 5, sigma: 0, rel_sigma: 0, exact: true } });
+  const o = { check: "bench.add-captions", tool: "add-captions", metric: "phrase_edge_ms.clean" };
   const family = [{ unit: "ms", rel: 2, gate: "noise", why: "family" }];
   assert.equal(compareScores([rec(A, 171, o)], [rec(B, 200, o)], { budgets: family, noise }).rows[0].status, "regressed");
   // Without the table, the family budget is all there is.
@@ -177,9 +177,9 @@ test("cli: noise build, show, compare --noise and --no-noise", async () => {
   assert.equal(built.code, 0, built.err);
   assert.match(built.out, /1 keys have 5\+ repeats/);
   const t = loadNoise(file);
-  assert.equal(t.entries["bench.ocr|extract|repeat_ms|m5"].sigma, 7.413);
-  const shown = await capture(["noise", "show", "bench.ocr*", "--file", file]);
-  assert.match(shown.out, /bench\.ocr\|extract\|repeat_ms\|m5\s+5\s+400\s+7\.41/);
+  assert.equal(t.entries["bench.transcribe|transcribe|repeat_ms|m5"].sigma, 7.413);
+  const shown = await capture(["noise", "show", "bench.transcribe*", "--file", file]);
+  assert.match(shown.out, /bench\.transcribe\|transcribe\|repeat_ms\|m5\s+5\s+400\s+7\.41/);
   // With a budgets file that allows nothing, only the stored noise can keep +30 ms.
   const budgets = join(dir, "b.mjs");
   writeFileSync(budgets, 'export const BUDGETS = [{ gate: "default", why: "none" }];\n');
@@ -214,10 +214,9 @@ test("repeat runner: refuses a dirty tree, records each repeat and saves them", 
 });
 
 test("bench --repeat rejects a bad count before starting a browser", () => {
-  const r = spawnSync(process.execPath, ["scripts/bench/run.mjs", "--run", "ocr", "--repeat", "0"], { encoding: "utf8" });
-  assert.equal(r.status, 1);
-  assert.match(r.stdout, /--repeat N/);
-  assert.ok(!existsSync("dist/bench-0"));
+  const r = spawnSync(process.execPath, ["scripts/bench/run.mjs", "--run", "upscale", "--repeat", "0"], { encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--repeat takes a whole number from 1 to 20\.$/m);
 });
 
 // Keeps it honest: runs against whatever TOOL_METRICS and the release gate require right now.
@@ -291,12 +290,12 @@ test("parity noise requires every total even without per-run metadata", async ()
 test("a fully skipped QA run contributes neither duration nor skip count to measured repeats", () => {
   const records = [];
   for (let i = 0; i < 5; i++) {
-    const group = { check: "qa.e2e-data", tool: null, i };
+    const group = { check: "qa.e2e-audio", tool: null, i };
     records.push(rec(A, i ? 1 : null, { ...group, metric: "passed", unit: "count", better: "higher" }),
       rec(A, i ? 0 : 1, { ...group, metric: "skipped", unit: "count", better: "none" }),
       rec(A, 100, { ...group, metric: "duration_ms" }));
-    records.push(rec(A, 1, { ...group, tool: "spreadsheet", metric: "passed", unit: "count", better: "higher" }));
+    records.push(rec(A, 1, { ...group, tool: "transcribe", metric: "passed", unit: "count", better: "higher" }));
   }
   const entries = Object.values(buildEntries(records));
-  assert.deepEqual(entries.map(e => [e.tool, e.n]), [["spreadsheet", 5]]);
+  assert.deepEqual(entries.map(e => [e.tool, e.n]), [["transcribe", 5]]);
 });

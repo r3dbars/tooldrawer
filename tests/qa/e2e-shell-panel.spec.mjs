@@ -1,5 +1,5 @@
 import { capture, ticketOf } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { test, expect, rpc, localMedia } from "./fixture.mjs";

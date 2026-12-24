@@ -1,0 +1,565 @@
+/* Identify Speakers. Scoped to .studio .is-root, light + dark, 320px to desktop + chat. */
+.studio .is-root {
+  --is-gold: var(--gold, light-dark(#a77a08, #f5cc58));
+  --is-gold-tint: light-dark(rgba(167, 122, 8, 0.12), rgba(245, 204, 88, 0.16));
+  --is-surface: var(--card, light-dark(#ffffff, #1b1a22));
+  --is-surface-2: var(--card-2, light-dark(#f5f4f8, #24222e));
+  --is-border: var(--line, light-dark(rgba(21, 16, 42, 0.11), rgba(255, 255, 255, 0.12)));
+  --is-border-strong: var(--line-strong, light-dark(rgba(21, 16, 42, 0.2), rgba(255, 255, 255, 0.22)));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  border-radius: 16px;
+  transition: outline-color 0.14s ease;
+}
+
+.studio .is-root.is-drop-transcript {
+  outline: 2px dashed var(--purple, #6d3ff3);
+  outline-offset: 4px;
+}
+
+/* ---- Player + color-coded speaker lane timeline ---- */
+.studio .is-player-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--is-surface);
+  border: 1px solid var(--is-border);
+  min-width: 0;
+}
+
+.studio .is-lanes-wrap {
+  --is-lane-label-w: 84px;
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 8px 8px 8px 0;
+  border-radius: 12px;
+  background: var(--is-surface-2);
+  border: 1px solid var(--is-border);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.studio .is-lane {
+  display: grid;
+  grid-template-columns: var(--is-lane-label-w, 84px) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  width: 100%;
+  min-width: 0;
+}
+
+.studio .is-lane-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px 0 8px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--soft);
+  font: 600 11px/1.2 var(--sans);
+}
+
+.studio .is-lane-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--spk-color, #0072B2);
+  flex: none;
+}
+
+.studio .is-lane-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio .is-lane-track {
+  position: relative;
+  height: 22px;
+  width: 100%;
+  min-width: 0;
+}
+
+.studio .is-lane-block {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  min-width: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--spk-color, #0072B2);
+  opacity: 0.84;
+  cursor: pointer;
+  transition: opacity 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+}
+
+.studio .is-lane-block:hover {
+  opacity: 1;
+}
+
+.studio .is-lane-block.is-overlap {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    rgba(255, 255, 255, 0.28) 4px,
+    rgba(255, 255, 255, 0.28) 7px
+  );
+}
+
+.studio .is-lane-block.is-active {
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--is-surface), 0 0 0 3.5px var(--is-gold);
+  z-index: 2;
+}
+
+.studio .is-lane-needle-track {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--is-lane-label-w, 84px) + 6px);
+  right: 8px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.studio .is-lane-needle {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.studio .is-lane-needle i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: var(--is-gold);
+  box-shadow: 0 0 0 1px var(--is-surface);
+}
+
+.studio .is-player-card .playback {
+  gap: 8px;
+}
+
+/* ---- Speaker chips bar ---- */
+.studio .is-speakers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio .is-chip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 10px 10px 9px;
+  border-radius: 14px;
+  background: var(--is-surface);
+  border: 1px solid var(--is-border);
+  min-width: 0;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.studio .is-chip.is-speaking {
+  border-color: var(--is-gold);
+  box-shadow: 0 0 0 1px var(--is-gold-tint);
+}
+
+.studio .is-chip-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--spk-color, #0072B2);
+  flex: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--spk-color, #0072B2) 22%, transparent);
+}
+
+.studio .is-chip-name {
+  min-width: 0;
+  width: 100%;
+  height: 32px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: 620 14px/1.2 var(--sans);
+  letter-spacing: -0.01em;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.studio .is-chip-name:hover {
+  background: var(--is-surface-2);
+  border-color: var(--is-border);
+}
+
+.studio .is-chip-name:focus {
+  background: var(--field, var(--is-surface-2));
+  border-color: var(--purple, #6d3ff3);
+}
+
+.studio .is-chip-name:focus-visible {
+  outline: 2px solid var(--purple, #6d3ff3);
+  outline-offset: 2px;
+}
+
+.studio .is-chip-sample {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--is-border-strong);
+  background: var(--is-surface-2);
+  color: var(--text);
+  font: 600 13px/1 var(--sans);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.studio .is-chip-sample:hover {
+  border-color: var(--spk-color, var(--purple));
+  color: var(--spk-color, var(--purple));
+}
+
+.studio .is-chip-sample[aria-pressed="true"] {
+  background: var(--is-gold-tint);
+  border-color: var(--is-gold);
+  color: var(--is-gold);
+}
+
+.studio .is-chip-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  min-width: 0;
+}
+
+.studio .is-chip-stats {
+  font: 500 12px/1.2 var(--mono);
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.studio .is-chip-merge {
+  appearance: none;
+  max-width: 130px;
+  height: 28px;
+  padding: 0 22px 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--is-border);
+  background:
+    var(--is-surface-2)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E")
+    right 6px center / 10px 10px no-repeat;
+  color: var(--soft);
+  font: 500 12px/1 var(--sans);
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.studio .is-chip-merge:hover {
+  border-color: var(--is-border-strong);
+  color: var(--text);
+}
+
+/* ---- Summary & Transcript Toolbar ---- */
+.studio .is-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio .is-summary {
+  font: 520 13px/1.3 var(--sans);
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio .is-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio .is-attach-btn,
+.studio .is-undo-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.studio .is-inline-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--is-surface-2);
+  border: 1px solid var(--is-border);
+  font: 500 13px/1.4 var(--sans);
+  color: var(--soft);
+}
+
+/* ---- Clickable Turn List ---- */
+.studio .is-turns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-height: clamp(220px, 46vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--is-border-strong) transparent;
+}
+
+body:not(.standalone) .studio .is-turns {
+  max-height: min(calc(var(--panel-height) * 0.42), 340px);
+}
+
+.studio .is-turn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 10px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--is-surface);
+  border: 1px solid var(--is-border);
+  border-left: 3px solid var(--spk-color, var(--is-border-strong));
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  min-width: 0;
+}
+
+.studio .is-turn:hover {
+  background: var(--is-surface-2);
+}
+
+.studio .is-turn.is-active {
+  background: var(--is-gold-tint);
+  border-color: var(--is-gold);
+  border-left-color: var(--is-gold);
+}
+
+.studio .is-turn-badge {
+  appearance: none;
+  max-width: 140px;
+  height: 30px;
+  padding: 0 22px 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--spk-color, #6b7280) 40%, var(--is-border));
+  background:
+    color-mix(in srgb, var(--spk-color, #6b7280) 14%, var(--is-surface))
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E")
+    right 7px center / 10px 10px no-repeat;
+  color: var(--text);
+  font: 600 12.5px/1 var(--sans);
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.studio .is-turn-content {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
+.studio .is-turn-play {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  margin: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.studio .is-turn-play:hover .is-turn-time {
+  text-decoration: underline;
+}
+
+.studio .is-turn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.studio .is-turn-time {
+  font: 550 13px/1.2 var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio .is-turn-dur {
+  font: 500 12px/1.2 var(--mono);
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio .is-overlap-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--is-gold-tint);
+  color: var(--is-gold);
+  font: 600 11px/1 var(--sans);
+  letter-spacing: 0.01em;
+}
+
+.studio .is-turn-text {
+  margin: 0;
+  font: 430 14px/1.45 var(--sans);
+  color: var(--soft);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.studio .is-empty {
+  padding: 16px 14px;
+  border-radius: 14px;
+  background: var(--is-surface-2);
+  border: 1px solid var(--is-border);
+  color: var(--soft);
+  font: 500 14px/1.45 var(--sans);
+  text-align: center;
+}
+
+/* ---- Export bar ---- */
+.studio .is-exports {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio .is-exports .studio-btn {
+  min-height: 44px;
+}
+
+/* ---- Touch & mobile targets (>= 44px, 16px inputs to prevent iOS Safari zoom) ---- */
+@media (max-width: 640px), (pointer: coarse) {
+  .studio .is-lane {
+    min-height: 44px;
+  }
+
+  .studio .is-lane-track {
+    height: 44px;
+  }
+
+  .studio .is-lane-block {
+    top: 4px;
+    bottom: 4px;
+  }
+
+  .studio .is-chip-name {
+    min-height: 44px;
+    height: auto;
+    font-size: 16px;
+  }
+
+  .studio .is-chip-sample {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .studio .is-chip-merge {
+    min-height: 44px;
+    height: auto;
+    max-width: 170px;
+    font-size: 16px;
+  }
+
+  .studio .is-attach-btn,
+  .studio .is-undo-btn {
+    min-height: 44px;
+  }
+
+  .studio .is-turn-badge {
+    min-height: 44px;
+    height: auto;
+    max-width: 180px;
+    font-size: 16px;
+  }
+
+  .studio .is-turn-play {
+    min-height: 44px;
+  }
+}
+
+/* ---- Narrow mobile (320px) refinements ---- */
+@media (max-width: 440px) {
+  .studio .is-player-card {
+    padding: 10px;
+  }
+
+  .studio .is-lanes-wrap {
+    --is-lane-label-w: 66px;
+  }
+
+  .studio .is-speakers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .studio .is-turn {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .studio .is-turn-badge {
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .studio .is-exports .studio-btn {
+    flex: 1 1 auto;
+    min-width: 96px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio .is-lane-block,
+  .studio .is-chip,
+  .studio .is-chip-name,
+  .studio .is-chip-sample,
+  .studio .is-turn {
+    transition: none;
+  }
+}

@@ -41,10 +41,6 @@ export function formatEntry(e) {
   return ((Number(e.t) || 0) / 1000).toFixed(1).padStart(7) + "s " + (e.sent ? "sent " : "local") + " " + label(e.event) + " " + label(e.action) + (fields ? " " + fields : "");
 }
 
-export function formatSummary(s) {
-  return Object.entries(s || {}).filter(([, v]) => v !== undefined).map(([k, v]) => k + ": " + v).join("\n");
-}
-
 // Summary values come from metrics.js itself (build constant, user-agent
 // classes, enums). Keep them short and printable anyway.
 const plain = v => (v === undefined || v === null || v === "" ? undefined : String(v).replace(/[^\x20-\x7e]/g, "").slice(0, 40) || undefined);

@@ -1,0 +1,26 @@
+{
+  "scnet": {
+    "revision": "03ed13573ff7657544aa54579d497eaea0b592e5",
+    "repo": "rostrumstudios/scnet",
+    "files": {
+      "scnet.onnx": {
+        "bytes": 42769577,
+        "parts": [
+          "kRCQ02HBlhAwILcZ5G2YcWo5O9+jHtJGCNsLSLNaxsw=",
+          "0UT7fwaZ/otcKqTA4ftApwQZV9QpfW4zfHSYfgsk4Lc=",
+          "80pKw7DvZBnJm7iPoZB7xHJwumYKRAM1DOCrIMnutag=",
+          "l0Uvds3XChYh95X0aBVWZ7MlWTZ6Mrr4d1HwEc2itNo=",
+          "vOnjzHoa4R8vH/xhzF/edfecaeBzgsk6ejDVTd+w3Sw=",
+          "CBUsfgsqeEuSHNSN0UfsvnoxRXjtDJbRQQ9K0LnRf3U=",
+          "dK6H12Q6J94CbIyQ6m9Vs1GczA8uLh8ixogQmDRx3pY=",
+          "MZOmjqkSD0T9u7/h2hr+fQysGJMcLULaWuRYAlcZlDM=",
+          "rB0YnkQBU1TqhPycYCnX2gXtmBU9M5amXkm9YxYwhpY=",
+          "42SA+J2+mB7hQOUs5qM9XBQ64R50O9N89Dd/RG+atgo=",
+          "UH8qvDte10jw3sulQy8m+uIczcz3hiylBPGvi8o6DhY="
+        ],
+        "sha256": "926c27fe5cf1b16913e1232ca00c94a7c318ef70dad815d48a164e0f86c8957b",
+        "gzip": 39298659
+      }
+    }
+  }
+}

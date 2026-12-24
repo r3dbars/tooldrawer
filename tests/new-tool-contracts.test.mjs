@@ -1,0 +1,304 @@
+// Contract and sequential-addition tests for scripts/new-tool.mjs.
+// Uses isolated disposable fixtures so the working checkout is never modified.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { starterWebp } from "../scripts/new-tool/art.mjs";
+import { preflightTool } from "../scripts/new-tool/preflight.mjs";
+
+const REPO = fileURLToPath(new URL("..", import.meta.url));
+const SCRIPT = join(REPO, "scripts/new-tool.mjs");
+const HAS_BUILD = existsSync(join(REPO, "src/worker/html.generated.js"));
+
+function makeDisposableRepo(t) {
+  const dir = mkdtempSync(join(tmpdir(), "td-gen-contracts-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  // Copy the live working tree (tracked files + current edits, excluding heavy/ignored folders).
+  const tracked = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO, encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean);
+  for (const rel of tracked) {
+    const src = join(REPO, rel);
+    if (!existsSync(src)) continue;
+    cpSync(src, join(dir, rel), { recursive: true });
+  }
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  execFileSync("git", ["commit", "-q", "-m", "fixture"], { cwd: dir });
+
+  // Copy built artifacts when present so worker/snapshot tests run offline without rebuilding.
+  for (const rel of ["src/worker/html.generated.js", "dist"]) {
+    if (existsSync(join(REPO, rel))) cpSync(join(REPO, rel), join(dir, rel), { recursive: true });
+  }
+  cpSync(join(REPO, "public"), join(dir, "public"), { recursive: true, force: false });
+  for (const mods of ["node_modules", "packages/tooldrawer/node_modules"]) {
+    if (existsSync(join(REPO, mods))) symlinkSync(join(REPO, mods), join(dir, mods), "dir");
+  }
+  return dir;
+}
+
+function runNode(cwd, args, env = {}) {
+  const childEnv = { ...process.env, ...env };
+  delete childEnv.NODE_TEST_CONTEXT;
+  const r = spawnSync(process.execPath, args, {
+    cwd,
+    encoding: "utf8",
+    env: childEnv,
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  return { ...r, out: (r.stdout || "") + (r.stderr || "") };
+}
+
+test("starterWebp encodes distinct, valid, sharp-decodable 360x360 transparent VP8X WebPs", async () => {
+  const sharp = createRequire(new URL("../packages/tooldrawer/package.json", import.meta.url))("sharp");
+  const hashes = new Set();
+  for (const id of ["alpha-tool", "beta-tool", "gamma-tool", "delta-tool", "epsilon-tool"]) {
+    const buf = starterWebp({ id, title: id, category: "Audio" });
+    assert.equal(buf.toString("ascii", 0, 4), "RIFF", id);
+    assert.equal(buf.toString("ascii", 8, 12), "WEBP", id);
+    assert.equal(buf.toString("ascii", 12, 16), "VP8X", id);
+    assert.equal(buf.readUIntLE(24, 3) + 1, 360, id);
+    assert.equal(buf.readUIntLE(27, 3) + 1, 360, id);
+    assert.ok(buf.length < 32 * 1024, `${id} too large: ${buf.length}`);
+    const hash = createHash("sha256").update(buf).digest("hex");
+    assert.equal(hashes.has(hash), false, `${id} collided`);
+    hashes.add(hash);
+
+    const { data, info } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height, info.channels, info.hasAlpha], [360, 360, 4, true]);
+    assert.equal(data[3], 0, "corner pixel must stay transparent");
+  }
+});
+
+test("raw placeholder generation never auto-passes gates and --preflight names every blocker", async (t) => {
+  const dir = makeDisposableRepo(t);
+  const made = runNode(dir, [
+    SCRIPT, "sample-tool",
+    "--title", "Sample Tool",
+    "--does", "Convert local notes into a clean outline and save a TXT copy.",
+    "--accepts", "text",
+    "--root", dir,
+  ]);
+  assert.equal(made.status, 0, made.out);
+
+  // Art contract passes immediately on starter output.
+  assert.equal(runNode(dir, ["--test", "tests/tool-icons.test.mjs"]).status, 0);
+
+  // Placeholders must still fail facts, catalog (TODO size), quality (todo: true), search-model and snapshot.
+  assert.notEqual(runNode(dir, ["--test", "tests/tool-facts.test.mjs"]).status, 0);
+  assert.notEqual(runNode(dir, ["--test", "tests/catalog.test.mjs"]).status, 0);
+  const qual0 = runNode(dir, ["--test", "tests/tool-quality.test.mjs"]);
+  assert.notEqual(qual0.status, 0, "tool-quality must fail on raw placeholder:\n" + qual0.out);
+  assert.notEqual(runNode(dir, ["scripts/build-search-model.mjs", "--check"]).status, 0);
+  if (HAS_BUILD) assert.notEqual(runNode(dir, ["--test", "tests/mcp-snapshot.test.mjs"]).status, 0);
+
+  // Actionable preflight exits 1 with structured JSON detailing every blocker and human action.
+  const pf = runNode(dir, [SCRIPT, "sample-tool", "--preflight", "--json", "--root", dir]);
+  assert.equal(pf.status, 1, pf.out);
+  const report = JSON.parse(pf.stdout);
+  const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]));
+  assert.equal(byId.art.status, "action_required");
+  assert.equal(byId.catalog.status, "blocked");
+  assert.equal(byId.facts.status, "blocked");
+  assert.equal(byId.quality.status, "blocked");
+  assert.equal(byId.discovery.status, "blocked");
+  assert.equal(byId.snapshot.status, "blocked");
+  assert.equal(byId.implementation.status, "action_required");
+  assert.ok(byId.facts.details.some((d) => /LICENSES/.test(d.message)));
+  assert.ok(byId.facts.details.some((d) => /TODO/.test(d.message)));
+  assert.ok(byId.quality.details.some((d) => /todo: true/.test(d.message)));
+});
+
+test("preflight catches examplePrompt hijack, tool-names alias collision and boundary rule conflicts", async (t) => {
+  const dir = makeDisposableRepo(t);
+  // 1) Example prompt hijacked by clean-audio ("room echo").
+  assert.equal(runNode(dir, [
+    SCRIPT, "dampen-reverb",
+    "--title", "Dampen Reverb",
+    "--does", "Reduce room reverb in speech recordings and save a dry WAV.",
+    "--accepts", "audio",
+    "--example", "Remove the room echo from my podcast recording",
+    "--license", "MIT",
+    "--no-download",
+    "--root", dir,
+  ]).status, 0);
+  const pf1 = await preflightTool(dir, "dampen-reverb");
+  const cat1 = pf1.checks.find((c) => c.id === "catalog");
+  assert.equal(cat1.status, "blocked");
+  assert.ok(cat1.details.some((d) => d.message.includes("routed to \"clean-audio\"")), JSON.stringify(cat1.details));
+
+  // 2) Alias collision with OTHER_NAMES ("crop video" -> reframe-video).
+  assert.equal(runNode(dir, [
+    SCRIPT, "crop-video",
+    "--title", "Crop Video",
+    "--does", "Trim edges of a local clip and save an MP4 copy.",
+    "--accepts", "video",
+    "--license", "MIT",
+    "--no-download",
+    "--root", dir,
+  ]).status, 0);
+  const pf2 = await preflightTool(dir, "crop-video");
+  const cat2 = pf2.checks.find((c) => c.id === "catalog");
+  assert.equal(cat2.status, "blocked");
+  assert.ok(cat2.details.some((d) => d.message.includes("OTHER_NAMES")), JSON.stringify(cat2.details));
+
+  // 3) Stale negative boundary rule conflict ("compress pdf").
+  assert.equal(runNode(dir, [
+    SCRIPT, "compress-pdf",
+    "--title", "Compress PDF",
+    "--does", "Shrink a PDF file locally and save a smaller copy.",
+    "--accepts", "pdf",
+    "--example", "Compress my PDF file so it is smaller",
+    "--license", "MIT",
+    "--no-download",
+    "--root", dir,
+  ]).status, 0);
+  const pf3 = await preflightTool(dir, "compress-pdf");
+  const disc3 = pf3.checks.find((c) => c.id === "discovery");
+  assert.equal(disc3.status, "blocked");
+  assert.ok(disc3.details.some((d) => /boundary rule/i.test(d.message)), JSON.stringify(disc3.details));
+
+  // 4) Title-word collision with existing tool query ("Turn Scans Upright" vs "turn text into speech").
+  const dir4 = makeDisposableRepo(t);
+  assert.equal(runNode(dir4, [
+    SCRIPT, "turn-scans",
+    "--title", "Turn Scans Upright",
+    "--does", "Turn sideways scanned pages upright and save a clean PNG.",
+    "--accepts", "image",
+    "--keywords", "turn scans upright rotate sideways",
+    "--example", "Turn my sideways scanned document upright",
+    "--license", "Apache-2.0",
+    "--no-download",
+    "--root", dir4,
+  ]).status, 0);
+  const pf4 = await preflightTool(dir4, "turn-scans");
+  const cat4 = pf4.checks.find((c) => c.id === "catalog");
+  assert.equal(cat4.status, "blocked");
+  assert.ok(cat4.details.some((d) => d.message.includes('Title/keywords collide with "voice"')), JSON.stringify(cat4.details));
+});
+
+test("sequential tool 12, 13 and 14 additions satisfy catalog, art, facts, grade, discovery and snapshot contracts while keeping quality gated", { skip: !HAS_BUILD && "run npm run build:ui first" }, async (t) => {
+  const dir = makeDisposableRepo(t);
+  const trackedFiles = [
+    "AGENTS.md", "scripts/check-fast.mjs", "src/tools/drawers.js", "src/tools/model-storage.js",
+    "src/ui/model-note.js", "src/tools/studio.js", "src/tools/examples.js", "src/guides.js",
+    "src/examples.js", "src/worker/mcp.js", "src/worker/event-schema.js",
+    "scripts/bench/tool-metrics.mjs", "tests/catalog.test.mjs", "tests/mcp-smoke.mjs",
+    "tests/mcp-client.mjs", "tests/model-bench.test.mjs", "tests/qa/embedded.spec.mjs",
+  ];
+  const before = Object.fromEntries(trackedFiles.map((f) => [f, readFileSync(join(dir, f), "utf8")]));
+
+  const batch = [
+    [
+      "redact-plates",
+      "--title", "Redact Plates",
+      "--does", "Blur license plates in dashcam footage and save a masked MP4 copy.",
+      "--accepts", "video",
+      "--model", "PlateBlur-Tiny",
+      "--license", "MIT",
+      "--download-mb", "19",
+      "--repo", "example/plateblur-tiny",
+      "--keywords", "license plate dashcam privacy blur mask plates",
+      "--example", "Redact license plates in my dashcam footage",
+      "--when", "masking license plates in dashcam clips",
+      "--for-other", "cutting spoken filler words",
+      "--related", "edit-video",
+    ],
+    [
+      "palette-swatch",
+      "--title", "Palette Swatch",
+      "--does", "Extract dominant hex swatches from a picture and save a CSS palette copy.",
+      "--accepts", "image",
+      "--model", "KMeans-Local",
+      "--license", "MIT",
+      "--no-download",
+      "--keywords", "palette swatch hex dominant colors css theme",
+      "--example", "Extract a hex color palette swatch from my brand poster",
+      "--when", "pulling hex color palettes from artwork",
+      "--for-other", "removing photo backgrounds",
+      "--related", "cutout",
+    ],
+    [
+      "markdown-outline",
+      "--title", "Markdown Outline",
+      "--does", "Build a linked table of contents from a Markdown file and save a TXT copy.",
+      "--accepts", "text",
+      "--text",
+      "--model", "Outline-Rules",
+      "--license", "Apache 2.0",
+      "--download-mb", "4",
+      "--repo", "example/outline-rules",
+      "--keywords", "markdown outline toc table contents headings links",
+      "--example", "Build a Markdown outline table of contents from my handbook",
+      "--when", "generating Markdown heading outlines",
+      "--for-other", "transcribing spoken recordings",
+      "--related", "transcribe",
+    ],
+  ];
+
+  for (const args of batch) {
+    const res = runNode(dir, [SCRIPT, ...args, "--root", dir]);
+    assert.equal(res.status, 0, res.out);
+  }
+
+  // Rebuild search model for the 3 newly generated discovery sets.
+  const smBuild = runNode(dir, ["scripts/build-search-model.mjs"]);
+  assert.equal(smBuild.status, 0, smBuild.out);
+
+  // Verify every non-human-gated contract passes at N=14!
+  for (const [label, args] of [
+    ["catalog", ["--test", "tests/catalog.test.mjs"]],
+    ["tool-icons", ["--test", "tests/tool-icons.test.mjs"]],
+    ["tool-facts", ["--test", "tests/tool-facts.test.mjs"]],
+    ["model-note", ["--test", "tests/model-note.test.mjs"]],
+    ["model-bench", ["--test", "tests/model-bench.test.mjs"]],
+    ["tool-grade", ["--test", "tests/tool-grade.test.mjs"]],
+    ["mcp-tool-quality", ["--test", "tests/mcp-tool-quality.test.mjs"]],
+    ["search-model-check", ["scripts/build-search-model.mjs", "--check"]],
+    ["discovery-queries", ["tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries", "--no-scores"]],
+    ["navigation", ["--test", "tests/navigation.test.mjs"]],
+  ]) {
+    const r = runNode(dir, args);
+    assert.equal(r.status, 0, `${label} failed:\n${r.out}`);
+  }
+
+  // Quality gate MUST still block (todo: true is never auto-passed).
+  const qual = runNode(dir, ["--test", "tests/tool-quality.test.mjs"]);
+  assert.notEqual(qual.status, 0, "tool-quality must stay blocked until real benchmark metrics exist:\n" + qual.out);
+
+  // Snapshot gate MUST fail until explicit UPDATE_MCP_SNAPSHOT=1, then pass cleanly.
+  assert.notEqual(runNode(dir, ["--test", "tests/mcp-snapshot.test.mjs"]).status, 0);
+  const snapUpd = runNode(dir, ["--test", "tests/mcp-snapshot.test.mjs"], { UPDATE_MCP_SNAPSHOT: "1" });
+  assert.equal(snapUpd.status, 0, snapUpd.out);
+  const snapCheck = runNode(dir, ["--test", "tests/mcp-snapshot.test.mjs"]);
+  assert.equal(snapCheck.status, 0, snapCheck.out);
+
+  // Preflight reports ONLY quality blocked; catalog/facts/snapshot pass and mcp_grade has zero blockers
+  // (at N=14 it rightly emits only the approaching 16.5 KB flat-list budget advisory).
+  const pf = await preflightTool(dir, "redact-plates");
+  const byId = Object.fromEntries(pf.checks.map((c) => [c.id, c]));
+  assert.equal(byId.catalog.status, "pass", JSON.stringify(byId.catalog));
+  assert.notEqual(byId.mcp_grade.status, "blocked", JSON.stringify(byId.mcp_grade));
+  assert.equal(byId.snapshot.status, "pass", JSON.stringify(byId.snapshot));
+  assert.equal(byId.quality.status, "blocked", JSON.stringify(byId.quality));
+
+  // Reverse removal in mixed order restores every tracked file byte for byte.
+  for (const id of ["palette-swatch", "redact-plates", "markdown-outline"]) {
+    const rm = runNode(dir, [SCRIPT, id, "--remove", "--root", dir]);
+    assert.equal(rm.status, 0, rm.out);
+    for (const rel of [`src/tools/${id}.js`, `public/art/${id}.webp`, `public/art/tools/${id}.svg`]) {
+      assert.equal(existsSync(join(dir, rel)), false, `${rel} should be removed`);
+    }
+  }
+  for (const f of trackedFiles) {
+    assert.equal(readFileSync(join(dir, f), "utf8"), before[f], `${f} not restored byte-for-byte`);
+  }
+});

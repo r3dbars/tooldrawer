@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
-import { getCacheDir } from "./assets.mjs";
+import { getCacheDir } from "./cache-dir.mjs";
 import { errorCode } from "./reasons.mjs";
 import { FALLBACK_REASONS } from "../shared/fallback.js";
 import { modelIdentity } from "./model-identity.mjs";
@@ -147,7 +147,7 @@ export async function download(fn, args) {
   stats.attempts++;
   try {
     const result = await fn(...args);
-    stats.bytes += result.bytes.length;
+    stats.bytes += result.transfer?.wireBytes ?? result.bytes.length;
     return result;
   } finally {
     stats.download_ms += Math.round(performance.now() - start);

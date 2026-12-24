@@ -14,7 +14,7 @@
 .hd .in{z-index:1}
 
 .hd #drawer{
-  position:absolute;left:0;right:0;bottom:100%;display:block;height:min(var(--tall) + 2*var(--cell),100svh - 100%);margin:0;
+  position:absolute;left:0;right:0;bottom:100%;display:block;--catalog-height:48px;height:min(var(--tall) + var(--catalog-height) + 2*var(--cell),100svh - 100%);margin:0;
   overflow:hidden auto;scrollbar-width:none;background:var(--bg);color:var(--ink);touch-action:pan-y;
 }
 #drawer::-webkit-scrollbar{display:none}
@@ -37,6 +37,12 @@
   font-size:clamp(15px,1.040vw,24px);line-height:1.130;font-weight:560;letter-spacing:-.02em;
 }
 #drawer a:focus-visible{z-index:3;outline-color:#fff;outline-offset:calc(-4*var(--cell));border-radius:12px}
+#drawer a.catalog{
+  height:var(--catalog-height);min-height:44px;width:100%;border-radius:0;translate:none;box-shadow:none;flex-direction:row;align-items:center;justify-content:center;gap:8px;
+  padding:0;background:var(--panel2);z-index:2;outline-offset:-4px;
+}
+#drawer a.catalog svg{width:18px;height:18px}
+#drawer a.catalog:hover{text-decoration:underline}
 #drawer span{max-width:7.600em;text-wrap:balance}
 #drawer b{font-weight:inherit}
 #drawer small{
@@ -130,9 +136,14 @@ html:not(.js) :is(#shade,#card,#pull,#snd){display:none}
 @media(max-width:999px){.hd{--cols:4}}
 @media(max-width:699px){
   .hd nav{gap:24px}
-  .ft .in{align-items:stretch;padding-block:26px max(22px,env(safe-area-inset-bottom))}
+  .ft .in{align-items:stretch;padding-top:26px}
   .ft nav{display:grid;grid-template-columns:1fr 1fr;margin-top:12px}
   .ft nav>:last-child{grid-column:1/-1}
+}
+/* Leave the last links above the browser bar, including on phones held sideways. */
+@media screen and (max-width:699px),screen and (pointer:coarse) and (max-height:520px){
+  html{--footer-space:calc(112px + env(safe-area-inset-bottom));scroll-padding-bottom:var(--footer-space)}
+  .ft .in{padding-bottom:var(--footer-space)}
 }
 /* Nobody who holds a phone or a tablet knows that three of the tools need a computer. The names keep one line. */
 @media(hover:none){

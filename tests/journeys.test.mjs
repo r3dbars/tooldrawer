@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { journeys, TOOL_IDS, METHODS } from "../scripts/analytics/journeys.mjs";
 
-const tools = new Set(["caption", "redact", "voice"]);
-const methods = new Set(["find_tool", "open_tool", "caption", "redact", "read_aloud"]);
+const tools = new Set(["transcribe", "cutout", "voice"]);
+const methods = new Set(["find_tool", "open_tool", "transcribe_audio", "cutout", "read_aloud"]);
 const base = Date.parse("2026-12-01T10:00:00.000Z");
 // The export closes a day later, so a last reply is a finished visit.
 const opts = { tools, methods, minCount: 1, end: base + 24 * 3600 * 1000 };
@@ -27,12 +27,12 @@ const open = (s, t, tool, outcome = "panel_offered", extra = {}) =>
 test("search followed by the top suggestion, another tool or a new search", () => {
   const r = journeys(
     [
-      search("a", 0, "caption"),
-      open("a", 5, "caption"),
-      search("b", 0, "caption"),
-      open("b", 5, "redact"),
-      search("c", 0, "caption"),
-      search("c", 5, "redact"),
+      search("a", 0, "transcribe"),
+      open("a", 5, "transcribe"),
+      search("b", 0, "transcribe"),
+      open("b", 5, "cutout"),
+      search("c", 0, "transcribe"),
+      search("c", 5, "cutout"),
       search("d", 0, null, "no_matches"),
     ],
     opts,
@@ -54,7 +54,7 @@ test("rejection corrected with the same method, switched or failed again", () =>
       bad("a", 0),
       open("a", 3, "voice"),
       bad("b", 0),
-      row("b", 3, { route: "direct", $mcp_tool_name: "caption", outcome: "ok", tool: "caption" }),
+      row("b", 3, { route: "direct", $mcp_tool_name: "transcribe_audio", outcome: "ok", tool: "transcribe" }),
       bad("c", 0),
       bad("c", 3),
     ],
@@ -69,17 +69,17 @@ test("rejection corrected with the same method, switched or failed again", () =>
 });
 
 test("duplicates, gaps, batch ties and malformed rows are not attributed", () => {
-  const first = search("a", 0, "caption");
+  const first = search("a", 0, "transcribe");
   const rows = [
     first,
     { ...first },
-    open("a", 3600, "caption"),
-    search("b", 0, "caption"),
-    open("b", 0, "caption", "panel_offered", { batch: true }),
+    open("a", 3600, "transcribe"),
+    search("b", 0, "transcribe"),
+    open("b", 0, "transcribe", "panel_offered", { batch: true }),
     { event: "$mcp_tool_call", timestamp: "not a date", properties: { $session_id: "x" } },
     { event: "$pageview", timestamp: first.timestamp, properties: { $session_id: "a" } },
     null,
-    row(undefined, 1, { route: "search", outcome: "matches", top_match: "caption" }),
+    row(undefined, 1, { route: "search", outcome: "matches", top_match: "transcribe" }),
   ];
   const r = journeys(rows, opts);
   assert.equal(r.rows.total, 9);
@@ -93,23 +93,23 @@ test("duplicates, gaps, batch ties and malformed rows are not attributed", () =>
 test("multi-tool paths only count continued sessions and fold rare paths", () => {
   const r = journeys(
     [
-      open("a", 0, "caption"),
-      open("a", 5, "caption"),
-      open("a", 9, "redact"),
-      open("b", 0, "caption"),
-      open("b", 4, "redact"),
+      open("a", 0, "transcribe"),
+      open("a", 5, "transcribe"),
+      open("a", 9, "cutout"),
+      open("b", 0, "transcribe"),
+      open("b", 4, "cutout"),
       open("c", 0, "voice", "panel_offered", { session_evidence: "request" }),
-      open("c", 4, "redact", "panel_offered", { session_evidence: "request" }),
+      open("c", 4, "cutout", "panel_offered", { session_evidence: "request" }),
       open("d", 0, "voice"),
       open("d", 4, "voice", "error"),
-      open("d", 8, "caption"),
+      open("d", 8, "transcribe"),
     ],
     { ...opts, minCount: 2 },
   );
   assert.equal(r.sessions.total, 4);
   assert.equal(r.sessions.continued, 3);
   assert.equal(r.sessions.continued_multi_tool, 3);
-  assert.deepEqual(r.paths.top, { "caption > redact": 2 });
+  assert.deepEqual(r.paths.top, { "transcribe > cutout": 2 });
   assert.equal(r.paths.suppressed, 1);
 });
 
@@ -125,8 +125,8 @@ test("output carries no raw ids, text or unlisted values", () => {
         query: secret,
       }),
       row("sess-secret", 2, { route: "open", $mcp_tool_name: secret, outcome: "-32602", tool: secret }),
-      row("sess-secret", 4, { route: "open", $mcp_tool_name: secret, outcome: "ok", tool: "caption" }),
-      open("sess-secret", 6, "redact"),
+      row("sess-secret", 4, { route: "open", $mcp_tool_name: secret, outcome: "ok", tool: "transcribe" }),
+      open("sess-secret", 6, "cutout"),
     ],
     opts,
   );
@@ -153,19 +153,19 @@ test("calls sharing a batch timestamp are ambiguous in any row order", () => {
   const data = [
     // Two parallel searches, then Read Aloud: either reply could explain it.
     search("a", 0, "voice"),
-    ((r) => ({ ...r, properties: { ...r.properties, ...batch } }))(search("a", 0, "caption")),
+    ((r) => ({ ...r, properties: { ...r.properties, ...batch } }))(search("a", 0, "transcribe")),
     voice("a", 5),
     // One search, then a parallel batch that includes Voice.
     search("b", 0, "voice"),
     voice("b", 5, "panel_offered", batch),
-    open("b", 5, "caption", "panel_offered", batch),
+    open("b", 5, "transcribe", "panel_offered", batch),
     // A rejected call answered in the same batch as another call.
     voice("c", 0, "-32602", batch),
     voice("c", 0, "panel_offered", batch),
     voice("c", 7),
     // Parallel opens produce one path label.
-    open("d", 0, "redact", "panel_offered", batch),
-    open("d", 0, "caption", "panel_offered", batch),
+    open("d", 0, "transcribe", "panel_offered", batch),
+    open("d", 0, "cutout", "panel_offered", batch),
   ].map((r, i) => ({ ...r, properties: { ...r.properties, call_id: uuid(i) } }));
   const forward = journeys(data, opts);
   assert.deepEqual(journeys([...data].reverse(), opts), forward);
@@ -175,7 +175,7 @@ test("calls sharing a batch timestamp are ambiguous in any row order", () => {
   assert.equal(forward.searches.took_top + forward.searches.took_other, 0);
   assert.equal(forward.rejections.ambiguous, 1);
   assert.equal(forward.rejections.corrected_same_method, 0);
-  assert.deepEqual(forward.paths.top, { "caption > redact": 1, "caption > voice": 1 });
+  assert.deepEqual(forward.paths.top, { "cutout > transcribe": 1, "transcribe > voice": 1 });
 });
 
 test("a reply near the end of the export stays unresolved", () => {
@@ -185,7 +185,7 @@ test("a reply near the end of the export stays unresolved", () => {
     search("c", 0, "voice"),
     voice("c", 5),
     // The latest row marks the end when no window is given.
-    open("z", 45 * 60, "caption"),
+    open("z", 45 * 60, "transcribe"),
   ];
   const r = journeys(data, { ...opts, end: undefined });
   assert.equal(r.searches.no_follow_up, 1);
@@ -207,7 +207,7 @@ test("a failed Voice pick and a rejected search are attributed, not ambiguous", 
       search("a", 0, "voice"),
       voice("a", 4, "-32602"),
       search("b", 0, "voice"),
-      open("b", 4, "caption", "error"),
+      open("b", 4, "transcribe", "error"),
       search("c", 0, "voice"),
       row("c", 4, { route: "rejected", $mcp_tool_name: "find_tool", outcome: "-32602", tool: "none" }),
       search("d", 0, "voice"),
@@ -234,7 +234,7 @@ test("a rejection is corrected only when the same method reaches the same tool",
       bad("b", 0),
       open("b", 3, "none", "not_found"),
       bad("c", 0),
-      open("c", 3, "caption"),
+      open("c", 3, "transcribe"),
       voice("d", 0, "-32602"),
       voice("d", 3),
       voice("e", 0, "-32602"),

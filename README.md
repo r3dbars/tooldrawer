@@ -54,6 +54,12 @@ Open [Reframe Video](https://tooldrawer.app/reframe-video) in Chrome on a comput
 
 The models are about 23 MB. If you want to cut words as well, start with [Remove Fillers & Pauses](https://tooldrawer.app/edit-video). [Turn a horizontal video vertical](https://tooldrawer.app/horizontal-to-vertical-video) · [What to check and where the models come from](docs/reframe-video.md)
 
+## Search footage, identify speakers and remove music
+
+- [Find Video Moments](https://tooldrawer.app/find-moments) indexes a video locally so you can search scenes by text, drop a reference photo or pull highlights. [Search a video for moments by text or photo](https://tooldrawer.app/find-video-moments)
+- [Identify Speakers](https://tooldrawer.app/identify-speakers) runs local speaker diarization for up to 8 speakers, lets you rename speakers inline and saves JSON, SRT, VTT or TXT. [See who spoke when in a recording](https://tooldrawer.app/who-is-speaking)
+- [Remove Background Music](https://tooldrawer.app/remove-music) separates spoken dialogue from songs and soundtracks locally so you can preview and save Voice only or Music only. [Remove background music and keep the voice](https://tooldrawer.app/remove-background-music)
+
 ## Why I built it
 
 <img align="right" width="182" src="public/art/justin-gpu.webp" alt="Hi, I’m Justin.">
@@ -142,8 +148,11 @@ If your agent needs to read and write files, [connect the local MCP server](llms
 | [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) | `edit_video` |
 | [Add Captions](https://tooldrawer.app/add-captions) | `add_captions` |
 | [Reframe Video](https://tooldrawer.app/reframe-video) | `reframe_video` |
+| [Find Video Moments](https://tooldrawer.app/find-moments) | `find_moments` |
+| [Identify Speakers](https://tooldrawer.app/identify-speakers) | `identify_speakers` |
+| [Remove Background Music](https://tooldrawer.app/remove-music) | `remove_music` |
 
-The hosted server has 8 panels available through 8 tool calls. Two more calls help an assistant find a tool (`find_tool`) or open one by name (`open_tool`).
+The hosted server has 11 panels available through 11 tool calls. Two more calls help an assistant find a tool (`find_tool`) or open one by name (`open_tool`).
 
 [CLI and local MCP names](docs/agent-cli.md) · [Live schemas](https://tooldrawer.app/tools.json) · [Follow a request through the code](docs/architecture.md)
 
@@ -157,7 +166,7 @@ npx -y tooldrawer batch meetings/ --steps transcribe -o transcripts --json
 
 The reply gives counts and a manifest path. The words stay in the files until the agent needs them. Run the same command to resume, or use `run_batch` through local MCP. For a folder of interviews that need shorter pauses and matching subtitles, use `--steps edit-video,transcribe --format srt` with a separate output folder.
 
-[Explore eight agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
+[Explore the agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
 
 [Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)
 

@@ -184,6 +184,27 @@
         "reframe_video"
       ],
       "prompt": "My podcast video shows two people side by side. Can you turn it into a tall 9:16 video with one person above the other?"
+    },
+    {
+      "id": "h-find-moments",
+      "tool": [
+        "find_moments"
+      ],
+      "prompt": "I have a long product demo video on my laptop and need the exact timestamps where someone draws on a whiteboard."
+    },
+    {
+      "id": "h-identify-speakers",
+      "tool": [
+        "identify_speakers"
+      ],
+      "prompt": "I recorded a three-person team meeting and want to know who spoke when so I can separate each person's turns."
+    },
+    {
+      "id": "h-remove-music",
+      "tool": [
+        "remove_music"
+      ],
+      "prompt": "My travel vlog has loud background music playing behind my voiceover. Can you remove the soundtrack and keep my voice?"
     }
   ]
 }

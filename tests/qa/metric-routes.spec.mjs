@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { liveTools as tools, expectLiveRoutes } from "./live-tools.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 test("@telemetry all opted-in website tool routes emit exact valid route events locally", async ({
   page,

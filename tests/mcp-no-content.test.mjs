@@ -202,7 +202,7 @@ test("raw argument values and arbitrary argument keys never leak to the analytic
   assert.equal(events.length, 6);
   assert.deepEqual(events[0].properties.$mcp_input_keys, ["text"]);
   assert.equal(events[0].properties.input_kind, "prefill");
-  assert.equal(events[1].properties.input_kind, "video");
+  assert.equal(events[1].properties.input_kind, "launch");
   assert.equal(events[2].properties.tool, "none");
   assert.equal(events[2].properties.missing_capability, "unknown_tool");
   assert.deepEqual(events[3].properties.$mcp_input_keys, ["tool_id"]);

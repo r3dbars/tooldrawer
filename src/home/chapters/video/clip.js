@@ -3,7 +3,7 @@
 import { THREE, group, mesh } from '../../engine/forms.js';
 import { makeHost } from './host.js';
 import { makePrint, tone, V2 } from './print.js';
-import { COHOST, HOST, LAMP, MIC, SET, TABLE } from './set.js';
+import { COHOST, LAMP, MIC, SET, TABLE } from './set.js';
 import COHOST_ASLEEP from './assets/cohost.webp';
 import LAMP_ON from './assets/lamp.webp';
 import MICROPHONE from './assets/mic.webp';

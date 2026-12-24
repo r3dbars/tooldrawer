@@ -1,3 +1,4 @@
+// Not the npm package kokoro-js. This folder speaks only in cards that cannot compile WebAssembly.
 import { createVoiceRuntime } from "./runtime.js";
 import { synthesize, synthesizeInPage } from "./graph.js";
 import { recordError, wasRecorded } from "./telemetry.js";

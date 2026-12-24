@@ -39,7 +39,7 @@ Object.defineProperty(globalThis, "navigator", {
 const m = await import("../src/ui/metrics.js");
 // Importing the capability module is enough: no watchCapabilities(), no boot.js.
 await import("../src/telemetry/capabilities.js");
-const { stripUnsafeFields, validEvent } = await import("../src/worker/observability.js");
+const { stripUnsafeFields, validEvent } = await import("../src/worker/event-schema.js");
 
 const flush = () => window.dispatchEvent(new Event("pagehide"));
 const sent = () => { flush(); return posts.splice(0); };

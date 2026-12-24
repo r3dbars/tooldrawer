@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "
 import { execFileSync } from "node:child_process";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../args.mjs";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { TOOL_METRICS, PENDING, SHIPPED } from "./tool-metrics.mjs";
 import { benchScores } from "./scores.mjs";
@@ -24,10 +25,10 @@ const END = "<!-- metric-bar:end -->";
 
 // The points of the bar, in the order the report lists them.
 export const POINTS = {
-  listed: "In TOOL_METRICS with a task of its own: not in PENDING, not only `same:` another tool",
+  listed: "In TOOL_METRICS with a task, not in PENDING",
   seeded: "Its reference exists and is seeded: a generator whose cases carry a seed, or JSON with seeds",
   tiers: "At least two tiers measured (case names, or a -hard task), and the tool scores worse on one",
-  gated: "Every task has a SHIPPED adapter in run.mjs and the entry has a numeric threshold, or a justified info",
+  gated: "Every task has a shipped adapter in GROUPS (tool-metrics.mjs) and the entry has a numeric threshold, or a justified info",
   // An import check only: it does not prove the panel and the bench call the module the same way.
   shared: "The bench imports the module the panel imports, and a test names it (SHARED below; imports only)",
   noise: `Every gated key has at least ${MIN_REPEATS} measured repeats in scripts/loop/noise.json`,
@@ -39,8 +40,7 @@ export const INFO_REASONS = {};
 
 // Proof that the bench runs the panel's own code: the module both import, the panel file that
 // imports it, and the test that pins what they share. Every row is checked: the panel imports the
-// module, a bench file imports it (served by run.mjs when the browser loads it), and the test
-// names it. A tool missing here fails `shared`.
+// module, a bench file imports it, and the test names it. A tool missing here fails `shared`.
 const P = (module, panel, test) => ({ module, panel, test });
 const LEGACY = "tests/tool-quality-legacy.test.mjs";
 export const SHARED = {
@@ -53,6 +53,9 @@ export const SHARED = {
     P("src/tools/edit-video/cuts.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs"),
     P("src/tools/edit-video/edits.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs")],
   "reframe-video": [P("src/tools/reframe-video/planner.js", "src/tools/reframe-video.js", "tests/reframe-video-quality.test.mjs")],
+  "find-moments": [P("src/tools/find-moments/core.js", "src/tools/find-moments.js", "tests/find-moments.test.mjs")],
+  "identify-speakers": [P("src/tools/identify-speakers/core.js", "src/tools/identify-speakers.js", "tests/identify-speakers.test.mjs")],
+  "remove-music": [P("src/tools/remove-music/core.js", "src/tools/remove-music.js", "tests/remove-music.test.mjs")],
   cutout: [P("src/tools/inference.js", "src/tools/local-vision.js", LEGACY)],
 };
 
@@ -64,17 +67,8 @@ export const KNOWN_GAPS = {
 
 const COST = new Set(["completed", "first_ms", "repeat_ms", "cold_bytes", "rss_delta_mib"]);
 
-// run.mjs keeps its groups in a script with side effects, so read them from the source.
-export function benchGroups(source = read("scripts/bench/run.mjs")) {
-  const out = {};
-  for (const m of source.matchAll(/^ {2}"?([a-z0-9-]+)"?: \[([^\]\n]*)\],/gm))
-    out[m[1]] = [...m[2].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-  return out;
-}
-
 // References that hold fixed inputs, whatever seed they mention: fixtures.mjs builds the first
-// tasks' inputs (three sentences, one invoice, two mugs, the story sample); the only seed in it is
-// the noise seed.
+// tasks' inputs (three sentences, two mugs, the story sample); the only seed in it is the noise seed.
 const FIXED = new Set(["scripts/bench/fixtures.mjs"]);
 // A reference is seeded when it names a seed: a generator's cases or a JSON file's entries.
 export function seeded(file) {
@@ -147,13 +141,13 @@ function benchFiles() {
 }
 
 // Problems with one shared-module row, as strings. Empty when the panel and the bench share it.
-export function sharedProblems(row, bench = benchFiles().map((f) => [f, read(f)]), run = read("scripts/bench/run.mjs")) {
+export function sharedProblems(row, bench = benchFiles().map((f) => [f, read(f)])) {
   const out = [], name = basename(row.module);
   if (!existsSync(join(ROOT, row.module))) return [row.module + " does not exist"];
   if (!existsSync(join(ROOT, row.panel)) || !importsModule(read(row.panel), row.module)) out.push(`${row.panel} does not import ${name}`);
-  const served = bench.some(([, s]) => s.includes(`from "/${name}"`)) && run.includes(`"${name}"`);
-  const direct = bench.some(([, s]) => s.includes(row.module) || s.includes(`src/tools/${name}"`));
-  if (!served && !direct) out.push(`no bench file imports ${name}`);
+  // The page imports it by address, the runner by path.
+  if (!bench.some(([, s]) => s.includes(`from "/${name}"`) || s.includes(row.module) || s.includes(`src/tools/${name}"`)))
+    out.push(`no bench file imports ${name}`);
   if (!existsSync(join(ROOT, row.test)) || !read(row.test).includes(name.replace(/\.js$/, ""))) out.push(`${row.test} does not name ${name}`);
   return out;
 }
@@ -172,7 +166,7 @@ export function binaryFiles() {
 }
 
 // The audit of one tool: each point's verdict, with the details the report shows.
-export function auditTool(id, { table = loadNoise(), reqs = requirements(), groups = benchGroups(), bench, run } = {}) {
+export function auditTool(id, { table = loadNoise(), reqs = requirements(), bench } = {}) {
   const entry = TOOL_METRICS[id];
   const fails = {}, note = (point, why) => (fails[point] ??= []).push(why);
   const row = { id, tasks: [], tiers: { tiers: [], hard: [], easy: [] }, thresholds: 0, shipped: [], shared: [], noise: null, fails };
@@ -181,7 +175,7 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), grou
     return row;
   }
   if (!entry.tasks?.length) {
-    for (const p of Object.keys(POINTS)) note(p, entry.same ? `only same: ${entry.same}` : "no task");
+    for (const p of Object.keys(POINTS)) note(p, "no task");
     return row;
   }
   row.tasks = entry.tasks;
@@ -193,8 +187,7 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), grou
   for (const task of entry.tasks) {
     const adapter = SHIPPED[task];
     row.shipped.push(adapter ?? "—");
-    if (!adapter) note("gated", task + ": no SHIPPED adapter");
-    else if (!groups[task]?.includes(adapter)) note("gated", `${task}: ${adapter} not in run.mjs groups`);
+    if (!adapter) note("gated", task + ": not in GROUPS");
   }
   const gates = Object.entries(entry.thresholds ?? {}).flatMap(([task, g]) => Object.entries(g).map(([m, t]) => ({ task, m, t })));
   row.thresholds = gates.length;
@@ -209,7 +202,7 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), grou
   const shared = SHARED[id] ?? [];
   row.shared = shared.map((s) => basename(s.module));
   if (!shared.length) note("shared", "no shared-module proof");
-  for (const s of shared) for (const p of sharedProblems(s, bench, run)) note("shared", p);
+  for (const s of shared) for (const p of sharedProblems(s, bench)) note("shared", p);
   const mine = reqs.filter((r) => r.tool === id && r.id.includes("|") && !/\|(completed|first_ms|repeat_ms|cold_bytes|quality)$/.test(r.id));
   const missing = missingNoise(table, mine);
   const ns = Object.values(table.entries).filter((e) => mine.some((r) => r.check === e.check && r.metric === e.metric && e.tool === id)).map((e) => e.n);
@@ -221,9 +214,9 @@ export function auditTool(id, { table = loadNoise(), reqs = requirements(), grou
 }
 
 export function audit() {
-  const table = loadNoise(), reqs = requirements(), groups = benchGroups();
-  const bench = benchFiles().map((f) => [f, read(f)]), run = read("scripts/bench/run.mjs");
-  return TOOL_REGISTRY.map((t) => auditTool(t.id, { table, reqs, groups, bench, run }));
+  const table = loadNoise(), reqs = requirements();
+  const bench = benchFiles().map((f) => [f, read(f)]);
+  return TOOL_REGISTRY.map((t) => auditTool(t.id, { table, reqs, bench }));
 }
 
 const cell = (s) => String(s).replace(/\|/g, "\\|");
@@ -300,7 +293,7 @@ export function freshReport(rows) {
   return lines.join("\n") + "\n";
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta)) {
   const flag = process.argv[2];
   if (flag === "--report") process.stdout.write(report());
   else if (flag === "--write") {

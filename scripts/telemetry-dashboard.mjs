@@ -1,6 +1,8 @@
 // Offline PostHog payloads. This script does not read credentials or write to a project.
 // scripts/posthog-publish.mjs validates and saves them.
-import { pathToFileURL } from "node:url";
+//
+//   node scripts/telemetry-dashboard.mjs   prints them as JSON
+import { isMain, readArgs } from "./args.mjs";
 import { ADOPTION_FILTERS, PARKED_DETAILED, park } from "./posthog-scope.mjs";
 const filter = (key, value, operator = "exact") => ({ type: "event", key, value, operator });
 
@@ -135,5 +137,7 @@ function ttfvTiles() {
   out.at(-1).description += " 0 means the streamed runs had no gap.";
   return out;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   console.log(JSON.stringify({ dashboard, insights }, null, 2));
+}

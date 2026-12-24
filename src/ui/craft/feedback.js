@@ -13,17 +13,10 @@ const handled = [
   ".tx-actions button",
   '[data-panel="voice"] :is(button,summary)',
   ".transport button",
-  "#demo .play",
-  "#demo [aria-label^=Play]",
-  "#demo [aria-label^=Pause]",
   "#tx-recBtn",
   "#tx-play",
-  "#demo .art",
   ".playback button.round",
   "[data-copy]",
-  "[data-copy-prompt]",
-  "[data-copy-on-open]",
-  "[data-snippet]",
 ].join(",");
 
 export function installFeedback(mount) {
@@ -62,7 +55,7 @@ export function installFeedback(mount) {
       if (!control || control.matches(handled) || control.closest('[aria-disabled="true"]')) return;
       if (control.matches("summary")) cue(control.parentElement.open ? "close" : "open");
       else if (control.matches("[data-close]")) cue("close");
-      else if (control.matches('[aria-haspopup=dialog],[data-search],[data-open-add],a[href^="#add"]'))
+      else if (control.matches('[aria-haspopup=dialog],[data-open-add],a[href^="#add"]'))
         cue("open");
       else if (control.matches("[aria-pressed],[role=tab],[data-step]")) cue("select");
       else cue("tap");

@@ -5,9 +5,12 @@
 //   node scripts/build-search-model.mjs          write the model
 //   node scripts/build-search-model.mjs --check  fail if the committed model is stale
 //
-// Only sets in TRAINING_SETS feed the model. Sealed sets never do; see
-// docs/search-measurement.md for which sets are which.
+// Every discovery set feeds the model, so a good score on one does not prove that new requests work.
+// holdout-v3 and adversarial-v2 joined on December 18, 2026, after one scored run. The loop's fixer
+// still cannot read those two (scripts/loop/targets.mjs), so it cannot run this script.
+// docs/search-measurement.md says how each set was used.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isMain, readArgs } from "./args.mjs";
 import { requestFeatures } from "../src/tools/search-terms.js";
 
 export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"];
@@ -55,9 +58,10 @@ export function moduleText(model) {
     "export default " + JSON.stringify(model) + ";\n";
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta)) {
+  const { check } = readArgs(null, import.meta, { check: { type: "boolean" } });
   const text = moduleText(buildModel());
-  if (process.argv.includes("--check")) {
+  if (check) {
     let current = "";
     try { current = readFileSync(OUT, "utf8"); } catch {}
     if (current !== text) {

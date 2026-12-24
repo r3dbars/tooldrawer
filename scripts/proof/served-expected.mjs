@@ -8,12 +8,11 @@
 // the Worker, any other path naming a file in public/ is that file, everything else goes to the
 // Worker. It replays every route /health lists, the versioned bundles, every chunk, every text file
 // in public/, the MCP tools/list and resources/read calls, and every same-origin text path those
-// bodies link to. Prints JSON with each request and the SHA-256 of its normalized body (lib/served.mjs)
-// and writes each text body to <bodies dir>/<index>. Outbound fetches are stubbed: nothing leaves.
+// bodies link to. Prints JSON with each request and the SHA-256 of its body, and writes each text body to <bodies dir>/<index>. Outbound fetches are stubbed: nothing leaves.
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, extname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { sha256, normalize, linkedPaths, chunkPaths } from "./lib/served.mjs";
+import { sha256, linkedPaths, chunkPaths } from "./lib/served.mjs";
 
 const [checkout, origin, release, bodiesDir] = process.argv.slice(2);
 if (!checkout || !origin || !/^[0-9a-f]{40}$/.test(release || "") || !bodiesDir) {
@@ -105,10 +104,9 @@ let status = null;
 for (let i = 0; i < queue.length; i++) {
   const r = queue[i];
   const res = await call(r);
-  const n = normalize(res.bytes);
   const text = res.bytes.toString("utf8");
-  const row = { ...r, status: res.status, bytes: res.bytes.length, sha256: sha256(n.bytes), raw_sha256: sha256(res.bytes), normalized: n.changed };
-  if (!text.includes("\uFFFD")) { row.file = String(i); writeFileSync(join(bodiesDir, String(i)), n.bytes); }
+  const row = { ...r, status: res.status, bytes: res.bytes.length, sha256: sha256(res.bytes) };
+  if (!text.includes("\uFFFD")) { row.file = String(i); writeFileSync(join(bodiesDir, String(i)), res.bytes); }
   requests.push(row);
   if (r.path === "/api/status") status = JSON.parse(text);
   if (res.status !== 200) continue;

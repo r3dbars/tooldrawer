@@ -1,0 +1,12 @@
+[
+  "Run speaker diarization on this meeting audio file.",
+  "Label who is speaking at each moment in this interview wav.",
+  "Separate speaker turns across my four-person roundtable recording.",
+  "Tell me who talks when and for how long in this podcast clip.",
+  "Identify the different voices in this recorded support call.",
+  "Create a speaker timeline showing every turn in debate.mp3.",
+  "Detect every speaker change in my two-person dialogue recording.",
+  "Show which speaker is active at each timestamp in this panel audio.",
+  "Tell the speakers apart in this recorded town hall discussion.",
+  "Measure speaking time per speaker in this team sync recording."
+]

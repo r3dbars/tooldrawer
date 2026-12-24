@@ -39,20 +39,60 @@ test("@site search puts the right tool first in the switcher", async ({ page }) 
   await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "transcribe");
 });
 
-test("@site pressing Enter while search loads uses the final match", async ({ page }) => {
+// Delay one real module by its public export. Let the other finish evaluating
+// before typing so the result does not depend on request timing or chunk hashes.
+async function openDuringLoad(page, delayed) {
   await page.goto("/voice");
   await expect(page.locator("#v-playBtn")).toBeVisible();
-  let release;
-  const ready = new Promise(resolve => { release = resolve; });
+  const gate = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  const loaded = Promise.withResolvers();
   await page.route("**/chunk-*.js", async route => {
-    await ready;
-    await route.continue();
+    const response = await route.fetch();
+    const body = await response.text();
+    const kind = body.includes("rankTools") ? "search" : body.includes("catalogReady") ? "catalog" : null;
+    if (kind === delayed) {
+      held.resolve();
+      await gate.promise;
+    }
+    await route.fulfill({ response });
+    if (kind && kind !== delayed) loaded.resolve(route.request().url());
   });
   await page.locator("#toolSwitch").click();
-  const search = page.locator("#drawerSearch");
+  await held.promise;
+  await page.evaluate(async url => { await import(url); }, await loaded.promise);
+  return { search: page.locator("#drawerSearch"), release: gate.resolve };
+}
+
+for (const delayed of ["search", "catalog"]) {
+  test(`@site pressing Enter while ${delayed} loads uses the final match`, async ({ page }) => {
+    const { search, release } = await openDuringLoad(page, delayed);
+    await search.fill("upscale");
+    await search.press("Enter");
+    await search.fill("transcirbe");
+    if (delayed === "search") {
+      await expect(page.locator("button.dr-item:visible")).toHaveCount(liveTools.length);
+    }
+    await expect(page.locator("#drawerList h3")).toHaveCount(0);
+    await expect(page.locator("button.dr-item.kb")).toHaveCount(0);
+    await search.press("Enter");
+    release();
+    await expect(page).toHaveURL(/\/transcribe$/);
+    await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "transcribe");
+  });
+}
+
+test("@site editing after Enter cancels navigation even when the query is restored", async ({ page }) => {
+  const { search, release } = await openDuringLoad(page, "search");
   await search.fill("transcirbe");
-  await expect(page.locator("button.dr-item:visible")).toHaveCount(liveTools.length);
   await search.press("Enter");
+  await search.fill("upscale");
+  await search.fill("transcirbe");
   release();
+  await expect(page.locator("button.dr-item.kb")).toHaveAttribute("data-tool", "transcribe");
+  await expect(search).toBeFocused();
+  await expect(page).toHaveURL(/\/voice$/);
+  await search.press("Enter");
   await expect(page).toHaveURL(/\/transcribe$/);
+  await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "transcribe");
 });

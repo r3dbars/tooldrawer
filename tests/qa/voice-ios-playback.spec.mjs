@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { capture } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { test, expect, rpc, download, wav, localMedia } from "./fixture.mjs";
 
 // Deterministic mock inference worker that counts synthesis calls without

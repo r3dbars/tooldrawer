@@ -15,7 +15,7 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-Version 0.10.0 includes all eight website tools. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. All three video commands need [Google Chrome](#clean-up-a-video). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
+Version 0.10.0 includes eight website tools; this development build adds `find-moments`, `identify-speakers` and `remove-music` for eleven total. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Captioning and speaker tracking prefer FFmpeg and ffprobe. `find-moments`, `identify-speakers` and `remove-music` run directly in Node.js with ONNX Runtime (and ffmpeg for video or non-WAV audio). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -25,8 +25,11 @@ Version 0.10.0 includes all eight website tools. Check `tooldrawer schema add-ca
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
 | `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
-| `add-captions` | `add_captions` | Cohere Transcribe 2 Nano in Chrome | ~547 MB shared with edit-video |
+| `add-captions` | `add_captions` | Cohere Transcribe 2 Nano locally | ~547 MB shared with edit-video |
 | `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB |
+| `find-moments` | `find_moments` | TinyCLIP-ViT-40M-32 (quantized ONNX) | ~89 MB |
+| `identify-speakers` | `identify_speakers` | Nemotron-3-Diarization (Q4 ONNX) | ~83 MB |
+| `remove-music` | `remove_music` | SCNet (ONNX) | ~43 MB |
 
 WAV works without a separate decoder. Install ffmpeg for other audio formats and for phone recordings saved as mu-law or ADPCM WAV. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
 
@@ -35,6 +38,9 @@ npx -y tooldrawer speak --text-file script.txt -v Heart -o narration.wav
 npx -y tooldrawer clean-audio noisy.wav -o clean.wav
 npx -y tooldrawer cutout product.jpg --bg transparent -o subject.png
 npx -y tooldrawer upscale small.png -o enlarged.png
+tooldrawer find-moments demo.mp4 -q "whiteboard diagram" --top 5 --json
+tooldrawer identify-speakers interview.wav --speakers "Host,Guest" -o speakers.json --json
+tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4 --json
 ```
 
 Use a new output name for each take. Add `--json` for scripts. Read the result on stdout and progress on stderr. `--quiet` hides progress.
@@ -62,6 +68,18 @@ Check the limits in `purpose` too. A matching extension doesn't mean the file is
 
 For a full example of each output, error codes, cache settings and Docker, see the [CLI reference](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md).
 
+## Caption a video without Chrome
+
+Install FFmpeg with libx264, AAC and ffprobe. Check `tooldrawer doctor --offline --json` for `checks.video.native.captions`. For a single pass, run `tooldrawer add-captions in.mp4 -o out.mp4 --json`. For a review pass, edit the text of each timed entry in `words.json` before rendering.
+
+```sh
+tooldrawer transcribe in.mp4 --word-timestamps -o words.json --json
+tooldrawer add-captions in.mp4 --transcript words.json --preview-start 10 --preview-duration 5 -o sample.mp4
+tooldrawer add-captions in.mp4 --transcript words.json --style highlight --color gold -o out.mp4 --json
+```
+
+The local MCP tools use `wordTimestamps: true` on `transcribe` and `wordsPath` on `add_captions`. Both run on your device. English word timing downloads about 547 MB once and accepts up to 30 minutes. Recognized words are cached locally by default. Pass `--no-cache` or MCP `cache: false` to skip reading and saving them. A supplied transcript needs no model. For split-screen footage, pass the full reframe JSON with `--layout-file`. See `tooldrawer capabilities --json` for options.
+
 ## Clean up a video
 
 `edit-video` cuts filler words and shortens long pauses in an English video of someone talking, up to 30 minutes long. It saves a new MP4 and leaves the original alone. It needs Google Chrome with H.264 and AAC encoding on macOS or Windows. Chrome runs without opening a window. Large or HDR files may be resized or converted to standard color when re-encoded.
@@ -79,7 +97,7 @@ The command chooses the cuts. To pick which words go, use the [browser editor](h
 
 ## Make a wide video vertical
 
-`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It needs Chrome with H.264 encoding and tooldrawer 0.9.0 or later. Even without an AAC encoder, Chrome can copy compatible AAC sound or save a silent video. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
+`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It uses desktop Google Chrome by default to match the website, and falls back to FFmpeg (libx264 and AAC) and ffprobe for browser-free speaker tracking, split screens and scene overrides (or set `TOOLDRAWER_VIDEO_ENGINE=ffmpeg`). The first analysis downloads about 23 MB of verified models. Use `--analyze-only --json` to review the plan or `--mode fit` to skip tracking. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
 
 ```sh
 tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json
@@ -119,7 +137,7 @@ The reply stays small for any number of files:
 
 `skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false` and the command exits with `1`.
 
-In an MCP client, call `run_batch`. `steps` uses CLI names, such as `clean-audio`. `format` and `offline` are optional. If the call times out, retry once with the same arguments. If no new files finish, raise the client timeout or run the equivalent CLI batch with the same destination.
+In an MCP client, call `run_batch`. `steps` takes CLI or MCP names, such as `clean-audio` or `clean_audio`. `format` and `offline` are optional. If the call times out, retry once with the same arguments. If no new files finish, raise the client timeout or run the equivalent CLI batch with the same destination.
 
 ```json
 {
@@ -144,6 +162,8 @@ npx -y tooldrawer@latest install
 It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
 
 In version 0.10.0, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
+
+Some agents use an image generator for edits unless you explicitly choose another tool. Attach a photo the agent can read locally, then ask “Use ToolDrawer locally to remove the background from this photo. Keep the original subject and save a transparent PNG.” Check the edges and any faces against the original. Installing the skill leaves the agent’s image editing defaults alone.
 
 Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex, Gemini CLI, Cursor and VS Code share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
@@ -296,7 +316,7 @@ const transcript = await transcribe({ inputPath: take.path });
 console.log(transcript.text);
 ```
 
-Releases with `edit-video` also export `editVideo({ inputPath, outputPath })`. Its result has the same `path` field, so you can pass it to `transcribe` in the same way. Releases with `reframe-video` export `reframeVideo({ inputPath, outputPath, mode })`.
+Releases with `edit-video` also export `editVideo({ inputPath, outputPath })`. Its result has the same `path` field, so you can pass it to `transcribe` in the same way. Releases with `reframe-video` export `reframeVideo({ inputPath, outputPath, mode })`. This build also exports `findMoments`, `identifySpeakers` and `removeMusic`.
 
 ## Contributing
 

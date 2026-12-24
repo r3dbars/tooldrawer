@@ -1,5 +1,7 @@
 # New model to shipped tool
 
+For a Hugging Face link, start with the [new-tool skill](../.agents/skills/new-tool/SKILL.md). It screens public metadata, extends the panel generator with local CLI, MCP and batch wiring, and prepares a private review. Stage 4 uses the shrink-model skill when installed. Record pending compression separately from a measured baseline.
+
 You see a new local model, try it in an afternoon and want a working tool soon after. This playbook takes an agent from "here is a model" to a released tool on the website, in a chat panel, in the `tooldrawer` CLI and through local MCP. Most of the stack already exists. Each stage below says what exists, which files to touch and how to check the result. Where the work is still manual, the stage says so. Read [AGENTS.md](../AGENTS.md) first. Its rules on branches, checks and releases apply throughout.
 
 ## The stages
@@ -8,20 +10,20 @@ You see a new local model, try it in an afternoon and want a working tool soon a
 
 - [ ] Run the model on one synthetic input in a browser and get a real result.
 
-The [browser benchmark](../scripts/bench/run.mjs) has groups for `voice`, `transcribe`, `cleanup`, `cutout` and `upscale`. Start with a synthetic [fixture](../scripts/bench/fixtures.mjs). Keep throwaway trials outside Git. See [benchmarks](model-benchmarks.md) and [scoring limits](model-benchmark-audit.md).
+The [browser benchmark](../scripts/bench/run.mjs) has a group for each kind of job, such as `voice` or `cutout`. Start with a synthetic [fixture](../scripts/bench/fixtures.mjs). Keep throwaway trials outside Git. [Model benchmarks](model-benchmarks.md) explains the scores and [what they cannot measure](model-benchmarks.md#what-the-benchmark-cannot-measure).
 
-**Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, add a group to `groups` in `scripts/bench/run.mjs` and a fixture.
+**Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, it also needs a [group, a fixture and a scorer](model-benchmarks.md#adding-a-metric-to-a-tool).
 
-**How to check it.** `QA_PORT=8978 npm run bench:models -- --run <group>`. Without `--run` it only prints usage. Read `dist/bench-8978/results.json`. Then listen to, look at or read the output yourself.
+**How to check it.** `QA_PORT=8978 npm run bench:models -- --run <group>`. Without `--run` it only prints the groups. Read `dist/bench-8978/results.json`. Then listen to, look at or read the output yourself.
 
-**Missing.** No quick "try any model" page. A new job type needs a new group, fixture and scorer.
+**Missing.** No quick "try any model" page.
 
 ### 2. Decide the job
 
 - [ ] Answer the [seven product questions](app-design.md#agent-first-product-rules) in the proposal. Give one request that combines this tool with an existing tool. Write it as the person would ask, without naming the tools. Explain what file passes between them and how one plan would handle a folder of inputs.
 - [ ] Write the person's sentence: "I have … I want … I can check it by … I leave with …"
 
-**What exists.** [docs/app-design.md](app-design.md) ("Before building another app") and [docs/first-ten.md](first-ten.md). The guide entry for each tool states input, output and limit in [src/guides.js](../src/guides.js).
+**What exists.** [docs/app-design.md](app-design.md) ("Before building another app") and the [tools you can already use](../README.md#tool-reference). The guide entry for each tool states input, output and limit in [src/guides.js](../src/guides.js).
 
 **Files to touch.** None yet. Write the sentence in the change description. It becomes the tagline, the guide entry and the example prompt later.
 
@@ -31,11 +33,11 @@ The [browser benchmark](../scripts/bench/run.mjs) has groups for `voice`, `trans
 
 - [ ] Pin exact files by revision and SHA-256.
 
-Start with [model delivery](model-delivery.md). Use the manifest and shared loader for new weights. The existing Image Upscaler browser worker has a separate revision pin. Treat it as an exception when reviewing older code.
+Start with [model delivery](model-delivery.md). Use the manifest and shared loader for new weights. Some models are pinned beside the code that loads them instead, and the [tools folder guide](../src/tools/AGENTS.md) lists those.
 
 The [model check](../scripts/models.mjs) confirms every mirrored object. `npm run models -- --verify` checks sizes and headers. `npm run models` downloads and checks every hash. Add `--cache` to keep copies in `dist/qa-models` for QA.
 
-**Files to touch.** `src/tools/model-files.json`. Add the model family to `MODEL_IDS` in [src/telemetry/vocab.js](../src/telemetry/vocab.js) if none fits. A comment there says to keep it in step with the lock file. Run `node scripts/sync-cli-shared.mjs` so the CLI copy matches.
+**Files to touch.** `src/tools/model-files.json`. Add the model family to `MODEL_IDS` in [src/telemetry/vocab.js](../src/telemetry/vocab.js) if none fits. Run `node scripts/sync-cli-shared.mjs` so the CLI copy matches.
 
 **How to check it.** `npm run models -- --verify` passes. `node scripts/sync-cli-shared.mjs --check` passes. [tests/delivery.test.mjs](../tests/delivery.test.mjs) and [tests/cached-model.test.mjs](../tests/cached-model.test.mjs) pass.
 
@@ -51,7 +53,7 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 **Files to touch.** Add `gzip` or `compact` fields to the lock entry. A new compact format needs its own decoder, like [kokoro-compact.js](../src/tools/kokoro-compact.js).
 
-**How to check it.** [tests/model-gzip.test.mjs](../tests/model-gzip.test.mjs) and [tests/compact.test.mjs](../tests/compact.test.mjs). Then a browser run with a cold cache and a run with the compact file blocked. Both must give the same result.
+**How to check it.** [tests/model-gzip.test.mjs](../tests/model-gzip.test.mjs), [tests/kokoro-compact.test.mjs](../tests/kokoro-compact.test.mjs) and [tests/delivery.test.mjs](../tests/delivery.test.mjs). Then a browser run with a cold cache and a run with the compact file blocked. Both must give the same result.
 
 **Missing.** The compact decoder is specific to Kokoro. Gzip is the only general method.
 
@@ -65,7 +67,7 @@ Measure first run, repeat run, memory and output quality on the same input. Add 
 
 - [ ] Use this stage only when the model cannot run on a phone or laptop, even after [shrinking](model-compression.md). Otherwise skip it.
 
-ToolDrawer Pro runs large open-weight models on GPUs we rent and host ourselves. The free tier stays on the device. See the Pro rules in [AGENTS.md](../AGENTS.md#pro-hosted-large-models).
+ToolDrawer Pro is the paid tier. It runs large open-weight models on GPUs we rent and host ourselves. Free tools stay on the device.
 
 **Decide.** Write down why the model can't run locally: download size, memory, or speed on a mid-range phone, measured, not guessed. If a smaller local model gets a result the person would accept, ship that instead.
 
@@ -73,9 +75,9 @@ ToolDrawer Pro runs large open-weight models on GPUs we rent and host ourselves.
 
 **Show it.** The panel says plainly that the job runs on ToolDrawer's server, before the person sends anything. It also says what happens to the file afterwards.
 
-**Protect it.** Never log or keep inputs or results past the job. Telemetry for hosted jobs follows the same label-only rules as on-device tools ([telemetry](telemetry.md)). GPUs scale to zero when idle. Every hosted call has a per-account limit.
+**Protect it.** Never log or keep inputs or results past the job. Telemetry for hosted jobs follows the same label-only rules as on-device tools ([telemetry](telemetry.md)). Accounts and billing apply to Pro only, and the free path keeps working with no account. GPUs scale to zero when idle. Every hosted call has a per-account limit.
 
-**What exists.** Nothing yet. There are no accounts, billing, hosted runner, GPU host or server-side model cache. The first Pro tool must build them, with Justin's approval for each new service and any spend.
+**What exists.** Nothing yet. There are no accounts, billing, hosted runner, GPU host or server-side model cache. The first Pro tool must build them, with Justin's approval for each new service, any GPU spend and the pricing.
 
 **How to check it.** The same QA as a local tool, plus: the label shows before upload; a job leaves no stored input or output; a signed-out person sees the free path still working; a cold start and a warm run are timed; and the cost per run is written in the change description.
 
@@ -84,16 +86,22 @@ ToolDrawer Pro runs large open-weight models on GPUs we rent and host ourselves.
 Read the [component guide](component-guide.md) and [design philosophy](app-design.md). Start on a clean branch. Preview the files the generator would touch.
 
 ```sh
-npm run new-tool -- demo-tool --kind drawer --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
+npm run new-tool -- demo-tool --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
 ```
 
-Replace the example with your tool and remove `--dry-run` when ready. Review the diff. Fill in the placeholders and replace the generated search phrases with realistic requests. Use the drawer path for this checkout. Older workflow examples depend on files outside the current catalog.
+Replace the example with your tool and remove `--dry-run` when ready. Review the diff. Fill in the placeholders and replace the generated search phrases with realistic requests.
 
 Trace [the declaration](../src/tools/drawers.js), [shared panel](../src/tools/studio.js), [samples](../src/tools/examples.js) and [guide](../src/guides.js). Give people one obvious way to start, a way to check the result and a file or text to keep. Preserve the result if saving fails.
 
 ### 7. Wire web, MCP tool, chat panel and CLI
 
 Check [website placement](../src/website.js), the [registry](../src/tools/registry.js) and the [hosted contract](mcp-tools.md). Verify what a client gets when it cannot display the panel. For local files, follow the [package instructions](agent-cli.md#maintaining-the-package). Add the command, local MCP schema and examples together. Update the [tool table](../README.md#tool-reference).
+
+Some guides say how many tools and calls there are, and no test counts them. This lists the lines to read:
+
+```sh
+git grep -niwE "(seven|eight|ten) ([a-z-]+ ){0,2}(tools|calls|panels)" -- "*.md"
+```
 
 Describe input types, output formats and failure cases so an agent can choose the tool and use its result without opening a panel. For saved files, keep the default response small and make content retrieval explicit. Preserve existing callers when migrating older responses. Prove [agent execution and handoff](tool-quality.md#agent-execution-and-handoff) separately from the panel checks.
 
@@ -109,8 +117,8 @@ Use the [quality checklist](tool-quality.md). Add a [sample and export check](sa
 
 - [ ] Only on the owner's explicit request (see AGENTS.md).
 
-**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` checks that npm has the `tooldrawer` package version, runs `scripts/models.mjs --verify` and `npm run check`, refuses when the candidate's stored scores are worse than the last release's or a required check is missing ([release gate](agent-loop.md#release-gate)), then prints the exact publish command. The publish step deploys, checks `/health` for the commit, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site, and only then pushes `main` and tags `live-*`. If the deploy or a check fails, `main` and the tags stay put, the script prints the `wrangler rollback` command, and the same publish command can be retried. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
+**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` refuses at once when a required score is missing, or when npm does not have this version of `tooldrawer` with exactly these files. Then it runs `scripts/models.mjs --verify`, packs, installs and tries this checkout's package and runs `npm run check`. Last it compares the stored scores with the last release's ([release gate](agent-loop.md#release-gate)) and prints the exact publish command. The publish step deploys, checks `/health` for the commit, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site, and only then pushes `main` and tags `live-*`. If the deploy or a check fails, `main` and the tags stay put, the script prints the `wrangler rollback` command, and the same publish command can be retried. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
 
-**Files to touch.** None. Upload new mirror objects before the release, or `--verify` fails.
+**Files to touch.** The version in `package.json`, `packages/tooldrawer/package.json` and `server.json` (twice), because a new tool changes files that ship in the npm package. Raise it before `npm run score:candidate`: scores belong to one commit. Then publish the package with the owner's OK ([versions and publishing](agent-cli.md#versions-and-publishing)). Upload new mirror objects before the release, or `--verify` fails.
 
 **How to check it.** Open the public `/<id>` page. Run the sample. Reopen the saved file. Report the tag and the untested gaps.

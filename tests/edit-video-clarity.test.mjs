@@ -12,10 +12,12 @@ import {
 } from "../src/tools/edit-video/clarity.js";
 import { format, packClarity } from "../scripts/pack-clarity.mjs";
 import { checkManifest } from "../scripts/add-model.mjs";
+import { clock } from "./helpers.mjs";
 
 const [[name, model]] = Object.entries(origin);
 const [[path, file]] = Object.entries(model.files);
-const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+const BLOCK = 4 * 1024 * 1024;
+const sha256 = (bytes, form = "hex") => createHash("sha256").update(bytes).digest(form);
 
 function replace(t, target, key, value) {
   const descriptor = Object.getOwnPropertyDescriptor(target, key);
@@ -37,20 +39,21 @@ function storage(t) {
 }
 
 // A body of the given size in 1 MiB chunks, without the published weights.
-const body = (bytes = file.bytes) => new ReadableStream({
+const body = (bytes = file.bytes, value = 0) => new ReadableStream({
   pull(stream) {
     const n = Math.min(bytes, 1 << 20);
-    if (n) stream.enqueue(new Uint8Array(n));
+    if (n) stream.enqueue(new Uint8Array(n).fill(value));
     if (!(bytes -= n)) stream.close();
   },
 });
 
-// Accept stand-in bytes as the pinned ones, by size.
-function trustSizes(t) {
-  t.mock.method(crypto.subtle, "digest", async (_, bytes) => {
-    const pinned = { [file.bytes]: file.sha256, [graph.bytes]: graph.sha256 }[bytes.byteLength];
-    return new Uint8Array(Buffer.from(pinned, "hex")).buffer;
-  });
+// Point the pins at stand-in weights, all zeros, for one test.
+async function standIn(t) {
+  const real = { ...file }, rebuilt = graph.sha256, weights = new Uint8Array(file.bytes);
+  t.after(() => { Object.assign(file, real); graph.sha256 = rebuilt; });
+  file.sha256 = sha256(weights);
+  file.parts = file.parts.map((_, i) => sha256(weights.subarray(i * BLOCK, (i + 1) * BLOCK), "base64"));
+  graph.sha256 = sha256(await rebuildClarity(weights, graph));
 }
 
 test("the pin names one exact upstream file and the graph accounts for every byte", () => {
@@ -131,7 +134,7 @@ test("packing finds straight and turned weights, and rebuilding restores the exa
 
 test("one download, a saved copy of the original, and progress that only rises", async t => {
   const { saved, opened } = storage(t);
-  trustSizes(t);
+  await standIn(t);
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     requests.push(url);
@@ -153,18 +156,20 @@ test("one download, a saved copy of the original, and progress that only rises",
 
 test("damaged, short and refused downloads fail with a reason and save nothing", async t => {
   const { saved } = storage(t);
+  await standIn(t);
   let answer;
   const fetched = t.mock.method(globalThis, "fetch", async () => answer());
   for (const [reply, code, tries] of [
-    [() => new Response(body()), "hash_mismatch", 2], // Right size, wrong bytes.
-    [() => new Response(body(1000)), "truncated", 2],
+    [() => new Response(body(file.bytes, 1)), "hash_mismatch", 2], // Right size, wrong bytes.
+    [() => new Response(body(1000)), "truncated", 5],
     [() => new Response(body(file.bytes + 1)), "size_mismatch", 2],
-    [() => new Response("", { status: 503 }), "fetch_failed", 2],
+    [() => new Response("", { status: 503 }), "fetch_failed", 5],
     [() => new Response("", { status: 404 }), "fetch_failed", 1],
   ]) {
     answer = reply;
-    const before = fetched.mock.callCount();
-    await assert.rejects(loadClarity(), error => error.code === code && /download/.test(error.message) && !/http[s]?:|weight/.test(error.message));
+    const before = fetched.mock.callCount(), { error } = await clock(t, () => loadClarity());
+    assert.equal(error?.code, code);
+    assert.ok(/download/.test(error.message) && !/http[s]?:|weight/.test(error.message), error.message);
     assert.equal(fetched.mock.callCount() - before, tries, code);
   }
   assert.equal(saved.size, 0);
@@ -191,7 +196,7 @@ test("cancelling stops before, during and after the download", async t => {
   assert.equal(fetched.mock.callCount(), 1);
   assert.equal(saved.size, 0);
 
-  trustSizes(t);
+  await standIn(t);
   fetched.mock.mockImplementation(async () => new Response(body()));
   const after = new AbortController();
   await assert.rejects(loadClarity(after.signal, f => { if (f > 0.9) after.abort(reason); }), reason);
@@ -199,19 +204,32 @@ test("cancelling stops before, during and after the download", async t => {
 
 test("a silent connection times out", async t => {
   storage(t);
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const fetched = t.mock.method(globalThis, "fetch", (_, { signal }) => new Promise((_, reject) => {
     signal.addEventListener("abort", () => reject(signal.reason));
   }));
-  const loading = assert.rejects(loadClarity(), { code: "timeout" });
-  for (let i = 0; i < 200 && fetched.mock.callCount() < 2; i++) {
-    await new Promise(setImmediate);
-    t.mock.timers.tick(500);
-  }
-  await new Promise(setImmediate);
-  t.mock.timers.tick(12000);
-  await loading;
-  assert.equal(fetched.mock.callCount(), 2);
+  const { error, waited } = await clock(t, () => loadClarity());
+  assert.equal(error.code, "timeout");
+  assert.equal(fetched.mock.callCount(), 5);
+  assert.ok(waited >= 77500 && waited < 80000, "waited " + waited);
+});
+
+test("a dropped download survives a short outage and keeps its checked part", async t => {
+  const { saved } = storage(t);
+  await standIn(t);
+  let now = 0;
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (_, { headers }) => {
+    asked.push(headers?.Range);
+    // The first answer ends early, in the second block. The host is back after 3 seconds.
+    if (asked.length === 1) return new Response(body(BLOCK + 500));
+    if (now < 3000) throw new TypeError("Failed to fetch");
+    return new Response(body(file.bytes - BLOCK), { status: 206 });
+  });
+  const { value, error } = await clock(t, () => loadClarity(), time => { now = time; });
+  assert.ifError(error);
+  assert.equal(sha256(value), graph.sha256);
+  assert.deepEqual(asked, [undefined, ...Array(3).fill(`bytes=${BLOCK}-`)]);
+  assert.deepEqual([...saved.keys()], [CLARITY_URL]);
 });
 
 // The published weights are never in Git. Fetch them once with:

@@ -3,7 +3,7 @@
   "name": "io.github.r3dbars/tooldrawer",
   "title": "ToolDrawer",
   "description": "On-device voiceovers, transcripts, audio cleanup, background removal, upscaling, captions and video.",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "repository": {
     "url": "https://github.com/r3dbars/tooldrawer",
     "source": "github"
@@ -51,7 +51,7 @@
     {
       "registryType": "npm",
       "identifier": "tooldrawer",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "transport": {
         "type": "stdio"
       },

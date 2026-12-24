@@ -418,9 +418,9 @@ test("worker fetches requested voice in parallel on cold start while preserving 
         return { ok: true, arrayBuffer: async () => modelBytes.buffer.slice(0) };
       }
       if (url === tokUrl) return { ok: true, arrayBuffer: async () => tokBytes.buffer.slice(0) };
-      if (url === voiceUrl || url === voiceUrl.slice(0, -3)) {
+      if (url === voiceUrl || url === voiceUrl.slice(0, -3) || url.endsWith("/voices/af_heart.bin")) {
         voiceAttempts.push(url);
-        if (voiceAttempts.length <= 2) return { ok: false, status: 500 };
+        if (voiceAttempts.length <= 3) return { ok: false, status: 500 };
         return { ok: true, arrayBuffer: async () => voiceBytes.buffer.slice(0) };
       }
       if (url.includes("cmu-pronouncing-dictionary")) return { ok: true, arrayBuffer: async () => new TextEncoder().encode(dictJs).buffer };
@@ -435,7 +435,10 @@ test("worker fetches requested voice in parallel on cold start while preserving 
     // Retry reuses already-loaded graph without re-fetching model
     failEvents.length = 0;
     await globalThis.self.onmessage({ data: { input: { text: "The red kite.", voice: "af_heart" } } });
-    assert.deepEqual(voiceAttempts, [voiceUrl, voiceUrl.slice(0, -3), voiceUrl]);
+    assert.equal(voiceAttempts.length, 4);
+    assert.deepEqual(voiceAttempts.slice(0, 2), [voiceUrl, voiceUrl.slice(0, -3)]);
+    assert.ok(voiceAttempts[2].startsWith("https://huggingface.co/") && voiceAttempts[2].endsWith("/voices/af_heart.bin"));
+    assert.equal(voiceAttempts[3], voiceUrl);
     assert.equal(modelFetchCount, 1);
     assert.equal(failEvents.at(-1).result.audio.length, 512);
 

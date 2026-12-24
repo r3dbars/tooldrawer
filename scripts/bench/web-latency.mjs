@@ -1,6 +1,7 @@
-// What a person waits for in the five website tools, measured in the real app with desktop Chrome
-// and its real GPU: page load, the first result with nothing saved, the first result on a later
-// visit, a repeat in the same tab, and how long the page's own thread is blocked meanwhile.
+// What a person waits for in the website's tools for speech, sound and photos, measured in the
+// real app with desktop Chrome and its real GPU: page load, the first result with nothing saved,
+// the first result on a later visit, a repeat in the same tab, and how long the page's own
+// thread is blocked meanwhile.
 //
 //   npm run dev -- --port 8961            (another terminal)
 //   node scripts/bench/web-latency.mjs --base http://127.0.0.1:8961 --label before
@@ -18,7 +19,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 
 export const TOOLS = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
 export const median = list => {
@@ -222,7 +223,8 @@ export async function run(opts) {
   return results;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const results = await run(options(process.argv.slice(2)));
   console.table(Object.fromEntries(Object.entries(results).map(([id, r]) => [id, { ready: r.ready, fcp: r.fcp, cold: r.cold?.result, first: r.first, repeat: r.repeat, blocked: r.blocked, longest: r.longest, backend: r.backend }])));
 }

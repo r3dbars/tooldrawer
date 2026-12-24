@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, parseListReport, specFiles, command, grepFor, OWN_CONFIG } from "../scripts/qa/flows.mjs";
 
 const tools = toolIndexFrom([
@@ -64,8 +68,12 @@ test("an env named in a skip reason becomes a requirement", () => {
   assert.equal(f.skipped_unless, undefined);
 });
 
+// Playwright takes seconds to list every spec, so the tests that read the list share one.
+let listed;
+const fullListing = () => (listed ??= buildListing());
+
 test("every QA spec file appears in the JSON listing and each command selects one test", async () => {
-  const listing = await buildListing();
+  const listing = await fullListing();
   assert.equal(listing.count, listing.flows.length);
   const config = readFileSync(new URL("qa/playwright.config.mjs", import.meta.url), "utf8");
   for (const [file, own] of Object.entries(OWN_CONFIG)) {
@@ -99,7 +107,7 @@ test("every QA spec file appears in the JSON listing and each command selects on
 
 // The guides kept naming tags and specs of tools that were removed, so a copied command ran nothing.
 test("every browser flow the guides name still selects a test", async () => {
-  const { flows } = await buildListing();
+  const { flows } = await fullListing();
   const names = flows.map(f => [f.file, ...f.title_path, ...f.tags.map(t => "@" + t)].join(" "));
   const docs = new URL("../docs/", import.meta.url), wrong = [];
   const specs = new Set(specFiles());
@@ -127,4 +135,26 @@ test("a spec that cannot load names itself and the build step, not just the fail
     /could not list the QA specs: SyntaxError: Unexpected token$/);
   assert.throws(() => parseListReport("Command failed"), /printed no JSON listing/);
   assert.deepEqual(parseListReport(JSON.stringify({ suites: [] })), { suites: [] });
+});
+
+test("a listing asks for a built page, and a run passes every stop on as the one signal on which Playwright closes its server", async t => {
+  const root = mkdtempSync(join(tmpdir(), "qa-run-")) + "/";
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["scripts/qa", "scripts/loop", "node_modules/@playwright/test"]) mkdirSync(root + dir, { recursive: true });
+  for (const file of ["scripts/qa/run.mjs", "scripts/args.mjs", "scripts/loop/preflight.mjs"]) copyFileSync(new URL("../" + file, import.meta.url), root + file);
+  writeFileSync(root + "scripts/qa/flows.mjs", `export const ROOT = ${JSON.stringify(root)}, CONFIG = "none", buildListing = null;`);
+  // A stand-in for Playwright that says which signal reached it.
+  writeFileSync(root + "node_modules/@playwright/test/cli.js",
+    `for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { console.log(s); process.exit(130); }); console.log("runs"); setTimeout(() => {}, 30000);`);
+  const unbuilt = spawnSync(process.execPath, [root + "scripts/qa/run.mjs", "--list"], { encoding: "utf8" });
+  assert.deepEqual([unbuilt.status, unbuilt.stdout], [1, ""]);
+  assert.match(unbuilt.stderr, /the page is not built\. Fix: npm run build:ui/);
+  // The runs below have no page either: Playwright starts the site first, and that builds it.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const run = spawn(process.execPath, [root + "scripts/qa/run.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    run.stdout.on("data", d => { out += d; if (out === "runs\n") run.kill(signal); });
+    const [code] = await once(run, "close");
+    assert.deepEqual([out, code], ["runs\nSIGINT\n", 130], signal);
+  }
 });

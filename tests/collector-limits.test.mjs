@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { collect } from "../src/worker/observability.js";
+import { collect, collectorRejectStats } from "../src/worker/observability.js";
+import worker from "../src/worker/index.js";
 
 const SITE = "https://tooldrawer.app";
 const PH = { POSTHOG_PROJECT_TOKEN: "synthetic", POSTHOG_REGION: "us" };
@@ -66,6 +67,28 @@ test("one noisy page cannot use up another page's budget at the same address", a
   assert.equal((await collect(post([event(quiet)]), env, ctx())).status, 202);
   // The visit budget is per address, so the same visit ID from elsewhere is separate.
   assert.equal((await collect(post([event(noisy)], "203.0.113.9"), env, ctx())).status, 202);
+});
+
+test("a rate limiter that fails is answered with 503, which the page retries, and not as a bad report", async t => {
+  const bodies = capture(t);
+  const broken = { limit: async () => { throw new Error("synthetic limiter failure"); } };
+  let now = 8_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  for (const limits of [{ EVENT_LIMIT: broken }, { EVENT_LIMIT: broken, EVENT_IP_LIMIT: limiter(300) }, { EVENT_LIMIT: limiter(120), EVENT_IP_LIMIT: broken }]) {
+    now += 120_000; // Each kind of server error is reported once a minute.
+    const points = [], c = ctx(), refused = collectorRejectStats();
+    const env = { APP_METRICS: "on", RELEASE_SHA: "abc123", MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: point => points.push(point) }, ...PH, ...limits };
+    assert.equal((await worker.fetch(post([event(randomUUID())]), env, c)).status, 503);
+    await Promise.all(c.jobs);
+    assert.deepEqual(collectorRejectStats(), refused);
+    assert.deepEqual(points.filter(p => p.blobs[0] === "server_error").map(p => p.blobs[1]), ["events"]);
+    const sent = bodies.splice(0).flatMap(b => JSON.parse(b.body).batch);
+    assert.deepEqual(sent.map(e => [e.event, e.properties.route, e.properties.status]), [["td_server_error", "events", 503]]);
+  }
+  // A body that breaks off or is not JSON is still the sender's.
+  const env = { APP_METRICS: "on", ...PH, EVENT_LIMIT: limiter(120), EVENT_IP_LIMIT: limiter(300) };
+  const cut = new Request(SITE + "/api/events", { method: "POST", headers: { origin: SITE, "content-type": "application/json" }, body: '[{"event":' });
+  assert.equal((await worker.fetch(cut, env, ctx())).status, 400);
 });
 
 test("rotating visit IDs still stops at the address cap", async t => {

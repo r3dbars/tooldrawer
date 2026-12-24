@@ -197,7 +197,7 @@ test("@voice export before play, all twelve voices from Kokoro and Kitten, cache
   expect(await page.evaluate(() => caches.keys())).toEqual([]);
 });
 
-test("@voice @error cancel, change voice during generation, retry and replay without network", async ({ page }) => {
+test("@voice @error cancel, change voice during generation, retry and replay without network", { tag: "@required" }, async ({ page }) => {
   await open(page, "?text=Cancel%20this%20draft.");
   await play(page);
   await page.locator("#v-cancel").click();

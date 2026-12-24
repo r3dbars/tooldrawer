@@ -1,0 +1,49 @@
+{
+  "tool": "identify-speakers",
+  "model": "onnx-community/Nemotron-3-Diarization-ONNX",
+  "revision": "353b6f8ad2cac3580e982d7fbdf0a010786b0406",
+  "license": "OpenMDW-1.1",
+  "about": "Multi-speaker dialogues composed at run time from existing authorized Kokoro speech clips in public/examples/speech/v1/. Scores 250 ms collar DER and speaker count error against Nemotron-3-Diarization Q4 ONNX and src/tools/identify-speakers/core.js.",
+  "assets": {
+    "onnx/model_q4.onnx": {
+      "bytes": 359731,
+      "gzip": 26281
+    },
+    "onnx/model_q4.onnx_data": {
+      "bytes": 82768000,
+      "gzip": 75454782
+    }
+  },
+  "cases": [
+    {
+      "name": "two_speaker",
+      "seed": 6101,
+      "sampleRate": 16000,
+      "expectedSpeakers": 2,
+      "gapRangeSec": [0.55, 0.8],
+      "turns": [
+        { "speaker": 0, "clip": "af_heart-draft", "fromSec": 0.0, "toSec": 2.1 },
+        { "speaker": 1, "clip": "am_michael-draft", "fromSec": 0.0, "toSec": 2.6 },
+        { "speaker": 0, "clip": "af_heart-draft", "fromSec": 6.3, "toSec": 8.625 },
+        { "speaker": 1, "clip": "am_michael-draft", "fromSec": 7.5, "toSec": 10.325 },
+        { "speaker": 0, "clip": "af_heart-draft", "fromSec": 8.625, "toSec": 12.85 },
+        { "speaker": 1, "clip": "am_michael-draft", "fromSec": 10.325, "toSec": 14.975 }
+      ]
+    },
+    {
+      "name": "three_speaker",
+      "seed": 6102,
+      "sampleRate": 16000,
+      "expectedSpeakers": 3,
+      "gapRangeSec": [0.55, 0.8],
+      "turns": [
+        { "speaker": 0, "clip": "af_heart-draft", "fromSec": 0.0, "toSec": 2.1 },
+        { "speaker": 1, "clip": "am_michael-draft", "fromSec": 0.0, "toSec": 2.6 },
+        { "speaker": 2, "clip": "bf_emma-story", "fromSec": 0.0, "toSec": 3.7 },
+        { "speaker": 0, "clip": "af_heart-draft", "fromSec": 6.3, "toSec": 8.625 },
+        { "speaker": 2, "clip": "bf_emma-story", "fromSec": 3.7, "toSec": 6.75 },
+        { "speaker": 1, "clip": "am_michael-draft", "fromSec": 10.325, "toSec": 14.975 }
+      ]
+    }
+  ]
+}

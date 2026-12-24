@@ -11,6 +11,9 @@ export function intentFor(query) {
   // A request to listen to a draft differs from turning speech into a draft.
   if ((audio && has("word for word|verbatim")) || has("dictate|talk to type") || (has("mic|speak") && has("notes?|typing|words appear"))) return "transcribe";
   if (has("hear|listen|play") && has("reply|answer|draft|email|typos?|what you (just )?wrote") && !audio) return "voice";
+  if (has("diari[sz]\\w*|who spoke when|who said what|(identify|label|separate) (the |each )?speakers?")) return "identify-speakers";
+  if (has("(remove|strip|separate|get rid of) (the )?(background )?(music|soundtrack|song|score)|isolate (the )?(voice|vocals?|dialogue) from music")) return "remove-music";
+  if (has("(find|search|locate) (the )?(best |top )?(moments?|scenes?|highlights?)|highlight finder|clip finder")) return "find-moments";
   if (has("upscale|super resolution") || page && has("enlarge|sharpen|bigger|higher resolution|3x")) return "upscale";
   const hits = {
     voice: !has("voicemail") && (has("tts|voice ?over|speak") || read),
@@ -31,13 +34,13 @@ export function rankTools(query, tools) {
   const q = String(query ?? "").trim().slice(0, 512);
   if (!q) return { tools, matched: tools.length, message: "" };
   const byId = Object.fromEntries(tools.map(t => [t.id, t]));
-  const { liveMatches, boundary, clear } = searchCatalog(q, byId);
+  const { liveMatches, boundary, clear, strongCatalog } = searchCatalog(q, byId);
   // Only filler words, like "what do you have": browse, in the usual order.
   if (clear === undefined && liveMatches.length === tools.length) return { tools, matched: tools.length, message: "" };
   // Pauses and words cut from a video are an edit. From sound alone, pauses are Clean Up Audio's job.
   // Checked here, not in intentFor, which must stay free of imports.
   const video = clear && ["add-captions", "edit-video", "reframe-video"].includes(liveMatches[0]?.id);
-  const intent = boundary || video ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" :
+  const intent = boundary || video || strongCatalog ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" :
     wantsVerticalVideo(q.toLowerCase()) ? "reframe-video" : intentFor(q);
   const likely = [...new Set([intent, ...liveMatches.map(t => t.id)])].map(id => byId[id]).filter(Boolean);
   // One or two letters are a word being typed, not a miss.

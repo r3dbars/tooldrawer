@@ -1,6 +1,6 @@
 import { intercepted } from "./capture-metrics.mjs";
 import { test, expect, fits } from "./fixture.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { SITE_TOOL_CHUNKS } from "../../src/worker/html.generated.js";
 
 // Regressions for SSR tool title/header rendering and deploy chunk-mismatch
@@ -215,10 +215,14 @@ test("@site mid-session tool switch chunk 404 preserves active tool and offers d
   await expect(alert).toHaveCount(0);
   await expect(page.locator("#v-playBtn")).toBeVisible();
 
-  // Trigger again, unblock chunks, and click Reload to land directly on /transcribe.
-  await page.locator("#toolSwitch").click();
-  await page.locator('.dr-item[data-tool="transcribe"]').click();
+  // A dropped recording needs the same code. Unblock chunks, and click Reload to land directly on /transcribe.
+  await page.evaluate(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([new Uint8Array(64)], "note.wav", { type: "audio/wav" }));
+    window.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  });
   await expect(alert).toBeVisible({ timeout: 10_000 });
+  await expect(alert).toContainText("Couldn’t load Speech to Text");
   blockChunks = false;
   await alert.getByRole("button", { name: "Reload" }).click();
   await expect(page.locator("#tx-pickBtn")).toBeVisible({ timeout: 15_000 });

@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { decodeAudioToMono } from "../src/core/audio.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Rnnoise } from "@shiguredo/rnnoise-wasm";
@@ -6,24 +8,18 @@ import { keepVoice, VOICE_MIX } from "../src/shared/voice-mix.js";
 
 const RATE = 48000, FRAME = 480, DELAY = 960;
 
-// A sung vowel with a syllable rhythm between 0.5 s and 1.5 s over faint hiss:
-// enough of a voice for RNNoise to flag it, with quiet hiss on both sides.
-function vowel() {
-  const x = new Float32Array(RATE * 2);
-  let seed = 7;
-  const hiss = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * 2 - 1;
-  for (let i = 0; i < x.length; i++) {
-    const t = i / RATE, f0 = 140 + 30 * Math.sin(2 * Math.PI * 3 * t);
-    const phase = 140 * t - (30 / (6 * Math.PI)) * Math.cos(6 * Math.PI * t);
-    let v = 0;
-    for (let h = 1; h < 30; h++) {
-      const f = h * f0;
-      v += (Math.exp(-((f - 700) ** 2) / 2e5) + 0.6 * Math.exp(-((f - 1200) ** 2) / 3e5)
-        + 0.3 * Math.exp(-((f - 2500) ** 2) / 5e5)) * Math.sin(2 * Math.PI * h * phase);
-    }
-    x[i] = (t > 0.5 && t < 1.5 ? 0.15 * v * Math.max(0, Math.sin(5 * Math.PI * t)) ** 0.5 : 0) + 0.01 * hiss();
-  }
-  return x;
+// Keep the recording's quiet background on both sides of a second of speech.
+async function recordedVoice() {
+  const path = fileURLToPath(new URL("../../../public/examples/jfk.wav", import.meta.url));
+  const { samples } = await decodeAudioToMono(path, RATE);
+  const quiet = samples.slice(0, RATE / 4);
+  const input = new Float32Array(2 * RATE);
+  input.set(quiet);
+  input.set(quiet, RATE / 4);
+  input.set(samples.subarray(0.25 * RATE, 1.25 * RATE), RATE / 2);
+  input.set(quiet, 1.5 * RATE);
+  input.set(quiet, 1.75 * RATE);
+  return input;
 }
 
 // The plain RNNoise pass with the pinned two-frame delay, and its voice flag per output frame.
@@ -45,10 +41,10 @@ async function plain(input) {
 }
 
 test("clean-audio keeps a tenth of the filtered original under a voice, exactly as the website does", async () => {
-  const input = vowel();
+  const input = await recordedVoice();
   const cli = await denoiseSamples48k(input);
   const { out, voice } = await plain(input);
-  assert.ok(voice.filter(p => p > 0.5).length >= 20, "the vowel should read as a voice");
+  assert.ok(voice.filter(p => p > 0.5).length >= 20, "the recording should read as a voice");
   const expected = keepVoice(out.slice(), input, voice, FRAME);
   assert.equal(cli.length, input.length);
   let worst = 0, mixed = 0;
@@ -57,7 +53,7 @@ test("clean-audio keeps a tenth of the filtered original under a voice, exactly 
     mixed = Math.max(mixed, Math.abs(cli[i] - out[i]));
   }
   assert.ok(worst < 1e-6, `CLI differs from the shared mix by ${worst}`);
-  // The mix is audible under the vowel, and never more than VOICE_MIX of the filtered signal's peak...
+  // The mix is audible under the recording, and never more than VOICE_MIX of the filtered signal's peak...
   const decay = Math.exp(-2 * Math.PI * 350 / RATE);
   let high = 0, peak = 0;
   for (let i = 0; i < input.length; i++) {
@@ -65,6 +61,6 @@ test("clean-audio keeps a tenth of the filtered original under a voice, exactly 
     peak = Math.max(peak, Math.abs(high));
   }
   assert.ok(mixed > 0.01 && mixed <= VOICE_MIX * peak + 1e-6, `mix under the voice: ${mixed} (peak ${peak})`);
-  // ...and the hiss before the vowel stays exactly as RNNoise cleaned it.
+  // ...and the background before speech stays exactly as RNNoise cleaned it.
   for (let i = 0; i < RATE * 0.3; i++) assert.equal(cli[i], out[i], `sample ${i} before the voice`);
 });

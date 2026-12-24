@@ -72,6 +72,19 @@ test("every homepage tool has a flow and a mutation that breaks its output", () 
   assert.deepEqual(proof.mutations.map(m => m.env.IPHONE_SIX_MUTATION), Object.keys(MUTATIONS));
 });
 
+// The flows find buttons by their words. The fake phones below press whatever they are told, so
+// only this test notices when a panel's button gets another name.
+test("every button the flows press is still in the panels", () => {
+  const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+  const pressed = new Set([...read("scripts/qa-iphone-six.mjs").matchAll(/tapButton\(s, "[\w-]+", "([^"]+)"/g)].map(m => m[1]));
+  const panels = ["studio", "sound", "photos", "local-vision", "edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"].map(name => read(`src/tools/${name}.js`)).join("\n");
+  assert.ok(pressed.size >= 10, "found the buttons");
+  for (const words of pressed) {
+    const made = /^Save (clean|original) WAV$/.test(words) ? ['"Save " + name + " WAV"'] : [`button("${words}"`, `actionKey("${words}"`, `makeStem("voice", "${words}"`];
+    assert.ok(made.some(code => panels.includes(code)), `no panel has a button that says ${words}`);
+  }
+});
+
 test("decodePng reads RGBA through None and Sub filters", () => {
   const pixel = (x, y) => [x * 40, y * 50, 200, x === 0 ? 0 : 255];
   for (const filter of [0, 1]) {
@@ -118,13 +131,13 @@ test("cutoutStats separates a clear backdrop from a solid subject", () => {
   assert.equal(blank.subject_rgb, null);
 });
 
-test("upscaleStats checks the 3x size and the shrunk match with the input", () => {
+test("upscaleStats checks the website's 4x size and the shrunk match with the input", () => {
   const input = decodePng(png(8, 6, (x, y) => [x * 30, y * 40, (x * y * 9) & 255, 255]));
-  const good = decodePng(png(24, 18, (x, y) => [Math.floor(x / 3) * 30, Math.floor(y / 3) * 40, (Math.floor(x / 3) * Math.floor(y / 3) * 9) & 255, 255]));
+  const good = decodePng(png(32, 24, (x, y) => [(x >> 2) * 30, (y >> 2) * 40, ((x >> 2) * (y >> 2) * 9) & 255, 255]));
   const s = upscaleStats(good, input);
   assert.equal(s.psnr_db, 99);
   assert(s.input_stddev > 20);
-  const blank = upscaleStats(decodePng(png(24, 18, () => [0, 0, 0, 0])), input);
+  const blank = upscaleStats(decodePng(png(32, 24, () => [0, 0, 0, 0])), input);
   assert(blank.psnr_db < 15);
   assert.equal(upscaleStats(input, input).psnr_db, null);
 });
@@ -299,7 +312,7 @@ const reframeFlow = async (s, row = {}) => { await FLOWS["reframe-video"]({ s, r
 test("the Reframe Video flow passes a vertical sample and fails the original wide one", { skip: process.platform !== "darwin" && "needs macOS afconvert" }, async () => {
   const talk = videoSample().pcm.subarray(0, 10 * RATE);
   const phone = framingPhone(await sampleMp4(talk, [720, 1280])), row = await reframeFlow(phone);
-  assert.deepEqual(phone.taps, ["Try a sample", "Show framing", "face", "Show framing", "Play", "Save video"]);
+  assert.deepEqual(phone.taps, ["Try a sample", "Framing", "face", "Preview", "Play", "Save video"]);
   assert.deepEqual(reframeJudged(row), []);
 
   // What the mutation saves: the same taps and name around the wide picture, with both people in it.

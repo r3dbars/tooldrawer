@@ -44,7 +44,7 @@ test("@retry @clean-audio interrupted sample retries the asset and exports a cle
 });
 
 test("@retry @clean-audio unsupported input produces no output and can be discarded", async ({ page }) => {
-  const { studio, status, retry, save, startOver } = await cleanAudio(page);
+  const { studio, status, retry, save } = await cleanAudio(page);
   const input = studio.locator('input[type="file"]');
   const name = "<b>notes.txt";
   await input.setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("No audio here.") });

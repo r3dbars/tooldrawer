@@ -41,9 +41,10 @@ export function rubricRows(records, { setups, full, unavailable = {}, stopped = 
     if (OWNER_SKIPPED[agent] && !all.length) return { setup: label, status: "skipped", note: "not run: " + OWNER_SKIPPED[agent] };
     if (!all.length) return { setup: label, status: "not_run", note: "not run" + (unavailable[label] ? ": " + unavailable[label] : "") };
     const newest = all.reduce((a, b) => (b.at > a.at ? b : a));
-    const at = commit || newest.commit;
-    const rs = all.filter(r => r.commit === at);
-    if (!rs.length) return { setup: label, status: "not_run", note: `no full run at ${at.slice(0, 7)}` };
+    // The table prints short commit ids, so a short one finds its runs too.
+    const rs = all.filter(r => r.commit.startsWith(commit || newest.commit));
+    if (!rs.length) return { setup: label, status: "not_run", note: `no full run at ${commit.slice(0, 7)}` };
+    const at = rs[0].commit;
     const s = rs.map(r => r.metrics.success_rate), f = rs.map(r => r.metrics.false_use_rate);
     const row = {
       setup: label, status: "measured", commit: at, dirty: rs.some(r => r.dirty), runs: rs.length,

@@ -54,7 +54,7 @@ export const createIntro = (S, c, { word, cast, falling, logos, name, done }) =>
     const stem = easeOut(len(q.stem, q.stemLen), 4); word.stem.visible = stem > 0; word.stem.scale.set(1, Math.max(.01, stem), 1); w.updateMatrixWorld(true);
 
     // Nine tools.
-    const mouth = word.mouth.getWorldPosition(b).clone(), from = inv && mouth.clone().applyMatrix4(inv), show = smooth(len(q.travel - .1, 1));
+    const mouth = word.mouth.getWorldPosition(b).clone(), from = inv && mouth.clone().applyMatrix4(inv);
     nine.forEach((x, i) => {
       const o = x.o, cx = x.c.x - OX + word.shifts[i][0], cy = x.c.y + OY + word.shifts[i][1], beat = S.two ? [1, 0, 1, 4, 3, 2, 2, 3, 4][i] : Math.abs(i - 4), r = len(q.rise + beat * q.riseStep, q.riseLen), fl = len(q.flip + i * q.flipStep, q.flipLen); word.spelling[i].visible = fl >= 1; o.visible = r > 0 && fl < 1; if (!o.visible) return;
       const h = halo(i), up = easeOut(r, 2.4), side = up, in_ = smooth(len(q.line + i * q.lineStep, q.lineLen)), air = 1 - in_;

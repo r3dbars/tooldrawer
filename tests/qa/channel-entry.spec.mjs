@@ -8,7 +8,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { test, expect } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 const PROOF = process.env.CHANNEL_PROOF;
 // The fake referrer: a search with a query a person typed.

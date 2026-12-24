@@ -29,5 +29,3 @@ nav a[aria-label="ToolDrawer home"] {
   text-decoration: none;
   background: none;
 }
-nav a[aria-label="ToolDrawer home"] .atelier-name > svg { width: .73em; height: .73em }
-@media (max-width:380px) { nav .atelier-name { font-size:18px } }

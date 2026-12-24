@@ -75,4 +75,11 @@ test("Analytics Engine rows and Worker events carry the run only on audit traffi
     assert.equal(sentry.tags.qa_run, expected);
     if (expected === undefined) assert.equal("qa_run" in sentry.tags, false);
   }
+
+  // The Worker takes the run from the address too, on any path, but only for a request marked as an audit.
+  const { default: worker } = await import("../src/worker/index.js");
+  for (const [headers, expected] of [[{ "X-ToolDrawer-Probe": "audit" }, run], [{}, undefined]]) {
+    await worker.fetch(new Request("https://tooldrawer.app/llms.txt?td_qa_run=" + run, { headers }), base, ctx);
+    assert.deepEqual(points.splice(0).map(p => p.blobs[10]), [expected]);
+  }
 });

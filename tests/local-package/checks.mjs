@@ -99,7 +99,8 @@ const VIDEO_JSPI_WASM = "ort-wasm-simd-threaded.jspi.wasm";
 export const VIDEO_RUNTIME_FILES = Object.freeze([
   "agent.js", "inter.woff2", "Inter-OFL.txt", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", VIDEO_WASM,
   "ort.webgpu.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", VIDEO_JSPI_WASM,
-  "reframe-agent.js", "reframe-worker.js",
+  "reframe-agent.js", "reframe-worker.js", "reframe-native.js",
+  "moments-worker.js", "speakers-worker.js", "music-worker.js",
 ]);
 const NOTICE_FILE = /^[^/]+\.txt$/;
 // Whose code is inside, and the words that show its notice and its license text came along.
@@ -319,14 +320,13 @@ export const DEFAULT_BUDGETS = Object.freeze({
   "cutout.cli": 15000,
   "clean-audio.cli": 6000,
   "clean-audio.rtf": 1,
+  "upscale.cli": 6000,
   "edit-video.cli": 180000, // an 11-second video; starts Chrome and loads 579 MB of models
+  "add-captions.cli": 180000, // the same video; starts Chrome and shares the 547 MB speech model
   "reframe-video.cli": 90000, // the same video; starts Chrome and loads 23 MB of models
-  "ocr.cli": 10000,
-  "redact.text.cli": 1500,
-  "redact.image.cli": 15000,
-  "youtube.paste.cli": 1500,
-  "convert-image.cli": 3000,
-  "image-info.cli": 1500,
+  "find-moments.cli": 30000, // ONNX TinyCLIP frame indexing in Node
+  "identify-speakers.cli": 30000, // ONNX Nemotron-3 diarization in Node
+  "remove-music.cli": 30000, // ONNX SCNet stereo separation in Node
 });
 
 // `key` may carry a ":label" suffix (cache.prepare.warm:speak) that shares

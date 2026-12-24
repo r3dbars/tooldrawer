@@ -1,6 +1,6 @@
 # Release order
 
-Follow the [combined release checklist](../distribution.md#order-for-a-combined-release) for publication. It covers the approved source, npm rehearsal and publication, site deployment and MCP Registry verification. Use the same approved development commit throughout. The site checks that the advertised package is already installable.
+Follow the [combined release checklist](../distribution.md#order-for-a-combined-release) for publication. It covers the approved source, public mirror, npm rehearsal and publication, site deployment and MCP Registry verification. Use each repository’s own commit ID. The site checks that the advertised package is already installable.
 
 ## Separate directory follow-up
 
@@ -36,7 +36,7 @@ The telemetry collector and the pages keep the check.
 3. URL inspection → Request indexing, in this order. Google limits requests per day, so finish the list the next day if it stops you:
    - `/`
    - `/install`
-   - `/voice`, `/transcribe`, `/clean-audio`, `/cutout`, `/upscale`
+   - `/voice`, `/transcribe`, `/clean-audio`, `/cutout`, `/upscale`, `/edit-video`, and `/add-captions` and `/reframe-video` once they are live
    - `/free-text-to-speech`, `/ai-voiceover`, `/free-transcription`, `/remove-background`, `/remove-background-noise`, `/upscale-small-image`
 4. [Bing Webmaster Tools](https://www.bing.com/webmasters) → Import from Google Search Console. Submit the same sitemap.
 5. After a week, follow [search measurement](../search-measurement.md#after-a-week-then-monthly).

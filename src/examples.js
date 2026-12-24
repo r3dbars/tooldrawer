@@ -7,4 +7,7 @@ export const examples = {
   upscale: "Enlarge a tiny product photo for a craft fair flyer. Inspect the stitching at full size and save the PNG.",
   "edit-video": "Take the ums and a repeated sentence out of a two-minute welcome video for a pottery class, preview the cuts and save the new video.",
   "reframe-video": "Turn a wide two-person interview about a seed library into a vertical video, check who each scene follows and save it.",
+  "find-moments": "Scan a ten-minute product walkthrough to find every moment the presenter holds up the new ceramic kettle, then copy the timestamps and save the top clip.",
+  "identify-speakers": "Separate the host and guest turns in a forty-minute community podcast, rename each speaker and export the timeline as JSON and SRT.",
+  "remove-music": "Strip the loud background soundtrack from a street interview clip while keeping the spoken conversation crisp, then save the voice-only WAV.",
 };

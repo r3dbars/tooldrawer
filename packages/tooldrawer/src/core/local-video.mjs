@@ -1,21 +1,24 @@
 // Restricted hosts may allow local codecs but deny a browser process.
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 import { ToolError, inputError, unsupportedError } from "./errors.mjs";
+import { readWordTimes } from "../shared/caption-paint.js";
+import { splitScenes } from "./split-scenes.mjs";
+import { captionWords } from "./caption-cache.mjs";
 import { saveMp4 } from "./video-output.mjs";
 import { CAPTION_FILES, VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 
 const execute = promisify(execFile);
-const source = path => ["-protocol_whitelist", "file", "-f", "mov", "-i", path];
+export const source = path => ["-protocol_whitelist", "file", "-f", /[.]webm$/i.test(path) ? "matroska" : "mov", "-i", path];
 const failed = () => new ToolError("Local video processing failed.", {
-  hint: "Use an MP4 up to 5 minutes long with FFmpeg, ffprobe and cached video models, or run with Chrome.",
+  hint: "Check the video, temporary space, FFmpeg and ffprobe. FFmpeg needs libx264 and AAC.",
 });
 
-async function analyze(pcm, wordsOnly, offline, signal) {
+async function analyze(pcm, wordsOnly, offline, signal, tell) {
   // Prepare outside the worker so network and cache policy stay in the CLI.
   for (const [key, name] of wordsOnly ? CAPTION_FILES : VIDEO_FILES) {
     await fetchVideoFile(key, name, { offline, signal });
@@ -26,7 +29,14 @@ async function analyze(pcm, wordsOnly, offline, signal) {
   signal.addEventListener("abort", cancel, { once: true });
   try {
     return await new Promise((resolve, reject) => {
-      worker.once("message", ({ result }) => result ? resolve(result) : reject(failed()));
+      let progress = 0;
+      worker.on("message", ({ result, fraction }) => {
+        if (fraction === undefined) return result ? resolve(result) : reject(failed());
+        if (tell && fraction > progress + 0.01) {
+          progress = fraction;
+          tell({ stage: "transcribe", message: "Timing words", progress: 0.05 + 0.54 * Math.min(1, fraction / 0.68) });
+        }
+      });
       worker.once("error", () => reject(failed()));
       worker.once("exit", () => reject(signal.reason ?? failed()));
     });
@@ -34,6 +44,40 @@ async function analyze(pcm, wordsOnly, offline, signal) {
     signal.removeEventListener("abort", cancel);
     await worker.terminate();
   }
+}
+
+// The video and transcript commands must use identical samples for the same
+// video. Bound the pipe even for an input with incorrect duration metadata.
+export async function videoPcm(path, signal) {
+  const limit = 1800 * 16000;
+  try {
+    const { stdout } = await execute("ffmpeg", ["-v", "error", "-nostdin", ...source(path),
+      "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], {
+      signal, encoding: "buffer", maxBuffer: (limit + 16000) * 4,
+    });
+    if (stdout.length > (limit + 1600) * 4) throw inputError("Word timing supports up to 30 minutes of audio.");
+    return new Float32Array(stdout.buffer, stdout.byteOffset, stdout.length / 4);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof ToolError) throw error;
+    if (error.code === "ENOENT") throw unsupportedError("Install FFmpeg to read the video.");
+    if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw inputError("Word timing supports up to 30 minutes of audio.");
+    throw inputError("Could not decode the audio. Choose a video with speech.");
+  }
+}
+
+export async function scratchDirectory(outPath) {
+  let base = tmpdir();
+  const space = await statfs(base).catch(() => null);
+  if (outPath && space && space.bavail * space.bsize < 64 * 1024 * 1024) {
+    base = dirname(outPath);
+    await mkdir(base, { recursive: true });
+  }
+  return mkdtemp(join(base, "td-video-"));
+}
+
+export function timedSpeech(pcm, duration, { offline, signal = new AbortController().signal, onProgress, cache }) {
+  return captionWords(pcm, duration, () => analyze(pcm, true, offline, signal, onProgress), signal, cache);
 }
 
 export function editPlan({ pieces, held }, duration, fillers, pauses) {
@@ -55,54 +99,38 @@ export function editPlan({ pieces, held }, duration, fillers, pauses) {
     fillerCuts: cuts.filter(c => c.filler).length, pauseCuts: cuts.filter(c => c.pause).length } };
 }
 
-// One transparent strip per word, with a blank strip between phrases.
-// Only generated relative names enter the concat file.
-async function strips(dir, words, width, color, duration, signal) {
-  const { default: sharp } = await import("sharp");
-  const height = Math.round(width * 0.15);
-  const lines = ["ffconcat version 1.0"];
-  let time = 0, index = 0;
-  async function frame(end, text = "") {
-    if (end <= time) return;
-    signal.throwIfAborted();
-    const name = index++ + ".png";
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '">' + text + '</svg>';
-    await sharp(Buffer.from(svg)).png().toFile(join(dir, name));
-    lines.push("file " + name, "duration " + (end - time).toFixed(6));
-    time = end;
-  }
-  for (let i = 0; i < words.length;) {
-    const group = [words[i++]];
-    while (i < words.length && group.length < 4 && words[i].start - group.at(-1).end < 0.45 &&
-      group.map(w => w.text).join(" ").length + words[i].text.length < 25) group.push(words[i++]);
-    await frame(group[0].start);
-    const font = Math.min(width * 0.064, width * 1.32 / group.map(w => w.text).join(" ").length);
-    for (const [j, word] of group.entries()) {
-      const line = group.map(w => '<tspan fill="' + (w === word ? color : "white") + '">' +
-        w.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + '</tspan>').join(" ");
-      await frame(group[j + 1]?.start ?? word.end,
-        '<rect width="100%" height="100%" rx="14" fill="black" opacity=".85"/><text x="50%" y="62%" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="' + font + '">' + line + '</text>');
-    }
-  }
-  await frame(duration);
-  lines.push("file " + (index - 1) + ".png");
-  await writeFile(join(dir, "frames.txt"), lines.join("\n") + "\n");
-}
-
-export async function localVideo({ tool, inputPath, outPath, signal, overwrite, offline, captions, size, removeFillers, shortenPauses, tell }) {
-  const dir = await mkdtemp(join(tmpdir(), "td-video-"));
+export async function localVideo({ tool, inputPath, outPath, signal, overwrite, offline, captions, inputPaths = [inputPath], size, removeFillers, shortenPauses, tell }) {
+  const dir = await scratchDirectory(outPath);
   const output = join(dir, "out.mp4");
   const run = async (cmd, args, maxBuffer = 1048576) =>
     (await execute(cmd, ["-v", "error", ...args], { cwd: dir, signal, encoding: "buffer", maxBuffer })).stdout;
-  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate:format=duration", "-of", "json", ...source(path)]));
+  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate:stream_side_data=rotation:format=duration", "-of", "json", ...source(path)]));
   try {
     tell({ stage: "start", message: tool === "reframe-video" ? "Using FFmpeg to fit the whole picture without speaker tracking" : "Using local speech analysis and FFmpeg" });
     const info = await probe(inputPath);
     const duration = Number(info.format.duration);
     const video = info.streams.find(s => s.codec_type === "video");
-    if (!video || !(duration > 0 && duration <= 300) || video.width > 4096 || video.height > 4096) throw failed();
+    const maxMinutes = tool === "edit-video" ? 5 : 30;
+    if (!video || !(duration > 0 && duration <= maxMinutes * 60) || video.width > 4096 || video.height > 4096) {
+      throw inputError("For FFmpeg, choose a video up to " + maxMinutes + " minutes and 4096 pixels per side.");
+    }
+    if (Math.abs(video.side_data_list?.find(s => s.rotation)?.rotation) % 180 === 90) {
+      [video.width, video.height] = [video.height, video.width];
+    }
+    if (captions?.scenes?.at(-1)?.end > duration + 0.1) throw inputError("The layout extends past this video.");
+    if (captions?.previewStart >= duration) throw inputError("Preview starts after the video ends.");
+    let reviewed;
+    if (captions?.timings) {
+      try { reviewed = readWordTimes(captions.timings, duration); }
+      catch { throw inputError("Choose ordered timed words that fit this video."); }
+    }
+    if (captions?.dryRun) {
+      if (!reviewed && !info.streams.some(s => s.codec_type === "audio")) throw inputError("Choose a video with speech or supply timed words.");
+      return { tool, dryRun: true, engine: "ffmpeg", plannedOutput: outPath, durationSec: duration,
+        width: video.width, height: video.height, needsRecognition: !reviewed };
+    }
     const args = ["-nostdin", ...source(inputPath)];
-    let facts;
+    let facts, expectedDuration = duration;
     if (tool === "reframe-video") {
       const width = size ?? (Math.min(video.width, video.height) >= 1080 ? 1080 : 720), height = width * 16 / 9;
       const dim = width + ":" + height;
@@ -117,16 +145,41 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         localFit: true, layout: "fit", wholePictureScenes: 1, speakerChecked: false, analysisCached: false,
         scenes: [{ scene: null, start: 0, end: duration, layout: "fit", speaker: null, people: [], why: "Whole picture retained without speaker tracking." }] };
     } else {
-      const audio = await run("ffmpeg", [...args, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], 20000000);
-      const result = await analyze(new Float32Array(audio.buffer, audio.byteOffset, audio.length / 4), Boolean(captions), offline, signal);
+      let pcm;
+      if (!captions?.timings) {
+        if (!info.streams.some(s => s.codec_type === "audio")) throw inputError("Choose a video with speech or supply timed words.");
+        if (captions) pcm = await videoPcm(inputPath, signal);
+        else {
+          const audio = await run("ffmpeg", [...args, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], 20000000);
+          pcm = new Float32Array(audio.buffer, audio.byteOffset, audio.length / 4);
+        }
+      }
       if (captions) {
-        const { words } = result;
-        if (!words.length) throw inputError("No speech found to caption.");
-        await strips(dir, words, Math.round(video.width * 0.88), captions.color, duration, signal);
+        if (captions.previewDuration) {
+          expectedDuration = Math.min(duration - captions.previewStart, captions.previewDuration);
+          args.splice(1, 0, "-ss", String(captions.previewStart), "-t", String(expectedDuration));
+        }
+        const { drawCaptions } = await import("./caption-render.mjs");
+        let words = reviewed, analysisCached = false;
+        if (!words) {
+          tell({ stage: "transcribe", message: "Checking word timings", progress: 0.05 });
+          ({ words, analysisCached } = await timedSpeech(pcm, duration, { offline, signal, onProgress: tell, cache: captions.cache }));
+        }
+        let scenes = captions.scenes;
+        if (!scenes && captions.position === "auto" && video.height > video.width && video.height >= 320) {
+          tell({ stage: "layout", message: "Checking for stacked panels", progress: 0.6 });
+          const rows = await run("ffmpeg", ["-nostdin", ...source(inputPath), "-an", "-t", String(duration),
+            "-vf", "fps=10,crop=iw:8:0:(ih-8)/2,scale=64:8,format=gray", "-f", "rawvideo", "-"], 10000000);
+          scenes = splitScenes(rows, duration);
+        }
+        await drawCaptions(dir, words, { ...captions, scenes }, video, duration, signal, tell);
+        tell({ stage: "encode", message: "Saving captioned MP4", progress: 0.81 });
         args.push("-f", "concat", "-safe", "1", "-i", "frames.txt", "-filter_complex",
-          "[0:v][1:v]overlay=(W-w)/2:H*0.76-h/2:shortest=1[v]", "-map", "[v]", "-map", "0:a:0");
-        facts = { wordCount: words.length, ...(captions.includeWords && { words }) };
+          "[0:v][1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-map", "0:a:0?", "-preset", "veryfast", "-crf", "18");
+        facts = { wordCount: words.length, analysisCached, engine: "ffmpeg", width: video.width, height: video.height,
+          ...(captions.includeWords && { words }) };
       } else {
+        const result = await analyze(pcm, false, offline, signal);
         const plan = editPlan(result, duration, removeFillers, shortenPauses);
         args.push("-filter_complex", plan.graph, "-map", "[v]", "-map", "[a]");
         facts = plan.facts;
@@ -135,7 +188,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     // Never extend the picture to the final caption strip. Keep AAC packets
     // and use their time base so the MP4 duration survives both operations.
     const audioStream = info.streams.find(s => s.codec_type === "audio");
-    const copyAudio = tool !== "edit-video" && audioStream?.codec_name === "aac";
+    const copyAudio = tool !== "edit-video" && !captions?.previewDuration && audioStream?.codec_name === "aac";
     if (copyAudio) args.push("-movie_timescale", audioStream.sample_rate);
     await run("ffmpeg", [...args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a",
       copyAudio ? "copy" : "aac", "-movflags", "+faststart", output]);
@@ -143,8 +196,15 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     const durationSec = Number(check.format.duration);
     if (!(durationSec > 0) || !check.streams.some(s => s.codec_type === "video") ||
         (info.streams.some(s => s.codec_type === "audio") && !check.streams.some(s => s.codec_type === "audio"))) throw failed();
+    if (captions) {
+      const encoded = check.streams.find(s => s.codec_type === "video");
+      if (encoded.codec_name !== "h264" || Math.abs(durationSec - expectedDuration) > 0.15 ||
+          check.streams.some(s => s.codec_type === "audio" && s.codec_name !== "aac")) throw failed();
+      facts.width = encoded.width;
+      facts.height = encoded.height;
+    }
     if (tool === "edit-video") facts.removedSec = Math.max(0, duration - durationSec);
-    const saved = await saveMp4(output, outPath, { expectedBytes: (await stat(output)).size, overwrite, inputPaths: [inputPath], signal });
+    const saved = await saveMp4(output, outPath, { expectedBytes: (await stat(output)).size, overwrite, inputPaths, signal });
     tell({ stage: "done", message: "Video saved", progress: 1 });
     return { tool, inputPath, ...saved, ...facts, durationSec };
   } catch (error) {

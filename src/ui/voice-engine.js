@@ -2,8 +2,9 @@
 // ToolDrawer frame. No ambient messaging after the initial port transfer.
 import { createEngine, onlySmallVoiceCached, preferSmallVoice } from "../tools/engine.js";
 import { canCompile } from "../tools/capabilities.js";
+import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 
-const VOICE_RE = /^(af_(heart|bella|nova|sky)|am_(adam|michael)|bf_emma|bm_george)$/;
+const VOICES = new Set(KOKORO_VOICES.map(voice => voice.id));
 
 function connect(event) {
   if (self === top || event.source !== parent || event.data !== "tooldrawer-voice-v1" || event.ports.length !== 1) return;
@@ -29,7 +30,7 @@ function connect(event) {
   port.onmessage = async ({ data }) => {
     const input = data?.input;
     if (data?.kind !== "voice" || !input) return;
-    if (input.prepare !== true && !(typeof input.text === "string" && input.text.length <= 220 && VOICE_RE.test(input.voice))) return;
+    if (input.prepare !== true && !VOICES.has(input.voice)) return post({ error: "Unknown voice", errorName: "VoiceSynthesisError" });
     try {
       // A failed choice must not stick: the next message tries again.
       await (selection ??= select(input).catch(error => { selection = null; throw error; }));

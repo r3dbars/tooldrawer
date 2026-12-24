@@ -2,48 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mountDrawer, privacyLine } from "../src/tools/studio.js";
 import { DRAWERS } from "../src/tools/drawers.js";
+import { downloadMB } from "../src/tools/model-storage.js";
+import { Element } from "./helpers.mjs";
+import { checkReports } from "./reports.mjs";
 
 const tool = DRAWERS.find((t) => t.id === "edit-video");
-const CODECS = ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"];
+const CODECS = ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder", "OffscreenCanvas"];
 
-// Just enough of a page to mount the shared drawer.
-class Node extends EventTarget {
-  constructor(tag) {
-    super();
-    Object.assign(this, { tag, children: [], attributes: {}, className: "", text: "", hidden: false, style: {}, clicks: 0 });
-    this.classList = { add() {}, remove() {} };
-  }
-  get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
-  set textContent(value) { this.children = []; this.text = value; }
-  append(...nodes) { this.children.push(...nodes.filter((n) => n != null).map((n) => typeof n === "string" ? { textContent: n } : n)); }
-  replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); }
-  setAttribute(name, value) { this.attributes[name] = String(value); }
-  removeAttribute(name) { delete this.attributes[name]; }
-  querySelectorAll(query) {
-    const found = [];
-    for (const child of this.children) {
-      if (query.split(",").some((q) => q[0] === "." ? child.className?.split(" ").includes(q.slice(1)) : child.tag === q)) found.push(child);
-      found.push(...child.querySelectorAll?.(query) ?? []);
-    }
-    return found;
-  }
-  querySelector(query) { return this.querySelectorAll(query)[0] ?? null; }
-  focus() {}
-  click() { this.clicks++; this.onclick?.(new Event("click")); }
-}
-
-function mount(t, { codecs = true, standalone = true } = {}) {
+function mount(t, { codecs = true, standalone = true, drawn = tool } = {}) {
+  checkReports(t, drawn.id);
   const before = CODECS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   const page = globalThis.document;
   for (const name of CODECS) {
     if (codecs) globalThis[name] = class {};
     else delete globalThis[name];
   }
-  globalThis.document = { createElement: (tag) => new Node(tag), body: new Node("body"), hasFocus: () => false, querySelector: () => null };
-  const container = new Node("main"), statuses = [];
-  const drawer = mountDrawer(tool, {
+  globalThis.document = { createElement: (tag) => new Element(tag), body: new Element("body"), hasFocus: () => false, querySelector: () => null };
+  const container = new Element("main"), statuses = [];
+  const drawer = mountDrawer(drawn, {
     container, isStandalone: () => standalone, isConnected: () => false, onStatus: (text) => statuses.push(text),
-    browserLink: () => Object.assign(new Node("a"), { text: "tooldrawer.app/edit-video" }),
+    browserLink: () => Object.assign(new Element("a"), { textContent: "tooldrawer.app/edit-video" }),
   });
   t.after(() => {
     drawer.dispose();
@@ -90,6 +68,20 @@ test("a chat without video codecs links to the website", (t) => {
   find(".pick").click();
   assert.equal(picker.clicks, 0);
   assert.equal(note(), "This chat can't edit video. Open tooldrawer.app/edit-video in your browser.");
+});
+
+test("the website asks before any file tool fetches a model of 1 GB or more, or of unknown size", (t) => {
+  const questions = [], sizes = { ...downloadMB };
+  globalThis.__SITE_BUILD__ = true;
+  globalThis.window = { confirm: (question) => { questions.push(question); return false; } };
+  t.after(() => { delete globalThis.__SITE_BUILD__; delete globalThis.window; Object.assign(downloadMB, sizes); });
+  for (const [i, drawn] of DRAWERS.entries()) {
+    downloadMB[drawn.id] = i % 2 ? 1200 : undefined;
+    const { drawer, find } = mount(t, { drawn });
+    drawer.acceptFiles([new File(["x"], "file")]);
+    assert.deepEqual(questions.splice(0), [`Download this model (${i % 2 ? "1.2 GB" : "size unknown"}) to this device?`], drawn.id);
+    assert.equal(find(".filename").textContent, "", drawn.id + " opens nothing after No");
+  }
 });
 
 test("Cancel stops the sample and leaves the panel ready to try again", async (t) => {

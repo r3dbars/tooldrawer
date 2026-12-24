@@ -4,7 +4,7 @@
 // diagnostics are on by default, so no opt-in is needed. Every report is
 // captured locally and checked with the real collector validation.
 import { test, expect } from "@playwright/test";
-import { stripUnsafeFields, validEvent } from "../../src/worker/observability.js";
+import { stripUnsafeFields, validEvent } from "../../src/worker/event-schema.js";
 
 async function setup(page, baseURL) {
   const events = [];
