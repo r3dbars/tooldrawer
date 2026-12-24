@@ -143,7 +143,7 @@ test("a page that asks gets every Kokoro load stage with timings, and other page
 test("a failed weights download names the stage, asset and HTTP status behind the fixed message", async t => {
   const a = assets({ model: tinyModel() });
   const w = await worker(t, async url => {
-    if (url.startsWith(a.modelBase)) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+    if (url.startsWith(a.modelBase) || url.startsWith("https://huggingface.co/")) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
     if (a[url]) return ok(a[url]);
     if (url.includes("jsdelivr")) return ok(a.dict);
     throw Error("Unexpected URL " + url);

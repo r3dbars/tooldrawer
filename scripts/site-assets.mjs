@@ -18,6 +18,7 @@ export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
     entrypoints: ["home/start.js", "ui/craft/pages.js"].map(p => path.join(root, "src", p)),
     plugins: chunkOf ? [{ name: "shared-chunks", setup(builder) {
       builder.onResolve({ filter: /\/diagnostics-view\.js$/ }, () => ({ path: chunkOf("src/ui/diagnostics-view.js"), external: true }));
+      builder.onResolve({ filter: /\/tools\/intent\.js$/ }, () => ({ path: chunkOf("src/tools/intent.js"), external: true }));
     } }] : [],
     target: "browser", minify: true, write: false,
     define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },

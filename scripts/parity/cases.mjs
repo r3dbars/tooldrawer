@@ -58,8 +58,7 @@ export const PARITY_CASES = named("first", {
   transcribe: transcribe("transcribe.wav"),
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
-  upscale: { ...image("upscale", "upscale.png"), surfaces: ["panel", "directory", "cli", "local-mcp"],
-    leftOut: { web: "The website makes 4x with a larger model. The others make 3x." } },
+  upscale: image("upscale", "upscale.png"),
   "add-captions": {
     // Also check each normal export against that surface's repeatable software render.
     encoder: true, softwareReference: true,
@@ -89,19 +88,17 @@ export const PARITY_CASES = named("first", {
     mcp: ({ input, out }) => ["reframe_video", { inputPath: input, outputPath: out }],
   },
   "find-moments": {
-    surfaces: five, output: "text", input: { file: "reframe-video.mp4" },
-    cli: ({ input, out }) => ["find-moments", input, "--highlights", "-o", out],
-    mcp: ({ input, out }) => ["find_moments", { inputPath: input, highlights: true, outputPath: out }],
-    pick: json => JSON.stringify(json.moments ?? []),
+    surfaces: five, output: "json", input: { file: "find-moments.mp4" },
+    cli: ({ input, out }) => ["find-moments", input, "--highlights", "--no-index-cache", "-o", out],
+    mcp: ({ input, out }) => ["find_moments", { inputPath: input, highlights: true, noIndexCache: true, outputPath: out }],
   },
   "identify-speakers": {
-    surfaces: five, output: "text", input: { file: "transcribe.wav" },
+    surfaces: five, output: "json", input: { file: "transcribe.wav" },
     cli: ({ input, out }) => ["identify-speakers", input, "-o", out],
     mcp: ({ input, out }) => ["identify_speakers", { inputPath: input, outputPath: out }],
-    pick: json => JSON.stringify(json.speakers ?? []),
   },
   "remove-music": {
-    surfaces: five, output: "wav", input: { file: "clean-audio.wav" },
+    surfaces: five, output: "wav", input: { file: "remove-music.wav" },
     cli: ({ input, out }) => ["remove-music", input, "-o", out],
     mcp: ({ input, out }) => ["remove_music", { inputPath: input, outputPath: out }],
   },

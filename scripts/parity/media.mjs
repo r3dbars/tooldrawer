@@ -265,3 +265,78 @@ async function captionProblems(c, file, inputs, json) {
 
 export const savedVideoProblems = (c, ...rest) =>
   (c.tool === "add-captions" ? captionProblems : c.framing ? reframedProblems : editedProblems)(c, ...rest);
+
+// Output sanity checks for Find Video Moments, Identify Speakers and Remove Background Music,
+// shared between browser saves (parity.spec.mjs) and package saves (package.mjs).
+export async function findMomentsProblems(file, json) {
+  const problems = [];
+  const bytes = await readFile(file);
+  let data;
+  try { data = JSON.parse(bytes.toString("utf8")); } catch { return ["saved file is not valid JSON"]; }
+  if (data?.tool !== "find-moments") problems.push(`unexpected tool (${JSON.stringify(data?.tool)})`);
+  if (data?.mode !== "highlights") problems.push(`unexpected mode (${JSON.stringify(data?.mode)})`);
+  if (!(data?.durationSec > 0)) problems.push(`invalid durationSec (${JSON.stringify(data?.durationSec)})`);
+  if (!(data?.sampledFrames > 0)) problems.push(`invalid sampledFrames (${JSON.stringify(data?.sampledFrames)})`);
+  if (!Array.isArray(data?.moments) || !data.moments.length) problems.push("saved no moments");
+  else for (const m of data.moments) {
+    if (!Number.isFinite(m.start) || !Number.isFinite(m.end) || m.start < 0 || m.end <= m.start || m.end > data.durationSec + 0.05) {
+      problems.push(`moment #${m.rank} has out-of-range bounds (${m.start}-${m.end}s)`);
+    }
+    if (!Number.isFinite(m.peakSec) || m.peakSec < m.start - 0.05 || m.peakSec > m.end + 0.05) {
+      problems.push(`moment #${m.rank} peakSec (${m.peakSec}) lies outside range`);
+    }
+    if (!Number.isFinite(m.score)) problems.push(`moment #${m.rank} has non-finite score`);
+  }
+  if (json) {
+    if (json.tool !== "find-moments") problems.push(`receipt tool is wrong (${JSON.stringify(json.tool)})`);
+    if (json.bytes !== bytes.length) problems.push(`receipt bytes (${json.bytes}) != file bytes (${bytes.length})`);
+    if (json.sha256 !== sha256(bytes)) problems.push("receipt sha256 does not match saved file");
+    if (json.indexCached !== false) problems.push("it reused an earlier index cache, or did not say");
+  }
+  return problems;
+}
+
+export async function identifySpeakersProblems(file, json) {
+  const problems = [];
+  const bytes = await readFile(file);
+  let data;
+  try { data = JSON.parse(bytes.toString("utf8")); } catch { return ["saved file is not valid JSON"]; }
+  if (!(data?.durationSec > 0)) problems.push(`invalid durationSec (${JSON.stringify(data?.durationSec)})`);
+  if (!Array.isArray(data?.speakers) || !data.speakers.length) problems.push("saved no speakers");
+  else if (data.speakerCount !== data.speakers.length) problems.push(`speakerCount (${data.speakerCount}) != speakers.length (${data.speakers.length})`);
+  const speakerIds = new Set((data?.speakers ?? []).map(s => s.id));
+  if (!Array.isArray(data?.turns) || !data.turns.length) problems.push("saved no turns");
+  else for (const t of data.turns) {
+    if (!speakerIds.has(t.speakerId)) problems.push(`turn ${t.id} references unknown speaker ${JSON.stringify(t.speakerId)}`);
+    if (!Number.isFinite(t.start) || !Number.isFinite(t.end) || t.start < 0 || t.end <= t.start || t.end > data.durationSec + 0.05) {
+      problems.push(`turn ${t.id} has out-of-range bounds (${t.start}-${t.end}s)`);
+    }
+  }
+  if (json) {
+    if (json.tool !== "identify-speakers") problems.push(`receipt tool is wrong (${JSON.stringify(json.tool)})`);
+    if (json.bytes !== bytes.length) problems.push(`receipt bytes (${json.bytes}) != file bytes (${bytes.length})`);
+    if (json.sha256 !== sha256(bytes)) problems.push("receipt sha256 does not match saved file");
+  }
+  return problems;
+}
+
+export async function removeMusicProblems(file, json) {
+  const problems = [];
+  const bytes = await readFile(file);
+  let wav;
+  try { wav = readWav(bytes); } catch (e) { return ["saved file is not a valid 16-bit WAV: " + e.message]; }
+  if (wav.rate !== 44100 || wav.channels !== 2) problems.push(`expected 44100 Hz stereo WAV, got ${wav.rate} Hz ${wav.channels} ch`);
+  const duration = wav.samples.length / (wav.rate * wav.channels);
+  if (!(duration > 1)) problems.push(`WAV too short (${duration.toFixed(3)} s)`);
+  let sumSq = 0;
+  for (let i = 0; i < wav.samples.length; i++) sumSq += (wav.samples[i] / 32768) ** 2;
+  const rms = wav.samples.length ? Math.sqrt(sumSq / wav.samples.length) : 0;
+  if (!(rms > 0.001)) problems.push(`saved WAV is silent (rms=${rms.toFixed(6)})`);
+  if (json) {
+    if (json.tool !== "remove-music") problems.push(`receipt tool is wrong (${JSON.stringify(json.tool)})`);
+    if (json.bytes !== bytes.length) problems.push(`receipt bytes (${json.bytes}) != file bytes (${bytes.length})`);
+    if (json.sha256 !== sha256(bytes)) problems.push("receipt sha256 does not match saved file");
+    if (json.sampleRate !== 44100 || json.channels !== 2) problems.push(`receipt audio format is wrong (${json.sampleRate} Hz ${json.channels} ch)`);
+  }
+  return problems;
+}

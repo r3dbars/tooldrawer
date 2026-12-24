@@ -478,7 +478,8 @@ export async function reframeVideo({
   // The last chance when something else ends this process. Playwright, which starts
   // listening later, stops Chrome in the same moment, so this may leave a little.
   const leave = () => { try { if (home) rmSync(home.dir, REMOVE); } catch { /* The next run sweeps. */ } };
-  const canRender = !parts.chromium && (needsAnalysis || (!analyzeOnly && !analysisIn && !analysisOut && !cleanOverrides.length));
+  const engine = process.env.TOOLDRAWER_VIDEO_ENGINE;
+  const canRender = (parts.allowFallback ?? !parts.chromium) && engine !== "chrome" && (needsAnalysis || (!analyzeOnly && !analysisIn && !analysisOut && !cleanOverrides.length));
   const render = async () => {
     const { localVideo, scratchDirectory } = await import("../core/local-video.mjs");
     const options = { signal: stop.signal, overwrite, offline, tell };
@@ -529,17 +530,22 @@ export async function reframeVideo({
       if (dir) await rm(dir, REMOVE);
     }
   };
-  let opening = true;
+  let chromeActive = true, opening = false, wroteOutput = false;
+  const closeChrome = async () => {
+    chromeActive = false;
+    const closingLaunch = launching, closingServer = starting;
+    launching = starting = undefined;
+    await settle(Promise.allSettled([
+      closingLaunch?.then(context => context.close()),
+      closingServer?.then(server => server.close()),
+    ]), parts.closeMs ?? CLOSE_MS);
+  };
   try {
-    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "chrome") {
-      opening = false;
-      if (process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
-      const { nativeSupport } = await import("../core/native-support.mjs");
-      const { ffprobe, h264, aac, speakerTracking } = await nativeSupport(stop.signal);
-      if (ffprobe && h264 && aac && (!needsAnalysis || speakerTracking)) return await render();
-      opening = true;
+    if (canRender && engine === "ffmpeg") {
+      return await render();
     }
     tell({ stage: "start", message: "Opening Chrome in the background" });
+    opening = true;
     const chromium = parts.chromium ?? await loadChrome("reframe-video");
     stop.signal.throwIfAborted();
     // Chrome first: without it there is no reason to download the models. The
@@ -569,7 +575,7 @@ export async function reframeVideo({
     });
     const context = await orStop(launching).catch((error) => { throw stop.signal.aborted ? error : launchError(error); });
     opening = false;
-    context.on("close", () => stop.abort(chromeStopped()));
+    context.on("close", () => { if (chromeActive) stop.abort(chromeStopped()); });
     process.once("exit", leave);
 
     const startServer = parts.startReframeServer ?? await loadServer();
@@ -582,7 +588,7 @@ export async function reframeVideo({
       offline,
       signal: stop.signal,
       onProgress: tell,
-      onFailure: (error) => stop.abort(error),
+      onFailure: (error) => { if (chromeActive) stop.abort(error); },
       ...(parts.origins ? { origins: parts.origins } : {}),
     });
     const server = await orStop(starting);
@@ -591,7 +597,7 @@ export async function reframeVideo({
       ? route.continue() : route.abort("blockedbyclient")).catch(() => {})));
 
     const page = context.pages()[0] ?? await orStop(context.newPage());
-    page.on("crash", () => stop.abort(chromeStopped()));
+    page.on("crash", () => { if (chromeActive) stop.abort(chromeStopped()); });
     await orStop(page.exposeFunction("tooldrawerProgress", (fraction) => {
       if (Number.isFinite(fraction)) {
         tell({
@@ -659,6 +665,7 @@ export async function reframeVideo({
     let savedAnalysisPath = null;
 
     if (analyzeOnly) {
+      wroteOutput = true;
       if (toSave) savedAnalysisPath = await saveAnalysis();
       tell({ stage: "done", message: "Scene plan ready", progress: 1 });
       return {
@@ -684,6 +691,7 @@ export async function reframeVideo({
         expectedBytes: made.size, overwrite, inputPaths: [absInput], signal: stop.signal,
       });
     };
+    wroteOutput = true;
     if (toSave) savedAnalysisPath = await saveAnalysis(saveVideo);
     else await saveVideo();
     tell({ stage: "done", message: "Vertical video saved", progress: 1 });
@@ -700,13 +708,22 @@ export async function reframeVideo({
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
-    if (opening && canRender && !process.env.TOOLDRAWER_CHROME_PATH && !process.env.TOOLDRAWER_VIDEO_ENGINE) return await render();
+    const chromeUnsupported = !wroteOutput && (error?.errCode === "not_supported" || error?.code === "not_supported");
+    if ((opening || chromeUnsupported) && canRender && !process.env.TOOLDRAWER_CHROME_PATH?.trim() && !engine) {
+      const { nativeSupport } = await import("../core/native-support.mjs");
+      const { ffprobe, h264, aac, speakerTracking } = await nativeSupport(stop.signal);
+      if (ffprobe && h264 && aac && (!needsAnalysis || speakerTracking)) {
+        await closeChrome();
+        return await render();
+      }
+    }
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", cancel);
     stop.abort();
+    chromeActive = false;
     // Start both cleanups immediately, including when the caller cancels during
     // startup. A late launch still closes. Playwright owns the temporary Chrome
     // process and enforces its own launch and shutdown deadlines. Don't block

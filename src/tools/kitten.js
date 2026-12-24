@@ -70,28 +70,68 @@ export function kittenRuntime(persist = false, report) {
       if (cache) marks?.("cache_miss", now() - began);
     }
     const path = new URL(url).pathname;
-    let response;
-    try {
-      response = await fetch(url, { credentials: "omit", cache: "no-store" });
-    } catch (error) {
-      throw tag(error, "model_fetch");
-    }
-    if (!response.ok) throw tag(coded(Error("Failed to load " + path), undefined, response.status), "model_fetch");
-    const total = Number(response.headers?.get("content-length"));
-    if (count && response.body && total > 0 && !response.headers.get("content-encoding")) {
-      let received = 0, last = -Infinity;
-      response = new Response(response.body.pipeThrough(new TransformStream({
-        transform(chunk, controller) {
-          received += chunk.byteLength;
-          if (now() - last >= 90 || received === total) {
+    const pullOnce = async () => {
+      const stop = new AbortController();
+      let timer;
+      const soon = work => Promise.race([work, new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = tag(coded(Error("Model download timed out"), "timeout"), "model_fetch");
+          stop.abort(err);
+          reject(err);
+        }, 20000);
+      })]).finally(() => clearTimeout(timer));
+      try {
+        let response;
+        try {
+          response = await soon(fetch(url, { credentials: "omit", cache: "no-store", signal: stop.signal }));
+        } catch (error) {
+          throw tag(error, "model_fetch");
+        }
+        if (!response.ok) throw tag(coded(Error("Failed to load " + path), undefined, response.status), "model_fetch");
+        const total = Number(response.headers?.get("content-length"));
+        if (!response.body) {
+          const data = await soon(response.arrayBuffer().catch(error => { throw tag(error, "model_fetch"); }));
+          if (total > 0 && !response.headers.get("content-encoding") && data.byteLength !== total) {
+            throw tag(coded(Error("Incomplete model download"), "truncated"), "model_fetch");
+          }
+          return data;
+        }
+        const reader = response.body.getReader();
+        const chunks = [];
+        let received = 0, last = -Infinity;
+        for (;;) {
+          const { done, value } = await soon(reader.read().catch(error => { throw tag(error, "model_fetch"); }));
+          if (done) break;
+          if (!value?.byteLength) continue;
+          chunks.push(value);
+          received += value.byteLength;
+          if (count && total > 0 && !response.headers.get("content-encoding") && (now() - last >= 90 || received === total)) {
             last = now();
             count(path, received, total, false);
           }
-          controller.enqueue(chunk);
-        },
-      })));
+        }
+        if (total > 0 && !response.headers.get("content-encoding") && received !== total) {
+          throw tag(coded(Error("Incomplete model download"), "truncated"), "model_fetch");
+        }
+        const out = new Uint8Array(received);
+        for (let off = 0, i = 0; i < chunks.length; off += chunks[i++].byteLength) out.set(chunks[i], off);
+        return out.buffer;
+      } catch (error) {
+        stop.abort();
+        throw error;
+      }
+    };
+    let data;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        data = await pullOnce();
+        break;
+      } catch (error) {
+        const retryable = error?.code === "timeout" || error?.code === "truncated" || (error?.status >= 500) || (error?.status === undefined && error?.code !== "hash_mismatch");
+        if (attempt > 0 || !retryable) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
     }
-    const data = await response.arrayBuffer().catch(error => { throw tag(error, "model_fetch"); });
     marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: false });
     const checked = now();
     if (!await valid(data, digest)) throw tag(coded(Error("Digest mismatch for " + path), "hash_mismatch"), "model_verify");

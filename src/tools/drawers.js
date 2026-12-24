@@ -27,12 +27,12 @@ export const DOWNLOAD_SIZE = Object.freeze({
   "edit-video": "580 MB",
   // Six small files that find scenes, faces, people, speech and who is talking.
   "reframe-video": "23 MB",
-  // TinyCLIP vision-text model plus its tokenizer.
-  "find-moments": "61 MB",
-  // Nemotron-3-Diarization 4-bit streaming speaker model.
-  "identify-speakers": "75 MB",
-  // SCNet sparse music-and-voice separation model.
-  "remove-music": "39 MB",
+  // TinyCLIP vision-text model plus its tokenizer (pinned direct origin until mirrored).
+  "find-moments": "89 MB",
+  // Nemotron-3-Diarization 4-bit streaming speaker model (pinned direct origin until mirrored).
+  "identify-speakers": "83 MB",
+  // SCNet sparse music-and-voice separation model (pinned direct origin until mirrored).
+  "remove-music": "43 MB",
 });
 
 // Shared by the website, MCP discovery, and the in-app switcher.

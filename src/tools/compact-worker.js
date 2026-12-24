@@ -100,8 +100,25 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
           return downloadCopy(model, (received, unpacking) => transfer(received, model.bytes, { unpacking }), reason => { switched = reason; });
         for (let again = false; ; again = true) {
           // With `integrity` the answer comes only once all 240 KB are here, so wait longer.
-          const response = await limited((_, signal) => fetch(model.url, { credentials: "omit", integrity: model.integrity, signal }), 30000).catch(e => e);
-          if (response.ok) return new Uint8Array(await response.arrayBuffer());
+          const response = await limited((_, signal) => fetch(model.url, {
+            credentials: "omit", cache: again ? "no-store" : "default", integrity: model.integrity, signal,
+          }), 30000).catch(e => e);
+          if (response.ok) {
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            if (bytes.length !== model.bytes) {
+              throw Object.assign(Error("Model download size mismatch"), { code: bytes.length < model.bytes ? "truncated" : "size_mismatch" });
+            }
+            if (globalThis.crypto?.subtle) {
+              const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+              if ("sha256-" + btoa(String.fromCharCode(...hash)) !== model.integrity) {
+                throw Object.assign(Error("Model download failed verification."), { code: "hash_mismatch" });
+              }
+            }
+            return bytes;
+          }
+          if (/integrity/i.test(String(response?.message ?? "") + " " + String(response?.cause?.message ?? ""))) {
+            throw Object.assign(Error("Model download failed verification."), { code: "hash_mismatch" });
+          }
           // This file has one host. Try it once more after a brief failure.
           if (again || response.status < 500)
             throw response.status ? Object.assign(Error("Model download failed with HTTP " + response.status), { status: response.status }) : response;

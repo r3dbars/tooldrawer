@@ -3,6 +3,7 @@
 // compile (Grok Bot cards): in a blob Worker on desktop, in the card itself
 // on iPhone. No audio or text leaves the device: only the model files are
 // fetched, from the content-addressed mirror, checked against their SHA-256.
+import { originUrlOf } from "../delivery-policy.js";
 import lock from "../model-files.json" with { type: "json" };
 import { cachedModel } from "../cached-model.js";
 import { parseModel } from "../kokoro-js/model.js";
@@ -20,7 +21,7 @@ const utf8 = new TextDecoder();
 
 // Same keys and bucket as the WebAssembly path, so either can reuse a copy.
 async function fetchAsset(name, signal, onProgress, load) {
-  const file = files[name], spec = mirrorSpec(file);
+  const file = files[name], spec = mirrorSpec(file, originUrlOf(MODEL, lock[MODEL], name));
   const key = "https://huggingface.co/onnx-community/" + MODEL + "/resolve/main/" + name;
   let missed = false;
   load?.mark("fetch_start");

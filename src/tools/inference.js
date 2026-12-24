@@ -1,3 +1,4 @@
+import { restoreInterior } from "./cutout-interior.js";
 import { compactScript } from "./compact-worker.js";
 import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed, SECOND } from "./cutout-gpu.js";
 import { gpuUpscaleFailed, upscaleGpuScript, upscaleRunner } from "./upscale-gpu.js";
@@ -60,7 +61,7 @@ export function workerError(data) {
   return error;
 }
 
-export function inference(model, threads, repair, second) {
+export function inference(model, threads, repair, restoreInterior, second) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, savedOnly = false, RawImage, lib, checker, imported = false, skipped = false;
@@ -252,6 +253,7 @@ export function inference(model, threads, repair, second) {
         if (own) a = Math.round((a * own[j]) / 255);
         px[i] = a;
       }
+      if (step && !own) restoreInterior(px, image.width, image.height);
       self.postMessage({ result: await image.toBlob("image/png"), ...holes });
     } catch (e) {
       self.postMessage({ errorName: e.name, errorStage: stage, errorCode: typeof e.code === "string" ? e.code : undefined,
@@ -300,7 +302,7 @@ export function cutoutScript(models) {
       self.postMessage({ status: first ? "Loading model…" : "Double-checking with a second model…", transfer: { received, total, unpacking } });
     };
     (${inference.toString()})(${JSON.stringify(entry?.repo || "onnx-community/" + key)}, ${cutoutThreads()},
-      (name = ${JSON.stringify(key)}) => (${dropDamaged.toString()})(files, name), ${second});`;
+      (name = ${JSON.stringify(key)}) => (${dropDamaged.toString()})(files, name), ${restoreInterior.toString()}, ${second});`;
 }
 function workerScript(type, models) {
   if (slotOf(type) !== "cutout") {

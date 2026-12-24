@@ -50,9 +50,12 @@ registerDecoder(class extends CustomAudioDecoder {
   close() {}
 });
 registerEncoder(class extends CustomVideoEncoder {
-  // A picture of 5 Mbit/s or more can only be saved as WebM here.
-  static supports(codec, { bitrate }) { return codec === "vp9" || codec === "avc" && bitrate < 5e6; }
-  init() {}
+  // Above 1 Mbit/s only the default encoder works. At 5 Mbit/s only WebM works.
+  static supports(codec, { bitrate, hardwareAcceleration }) {
+    const limit = hardwareAcceleration === "prefer-software" ? 1e6 : 5e6;
+    return codec === "vp9" || codec === "avc" && bitrate < limit;
+  }
+  init() { mode.acceleration = this.config.hardwareAcceleration; }
   async encode(sample, { keyFrame }) {
     if (mode.brokenSave) throw new Error("secret encoder detail");
     const pixels = new Uint8Array(sample.allocationSize({ format: "RGBA" }));
@@ -128,6 +131,14 @@ test.after(() => {
 });
 test.beforeEach(() => { mode = {}; workers = []; newShot = false; script = answer(talk()); });
 
+test("cuts keep the MP4 when the browser cannot encode it in software", async () => {
+  const file = await video({ pad: 10000 });
+  const result = await run(file, { removeFillers: true, shortenPauses: true });
+  assert.equal(result.blob.type, "video/mp4");
+  assert.notEqual(mode.acceleration, "prefer-software");
+  assert.equal(result.fillerCuts, 1);
+});
+
 test("fillers and pauses come out in one go, as a playable MP4", async () => {
   const file = await video(), told = [];
   script = worker => {
@@ -138,6 +149,7 @@ test("fillers and pauses come out in one go, as a playable MP4", async () => {
     answer(talk(), 2)(worker);
   };
   const result = await run(file, { removeFillers: true, shortenPauses: true }, fraction => told.push(fraction));
+  assert.equal(mode.acceleration, "prefer-software", "use repeatable H.264 encoding for cuts");
   assert.deepEqual([result.fillerCuts, result.pauseCuts, result.held], [1, 2, 2]);
   near(result.originalDurationSec, 8);
   near(result.removedSec, 0.4 + 0.8 + 1.4);
@@ -255,6 +267,71 @@ test("a failed analysis or save gives a message that can be shown", async () => 
   await fails(file, "encode_failed", /save the new video/);
 });
 
+test("captions mode validates timings as invalid_input and supports cachedTimings with width/height", async t => {
+  const file = await video({ seconds: 2 });
+  await assert.rejects(
+    run(file, { captions: { style: "mark", color: "#ffdc41", timings: [{ text: "Late", start: 0.1, end: 50 }] } }),
+    error => error.plain === true && error.code === "invalid_input" && /ordered timed words/.test(error.message),
+  );
+  assert.equal(workers.length, 0);
+
+  const prevFetch = globalThis.fetch, prevFontFace = globalThis.FontFace, prevDocument = globalThis.document;
+  const prevCanvas = globalThis.OffscreenCanvas;
+  t.after(() => {
+    globalThis.fetch = prevFetch;
+    if (prevFontFace === undefined) delete globalThis.FontFace;
+    else globalThis.FontFace = prevFontFace;
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    globalThis.OffscreenCanvas = prevCanvas;
+  });
+  globalThis.fetch = async () => new Response(new Uint8Array([0, 1, 2, 3]));
+  globalThis.FontFace = class { async load() { return this; } };
+  globalThis.document = { fonts: { add() {} } };
+  const painted = [];
+  const fakeCtx = canvas => ({
+    canvas,
+    save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, drawImage() {},
+    beginPath() {}, roundRect() {}, fill() {}, strokeText() {}, fillText(text) { painted.push([text, canvas.readback]); },
+    measureText: text => ({ width: text.length * 8 }),
+    getImageData: () => ({ data: new Uint8ClampedArray(canvas.width * canvas.height * 4) }),
+  });
+  globalThis.OffscreenCanvas = class {
+    constructor(width, height) { this.width = width; this.height = height; }
+    getContext(type, options) {
+      this.readback = options?.willReadFrequently;
+      return fakeCtx(this);
+    }
+  };
+
+  // Valid cachedTimings skips the speech worker and marks analysisCached: true.
+  const cachedWords = [{ text: "Good", start: 0.1, end: 0.5 }, { text: "morning", start: 0.5, end: 1.0 }];
+  const cached = await run(file, {
+    captions: { style: "mark", color: "#ffdc41", position: "bottom", cachedTimings: cachedWords, returnWords: true },
+  });
+  assert.equal(workers.length, 0);
+  assert.notEqual(mode.acceleration, "prefer-software", "captions keep the default encoder");
+  assert.equal(cached.analysisCached, true);
+  assert.equal(cached.width, 32);
+  assert.equal(cached.height, 32);
+  assert.equal(cached.wordCount, 2);
+  assert.deepEqual(cached.words, cachedWords);
+  assert.deepEqual([...new Set(painted.map(([text]) => text))], ["GOOD", "MORNING"]);
+  assert.ok(painted.every(([, readback]) => readback), "draw every word on the readback canvas");
+
+  // Out-of-range cachedTimings is treated as a cache miss and falls back to recognition.
+  script = worker => worker.onmessage({ data: { result: { words: cachedWords } } });
+  const fresh = await run(file, {
+    captions: { style: "mark", color: "#ffdc41", position: "bottom", cachedTimings: [{ text: "Bad", start: 0.1, end: 50 }], returnWords: true },
+  });
+  assert.equal(workers.length, 1);
+  assert.equal(fresh.analysisCached, false);
+  assert.equal(fresh.width, 32);
+  assert.equal(fresh.height, 32);
+  assert.equal(fresh.wordCount, 2);
+  assert.equal(fresh.words.length, 2);
+});
+
 test("the bundle is one browser module without the page, its reports or Node", async () => {
   const { outputFiles: [{ text }], metafile } = await build({
     entryPoints: ["src/tools/edit-video/agent.js"], absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
@@ -262,7 +339,7 @@ test("the bundle is one browser module without the page, its reports or Node", a
   });
   assert.match(text, /new URL\("\.\/worker\.js",import\.meta\.url\)/);
   const own = Object.keys(metafile.inputs).filter(name => !name.includes("node_modules/")).sort();
-  assert.deepEqual(own, [...["agent", "caption-paint", "caption-text", "cut-short", "cuts", "edits", "media", "scratch", "support"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
+  assert.deepEqual(own, [...["agent", "caption-paint", "caption-text", "cut-short", "cuts", "edits", "media", "scratch", "split-scenes", "support"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
   const [bundle] = Object.values(metafile.outputs);
   assert.deepEqual(bundle.exports, ["run"]);
   assert.deepEqual(bundle.imports, []);

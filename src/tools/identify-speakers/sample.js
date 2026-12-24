@@ -146,15 +146,26 @@ export function composeTwoSpeakerConversation(voiceA, voiceB, sampleRate = SAMPL
 }
 
 async function decodeTo16kMono(arrayBuffer, signal) {
+  const OfflineCtx = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
   const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
-  if (typeof AudioCtx !== "function") throw new Error("Web Audio unavailable");
-  const audioCtx = new AudioCtx();
+  let audioCtx;
+  if (typeof OfflineCtx === "function") {
+    audioCtx = new OfflineCtx(1, 1, SAMPLE_RATE);
+  } else if (typeof AudioCtx === "function") {
+    try {
+      audioCtx = new AudioCtx({ sampleRate: SAMPLE_RATE });
+    } catch {
+      audioCtx = new AudioCtx();
+    }
+  } else {
+    throw new Error("Web Audio unavailable");
+  }
   try {
     const decoded = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
     signal?.throwIfAborted();
     const mono = mixMono(decoded);
     if (decoded.sampleRate === SAMPLE_RATE) return mono;
-    if (typeof globalThis.OfflineAudioContext === "function") {
+    if (typeof OfflineCtx === "function") {
       const rendered = await resampleMono(mono, decoded.sampleRate, SAMPLE_RATE);
       return rendered.getChannelData(0);
     }

@@ -2,31 +2,48 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  buildStereoWavHeader,
   computeSeparationMetrics,
+  createOverlapAddState,
+  createSincResampler,
+  decodePcmWavToStereo44k,
   encodeStereoPcm16,
   encodeStereoWav,
   fft4096,
   ifft4096,
   istftScnet,
+  MAX_RESAMPLE_FILTER_FLOATS,
   packScnetInput,
   padForEvenFrames,
+  parsePcmWavBuffer,
+  resampledLength,
+  resampleMonoFloat32,
+  SCNET_DEFAULT_CHUNK_SEC,
   SCNET_FREQ_BINS,
   SCNET_HOP,
   SCNET_N_FFT,
+  SCNET_OVERLAP_RATIO,
   SCNET_SAMPLE_RATE,
+  scnetChunkLayout,
   separateTracks,
+  sincFilterFloatCount,
   SOFT_LIMIT_CEILING,
+  SOFT_LIMIT_KNEE,
   softLimitSample,
   stereoCompareGain,
   stftScnet,
 } from "../src/tools/remove-music/core.js";
+import {
+  decodePcmWavToStereo44kAsync,
+  resampleStereoFloat32Async,
+} from "../src/tools/remove-music/decode.js";
+import { createMusicRunner } from "../src/tools/remove-music/worker.js";
 import {
   createThreeBusPlayer,
   decodeStereoAudio,
   downmixMultichannelToStereo,
   resampleBufferToStereo,
 } from "../src/tools/remove-music.js";
-import { removeMusicSample } from "../src/tools/remove-music/sample.js";
 
 function snrDb(ref, est) {
   let sigE = 0;
@@ -269,18 +286,28 @@ test("silent-voice guard flags instrumental or silent tracks while passing real 
   assert.equal(okMetrics.lowVoiceWarning, false);
 });
 
-test("encodeStereoWav leaves normal audio bit-untouched and soft-limits hot peaks below -0.5 dBFS", () => {
-  // 1. Quiet audio (peak <= 0.944) stays bit-untouched.
-  const quietL = new Float32Array([0, 0.5, -0.5, 0.9]);
-  const quietR = new Float32Array([0.25, -0.25, 0.8, -0.9]);
+test("encodeStereoWav matches streaming encodeStereoPcm16 across quiet, knee, and hot levels", () => {
+  // 1. Audio within [-SOFT_LIMIT_KNEE, SOFT_LIMIT_KNEE] (<= 0.88) stays bit-untouched.
+  const quietL = new Float32Array([0, 0.5, -0.5, SOFT_LIMIT_KNEE]);
+  const quietR = new Float32Array([0.25, -0.25, 0.8, -SOFT_LIMIT_KNEE]);
   const quietWav = encodeStereoWav(quietL, quietR, 44100);
   const qView = new DataView(quietWav.buffer, quietWav.byteOffset, quietWav.byteLength);
   assert.equal(qView.getInt16(44, true), 0);
   assert.equal(qView.getInt16(46, true), Math.round(0.25 * 32767));
-  assert.equal(qView.getInt16(44 + 3 * 4, true), Math.round(0.9 * 32767));
-  assert.equal(qView.getInt16(44 + 3 * 4 + 2, true), Math.round(-0.9 * 32767));
+  assert.equal(qView.getInt16(44 + 3 * 4, true), Math.round(SOFT_LIMIT_KNEE * 32767));
+  assert.equal(qView.getInt16(44 + 3 * 4 + 2, true), Math.round(-SOFT_LIMIT_KNEE * 32767));
 
-  // 2. Hot peaks (> 0.944) engage smooth tanh soft limiter: quiet samples remain
+  // 2. Knee samples in (0.88, 0.944] MUST match streaming encodeStereoPcm16 byte-for-byte
+  // even when the track peak never exceeds SOFT_LIMIT_CEILING.
+  const kneeL = new Float32Array([0.5, 0.9, -0.92, 0.94]);
+  const kneeR = new Float32Array([-0.5, -0.9, 0.92, -0.94]);
+  const kneeWav = encodeStereoWav(kneeL, kneeR, 44100);
+  const kneeStream = new Uint8Array(44 + kneeL.length * 4);
+  kneeStream.set(buildStereoWavHeader(kneeL.length * 4, 44100), 0);
+  kneeStream.set(encodeStereoPcm16(kneeL, kneeR, { softLimit: true }), 44);
+  assert.ok(Buffer.from(kneeWav).equals(Buffer.from(kneeStream)), "knee WAV must match streaming PCM16 byte-for-byte");
+
+  // 3. Hot peaks (> 0.944) engage smooth tanh soft limiter: quiet samples remain
   // untouched, hot peaks never flat-clip at 32767, and NaN/Infinity become 0.
   const left = new Float32Array([0, 0.5, -0.5, 1.0, 1.5, -1.5, Number.NaN]);
   const right = new Float32Array([0.25, -0.25, 0.85, -1.0, 0.99, 0, Number.POSITIVE_INFINITY]);
@@ -315,13 +342,11 @@ test("encodeStereoWav leaves normal audio bit-untouched and soft-limits hot peak
   assert.equal(view.getInt16(44 + 6 * 4, true), 0); // NaN -> 0
   assert.equal(view.getInt16(44 + 6 * 4 + 2, true), 0); // Infinity -> 0
 
-  // Verify softLimitSample & streaming encodeStereoPcm16 match ceiling invariant.
+  // Verify softLimitSample & streaming encodeStereoPcm16 match ceiling invariant and bytes.
   assert.equal(softLimitSample(0.5), 0.5);
   assert.ok(softLimitSample(2.0) <= SOFT_LIMIT_CEILING);
-  const pcm = encodeStereoPcm16(new Float32Array([1.5]), new Float32Array([-1.5]), { softLimit: true });
-  const pView = new DataView(pcm.buffer);
-  assert.ok(Math.abs(pView.getInt16(0, true)) <= ceilingInt16);
-  assert.ok(Math.abs(pView.getInt16(2, true)) <= ceilingInt16);
+  const pcm = encodeStereoPcm16(left, right, { softLimit: true });
+  assert.ok(Buffer.from(wav.subarray(44)).equals(Buffer.from(pcm)));
 });
 
 test("browser multichannel 5.1 downmix preserves Center dialogue in both OfflineAudioContext and fallback", async () => {
@@ -512,56 +537,6 @@ test("packScnetInput places [L_re, L_im, R_re, R_im] into [1, 4, 2049, T]", () =
   assert.deepEqual(Array.from(packed.data), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
-test("removeMusicSample mixes fetched real speech when available and falls back cleanly offline", async () => {
-  // 1. Offline / Node fallback (no OfflineAudioContext) -> deterministic 8s stereo WAV.
-  const file = await removeMusicSample();
-  assert.equal(file.name, "voice-with-music.wav");
-  assert.equal(file.type, "audio/wav");
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const view = new DataView(bytes.buffer);
-  assert.equal(view.getUint16(22, true), 2);
-  assert.equal(view.getUint32(24, true), 44100);
-  const frames = view.getUint32(40, true) / 4;
-  assert.equal(frames, 8 * 44100);
-
-  // 2. Browser path with fetch + OfflineAudioContext mixes /examples/speech/v1/af_heart-draft.mp3.
-  const prevFetch = globalThis.fetch;
-  const prevOffline = globalThis.OfflineAudioContext;
-  let fetchedUrl = null;
-  try {
-    globalThis.fetch = async (url) => {
-      fetchedUrl = String(url);
-      return { ok: true, arrayBuffer: async () => new ArrayBuffer(16) };
-    };
-    const speechSamples = new Float32Array(SCNET_SAMPLE_RATE * 2).fill(0.5);
-    globalThis.OfflineAudioContext = class MockOffline {
-      constructor(ch, len, rate) {
-        this.ch = ch;
-        this.len = len;
-        this.rate = rate;
-        this.destination = {};
-      }
-      async decodeAudioData() {
-        return {
-          sampleRate: SCNET_SAMPLE_RATE,
-          duration: 2,
-          numberOfChannels: 1,
-          length: speechSamples.length,
-          getChannelData: () => speechSamples,
-        };
-      }
-    };
-    const speechFile = await removeMusicSample();
-    assert.ok(fetchedUrl.endsWith("/examples/speech/v1/af_heart-draft.mp3"));
-    const speechBytes = new Uint8Array(await speechFile.arrayBuffer());
-    assert.equal(speechBytes.byteLength, 44 + 8 * SCNET_SAMPLE_RATE * 4);
-    assert.ok(!Buffer.from(speechBytes).equals(Buffer.from(bytes)), "real-speech mix must differ from procedural fallback");
-  } finally {
-    globalThis.fetch = prevFetch;
-    globalThis.OfflineAudioContext = prevOffline;
-  }
-});
-
 test("decodeStereoAudio honors AbortSignal without swallowing AbortError", async () => {
   const prevOffline = globalThis.OfflineAudioContext;
   try {
@@ -576,6 +551,390 @@ test("decodeStereoAudio honors AbortSignal without swallowing AbortError", async
     await assert.rejects(
       decodeStereoAudio(dummyFile, 60, "too long", ac.signal),
       /decode interrupted|user cancelled/,
+    );
+  } finally {
+    globalThis.OfflineAudioContext = prevOffline;
+  }
+});
+
+test("worker runner uses unified 4s chunk length on both desktop and phone", async () => {
+  assert.equal(SCNET_DEFAULT_CHUNK_SEC, 4);
+  assert.equal(SCNET_OVERLAP_RATIO, 0.25);
+
+  const seenDims = [];
+  const fakeOrt = {
+    Tensor: class {
+      constructor(type, data, dims) {
+        this.type = type;
+        this.data = data;
+        this.dims = dims;
+      }
+      dispose() {}
+    },
+    InferenceSession: {
+      async create() {
+        return {
+          async run({ spec }) {
+            seenDims.push([...spec.dims]);
+            const y = await makeMockScnetModel(1)(spec.data, spec.dims);
+            return { y: { data: y, dispose() {} } };
+          },
+        };
+      },
+    },
+  };
+
+  const runner = createMusicRunner({
+    runtime: async () => fakeOrt,
+    fetchAsset: async () => new Uint8Array(8),
+    post: () => {},
+  });
+
+  // 5s of zeros exercises the 4s chunk boundary (2 chunks: [0..4s] and [3..5s]).
+  const n = 5 * SCNET_SAMPLE_RATE;
+  const mixL = new Float32Array(n);
+  const mixR = new Float32Array(n);
+  await runner.separate({ id: 1, mixL, mixR, small: false });
+  const desktopDims = seenDims.splice(0);
+  await runner.separate({ id: 2, mixL, mixR, small: true });
+  const phoneDims = seenDims.splice(0);
+
+  assert.equal(desktopDims.length, 2, "desktop must use 4s chunks on a 5s clip");
+  assert.deepEqual(desktopDims, phoneDims, "desktop and phone chunk dims must match identically");
+});
+
+test("separateTracks and streaming createOverlapAddState match bit-for-bit across seams", async () => {
+  const n = 5 * SCNET_SAMPLE_RATE;
+  const mixL = new Float32Array(n);
+  const mixR = new Float32Array(n);
+  // Deterministic non-audio ramp/step values to verify exact overlap-add arithmetic.
+  for (let i = 0; i < n; i++) {
+    mixL[i] = ((i % 257) - 128) / 300;
+    mixR[i] = (((i * 3) % 257) - 128) / 300;
+  }
+
+  const chunkOutputs = [];
+  const batch = await separateTracks(
+    mixL,
+    mixR,
+    async (specData, dims) => {
+      const y = await makeMockScnetModel(0.75)(specData, dims);
+      chunkOutputs.push({ dims, y });
+      return y;
+    },
+    { chunkSec: SCNET_DEFAULT_CHUNK_SEC, overlapRatio: SCNET_OVERLAP_RATIO, sampleRate: SCNET_SAMPLE_RATE },
+  );
+
+  // Replay the exact same chunk outputs through streaming createOverlapAddState.
+  const { segSamples, overlap, stride } = scnetChunkLayout(SCNET_DEFAULT_CHUNK_SEC, SCNET_OVERLAP_RATIO, SCNET_SAMPLE_RATE);
+  const blender = createOverlapAddState(overlap);
+  const streamL = new Float32Array(n);
+  const streamR = new Float32Array(n);
+  let start = 0;
+  for (let idx = 0; idx < chunkOutputs.length; idx++) {
+    const actualLen = Math.min(segSamples, n - start);
+    const isLast = idx === chunkOutputs.length - 1;
+    const padLen = actualLen + padForEvenFrames(actualLen);
+    const { dims, y } = chunkOutputs[idx];
+    const F = dims[2];
+    const T = dims[3];
+    const plane = F * T;
+    const reL = new Float32Array(plane);
+    const imL = new Float32Array(plane);
+    const reR = new Float32Array(plane);
+    const imR = new Float32Array(plane);
+    for (let i = 0; i < plane; i++) {
+      const o = i * 2;
+      reL[i] = y[6 * plane * 2 + o];
+      imL[i] = y[6 * plane * 2 + o + 1];
+      reR[i] = y[7 * plane * 2 + o];
+      imR[i] = y[7 * plane * 2 + o + 1];
+    }
+    const vL = istftScnet(reL, imL, F, T, padLen);
+    const vR = istftScnet(reR, imR, F, T, padLen);
+    const emitLen = isLast ? actualLen : stride;
+    blender.blend(vL, vR, actualLen, stride, isLast, streamL.subarray(start, start + emitLen), streamR.subarray(start, start + emitLen));
+    start += stride;
+  }
+
+  assert.ok(Buffer.from(batch.voiceL.buffer).equals(Buffer.from(streamL.buffer)), "left channel must match bit-for-bit");
+  assert.ok(Buffer.from(batch.voiceR.buffer).equals(Buffer.from(streamR.buffer)), "right channel must match bit-for-bit");
+});
+
+test("shared WAV parser and windowed-sinc resampler match across block sizes and sample rates", async () => {
+  assert.equal(resampledLength(227280, 48000, 44100), 208814);
+  assert.equal(resampledLength(75760, 16000, 44100), 208814);
+  assert.equal(resampledLength(220500, 44100, 44100), 220500);
+
+  // Build a minimal 48 kHz mono 16-bit PCM WAV buffer from a simple numeric ramp.
+  const srcFrames = 4800;
+  const dataBytes = srcFrames * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 48000, true);
+  view.setUint32(28, 48000 * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataBytes, true);
+  const expectedSrc = new Float32Array(srcFrames);
+  for (let i = 0; i < srcFrames; i++) {
+    const s16 = ((i * 73) % 16001) - 8000;
+    view.setInt16(44 + i * 2, s16, true);
+    expectedSrc[i] = s16 / 32768;
+  }
+
+  const parsed = parsePcmWavBuffer(buf);
+  assert.ok(parsed && !parsed.incomplete);
+  assert.equal(parsed.channels, 1);
+  assert.equal(parsed.sampleRate, 48000);
+  assert.equal(parsed.frames, srcFrames);
+
+  const decodedWhole = decodePcmWavToStereo44k(buf, parsed, { blockFrames: 65536 });
+  const decodedChunked = decodePcmWavToStereo44k(buf, parsed, { blockFrames: 512 });
+  const monoDirect = resampleMonoFloat32(expectedSrc, 48000, SCNET_SAMPLE_RATE, 1024);
+
+  assert.equal(decodedWhole.mixL.length, resampledLength(srcFrames, 48000, SCNET_SAMPLE_RATE));
+  assert.ok(Buffer.from(decodedWhole.mixL.buffer).equals(Buffer.from(decodedChunked.mixL.buffer)));
+  assert.ok(Buffer.from(decodedWhole.mixL.buffer).equals(Buffer.from(decodedWhole.mixR.buffer)));
+  assert.ok(Buffer.from(decodedWhole.mixL.buffer).equals(Buffer.from(monoDirect.buffer)));
+
+  // Streaming createSincResampler matches bit-for-bit across arbitrary block boundaries.
+  const res = createSincResampler(48000, SCNET_SAMPLE_RATE);
+  const pieces = [];
+  for (let off = 0; off < expectedSrc.length; off += 333) {
+    const p = res.push(expectedSrc.subarray(off, Math.min(expectedSrc.length, off + 333)));
+    if (p.length) pieces.push(p);
+  }
+  const tail = res.flush();
+  if (tail.length) pieces.push(tail);
+  const streamed = new Float32Array(pieces.reduce((s, p) => s + p.length, 0));
+  let at = 0;
+  for (const p of pieces) { streamed.set(p, at); at += p.length; }
+  assert.ok(Buffer.from(streamed.buffer).equals(Buffer.from(decodedWhole.mixL.buffer)));
+
+  // Browser decodeStereoAudio decodes 48 kHz PCM WAV via shared sinc path without OfflineAudioContext.
+  const prevOffline = globalThis.OfflineAudioContext;
+  try {
+    globalThis.OfflineAudioContext = undefined;
+    const file = { size: buf.byteLength, arrayBuffer: async () => buf.slice(0) };
+    const browserDecoded = await decodeStereoAudio(file, 60, "too long");
+    assert.equal(browserDecoded.sampleRate, SCNET_SAMPLE_RATE);
+    assert.ok(Buffer.from(browserDecoded.mixL.buffer).equals(Buffer.from(decodedWhole.mixL.buffer)));
+    assert.ok(Buffer.from(browserDecoded.mixR.buffer).equals(Buffer.from(decodedWhole.mixR.buffer)));
+  } finally {
+    globalThis.OfflineAudioContext = prevOffline;
+  }
+});
+
+function makeRampPcm16Wav({ sampleRate, channels, frames }) {
+  const frameBytes = channels * 2;
+  const dataBytes = frames * frameBytes;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * frameBytes, true);
+  view.setUint16(32, frameBytes, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataBytes, true);
+  for (let i = 0; i < frames; i++) {
+    const l = ((i * 73) % 16001) - 8000;
+    const off = 44 + i * frameBytes;
+    view.setInt16(off, l, true);
+    if (channels === 2) {
+      const r = (((i * 137) + 1234) % 16001) - 8000;
+      view.setInt16(off + 2, r, true);
+    }
+  }
+  return buf;
+}
+
+test("async browser WAV decode and stereo resampling yield, abort cleanly, and match sync bit-for-bit", async () => {
+  // 1. Stereo 48 kHz WAV: async yielding decode matches sync decodePcmWavToStereo44k bit-for-bit.
+  const wav48 = makeRampPcm16Wav({ sampleRate: 48000, channels: 2, frames: 9600 });
+  const parsed48 = parsePcmWavBuffer(wav48);
+  const sync48 = decodePcmWavToStereo44k(wav48, parsed48);
+
+  let yields = 0;
+  const async48 = await decodePcmWavToStereo44kAsync(wav48, parsed48, {
+    blockFrames: 1024,
+    yieldIntervalMs: 0,
+    yieldTask: async () => { yields++; },
+  });
+  assert.ok(yields >= 8, `expected periodic yields across blocks, got ${yields}`);
+  assert.ok(Buffer.from(async48.mixL.buffer).equals(Buffer.from(sync48.mixL.buffer)), "async L must match sync bit-for-bit");
+  assert.ok(Buffer.from(async48.mixR.buffer).equals(Buffer.from(sync48.mixR.buffer)), "async R must match sync bit-for-bit");
+
+  // 2. Shared filter bank across L & R matches independent resamplers bit-for-bit.
+  const srcL = new Float32Array(4096);
+  const srcR = new Float32Array(4096);
+  for (let i = 0; i < srcL.length; i++) {
+    srcL[i] = ((i % 251) - 125) / 256;
+    srcR[i] = (((i * 5) % 251) - 125) / 256;
+  }
+  const refL = resampleMonoFloat32(srcL, 48000, SCNET_SAMPLE_RATE);
+  const refR = resampleMonoFloat32(srcR, 48000, SCNET_SAMPLE_RATE);
+  let stereoYields = 0;
+  const resStereo = await resampleStereoFloat32Async(srcL, srcR, 48000, SCNET_SAMPLE_RATE, {
+    blockFrames: 512,
+    yieldIntervalMs: 0,
+    yieldTask: async () => { stereoYields++; },
+  });
+  assert.ok(stereoYields >= 7, `expected periodic yields in stereo resample, got ${stereoYields}`);
+  assert.ok(Buffer.from(resStereo.mixL.buffer).equals(Buffer.from(refL.buffer)));
+  assert.ok(Buffer.from(resStereo.mixR.buffer).equals(Buffer.from(refR.buffer)));
+
+  // 3. Same-rate 44.1 kHz WAV also yields periodically and aborts cleanly mid-decode.
+  const wav44 = makeRampPcm16Wav({ sampleRate: SCNET_SAMPLE_RATE, channels: 2, frames: 8192 });
+  const parsed44 = parsePcmWavBuffer(wav44);
+  const sync44 = decodePcmWavToStereo44k(wav44, parsed44);
+  let sameRateYields = 0;
+  const async44 = await decodePcmWavToStereo44kAsync(wav44, parsed44, {
+    blockFrames: 1024,
+    yieldIntervalMs: 0,
+    yieldTask: async () => { sameRateYields++; },
+  });
+  assert.ok(sameRateYields >= 7, `expected periodic yields on same-rate WAV, got ${sameRateYields}`);
+  assert.ok(Buffer.from(async44.mixL.buffer).equals(Buffer.from(sync44.mixL.buffer)));
+  assert.ok(Buffer.from(async44.mixR.buffer).equals(Buffer.from(sync44.mixR.buffer)));
+
+  // 4. Mid-decode AbortSignal cancellation stops decodeStereoAudio promptly without wrapping AbortError.
+  const prevOffline = globalThis.OfflineAudioContext;
+  try {
+    globalThis.OfflineAudioContext = undefined;
+    const ac = new AbortController();
+    let cancelYields = 0;
+    const file = { size: wav48.byteLength, arrayBuffer: async () => wav48.slice(0) };
+    await assert.rejects(
+      decodeStereoAudio(file, 60, "too long", ac.signal, {
+        blockFrames: 512,
+        yieldIntervalMs: 0,
+        yieldTask: async () => {
+          cancelYields++;
+          if (cancelYields === 2) {
+            ac.abort(Object.assign(new Error("cancelled mid-decode"), { name: "AbortError" }));
+          }
+        },
+      }),
+      (err) => err.name === "AbortError" && /cancelled mid-decode/.test(err.message),
+    );
+    assert.equal(cancelYields, 2, "must stop immediately on the yield where abort occurred");
+
+    // 5. Mid-resample AbortSignal cancellation stops resampleBufferToStereo promptly.
+    const ac2 = new AbortController();
+    let resampleYields = 0;
+    const fake48 = {
+      sampleRate: 48000,
+      numberOfChannels: 2,
+      length: srcL.length,
+      getChannelData: (c) => (c === 0 ? srcL : srcR),
+    };
+    await assert.rejects(
+      resampleBufferToStereo(fake48, SCNET_SAMPLE_RATE, {
+        signal: ac2.signal,
+        blockFrames: 512,
+        yieldIntervalMs: 0,
+        yieldTask: async () => {
+          resampleYields++;
+          if (resampleYields === 2) {
+            ac2.abort(Object.assign(new Error("cancelled mid-resample"), { name: "AbortError" }));
+          }
+        },
+      }),
+      (err) => err.name === "AbortError" && /cancelled mid-resample/.test(err.message),
+    );
+    assert.equal(resampleYields, 2, "resampleBufferToStereo must stop immediately on abort");
+  } finally {
+    globalThis.OfflineAudioContext = prevOffline;
+  }
+});
+
+test("sinc filter-table cap guards memory and falls back to Web Audio OfflineAudioContext", async () => {
+  // Standard sample rates stay well under MAX_RESAMPLE_FILTER_FLOATS; pathological coprime rates exceed it.
+  assert.ok(sincFilterFloatCount(48000, SCNET_SAMPLE_RATE) < 20_000);
+  assert.ok(sincFilterFloatCount(192000, SCNET_SAMPLE_RATE) < 50_000);
+  assert.ok(sincFilterFloatCount(768000, SCNET_SAMPLE_RATE) < 200_000);
+  assert.ok(sincFilterFloatCount(767999, SCNET_SAMPLE_RATE) > MAX_RESAMPLE_FILTER_FLOATS);
+
+  assert.throws(
+    () => createSincResampler(767999, SCNET_SAMPLE_RATE),
+    (err) => err instanceof RangeError && err.code === "too_large",
+  );
+
+  // Pathological 767,999 Hz WAV in decodeStereoAudio falls back to OfflineAudioContext cleanly.
+  const oddWav = makeRampPcm16Wav({ sampleRate: 767999, channels: 1, frames: 2048 });
+  const prevOffline = globalThis.OfflineAudioContext;
+  let decodeAudioDataCalls = 0;
+  let renderCalls = 0;
+  try {
+    const renderedL = new Float32Array(118).fill(0.25);
+    const renderedR = new Float32Array(118).fill(0.25);
+    globalThis.OfflineAudioContext = class MockOffline {
+      constructor(ch, len, rate) {
+        this.ch = ch;
+        this.len = len;
+        this.rate = rate;
+        this.destination = {};
+      }
+      async decodeAudioData() {
+        decodeAudioDataCalls++;
+        return {
+          sampleRate: 767999,
+          duration: 2048 / 767999,
+          numberOfChannels: 1,
+          length: 2048,
+          getChannelData: () => new Float32Array(2048).fill(0.25),
+        };
+      }
+      createBufferSource() {
+        return { buffer: null, connect() {}, start() {} };
+      }
+      async startRendering() {
+        renderCalls++;
+        assert.equal(this.ch, 2);
+        assert.equal(this.rate, SCNET_SAMPLE_RATE);
+        return {
+          sampleRate: this.rate,
+          numberOfChannels: 2,
+          length: renderedL.length,
+          getChannelData: (c) => (c === 0 ? renderedL : renderedR),
+        };
+      }
+    };
+
+    const file = { size: oddWav.byteLength, arrayBuffer: async () => oddWav.slice(0) };
+    const decoded = await decodeStereoAudio(file, 60, "too long");
+    assert.equal(decodeAudioDataCalls, 1, "extreme rate WAV must fall back to Web Audio decodeAudioData");
+    assert.equal(renderCalls, 1, "extreme rate AudioBuffer must fall back to OfflineAudioContext resampling");
+    assert.equal(decoded.sampleRate, SCNET_SAMPLE_RATE);
+    assert.equal(decoded.mixL.length, renderedL.length);
+    assert.equal(decoded.mixL[0], 0.25);
+
+    // Without OfflineAudioContext, resampleBufferToStereo refuses instead of allocating an uncapped filter table.
+    globalThis.OfflineAudioContext = undefined;
+    await assert.rejects(
+      resampleBufferToStereo(
+        { sampleRate: 767999, numberOfChannels: 1, length: 2048, getChannelData: () => new Float32Array(2048) },
+        SCNET_SAMPLE_RATE,
+      ),
+      (err) => err.code === "not_supported",
     );
   } finally {
     globalThis.OfflineAudioContext = prevOffline;

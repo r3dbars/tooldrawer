@@ -13,6 +13,9 @@ import { homepage } from "../src/worker/site.js";
 import { websiteCatalog } from "../src/worker/site-tools.js";
 import { renderToolsPage } from "../src/worker/tools-page.js";
 import { directoryIds } from "../src/edition.js";
+import { guides, pageData, renderGuide } from "../src/guides.js";
+import { DRAWERS } from "../src/tools/drawers.js";
+import { extractStudioNeeds } from "../scripts/drawer-tools-asset.mjs";
 import { withBuildFiles } from "./build-output.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -234,4 +237,60 @@ test("chat data key interning preserves literal semantics and standalone workers
   const packed = compactChat(source, { dataKeys: true });
   assert.ok(packed.length < source.length);
   assert.equal(runInNewContext(packed), runInNewContext(source));
+});
+
+test("split guides, deduplicated chat HTML, and per-tool website chunks prevent catalog inflation", { skip: !fs.existsSync(generatedPath) }, async () => {
+  const mod = await import("../src/worker/html.generated.js");
+  const gen = withBuildFiles(mod);
+
+  // 1. Generated chat HTML deduplication: when directoryIds covers all live tools,
+  // html.generated.js stores the shared HTML shell + JS body once.
+  const allLiveIds = ["voice", "transcribe", ...DRAWERS.map(d => d.id)];
+  const rawGen = fs.readFileSync(generatedPath, "utf8");
+  if (allLiveIds.every(id => directoryIds.includes(id))) {
+    assert.ok(rawGen.includes("const _CH = ") && rawGen.includes("const _CJ = "), "chat shell and JS should be shared");
+    assert.ok(!rawGen.includes("const _CD = "), "full-edition directory build should not duplicate chat JS");
+    assert.ok(gen.DIRECTORY_HTML.includes("globalThis.__TD_DIR__=1;"), "directory HTML should set focused flag");
+    assert.ok(!gen.UI_HTML.includes("globalThis.__TD_DIR__=1;"), "full HTML should not set focused flag");
+    assert.ok(Buffer.byteLength(rawGen) < 850_000, `deduplicated html.generated.js should stay well below 850 KB (got ${Buffer.byteLength(rawGen)})`);
+  }
+
+  // 2. Per-tool guide payloads: /guides.js is a slim client applier (< 2 KB)
+  // and each tool has its own pre-rendered immutable JSON file under public/static/.
+  assert.ok(Buffer.byteLength(gen.GUIDE_JS) < 2_000, `/guides.js is ${Buffer.byteLength(gen.GUIDE_JS)} B, should stay O(1) < 2 KB`);
+  const guideBase = gen.GUIDE_JS.match(/\/static\/([0-9a-f]{12})\/guides\//)?.[1];
+  assert.ok(guideBase, "/guides.js should reference versioned per-tool guide JSON directory");
+  for (const id of Object.keys(guides)) {
+    const file = path.join(root, "public/static", guideBase, "guides", `${id}.json`);
+    assert.ok(fs.existsSync(file), `missing per-tool guide JSON for ${id}`);
+    const payload = JSON.parse(fs.readFileSync(file, "utf8"));
+    const expected = pageData(id, "__TOOLDRAWER_ORIGIN__");
+    assert.equal(payload.title, expected.title);
+    assert.equal(payload.description, expected.description);
+    assert.equal(payload.path, "/" + id);
+    assert.equal(payload.html, renderGuide(id));
+    assert.deepEqual(JSON.parse(payload.schema), expected.schema);
+  }
+
+  // 3. Initial website bundle isolation: /tools.js and shared chunks never pull
+  // full DRAWERS taglines, websiteIntros, or directoryIds, and studio.js splits
+  // per-tool needs into tiny chunks referenced by #td-tool-data.
+  const initialCode = [gen.TOOLS_JS, ...(mod.SITE_TOOL_CHUNKS.shared || []).map(p => gen.CHUNKS[p])].join("\n");
+  assert.ok(!initialCode.includes("Cut out the subject of a photo."), "initial site bundle must not carry websiteIntros");
+  assert.ok(!initialCode.includes("Reduce background noise in a recording."), "initial site bundle must not carry DRAWERS taglines");
+  assert.ok(!initialCode.includes("Remove Fillers & Pauses"), "initial site bundle must not carry websiteApps titles");
+  const { entries } = extractStudioNeeds(root);
+  assert.equal(Object.keys(mod.SITE_NEED_CHUNKS).length, entries.length, "one need chunk per drawer tool");
+  for (const { id } of entries) {
+    const chunkPath = mod.SITE_NEED_CHUNKS[id];
+    assert.ok(chunkPath && gen.CHUNKS[chunkPath], `missing need chunk for ${id}`);
+    assert.ok(Buffer.byteLength(gen.CHUNKS[chunkPath]) < 2_000, `need chunk for ${id} should stay tiny`);
+  }
+  const cutoutPage = injectAppRouteMeta(gen.STANDALONE_HTML, "/cutout", "https://tooldrawer.app");
+  const seedMatch = cutoutPage.match(/<script id="td-tool-data" type="application\/json">([\s\S]*?)<\/script>/);
+  assert.ok(seedMatch, "/cutout page should embed #td-tool-data seed");
+  const seed = JSON.parse(seedMatch[1]);
+  assert.equal(seed.id, "cutout");
+  assert.equal(seed.needChunk, mod.SITE_NEED_CHUNKS.cutout);
+  assert.ok(seed.total >= allLiveIds.length);
 });

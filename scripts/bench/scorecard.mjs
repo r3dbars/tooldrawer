@@ -92,9 +92,13 @@ export function quality(row) {
 
   if (Object.hasOwn(TOOL_TASKS, task)) {
     const [label, format] = TOOL_TASKS[task];
-    return label + " " + scores.map(item => {
+    const base = label + " " + scores.map(item => {
       try { return String(item.name).replace(BAD_ID_RE, " ") + " " + format(item); } catch { throw Error(`Invalid scores in ${ctx}`); }
     }).join(" / ");
+    const missing = Array.isArray(row.missingFixtures) && row.missingFixtures.length
+      ? " (missing: " + row.missingFixtures.map(m => String(m.name).replace(BAD_ID_RE, " ")).join(", ") + ")"
+      : "";
+    return base + missing;
   }
 
   if (task === "cleanup") {
@@ -248,6 +252,8 @@ export function checkBudgets(report, budgets, shipped = SHIPPED) {
       }
       const gaps = [...cases].filter(name => results.some(r => r.id === id && !r.scores.some(s => s.name === name)));
       if (gaps.length) rows.push({ task, id, metric: "cases", status: "missing", reason: `a run has no result for ${gaps.join(", ")}: run the task again` });
+      const missingFixtures = [...new Set(results.filter(r => r.id === id).flatMap(r => (r.missingFixtures ?? []).map(m => m.name)))];
+      if (missingFixtures.length) rows.push({ task, id, metric: "missing_fixtures", status: "missing", reason: `missing required fixture(s): ${missingFixtures.join(", ")}` });
       if (base !== head) rows.push({ task, id, ...candidateRow(base, head, shipped[task]) });
     }
   }
@@ -271,6 +277,13 @@ if (isMain(import.meta)) {
   const input = args.find(a => !a.startsWith("--")) ?? "dist/bench-" + (process.env.QA_PORT || 8978) + "/results.json";
   const report = JSON.parse(await readFile(input, "utf8"));
   console.log(formatScorecard(report));
+  const missingRows = report.results.filter(r => Array.isArray(r.missingFixtures) && r.missingFixtures.length);
+  if (missingRows.length) {
+    for (const r of missingRows) {
+      console.error(`Missing required fixture(s) for ${r.task}: ` + r.missingFixtures.map(m => `${m.name} (${m.blocker})`).join("; "));
+    }
+    process.exitCode = 1;
+  }
   if (budgetArg) {
     const rows = checkBudgets(report, await loadBudgets(budgetArg.split("=")[1] || undefined));
     console.log("\n" + formatBudgets(rows));

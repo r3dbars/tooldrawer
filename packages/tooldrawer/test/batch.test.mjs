@@ -392,6 +392,20 @@ describe("files that are already there", () => {
     assert.deepEqual([calls.length, intruder.calls.length], [2, 0]);
   });
 
+  it("recovers from a 0-byte or truncated lock file left by an interrupted process", async (t) => {
+    const box = await sandbox(t);
+    const plan = { inputs: await makeClips(box, 2), steps: ["clean-audio"], outputDir: box.outputDir };
+    await mkdir(box.outputDir, { recursive: true });
+    await writeFile(path.join(box.outputDir, ".tooldrawer-batch.lock"), "");
+    const first = fakeExecutor();
+    assertCounts(await runBatch({ ...plan, execute: first.execute }), { total: 2, succeeded: 2, failed: 0, skipped: 0 });
+
+    await writeFile(path.join(box.outputDir, ".tooldrawer-batch.lock"), '{"token":');
+    const second = fakeExecutor();
+    assertCounts(await runBatch({ ...plan, execute: second.execute }), { total: 2, succeeded: 2, failed: 0, skipped: 2 });
+    assert.equal(second.calls.length, 0);
+  });
+
   it("does not feed results back in when they are saved inside the input folder", async (t) => {
     const box = await sandbox(t);
     await makeClips(box, 5);

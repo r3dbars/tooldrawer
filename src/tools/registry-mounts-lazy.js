@@ -1,40 +1,51 @@
-import { TOOL_REGISTRY, toolById } from "./registry.js";
+import { toolById, ensureCatalog, catalogReady, loadNeed } from "./registry.js";
 
 // Split website builds use this in place of registry-mounts.js (see
 // scripts/build-html.mjs): no tool module is in the first
-// bundle, and loadTool fetches one family of tools on first use.
+// bundle, and loadTool fetches only the active tool's code on first use.
 
 export const mountFor = () => null;
 
+let studioLoad = null;
 const loads = new Map();
+
 export function loadTool(id) {
-  const def = toolById(id);
-  if (!def || def.mount) return Promise.resolve();
-  const kind = id === "voice" ? "voice" : id === "transcribe" ? "transcribe" : "studio";
-  if (!loads.has(kind)) {
-    const p =
-      kind === "voice"
-        ? import("./voice.js").then((m) => {
-            const v = toolById("voice");
-            if (v) v.mount = m.createVoiceTool;
-          })
-        : kind === "transcribe"
-          ? import("./transcribe.js").then((m) => {
-              const t = toolById("transcribe");
-              if (t) t.mount = m.createTranscribeTool;
-            })
-          : import("./studio.js").then((m) => {
-              for (const t of TOOL_REGISTRY) {
-                if (t.id !== "voice" && t.id !== "transcribe") t.mount = (opts) => m.mountDrawer(t, opts);
-              }
-            });
+  const existing = toolById(id);
+  if (existing?.mount) return Promise.resolve();
+  const key = id === "voice" || id === "transcribe" ? id : "tool:" + id;
+  if (!loads.has(key)) {
+    const p = (async () => {
+      if (!toolById(id) && !catalogReady()) await ensureCatalog();
+      const def = toolById(id);
+      if (!def || def.mount) return;
+      if (id === "voice") {
+        const m = await import("./voice.js");
+        def.mount = m.createVoiceTool;
+        return;
+      }
+      if (id === "transcribe") {
+        const m = await import("./transcribe.js");
+        def.mount = m.createTranscribeTool;
+        return;
+      }
+      studioLoad ??= import("./studio.js").catch((err) => {
+        studioLoad = null;
+        throw err;
+      });
+      const [studio, needMod] = await Promise.all([
+        studioLoad,
+        loadNeed(id),
+      ]);
+      if (needMod?.default) studio.registerNeed?.(id, needMod.default);
+      def.mount = (opts) => studio.mountDrawer(def, opts);
+    })();
     loads.set(
-      kind,
+      key,
       p.catch((err) => {
-        loads.delete(kind);
+        loads.delete(key);
         throw err;
       }),
     );
   }
-  return loads.get(kind);
+  return loads.get(key);
 }

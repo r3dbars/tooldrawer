@@ -2,7 +2,6 @@ import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diag
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { compositionFor } from "./core/composition.mjs";
@@ -419,8 +418,8 @@ const COMMAND_HELP = {
     "that follows whoever is speaking. The length and sound stay the same, and so does",
     "the original file.",
     "",
-    "Use FFmpeg with libx264 and AAC plus ffprobe for local speaker tracking.",
-    "Set TOOLDRAWER_VIDEO_ENGINE=chrome to use desktop Google Chrome instead.",
+    "Uses Google Chrome by default so saved frames match the website. Falls back to FFmpeg",
+    "with libx264, AAC and ffprobe when Chrome cannot launch, or set TOOLDRAWER_VIDEO_ENGINE=ffmpeg.",
     "Check yours with `tooldrawer doctor`.",
     "The first run downloads about 23 MB of model files. The video is never uploaded.",
     "",
@@ -469,7 +468,7 @@ const COMMAND_HELP = {
     "",
     "Search a local video by plain-English query, multiple queries, reference photo or",
     "automatic highlights using TinyCLIP ViT-40M-32 (ONNX). Requires ffmpeg on PATH.",
-    "The first run downloads ~61 MB once and caches frame embeddings locally for fast re-queries.",
+    "The first run downloads ~89 MB once and caches frame embeddings locally for fast re-queries.",
     "",
     "Options:",
     "  -q, --query <text>     Plain-English visual query (repeatable for multiple queries)",
@@ -498,7 +497,7 @@ const COMMAND_HELP = {
     "",
     "Identify who speaks and when (up to 8 speakers) in a local audio or video recording",
     "using Nemotron-3-Diarization (Q4 ONNX). WAV works natively; other formats need ffmpeg.",
-    "The first run downloads ~75 MB once. Optionally align an existing JSON, SRT or VTT transcript.",
+    "The first run downloads ~83 MB once. Optionally align an existing JSON, SRT or VTT transcript.",
     "",
     "Options:",
     "  -o, --out <path>       Destination file path (default: <name>-speakers.<format>)",
@@ -771,26 +770,45 @@ async function executeCli(args, io) {
           args: rest,
           strict: true,
           allowPositionals: false,
-          options: PRINT_OPTIONS,
+          options: {
+            ...PRINT_OPTIONS,
+            query: { type: "string" },
+            limit: { type: "string" },
+          },
         });
         if (values.help) {
           writeHelp(command);
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
+        const queryText = typeof values.query === "string" ? values.query.trim() : "";
+        const limitVal = values.limit !== undefined
+          ? parseFiniteNumber(values.limit, "--limit", { type: "integer", minimum: 1, maximum: 100 })
+          : undefined;
+        let listed = LOCAL_TOOLS;
+        if (queryText) {
+          // Discovery also loads the MCP SDK and Zod. Only a filtered list needs it.
+          const { searchLocalTools } = await import("./mcp-discovery.mjs");
+          listed = searchLocalTools(queryText, LOCAL_TOOLS, limitVal ? { limit: limitVal } : {}).matches;
+        }
         if (jsonMode) {
           writeOut(
             JSON.stringify({
               ok: true,
               name: "tooldrawer",
               version: VERSION,
-              count: LOCAL_TOOLS.length,
+              ...(queryText ? { query: queryText, total: LOCAL_TOOLS.length } : {}),
+              count: listed.length,
               batch: aboutTool(BATCH),
-              tools: LOCAL_TOOLS.map(aboutTool),
+              tools: listed.map(aboutTool),
             }),
           );
         } else {
-          writeOut(formatHumanList());
+          writeOut(queryText
+            ? (listed.length
+              ? listed.map((t) => `  ${t.cliName.padEnd(18)} ${t.summary}`).join("\n")
+              : `No local tools matched "${queryText}".`)
+            : formatHumanList());
         }
         return EXIT_CODES.OK;
       }
@@ -870,6 +888,7 @@ async function executeCli(args, io) {
         if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values["skip-check"] || values.offline) {
           throw inputError("Only `cache prepare` takes a tool, --voice, --no-compact, --skip-check or --offline.");
         }
+        const { clearCache, getCacheDir, listCache } = await import("./core/assets.mjs");
         if (action === "status" || action === "list") {
           const info = await listCache();
           const normalized = Array.isArray(info)
@@ -990,6 +1009,7 @@ async function executeCli(args, io) {
           strict: true,
           allowPositionals: false,
           options: {
+            "two-stage": { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
           },
@@ -999,7 +1019,10 @@ async function executeCli(args, io) {
           return EXIT_CODES.OK;
         }
         const { startMcpServer } = await import("./mcp-server.mjs");
-        await startMcpServer({ version: VERSION });
+        await startMcpServer({
+          version: VERSION,
+          ...(values["two-stage"] ? { discoveryMode: "two-stage" } : {}),
+        });
         return EXIT_CODES.OK;
       }
 

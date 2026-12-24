@@ -22,7 +22,7 @@ The [reframing models](reframe-video.md#model-files) come from pinned Hugging Fa
 
 Image Upscaler has its own loaders and two models. Both are checked against a pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again.
 
-- **Website, 4x.** The 4.9 MB model is pinned in [`upscale-model.json`](../src/tools/upscale-model.json). The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js) workers share [`downloadPinned`](../src/tools/pinned-download.js), which uses the order above: gzip copy, original copy, then the pinned Hugging Face revision. A 404, a 5xx, a lost connection, 12 seconds without data or wrong bytes moves on to the next. It checks the whole file before handing it over, so unlike `installDelivery` it can still switch hosts when the second block is bad. The saved copy is keyed by the Hugging Face URL in `tooldrawer-compact-v1`, whichever host it came from. A switch is reported as `mirror_fallback` and `fallback_reason` on the load's `ready` mark.
+- **Website, 4x.** The 4.9 MB model is pinned in [`upscale-model.json`](../src/tools/upscale-model.json). The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js) workers share [`downloadPinned`](../src/tools/pinned-download.js), which uses the order above: gzip copy, original copy, then the pinned Hugging Face revision. A 404, a 5xx, a lost connection, 12 seconds without data or wrong bytes moves on to the next. The saved copy is keyed by the Hugging Face URL in `tooldrawer-compact-v1`, whichever host it came from. A switch is reported as `mirror_fallback` and `fallback_reason` on the load's `ready` mark.
 - **Chat panels and the CLI, 3x.** The 240 KB model comes only from a pinned Hugging Face revision. In a panel the browser verifies the whole response before exposing bytes. Allow 30 seconds per attempt and retry once on timeout, a network error or a server error. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them.
 
 The [CPU upscaler worker](../src/tools/compact-worker.js) uses the same pinned ONNX Runtime version on the website and in chat. After 12 seconds without progress loading the runtime it can switch once from jsDelivr to its Fastly endpoint, taking the module and WASM together. Each new chunk restarts the WASM timer. The worker stops timing once it has all the bytes, so slow compilation does not count as a stalled download.
@@ -73,7 +73,7 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 - `deliveredImport` in [`verified-import.js`](../src/tools/verified-import.js) installs delivery on a private `fetch` (the page's `fetch` stays untouched), reads the verified bytes and runs them from a blob URL. Its source URL is `https://cdn.jsdelivr.net/npm/<npm>/<file>`.
 - A host whose policy refuses blob: modules imports the URL that served the checked bytes, then the jsDelivr URL. That is why the mirror copy needs a script type: `node scripts/models.mjs --verify` checks it for `.js` files.
 - On the website the checked file stays in Cache Storage (`tooldrawer-compact-v1`, key `/models/rnnoise/<sha256>`) and is checked again on every read, so a warm load downloads nothing. A chat panel keeps no copy, so its first mirror attempt may use the HTTP cache.
-- A two-block file streams, so delivery cannot switch hosts after a bad block. `deliveredImport` then loads the jsDelivr copy with its own integrity check, and records the reason as a fallback. Nothing from the bad copy runs.
+- Multi-block runtime modules verify every 4 MiB block as it streams and can recover mid-stream from the next host on Load #1; if every mirror host fails, `deliveredImport` falls back to the jsDelivr copy with its own integrity check and records the reason. Nothing from a bad copy runs.
 - Telemetry keeps the package labels (`rnnoise-weights-<version>`, `rnnoise-<version>`). An `npm` entry gets no `MODEL_REVS` label of its own. A host switch adds `mirror_fallback` and `fallback_reason` to the load's `ready` mark.
 
 ## Rules
@@ -117,7 +117,7 @@ Order for one file, in `download()` in `delivery.js`:
 
 The last host for the original file is tried once more, after 500 ms, when it answers 5xx or the request fails or times out before its headers. A 404, bad bytes or the compact file is not retried. Each attempt has 12 s for its headers, so four attempts stay inside the engine's 60 s stall limit. When every host fails, the error reported is the most severe one (`hash_mismatch`, then `size_mismatch`, then `truncated`, then the latest network or HTTP error). A header timeout reports `timeout`. A caller's signal cancels the transfer without trying another host.
 
-Delivery can switch hosts until it hands the response to the model loader. If a later block fails verification, the load fails and the partial file is discarded.
+Multi-block streams (`checkedBody`) verify each 4 MiB block before releasing it to the loader and keep memory bounded to one block. If block 0 or a later block fails verification, truncates, stalls or fails decompression on a mirror copy, delivery switches to the next host in the same load (requesting the remaining bytes via validated `Range`, or skipping verified blocks if a host replies `200`). If every host fails, the load fails and no unverified block is released.
 
 For Background Remover, Voice and Speech to Text, the page remembers interrupted downloads in [host-choice.js](../src/tools/host-choice.js) after the worker closes. After two interrupted loads, the next attempt requests the original file from its pinned source first, then tries the compressed and original mirror copies. A compact file still goes first where available. The same pins and checks apply. This can download more data because the source file may be larger. Each try starts at the beginning.
 
@@ -134,6 +134,6 @@ Other limits: the engine stops after 60 s without progress and each inference st
 - Do not point the manifest at `main` or any moving revision.
 - Do not change the Cache Storage keys (`.../resolve/main/<file>` in `transformers-cache` and `kokoro-voices`, `tooldrawer-compact-v1`). Changing them throws away every user's cached models.
 - Do not add a gzip copy keyed by the gzip file's own hash. It is keyed by the original hash plus `.gz`.
-- Do not hand a stream to the loader before it is verified, and do not retry after handing it over.
+- Do not release any unverified block to the loader. Only verified blocks may cross the stream boundary.
 - Do not put user data, URLs or file names in the bucket, in error messages or in telemetry.
 - Do not upload, deploy or run Wrangler without Justin's request.

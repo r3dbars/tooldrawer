@@ -13,20 +13,40 @@ import { join } from "node:path";
 import { isMain, readArgs } from "../args.mjs";
 import { score } from "../loop/contracts.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
-import { ROOT, flowsFromReport, specsIn, toolIndexFrom } from "./flows.mjs";
+import { ROOT, buildListing, flowsFromReport, specsIn, toolIndexFrom } from "./flows.mjs";
 
 export const TAG = "@required";
 export const SURFACES = ["web", "panel"];
 
 // One row per tool and surface: { tool, surface, tests, ok }. `report` is Playwright's JSON report.
-export function requiredRows(report, registry) {
+export function requiredRows(report, registry, { plan = [], status = 0, log = () => {} } = {}) {
   const outcomes = new Map();
-  for (const { spec } of specsIn(report)) for (const t of spec.tests || []) outcomes.set(spec.id + (t.projectId ? ":" + t.projectId : ""), t.status);
+  const problems = [];
+  for (const { spec } of specsIn(report)) {
+    if (!spec.tags?.some(tag => tag.replace(/^@/, "").toLowerCase() === TAG.slice(1))) continue;
+    if (!spec.tests?.length) problems.push(spec.file + " has no test outcome");
+    for (const t of spec.tests || []) {
+      const id = spec.id + (t.projectId ? ":" + t.projectId : "");
+      const passed = t.status === "expected" && t.results?.at(-1)?.status === "passed";
+      outcomes.set(id, passed && outcomes.get(id) !== false);
+    }
+  }
+  for (const f of plan) if (!outcomes.has(f.id)) problems.push(f.file + " missing from report");
+  if (report.errors?.length) problems.push("Playwright reported suite errors");
   const flows = flowsFromReport(report, { tools: toolIndexFrom(registry) }).filter(f => f.tags.includes(TAG.slice(1)));
-  return registry.flatMap(({ id: tool }) => SURFACES.map(surface => {
+  for (const f of flows) if (!f.tools.length && !outcomes.get(f.id)) problems.push(f.file + " did not pass");
+  const rows = registry.flatMap(({ id: tool }) => SURFACES.map(surface => {
     const runs = flows.filter(f => f.tools.includes(tool) && f.surfaces.includes(surface)).map(f => outcomes.get(f.id));
-    return { tool, surface, tests: runs.length, ok: runs.length > 0 && runs.every(s => s === "expected") };
+    return { tool, surface, tests: runs.length, ok: runs.length > 0 && runs.every(Boolean) };
   }));
+  // Keep ordinary tool failures local. A failed shared prerequisite or unexplained
+  // runner failure invalidates the evidence for every tool, with the same denominator.
+  if (status !== 0 && rows.every(r => r.ok)) problems.push("runner exited " + status);
+  if (problems.length) {
+    log("Invalid " + TAG + " evidence: " + [...new Set(problems)].join(", "));
+    for (const row of rows) row.ok = false;
+  }
+  return rows;
 }
 
 export function requiredScores(rows, { ms, git, at } = {}) {
@@ -41,7 +61,7 @@ export function requiredScores(rows, { ms, git, at } = {}) {
 
 const defaultRun = () => spawnSync(process.execPath, [join(ROOT, "scripts/qa/run.mjs"), "--grep", TAG], { cwd: ROOT, stdio: "inherit" }).status ?? 1;
 
-export async function main({ run = defaultRun, write = writeGateScores, log = console.log, clock = Date.now, registry,
+export async function main({ run = defaultRun, write = writeGateScores, log = console.log, clock = Date.now, registry, plan,
   results = join(ROOT, "dist/qa" + (process.env.QA_PORT ? "-" + process.env.QA_PORT : ""), "results.json") } = {}) {
   registry ??= (await import("../../src/tools/registry.js")).TOOL_REGISTRY;
   // A run that dies before it reports must not be judged on the last run's results.
@@ -50,7 +70,13 @@ export async function main({ run = defaultRun, write = writeGateScores, log = co
   const started = clock(), status = run();
   let report = { suites: [] };
   try { report = JSON.parse(readFileSync(results, "utf8")); } catch {}
-  const rows = requiredRows(report, registry);
+  // A truncated report can still cover every surface. Compare against the same
+  // Playwright selection without registering any extra opt-in tests.
+  if (run === defaultRun && report?.suites?.length) {
+    try { plan = (await buildListing(["--grep", TAG], { gates: [] })).flows; }
+    catch { log("Could not verify the " + TAG + " test list."); report.errors = [{}]; }
+  }
+  const rows = requiredRows(report ?? {}, registry, { plan, status, log });
   // A busy port or a server that did not start measured no tool. Storing that as ten failures would
   // hold the release after a good run too, so the check stays missing instead.
   if (!rows.some(r => r.tests)) { log("No " + TAG + " test ran, so nothing was scored. Fix the error above and run it again."); return 1; }

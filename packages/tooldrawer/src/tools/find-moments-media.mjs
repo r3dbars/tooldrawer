@@ -9,14 +9,15 @@ import sharp from "sharp";
 import { getCacheDir } from "../core/assets.mjs";
 import { inputError, unsupportedError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, atomicWriteFile, writeOutputFile } from "../core/io.mjs";
-import { CLIP_SIZE } from "../shared/find-moments/core.js";
+import { AUDIO_RMS_RATE, CLIP_SIZE, audioRmsSampleWindows } from "../shared/find-moments/core.js";
 
 const execFileAsync = promisify(execFile);
 
 const INDEX_CACHE_FOLDER = "find-moments-index";
+const INDEX_CACHE_VERSION = 3;
 const BATCH_SIZE = 8;
 const FRAME_BYTES = CLIP_SIZE * CLIP_SIZE * 3;
-const AUDIO_RATE = 16000;
+const AUDIO_RATE = AUDIO_RMS_RATE;
 
 export function formatFileStamp(sec) {
   const whole = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
@@ -76,17 +77,26 @@ export async function checkAndProbeVideo(inputPath, signal) {
 
 export async function streamEncodeVideoFrames(
   inputPath,
-  { fps, startSec, endSec, estimatedFrames, encodeBatch, signal, onProgress },
+  { fps, startSec, endSec, estimatedFrames, maxFrames, encodeBatch, signal, onProgress },
 ) {
   signal?.throwIfAborted();
+  const frameLimit = Number.isInteger(maxFrames) && maxFrames > 0 ? maxFrames : Infinity;
   const args = ["-v", "error", "-nostdin"];
   if (startSec > 0) args.push("-ss", String(startSec));
   if (Number.isFinite(endSec) && endSec > startSec) args.push("-to", String(endSec));
+  // Align FFmpeg's fps filter bin boundaries with browser <video>.currentTime
+  // (largest pts <= target). Default round=near sends exact half-step frames
+  // (idx + 0.5)/fps into the next bin, picking 1 source frame early on 24/30/60
+  // fps streams. Shifting PTS by -100 us in AVTB microseconds keeps exact ties
+  // in bin idx without affecting non-boundary frames.
   args.push(
     "-i",
     inputPath,
     "-vf",
-    `fps=${fps},scale=${CLIP_SIZE}:${CLIP_SIZE}:flags=bicubic`,
+    `settb=AVTB,setpts=PTS-100,fps=${fps},format=rgb24,scale=${CLIP_SIZE}:${CLIP_SIZE}:flags=area`,
+  );
+  if (Number.isFinite(frameLimit)) args.push("-frames:v", String(frameLimit));
+  args.push(
     "-pix_fmt",
     "rgb24",
     "-f",
@@ -122,6 +132,7 @@ export async function streamEncodeVideoFrames(
   const embeddings = [];
   let dim = 512;
   let batch = [];
+  let acceptedFrames = 0;
   let frameBuf = Buffer.allocUnsafe(FRAME_BYTES);
   let frameOffset = 0;
   const estTotal = Math.max(1, Math.round(estimatedFrames || 1));
@@ -153,12 +164,15 @@ export async function streamEncodeVideoFrames(
         frameOffset += take;
         offset += take;
         if (frameOffset === FRAME_BYTES) {
-          batch.push(frameBuf);
-          frameBuf = Buffer.allocUnsafe(FRAME_BYTES);
-          frameOffset = 0;
-          if (batch.length >= BATCH_SIZE) {
-            await flushBatch();
+          if (acceptedFrames < frameLimit) {
+            acceptedFrames++;
+            batch.push(frameBuf);
+            frameBuf = Buffer.allocUnsafe(FRAME_BYTES);
+            if (batch.length >= BATCH_SIZE) {
+              await flushBatch();
+            }
           }
+          frameOffset = 0;
         }
       }
     }
@@ -192,17 +206,67 @@ export async function streamEncodeVideoFrames(
   }
 }
 
-export function extractAudioRmsStreaming(inputPath, stepSec, { startSec, endSec, signal }) {
+function parseStreamingWavHeader(buf) {
+  if (buf.length < 12) return null;
+  if (buf.toString("latin1", 0, 4) !== "RIFF" || buf.toString("latin1", 8, 12) !== "WAVE") {
+    return { invalid: true };
+  }
+  let channels = 0;
+  let off = 12;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString("latin1", off, off + 4);
+    const sz = buf.readUInt32LE(off + 4);
+    const dataStart = off + 8;
+    if (id === "fmt ") {
+      if (buf.length < dataStart + 4) return null;
+      channels = buf.readUInt16LE(dataStart + 2);
+    } else if (id === "data") {
+      return channels > 0 ? { channels, dataStart } : { invalid: true };
+    }
+    if (sz === 0xffffffff) return { invalid: true };
+    const next = dataStart + sz + (sz & 1);
+    if (next > buf.length) return null;
+    off = next;
+  }
+  return null;
+}
+
+export function extractAudioRmsStreaming(inputPath, stepSec, { timestamps, startSec = 0, endSec, signal } = {}) {
   return new Promise((resolve) => {
     const args = ["-v", "error", "-nostdin"];
     if (startSec > 0) args.push("-ss", String(startSec));
     if (Number.isFinite(endSec) && endSec > startSec) args.push("-to", String(endSec));
-    args.push("-i", inputPath, "-vn", "-ac", "1", "-ar", String(AUDIO_RATE), "-f", "f32le", "pipe:1");
+    args.push(
+      "-i",
+      inputPath,
+      "-vn",
+      "-map_metadata",
+      "-1",
+      "-fflags",
+      "+bitexact",
+      "-ar",
+      String(AUDIO_RATE),
+      "-f",
+      "wav",
+      "-acodec",
+      "pcm_f32le",
+      "pipe:1",
+    );
 
     const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "ignore"] });
+    const useWindows = Array.isArray(timestamps) && timestamps.length > 0;
+    const windows = useWindows
+      ? audioRmsSampleWindows(timestamps, stepSec, AUDIO_RATE, { offsetSec: startSec })
+      : null;
+    const windowSums = useWindows ? new Float64Array(windows.length) : null;
+    const windowCounts = useWindows ? new Uint32Array(windows.length) : null;
+    let activeStart = 0;
+
     const samplesPerBin = Math.max(1, stepSec * AUDIO_RATE);
     const rmsBins = [];
     let carry = Buffer.alloc(0);
+    let channels = 0;
+    let headerFailed = false;
     let sampleIdx = 0;
     let curBin = 0;
     let sumSq = 0;
@@ -215,21 +279,56 @@ export function extractAudioRmsStreaming(inputPath, stepSec, { startSec, endSec,
     signal?.addEventListener("abort", onAbort, { once: true });
 
     child.stdout.on("data", (chunk) => {
-      const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
-      const usableBytes = buf.length - (buf.length % 4);
+      if (headerFailed) return;
+      let buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+      if (!channels) {
+        const parsed = parseStreamingWavHeader(buf);
+        if (!parsed) {
+          carry = buf;
+          return;
+        }
+        if (parsed.invalid) {
+          headerFailed = true;
+          carry = Buffer.alloc(0);
+          return;
+        }
+        channels = parsed.channels;
+        buf = buf.subarray(parsed.dataStart);
+      }
+
+      const frameBytes = channels * 4;
+      const usableBytes = buf.length - (buf.length % frameBytes);
       carry = usableBytes < buf.length ? Buffer.from(buf.subarray(usableBytes)) : Buffer.alloc(0);
 
-      for (let off = 0; off < usableBytes; off += 4) {
-        const sample = buf.readFloatLE(off);
-        const bin = Math.floor(sampleIdx / samplesPerBin);
-        while (curBin < bin) {
-          rmsBins.push(binCount > 0 ? Math.sqrt(sumSq / binCount) : 0);
-          sumSq = 0;
-          binCount = 0;
-          curBin++;
+      for (let off = 0; off < usableBytes; off += frameBytes) {
+        let sample = 0;
+        for (let c = 0; c < channels; c++) {
+          sample += buf.readFloatLE(off + c * 4);
         }
-        sumSq += sample * sample;
-        binCount++;
+        sample /= channels;
+        const sq = sample * sample;
+
+        if (useWindows) {
+          while (activeStart < windows.length && windows[activeStart][1] <= sampleIdx) {
+            activeStart++;
+          }
+          for (let w = activeStart; w < windows.length && windows[w][0] <= sampleIdx; w++) {
+            if (sampleIdx < windows[w][1]) {
+              windowSums[w] += sq;
+              windowCounts[w]++;
+            }
+          }
+        } else {
+          const bin = Math.floor(sampleIdx / samplesPerBin);
+          while (curBin < bin) {
+            rmsBins.push(binCount > 0 ? Math.sqrt(sumSq / binCount) : 0);
+            sumSq = 0;
+            binCount = 0;
+            curBin++;
+          }
+          sumSq += sq;
+          binCount++;
+        }
         sampleIdx++;
       }
     });
@@ -239,8 +338,12 @@ export function extractAudioRmsStreaming(inputPath, stepSec, { startSec, endSec,
     });
     child.on("close", (code) => {
       signal?.removeEventListener("abort", onAbort);
-      if (signal?.aborted || code !== 0 || sampleIdx === 0) {
+      if (signal?.aborted || headerFailed || code !== 0 || sampleIdx === 0) {
         resolve(null);
+        return;
+      }
+      if (useWindows) {
+        resolve(Array.from(windowSums, (sum, i) => (windowCounts[i] > 0 ? Math.sqrt(sum / windowCounts[i]) : 0)));
         return;
       }
       if (binCount > 0) {
@@ -251,11 +354,12 @@ export function extractAudioRmsStreaming(inputPath, stepSec, { startSec, endSec,
   });
 }
 
-export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, startSec, endSec }) {
+export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, startSec, endSec, engine }) {
   const key = createHash("sha256")
     .update(
       JSON.stringify({
-        v: 1,
+        v: INDEX_CACHE_VERSION,
+        engine,
         model: modelSha256,
         file: filePath,
         size,
@@ -272,7 +376,7 @@ export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, star
 export async function readIndexCache(cachePath) {
   try {
     const raw = JSON.parse(await readFile(cachePath, "utf8"));
-    if (raw?.v !== 1 || !Array.isArray(raw.timestamps) || typeof raw.embeddingsBase64 !== "string") {
+    if (raw?.v !== INDEX_CACHE_VERSION || !Array.isArray(raw.timestamps) || typeof raw.embeddingsBase64 !== "string") {
       return null;
     }
     const dim = Number(raw.dim);
@@ -309,7 +413,7 @@ export async function writeIndexCache(cachePath, { durationSec, fps, frames, dim
     }
     const bytes = Buffer.from(flat.buffer, flat.byteOffset, flat.byteLength);
     const payload = JSON.stringify({
-      v: 1,
+      v: INDEX_CACHE_VERSION,
       durationSec,
       fps,
       dim,

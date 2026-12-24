@@ -14,7 +14,11 @@ const UTILITY_NAMES = {
   doctor: ["health", "check", "diagnose", "diagnostics", "status", "selftest"],
 };
 
-// Every known name, folded, and its command.
+// Every known name, folded, and its command. Exact live CLI/MCP tool names always take
+// precedence over legacy synonyms in OTHER_NAMES so new tools cannot be hijacked.
+const LIVE_COMMAND_FOR = new Map(
+  LOCAL_TOOLS.flatMap((tool) => [tool.cliName, tool.id, tool.mcpName].map((name) => [fold(name), tool.cliName])),
+);
 const COMMAND_FOR = new Map([
   ...UTILITY_COMMANDS.map((name) => [name, name]),
   ...Object.entries(UTILITY_NAMES).flatMap(([command, names]) => names.map((name) => [fold(name), command])),
@@ -23,6 +27,7 @@ const COMMAND_FOR = new Map([
     const command = id === "voice" ? "speak" : id;
     return [id, ...names].map((name) => [fold(name), command]);
   }),
+  ...LIVE_COMMAND_FOR,
 ]);
 
 // Commands that left after 0.6.0, by CLI name. MCP names differ for three.

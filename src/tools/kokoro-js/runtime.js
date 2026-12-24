@@ -4,6 +4,7 @@ import { progressiveGraph } from "./progressive.js";
 import { parseModel } from "./model.js";
 import { phonemes, groups } from "./english.js";
 import { packVoice } from "../voice-pcm.js";
+import { originUrlOf } from "../delivery-policy.js";
 import lock from "../model-files.json" with { type: "json" };
 import { isAbort, loadRecorder, recordError, setTelemetrySink, storageNote, tagError, withCode } from "./telemetry.js";
 import { compressedModel, piecewiseModel, downloadModel, mirrorSpec, verifiedAsset } from "./fetch.js";
@@ -23,7 +24,7 @@ const LEXICON_OPTIONS = {
 
 function assetSpec(name) {
   let spec = assetSpecs.get(name);
-  if (!spec) assetSpecs.set(name, spec = mirrorSpec(files[name]));
+  if (!spec) assetSpecs.set(name, spec = mirrorSpec(files[name], originUrlOf("Kokoro-82M-v1.0-ONNX", lock["Kokoro-82M-v1.0-ONNX"], name)));
   return spec;
 }
 

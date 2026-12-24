@@ -5,6 +5,15 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { decodeKokoroCompact } from "../shared/kokoro-compact.js";
+import {
+  MODEL_ORIGIN,
+  buildTargetPlan,
+  hasGzipEncoding,
+  isDecompressError,
+  isGzipMagic,
+  originUrlOf,
+  resolveTransferAccounting,
+} from "../shared/delivery-policy.js";
 import originModels from "./origin-models.json" with { type: "json" };
 import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
 import videoOrigins from "../shared/edit-video-origins.json" with { type: "json" };
@@ -38,12 +47,12 @@ export const PREPARE_TARGETS = {
 
 // Where a model's publisher keeps one pinned file. Null for a file pinned by npm version.
 export function originUrl(modelKey, fileName) {
-  const { base, repo = `onnx-community/${modelKey}`, revision } = modelFor(modelKey);
-  if (base) return base + fileName;
-  return revision ? `https://huggingface.co/${repo}/resolve/${revision}/${fileName}` : null;
+  const entry = modelFor(modelKey);
+  if (!entry || entry.npm) return null;
+  return originUrlOf(modelKey, entry, fileName);
 }
 
-export const MODEL_ORIGIN = "https://models.tooldrawer.app";
+export { MODEL_ORIGIN };
 // Reframe Video keeps its models in this folder of the cache (reframe-assets.mjs).
 export const REFRAME_FOLDER = "reframe-video";
 // Derived speech and speaker analyses are cleared with the rest of the cache.
@@ -154,10 +163,6 @@ async function readVerifiedFile(filePath, { expectedBytes = null, expectedSha256
   }
 }
 
-function isGzipBuffer(buf) {
-  return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
-}
-
 const MAX_REDIRECTS = 5;
 
 // Follow redirects only to the host that was asked for or the model mirror, over
@@ -256,7 +261,7 @@ async function downloadBufferImpl(
       ), "size_mismatch");
     }
     const contentLength = Number(response.headers.get("content-length"));
-    const hasContentEncoding = Boolean(response.headers.get("content-encoding"));
+    const hasContentEncoding = hasGzipEncoding(response.headers);
     const total =
       !hasContentEncoding && Number.isFinite(contentLength) && contentLength > 0
         ? start + contentLength
@@ -266,7 +271,15 @@ async function downloadBufferImpl(
       resetTimer();
       const buf = Buffer.from(await response.arrayBuffer());
       onProgress?.({ modelKey, fileName, loaded: start + buf.length, total: total || buf.length });
-      return { start, bytes: buf };
+      const rawWireBytes = hasContentEncoding ? null : buf.length;
+      const transfer = resolveTransferAccounting({
+        requestedGzip: gzip,
+        headers: response.headers,
+        decodedBytes: buf.length,
+        manifestBytes: expectedTotal || buf.length,
+        rawWireBytes,
+      });
+      return { start, bytes: buf, transfer };
     }
 
     // fetch undoes the gzip encoding, so what arrives is the start of the raw file.
@@ -309,6 +322,13 @@ async function downloadBufferImpl(
           { url, modelKey, fileName },
         ), "stalled");
       }
+      if ((gzip || hasContentEncoding) && isDecompressError(err)) {
+        throw coded(networkError(
+          `Failed to decompress ${modelKey}/${fileName}: ${err?.message || err}`,
+          "Retry the download.",
+          { url, modelKey, fileName },
+        ), "decompress_failed");
+      }
       const code = nodeErrorCode(err);
       throw coded(networkError(
         `Interrupted download for ${modelKey}/${fileName}: ${err?.message || err}`,
@@ -317,7 +337,16 @@ async function downloadBufferImpl(
       ), code === "fetch_failed" ? "truncated" : code);
     }
 
-    return { start, bytes: Buffer.concat(chunks, loaded) };
+    const bytes = Buffer.concat(chunks, loaded);
+    const rawWireBytes = hasContentEncoding ? null : bytes.length;
+    const transfer = resolveTransferAccounting({
+      requestedGzip: gzip,
+      headers: response.headers,
+      decodedBytes: bytes.length,
+      manifestBytes: expectedTotal || bytes.length,
+      rawWireBytes,
+    });
+    return { start, bytes, transfer };
   } finally {
     clearTimeout(timer);
     await file?.close().catch(() => {});
@@ -340,14 +369,18 @@ async function downloadVerified({ url, digest, size, gzip = false }, cacheDir, {
     if (partial && !gzip && !retry) head = await readFile(partial).catch(() => head);
     try {
       let data = head;
+      let transfer = null;
       if (head.length < size) {
-        const { start, bytes } = await downloadBuffer(url, { expectedTotal: size, modelKey, fileName, onProgress, signal, head, partial, gzip });
-        data = start ? Buffer.concat([head, bytes]) : bytes;
+        const res = await downloadBuffer(url, { expectedTotal: size, modelKey, fileName, onProgress, signal, head, partial, gzip });
+        data = res.start ? Buffer.concat([head, res.bytes]) : res.bytes;
+        transfer = res.transfer;
       }
       const matches = () => data.length === size && sha256(data) === digest;
-      if (gzip && isGzipBuffer(data) && !matches()) {
+      if (gzip && isGzipMagic(data) && !matches()) {
+        const rawLen = data.length;
         try {
           data = gunzipSync(data);
+          transfer = { wireBytes: rawLen, decodedBytes: data.length, measured: true, estimated: false, compressed: true };
         } catch (unzipErr) {
           throw coded(networkError(
             `Failed to decompress ${modelKey}/${fileName}: ${unzipErr?.message || unzipErr}`,
@@ -364,7 +397,7 @@ async function downloadVerified({ url, digest, size, gzip = false }, cacheDir, {
         ), data.length !== size ? "size_mismatch" : "hash_mismatch");
       }
       if (partial) await removeFile(partial);
-      return data;
+      return { bytes: data, transfer };
     } catch (err) {
       const bad = err.status === 416 || BAD_BYTES.has(err.errCode);
       if (partial && bad) await removeFile(partial);
@@ -497,20 +530,27 @@ async function fetchAssetImpl(
 async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, onProgress, signal) {
   const fallbacks = [];
   const options = { modelKey, fileName, onProgress, signal };
-  const mirror = `${MODEL_ORIGIN}/v1/`;
+  const entry = modelFor(modelKey);
   const mirrored = !upstreamModel(modelKey);
-  const origin = originUrl(modelKey, fileName);
   // An interrupted download left the start of the raw file: continue that one.
   const started = cacheDir && await stat(join(cacheDir, partialName(file.sha256))).then(() => true, () => false);
-  const candidates = [
-    mirrored && file.gzip && !started && { from: "mirror_gzip", url: `${mirror}${file.sha256}.bin.gz`, gzip: true },
-    mirrored && { from: "mirror", url: `${mirror}${file.sha256}.bin` },
-    origin && { from: "origin", url: origin },
-  ].filter(Boolean);
-  if (preferCompact && file.compact) {
+  const plan = buildTargetPlan({
+    key: modelKey,
+    entry,
+    fileName,
+    file,
+    mirrored,
+    preferCompact,
+    startedPartial: started,
+  });
+  const compactTarget = plan.find(t => t.kind === "compact");
+  const candidates = plan
+    .filter(t => t.kind !== "compact")
+    .map(t => ({ from: t.kind, url: t.url, gzip: t.gzip }));
+  if (compactTarget) {
     try {
-      const { sha256: digest, bytes: size, decoded: expected } = file.compact;
-      const compactBytes = await downloadVerified({ url: `${mirror}${digest}.bin`, digest, size }, cacheDir, options);
+      const { sha256: digest, bytes: size, decoded: expected, url } = compactTarget;
+      const { bytes: compactBytes, transfer } = await downloadVerified({ url, digest, size }, cacheDir, options);
       let decodedRaw;
       try {
         decodedRaw = await decodeKokoroCompact(compactBytes);
@@ -535,25 +575,27 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
         sha256: expected,
         cached: false,
         source: "compact",
+        transfer: transfer ?? { wireBytes: compactBytes.length, decodedBytes: decoded.length, measured: true, estimated: false, compressed: true },
         fallbacks,
       };
     } catch (err) {
       if (signal?.aborted) throw err;
       // Fall through to the standard download, and say why.
-      fallbacks.push({ from: "compact", to: candidates[0].from, reason: fallbackReasonOf(err) });
+      if (candidates[0]) fallbacks.push({ from: "compact", to: candidates[0].from, reason: fallbackReasonOf(err) });
     }
   }
 
   let lastError = null;
   for (const [i, candidate] of candidates.entries()) {
     try {
-      const data = await downloadVerified({ ...candidate, digest: file.sha256, size: file.bytes }, cacheDir, options);
+      const { bytes: data, transfer } = await downloadVerified({ ...candidate, digest: file.sha256, size: file.bytes }, cacheDir, options);
       return {
         bytes: data,
         path: await keepModel(cacheDir, file.sha256, data),
         sha256: file.sha256,
         cached: false,
         source: "network",
+        transfer,
         fallbacks,
       };
     } catch (err) {

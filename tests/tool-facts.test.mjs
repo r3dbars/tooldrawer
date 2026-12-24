@@ -19,6 +19,7 @@ import { UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 import { downloadMB } from "../src/tools/model-storage.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { REFRAME_TOTAL_BYTES } from "../src/tools/reframe-video/assets.js";
+import { manifestWireBytes } from "../src/tools/delivery-policy.js";
 import { outputName } from "../src/tools/controls.js";
 import { needs } from "../src/tools/studio.js";
 
@@ -76,6 +77,13 @@ test("published download sizes match the pinned model files", () => {
   const words = VIDEO_ASSETS.filter(file => file.path.startsWith("nano/"));
   assert.equal(DOWNLOAD_SIZE["add-captions"], Math.round(words.reduce((sum, file) => sum + file.bytes, 0) / 1e6) + " MB");
   assert.equal(DOWNLOAD_SIZE["reframe-video"], Math.round(REFRAME_TOTAL_BYTES / 1e6) + " MB");
+  // Pinned direct-origin tools must advertise actual wire bytes (raw until mirrored), never unmirrored gzip sizes.
+  for (const id of ["find-moments", "identify-speakers", "remove-music"]) {
+    const origins = JSON.parse(read(`src/tools/${id}/origins.json`));
+    const expectedMB = Math.round(manifestWireBytes(origins, { mirrored: false }) / 1e6);
+    assert.equal(DOWNLOAD_SIZE[id], expectedMB + " MB", `${id} DOWNLOAD_SIZE must match actual wire bytes`);
+    assert.equal(downloadMB[id], expectedMB, `${id} downloadMB must match actual wire bytes`);
+  }
   // Image Upscaler runs another model on the website than in chat. Each figure adds its runtime,
   // whose compressed size is not pinned: about 2 MB in chat and 3 MB on the website.
   assert.equal(DOWNLOAD_SIZE.upscale, (UPSCALE_MODEL.bytes / 1e6 + 2).toFixed(1) + " MB");
@@ -156,12 +164,13 @@ test("published limits are the ones the tools enforce", async () => {
 // Where a sentence, or a check in another package, types a limit that src/tools/limits.js or the package's catalog holds.
 // The group is the number, or two sides to multiply. "Up to 30 minutes" also describes visits and
 // jobs, so a video limit counts only on a line about video.
+const aboutUpscale = /upscal|enlarge|super.resolution|600,?000 pixels|thumbnail fits exactly|small (?:still )?image/i;
 const TYPED_LIMITS = [
   [MAX_VIDEO_MINUTES, /(?:up to|at most|\|) (\d+) minutes|(\d+) minutes? (?:long|or less|limit)/gi, /video|reframe|mp4|scene/i, /ffmpeg|ffprobe|fallback|tracking on MP4s/i],
-  [MAX_UPSCALE_SIDE, /([\d,]+)(?: pixels| px)? per side|side (?:can exceed|is over) ([\d,]*\d)|max\(width, height\) > (\d+)/g, null, /ffmpeg|ffprobe/i],
-  [MAX_UPSCALE_PIXELS, /([\d,]+) pixels(?: in)? total|up to ([\d,]{7,}) pixels|([\d,]+ × [\d,]+) thumbnail fits exactly|MAX_PIXELS = (\d+)/g],
-  [MAX_UPSCALE_PIXELS / 1e6, /up to ([\d.]+) megapixels/g],
-  [MAX_UPSCALE_MB, /(\d+) MB, [\d,]+ pixels per side|per side and (\d+) MB|image up to (\d+) MB|path\)\)\.size > (\d+)e6/g, null, /JSON file/i],
+  [MAX_UPSCALE_SIDE, /([\d,]+)(?: pixels| px)? per side|side (?:can exceed|is over) ([\d,]*\d)|max\(width, height\) > (\d+)/g, aboutUpscale, /ffmpeg|ffprobe/i],
+  [MAX_UPSCALE_PIXELS, /([\d,]+) pixels(?: in)? total|up to ([\d,]{7,}) pixels|([\d,]+ × [\d,]+) thumbnail fits exactly|MAX_PIXELS = (\d+)/g, aboutUpscale],
+  [MAX_UPSCALE_PIXELS / 1e6, /up to ([\d.]+) megapixels/g, aboutUpscale],
+  [MAX_UPSCALE_MB, /(\d+) MB, [\d,]+ pixels per side|per side and (\d+) MB|image up to (\d+) MB|path\)\)\.size > (\d+)e6/g, aboutUpscale, /JSON file/i],
   [MAX_SPEECH_CHARS, /([\d,]{6,}) characters/g],
 ];
 
@@ -226,4 +235,11 @@ test("downloads are named after the source file", () => {
   assert.equal(outputName(undefined, "upscaled.png", "enlarged-3x.png"), "enlarged-3x.png");
   assert.equal(outputName("会議.wav", "clean.wav"), "clean.wav");
   assert.equal(outputName("../../etc/passwd", "cutout.png").includes("/"), false);
+});
+
+test("side limits belong to the tool making the claim", () => {
+  const [, pattern, about] = TYPED_LIMITS.find(([limit]) => limit === MAX_UPSCALE_SIDE);
+  const sides = line => about.test(line) ? [...line.matchAll(pattern)].map(m => m[1]) : [];
+  assert.deepEqual(sides("Scan a page up to 4,096 pixels per side."), []);
+  assert.deepEqual(sides("Image Upscaler accepts 4,096 pixels per side."), ["4,096"]);
 });

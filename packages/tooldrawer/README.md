@@ -27,9 +27,9 @@ Version 0.10.0 includes eight website tools; this development build adds `find-m
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
 | `add-captions` | `add_captions` | Cohere Transcribe 2 Nano locally | ~547 MB shared with edit-video |
 | `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB |
-| `find-moments` | `find_moments` | TinyCLIP-ViT-40M-32 (quantized ONNX) | ~61 MB gzip |
-| `identify-speakers` | `identify_speakers` | Nemotron-3-Diarization (Q4 ONNX) | ~75 MB gzip |
-| `remove-music` | `remove_music` | SCNet (ONNX) | ~39 MB gzip |
+| `find-moments` | `find_moments` | TinyCLIP-ViT-40M-32 (quantized ONNX) | ~89 MB |
+| `identify-speakers` | `identify_speakers` | Nemotron-3-Diarization (Q4 ONNX) | ~83 MB |
+| `remove-music` | `remove_music` | SCNet (ONNX) | ~43 MB |
 
 WAV works without a separate decoder. Install ffmpeg for other audio formats and for phone recordings saved as mu-law or ADPCM WAV. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
 
@@ -97,7 +97,7 @@ The command chooses the cuts. To pick which words go, use the [browser editor](h
 
 ## Make a wide video vertical
 
-`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. Use FFmpeg (libx264 and AAC) and ffprobe for browser-free speaker tracking, split screens and scene overrides. The first analysis downloads about 23 MB of verified models. Use `--analyze-only --json` to review the plan or `--mode fit` to skip tracking. Chrome remains available with `TOOLDRAWER_VIDEO_ENGINE=chrome`. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
+`reframe-video` crops a wide video up to 30 minutes long to a vertical 9:16 MP4 (up to 1080x1920). It follows whoever is speaking and leaves the original alone. It uses desktop Google Chrome by default to match the website, and falls back to FFmpeg (libx264 and AAC) and ffprobe for browser-free speaker tracking, split screens and scene overrides (or set `TOOLDRAWER_VIDEO_ENGINE=ffmpeg`). The first analysis downloads about 23 MB of verified models. Use `--analyze-only --json` to review the plan or `--mode fit` to skip tracking. `npx -y tooldrawer list` shows whether your release has it. If not, use the [browser tool](https://tooldrawer.app/reframe-video).
 
 ```sh
 tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json

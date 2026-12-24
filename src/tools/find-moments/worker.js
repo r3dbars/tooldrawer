@@ -4,6 +4,9 @@
 import { fetchFindMomentsAsset, FIND_MOMENTS_FILES, FIND_MOMENTS_ASSETS } from "./assets.js";
 import { averageEmbeddings, CLIP_SIZE, createClipTokenizer, l2Normalize, queryPrompts } from "./core.js";
 
+// The npm package ships this same ESM bundle for its isolated local page.
+export { loadVideoMetadata, scanFrames } from "./scan.js";
+
 const SESSION_OPTIONS = {
   executionProviders: ["wasm"],
   graphOptimizationLevel: "all",

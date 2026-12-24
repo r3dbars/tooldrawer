@@ -126,7 +126,7 @@ test("the chat packer leaves the serialized cutout helpers independent of its pr
     'cutoutScript({"IS-Net": {repo:"test"}})',
   ].join("\n");
   const worker = runInNewContext(compactChat(source), {
-    SECOND: "IS-Net", installDelivery() {}, inference() {}, decodeKokoroCompact() {}, dropDamaged() {}, cutoutThreads: () => 2,
+    SECOND: "IS-Net", installDelivery() {}, inference() {}, decodeKokoroCompact() {}, dropDamaged() {}, restoreInterior() {}, cutoutThreads: () => 2,
   });
   for (const fn of helpers) assert.ok(worker.includes(fn.toString()), fn.name);
 });

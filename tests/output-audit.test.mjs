@@ -1,0 +1,247 @@
+// Offline controls for the evidence reader. These partial runs never qualify as release proof.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { auditFailure, auditManifest, auditRun, outputRequirements, saveFailure } from "../scripts/proof/output-audit.mjs";
+import { PARITY_CASES, VARIANTS, pairsOf } from "../scripts/parity/cases.mjs";
+import { compareCase } from "../scripts/parity/compare.mjs";
+import { surfaceMatrix, surfacesOf } from "../scripts/parity/inventory.mjs";
+
+const expected = { commit: "a".repeat(40), runId: "audit12345" };
+const reportFor = (...cases) => ({ partial: false, dirty: false, at: "2026-01-01T00:00:00.000Z",
+  run_id: expected.runId, commit: expected.commit, port: 12345, cases });
+const issues = report => auditManifest(report, expected).issues;
+
+test("the inventory determines coverage, including surfaces left out of every comparison", () => {
+  const matrix = surfaceMatrix(), result = outputRequirements();
+  assert.equal(result.tools, matrix.length);
+  assert.equal(result.surfaces, matrix.flatMap(surfacesOf).length);
+  const groups = Object.values(VARIANTS).flatMap(group => Object.values(group));
+  assert.deepEqual(result.cases, groups);
+  assert.equal(auditManifest(null).expectedPairs, groups.flatMap(c => pairsOf(c.surfaces)).length);
+  assert.equal(auditManifest(null).expectedOutputs, groups.flatMap(c => c.surfaces).length);
+  const extra = { tool: "example", surfaces: { web: "/example", panel: "example" } };
+  const gaps = outputRequirements([...matrix, extra]).issues;
+  assert.ok(gaps.includes("example missing first case"));
+  assert.ok(gaps.includes("example uncovered surface panel"));
+  const first = { ...PARITY_CASES, example: { ...extra, id: "example", variant: "first", output: "text",
+    surfaces: ["web", "panel"], leftOut: { cli: "different output" } } };
+  extra.surfaces.cli = "example";
+  const added = outputRequirements([...matrix, extra], { ...VARIANTS, first });
+  assert.deepEqual(added.issues.filter(s => s.startsWith("example")), ["example uncovered surface cli"]);
+  assert.ok(!added.issues.includes("edit-video uncovered surface cli"));
+});
+
+test("a clean run must identify the intended revision and run, even if all its rows claim success", () => {
+  const base = reportFor();
+  for (const [change, issue] of [
+    [{ partial: true }, "partial or unconfirmed run"], [{ dirty: "false" }, "dirty or unconfirmed checkout"],
+    [{ commit: "b".repeat(40) }, "stale or missing commit"], [{ run_id: "other12345" }, "wrong or missing run id"],
+    [{ at: "2026-02-31T00:00:00.000Z" }, "invalid start time"], [{ skipped: 1 }, "skipped or failed evidence"],
+    [{ cases: [null, { id: "unknown" }] }, "case unexpected"],
+  ]) {
+    assert.ok(!issues(base).includes(issue));
+    assert.ok(issues({ ...base, ...change }).includes(issue), issue);
+  }
+  assert.ok(issues(base).includes("case missing voice+second"));
+  assert.ok(issues(null).includes("case invalid list"));
+});
+
+const sample = new URL("../public/examples/podcast.txt", import.meta.url);
+const other = new URL("../docs/demos/files/voice-memo-script.txt", import.meta.url);
+async function textRun(t) {
+  const root = await mkdtemp(join(tmpdir(), "output-audit-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const c = PARITY_CASES.transcribe, dir = join(root, "out", c.id);
+  await mkdir(dir, { recursive: true });
+  for (const s of c.surfaces) {
+    await copyFile(sample, join(dir, s + ".txt"));
+    if (["web", "panel", "directory"].includes(s))
+      await writeFile(join(dir, s + ".meta.json"), JSON.stringify({ ms: 1, ext: ".txt" }));
+  }
+  const row = await compareCase(c, dir);
+  const report = reportFor(row), file = join(root, "report.json");
+  const plan = join(root, "plan.json");
+  const mcp = Object.fromEntries(surfaceMatrix().map(r => [r.tool, r.surfaces.panel ?? r.surfaces.directory]));
+  await writeFile(plan, JSON.stringify({ cases: [{ id: c.id, tool: c.tool, surfaces: c.surfaces, variant: c.variant }], mcp }));
+  await writeFile(file, JSON.stringify(report));
+  for (const name of await readdir(dir)) await utimes(join(dir, name), 1770000000, 1770000000);
+  await utimes(plan, 1770000000, 1770000000);
+  await utimes(file, 1770000010, 1770000010);
+  return { report, root, dir, file, plan };
+}
+
+test("missing, duplicate, skipped and contradictory rows fail for their own reasons", async t => {
+  const { report } = await textRun(t);
+  assert.ok(!issues(report).some(s => s.startsWith("transcribe ") || s.endsWith(" transcribe")));
+  for (const [mutate, issue] of [
+    [(r, rows) => rows.push(r), "case duplicate transcribe"],
+    [r => r.variant = "second", "transcribe wrong tool or variant"],
+    [r => r.tool = "voice", "transcribe wrong tool or variant"],
+    [r => r.surfaces.shift(), "transcribe surface missing web"],
+    [r => r.ran.shift(), "transcribe output missing web"],
+    [r => r.ran.push("web"), "transcribe output duplicate web"],
+    [r => r.ran.push("unknown"), "transcribe output unexpected"],
+    [r => r.pairs.shift(), "transcribe pair missing web:panel"],
+    [r => r.pairs.push(r.pairs[0]), "transcribe pair duplicate web:panel"],
+    [r => r.pairs[0].status = "skipped", "skipped or failed evidence"],
+    [r => r.pairs[0].match = true, "transcribe web:panel mismatch"],
+    [r => r.pairs[0].missing = ["web"], "transcribe web:panel mismatch"],
+    [r => r.pairs[0].failing = ["wer"], "transcribe web:panel mismatch"],
+    [r => delete r.pairs[0].fields.wer, "transcribe web:panel field missing wer"],
+    [r => r.pairs[0].fields.wer = 0.001, "transcribe web:panel invalid wer"],
+    [r => r.pairs[0].fields.cer = null, "transcribe web:panel invalid cer"],
+    [r => r.pairs[0].fields.hash_equal = 2, "transcribe web:panel invalid hash_equal"],
+  ]) {
+    const broken = structuredClone(report);
+    mutate(broken.cases[0], broken.cases);
+    assert.ok(issues(broken).includes(issue), issue);
+  }
+});
+
+test("reported success cannot hide missing extra saves or a metric beyond its own runtime limit", () => {
+  const row = (c, pair, fields) => ({ tool: c.tool, id: c.id, variant: c.variant, surfaces: c.surfaces,
+    ran: c.surfaces, pairs: [{ pair, fields, match: 1, failing: [] }] });
+  const voice = row(PARITY_CASES.voice, "web:cli", { hash_equal: 0, rate_equal: 1, duration_diff_ms: 125, pcm_mae: 0.1, heard_wer: 0 });
+  const captions = row(PARITY_CASES["add-captions"], "web:panel", {});
+  const report = reportFor(voice, captions, row(PARITY_CASES.cutout, "web:panel", {}));
+  const baseline = issues(report);
+  assert.ok(!baseline.some(s => s.startsWith("voice web:cli ")));
+  assert.ok(baseline.includes("add-captions default missing web"));
+  assert.ok(baseline.includes("cutout photo missing web"));
+  assert.ok(baseline.includes("cutout invalid default photo"));
+  captions.defaults = { web: { ok: true, frames: 335, worstPsnr: 39.99 } };
+  assert.ok(issues(report).includes("add-captions invalid default web"));
+  voice.pairs[0].fields.duration_diff_ms = 131;
+  assert.ok(issues(report).includes("voice web:cli invalid duration_diff_ms"));
+  voice.pairs[0].pair = "web:panel";
+  assert.ok(issues(report).includes("voice web:panel invalid pcm_mae"));
+});
+
+test("a plan for another job and a short result copied into the long job both fail", async t => {
+  const { dir, root, report, file } = await textRun(t);
+  const copy = join(root, "out", "transcribe+second");
+  await cp(dir, copy, { recursive: true, preserveTimestamps: true });
+  report.cases.push(await compareCase(VARIANTS.second.transcribe, copy));
+  await writeFile(file, JSON.stringify(report));
+  await utimes(file, 1770000010, 1770000010);
+  const result = await auditRun(file, expected);
+  assert.ok(result.issues.includes("plan differs from report or catalog"));
+  assert.ok(result.issues.includes("transcribe+second repeats transcribe web.txt"));
+  assert.equal(result.replayedCases, 1);
+});
+
+test("reopen saved files and detect replacement, empty, stale, duplicate, missing and linked files", async t => {
+  const { dir, root, file, plan } = await textRun(t);
+  const audit = () => auditRun(file, expected);
+  const control = await audit();
+  assert.equal(control.replayedCases, 1);
+  assert.equal(control.pass, false);
+  assert.ok(!control.issues.some(s => s.includes("plan")));
+  assert.deepEqual(await audit(), control);
+  const web = join(dir, "web.txt"), extra = join(dir, "web.json");
+  await copyFile(sample, extra);
+  assert.ok((await audit()).issues.includes("transcribe duplicate or wrong output web"));
+  await rm(extra);
+  await utimes(web, 1, 1);
+  assert.ok((await audit()).issues.includes("transcribe stale web.txt"));
+  await utimes(web, 1770000020, 1770000020);
+  assert.ok((await audit()).issues.includes("transcribe stale web.txt"));
+  await copyFile(other, web);
+  await utimes(web, 1770000000, 1770000000);
+  assert.ok((await audit()).issues.includes("transcribe web:panel artifact mismatch"));
+  await writeFile(web, "");
+  assert.ok((await audit()).issues.includes("transcribe invalid web.txt"));
+  await rm(web);
+  assert.ok((await audit()).issues.includes("transcribe missing web.txt"));
+  await symlink(join(dir, "panel.txt"), web);
+  assert.ok((await audit()).issues.includes("transcribe invalid web.txt"));
+  await rename(join(root, "out"), join(root, "removed"));
+  await rm(plan);
+  assert.ok((await audit()).issues.includes("missing, stale or unreadable plan"));
+  assert.ok((await audit()).issues.includes("missing or unreadable out directory"));
+});
+
+test("CLI distinguishes evidence gaps from bad arguments and unreadable reports", async t => {
+  const { file } = await textRun(t);
+  const script = fileURLToPath(new URL("../scripts/proof/output-audit.mjs", import.meta.url));
+  const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  assert.equal(run("--help").status, 0);
+  assert.equal(run("--report", file).status, 2);
+  const args = ["--report", file, "--commit", expected.commit, "--run-id", expected.runId];
+  const result = run(...args);
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).replayedCases, 1);
+  await writeFile(file, "{");
+  assert.equal(run(...args).status, 2);
+});
+
+test("parity keeps a failed pair across recovery, detects damage and excludes outside fixtures", async t => {
+  const { main } = await import("../scripts/parity/run.mjs");
+  const scratch = await mkdtemp(join(tmpdir(), "failure-test-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const archive = join(scratch, "archive"), saved = join(archive, "1");
+  const run = async (changed, external = false) => main(["--port", "57914", "--no-scores",
+    "--tools", external ? "remove-music" : "transcribe", "--variants", external ? "first" : "second",
+    "--surfaces", "cli,local-mcp"], {
+    scratch, archive, log: () => {},
+    async run({ cases: [c] }, { dir }) {
+      const out = join(dir, "out", c.id);
+      await mkdir(out, { recursive: true });
+      await mkdir(join(dir, "in"), { recursive: true });
+      if (external) return true;
+      await copyFile("public/examples/speech/v1/af_heart-radio.mp3", join(dir, "in", c.input.file));
+      await writeFile(join(out, "cli.txt"), "The boat leaves at noon.");
+      await writeFile(join(out, "local-mcp.txt"), changed ? "The boat leaves at nine." : "The boat leaves at noon.");
+      return false;
+    },
+  });
+  assert.equal(await run(true), 1);
+  assert.equal(await run(false), 0);
+  assert.equal(await run(true, true), 1);
+  assert.deepEqual(await readdir(archive), ["1"]);
+  assert.deepEqual(await readdir(join(scratch, "parity-57914")), ["report.json"]);
+  const original = await auditFailure(saved);
+  assert.equal(original.pass, false);
+  for (let i = 2; i <= 8; i++) await mkdir(join(archive, String(i)));
+  await assert.rejects(saveFailure(archive, scratch, PARITY_CASES.cutout, reportFor()), /slots full/);
+  assert.equal(await run(true), 1);
+  assert.deepEqual(await auditFailure(saved), original);
+  if (!spawnSync("ffmpeg", ["-version"]).error) assert.deepEqual(original.issues, []);
+  else assert.deepEqual(original.issues, ["input decode failed or ffmpeg unavailable"]);
+  await writeFile(join(saved, "out/cli.txt"), "The boat leaves at nine.");
+  await rename(join(saved, "in/recording.mp3"), join(saved, "removed.mp3"));
+  assert.deepEqual((await auditFailure(saved)).issues, [
+    "missing or damaged in/recording.mp3", "missing or damaged out/cli.txt",
+  ]);
+  await writeFile(join(saved, "failure.json"), "{}");
+  assert.deepEqual((await auditFailure(saved)).issues, ["unreadable failure evidence"]);
+});
+
+test("caption archives include normal and software exports, encoder records and edit marks only", async t => {
+  const source = await mkdtemp(join(tmpdir(), "caption-test-"));
+  t.after(() => rm(source, { recursive: true, force: true }));
+  const c = { ...PARITY_CASES["add-captions"], surfaces: ["web", "cli"] };
+  const files = ["in/edit-video.mp4", "in/edit-video.json"];
+  for (const sub of ["", "default/"]) {
+    for (const name of ["web.mp4", "web.meta.json", "web.encoder.json", "cli.mp4", "cli.encoder.json"])
+      files.push("out/" + sub + name);
+  }
+  for (const name of files) {
+    const dest = join(source, name.replace("out/", "out/add-captions/"));
+    await mkdir(dirname(dest), { recursive: true });
+    if (name.endsWith(".mp4")) await copyFile("public/examples/story.mp4", dest);
+    else await writeFile(dest, "{}");
+  }
+  await writeFile(join(source, "out/add-captions/unrelated.txt"), "ignore");
+  const { dir, omitted } = await saveFailure(join(source, "archive"), source, c, reportFor(), "comparison threw");
+  assert.deepEqual(omitted, []);
+  const manifest = JSON.parse(await readFile(join(dir, "failure.json")));
+  assert.deepEqual(Object.keys(manifest.files).sort(), files.sort());
+  assert.deepEqual(await readFile(join(dir, "out/default/web.mp4")), await readFile("public/examples/story.mp4"));
+  assert.equal((await auditFailure(dir)).intact, false);
+});

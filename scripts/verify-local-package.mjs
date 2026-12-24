@@ -42,6 +42,7 @@
 // Exit codes: 0 all checks passed, 1 a check failed, 2 bad arguments.
 // No publishing, no secrets: the only network use is `npm install` and the
 // public model sources.
+import { readGitState } from "./loop/contracts.mjs";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -107,6 +108,7 @@ const packageDir = path.resolve(options["package-dir"] ?? path.join(REPO_ROOT, "
 // ------------------------------------------------------------------ report
 
 const report = {
+  git: readGitState(REPO_ROOT),
   startedAt: new Date().toISOString(),
   options: { ...options, perfScale },
   environment: {
@@ -638,13 +640,20 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- 5. downloads
-  if (withModels) {
-    log("\n5. Model downloads into a fresh cache");
+  // Walk the same model checks in quick mode, recording their names without
+  // executing any download, cache or network callback.
+  const modelCheck = (name, fn, opts) => {
+    if (withModels) return check("models", name, fn, opts);
+    report.omittedModels.push(name);
+  };
+  if (!withModels) report.omittedModels = [];
+  {
+    if (withModels) log("\n5. Model downloads into a fresh cache");
     // A machine without an encoder can still verify downloads for offline use.
     const prepare = tool => ["cache", "prepare", tool, ...(blockers.has(tool) ? ["--skip-check"] : []), "--json"];
     const extraVoices = ["bm_george"]; // used by the speak fixture's described voice
     for (const tool of needsDownload) {
-      await check("models", `cache prepare ${tool} (two processes at once)`, async () => {
+      await modelCheck(`cache prepare ${tool} (two processes at once)`, async () => {
         const before = await dirBytes(dirs.cache);
         const start = performance.now();
         const runs = await Promise.all([1, 2].map(() =>
@@ -662,7 +671,7 @@ async function main() {
       }, { critical: true });
       if (tool === "speak") {
         for (const voice of extraVoices) {
-          await check("models", `cache prepare speak --voice ${voice}`, () =>
+          await modelCheck(`cache prepare speak --voice ${voice}`, () =>
             cli(["cache", "prepare", "speak", "--voice", voice, "--json"], { network: "observe", timeoutMs: 900_000 }).then(() => undefined));
         }
       }
@@ -682,17 +691,20 @@ async function main() {
       if (bad.length) throw new Error(bad.join("\n"));
       return json;
     };
-    const cacheStatus = await check("models", "every cached file matches its SHA-256", verifyCache, { critical: true });
-    report.package.cache = { files: cacheStatus.fileCount, bytes: cacheStatus.totalBytes };
+    const cacheStatus = await modelCheck("every cached file matches its SHA-256", verifyCache, { critical: true });
+    if (withModels) report.package.cache = { files: cacheStatus.fileCount, bytes: cacheStatus.totalBytes };
 
     // Read in a process of its own, with the network blocked, so installed code never runs in this one.
     // `folder` is where a tool keeps its files inside the cache. A file both tools use is saved once. `about` is what the tool tells people.
     const videoModels = [];
-    for (const { tool, source: file, list, folder, about } of [
+    for (const { tool, dir = "core", source: file, list, folder, about } of [
       { tool: "edit-video", source: "video-assets.mjs", list: "VIDEO_MODELS", folder: "", about: 580e6 },
       { tool: "reframe-video", source: "reframe-assets.mjs", list: "reframeModels()", folder: "reframe-video/", about: 23e6 },
-    ]) videoModels.push(...await check("models", `${tool} prepares every file it pins, about ${about / 1e6} MB`, async () => {
-      const source = pathToFileURL(path.join(installedDir, "src/core", file)).href;
+      { tool: "find-moments", dir: "tools", source: "find-moments.mjs", list: "findMomentsModels()", folder: "find-moments/", about: 89e6 },
+      { tool: "identify-speakers", dir: "tools", source: "identify-speakers.mjs", list: "identifySpeakersModels()", folder: "identify-speakers/", about: 83e6 },
+      { tool: "remove-music", dir: "tools", source: "remove-music.mjs", list: "removeMusicModels()", folder: "remove-music/", about: 43e6 },
+    ]) videoModels.push(...await modelCheck(`${tool} prepares every file it pins, about ${about / 1e6} MB`, async () => {
+      const source = pathToFileURL(path.join(installedDir, "src", dir, file)).href;
       const script = `console.log(JSON.stringify(await (await import(${JSON.stringify(source)})).${list}))`;
       const result = await run(process.execPath, ["--input-type=module", "-e", script], { cwd: dirs.project, env: envFor("block") });
       if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
@@ -705,7 +717,7 @@ async function main() {
       return models;
     }) ?? []);
 
-    await check("models", "downloads contact only pinned model hosts", async () => {
+    await modelCheck("downloads contact only pinned model hosts", async () => {
       const log = (await readNetLog(netLog)).filter(e => e.mode === "observe");
       // The upscaler and the video tools have no mirror. Allow their exact pinned files
       // and the hosts those redirect to, for the processes that ask for them. All
@@ -727,13 +739,13 @@ async function main() {
     });
 
     for (const tool of needsDownload) {
-      await check("models", `cache prepare ${tool} --offline reuses the cache`, async () => {
+      await modelCheck(`cache prepare ${tool} --offline reuses the cache`, async () => {
         const { ms } = await cli(["cache", "prepare", tool, "--offline", "--json"]);
         measure(`cache.prepare.warm:${tool}`, ms);
       });
     }
 
-    await check("models", "a corrupted cache file is caught and repaired", async () => {
+    await modelCheck("a corrupted cache file is caught and repaired", async () => {
       const { json } = await cli(["cache", "status", "--json"]);
       const victim = [...json.files].filter((f) => f.name.endsWith(".bin")).sort((a, b) => a.bytes - b.bytes)[0];
       const victimPath = path.join(dirs.cache, victim.name);
@@ -755,7 +767,8 @@ async function main() {
       await verifyCache();
       return { file: victim.name, offlineExits };
     });
-  } else {
+  }
+  if (!withModels) {
     skip("models", "model downloads", "--skip-models");
   }
 
@@ -905,9 +918,9 @@ async function main() {
   }
 
   // ---------------------------------------------------------------- 8. clear
-  if (withModels) {
-    log("\n8. Cache clear");
-    await check("models", "cache clear removes model files and leaves other files", async () => {
+  {
+    if (withModels) log("\n8. Cache clear");
+    await modelCheck("cache clear removes model files and leaves other files", async () => {
       const keep = path.join(dirs.cache, "not-a-model.txt");
       await writeFile(keep, "keep me");
       const before = (await cli(["cache", "status", "--json"])).json;
@@ -1014,6 +1027,8 @@ function markdownSummary() {
 }
 
 async function finish() {
+  const end = readGitState(REPO_ROOT);
+  if (end.dirty || end.commit !== report.git.commit) report.git.dirty = true;
   const defaultReport = path.join(REPO_ROOT, "dist", "local-package", `report-${process.platform}-${process.arch}.json`);
   const reportPath = path.resolve(options.report ?? defaultReport);
   await mkdir(path.dirname(reportPath), { recursive: true });
@@ -1021,9 +1036,8 @@ async function finish() {
   // Score records (docs/agent-loop.md) for the checkout this ran in, pass or fail.
   try {
     const { fromLocalPackage } = await import("./loop/collect.mjs");
-    const { gitState } = await import("./loop/contracts.mjs");
     const { writeGateScores } = await import("./loop/gate-scores.mjs");
-    writeGateScores("local-package", fromLocalPackage(report, { git: gitState(REPO_ROOT) }), { log });
+    writeGateScores("local-package", fromLocalPackage(report, { git: report.git }), { log });
   } catch (error) {
     log(`Scores not written: ${error.message}`);
     failed = true;

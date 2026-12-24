@@ -13,18 +13,19 @@ import {
   resetPicker,
   nextTask,
 } from "./controls.js";
+import { workerLoad } from "./worker-load.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey } from "../ui/components/controls.js";
 import { formatTime } from "../ui/components/clock.js";
 import { control, firstValue, reportError } from "../ui/metrics.js";
 import {
-  CLIP_SIZE,
+  DEFAULT_TOP,
   adaptiveFps,
   formatChapters,
   formatTimestamp,
   rankHighlightMoments,
   rankQueryMoments,
-  rgbToClipTensor,
+  sampleTimestamps,
 } from "./find-moments/core.js";
 import {
   captureFramePng,
@@ -33,12 +34,10 @@ import {
   loadVideoMetadata,
   rasterReferenceImage,
   resolveOrigin,
-  seekVideo,
   trimMomentClip,
-  tryDecodeAudioRms,
 } from "./find-moments/media.js";
+import { scanFrames } from "./find-moments/scan.js";
 
-const BATCH_SIZE = 8;
 const CLIP_PAD_OPTIONS = [2, 5, 10];
 const THUMB_W = 160;
 const THUMB_H = 90;
@@ -78,9 +77,11 @@ export async function runFindMoments(ctx, files) {
   const workerClient = createWorkerClient(wsSignal, (msg) => {
     if (signal.aborted) return;
     if (msg.stage === "model_fetch") {
+      load.fetching(msg.transfer);
       modelInitProgress = msg.fraction ?? 0;
       ctx.status("Downloading video search model…", 0.02 + modelInitProgress * 0.28, msg.transfer);
     } else if (msg.stage === "model_session") {
+      load.fetched();
       ctx.status("Starting video search model…", 0.32);
     }
   });
@@ -95,11 +96,6 @@ export async function runFindMoments(ctx, files) {
   scanVideo.playsInline = true;
   scanVideo.preload = "auto";
 
-  const clipCanvas = document.createElement("canvas");
-  clipCanvas.width = CLIP_SIZE;
-  clipCanvas.height = CLIP_SIZE;
-  const clipCtx = clipCanvas.getContext("2d", { willReadFrequently: true });
-
   const thumbCanvas = document.createElement("canvas");
   thumbCanvas.width = THUMB_W;
   thumbCanvas.height = THUMB_H;
@@ -109,9 +105,14 @@ export async function runFindMoments(ctx, files) {
   let duration = 0;
   let sampledFps = 1;
 
+  const load = workerLoad("find-moments", signal);
   try {
+    // Only init failures belong to the model. Metadata can fail independently.
     const [, meta] = await Promise.all([
-      workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }),
+      workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }).then(load.ready, error => {
+        load.fail(error);
+        throw error;
+      }),
       loadVideoMetadata(scanVideo, scanUrl, signal),
     ]);
     signal.throwIfAborted();
@@ -119,82 +120,27 @@ export async function runFindMoments(ctx, files) {
     duration = meta.duration;
     sampledFps = adaptiveFps(duration);
     const step = 1 / sampledFps;
-    const timestamps = [];
-    for (let t = Math.min(step * 0.5, duration * 0.25); t < duration - 0.05; t += step) {
-      timestamps.push(Math.round(t * 100) / 100);
-    }
-    if (!timestamps.length) timestamps.push(Math.max(0, duration * 0.5));
-
-    const audioPromise = tryDecodeAudioRms(file, timestamps, step, signal);
+    const timestamps = sampleTimestamps(duration, sampledFps);
 
     ctx.status("Scanning video…", 0.35);
-    const batchPixels = new Float32Array(BATCH_SIZE * 3 * CLIP_SIZE * CLIP_SIZE);
-    let batchMeta = [];
-    let batchCount = 0;
-
-    async function flushBatch() {
-      if (!batchCount) return;
-      const sendCount = batchCount;
-      const payload = new Float32Array(sendCount * 3 * CLIP_SIZE * CLIP_SIZE);
-      payload.set(batchPixels.subarray(0, payload.length));
-      const metaList = batchMeta;
-      batchCount = 0;
-      batchMeta = [];
-
-      const { embeddings, dim } = await workerClient.call(
-        "encodeFrames",
-        { frames: payload, count: sendCount },
-        [payload.buffer],
-      );
-      signal.throwIfAborted();
-
-      for (let i = 0; i < sendCount; i++) {
-        frames.push({
-          t: metaList[i].t,
-          thumb: metaList[i].thumb,
-          embedding: embeddings.slice(i * dim, (i + 1) * dim),
-          audioRms: null,
-        });
-      }
-    }
-
-    for (let i = 0; i < timestamps.length; i++) {
-      signal.throwIfAborted();
-      const t = timestamps[i];
-      await seekVideo(scanVideo, t, signal);
-      signal.throwIfAborted();
-
-      // Always full-frame resize 224x224 (fit: fill), never center-crop.
-      clipCtx.drawImage(scanVideo, 0, 0, CLIP_SIZE, CLIP_SIZE);
-      const rgba = clipCtx.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE).data;
-      const tensor = rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE);
-      batchPixels.set(tensor, batchCount * tensor.length);
-
-      thumbCtx.drawImage(scanVideo, 0, 0, THUMB_W, THUMB_H);
-      const thumb = thumbCanvas.toDataURL("image/jpeg", 0.72);
-
-      batchMeta.push({ t, thumb });
-      batchCount++;
-
-      if (batchCount >= BATCH_SIZE || i === timestamps.length - 1) {
-        await flushBatch();
-      }
-      ctx.status("Scanning video…", 0.35 + 0.63 * ((i + 1) / timestamps.length));
-      await nextTask();
-    }
-
-    const audioRms = await audioPromise;
-    signal.throwIfAborted();
-    if (Array.isArray(audioRms) && audioRms.length === frames.length) {
-      for (let i = 0; i < frames.length; i++) {
-        frames[i].audioRms = audioRms[i];
-      }
-    }
+    frames = await scanFrames(file, scanVideo, timestamps, step, {
+      signal,
+      encode: (frames, count) => workerClient.call("encodeFrames", { frames, count }, [frames.buffer]),
+      onBatch: () => load.firstInfer(),
+      thumbnail() {
+        thumbCtx.drawImage(scanVideo, 0, 0, THUMB_W, THUMB_H);
+        return thumbCanvas.toDataURL("image/jpeg", 0.72);
+      },
+      onFrame(fraction) {
+        ctx.status("Scanning video…", 0.35 + 0.63 * fraction);
+        return nextTask();
+      },
+    });
   } finally {
+    load.close();
     scanVideo.removeAttribute("src");
     scanVideo.load();
     URL.revokeObjectURL(scanUrl);
-    clipCanvas.width = clipCanvas.height = 0;
     thumbCanvas.width = thumbCanvas.height = 0;
   }
 
@@ -220,7 +166,7 @@ export async function runFindMoments(ctx, files) {
   function rankCurrentMoments() {
     if (state.mode === "query" && state.lastQueryEmbed) {
       return rankQueryMoments(frames, state.lastQueryEmbed, {
-        top: 6,
+        top: DEFAULT_TOP,
         padSec: state.padSec,
         minScore: 0.16,
         durationSec: duration,
@@ -231,7 +177,7 @@ export async function runFindMoments(ctx, files) {
     }
     if (state.mode === "image" && state.lastQueryEmbed) {
       return rankQueryMoments(frames, state.lastQueryEmbed, {
-        top: 6,
+        top: DEFAULT_TOP,
         padSec: state.padSec,
         minScore: 0.35,
         durationSec: duration,
@@ -240,10 +186,9 @@ export async function runFindMoments(ctx, files) {
       });
     }
     return rankHighlightMoments(frames, {
-      top: 6,
+      top: DEFAULT_TOP,
       padSec: state.padSec,
       durationSec: duration,
-      ...(duration < 24 ? { minGapSec: Math.max(2.5, duration / 4) } : {}),
     });
   }
 

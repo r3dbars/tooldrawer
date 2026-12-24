@@ -19,6 +19,8 @@ import { writeGateScores } from "../loop/gate-scores.mjs";
 import { GROUPS, SHIPPED } from "./tool-metrics.mjs";
 import { GUARD_TASKS } from "./guards.mjs";
 import { fixtureCache, clearFixtureCache } from "./fixture-cache.mjs";
+import { resolveLocalBenchMedia } from "./local-media.mjs";
+import { formatMissingFixtures } from "./tasks/media-tools-refs.mjs";
 
 // Tasks that download far more than the rest. `all` leaves them out: name one to run it.
 const BY_NAME = { "add-captions": "downloads about 547 MB of speech models for each repeat", "edit-video": "downloads about 580 MB of speech models for each repeat" };
@@ -29,7 +31,19 @@ const PANEL_MODULES = {
   "edit-video/cuts.js": "src/tools/edit-video/cuts.js",
   "edit-video/edits.js": "src/tools/edit-video/edits.js",
   "reframe-video/planner.js": "src/tools/reframe-video/planner.js",
+  "find-moments/core.js": "src/tools/find-moments/core.js",
+  "identify-speakers/core.js": "src/tools/identify-speakers/core.js",
+  "remove-music/core.js": "src/tools/remove-music/core.js",
 };
+const PANEL_TASKS = new Set(["edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
+const RUNTIME_WORKERS = {
+  "edit-video": "worker.js",
+  "add-captions": "worker.js",
+  "find-moments": "moments-worker.js",
+  "identify-speakers": "speakers-worker.js",
+  "remove-music": "music-worker.js",
+};
+const ISOLATED_TASKS = new Set(["edit-video", "add-captions", "find-moments", "identify-speakers", "remove-music"]);
 async function bundlePanel() {
   const { build } = await import("esbuild");
   return Object.fromEntries(await Promise.all(Object.entries(PANEL_MODULES).map(async ([path, entry]) => {
@@ -49,7 +63,7 @@ const CONTEXT = { serviceWorkers: "block", viewport: { width: 390, height: 844 }
 const OWN_PROFILE = new Set(["edit-video", "add-captions"]);
 // Text to Speech reads about three minutes of seeded passages on one CPU thread. Edit Video starts
 // its models again for each recording, as the panel does for each video.
-const DEADLINES = { voice: 480000, "edit-video": 1800000 };
+const DEADLINES = { voice: 480000, "edit-video": 1800000, "find-moments": 300000, "identify-speakers": 300000, "remove-music": 300000 };
 // Reframe Video measures its planner on made-up boxes and scores, so it downloads nothing.
 const OFFLINE = new Set(["reframe-video"]);
 // --repeat N runs the selected tasks N times in a row at one commit, each candidate in a fresh
@@ -79,11 +93,14 @@ const known = guard ? GUARD_TASKS : Object.keys(GROUPS), unknown = tasks.filter(
 if (unknown.length) refuse(`${unknown.join(", ")}: no such ${guard ? "guard set" : "task"}.`, USAGE);
 if (guard && candidatesOnly) refuse("Pick --guard or --candidates.", USAGE);
 if (!(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) refuse("--repeat takes a whole number from 1 to 20.", USAGE);
-if (tasks.some(t => OWN_PROFILE.has(t)) && !existsSync(RUNTIME + "worker.js")) {
-  console.error("Edit Video's analysis worker is not built. Run npm run build:ui first.");
-  process.exit(1);
+for (const [task, workerFile] of Object.entries(RUNTIME_WORKERS)) {
+  const needs = tasks.includes(task) || (tasks.includes("all") && !Object.hasOwn(BY_NAME, task));
+  if (needs && !existsSync(RUNTIME + workerFile)) {
+    console.error(`${task}'s worker (${workerFile}) is not built. Run npm run build:ui first.`);
+    process.exit(1);
+  }
 }
-const panelModules = tasks.some(t => OWN_PROFILE.has(t) || t === "all" || t === "reframe-video") ? await bundlePanel() : {};
+const panelModules = tasks.some(t => PANEL_TASKS.has(t) || t === "all") ? await bundlePanel() : {};
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;
@@ -111,6 +128,7 @@ async function sample(cdp) {
 
 async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();
+  const localMedia = resolveLocalBenchMedia(row.task);
   const context = profile ?? await browser.newContext(CONTEXT);
   await context.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
   // The panel's modules carry its reporting. A benchmark never reports to the website.
@@ -120,7 +138,7 @@ async function measure(browser, row, voice, profile) {
   // A virtual loopback origin supplies only the benchmark and synthetic fixture. No listener.
   await page.route(origin + "/**", route => {
     const path = new URL(route.request().url()).pathname.slice(1);
-    const headers = OWN_PROFILE.has(row.task) ? ISOLATED : {};
+    const headers = ISOLATED_TASKS.has(row.task) ? ISOLATED : {};
     if (!path) return route.fulfill({ headers, contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
     if (Object.hasOwn(panelModules, path)) return route.fulfill({ body: panelModules[path], contentType: "text/javascript" });
     // The analysis worker and its libraries, as the build wrote them. Its models come from their public hosts.
@@ -128,8 +146,15 @@ async function measure(browser, row, voice, profile) {
       contentType: path.endsWith(".wasm") ? "application/wasm" : "text/javascript" });
     if (path === "podcast.mp3") return route.fulfill({ path: "public/examples/podcast.mp3" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
+    if (/^examples\/[a-z0-9-]+\.(?:png|webp)$/.test(path) && existsSync("public/" + path)) return route.fulfill({ path: "public/" + path });
     if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
+    if (path.startsWith("local-bench-media/")) {
+      const fileName = path.slice("local-bench-media/".length);
+      const verified = localMedia.verifiedFiles.get(fileName);
+      if (verified) return route.fulfill({ ...(verified.body ? { body: verified.body } : { path: verified.path }), contentType: verified.contentType });
+      return route.abort();
+    }
     if (/^fixture-cache\/[a-z0-9-]+\.bin$/.test(path)) return fixtureCache(route, dir, path);
     // The bench's own modules end in .mjs, the app's in .js.
     const file = (path.endsWith(".mjs") ? "scripts/bench/" : "src/tools/") + path;
@@ -152,10 +177,11 @@ async function measure(browser, row, voice, profile) {
     width: screen.width, touch: navigator.maxTouchPoints, gpu: Boolean(navigator.gpu),
     isolated: self.crossOriginIsolated, userAgent: navigator.userAgent,
   }));
-  const hashes = await page.evaluate(async ([task, id, guard]) => {
+  const { hashes, missingFixtures } = await page.evaluate(async ([task, id, guard, mediaStatus]) => {
+    window.benchLocalMedia = mediaStatus;
     window.bench = await (await import("/browser.mjs")).prepare(task, id, { guard });
-    return window.bench.hashes;
-  }, [row.task, row.id, guard]);
+    return { hashes: window.bench.hashes, missingFixtures: window.bench.missingFixtures || [] };
+  }, [row.task, row.id, guard, localMedia.statusByCase]);
   report.fixtureHashes[row.task] ??= hashes;
   assert.deepEqual(hashes, report.fixtureHashes[row.task], "Mismatched input fixtures");
   const cdp = await browser.newBrowserCDPSession();
@@ -183,6 +209,13 @@ async function measure(browser, row, voice, profile) {
   }
   const { scores, clips } = await page.evaluate(() => window.bench.score());
   row.scores = scores;
+  if (missingFixtures.length) {
+    row.missingFixtures = missingFixtures;
+    // Preserve measured scores and costs (e.g. find-moments:synthetic) so scores.mjs records them
+    // while failing the missing gated metric(s) closed, and still exit nonzero visibly.
+    console.error(formatMissingFixtures(row.task, missingFixtures));
+    process.exitCode = 1;
+  }
   if (clips.length) voice.push({ row, clips });
   if (row.id === "moonshine") {
     for (const item of voice) {

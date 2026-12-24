@@ -78,10 +78,42 @@ test("@desktop @keyboard Enter never opens a tool that only shares the chosen ca
 });
 
 test("@desktop @keyboard Enter opens nothing when search cannot load", async ({ page }) => {
-  const { drawer, search } = await openDrawer(page, () => page.route("**/chunk-*.js", route => route.abort()));
+  const { drawer, search } = await openDrawer(page, () =>
+    page.route("**/chunk-*.js", async (route) => {
+      const res = await route.fetch();
+      const body = await res.text();
+      if (body.includes("No clear match")) return route.abort();
+      return route.fulfill({ response: res, body });
+    })
+  );
   await search.fill("upscale");
   await expect(drawer.locator("button[data-tool]")).toHaveCount(liveTools.length);
   await search.press("Enter");
   await expect(drawer).toBeVisible();
   await expect(page).toHaveURL(/\/voice$/);
+});
+
+test("@desktop @keyboard search collapses unmatched tools, offers category recovery and clears with one click", async ({ page }) => {
+  const { drawer, search } = await openDrawer(page);
+  await search.fill("remove hiss");
+  await expect(drawer.locator("button[data-tool]")).toHaveCount(1);
+  await expect(drawer.locator("button[data-tool].kb")).toHaveAttribute("data-tool", "clean-audio");
+  const showOther = drawer.locator("[data-show-all]");
+  await expect(showOther).toBeVisible();
+  await showOther.click();
+  await expect(drawer.locator("button[data-tool]")).toHaveCount(liveTools.length);
+
+  // Category mismatch gives a one-click jump back to All without activating Enter on an unrelated row.
+  await drawer.locator('[data-cat="images"]').click();
+  await expect(drawer.locator("button[data-tool].kb")).toHaveCount(0);
+  const recover = drawer.locator(".dr-cat-hint button[data-cat='all']");
+  await expect(recover).toBeVisible();
+  await recover.click();
+  await expect(drawer.locator("button[data-tool].kb")).toHaveAttribute("data-tool", "clean-audio");
+
+  // Clear button resets query and keeps focus in the search box.
+  await drawer.locator("#drawerClear").click();
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await expect(drawer.locator("button[data-tool]")).toHaveCount(liveTools.length);
 });

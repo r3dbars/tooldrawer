@@ -1,3 +1,4 @@
+import { registerFileTools } from "./mcp-file-tools.mjs";
 import { skillList, skillByUri } from "./skills.mjs";
 import { McpError, ErrorCode, ReadResourceRequestSchema, ListResourcesRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { measure } from "./core/diagnostics.mjs";
@@ -18,6 +19,7 @@ import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { createMediaTools } from "./mcp-media-tools.mjs";
+import { enableTwoStageDiscovery, MAX_DIRECT_LOCAL_TOOLS, TWO_STAGE_LOCAL_INSTRUCTIONS } from "./mcp-discovery.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
@@ -209,17 +211,19 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 // The local server runs on the machine with the files. Distinguish jobs by
 // the requested result and keep the limits visible before any call.
 export const LOCAL_INSTRUCTIONS = [
-  "ToolDrawer runs locally. Use only supplied inputs and absolute paths. Relative paths start in the server launch folder. Models download once. For guidance call a single tool with {} for its free browser link.",
-  "Remove spoken ums, uhs and long silent pauses from video with edit_video. It cuts picture and sound together. For vertical clips use reframe_video then add_captions with the returned path. Use find_moments to search video scenes or highlights.",
-  "Use speak for English voiceovers (no voice cloning), transcribe for recordings, identify_speakers for diarization, clean_audio for speech noise, remove_music to strip background music, cutout for backgrounds and upscale for enlargement. Use run_batch for multiple files or saved scripts.",
-  "Saves return a short receipt with path. Check for output after timeouts. Repeat speak, transcribe, find_moments, identify_speakers or remove_music to resume. Video restarts, so use the CLI for long jobs.",
+  "ToolDrawer runs locally. Use supplied inputs and absolute paths (relative paths start in the server folder). Models download once. Call any tool with {} for its free browser link.",
+  "Cut ums and pauses in video with edit_video; reframe_video crops vertical; add_captions burns captions; find_moments searches scenes.",
+  "Tools: speak (English TTS, no voice cloning), transcribe, identify_speakers, clean_audio, remove_music, cutout, upscale. Use run_batch for many files.",
+  "Saves return a short receipt with path. Check output after timeouts; repeat speak, transcribe, find_moments, identify_speakers or remove_music to resume. Use CLI for long video.",
 ].join("\n");
 
 export function createMcpServer({
   version = DEFAULT_VERSION, speechDir, idleMs, repeatMs, jobs = createJobs({ idleMs, repeatMs }),
+  discoveryMode = process.env.TOOLDRAWER_MCP_MODE || "auto",
 } = {}) {
+  const twoStage = discoveryMode === "two-stage" || (discoveryMode === "auto" && LOCAL_TOOLS.length > MAX_DIRECT_LOCAL_TOOLS);
   const server = new McpServer({ name: "tooldrawer", version }, {
-    instructions: LOCAL_INSTRUCTIONS,
+    instructions: twoStage ? TWO_STAGE_LOCAL_INSTRUCTIONS : LOCAL_INSTRUCTIONS,
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
   // Models live in a child process that ends when it has been idle for a while.
@@ -640,34 +644,7 @@ export function createMcpServer({
     }),
   );
 
-  // upscale (Super Resolution 10)
-  server.registerTool(
-    "upscale",
-    {
-      title: "Image Upscaler",
-      _meta: { "tooldrawer.app/composition": compositionFor("upscale") },
-      description:
-        "Enlarge a small local still image to 3x its width and height by default and save a PNG that preserves transparency. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
-        "Not for large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
-        "The first call downloads a small (240 KB) model once, then runs offline; the image is never uploaded. " +
-        "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. The PNG can go to cutout next.",
-      inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).optional().describe("Absolute path to a local still image (PNG, JPEG, WebP, TIFF, AVIF, GIF), up to 1,024 px per side."),
-        outputPath: z.string().trim().min(1).optional().describe("Optional absolute destination PNG path. Default: <name>-upscaled.png beside the input. Refuses an existing file unless overwrite is true."),
-        overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
-        width: z.number().int().min(1).max(3072).optional().describe("Target output width in pixels, up to 3x the original width (default 3x)."),
-        detail: z.number().int().min(0).max(100).optional().describe("Strength of added super-resolution detail from 0 to 100 (default 50)."),
-        offline: z.boolean().optional().describe("Fail instead of downloading missing model assets (default false)."),
-        full: FULL_RESULT,
-      }),
-      annotations: WRITE_LOCAL_ANNOTATIONS,
-    },
-    measured("upscale", async ({ full, ...args }, { signal, onProgress }) => {
-      return enqueueInference(async () => toolReply("upscale", await jobs.run("upscale", args, { signal, onProgress }), "image/png", { full }), signal);
-    }),
-  );
+  registerFileTools(server, { FULL_RESULT, WRITE_LOCAL_ANNOTATIONS, measured, enqueueInference, toolReply, jobs });
 
   // edit_video (filler and pause cuts in a headless Chrome)
   server.registerTool(
@@ -904,6 +881,10 @@ export function createMcpServer({
         return batchReply(result, batchIndexes);
       }, signal)),
   );
+
+  if (twoStage) {
+    enableTwoStageDiscovery(server, { tools: LOCAL_TOOLS, failedCall });
+  }
 
   return server;
 }

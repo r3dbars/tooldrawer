@@ -258,6 +258,9 @@ const STRONG = 9;
 const LATE = 0.2;
 
 const videoSign = re(String.raw`${footage}|vids?|clips?|film\w*|movies?|camera|webcam|youtube|ums?|uhs?|filler\w*`);
+/** True when this module carries curated job-vocabulary rules for `id`. */
+export const hasCuratedTerms = (id) => Object.hasOwn(compiled, id);
+
 /** True when a request names a video or a spoken filler. The word model may not offer Edit Video without one. */
 export const namesVideo = (query) => videoSign.test(normalizeRequest(query));
 

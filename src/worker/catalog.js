@@ -1,5 +1,5 @@
 import { captionsOrFile, cutsVideoSpeech, otherVideoJob, plainCaptions, wantsCaptionedVideo, wantsVerticalVideo } from "../tools/video-intent.js";
-import { searchBoundary } from "../tools/search-boundary.js";
+import { matchingBoundaries, normalizeBoundaryText, searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
 import { withinOneEdit } from "../tools/one-edit.js";
@@ -139,6 +139,7 @@ const outcomes = {
 // "audio into notes" or "take notes" point the other way.
 const NOTES = String.raw`(?<!\bvoice[\s-]*)notes?\b`;
 const notesToSpeech = new RegExp([
+  String.raw`\b${NOTES} (?:that )?(?:i|we) can (?:listen to|hear|play)\b`,
   String.raw`\b${NOTES}[\s-]+(?:(?:in)?to|as)[\s-]+(?:an? |some )?(?:\w+ )?(?:audio|speech|sound|spoken|voice|mp3|wav|podcast)\b`,
   String.raw`\bnotes?[\s-]+(?:(?:in)?to|as)[\s-]+something (?:i|we) can (?:listen to|hear)\b`,
   String.raw`\b(?:audio|spoken|listenable) (?:version|recording|file|copy|track) of (?:\w+ ){0,3}${NOTES}`,
@@ -146,10 +147,27 @@ const notesToSpeech = new RegExp([
   String.raw`\b(?:listen to|hear) (?:(?:my|our|the|these|those|this|all|your) )?(?:\w+ )?${NOTES}`,
 ].join("|"));
 
+// A topic or quote is searchable in timed speech, even when the source is a video.
+// Find Video Moments searches pictures, not the words people say.
+const spokenLookup = /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/;
+
+export function transcriptionFirst(phrase) {
+  return /\btranscribe\b(?: \w+){0,8} (?:and|then|with) (?:\w+ ){0,4}(?:label|labels|tag|identify|diari[sz]e)\b/.test(phrase)
+    && !/\b(?:not|never|don t|without) (?:\w+ ){0,2}transcribe\b/.test(phrase);
+}
+
+const speakerChange = /\b(?:speaker (?:changes?|switches|handoffs?)|(?:different|new|another|each) (?:person|speaker|voice) (?:starts?|begins?) (?:speaking|talking))\b/;
+export const speechSearch = phrase => spokenLookup.test(phrase) || speakerChange.test(phrase);
+
+// “Take the music off” separates an existing mix, even when it mentions narration.
+const takeMusicOut = /\b(?:take (?:\w+ ){0,3}(?:music|song|soundtrack|instrumental|(?:backing|guitar|piano) track)(?: bed)? (?:out|off|away)|(?:remove|strip|delete) (?:\w+ ){0,3}(?:guitar|piano) track)\b/;
+
 function outcomeScore(id, phrase) {
+  if (id === "find-moments" && speechSearch(phrase)) return 0;
+  if (id === "transcribe" && spokenLookup.test(phrase)) return 42;
   if (id === "reframe-video") return wantsVerticalVideo(phrase) ? 48 : 0;
-  if (id === "remove-music" && outcomes["remove-music"].test(phrase)) return 46;
-  if (id === "identify-speakers" && outcomes["identify-speakers"].test(phrase) && !/\b(?:without|no|don t need) (?:\w+ ){0,3}(?:speaker|diari\w*)/.test(phrase)) return 46;
+  if (id === "remove-music" && (outcomes["remove-music"].test(phrase) || takeMusicOut.test(phrase))) return 46;
+  if (id === "identify-speakers" && (outcomes["identify-speakers"].test(phrase) || speakerChange.test(phrase)) && !/\b(?:without|no|don t need) (?:\w+ ){0,3}(?:speaker|diari\w*)/.test(phrase)) return 46;
   if (id === "find-moments" && outcomes["find-moments"].test(phrase) && !/\b(?:ums?|fillers?|pauses?|captions?|subtitles?|vertical|9 16)\b/.test(phrase)) return 44;
   if (id === "voice" && notesToSpeech.test(phrase)) return 24;
   if (id === "upscale" && /\b(?:enlarge|upscal\w*|larger|super resolution)\b/.test(phrase)) return 26;
@@ -175,33 +193,161 @@ function outcomeScore(id, phrase) {
   return 0;
 }
 
+// Broad input/output containers and common modifiers that name a file type or
+// context rather than a specific tool's job. They help align modalities without
+// letting a shared word ("photo", "screenshot", "email", "short", "old") pass
+// as job evidence on its own.
+const GENERIC_WORDS = new Set((
+  "audio sound voice speech spoken recording recordings video videos clip clips footage movie film " +
+  "photo photos image images picture pictures pic pics screenshot screenshots " +
+  "file files document documents doc docs pdf pdfs text txt email emails page pages " +
+  "mp3 mp4 wav m4a mov webm ogg flac png jpg jpeg webp podcast interview meeting memo " +
+  "song songs track tracks demo sample old short long small large big quick phone web online " +
+  "computer save export local locally device free copy new make create turn use run open " +
+  "result input output order list lists raw plain written clear simple better good best " +
+  "private privately offline automatic automatically fix clean number numbers paragraph paragraphs " +
+  "format formats date dates word words line lines size time times type types data info content"
+).split(" "));
+
+const QUERY_DOMAIN_RE = [
+  ["audio", /\b(?:audio|wav|mp3|m4a|ogg|flac|aac|podcast|voice ?memos?|voice ?notes?|voicemail|recordings?|mic|microphone|songs?|tracks?|vocals?|dialogue|narration|speech)\b/],
+  ["video", /\b(?:videos?|mp4|mov|webm|mkv|m4v|footage|vlogs?|reels?|tiktoks?|shorts|films?|movies?|clips?|recordings?|webcam|frames?|handheld)\b/],
+  ["image", /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|heic|avif|tiff?|svg|selfies?|headshots?|portraits?|screenshots?|thumbnails?|icons?|logos?|stickers?|scans?|scanned|receipts?)\b/],
+  ["pdf", /\b(?:pdfs?)\b/],
+  ["text", /\b(?:text|txt|markdown|md|json|csv|yaml|xml|html|srt|vtt|subtitles?|transcripts?|scripts?|drafts?|essays?|articles?|emails?|paragraphs?|sentences?|notes?|prose|words|logs?)\b/],
+];
+
+// Words after "without" / "not" that describe removal targets or privacy constraints,
+// rather than an excluded sibling capability ("without clipping", "not subtitles").
+const SAFE_NEGATED_WORDS = new Set((
+  "music soundtrack song score background noise chatter hiss hum buzz static " +
+  "fillers filler ums uhs pauses silence gaps upload uploading cloud internet server account " +
+  "losing quality compression watermark green screen"
+).split(" "));
+
+function negatedTokens(expanded) {
+  const neg = new Set();
+  const re = /\b(?:without|not|rather than|instead of)\s+(?:the\s+|any\s+|a\s+|an\s+|their\s+|its\s+)?([a-z0-9]+)(?:\s+([a-z0-9]+))?/g;
+  let m;
+  while ((m = re.exec(expanded))) {
+    for (const w of [m[1], m[2]]) {
+      if (!w || STOPWORDS.has(w) || GENERIC_WORDS.has(w) || SAFE_NEGATED_WORDS.has(w)) continue;
+      neg.add(w);
+      neg.add(stem(w));
+    }
+  }
+  return neg;
+}
+
+function domainsOfEntry(entry) {
+  const domains = new Set();
+  const cat = normalize(entry.category);
+  const acc = normalize(entry.accept || "");
+  if (cat === "audio" || acc.includes("audio/")) domains.add("audio");
+  if (cat === "video" || acc.includes("video/")) domains.add("video");
+  if (cat === "images" || cat === "image" || acc.includes("image/")) domains.add("image");
+  if (cat === "pdf" || acc.includes("pdf")) domains.add("pdf");
+  if (cat === "text" || acc.includes("text/") || entry.id === "voice") domains.add("text");
+  return domains;
+}
+
+function domainsOfQuery(phrase) {
+  const domains = new Set();
+  for (const [name, re] of QUERY_DOMAIN_RE) {
+    if (re.test(phrase)) domains.add(name);
+  }
+  return domains;
+}
+
+function extractBigramsFromTokens(raw, neg = null) {
+  const out = [];
+  for (let i = 0; i + 1 < raw.length; i++) {
+    const a = raw[i], b = raw[i + 1];
+    if (a === b || (GENERIC_WORDS.has(a) && GENERIC_WORDS.has(b))) continue;
+    const ra = stem(a), rb = stem(b);
+    if (neg && (neg.has(a) || neg.has(ra) || neg.has(b) || neg.has(rb))) continue;
+    if (ra.length >= 2 && rb.length >= 2) out.push(ra + "_" + rb);
+  }
+  return out;
+}
+
 // The catalog is frozen. Build its index only on the first keyword search.
 const live = TOOLS_CATALOG.filter((entry) => entry.status === "live");
 let searchIndex;
+const ruleCoverageCache = new WeakMap();
+
+function buildSearchIndex() {
+  const items = live.map(indexTool);
+  const n = items.length;
+  const rootDf = new Map();
+  const bigramDf = new Map();
+  const exactWords = new Set();
+  for (const item of items) {
+    for (const root of item.roots) rootDf.set(root, (rootDf.get(root) ?? 0) + 1);
+    for (const bg of item.bigrams) bigramDf.set(bg, (bigramDf.get(bg) ?? 0) + 1);
+    for (const w of item.exactWords) exactWords.add(w);
+  }
+  const rootIdf = new Map();
+  for (const [root, df] of rootDf) rootIdf.set(root, smoothIdf(df, n));
+  const bigramIdf = new Map();
+  for (const [bg, df] of bigramDf) bigramIdf.set(bg, smoothIdf(df, n));
+  const maxIdf = smoothIdf(1, n);
+  return { items, n, maxIdf, rootIdf, bigramIdf, exactWords };
+}
+
+function getSearchIndex() {
+  return (searchIndex ??= buildSearchIndex());
+}
+
+function smoothIdf(df, n) {
+  return Math.log(1 + (n - df + 0.5) / (df + 0.5));
+}
 
 function indexTool(entry, index) {
   const texts = [];
   const wordsByInitial = new Map();
+  const roots = new Set();
+  const bigrams = new Set();
+  const exactWords = new Set();
+  const idWords = String(entry.id || "").replaceAll("-", " ");
+  const mcpWords = String(entry.mcpToolName || "").replaceAll("_", " ");
   // Every match shares its first character. Keep each bucket in descending
   // weight order so the first matching word gives the best score.
-  for (const [text, weight] of [
-    [entry.id, 6],
-    [entry.name, 6],
-    [entry.fullName, 5],
-    [entry.mcpToolName, 5],
-    [entry.tags.join(" "), 4],
-    [entry.category, 3],
-    [entry.model, 3],
-    [entry.tagline, 2],
-    [entry.description, 1],
+  for (const [text, weight, forBigrams] of [
+    [idWords, 6, true],
+    [entry.name, 6, true],
+    [entry.fullName, 5, false],
+    [mcpWords, 5, false],
+    [entry.tags.join(" "), 4, true],
+    [entry.tagline, 3, true],
+    [entry.category, 2, false],
+    [entry.model, 2, false],
+    [entry.description, 1, false],
   ]) {
     texts.push(normalize(text));
-    for (const word of tokenize(text)) {
+    const toks = tokenize(text);
+    for (const word of toks) {
+      const root = stem(word);
+      if (weight >= 2) {
+        roots.add(root);
+        if (word.length >= 5) exactWords.add(word);
+      }
       if (!wordsByInitial.has(word[0])) wordsByInitial.set(word[0], []);
-      wordsByInitial.get(word[0]).push({ word, root: stem(word), weight });
+      wordsByInitial.get(word[0]).push({ word, root, weight });
+    }
+    if (forBigrams) {
+      for (const bg of extractBigramsFromTokens(toks)) bigrams.add(bg);
     }
   }
-  return { entry, index, texts, wordsByInitial };
+  const jobTexts = [
+    `${idWords} ${entry.name || ""} ${entry.tagline || ""}`,
+    entry.examplePrompt || "",
+    entry.description || "",
+  ].map(normalizeBoundaryText).filter((s) => s.length >= 4);
+  return {
+    entry, index, texts, wordsByInitial, roots, bigrams, exactWords,
+    domains: domainsOfEntry(entry), jobTexts,
+  };
 }
 
 // Everyday words one edit from a catalog word ("chapter", "chatter") that are not typos.
@@ -215,27 +361,70 @@ function nearestWord(word) {
   return catalogWords.find(w => w[0] === word[0] && withinOneEdit(word, w)) ?? word;
 }
 
-function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
+function scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, wantIdf) {
+  const { entry, index, texts, wordsByInitial, bigrams, domains } = item;
   const outcome = outcomeScore(entry.id, phrase);
   let score = outcome;
   let hits = 0;
   let firstHit = Infinity;
+  let idfScore = 0;
+  let specificIdfScore = 0;
+  let specificHits = 0;
+  let idNameHits = 0;
+  let maxSpecificIdf = 0;
+  let bestFieldWeight = 0;
+  let bigramHits = 0;
+  const singleToken = tokens.length === 1;
+
   for (const [position, { token, root }] of tokens.entries()) {
+    if (neg && (neg.has(token) || neg.has(root))) continue;
     const words = wordsByInitial.get(token[0]);
     if (!words) continue;
     for (const candidate of words) {
       const { word } = candidate;
-      if (
-        word === token ||
-        (token.length >= 3 && word.startsWith(token)) ||
-        (word.length >= 4 && token.startsWith(word)) ||
-        (root.length >= 4 && candidate.root === root)
-      ) {
+      const exactMatch = word === token || (root.length >= 4 && candidate.root === root);
+      const morphMatch =
+        (singleToken && token.length >= 3 && word.startsWith(token)) ||
+        (root.length >= 4 && word.startsWith(root) && word.length <= root.length + 5) ||
+        (candidate.root.length >= 5 && token.startsWith(candidate.root) && token.length <= candidate.root.length + 8) ||
+        (word.length >= 5 && token.startsWith(word) && token.length <= word.length + 7);
+      if (exactMatch || morphMatch) {
         if (!hits) firstHit = position;
         hits += 1;
         score += candidate.weight;
+        if (wantIdf) {
+          const idf = corpus.rootIdf.get(candidate.root) ?? corpus.maxIdf;
+          const precision = exactMatch ? 1.15 : 0.85;
+          if (GENERIC_WORDS.has(token) || GENERIC_WORDS.has(word)) {
+            idfScore += 0.35 * candidate.weight * Math.min(idf, 1.2);
+          } else {
+            const contrib = candidate.weight * idf * precision;
+            idfScore += contrib;
+            specificIdfScore += contrib;
+            specificHits += 1;
+            if (candidate.weight >= 6) idNameHits += 1;
+            if (idf > maxSpecificIdf) maxSpecificIdf = idf;
+            if (candidate.weight > bestFieldWeight) bestFieldWeight = candidate.weight;
+          }
+        }
         break;
       }
+    }
+  }
+  let domainMatch = true;
+  if (wantIdf) {
+    for (const bg of queryBigrams) {
+      if (!bigrams.has(bg)) continue;
+      const bgIdf = corpus.bigramIdf.get(bg) ?? corpus.maxIdf;
+      const contrib = 6 * bgIdf;
+      idfScore += contrib;
+      specificIdfScore += contrib;
+      bigramHits += 1;
+    }
+    domainMatch = qDomains.size === 0 || domains.size === 0 || [...qDomains].some((d) => domains.has(d));
+    if (!domainMatch) {
+      idfScore *= 0.55;
+      specificIdfScore *= 0.55;
     }
   }
   if (phrase && phrase.length >= 3) {
@@ -244,8 +433,47 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   }
   // Reward tools that match more of the request.
   if (tokens.length > 1 && hits === tokens.length) score += 3;
-  if ((entry.id === "edit-video" || entry.id === "add-captions" || entry.id === "reframe-video" || entry.id === "find-moments" || entry.id === "identify-speakers" || entry.id === "remove-music") && !outcome) score = Math.min(score, 3);
-  return { entry, index, score, firstHit };
+  const baseNoOutcome = score - outcome;
+  const outcomeGated = entry.id === "edit-video" || entry.id === "add-captions" || entry.id === "reframe-video" ||
+    entry.id === "find-moments" || entry.id === "identify-speakers" || entry.id === "remove-music";
+  if (outcomeGated && !outcome) score = Math.min(score, 3);
+  return {
+    entry, index, score, baseNoOutcome, outcome, outcomeGated, firstHit,
+    idfScore, specificIdfScore, specificHits, idNameHits, bigramHits, maxSpecificIdf, bestFieldWeight, domainMatch,
+  };
+}
+
+function toolsCoveringRule(rule, available, corpus) {
+  let covered = ruleCoverageCache.get(rule);
+  if (!covered) {
+    covered = new Set();
+    for (const item of corpus.items) {
+      if (item.jobTexts.some((text) => rule.test(text))) covered.add(item.entry.id);
+    }
+    ruleCoverageCache.set(rule, covered);
+  }
+  if (!covered.size) return [];
+  return available.filter((entry) => covered.has(entry.id));
+}
+
+function hasSpecificCatalogEvidence(match, corpus) {
+  if (!match.domainMatch) return false;
+  const relIdf = corpus.maxIdf > 0 ? match.maxSpecificIdf / corpus.maxIdf : 0;
+  return (
+    match.bigramHits >= 1 ||
+    (match.specificHits >= 2 && match.specificIdfScore >= 11) ||
+    (match.idNameHits >= 1 && relIdf >= 0.70) ||
+    (match.specificHits >= 1 && relIdf >= 0.88 && match.bestFieldWeight >= 4)
+  );
+}
+
+function hasStrongCatalogMatch(match, corpus) {
+  if (!match.domainMatch) return false;
+  const relIdf = corpus.maxIdf > 0 ? match.maxSpecificIdf / corpus.maxIdf : 0;
+  return (
+    match.idNameHits >= 2 ||
+    (match.idNameHits >= 1 && (match.specificHits >= 2 || match.bigramHits >= 1) && relIdf >= 0.70)
+  );
 }
 
 // Search found no sign of any tool's job. Not proof that none does it, so
@@ -257,6 +485,26 @@ const TERM_WEIGHT = 3;
 // A job named outright counts as much as the strongest term for it.
 const NAMED_JOB = 20;
 
+function findDirectMatch(available, typed, phrase) {
+  const exact = normalize(typed);
+  const exactKey = toolKey(typed);
+  // Pass 1: exact canonical id or MCP call name always wins over any alias.
+  const byId = available.find((entry) =>
+    entry.id === exact || entry.mcpToolName === exact ||
+    toolKey(entry.id) === exactKey || toolKey(entry.mcpToolName) === exactKey);
+  if (byId) return byId;
+  // Pass 2: exact display name.
+  const byName = available.find((entry) =>
+    entry.name.toLowerCase() === exact || entry.name.toLowerCase().replace(" & ", " and ") === exact);
+  if (byName) return byName;
+  // Pass 3: former catalog aliases.
+  const byAlias = available.find((entry) => entry.aliases.some((alias) => alias.toLowerCase() === exact));
+  if (byAlias) return byAlias;
+  // Pass 4: legacy synonym map (tool-names.js), never shadowing a live tool above.
+  const alternate = plainCaptions(phrase) ? null : toolIdForName(typed);
+  return alternate ? available.find((entry) => entry.id === alternate) : null;
+}
+
 /**
  * Search the drawer by plain keywords.
  * Blank queries return every tool.
@@ -266,8 +514,15 @@ const NAMED_JOB = 20;
  */
 export function searchCatalog(query, scope, jobTerms) {
   const typed = typeof query === "string" ? query : "";
-  // Read misspelled key terms as meant ("transcibe", "backgroud") before any matching.
-  const raw = normalize(typed).slice(0, 512).replace(/[a-z]+/g, jobTerms?.correctWord ?? nearestWord);
+  const corpus = getSearchIndex();
+  // Read misspelled key terms as meant ("transcibe", "backgroud") before any matching,
+  // but never rewrite a real word declared by a live tool in the catalog.
+  const fixWord = (word) => (corpus.exactWords.has(word) ? word : (jobTerms?.correctWord ?? nearestWord)(word));
+  // Short words normally stay untouched. The preceding word disambiguates a dropped e.
+  const raw = normalize(typed).slice(0, 512).replace(/[a-z]+/g, fixWord)
+    .replace(/\b(background|fan|wind|traffic|room) nois\b/g, "$1 noise")
+    // “Remove background hiss” describes noise, not an image background.
+    .replace(/\bbackground (?=hiss\w*|chatter\b|buzz\w*|hum(?:ming)?\b|static\b)/g, "");
   const phrase = normalize(raw);
   // Rank against the choices on screen so a hidden tool cannot set the threshold.
   const available = scope ? live.filter(t => scope[t.id]) : live;
@@ -275,12 +530,7 @@ export function searchCatalog(query, scope, jobTerms) {
 
   // An exact name from the picker, MCP or CLI identifies one drawer even
   // when its words alone match other tools.
-  const exact = normalize(typed);
-  const alternate = plainCaptions(phrase) ? null : toolIdForName(typed);
-  const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
-    entry.id === alternate ||
-    entry.name.toLowerCase().replace(" & ", " and ") === exact ||
-    entry.aliases.some((alias) => alias.toLowerCase() === exact));
+  const direct = findDirectMatch(available, typed, phrase);
   if (direct) return { ...base, liveMatches: [direct], clear: true };
 
   // Search reads English. A request with no Latin letters or digits has no words to match.
@@ -288,42 +538,107 @@ export function searchCatalog(query, scope, jobTerms) {
     return { ...base, liveMatches: [], boundary: NO_TOOL };
   }
 
+  const expanded = expandPhrases(raw);
+  const index = scope ? corpus.items.filter(t => scope[t.entry.id]) : corpus.items;
+  const hasCurated = (id) => Boolean(jobTerms?.hasCuratedTerms ? jobTerms.hasCuratedTerms(id) : Object.hasOwn(outcomes, id) || id === "add-captions" || id === "reframe-video");
+  const uncuratedItems = index.filter((item) => !hasCurated(item.entry.id));
+  const hasUncurated = uncuratedItems.length > 0;
+  const rawTokens = tokenize(expanded);
+  const tokens = [...new Set(rawTokens)].map((token) => ({ token, root: stem(token) }));
+  const neg = hasUncurated ? negatedTokens(expanded) : null;
+  const queryBigrams = hasUncurated ? [...new Set(extractBigramsFromTokens(rawTokens, neg))] : [];
+  const qDomains = hasUncurated ? domainsOfQuery(phrase) : null;
+
   // A job no tool can finish, such as PDF to Word, gets an honest answer
-  // rather than tools that only share a word with it.
-  const boundary = searchBoundary(raw, jobTerms?.boundaryRules);
-  if (boundary) {
-    const allowed = new Set(available.map((entry) => entry.id));
-    boundary.instead = boundary.instead.filter((id) => allowed.has(id));
-    return { ...base, liveMatches: [], boundary };
+  // rather than tools that only share a word with it. If a live uncurated tool
+  // in the catalog now covers a boundary rule and has domain-matched catalog
+  // evidence for the query, that stale rule yields while every other boundary
+  // stays active.
+  if (!hasUncurated) {
+    const boundary = searchBoundary(raw, jobTerms?.boundaryRules);
+    if (boundary) {
+      const allowed = new Set(available.map((entry) => entry.id));
+      boundary.instead = boundary.instead.filter((id) => allowed.has(id));
+      return { ...base, liveMatches: [], boundary };
+    }
+  } else {
+    const boundaries = matchingBoundaries(raw, jobTerms?.boundaryRules);
+    if (boundaries.length) {
+      const allowed = new Set(available.map((entry) => entry.id));
+      const uncuratedAvailable = uncuratedItems.map((item) => item.entry);
+      for (const hit of boundaries) {
+        const covering = toolsCoveringRule(hit.rule, uncuratedAvailable, corpus);
+        if (covering.length) {
+          const coveringIds = new Set(covering.map((t) => t.id));
+          const coveredMatch = uncuratedItems
+            .filter((item) => coveringIds.has(item.entry.id))
+            .map((item) => scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, true))
+            .some((m) => hasSpecificCatalogEvidence(m, corpus));
+          if (coveredMatch) continue;
+        }
+        const boundary = { id: hit.id, message: hit.message, instead: hit.instead.filter((id) => allowed.has(id)) };
+        return { ...base, liveMatches: [], boundary };
+      }
+    }
   }
 
-  const tokens = [...new Set(tokenize(expandPhrases(raw)))].map((token) => ({ token, root: stem(token) }));
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.
   if (!phrase || !tokens.length) {
     return { ...base, liveMatches: [...available] };
   }
 
-  searchIndex ??= live.map(indexTool);
-  const index = scope ? searchIndex.filter(t => scope[t.entry.id]) : searchIndex;
   const { scores: terms, evidence } = jobTerms ? jobTerms.scoreTerms(raw) : NO_TERMS;
   const scored = index.map(tool => {
-    const match = scoreTool(tool, tokens, phrase);
+    const match = scoreTool(tool, tokens, phrase, queryBigrams, qDomains, corpus, neg, hasUncurated);
     const { id } = tool.entry;
+    const curated = hasCurated(id);
     const named = id === "add-captions" && wantsCaptionedVideo(phrase) ||
       id === "reframe-video" && wantsVerticalVideo(phrase) ||
       id === "identify-speakers" && outcomeScore(id, phrase) >= 46 ||
       id === "remove-music" && outcomeScore(id, phrase) >= 46;
-    match.score += TERM_WEIGHT * Math.max(terms.get(id) ?? 0, jobTerms && named ? NAMED_JOB : 0);
-    // Its words name an input ("video") or an upright video, so without the job it is no match at all.
-    if (id === "reframe-video" && !named) {
-      match.score = 0;
-      evidence.delete(id);
+    match.curated = curated;
+    match.catalogEvidence = !curated && hasSpecificCatalogEvidence(match, corpus);
+    match.strongCatalog = !curated && hasStrongCatalogMatch(match, corpus);
+    if (curated) {
+      match.score += TERM_WEIGHT * Math.max(terms.get(id) ?? 0, jobTerms && named ? NAMED_JOB : 0);
+      // When the catalog grows beyond the curated set, give curated tools the same
+      // catalog-IDF baseline so incidental matches on newer tools cannot outscore them,
+      // while preserving outcome gating on video/audio-specialist tools.
+      if (hasUncurated && (!match.outcomeGated || match.outcome > 0 || (terms.get(id) ?? 0) > 0)) {
+        match.score += match.idfScore * (jobTerms ? 1.4 : 0.08);
+      }
+      // A video input alone does not imply reframing. Spoken lookups cannot use visual search.
+      if ((id === "reframe-video" && !named) || (id === "find-moments" && speechSearch(phrase))) {
+        match.score = 0;
+        evidence.delete(id);
+      }
+    } else {
+      // Scale catalog-driven IDF specificity onto the same range as curated job vocabulary
+      // so tools added beyond the original set compete fairly without hand-tuned regexes.
+      match.score += match.idfScore * (jobTerms ? 2.4 : 0.08);
     }
     return match;
   });
+
+  // When a dedicated catalog tool directly matches its own canonical name/ID
+  // with strong multi-signal IDF evidence that an older curated tool does not
+  // declare in its own name/ID, keep the older tool's broad legacy bonus from
+  // drowning out the more specific tool.
+  const bestUncurated = scored
+    .filter((r) => !r.curated && r.strongCatalog && r.idNameHits >= 1)
+    .sort((a, b) => b.specificIdfScore - a.specificIdfScore)[0];
+  if (bestUncurated && bestUncurated.specificIdfScore >= 24) {
+    const scale = jobTerms ? 1.4 : 0.08;
+    for (const r of scored) {
+      if (r.curated && r.idNameHits === 0 && bestUncurated.specificIdfScore >= r.specificIdfScore + 14) {
+        r.score = Math.min(r.score, r.baseNoOutcome + r.specificIdfScore * scale + 18);
+      }
+    }
+  }
+
   // A request of a few words where no tool shows any sign of its job, only
   // shared words like "photo" or "pdf", is a job ToolDrawer does not do.
-  if (jobTerms && tokens.length >= 2 && !scored.some((r) => evidence.has(r.entry.id) || outcomeScore(r.entry.id, phrase) > 0)) {
+  if (jobTerms && tokens.length >= 2 && !scored.some((r) => evidence.has(r.entry.id) || outcomeScore(r.entry.id, phrase) > 0 || r.catalogEvidence)) {
     return { ...base, liveMatches: [], boundary: NO_TOOL };
   }
   // Drop weak hits that only brushed a long description, relative to the best match.
@@ -335,18 +650,22 @@ export function searchCatalog(query, scope, jobTerms) {
   const file = scored.find((r) => r.entry.id === "transcribe");
   if (other && file && plainCaptions(phrase)) other.score = Math.max(other.score, file.score + 1);
   else if (other && other.score < floor && captionsOrFile(phrase)) other.score = floor;
-  // When someone asks to transcribe AND label speakers, keep Speech to Text behind Identify Speakers.
-  if (file && file.score < floor && /\btranscri\w*\b/.test(phrase) && outcomeScore("identify-speakers", phrase) >= 46) file.score = floor;
-  const liveMatches = scored
+  // Keep both steps. If transcription is the leading action, get the words first.
+  if (file && /\btranscri\w*\b/.test(phrase) && outcomeScore("identify-speakers", phrase) >= 46) {
+    const speakers = scored.find(r => r.entry.id === "identify-speakers");
+    file.score = Math.max(file.score, speakers && transcriptionFirst(phrase) ? speakers.score + 1 : floor);
+  }
+  const ranked = scored
     .filter((r) => r.score > 0 && r.score >= floor)
     // Requests often lead with the action and describe the input later.
-    .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
-    .map((r) => r.entry);
+    .sort((a, b) => b.score - a.score || b.specificIdfScore - a.specificIdfScore || a.firstHit - b.firstHit || a.index - b.index);
+  const liveMatches = ranked.map((r) => r.entry);
 
   // `clear` is false when the words only brush a listing, like "photo" in "make
   // a photo collage": no named outcome and less than two tag words' weight.
-  const clear = tokens.length < 2 || top >= 8 || scored.some((r) => outcomeScore(r.entry.id, phrase) > 0);
+  const clear = tokens.length < 2 || top >= 8 || scored.some((r) => outcomeScore(r.entry.id, phrase) > 0 || r.catalogEvidence);
   const result = { ...base, liveMatches, clear };
+  if (ranked[0]?.strongCatalog) result.strongCatalog = true;
   if (jobTerms) {
     // How far the first live tool leads the second, for find_tool's word model.
     const [first = 0, second = 0] = scored.map((r) => r.score).sort((a, b) => b - a);
@@ -355,19 +674,21 @@ export function searchCatalog(query, scope, jobTerms) {
   return result;
 }
 
-// The frozen catalog is indexed once. The first entry matching a key wins, as
-// in a linear search. Worker startup looks up every drawer tool by name.
+// The frozen catalog is indexed once. Canonical IDs and MCP call names are
+// indexed before display names and aliases so an alias can never shadow a live tool.
 let toolsByKey;
 // "Clean Up Audio", "clean_up_audio" and "clean-up-audio" are one name.
 const toolKey = (name) => normalize(name).replace(/[\s_]+/g, "-");
 function toolKeyIndex() {
   if (toolsByKey) return toolsByKey;
   toolsByKey = new Map();
+  const add = (key, t) => { if (key && !toolsByKey.has(key)) toolsByKey.set(key, t); };
   for (const t of TOOLS_CATALOG) {
-    for (const key of [t.id, t.name, t.mcpToolName, ...t.aliases].map(toolKey)) {
-      if (key && !toolsByKey.has(key)) toolsByKey.set(key, t);
-    }
+    add(toolKey(t.id), t);
+    add(toolKey(t.mcpToolName), t);
   }
+  for (const t of TOOLS_CATALOG) add(toolKey(t.name), t);
+  for (const t of TOOLS_CATALOG) for (const alias of t.aliases) add(toolKey(alias), t);
   return toolsByKey;
 }
 

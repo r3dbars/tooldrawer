@@ -6,7 +6,7 @@ import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { siteTools, websiteCatalog } from "./site-tools.js";
-import { websiteApps, websiteArt, websiteIntros } from "../website.js";
+import { websiteApps, websiteArt, websiteFacts, websiteIntros } from "../website.js";
 import { retiredTool } from "../tools/tool-names.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import * as build from "./html.generated.js";
@@ -57,6 +57,8 @@ const ICON_RE = /<link rel="icon"[^>]*>/;
 const NO_JS_STYLE = "<noscript><style>#tool-panels,.tool-info,#sound,.sw-end,#topbar .add-btn,#standaloneBar{display:none!important}#toolSwitch{pointer-events:none}</style></noscript>";
 const toolRouteMetaCache = Object.create(null);
 
+const STARTING_TOOLS_COUNT = Object.keys(websiteApps).filter(id => LIVE_TOOLS.some(t => t.id === id)).length;
+
 function getToolRouteMeta(tool) {
   let meta = toolRouteMetaCache[tool.id];
   if (meta) return meta;
@@ -71,8 +73,31 @@ function getToolRouteMeta(tool) {
   // The tool cannot start without its own chunks, so they load beside tools.css
   // at the priority of any module. Low priority held them back a round trip.
   const { shared, later } = build.SITE_TOOL_CHUNKS;
+  const needChunk = build.SITE_NEED_CHUNKS?.[tool.id];
+  const seed = {
+    id: tool.id,
+    mcpToolName: tool.mcpToolName,
+    label: websiteApps[tool.id] || tool.name,
+    title: tool.name,
+    path: tool.path,
+    category: String(tool.category || "").toLowerCase(),
+    model: websiteFacts[tool.id]?.model ?? tool.model,
+    size: websiteFacts[tool.id]?.size ?? tool.size,
+    blurb: (websiteFacts[tool.id]?.tagline ?? tool.tagline ?? "").replace(/\.$/, ""),
+    shortDesc: tool.description || tool.tagline || "",
+    ...(tool.aliases?.length ? { aliases: tool.aliases } : {}),
+    ...(tool.accept ? { accept: tool.accept } : {}),
+    ...(tool.pick ? { pick: tool.pick } : {}),
+    ...(tool.formats ? { formats: tool.formats } : {}),
+    ...(tool.multiple ? { multiple: true } : {}),
+    ...(Object.hasOwn(websiteApps, tool.id) ? { websiteApp: true } : {}),
+    ...(Object.hasOwn(websiteIntros, tool.id) ? { websiteIntro: websiteIntros[tool.id] } : {}),
+    total: STARTING_TOOLS_COUNT,
+    ...(needChunk ? { needChunk } : {}),
+  };
   const preloads = [...shared, ...build.SITE_TOOL_CHUNKS[kind]].map(h => `<link rel="modulepreload" href="${h}">`).join("") +
-    later.map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("");
+    later.map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("") +
+    `<script id="td-tool-data" type="application/json">${JSON.stringify(seed).replaceAll("<", "\\u003c")}</script>`;
   meta = {
     h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
@@ -85,7 +110,7 @@ function getToolRouteMeta(tool) {
     // The same heading and empty panel the app builds, so starting it moves nothing.
     h1Open: `<h1 aria-label="${escName}">`,
     switchAria: `aria-label="Switch tool. ${escName} is open."`,
-    switchIcon: websiteArt(tool.id),
+    switchIcon: websiteArt(tool.id, { lazy: false }),
     switchName: `id="toolSwitchName">${escName}<`,
     pTag: `<p>${escapeHtml(websiteIntros[tool.id] ?? tool.tagline)}</p>`,
     panel: `<main data-panel="${tool.id}"></main>`,

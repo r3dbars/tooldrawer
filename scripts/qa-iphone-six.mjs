@@ -24,6 +24,7 @@ import { sampleTrack, trimPadding } from "../src/tools/edit-video/sample.js";
 import { websiteApps } from "../src/website.js";
 import { currentQaRun } from "./loop/qa-run.mjs";
 import { parseWav } from "./voice-wav.mjs";
+import { CandidateMismatch, bindPhone, verifyBuild } from "./iphone-target.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
 
 export const TOOLS = Object.keys(websiteApps);
@@ -368,7 +369,7 @@ export const REFRAME_LOOKS = [[1, "right"], [6.8, "left"], [9, "right"]];
 
 export const ms = t => Math.round(performance.now() - t);
 
-async function runTools(env = process.env) {
+export async function runTools(env = process.env, target) {
   const only = env.IPHONE_SIX_ONLY ? env.IPHONE_SIX_ONLY.split(",").filter(Boolean) : null;
   const mutation = env.IPHONE_SIX_MUTATION ? MUTATIONS[env.IPHONE_SIX_MUTATION] : null;
   if (env.IPHONE_SIX_MUTATION && !mutation) throw Error("Unknown IPHONE_SIX_MUTATION " + env.IPHONE_SIX_MUTATION);
@@ -377,13 +378,14 @@ async function runTools(env = process.env) {
   const outDir = env.IPHONE_SIX_OUT;
   if (outDir) mkdirSync(outDir, { recursive: true });
   const qaRun = currentQaRun(env);
-  const receipt = { v: 1, origin: ORIGIN, qa_run: qaRun, mutation: env.IPHONE_SIX_MUTATION || null,
-    release_before: await productionRelease(), tools: {} };
+  const receipt = { v: 1, origin: target?.origin ?? ORIGIN, ...(target ? { private_candidate: target } : {}), qa_run: qaRun, mutation: env.IPHONE_SIX_MUTATION || null,
+    release_before: target ? await verifyBuild(target, qaRun) : await productionRelease(), tools: {} };
   const driver = env.QA_SAFARIDRIVER_URL ? { url: env.QA_SAFARIDRIVER_URL, stop() {} }
     : await startDriver(Number(env.QA_SAFARIDRIVER_PORT) || 51963);
   let s;
   try {
     s = await openSession(driver.url, env.QA_IPHONE_UDID);
+    bindPhone(s, target, qaRun);
     const caps = s.capabilities;
     receipt.device = { physical: caps["safari:useSimulator"] === false && String(caps.platformName).toLowerCase() === "ios",
       kind: caps["safari:deviceType"] || null, ios: caps["safari:platformVersion"] || null, safari: caps.browserVersion || null };
@@ -392,14 +394,18 @@ async function runTools(env = process.env) {
       const row = receipt.tools[tool] = { ok: false, step: "open", ms: null, backend: null };
       try {
         await FLOWS[tool]({ s, row, qaRun, outDir, hook: mutation?.tool === tool ? HOOKS[mutation.kind] : null });
+        await s.verifyPage?.(tool);
         row.ok = true;
         row.step = "done";
       } catch (e) {
+        if (e instanceof CandidateMismatch) throw e;
         row.error = String(e?.message || e).split("\n")[0].slice(0, 300);
+        if (target) row.error = row.error.replaceAll(env.QA_IPHONE_UDID, "[device]");
         // A tab that crashed or a session that died: start a fresh one for the next tool.
         if (/session|disconnected|target window/i.test(row.error)) {
           await s.close();
           s = await openSession(driver.url, env.QA_IPHONE_UDID);
+          bindPhone(s, target, qaRun);
           receipt.audit.reopened = (receipt.audit.reopened || 0) + 1;
           await auditMark(s, qaRun, false);
         }
@@ -410,32 +416,37 @@ async function runTools(env = process.env) {
     await s?.close();
     driver.stop();
   }
-  receipt.release_after = await productionRelease();
+  receipt.release_after = target ? await verifyBuild(target, qaRun) : await productionRelease();
   return receipt;
 }
 
 // Mark the tab as an audit probe for this QA run and opt in to detailed reports, unless the
 // browser signals GPC or Do Not Track, which the run respects.
 export async function auditMark(s, qaRun, optIn = true) {
-  await s.navigate(ORIGIN + "/privacy?td_probe=audit&td_qa_run=" + qaRun);
+  // The old /privacy address rewrites itself to /support#privacy on load.
+  const privacy = s.target ? s.target.origin + "/support" : ORIGIN + "/privacy";
+  await s.navigate(privacy + "?td_probe=audit&td_qa_run=" + qaRun);
   // The page stores the mark from its own script, which can run just after navigation returns.
   await s.until(`sessionStorage.getItem("td-qa-run") === ${JSON.stringify(qaRun)}`, 10000).catch(() => {});
   const state = await s.js(`return { marked: sessionStorage.getItem("td-probe") === "audit" && sessionStorage.getItem("td-qa-run") === ${JSON.stringify(qaRun)},
     iphone: /iPhone/.test(navigator.userAgent) && navigator.maxTouchPoints > 0,
     opt_out: !!navigator.globalPrivacyControl || navigator.doNotTrack === "1" || window.doNotTrack === "1" }`);
+  if (s.target && (!state.marked || !state.iphone)) throw Error("Missing iPhone audit mark");
   let detailed = "off";
   if (state.opt_out) detailed = "off (GPC or Do Not Track)";
   else if (optIn) {
-    await s.js('document.querySelector("#usage-choice")?.click()');
+    if (s.target) await s.js('if (document.querySelector("#basic-choice")?.checked) document.querySelector("#usage-choice:not(:checked)")?.click()');
+    else await s.js('document.querySelector("#usage-choice")?.click()');
     await s.until('localStorage.getItem("td-metrics-v1") === "on"', 10000).then(() => { detailed = "on"; }, () => {});
   }
   return { ...state, detailed };
 }
 
 export async function openTool(s, tool, qaRun, hook) {
-  await s.navigate(ORIGIN + "/" + tool + "?td_probe=audit&td_qa_run=" + qaRun);
+  await s.navigate((s.target?.origin ?? ORIGIN) + "/" + tool + "?td_probe=audit&td_qa_run=" + qaRun);
   await s.until(`document.readyState === "complete" && document.querySelector('main[data-panel="${tool}"]:not([hidden])')`, 60000);
   await s.js("return " + CAPTURE(qaRun));
+  await s.verifyPage?.(tool);
   if (hook) await s.js("return " + hook);
 }
 

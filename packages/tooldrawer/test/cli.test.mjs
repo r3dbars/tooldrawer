@@ -130,7 +130,7 @@ describe("tooldrawer CLI contract", () => {
 
   it("takes --json and --quiet before the command", async () => {
     const list = await runCli(["--json", "list"]);
-    assert.equal(parseCleanJsonStdout(list.stdout, "--json list").count, 11);
+    assert.equal(parseCleanJsonStdout(list.stdout, "--json list").count, LOCAL_TOOLS.length);
     const wrong = await runCli(["--quiet", "--json", "spek"]);
     assert.equal(wrong.code, 2);
     assert.match(parseCleanJsonStdout(wrong.stdout, "--json spek").error.hint, /tooldrawer speak/);
@@ -199,7 +199,7 @@ describe("tooldrawer CLI contract", () => {
     const data = parseCleanJsonStdout(res.stdout, "list --json");
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
-    assert.equal(data.tools.length, 11, `expected 11 tools, got ${data.tools.length}`);
+    assert.deepEqual(data.tools.map(tool => tool.id).sort(), LOCAL_TOOLS.map(tool => tool.id).sort());
     const speech = data.tools.find(tool => tool.id === "speak");
     assert.match(speech.inputSummary, /0\.5–2\.0/);
 

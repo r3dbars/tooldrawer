@@ -40,6 +40,26 @@ The [three made-up talks](../scripts/bench/references/reframe-video.json) draw w
 
 The stored noise was measured before the tool was merged, so its commit id is not in this history. Measure it again after any planner change.
 
+### Saved media for Find Video Moments and Remove Background Music
+
+Set `TOOLDRAWER_BENCH_MEDIA_DIR` to the directory containing the cleared fixtures. Separate multiple directories with the platform path delimiter (`:` on macOS). The [loader](../scripts/bench/local-media.mjs) checks SHA-256 for every file and byte counts for audio. A missing or changed file blocks its case.
+
+For [Find Video Moments](../scripts/bench/references/find-moments.json), the interview uses eight MP4 clips. The synthetic case still uses repository images.
+
+For [Remove Background Music](../scripts/bench/references/remove-music.json), use the audio directory from fixture suite v1.0.0. Keep the mix, voice and music WAVs for both `music-voice-0db-standard` and `music-voice-neg3db-difficult` together. The reference windows come from the suite manifest. The pauses case places two excerpts of the pinned repository recording `af_heart-draft.mp3` over the saved standard music stem. Keep results separate from earlier runs that used generated beds.
+
+Check availability offline without running inference or writing scores. Expect three ready cases and seven verified files including the repository recording.
+
+```sh
+export TOOLDRAWER_BENCH_MEDIA_DIR="$HOME/tooldrawer-lab/neon-eight-dec24/3/fixtures/audio"
+node --input-type=module <<'JS'
+import { resolveLocalBenchMedia } from "./scripts/bench/local-media.mjs";
+const { statusByCase, verifiedFiles } = resolveLocalBenchMedia("remove-music");
+console.log(statusByCase, verifiedFiles.size);
+if (verifiedFiles.size !== 7 || !["0db", "neg3db", "pauses"].every(k => statusByCase[k]?.ready)) process.exitCode = 1;
+JS
+```
+
 ### What the benchmark cannot measure
 
 `bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Speech to Text run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download, about 38.9 MB. What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, and the models run on the CPU. They use one thread, except for Remove Fillers & Pauses and Add Captions, which can use several. Candidates (Kitten, Whisper, MODNet, Jitsi) and RNNoise keep their own page loaders, without the compact decoder.

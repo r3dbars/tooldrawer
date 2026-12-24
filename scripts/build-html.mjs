@@ -5,10 +5,13 @@ import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
 import { buildEditVideo } from "./edit-video-asset.mjs";
 import { buildMediaTools } from "./media-tools-asset.mjs";
+import { extractStudioNeeds, buildDrawerToolAssets, buildGuidePayloads, buildPackedChatDrawers, createWebsiteSplitPlugin } from "./drawer-tools-asset.mjs";
 import { sourceHash } from "./ui-sources.mjs";
 import { projectLinks } from "../src/project-links.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
+import { websiteApps } from "../src/website.js";
+import { DRAWERS } from "../src/tools/drawers.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -347,7 +350,7 @@ parentPort.on("message", async (jobs) => {
 // under public/static/<version>/, where the Worker reads them through ASSETS to
 // answer /tools.js?v=… and friends. Both are git-ignored and rewritten each build.
 // No build writes panel-*.js any more. The name stays so old copies get deleted, not deployed.
-export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local|media-tools-local)-[\w-]+\.js$/;
+export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local|media-tools-local|tool-local)-[\w-]+\.js$/;
 export const STATIC_DIR = "static";
 
 export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
@@ -433,12 +436,15 @@ async function runBuild() {
       packedManifestCache.set(key, code);
       return code;
     }
-    function manifestPlugin(subset, cacheKey, { stripExamplePrompt = true, customContents } = {}) {
+    function manifestPlugin(subset, cacheKey, { stripExamplePrompt = true, packDrawers = false, customContents } = {}) {
       const contents = customContents ?? buildPackedManifest(subset, cacheKey);
+      const packedDrawers = packDrawers ? buildPackedChatDrawers() : null;
       return {
         name: "compact-model-manifest",
         setup(build) {
-          if (stripExamplePrompt) {
+          if (packedDrawers) {
+            build.onLoad({ filter: /\/src\/tools\/drawers\.js$/ }, () => ({ contents: packedDrawers, loader: "js" }));
+          } else if (stripExamplePrompt) {
             // The app picker never displays the server's sample prompts.
             // Drop the field and every entry's prompt text, which the minifier
             // keeps because it sits in an options object.
@@ -455,6 +461,7 @@ async function runBuild() {
     }
 
     const compactManifest = manifestPlugin(modelFilesRaw, "all");
+    const compactChatManifest = manifestPlugin(modelFilesRaw, "all", { packDrawers: true });
     const kokoroOnlyModels = { "Kokoro-82M-v1.0-ONNX": modelFilesRaw["Kokoro-82M-v1.0-ONNX"] };
     const kokoroManifest = manifestPlugin(kokoroOnlyModels, "kokoro", { stripExamplePrompt: false });
     // The standalone JS runtime needs whole-file hashes and the available encodings.
@@ -489,6 +496,8 @@ async function runBuild() {
     });
 
     const dirSet = new Set(directoryIds);
+    const allLiveIds = ["voice", "transcribe", ...DRAWERS.map(d => d.id)];
+    const sameEdition = allLiveIds.every(id => dirSet.has(id));
     const dirModels = {};
     if (dirSet.has("voice")) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
     if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
@@ -498,7 +507,29 @@ async function runBuild() {
       dirModels["IS-Net"] = modelFilesRaw["IS-Net"];
     }
     if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
-    const dirManifest = manifestPlugin(dirModels, "directory");
+    const dirManifest = manifestPlugin(dirModels, "directory", { packDrawers: true });
+
+    // Prune website-only UI and metadata from chat resources.
+    // Chat never renders model-note, websiteIntros, websiteFacts, websiteApps
+    // titles or downloadMB (only the key order of websiteApps for startingTools).
+    const chatAppOrder = Object.keys(websiteApps);
+    const chatPrune = {
+      name: "chat-site-prune",
+      setup(build) {
+        swapImport(build, "src/ui/app.js", "./model-note.js", [], ["loadModel", "showModelNote", "refreshModelNote", "stopModelDownloads"]);
+        swapImport(build, "src/tools/studio.js", "./model-storage.js", [], ["allowDownload", "downloadMB"]);
+        build.onResolve({ filter: /^\.\.\/website\.js$/ }, ({ importer }) => {
+          if (importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) {
+            swapped.add("chat website order");
+            return { path: "chat-website", namespace: "chat-prune" };
+          }
+        });
+        build.onLoad({ filter: /^chat-website$/, namespace: "chat-prune" }, () => ({
+          contents: `export const websiteApps = Object.fromEntries(${JSON.stringify(chatAppOrder)}.map(k => [k, 1])); export const websiteIntros = {};`,
+          loader: "js",
+        }));
+      },
+    };
 
     // Prune unreachable tool modules from the focused directory build based on
     // src/edition.js directoryIds so unused engines never ship in DIRECTORY_HTML.
@@ -516,11 +547,12 @@ async function runBuild() {
       },
     };
 
-    // The Edit Video editor and its media library are one file that both surfaces
-    // fetch on first use. It is built first, because every page bundle names it.
-    const [editVideo, mediaTools] = await Promise.all([
+    // The Edit Video editor, media tools and any added drawer tools are built
+    // as separate hashed files that both surfaces fetch on first use.
+    const [editVideo, mediaTools, drawerTools] = await Promise.all([
       buildEditVideo({ root, minifyCss }),
       buildMediaTools({ root, minifyCss }),
+      buildDrawerToolAssets({ root }),
     ]);
 
     const buildChat = (define) => {
@@ -529,30 +561,30 @@ async function runBuild() {
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
         define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [inlineVersion, focused ? dirManifest : compactManifest, ...(focused ? [directoryPrune] : []), editVideo.plugin, mediaTools.plugin],
+        plugins: [
+          inlineVersion,
+          focused ? dirManifest : compactChatManifest,
+          chatPrune,
+          ...(focused ? [directoryPrune] : []),
+          editVideo.plugin,
+          mediaTools.plugin,
+          drawerTools.plugin,
+        ],
       });
     };
 
-    // Split voice, transcribe, studio, library, and intent-search modules out of
-    // initial website/panel bundles so each route or chat panel loads only its active tool.
-    const splitWebsiteTools = {
-      name: "split-website-tools",
+    const studioNeeds = extractStudioNeeds(root);
+    const lazyAppExtras = {
+      name: "lazy-app-extras",
       setup(build) {
-        // app.js and drawer.js share one app-extras instance; swap it for the lazy one in both.
         build.onResolve({ filter: /^\.\/app-extras\.js$/ }, ({ importer }) => {
           if (/\/src\/ui\/(app|drawer)\.js$/.test(importer.replaceAll("\\", "/"))) {
             return { path: path.join(root, "src/ui/app-extras-lazy.js") };
           }
         });
-        // registry.js mounts every tool up front through registry-mounts.js.
-        // Here it gets registry-mounts-lazy.js, which loads each tool on first use.
-        build.onResolve({ filter: /^\.\/registry-mounts\.js$/ }, ({ importer }) => {
-          if (!importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) return;
-          swapped.add("lazy registry mounts");
-          return { path: path.join(root, "src/tools/registry-mounts-lazy.js") };
-        });
       },
     };
+    const splitWebsiteTools = createWebsiteSplitPlugin({ root, studioNeeds, swapped });
 
     // src/version.js reads the root package.json. Swap it for a constant so the
     // rest of package.json never ships to the page.
@@ -587,9 +619,13 @@ async function runBuild() {
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [inlineVersion, compactManifest, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
+        plugins: [inlineVersion, compactManifest, lazyAppExtras, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
-        define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
+        define: { __SITE_BUILD__: "true", __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild) },
+      }),
+      Bun.build({
+        entrypoints: [path.join(root, "src/guides-client.js")],
+        target: "browser", minify: true, write: false,
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/ui/voice-engine.js")],
@@ -611,7 +647,7 @@ async function runBuild() {
         target: "browser", minify: true, write: false,
       }),
       buildChat({}),
-      buildChat({ __DIRECTORY_BUILD__: "true" }),
+      sameEdition ? Promise.resolve(null) : buildChat({ __DIRECTORY_BUILD__: "true" }),
     ]);
 
     const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
@@ -644,29 +680,41 @@ async function runBuild() {
       ["<!--TOOL_GUIDE-->", ""],
       [styleTag, () => `<style id="app-style">body{display:none}</style><script>globalThis.toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`]);
 
-    const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
+    const { payloads: guidePayloads, version: guideDataVersion } = buildGuidePayloads();
 
-    const [site, voiceEngine, localVoice, localSpeech, localClean, uiChatBundle, dirChatBundle] = await buildsPromise;
+    const [site, guideClientBundle, voiceEngine, localVoice, localSpeech, localClean, uiChatBundle, dirChatBundle] = await buildsPromise;
     if (!site.success) throw new AggregateError(site.logs, "Site bundle failed");
+    if (!guideClientBundle.success) throw new AggregateError(guideClientBundle.logs, "Guide client build failed");
     if (!voiceEngine.success) throw new AggregateError(voiceEngine.logs, "Voice engine build failed");
     if (!localVoice.success) throw new AggregateError(localVoice.logs, "Local voice worker build failed");
     if (!localSpeech.success) throw new AggregateError(localSpeech.logs, "Local speech worker build failed");
     if (!uiChatBundle.success) throw new AggregateError(uiChatBundle.logs, "Chat bundle failed");
-    if (!dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
-    for (const key of [...swaps.keys(), "lazy registry mounts"])
+    if (dirChatBundle && !dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
+    for (const key of [...swaps.keys(), "chat website order", "lazy registry mounts", "lazy site registry", "site edition", "transcribe download size", "lazy site need loaders", "split studio needs"])
       if (!swapped.has(key)) throw Error(`build-html: import swap ${key} never matched. Update scripts/build-html.mjs.`);
 
     const entry = site.outputs.find(o => o.kind === "entry-point");
     const siteChunks = site.outputs.filter(o => o.kind === "chunk");
-    const [engineRaw, localRaw, speechRaw, entryRaw, uiChatRaw, dirChatRaw, ...chunkRaws] = await Promise.all([
+    const siteNeedChunks = {};
+    for (const [outKey, info] of Object.entries(site.metafile.outputs)) {
+      const m = info.entryPoint?.replaceAll("\\", "/").match(/\/__need_([^/]+)\.js$/);
+      if (m) siteNeedChunks[m[1]] = "/" + path.basename(outKey);
+    }
+    if (Object.keys(siteNeedChunks).length !== studioNeeds.entries.length) {
+      throw Error("build-html: per-tool studio need chunks do not match studio.js needs");
+    }
+
+    const [guideClientRaw, engineRaw, localRaw, speechRaw, entryRaw, uiChatRaw, dirChatRaw, ...chunkRaws] = await Promise.all([
+      guideClientBundle.outputs[0].text(),
       voiceEngine.outputs[0].text(),
       localVoice.outputs[0].text(),
       localSpeech.outputs[0].text(),
       entry.text(),
       uiChatBundle.outputs[0].text(),
-      dirChatBundle.outputs[0].text(),
+      dirChatBundle ? dirChatBundle.outputs[0].text() : Promise.resolve(null),
       ...siteChunks.map(c => c.text()),
     ]);
+    const guideRaw = patch(compactMarkup(guideClientRaw), "src/guides-client.js", "__GUIDE_DATA_BASE__", `/static/${guideDataVersion}/guides/`);
 
     // A final compression pass keeps both self-contained chat resources under
     // the host payload budget. The website and chat share the same interaction code.
@@ -678,7 +726,7 @@ async function runBuild() {
     const topOpts = { ecma: 2022, toplevel: true, compress: { passes: 2 } };
 
     const secondaryJobs = [
-      { id: "dirChat", code: compactMarkup(dirChatRaw), options: topOpts, sdkRegex, compact: true, weight: dirChatRaw.length * 1.4 },
+      ...(dirChatRaw ? [{ id: "dirChat", code: compactMarkup(dirChatRaw), options: topOpts, sdkRegex, compact: true, weight: dirChatRaw.length * 1.4 }] : []),
       { id: "tools", code: compactMarkup(entryRaw), options: modOpts, weight: entryRaw.length },
       { id: "guide", code: guideRaw, options: modOpts, keepSmaller: true, weight: guideRaw.length },
       { id: "engine", code: compactMarkup(engineRaw), options: modOpts, keepSmaller: true, weight: engineRaw.length },
@@ -763,7 +811,15 @@ async function runBuild() {
       .replaceAll("__KOKORO_JS_HASH__", localHash)
       .replaceAll("__MOONSHINE_JS_PATH__", speechPath)
       .replaceAll("__MOONSHINE_JS_HASH__", speechHash);
-    const chunks = { [editVideo.path]: editVideo.code, [mediaTools.path]: mediaTools.code, [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
+    const chunks = {
+      [editVideo.path]: editVideo.code,
+      [mediaTools.path]: mediaTools.code,
+      ...drawerTools.chunks,
+      [cleanPath]: cleanJs,
+      [enginePath]: engineJs,
+      [localPath]: localJs,
+      [speechPath]: speechJs,
+    };
     for (const chunk of siteChunks) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
@@ -782,11 +838,17 @@ async function runBuild() {
     // stylesheet before it builds the panel. Wrap the bundle in a
     // parenthesized function so V8 compiles it once, without a separate
     // pre-parse, and keeps its names off the window.
-    const makeHtml = source => fill(embeddedShell,
-      ["https://tooldrawer.app/tools.css?v=" + panelCssVersion, "https://tooldrawer.app/tools.css?v=" + version],
-      ["/*__INLINE_APP_JS__*/", () => `(function(){${pinEngines(source)}})();`]);
-    const html = makeHtml(uiChatCode);
-    const directoryHtml = makeHtml(outMap.get("dirChat"));
+    const chatShell = patch(embeddedShell, "embeddedShell", "https://tooldrawer.app/tools.css?v=" + panelCssVersion, "https://tooldrawer.app/tools.css?v=" + version);
+    const marker = "/*__INLINE_APP_JS__*/";
+    const markerAt = chatShell.indexOf(marker);
+    if (markerAt < 0) throw Error("build-html: embeddedShell missing /*__INLINE_APP_JS__*/");
+    const chatHead = chatShell.slice(0, markerAt);
+    const chatTail = chatShell.slice(markerAt + marker.length);
+    const uiScript = `(function(){${pinEngines(uiChatCode)}})();`;
+    const dirPrefix = "globalThis.__TD_DIR__=1;";
+    const dirScript = sameEdition ? dirPrefix + uiScript : `(function(){${pinEngines(outMap.get("dirChat"))}})();`;
+    const html = chatHead + uiScript + chatTail;
+    const directoryHtml = chatHead + dirScript + chatTail;
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
     const siteToolChunks = { shared: [], voice: [], transcribe: [], studio: [], later: [] };
     const siteStaticPreloads = [...new Set([...js.matchAll(/from"\.\/(chunk-[^"]+\.js)"/g)].map(m => "/" + m[1]))];
@@ -846,18 +908,51 @@ async function runBuild() {
     const mediaDir = path.join(root, "public", STATIC_DIR, "home");
     fs.mkdirSync(mediaDir, { recursive: true });
     for (const [file, data] of homeFiles) fs.writeFileSync(path.join(mediaDir, file), data);
-    // The chat resources go out as JSON strings in resources/read. Encode them once here.
+    // Per-tool guide JSONs live under public/static/<hash>/guides/ (immutable
+    // static assets, zero Worker cold-start cost).
+    const guidesDir = path.join(root, "public", STATIC_DIR, guideDataVersion, "guides");
+    fs.mkdirSync(guidesDir, { recursive: true });
+    for (const [id, payload] of Object.entries(guidePayloads)) {
+      fs.writeFileSync(path.join(guidesDir, `${id}.json`), payload);
+    }
+
+    // Deduplicate the shared HTML/CSS shell (and full chat JS when both editions
+    // serve the same tools) inside html.generated.js, while exporting exact
+    // pre-escaped JSON strings for resources/read with zero cold-start stringify.
+    const jsonFrag = s => JSON.stringify(s).slice(1, -1);
+    const escHead = jsonFrag(chatHead);
+    const escUi = jsonFrag(uiScript);
+    const escTail = jsonFrag(chatTail);
+    const escDir = sameEdition ? null : jsonFrag(dirScript);
+    deepStrictEqual(JSON.parse('"' + escHead + escUi + escTail + '"'), html);
+    deepStrictEqual(
+      JSON.parse('"' + escHead + (sameEdition ? jsonFrag(dirPrefix) + escUi : escDir) + escTail + '"'),
+      directoryHtml
+    );
+
     const exports = {
       DESIGN: workerDesign, APP_BUILD: appBuild, ENGINE_PATH: enginePath,
-      DIRECTORY_HTML_JSON: JSON.stringify(directoryHtml), DIRECTORY_HASH: directoryHash,
-      CHUNK_PATHS: Object.keys(chunks), STATIC_ASSETS: staticAssets, SITE_TOOL_CHUNKS: siteToolChunks,
+      DIRECTORY_HASH: directoryHash,
+      CHUNK_PATHS: Object.keys(chunks), STATIC_ASSETS: staticAssets,
+      SITE_TOOL_CHUNKS: siteToolChunks, SITE_NEED_CHUNKS: siteNeedChunks,
       GUIDE_VERSION: guideVersion,
       JS_VERSION: jsVersion, CSS_VERSION: version, UI_HASH: hash,
-      UI_HTML_JSON: JSON.stringify(html), STANDALONE_HTML: standalone,
+      STANDALONE_HTML: standalone,
     };
+    const chatPartLines = [
+      `const _CH = ${JSON.stringify(escHead)};\n`,
+      `const _CJ = ${JSON.stringify(escUi)};\n`,
+      ...(sameEdition ? [] : [`const _CD = ${JSON.stringify(escDir)};\n`]),
+      `const _CT = ${JSON.stringify(escTail)};\n`,
+      `export const UI_HTML_JSON = '"' + _CH + _CJ + _CT + '"';\n`,
+      sameEdition
+        ? `export const DIRECTORY_HTML_JSON = '"' + _CH + ${JSON.stringify(jsonFrag(dirPrefix))} + _CJ + _CT + '"';\n`
+        : `export const DIRECTORY_HTML_JSON = '"' + _CH + _CD + _CT + '"';\n`,
+    ];
     fs.writeFileSync(
       path.join(root, "src/worker/html.generated.js"),
-      Object.entries(exports).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join("")
+      Object.entries(exports).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join("") +
+        chatPartLines.join("")
     );
     console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
     console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

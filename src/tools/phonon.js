@@ -52,23 +52,34 @@ export function phononRuntime(persist = false, report, decode) {
     try { return await (cacheP ??= caches.open("tooldrawer-compact-v1")); }
     catch (e) { cacheP = null; storageNote(e); return null; }
   }
-  async function pull(url, expected, onBytes) {
+  async function pullOnce(url, expected, onBytes) {
+    const stop = new AbortController();
+    let timer;
+    const soon = work => Promise.race([work, new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = tag(coded(new Error("Model download timed out"), "timeout"), "model_fetch");
+        stop.abort(err);
+        reject(err);
+      }, 20000);
+    })]).finally(() => clearTimeout(timer));
     let res;
-    try { res = await fetch(url, { credentials: "omit" }); }
-    catch (e) { throw tag(e, "model_fetch"); }
-    if (!res.ok) throw tag(coded(new Error("Model download failed"), undefined, res.status), "model_fetch");
+    try { res = await soon(fetch(url, { credentials: "omit", cache: "no-store", signal: stop.signal })); }
+    catch (e) { stop.abort(); throw tag(e, "model_fetch"); }
+    if (!res.ok) { stop.abort(); throw tag(coded(new Error("Model download failed"), undefined, res.status), "model_fetch"); }
     if (!res.body || !onBytes) {
-      const out = new Uint8Array(await res.arrayBuffer().catch(e => { throw tag(e, "model_fetch"); }));
-      if (expected && out.byteLength !== expected) throw tag(coded(new Error("Unexpected model download size"), "size_mismatch"), "model_verify");
-      onBytes?.(out.byteLength, expected || out.byteLength);
-      return out;
+      try {
+        const out = new Uint8Array(await soon(res.arrayBuffer().catch(e => { throw tag(e, "model_fetch"); })));
+        if (expected && out.byteLength !== expected) throw tag(coded(new Error("Unexpected model download size"), "size_mismatch"), "model_verify");
+        onBytes?.(out.byteLength, expected || out.byteLength);
+        return out;
+      } catch (e) { stop.abort(); throw e; }
     }
     const reader = res.body.getReader(), out = expected ? new Uint8Array(expected) : null, chunks = out ? null : [];
     const total = expected || Number(res.headers.get("content-length")) || 0;
     let loaded = 0, last = -Infinity;
     try {
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await soon(reader.read());
         if (done) break;
         if (out) {
           if (loaded + value.byteLength > expected) throw tag(coded(new Error("Unexpected model download size"), "size_mismatch"), "model_verify");
@@ -78,13 +89,24 @@ export function phononRuntime(persist = false, report, decode) {
         const t = now();
         if (t - last >= 120) { last = t; onBytes(loaded, total || loaded); }
       }
-    } catch (e) { reader.cancel(e).catch(noop); throw where.has(e) ? e : tag(e, "model_fetch"); }
+    } catch (e) { reader.cancel(e).catch(noop); stop.abort(); throw where.has(e) ? e : tag(e, "model_fetch"); }
     if (expected && loaded !== expected) throw tag(coded(new Error("Incomplete model download"), "truncated"), "model_verify");
     onBytes(loaded, total || loaded);
     if (out) return out;
     const merged = new Uint8Array(loaded);
     for (let pos = 0, i = 0; i < chunks.length; pos += chunks[i++].byteLength) merged.set(chunks[i], pos);
     return merged;
+  }
+  async function pull(url, expected, onBytes) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await pullOnce(url, expected, onBytes);
+      } catch (e) {
+        const retryable = e?.code === "timeout" || e?.code === "truncated" || (e?.status >= 500) || (e?.status === undefined && e?.code !== "hash_mismatch" && e?.code !== "size_mismatch");
+        if (attempt > 0 || !retryable) throw e;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    }
   }
   async function verified(url, digest, expected) {
     const cache = await store();

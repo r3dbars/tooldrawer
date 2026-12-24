@@ -14,6 +14,7 @@
 //   npm run score:collect -- --all            every known output under dist/
 //   options: --dry-run (print, do not write)  --json  --dir <scores dir>  --commit <sha>
 import { execFileSync } from "node:child_process";
+import { recordPackageCoverage } from "./package-coverage.mjs";
 import { benchScores } from "../bench/scores.mjs";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -249,6 +250,10 @@ export function fromLocalPackage(report, { git } = {}) {
   if (!isObject(report) || !Array.isArray(report.perf) || !Array.isArray(report.checks) || !isObject(report.environment))
     bad("local-package report", "expected perf, checks and environment");
   if (!["pass", "fail"].includes(report.result)) bad("local-package report", "unfinished run (no result)");
+  if (report.git) {
+    if (git && git.commit !== report.git.commit) bad("local-package report", "commit mismatch");
+    git = report.git;
+  }
   const env = report.environment;
   const s = builder({ git, at: time(report.finishedAt ?? report.startedAt, "local-package time"),
     run_id: report.options?.["skip-models"] ? "quick" : "full",
@@ -272,6 +277,7 @@ export function fromLocalPackage(report, { git } = {}) {
   out.push(s({ check: "local-package", metric: "checks_passed", value: counts.pass, unit: "count", better: "higher" }));
   out.push(s({ check: "local-package", metric: "checks_failed", value: counts.fail, unit: "count", better: "lower", threshold: { op: "<=", value: 0 } }));
   out.push(s({ check: "local-package", metric: "checks_skipped", value: counts.skip, unit: "count", better: "lower" }));
+  recordPackageCoverage(report, out);
   if (report.result === "fail" && !counts.fail) bad("local-package report", "failed with no failing check");
   return out;
 }
@@ -419,9 +425,12 @@ export function collect(kind, paths, { commit, voiceGate = true, tools = new Map
   if (kind === "mcp-perf") each(f => { const r = readJson(f); return fromMcpPerf(r, { commit: commit ?? (typeof r?.meta?.sha === "string" ? fullSha(r.meta.sha) : undefined) }); });
   if (kind === "fleet") each(fleetFiles);
   if (kind === "local-package") {
-    // The report does not record its commit: it describes the checkout it ran in.
+    // Only legacy reports need an inferred commit. They cannot establish coverage.
     const state = commit ? { commit, dirty: false } : headState();
-    each(f => fromLocalPackage(readJson(f), { git: state }));
+    each(f => {
+      const report = readJson(f);
+      return fromLocalPackage(report, { git: !commit && report.git ? report.git : state });
+    });
   }
   if (kind === "qa") {
     // The JSON report does not record its commit either; it describes the checkout's HEAD.

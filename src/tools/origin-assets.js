@@ -1,13 +1,29 @@
-// Shared pinned-origin downloader for browser tools whose weights live on a
-// public host rather than the ToolDrawer R2 mirror. Checks every 4 MiB block
-// and full SHA-256, resumes across transient drops, and caches in Cache Storage.
+// Shared manifest-driven, mirror-optional downloader for browser tools
+// (Edit Video, Add Captions, Reframe Video, Find Video Moments, Identify
+// Speakers, Remove Background Music, and all future generated tools).
+//
+// Checks every 4 MiB block and full SHA-256, resumes across transient drops
+// via validated Range requests, supports optional mirror gzip (.bin.gz -> .bin
+// -> pinned origin) when a manifest entry sets `mirror: true`, handles stripped
+// Content-Encoding via DecompressionStream, and caches in Cache Storage under
+// the pinned origin URL so flipping `mirror: true` never invalidates caches.
 import { cachedModel } from "./cached-model.js";
+import {
+  BLOCK_BYTES,
+  buildTargetPlan,
+  hasGzipEncoding,
+  isDecompressError,
+  isGzipMagic,
+  isMirrored,
+  originUrlOf,
+  wireBytesOf,
+} from "./delivery-policy.js";
 
-const BLOCK = 4 * 1024 * 1024;
+const BLOCK = BLOCK_BYTES;
 const STALLED_MS = 20_000;
 const BUSY = [408, 425, 429];
 const WAITS = [500, 2000, 5000, 10000];
-const DAMAGED = ["hash_mismatch", "size_mismatch"];
+const DAMAGED = ["hash_mismatch", "size_mismatch", "decompress_failed"];
 const OFFLINE_MS = 60_000;
 
 export const fault = (message, code, status) => Object.assign(Error(message), status ? { code, status } : { code });
@@ -35,42 +51,99 @@ async function backOnline(signal) {
   return !isOffline();
 }
 
-async function transfer(url, pin, state, signal, report) {
+async function transferOnce(target, pin, state, signal, report, stalledMs) {
+  const url = typeof target === "string" ? target : target.url;
+  const requestedGzip = Boolean(typeof target === "object" && target.gzip);
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
   signal?.addEventListener("abort", cancel, { once: true });
   let timer;
   const network = async work => {
-    timer = setTimeout(() => controller.abort(fault("Model download timed out", "timeout")), STALLED_MS);
+    timer = setTimeout(() => controller.abort(fault("Model download timed out", "timeout")), stalledMs);
     try { return await work; } finally { clearTimeout(timer); }
   };
   try {
+    const canResume = !requestedGzip && state.checked > 0;
     const response = await network(fetch(url, {
       cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: controller.signal,
-      ...(state.checked && { headers: { Range: `bytes=${state.checked}-` } }),
+      ...(canResume && { headers: { Range: `bytes=${state.checked}-` } }),
     }));
     if (!response.ok || !response.body) {
       throw fault("Model download failed with HTTP " + response.status, "fetch_failed", response.status);
     }
-    if (response.status === 206) {
+    if (canResume && response.status === 206) {
       const range = response.headers?.get?.("content-range") || "";
-      if (!range.startsWith(`bytes ${state.checked}-`)) {
+      if (range && !range.startsWith(`bytes ${state.checked}-`)) {
         state.checked = 0;
-        throw fault("Unexpected partial model download range", "size_mismatch");
+        throw Object.assign(fault("Unexpected partial model download range", "size_mismatch"), { rangeMismatch: true });
       }
     } else {
       state.checked = 0;
     }
+
+    const gzipHeader = hasGzipEncoding(response.headers);
+    let reader = response.body.getReader();
+    let pending = null;
+    let unpacking = gzipHeader;
+    if (requestedGzip && !gzipHeader) {
+      let first = null;
+      for (;;) {
+        const { done, value } = await network(reader.read());
+        if (done) break;
+        if (!value?.length) continue;
+        if (!first) first = value;
+        else {
+          const merged = new Uint8Array(first.length + value.length);
+          merged.set(first, 0);
+          merged.set(value, first.length);
+          first = merged;
+        }
+        if (first.length >= 2 || first[0] !== 0x1f) break;
+      }
+      if (first) {
+        if (isGzipMagic(first) && typeof DecompressionStream === "function") {
+          unpacking = true;
+          const rawReader = reader;
+          let sent = false;
+          const wire = new ReadableStream({
+            async pull(ctrl) {
+              if (!sent) { sent = true; ctrl.enqueue(first); return; }
+              const res = await network(rawReader.read());
+              if (res.done) ctrl.close();
+              else if (res.value?.length) ctrl.enqueue(res.value);
+            },
+            cancel(r) { return rawReader.cancel(r); },
+          }, { highWaterMark: 0 });
+          reader = wire.pipeThrough(new DecompressionStream("gzip")).getReader();
+        } else {
+          pending = first;
+        }
+      }
+    }
+
     const { bytes } = state;
-    const reader = response.body.getReader();
     let used = state.checked;
     for (;;) {
-      const { done, value } = await network(reader.read());
+      let done = false, value;
+      if (pending) {
+        value = pending;
+        pending = null;
+      } else {
+        try {
+          ({ done, value } = await network(reader.read()));
+        } catch (err) {
+          if ((unpacking || requestedGzip) && isDecompressError(err)) {
+            throw fault("Corrupt compressed model download", "decompress_failed");
+          }
+          throw err;
+        }
+      }
       if (done) break;
+      if (!value?.length) continue;
       if (used + value.length > bytes.length) throw fault("Unexpected model download size", "size_mismatch");
       bytes.set(value, used);
       used += value.length;
-      report(used / bytes.length);
+      report?.(used / bytes.length);
       while (state.checked < used) {
         const end = Math.min(state.checked + BLOCK, bytes.length);
         if (used < end) break;
@@ -82,7 +155,7 @@ async function transfer(url, pin, state, signal, report) {
       }
     }
     if (used !== bytes.length) throw fault("Incomplete model download", "truncated");
-    if (await sha256Hex(bytes) !== pin.sha256) {
+    if (pin.sha256 && await sha256Hex(bytes) !== pin.sha256) {
       state.checked = 0;
       throw fault("Corrupt model download: checksum mismatch", "hash_mismatch");
     }
@@ -96,49 +169,80 @@ async function transfer(url, pin, state, signal, report) {
   }
 }
 
-async function downloadPinned(url, pin, signal, report) {
+// Reusable block-verifying, Range-resuming downloader.
+// `targetsOrUrl` may be a single pinned URL string or an ordered target plan
+// from buildTargetPlan (mirror_gzip -> mirror -> origin).
+export async function downloadVerifiedAsset(
+  targetsOrUrl,
+  pin,
+  signal,
+  report,
+  { stalledMs = STALLED_MS, checkOffline = true, retryBusy = true } = {},
+) {
+  const targets = Array.isArray(targetsOrUrl)
+    ? targetsOrUrl
+    : [{ kind: "origin", url: targetsOrUrl, gzip: false }];
   const state = { bytes: new Uint8Array(pin.bytes), checked: 0 };
-  let busy = 0, most = 0, before = 0;
-  for (let failures = 0; ;) {
-    const prevChecked = state.checked;
-    try {
-      await transfer(url, pin, state, signal, f => { most = Math.max(most, f); report(f); });
-      return state.bytes;
-    } catch (error) {
-      signal?.throwIfAborted();
-      const damaged = DAMAGED.includes(error.code);
-      const wasResuming = prevChecked > 0 && damaged;
-      if (damaged) state.checked = 0;
-      if (BUSY.includes(error.status) && busy < WAITS.length) {
-        await pause(WAITS[busy++], signal);
-        continue;
-      }
-      if (isOffline()) {
-        if (most === 0) throw fault("No internet connection to download model", "offline");
-        if (most > before && await backOnline(signal)) {
-          before = most;
+  let lastError;
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i];
+    const isLast = i === targets.length - 1;
+    // Skip gzip targets if we already verified a prefix and can Range-resume raw.
+    if (target.gzip && state.checked > 0) continue;
+    let busy = 0, most = state.checked / Math.max(1, pin.bytes), before = 0, resumeReset = false;
+    for (let failures = 0; ;) {
+      const prevChecked = state.checked;
+      try {
+        await transferOnce(target, pin, state, signal, f => { most = Math.max(most, f); report?.(f); }, stalledMs);
+        return state.bytes;
+      } catch (error) {
+        signal?.throwIfAborted();
+        lastError = error;
+        const damaged = DAMAGED.includes(error.code);
+        const canResetOnce = Boolean(error.rangeMismatch && !resumeReset);
+        if (canResetOnce) {
+          resumeReset = true;
+          state.checked = 0;
+        }
+        // If another host exists, move to the next target immediately instead of
+        // burning retries on a failing mirror or gzip representation.
+        if (!isLast) break;
+        if (retryBusy && BUSY.includes(error.status) && busy < WAITS.length) {
+          await pause(WAITS[busy++], signal);
           continue;
         }
+        if (checkOffline && isOffline()) {
+          if (most === 0) throw fault("No internet connection to download model", "offline");
+          if (most > before && await backOnline(signal)) {
+            before = most;
+            continue;
+          }
+        }
+        failures = state.checked > prevChecked || canResetOnce ? 1 : failures + 1;
+        const tries = damaged ? 1 : WAITS.length;
+        if (failures > tries || (error.status && error.status < 500)) throw error;
+        await pause(WAITS[failures - 1], signal);
       }
-      failures = state.checked > prevChecked || wasResuming ? 1 : failures + 1;
-      const tries = damaged ? 1 : WAITS.length;
-      if (failures > tries || (error.status && error.status < 500)) throw error;
-      await pause(WAITS[failures - 1], signal);
     }
   }
+  throw lastError ?? fault("Model download failed", "fetch_failed");
 }
 
 export function listOriginAssets(origins) {
-  return Object.entries(origins).flatMap(([key, { base, repo = "onnx-community/" + key, revision, files }]) =>
-    Object.entries(files).map(([file, pin]) => ({
+  return Object.entries(origins).flatMap(([key, entry]) => {
+    const mirrored = isMirrored(entry, false);
+    return Object.entries(entry.files).map(([file, pin]) => ({
       key,
       file,
       path: `${key}/${file}`,
-      url: (base ?? `https://huggingface.co/${repo}/resolve/${revision}/`) + file,
+      url: originUrlOf(key, entry, file),
       bytes: pin.bytes,
+      wireBytes: wireBytesOf(pin, { mirrored }),
       gzip: pin.gzip,
+      mirrored,
       pin,
-    })));
+    }));
+  });
 }
 
 export async function fetchOriginAsset(origins, key, file, cacheName, signal, progress, note) {
@@ -147,8 +251,8 @@ export async function fetchOriginAsset(origins, key, file, cacheName, signal, pr
   const pin = entry?.files?.[file];
   if (!pin) throw fault("Unknown model download", "bad_format");
   if (!globalThis.crypto?.subtle) throw fault("Model download cannot be verified without Web Crypto", "not_supported");
-  const repo = entry.repo || "onnx-community/" + key;
-  const url = (entry.base ?? `https://huggingface.co/${repo}/resolve/${entry.revision}/`) + file;
+  const url = originUrlOf(key, entry, file);
+  const targets = buildTargetPlan({ key, entry, fileName: file, file: pin, mirrored: false });
   let shown = -1;
   const report = f => { if (f >= 1 || f - shown >= 0.005) progress?.(shown = f); };
   report(0);
@@ -157,7 +261,7 @@ export async function fetchOriginAsset(origins, key, file, cacheName, signal, pr
     integrityOf(pin.sha256),
     pin.bytes,
     signal,
-    () => downloadPinned(url, pin, signal, f => report(f * 0.99)),
+    () => downloadVerifiedAsset(targets, pin, signal, f => report(f * 0.99)),
     cacheName,
     note,
   );

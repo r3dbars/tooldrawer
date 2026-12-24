@@ -3,10 +3,14 @@ import { capture } from "./capture-metrics.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { KOKORO_VOICES } from "../../src/tools/kokoro-voices.js";
+import { FIND_MOMENTS_ASSETS } from "../../src/tools/find-moments/assets.js";
+import { IDENTIFY_SPEAKERS_ASSETS } from "../../src/tools/identify-speakers/assets.js";
+import { REMOVE_MUSIC_ASSETS } from "../../src/tools/remove-music/assets.js";
 import { ENDPOINTS } from "../../scripts/bench/mcp-perf-server.mjs";
 import { VARIANTS } from "../../scripts/parity/cases.mjs";
-import { editedProblems, reframedProblems } from "../../scripts/parity/media.mjs";
+import { editedProblems, findMomentsProblems, identifySpeakersProblems, reframedProblems, removeMusicProblems } from "../../scripts/parity/media.mjs";
 import { encoderRecord, watchEncoder } from "../../scripts/parity/encoder.mjs";
 
 // The browser half of `npm run parity` (scripts/parity/run.mjs). Each case runs on the standalone
@@ -20,6 +24,20 @@ import { encoderRecord, watchEncoder } from "../../scripts/parity/encoder.mjs";
 const DIR = process.env.PARITY_DIR;
 const PAGE = ["web", "panel", "directory"];
 const EDITION = { panel: ENDPOINTS[0], directory: ENDPOINTS[1] };
+const QA_MODELS_DIR = fileURLToPath(new URL("../../dist/qa-models", import.meta.url));
+const MEDIA_MODEL_SHA = new Map(
+  [...FIND_MOMENTS_ASSETS, ...IDENTIFY_SPEAKERS_ASSETS, ...REMOVE_MUSIC_ASSETS].map(a => [a.url, a.pin.sha256]),
+);
+const MEDIA_MODEL_URL = new RegExp("^(?:" + [...MEDIA_MODEL_SHA.keys()].map(u => RegExp.escape(u)).join("|") + ")$");
+
+async function routeMediaModels(context, modelOrigin) {
+  if (!modelOrigin) return;
+  await context.route(MEDIA_MODEL_URL, route => {
+    const file = "/" + MEDIA_MODEL_SHA.get(route.request().url()) + ".bin";
+    if (route.request().method() !== "GET" || !existsSync(QA_MODELS_DIR + file)) return route.fallback();
+    return route.fulfill({ status: 302, headers: { "access-control-allow-origin": "*", location: modelOrigin + file } });
+  });
+}
 const plan = !DIR ? { cases: [] } : existsSync(join(DIR, "plan.json")) ? JSON.parse(readFileSync(join(DIR, "plan.json"), "utf8"))
   : { cases: Object.values(VARIANTS).flatMap(Object.values).map(c => ({ ...c, surfaces: c.surfaces.filter(s => PAGE.includes(s)) })), mcp: {} };
 
@@ -57,8 +75,8 @@ async function card(page, request, name, args, path = "/mcp") {
   const { contents } = await rpc(request, path, "resources/read", { uri: resources[0].uri }, headers);
   await page.goto("/health");
   await page.route("**/*", route => localMedia(route, { examples: true }) ?? route.fallback());
-  // The panel is on another origin and asks the website for Edit Video's worker. Answer from this build.
-  await page.context().route(/^https:\/\/tooldrawer\.app\/edit-video-(?:runtime\/|local-)/, async route => {
+  // The panel is on another origin and asks the website for the video/media runtimes. Answer from this build.
+  await page.context().route(/^https:\/\/tooldrawer\.app\/(?:edit-video-runtime\/|(?:edit-video|media-tools)-local-)/, async route => {
     const { pathname, search } = new URL(route.request().url());
     await route.fulfill({ response: await request.get(pathname + search) });
   });
@@ -198,6 +216,39 @@ const RUN = {
       expect(await editedProblems(c, file, join(DIR, "in"))).toEqual([]);
     },
   },
+  "find-moments": {
+    async run({ root, save, input }) {
+      await root.locator("input[type=file]").first().setInputFiles(input);
+      await expect(btn(root, "Save JSON")).toBeEnabled({ timeout: 300_000 });
+      await ready(root);
+      return save(btn(root, "Save JSON"));
+    },
+    async check(file) {
+      expect(await findMomentsProblems(file)).toEqual([]);
+    },
+  },
+  "identify-speakers": {
+    async run({ root, save, input }) {
+      await root.locator("input[type=file]").first().setInputFiles(input);
+      await expect(btn(root, "Save JSON")).toBeEnabled({ timeout: 300_000 });
+      await ready(root);
+      return save(btn(root, "Save JSON"));
+    },
+    async check(file) {
+      expect(await identifySpeakersProblems(file)).toEqual([]);
+    },
+  },
+  "remove-music": {
+    async run({ root, save, input }) {
+      await root.locator("input[type=file]").first().setInputFiles(input);
+      await expect(btn(root, "Save voice WAV")).toBeEnabled({ timeout: 300_000 });
+      await ready(root);
+      return save(btn(root, "Save voice WAV"));
+    },
+    async check(file) {
+      expect(await removeMusicProblems(file)).toEqual([]);
+    },
+  },
 };
 
 // Save the normal website result before forcing the CPU for a reproducible comparison.
@@ -223,8 +274,9 @@ function register(pc, runTest = test, saveDefault = false) {
   const { tool, id, variant, surfaces } = pc, c = VARIANTS[variant][tool];
   for (const surface of surfaces.filter(s => PAGE.includes(s))) {
     const tags = `@parity @${tool}${surface === "web" ? "" : " @embedded"}${surface === "directory" ? " @directory" : ""}`;
-    runTest(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the ${saveDefault ? "default " : ""}result for the parity comparison`, async ({ page, request }) => {
+    runTest(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the ${saveDefault ? "default " : ""}result for the parity comparison`, async ({ page, request, modelOrigin }) => {
       test.setTimeout(c.timeout ?? 600_000);
+      await routeMediaModels(page.context(), modelOrigin);
       const events = await capture(page);
       const dir = join(DIR, "out", id, saveDefault ? "default" : "");
       await mkdir(dir, { recursive: true });

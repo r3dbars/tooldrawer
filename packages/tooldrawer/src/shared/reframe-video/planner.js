@@ -155,7 +155,9 @@ export function pathAt(knots, t, w = ROUND) {
   let sum = 0;
   if (a < first[0]) sum += (Math.min(b, first[0]) - a) * first[1];
   if (b > last[0]) sum += (b - Math.max(a, last[0])) * last[1];
-  for (let i = 1; i < knots.length; i++) {
+  // Close-ups may have one knot per sample. Only integrate the visible window.
+  const left = indexAt(knots, a, k => k[0], 0);
+  for (let i = left + 1; i < knots.length && knots[i - 1][0] < b; i++) {
     const [ta, va] = knots[i - 1], [tb, vb] = knots[i], l = Math.max(a, ta), r = Math.min(b, tb);
     if (r <= l) continue;
     const at = s => va + (vb - va) * (s - ta) / (tb - ta);
@@ -258,6 +260,18 @@ export function banter(turns, E, n, S = E) {
     let from = -1, last = -1;
     const close = () => {
       if (from >= 0 && (last + 1 - from) * K.DT >= K.T_CROSSTALK - 1e-9) {
+        // A reaction inside one uninterrupted turn can score almost as highly
+        // as the speaker. Require a sustained lead from the listener in that
+        // case. Overlaps at a handoff or a shot boundary stand on their own.
+        const floor = turns.find(t => t.from + at(K.T_CONFIRM) <= from && t.to >= last + 1 + at(K.T_CONFIRM));
+        if (floor && (floor.track === a || floor.track === b)) {
+          const other = floor.track === a ? b : a;
+          // Both scores already exceed BOTH, leaving less than DELTA to spare.
+          let lead = 0;
+          for (let k = from; k <= last && lead < at(K.T_CONFIRM); k++)
+            lead = E[other][k] > E[floor.track][k] + K.DELTA / 2 ? lead + 1 : 0;
+          if (lead < at(K.T_CONFIRM)) { from = -1; return; }
+        }
         // The second voice takes a moment to become clear. Start where it rose.
         const least = from - at(K.T_RISE);
         while (from > Math.max(0, least) && both(a, b, from - 1, K.RISE)) from--;
@@ -523,9 +537,22 @@ export function planVideo(analysis, edits = {}) {
     const view = (kind, ids, s, dst, line, zoom, offset = 0, joint = true) => {
       const k = joint ? S.lock(kind, ids, dst, zoom, line) : { x: null, y: null, zoom }, r = S.solve(ids, dst, k.zoom, line, s.from, s.to, offset), t0 = time(s.from);
       const least = (area.x + r.w / 2) / r.w, most = (area.x + area.w - r.w / 2) / r.w, px = (knots, u) => knots.map(([t, v]) => [t, v * u]);
-      const x = solveAxis(r.X, { half: r.half, t0, lockAt: k.x === null ? null : clamp(k.x + offset, least, most) });
+      let x = solveAxis(r.X, { half: r.half, t0, lockAt: k.x === null ? null : clamp(k.x + offset, least, most) });
+      // A close-up can have less clearance than the tripod dead zone.
+      // Follow the face centre without look room when a hold would clip it.
+      if (kind === "single" && !offset && r.half > 0.5 - 2 * K.DZ_X && byId.get(ids[0]).hasFace) {
+        const face = byId.get(ids[0]).x.slice(s.from, s.to).map(v => clamp(v / r.w, least, most));
+        const error = (knots, round) => worstOf(face, i => pathAt(knots, t0 + i * K.DT, round));
+        const room = 0.5 - r.half - K.EDGE;
+        if (x.lost || error(x.knots, ROUND) > room) {
+          const gear = K.GEARS.at(-1), round = 2 * K.MEDIAN_N * K.DT;
+          const knots = toKnots(slopeLimit(medianFilter(face, K.MEDIAN_N), K.V * gear), t0);
+          const worst = error(knots, round);
+          if (worst <= Math.max(K.DZ_X, room)) x = { knots, kind: knots.length === 1 ? "lock" : "pan", gear, worst, round };
+        }
+      }
       const y = r.h >= area.h - 1e-6 ? { knots: [[t0, (area.y + area.h / 2) / r.h]] } : solveAxis(r.Y, { dz: K.DZ_Y, half: 0.2, t0, lockAt: k.y });
-      return { kind: "crop", dst, w: r.w, h: r.h, zoom: k.zoom, x: px(x.knots, r.w), y: px(y.knots, r.h), move: x.kind, gear: x.gear, worst: x.worst, lost: !!x.lost,
+      return { kind: "crop", dst, w: r.w, h: r.h, zoom: k.zoom, x: px(x.knots, r.w), y: px(y.knots, r.h), ...(x.round && { round: x.round }), move: x.kind, gear: x.gear, worst: x.worst, lost: !!x.lost,
         offsetRange: k.x === null ? r.reach : [least - k.x, most - k.x] };
     };
     for (const s of spans) {
@@ -607,9 +634,9 @@ function paintSpan(spans, s) {
 
 // ---------- reading a plan ----------
 // The last item that has started by `t`, or the first one.
-function indexAt(list, t, start = s => s.start) {
+function indexAt(list, t, start = s => s.start, epsilon = K.EPS) {
   let lo = 0, hi = list.length - 1;
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (start(list[m]) <= t + K.EPS) lo = m; else hi = m - 1; }
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (start(list[m]) <= t + epsilon) lo = m; else hi = m - 1; }
   return lo;
 }
 // What a section shows at `t`: its own picture, or a flash that joined it. The last
@@ -633,7 +660,7 @@ export function cameraAt(plan, t) {
   };
   return {
     segment, shown, layout: shown.layout, backdrop: shown.backdrop, divider: shown.divider, width, height, outW: out.w, outH: out.h,
-    views: shown.views.map(v => ({ kind: v.kind, dst: v.dst, src: inside(v.src ?? { x: pathAt(v.x, t, round) - v.w / 2, y: pathAt(v.y, t, round) - v.h / 2, w: v.w, h: v.h }) })),
+    views: shown.views.map(v => ({ kind: v.kind, dst: v.dst, src: inside(v.src ?? { x: pathAt(v.x, t, v.round ?? round) - v.w / 2, y: pathAt(v.y, t, round) - v.h / 2, w: v.w, h: v.h }) })),
   };
 }
 /** Whether the framing changes while one source frame stays up from `from` to `to`. */

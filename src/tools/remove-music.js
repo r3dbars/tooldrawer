@@ -4,10 +4,23 @@
 // instant zero-glitch 3-way A/B/C playback (Voice only / Original / Music only)
 // plus one-click stereo WAV export.
 import { assetBase } from "./asset-base.js";
-import { button, el, line, outputName, save } from "./controls.js";
+import { button, el, line, nextTask, outputName, save } from "./controls.js";
 import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
-import { encodeStereoWav, SCNET_SAMPLE_RATE, stereoCompareGain } from "./remove-music/core.js";
+import {
+  encodeStereoWav,
+  MAX_RESAMPLE_FILTER_FLOATS,
+  parsePcmWavBuffer,
+  resampledLength,
+  SCNET_SAMPLE_RATE,
+  sincFilterFloatCount,
+  stereoCompareGain,
+} from "./remove-music/core.js";
+import {
+  decodePcmWavToStereo44kAsync,
+  resampleStereoFloat32Async,
+} from "./remove-music/decode.js";
 import { transport, waveform } from "./transport.js";
+import { workerLoad } from "./worker-load.js";
 import { videoWorker } from "./video-worker.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -130,20 +143,61 @@ export function downmixMultichannelToStereo(buffer) {
   return { srcL, srcR };
 }
 
-export async function resampleBufferToStereo(buffer, targetRate) {
-  const targetLen = Math.max(1, Math.round(buffer.duration * targetRate));
+export async function resampleBufferToStereo(buffer, targetRate, options) {
+  const opts = options && typeof options === "object" && "aborted" in options
+    ? { signal: options }
+    : (options || {});
+  const {
+    signal,
+    maxFilterFloats = MAX_RESAMPLE_FILTER_FLOATS,
+    yieldTask = nextTask,
+    yieldIntervalMs = 8,
+    blockFrames,
+  } = opts;
+  signal?.throwIfAborted();
+
   const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
-  if (typeof Offline === "function") {
-    const offline = new Offline(2, targetLen, targetRate);
+  const canUseSinc = buffer.sampleRate === targetRate ||
+    sincFilterFloatCount(buffer.sampleRate, targetRate) <= maxFilterFloats;
+
+  // When the sinc filter table would exceed the memory cap (extreme sample-rate
+  // ratios), fall back to Web Audio OfflineAudioContext resampling off-thread.
+  if (!canUseSinc) {
+    if (typeof Offline !== "function") {
+      throw Object.assign(
+        new Error("This audio sample rate requires Web Audio resampling, which is unavailable in this browser."),
+        { code: "not_supported" },
+      );
+    }
+    const outLen = resampledLength(buffer.length, buffer.sampleRate, targetRate);
+    const offline = new Offline(2, outLen, targetRate);
     const src = offline.createBufferSource();
     src.buffer = buffer;
     src.connect(offline.destination);
     src.start(0);
-    return offline.startRendering();
+    const rendered = await offline.startRendering();
+    signal?.throwIfAborted();
+    return rendered;
   }
-  // Linear + ITU-R downmix fallback when OfflineAudioContext rendering is unavailable.
-  const { srcL, srcR } = downmixMultichannelToStereo(buffer);
-  if (buffer.sampleRate === targetRate) {
+
+  // For multichannel (>2ch) inputs, prefer OfflineAudioContext's stereo downmix
+  // when available (e.g. ITU-R 5.1/7.1), then resample with the shared sinc filter.
+  let stereo = buffer;
+  if (buffer.numberOfChannels > 2 && typeof Offline === "function") {
+    try {
+      const offline = new Offline(2, buffer.length, buffer.sampleRate);
+      const src = offline.createBufferSource();
+      src.buffer = buffer;
+      src.connect(offline.destination);
+      src.start(0);
+      stereo = await offline.startRendering();
+    } catch {
+      stereo = buffer;
+    }
+    signal?.throwIfAborted();
+  }
+  const { srcL, srcR } = downmixMultichannelToStereo(stereo);
+  if (stereo.sampleRate === targetRate) {
     return {
       sampleRate: targetRate,
       numberOfChannels: 2,
@@ -151,41 +205,70 @@ export async function resampleBufferToStereo(buffer, targetRate) {
       getChannelData: (ch) => (ch === 0 ? srcL : srcR),
     };
   }
-  const ratio = buffer.sampleRate / targetRate;
-  const outL = new Float32Array(targetLen);
-  const outR = new Float32Array(targetLen);
-  for (let i = 0; i < targetLen; i++) {
-    const pos = i * ratio;
-    const lo = Math.floor(pos);
-    const hi = Math.min(srcL.length - 1, lo + 1);
-    const frac = pos - lo;
-    outL[i] = srcL[lo] + (srcL[hi] - srcL[lo]) * frac;
-    outR[i] = srcR[lo] + (srcR[hi] - srcR[lo]) * frac;
-  }
+  const { mixL: outL, mixR: outR } = await resampleStereoFloat32Async(
+    srcL,
+    srcR,
+    stereo.sampleRate,
+    targetRate,
+    { signal, yieldTask, yieldIntervalMs, blockFrames, maxFilterFloats },
+  );
   return {
     sampleRate: targetRate,
     numberOfChannels: 2,
-    length: targetLen,
+    length: outL.length,
     getChannelData: (ch) => (ch === 0 ? outL : outR),
   };
 }
 
-export async function decodeStereoAudio(file, maxSeconds, tooLong, signal) {
+export async function decodeStereoAudio(file, maxSeconds, tooLong, signal, options = {}) {
+  const {
+    maxFilterFloats = MAX_RESAMPLE_FILTER_FLOATS,
+    yieldTask = nextTask,
+    yieldIntervalMs = 8,
+    blockFrames,
+  } = options;
   signal?.throwIfAborted();
   if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
     throw Object.assign(new Error("Choose a file under 200 MB to open on this device."), { code: "too_large" });
   }
-  const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
-  if (typeof Offline !== "function") {
-    throw Object.assign(new Error("This browser cannot decode audio files."), { code: "not_supported" });
-  }
-  const decoder = new Offline(2, 1, SCNET_SAMPLE_RATE);
   let buffer;
   let data;
   try {
     data = await file.arrayBuffer();
     signal?.throwIfAborted();
     if (incompleteWav(data)) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
+
+    // Decode 1-2 channel uncompressed PCM/IEEE-float WAVs directly with the same
+    // parser and Blackman-windowed-sinc resampler as the CLI/MCP so browser and
+    // Node produce bit-identical 44.1 kHz stereo inputs with bounded memory,
+    // yielding periodically so Cancel and UI stay responsive. Extreme sample-rate
+    // ratios above maxFilterFloats fall through to Web Audio decoding.
+    const wav = parsePcmWavBuffer(data);
+    if (wav?.incomplete) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
+    if (wav && wav.frames > 0) {
+      if (wav.frames / wav.sampleRate > maxSeconds) {
+        throw Object.assign(new Error(tooLong), { code: "too_large" });
+      }
+      if (sincFilterFloatCount(wav.sampleRate, SCNET_SAMPLE_RATE) <= maxFilterFloats) {
+        const decoded = await decodePcmWavToStereo44kAsync(data, wav, {
+          targetRate: SCNET_SAMPLE_RATE,
+          blockFrames,
+          signal,
+          yieldTask,
+          yieldIntervalMs,
+          maxFilterFloats,
+        });
+        data = null;
+        signal?.throwIfAborted();
+        return decoded;
+      }
+    }
+
+    const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+    if (typeof Offline !== "function") {
+      throw Object.assign(new Error("This browser cannot decode audio files."), { code: "not_supported" });
+    }
+    const decoder = new Offline(2, 1, SCNET_SAMPLE_RATE);
     try {
       buffer = await decoder.decodeAudioData(data);
     } catch (decodeError) {
@@ -199,7 +282,7 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal) {
       buffer = await new Offline(2, 1, SCNET_SAMPLE_RATE).decodeAudioData(adts);
     }
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted || error?.code === "too_large" || error?.code === "not_supported") throw error;
     reportError(data ? "input_decode" : "input_read", error, { tool: TOOL_ID });
     if (error?.message === INCOMPLETE_WAV || error?.message === NO_AUDIO_TRACK) throw markReported(error);
     throw markReported(
@@ -213,18 +296,26 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal) {
     throw Object.assign(new Error(tooLong), { code: "too_large" });
   }
 
-  // Always render through 2-channel OfflineAudioContext when sampleRate differs
-  // OR when multichannel (>2 ch, e.g. 5.1 surround) so Center dialogue & surrounds
-  // are properly downmixed instead of dropping channels 2+.
+  // Always render through 2-channel downmix + shared sinc resampler when
+  // sampleRate differs OR when multichannel (>2 ch, e.g. 5.1 surround) so
+  // Center dialogue & surrounds are properly downmixed instead of dropping channels 2+.
+  let resampled = false;
   if (buffer.sampleRate !== SCNET_SAMPLE_RATE || buffer.numberOfChannels > 2) {
-    buffer = await resampleBufferToStereo(buffer, SCNET_SAMPLE_RATE);
+    buffer = await resampleBufferToStereo(buffer, SCNET_SAMPLE_RATE, {
+      signal,
+      maxFilterFloats,
+      yieldTask,
+      yieldIntervalMs,
+      blockFrames,
+    });
     signal?.throwIfAborted();
+    resampled = true;
   }
 
-  const left = new Float32Array(buffer.getChannelData(0));
-  const right = buffer.numberOfChannels > 1
-    ? new Float32Array(buffer.getChannelData(1))
-    : new Float32Array(left);
+  const ch0 = buffer.getChannelData(0);
+  const ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
+  const left = resampled ? ch0 : new Float32Array(ch0);
+  const right = resampled && ch1 !== ch0 ? ch1 : new Float32Array(ch1);
   return { mixL: left, mixR: right, sampleRate: SCNET_SAMPLE_RATE };
 }
 
@@ -523,7 +614,7 @@ export function createThreeBusPlayer(ctx, player, {
   };
 }
 
-function runWorkerSeparation(ctx, { mixL, mixR, sampleRate, small }) {
+function runWorkerSeparation(ctx, load, { mixL, mixR, sampleRate, small }) {
   const { signal } = ctx;
   signal.throwIfAborted();
   const origin = assetBase || globalThis.location?.origin || "";
@@ -560,15 +651,19 @@ function runWorkerSeparation(ctx, { mixL, mixR, sampleRate, small }) {
     worker.onmessage = ({ data }) => {
       if (!data || typeof data !== "object") return;
       if (data.type === "progress") {
+        if (data.stage === "first_infer") return load.firstInfer();
         if (data.stage === "download") {
+          load.fetching(data.downloading);
           ctx.status(
             data.downloading ? "Downloading music separation model…" : "Loading model…",
             undefined,
             data.downloading ? { received: data.received, total: data.total } : undefined,
           );
         } else if (data.stage === "session") {
+          load.fetched();
           ctx.status("Preparing separation model…");
         } else if (data.stage === "separate") {
+          load.ready();
           ctx.status("Separating voice from music…", data.fraction);
         }
         return;
@@ -621,20 +716,23 @@ export async function runRemoveMusic(ctx, files) {
   const { sampleRate } = decoded;
 
   ctx.status("Loading model…");
+  const load = workerLoad(TOOL_ID, ctx.signal);
   let separated;
   try {
-    separated = await runWorkerSeparation(ctx, {
+    separated = await runWorkerSeparation(ctx, load, {
       mixL: decoded.mixL,
       mixR: decoded.mixR,
       sampleRate,
       small,
     });
   } catch (error) {
-    if (!ctx.signal.aborted) {
+    if (!ctx.signal.aborted && !load.fail(error)) {
       reportError(error?.stage || "model_infer", error, { tool: TOOL_ID, model_id: "scnet", backend: "wasm" });
       markReported(error);
     }
     throw error;
+  } finally {
+    load.close();
   }
   ctx.signal.throwIfAborted();
 

@@ -2,8 +2,8 @@
 // Exercise the real generator and package with an offline stand-in, never weights.
 import { fingerprint } from "./evidence.mjs";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve, join, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -13,15 +13,28 @@ const { StdioClientTransport } = sdk("@modelcontextprotocol/sdk/client/stdio.js"
 
 const dir = process.argv[2];
 if (!dir || dir === "--help") { console.log("node smoke.mjs <external directory>"); process.exit(dir ? 0 : 1); }
-if (resolve(dir).startsWith(process.cwd())) throw Error("Use a folder outside the checkout");
+const insideDir = (a, b) => a === b || a.startsWith(b + sep);
+const canonicalPath = (p) => {
+  const tail = [];
+  let cur = resolve(p);
+  while (!existsSync(cur) && dirname(cur) !== cur) {
+    tail.unshift(basename(cur));
+    cur = dirname(cur);
+  }
+  const base = existsSync(cur) ? realpathSync(cur) : cur;
+  return tail.length ? join(base, ...tail) : base;
+};
+if (insideDir(resolve(dir), resolve(process.cwd())) || insideDir(canonicalPath(dir), canonicalPath(process.cwd()))) {
+  throw Error("Use a folder outside the checkout");
+}
 mkdirSync(dir, { recursive: true });
 const cwd = mkdtempSync(join(resolve(dir), "smoke-"));
 console.log(cwd);
 const local = name => join(cwd, name);
 const read = name => readFileSync(local(name), "utf8");
 const write = (name, content) => writeFileSync(local(name), content);
-for (const name of ["src", "tests", "scripts/check-fast.mjs", "scripts/bench/tool-metrics.mjs", "packages/tooldrawer/bin",
-  "packages/tooldrawer/src", "packages/tooldrawer/test/options.test.mjs", "packages/tooldrawer/package.json", "package.json"]) cpSync(name, local(name), { recursive: true });
+for (const name of ["LICENSE", "AGENTS.md", "src", "tests", "scripts/check-fast.mjs", "scripts/edit-video-runtime.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs", "scripts/args.mjs", "scripts/bench/tool-metrics.mjs", "packages/tooldrawer/bin",
+  "packages/tooldrawer/src", "packages/tooldrawer/test/options.test.mjs", "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE", "package.json"]) cpSync(name, local(name), { recursive: true });
 symlinkSync(resolve("packages/tooldrawer/node_modules"), local("packages/tooldrawer/node_modules"), "dir");
 const audit = () => ({ ...process.env, TOOLDRAWER_CACHE_DIR: local("cache"), TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID().replaceAll("-", "").slice(0,10) });
 function run(script, args, ok = true) {
@@ -32,8 +45,13 @@ function run(script, args, ok = true) {
 }
 const helper = name => resolve(".agents/skills/new-tool/scripts/" + name + ".mjs");
 const metadata = { id: "example/labels", sha: "a".repeat(40), private: false, gated: false,
-  cardData: { license: "mit" }, pipeline_tag: "text-classification", siblings: [{ rfilename: "model.onnx", size: 1200 }] };
-for (const [status, patch] of [["blocked", { gated: "auto" }], ["review", { siblings: [], cardData: {} }], ["candidate", {}]]) {
+  cardData: { license: "mit" }, pipeline_tag: "text-classification",
+  siblings: [{ rfilename: "model.onnx", size: 1200 }, { rfilename: "LICENSE", size: 120 }] };
+for (const [status, patch] of [
+  ["blocked", { gated: "auto" }],
+  ["review", { siblings: [{ rfilename: "model.onnx", size: 1200 }] }],
+  ["candidate", {}],
+]) {
   write("fixture.json", JSON.stringify({ ...metadata, ...patch }));
   const result = run(helper("intake"), ["https://huggingface.co/example/labels", "--fixture", "fixture.json"], status !== "blocked");
   assert.equal(JSON.parse(result).status, status);
@@ -55,7 +73,7 @@ const digest = name => fingerprint(local(name)).sha256;
 write("terms", "Synthetic license text");
 write("license.json", JSON.stringify({ ...identity, card: "https://huggingface.co/" + metadata.id + "/tree/" + metadata.sha,
   file: local("terms"), licenseSha256: digest("terms"), terms: "Synthetic use only", dependencies: "Synthetic fixture only",
-  flags: [], resolutions: [] }));
+  trainingData: "Synthetic public domain text notes cleared for tests", flags: [], resolutions: [] }));
 write("synthetic-weights", "Synthetic weight bytes");
 write("source", "Synthetic note");
 write("reference", "category");
@@ -68,7 +86,52 @@ write("cpu.json", JSON.stringify({ ...identity, id, backend: "cpu", elapsedMs: 1
 write("checks.json", JSON.stringify({ ...identity, id, rights: "pass", cpu: "pass", licenseEvidence: local("license.json"),
   cpuEvidence: local("cpu.json"), outputEvidence: local("category"), modelOff: local("disabled"), qualityEvidence: local("quality") }));
 run(scaffold, ["review.json", ...args.slice(1), "--apply", "--evidence", "checks.json"], false);
-write("apply.log", run(scaffold, [...args, "--apply", "--evidence", "checks.json"]));
+write("model.onnx", read("synthetic-weights"));
+write("model.onnx.data", "Synthetic tensor bytes");
+run(resolve("scripts/add-model.mjs"), [metadata.id, "--revision", metadata.sha, "--files", "model.onnx,model.onnx.data",
+  "--from", cwd, "--manifest", "pins.json", "--out", local("packed")]);
+const partialPins = JSON.parse(read("pins.json"));
+delete partialPins.labels.files["model.onnx.data"];
+write("partialPins.json", JSON.stringify(partialPins, null, 2) + "\n");
+write("tensor.json", JSON.stringify({ ...metadata, siblings: [...metadata.siblings, { rfilename: "model.onnx.data", size: 100 }] }));
+write("tensor-intake.json", run(helper("intake"), [metadata.id, "--fixture", "tensor.json"]));
+run(scaffold, ["tensor-intake.json", ...args.slice(1), "--origins", "partialPins.json"], false);
+run(scaffold, ["tensor-intake.json", ...args.slice(1), "--origins", "pins.json"]);
+const direct = [...args, "--origins", "pins.json"];
+run(scaffold, direct);
+assert(!existsSync(local("src/tools/label-note/assets.js")));
+write("apply.log", run(scaffold, [...direct, "--apply", "--evidence", "checks.json"]));
+assert(read("AGENTS.md").includes("| Label Note | `label-note` | `label_note` |"));
+run("scripts/sync-cli-shared.mjs", ["--check"]);
+run("scripts/model-labels.mjs", ["--check"]);
+assert(read("src/telemetry/model-labels.js").includes(metadata.id));
+const browser = await import(local("src/tools/label-note/assets.js"));
+assert.equal(browser.assets.length, 2);
+const { ownedBuckets, downloadMB } = await import(local("src/tools/model-storage.js"));
+assert(ownedBuckets.includes("td-label-note-v1") && downloadMB[id] > 0);
+run("--check", ["src/ui/model-note.js"]);
+run("--check", ["scripts/edit-video-runtime.mjs"]);
+assert(read("src/tools/label-note/worker.js").includes('new URL("./", import.meta.url).href'));
+write("offline.mjs", `import assert from "node:assert/strict";
+import { mkdirSync, copyFileSync } from "node:fs";
+import { loadAssets } from "./packages/tooldrawer/src/tools/label-note.mjs";
+import { prepareCache } from "./packages/tooldrawer/src/core/prepare.mjs";
+import { modelIdentity } from "./packages/tooldrawer/src/core/model-identity.mjs";
+import { assets } from "./src/tools/label-note/assets.js";
+globalThis.fetch = () => { throw Error("Unexpected network"); };
+await assert.rejects(loadAssets({ offline: true }), /Label Note.*offline/);
+mkdirSync("cache/label-note", { recursive: true });
+for (const { key, file, pin } of assets) {
+  assert(modelIdentity(key, file, "cache").model_rev);
+  copyFileSync(file, "cache/label-note/" + pin.sha256 + ".bin");
+}
+const found = await loadAssets({ offline: true });
+assert.equal(found.size, 2);
+assert(found.has("model.onnx") && found.has("model.onnx.data"));
+assert([...found.values()].every(a => a.cached));
+assert.equal((await prepareCache("label-note", { offline: true })).hashes.length, 2);
+`);
+run("offline.mjs", []);
 run(scaffold, args, false);
 write("options.log", run("--test", ["packages/tooldrawer/test/options.test.mjs"]));
 run("--check", ["tests/qa/" + id + ".spec.mjs"]);

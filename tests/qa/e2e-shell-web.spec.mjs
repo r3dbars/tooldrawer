@@ -41,7 +41,7 @@ async function go(page, url) {
 async function pressDirectory(page) {
   await go(page, "/tools");
   await expect(page.locator("#tools a.tool")).toHaveCount(liveTools.length);
-  await expect(page.getByRole("searchbox")).toHaveCount(0);
+  await expect(page.getByRole("searchbox", { name: "Search tools" })).toBeVisible();
   await settle(page);
 }
 

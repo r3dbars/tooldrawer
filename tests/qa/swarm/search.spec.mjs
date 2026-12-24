@@ -29,6 +29,10 @@ for (const [query, tool] of searches) {
 
     await drawer.getByRole("searchbox", { name: "Search tools" }).fill(query);
     await expect(results.first()).toHaveAttribute("data-tool", tool);
+    const showOther = drawer.locator("[data-show-all]");
+    if (await showOther.count()) {
+      await showOther.click();
+    }
     await expect(results).toHaveCount(listed);
     await page.clock.runFor(1000); // Include debounced requests.
     expect(leaks, "Requests containing the search phrase").toEqual([]);

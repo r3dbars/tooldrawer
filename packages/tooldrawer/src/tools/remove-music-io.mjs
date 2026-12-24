@@ -5,14 +5,16 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, rename, rm } from "node:fs/promises";
 import { basename, dirname, extname, join, parse } from "node:path";
-import { resample } from "../core/audio.mjs";
 import { inputError, ToolError, unsupportedError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, localPath } from "../core/io.mjs";
 import { missingWavFrames } from "../shared/encode-wav.js";
 import {
   buildStereoWavHeader,
+  createSincResampler,
   encodeStereoPcm16,
+  MAX_RESAMPLE_FILTER_FLOATS,
   SCNET_SAMPLE_RATE,
+  sincFilterFloatCount,
 } from "../shared/remove-music/core.js";
 
 const WAV_READ_FRAMES = 65536;
@@ -167,6 +169,12 @@ async function openNativeWavStereoStream(filePath, signal) {
     const isPcm = fmt.encoding === 1 && [8, 16, 24, 32].includes(fmt.bits);
     isFloat = fmt.encoding === 3 && [32, 64].includes(fmt.bits);
     if (!isPcm && !isFloat) return null; // Let ffmpeg handle compressed WAV encodings.
+    if (
+      fmt.sampleRate !== SCNET_SAMPLE_RATE &&
+      sincFilterFloatCount(fmt.sampleRate, SCNET_SAMPLE_RATE) > MAX_RESAMPLE_FILTER_FLOATS
+    ) {
+      return null; // Let ffmpeg handle extreme sample-rate ratios.
+    }
 
     handoff = true;
   } finally {
@@ -218,59 +226,42 @@ async function openNativeWavStereoStream(filePath, signal) {
     return { durationSec, blocks: rawStereoBlocks() };
   }
 
-  // Stream-resample L and R in lockstep from a single file pass.
+  // Stream-resample L and R in lockstep using the shared windowed-sinc resampler
+  // from core.js so Browser and Node produce identical 44.1 kHz samples and lengths.
   async function* resampledStereoBlocks() {
-    const srcIter = rawStereoBlocks()[Symbol.asyncIterator]();
-    const rightQueue = [];
-    let srcDone = false;
-
-    async function* leftSource() {
-      for (;;) {
-        const step = await srcIter.next();
-        if (step.done) {
-          srcDone = true;
-          return;
-        }
-        rightQueue.push(step.value.right);
-        yield step.value.left;
-      }
-    }
-
-    async function* rightSource() {
-      for (;;) {
-        while (rightQueue.length > 0) {
-          yield rightQueue.shift();
-        }
-        if (srcDone) return;
-        const step = await srcIter.next();
-        if (step.done) {
-          srcDone = true;
-          return;
-        }
-        yield step.value.right;
-      }
-    }
-
-    const resL = resample(leftSource(), fmt.sampleRate, SCNET_SAMPLE_RATE)[Symbol.asyncIterator]();
-    const resR = resample(rightSource(), fmt.sampleRate, SCNET_SAMPLE_RATE)[Symbol.asyncIterator]();
-    try {
-      for (;;) {
-        signal?.throwIfAborted();
-        const stepL = await resL.next();
-        const stepR = await resR.next();
-        if (stepL.done || stepR.done) break;
-        const len = Math.min(stepL.value.length, stepR.value.length);
+    const resL = createSincResampler(fmt.sampleRate, SCNET_SAMPLE_RATE);
+    const resR = fmt.channels === 1
+      ? null
+      : createSincResampler(fmt.sampleRate, SCNET_SAMPLE_RATE, { filters: resL.filters });
+    for await (const block of rawStereoBlocks()) {
+      signal?.throwIfAborted();
+      const outL = resL.push(block.left);
+      if (resR) {
+        const outR = resR.push(block.right);
+        const len = Math.min(outL.length, outR.length);
         if (len > 0) {
           yield {
-            left: stepL.value.length === len ? stepL.value : stepL.value.subarray(0, len),
-            right: stepR.value.length === len ? stepR.value : stepR.value.subarray(0, len),
+            left: outL.length === len ? outL : outL.subarray(0, len),
+            right: outR.length === len ? outR : outR.subarray(0, len),
           };
         }
+      } else if (outL.length > 0) {
+        yield { left: outL, right: outL };
       }
-    } finally {
-      await resL.return?.().catch?.(() => {});
-      await resR.return?.().catch?.(() => {});
-      await srcIter.return?.().catch?.(() => {});
+    }
+    signal?.throwIfAborted();
+    const tailL = resL.flush();
+    if (resR) {
+      const tailR = resR.flush();
+      const len = Math.min(tailL.length, tailR.length);
+      if (len > 0) {
+        yield {
+          left: tailL.length === len ? tailL : tailL.subarray(0, len),
+          right: tailR.length === len ? tailR : tailR.subarray(0, len),
+        };
+      }
+    } else if (tailL.length > 0) {
+      yield { left: tailL, right: tailL };
     }
   }
 

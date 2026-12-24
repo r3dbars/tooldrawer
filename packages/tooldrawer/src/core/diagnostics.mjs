@@ -147,7 +147,7 @@ export async function download(fn, args) {
   stats.attempts++;
   try {
     const result = await fn(...args);
-    stats.bytes += result.bytes.length;
+    stats.bytes += result.transfer?.wireBytes ?? result.bytes.length;
     return result;
   } finally {
     stats.download_ms += Math.round(performance.now() - start);

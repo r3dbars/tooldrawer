@@ -11,7 +11,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { splitScenes } from "../src/core/split-scenes.mjs";
 import { subtitleWords } from "../src/core/subtitle-input.mjs";
 import { nativeSupport } from "../src/core/native-support.mjs";
-import { captionWords } from "../src/core/caption-cache.mjs";
+import { captionFileKey, captionWords, readCachedCaptionWords, writeCachedCaptionWords } from "../src/core/caption-cache.mjs";
 import { clearCache, listCache } from "../src/core/assets.mjs";
 import { addCaptions } from "../src/tools/edit-video.mjs";
 
@@ -53,6 +53,18 @@ test("word cache uses audio content, permits opt-out and recovers from damaged e
   assert.equal((await lookup(1)).analysisCached, false);
   assert.equal((await lookup(2)).analysisCached, false);
   assert.equal((await clearCache()).removedFiles, 2);
+
+  // File-keyed cache used by the default Chrome caption path.
+  const clip = join(dir, "sample.mp4");
+  await writeFile(clip, "video-bytes");
+  const key = await captionFileKey(clip);
+  assert.equal(await readCachedCaptionWords(key), null);
+  await writeCachedCaptionWords(key, words);
+  assert.deepEqual(await readCachedCaptionWords(key), words);
+  const cachedFile = (await listCache()).files[0].name;
+  await writeFile(join(dir, cachedFile), "broken");
+  assert.equal(await readCachedCaptionWords(key), null);
+  assert.equal((await clearCache()).removedFiles, 1);
 });
 
 test("CLI and stdio MCP render reviewed words offline without Chrome or speech models", async t => {
@@ -60,7 +72,8 @@ test("CLI and stdio MCP render reviewed words offline without Chrome or speech m
   const dir = await scratch(t);
   const inputPath = join(dir, "short clip.mp4"), wordsPath = join(dir, "words.json"), layoutPath = join(dir, "layout.json");
   await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=black:s=180x320:r=24:d=1",
-    "-f", "lavfi", "-i", "sine=frequency=330:duration=1", "-c:v", "libx264", "-c:a", "aac", inputPath]);
+    "-i", fileURLToPath(new URL("../../../public/examples/jfk.wav", import.meta.url)),
+    "-t", "1", "-c:v", "libx264", "-c:a", "aac", inputPath]);
   await writeFile(wordsPath, JSON.stringify({ version: 1, words }));
   await writeFile(layoutPath, JSON.stringify([{ start: 0, end: 1, layout: "split" }]));
   const env = { PATH: process.env.PATH, TMPDIR: dir, TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" };
@@ -98,7 +111,10 @@ test("CLI and stdio MCP render reviewed words offline without Chrome or speech m
   assert.deepEqual(response.structuredContent.words, words);
   assert.equal((await readFile(outputPath)).toString("ascii", 4, 8), "ftyp");
   await writeFile(wordsPath, JSON.stringify([{ ...words[0], end: 50 }]));
-  await assert.rejects(addCaptions({ inputPath, wordsPath, outputPath, overwrite: true }), /ordered timed words/);
+  await assert.rejects(
+    addCaptions({ inputPath, wordsPath, outputPath, overwrite: true }),
+    error => error.code === "invalid_input" && /ordered timed words/.test(error.message),
+  );
   assert.equal((await readFile(outputPath)).length, response.structuredContent.bytes);
 });
 

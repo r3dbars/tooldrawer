@@ -86,14 +86,21 @@ test("a drawer lands in every contract list and --remove restores each file byte
 
     // A second run must refuse rather than insert twice.
     assert.match(run(root, drawer).out, /already used in src\/tools\/drawers\.js/);
-    // Rendered icons are removed with the rest.
-    writeFileSync(join(root, "public/art/paper-lantern.webp"), "x");
+    // Starter artwork files (WebP + switcher SVG) are generated directly and removed with the rest.
+    const webp = readFileSync(join(root, "public/art/paper-lantern.webp"));
+    assert.equal(webp.toString("ascii", 0, 4), "RIFF");
+    assert.equal(webp.toString("ascii", 8, 12), "WEBP");
+    assert.equal(webp.toString("ascii", 12, 16), "VP8X");
+    assert.equal(webp.readUIntLE(24, 3) + 1, 360);
+    assert.equal(webp.readUIntLE(27, 3) + 1, 360);
+    assert.ok(webp.length < 32 * 1024);
+    assert.match(read(root, "public/art/tools/paper-lantern.svg"), /viewBox="0 0 88 60"/);
 
     const gone = run(root, ["paper-lantern", "--remove"]);
     assert.equal(gone.status, 0, gone.out);
     assert.deepEqual(snapshot(root), before);
     for (const file of ["src/tools/paper-lantern.js", "tests/qa/paper-lantern.spec.mjs", "public/art/paper-lantern.webp",
-      "scripts/bench/references/paper-lantern.json"])
+      "public/art/tools/paper-lantern.svg", "scripts/bench/references/paper-lantern.json"])
       assert.equal(existsSync(join(root, file)), false, file);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -122,7 +129,7 @@ test("a new tool of every kind opens on the website, runs its file and offers th
   const before = snapshot(root);
   // Its category, and the tool whose sample it borrows. Text kinds make their own.
   const kinds = { audio: ["Audio", "clean-audio"], video: ["Video", "edit-video"], image: ["Images", "cutout"],
-    pdf: ["Text"], text: ["Text"], docs: ["Text"] };
+    pdf: ["Text"], text: ["Text"], docs: ["Text"], any: ["Text"] };
   assert.deepEqual(Object.keys(kinds).sort(), Object.keys(DRAWER_ACCEPTS).sort());
   for (const kind in kinds) {
     const made = run(root, ["new-" + kind, "--title", "New " + kind, "--does", `Make a ${kind} file better.`, "--accepts", kind]);
@@ -205,4 +212,192 @@ test("bad input fails loudly with the reason and changes nothing", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("--remove without --force preserves user-edited generated files, even when ctx.measure remains", (t) => {
+  const root = copyRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = "note-polish";
+  assert.equal(run(root, [id, "--title", "Note Polish", "--does", "Clean up rough notes into a TXT copy.", "--accepts", "text"]).status, 0);
+
+  const customFiles = {
+    [`src/tools/${id}.js`]: read(root, `src/tools/${id}.js`)
+      .replace("Placeholder result for ", "Real ONNX pipeline result for ") + "\n// Real user implementation\n",
+    [`art/tools/${id}.svgfrag`]: "<!-- handcrafted custom icon -->\n<circle cx='60' cy='60' r='40'/>\n",
+    [`public/art/flat/${id}.svg`]: "<svg xmlns='http://www.w3.org/2000/svg'><path d='M0 0h64v64z'/></svg>\n",
+    [`tests/queries/${id}.json`]: JSON.stringify(["polish my meeting notes", "clean up draft notes"], null, 2) + "\n",
+    [`tests/qa/${id}.spec.mjs`]: "// handcrafted end-to-end Playwright test\n",
+    [`scripts/bench/references/${id}.json`]: JSON.stringify({ tool: id, cases: [{ id: "real-1" }] }) + "\n",
+    [`public/art/${id}.webp`]: "CUSTOM-RENDERED-WEBP-BYTES",
+  };
+  for (const [rel, content] of Object.entries(customFiles)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), content);
+  }
+
+  const refused = run(root, [id, "--remove"]);
+  assert.equal(refused.status, 1, refused.out);
+  assert.match(refused.out, /Refusing to delete edited generated file/);
+  for (const [rel, content] of Object.entries(customFiles)) {
+    assert.equal(existsSync(join(root, rel)), true, `${rel} must be preserved without --force`);
+    assert.equal(read(root, rel), content, `${rel} contents must stay intact`);
+  }
+
+  const forced = run(root, [id, "--remove", "--force"]);
+  assert.equal(forced.status, 0, forced.out);
+  for (const rel of Object.keys(customFiles)) {
+    assert.equal(existsSync(join(root, rel)), false, `${rel} should be removed with --force`);
+  }
+});
+
+test("sequential --text additions (2, 3 and 6 tools) keep TEXT_CAPABLE_TOOL_IDS valid, importable and <= 240 chars", async (t) => {
+  const root = copyRepo("package.json", "server.json", "src", "packages/tooldrawer/src/skills.mjs", "packages/tooldrawer/src/skills.generated.json");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Provide the generated UI bundle stub only when html.generated.js is not present yet.
+  const htmlGen = join(root, "src/worker/html.generated.js");
+  if (!existsSync(htmlGen)) {
+    writeFileSync(htmlGen, 'export const UI_HASH = "test"; export const DIRECTORY_HASH = "test"; export const UI_HTML_JSON = "\\"\\""; export const DIRECTORY_HTML_JSON = "\\"\\"";\n');
+  }
+  cpSync(join(repo, "src/tools/search-model.generated.js"), join(root, "src/tools/search-model.generated.js"));
+  const before = snapshot(root);
+
+  const tools = [
+    ["first-note", "First Note", "Clean one note into TXT."],
+    ["second-note", "Second Note", "Format another note into TXT."],
+    ["third-note", "Third Note", "Tidy a third note into TXT."],
+    ["fourth-note", "Fourth Note", "Polish a fourth note into TXT."],
+    ["fifth-note", "Fifth Note", "Tighten a fifth note into TXT."],
+    ["sixth-note", "Sixth Note", "Proofread a sixth note into TXT."],
+  ];
+
+  const inspectMcp = () => {
+    const mcp = read(root, "src/worker/mcp.js");
+    const setMatch = mcp.match(/const TEXT_CAPABLE_TOOL_IDS = new Set\(([^)]*)\);/);
+    assert.ok(setMatch, "TEXT_CAPABLE_TOOL_IDS declaration should exist");
+    const items = setMatch[1].trim() ? JSON.parse(setMatch[1].trim()) : [];
+    const descMatch = mcp.match(/const OPEN_TOOL_TEXT_DESCRIPTION =\n\s*("(?:\\.|[^"\\])*");/);
+    assert.ok(descMatch, "OPEN_TOOL_TEXT_DESCRIPTION should exist");
+    const desc = JSON.parse(descMatch[1]);
+    return { set: new Set(items), desc };
+  };
+
+  for (const [idx, [id, title, does]] of tools.entries()) {
+    const res = run(root, [id, "--title", title, "--does", does, "--text"]);
+    assert.equal(res.status, 0, res.out);
+    const n = idx + 1;
+    const { set, desc } = inspectMcp();
+    assert.equal(set.size, n, `Set must contain all ${n} --text tools`);
+    for (let j = 0; j < n; j++) assert.ok(set.has(tools[j][0]), `Set missing ${tools[j][0]} at N=${n}`);
+    assert.ok(desc.length >= 30 && desc.length <= 240, `OPEN_TOOL_TEXT_DESCRIPTION at N=${n} is ${desc.length} chars (>240): ${desc}`);
+    assert.doesNotMatch(desc, /[—–]/);
+
+    // At 3 sequential --text tools, import src/worker/mcp.js directly to prove no module-load TypeError.
+    if (n === 3) {
+      const mod = await import(join(root, "src/worker/mcp.js") + `?n=${n}`);
+      assert.ok(mod.SERVER_INFO?.name === "tooldrawer");
+    }
+  }
+
+  // Remove all 6 in mixed order and verify exact byte-for-byte restoration.
+  for (const i of [2, 0, 5, 1, 4, 3]) {
+    const rmRes = run(root, [tools[i][0], "--remove"]);
+    assert.equal(rmRes.status, 0, rmRes.out);
+    const { desc } = inspectMcp();
+    assert.ok(desc.length <= 240, `description stays <= 240 during remove (${desc.length})`);
+  }
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("assertUnused checks every edited target and prevents silent duplicates", (t) => {
+  const root = copyRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = "ghost-entry";
+  const snake = "ghost_entry";
+
+  const examplesPath = join(root, "src/tools/examples.js");
+  writeFileSync(
+    examplesPath,
+    read(root, "src/tools/examples.js").replace(
+      "export async function examples(id, ctx) {\n",
+      `export async function examples(id, ctx) {\n  if (id === "${id}") return [new File(["sample"], "Example.txt", { type: "text/plain" })];\n`,
+    ),
+  );
+  const schemaPath = join(root, "src/worker/event-schema.js");
+  writeFileSync(
+    schemaPath,
+    read(root, "src/worker/event-schema.js").replace("  check: [\n", `  check: [\n    "${snake}_results",\n`),
+  );
+  const before = snapshot(root);
+
+  const res = run(root, [id, "--title", "Ghost Entry", "--does", "Read a file into TXT."]);
+  assert.equal(res.status, 1, res.out);
+  assert.match(res.out, /already used in src\/tools\/examples\.js|already used in src\/worker\/event-schema\.js/);
+  assert.equal(existsSync(join(root, `src/tools/${id}.js`)), false);
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("partial or truncated panel files, interrupted generates and hand-edited shared files stay recoverable", (t) => {
+  // 1) Truncated or 0-byte src/tools/<id>.js: no raw SyntaxError, recoverable via --remove --force.
+  const root1 = copyRepo();
+  t.after(() => rmSync(root1, { recursive: true, force: true }));
+  const before1 = snapshot(root1);
+  assert.equal(run(root1, ["half-tool", "--title", "Half Tool", "--does", "Summarize a note into TXT."]).status, 0);
+
+  writeFileSync(join(root1, "src/tools/half-tool.js"), "");
+  assert.notEqual(run(root1, ["half-tool", "--title", "Half Tool", "--does", "Summarize a note into TXT."]).status, 0);
+  const rmZeroPlain = run(root1, ["half-tool", "--remove"]);
+  assert.equal(rmZeroPlain.status, 1);
+  assert.doesNotMatch(rmZeroPlain.stderr, /SyntaxError/);
+
+  writeFileSync(
+    join(root1, "src/tools/half-tool.js"),
+    "// Generated by scripts/new-tool.mjs. Keep the next line until the tool ships: --remove reads it.\n// new-tool options: {\"id\":\"half-tool\"",
+  );
+  const rmTruncPlain = run(root1, ["half-tool", "--remove"]);
+  assert.equal(rmTruncPlain.status, 1);
+  assert.doesNotMatch(rmTruncPlain.stderr, /SyntaxError/);
+
+  const rmTruncForce = run(root1, ["half-tool", "--remove", "--force"]);
+  assert.equal(rmTruncForce.status, 0, rmTruncForce.out);
+  assert.equal(existsSync(join(root1, "src/tools/half-tool.js")), false);
+  assert.deepEqual(snapshot(root1), before1);
+
+  // 2) Interrupted generate (files written, shared files untouched): resumes cleanly AND removes cleanly without --force.
+  const root2 = copyRepo();
+  t.after(() => rmSync(root2, { recursive: true, force: true }));
+  const before2 = snapshot(root2);
+  const cutArgs = ["cut-midway", "--title", "Cut Midway", "--does", "Read a file into TXT."];
+  assert.equal(run(root2, cutArgs).status, 0);
+  for (const [f, content] of Object.entries(before2)) writeFileSync(join(root2, f), content);
+
+  const resumed = run(root2, cutArgs);
+  assert.equal(resumed.status, 0, resumed.out);
+  assert.match(resumed.out, /Resuming "cut-midway"/);
+  assert.equal(read(root2, "src/tools/drawers.js").split('"cut-midway"').length - 1, 2); // DOWNLOAD_SIZE + drawer entry
+
+  // Simulate another interrupted state and confirm plain --remove works without --force.
+  for (const [f, content] of Object.entries(before2)) writeFileSync(join(root2, f), content);
+  const rmPlain = run(root2, ["cut-midway", "--remove"]);
+  assert.equal(rmPlain.status, 0, rmPlain.out);
+  assert.equal(existsSync(join(root2, "src/tools/cut-midway.js")), false);
+  assert.deepEqual(snapshot(root2), before2);
+
+  // 3) Hand-edited shared entry (src/guides.js): neither --remove nor --remove --force orphans the panel.
+  const root3 = copyRepo();
+  t.after(() => rmSync(root3, { recursive: true, force: true }));
+  assert.equal(run(root3, ["edited-guide", "--title", "Edited Guide", "--does", "Clean a file into TXT."]).status, 0);
+  const guidesPath = join(root3, "src/guides.js");
+  writeFileSync(guidesPath, read(root3, "src/guides.js").replace("TXT placeholder result", "Cleaned Markdown notes"));
+  const beforeHand = snapshot(root3);
+
+  const rmHand = run(root3, ["edited-guide", "--remove"]);
+  assert.equal(rmHand.status, 1);
+  assert.equal(existsSync(join(root3, "src/tools/edited-guide.js")), true);
+  assert.deepEqual(snapshot(root3), beforeHand);
+
+  const rmHandForce = run(root3, ["edited-guide", "--remove", "--force"]);
+  assert.equal(rmHandForce.status, 1);
+  assert.match(rmHandForce.out, /modified by hand/);
+  assert.equal(existsSync(join(root3, "src/tools/edited-guide.js")), true, "Panel must stay intact rather than leaving a dangling guide");
+  assert.deepEqual(snapshot(root3), beforeHand);
 });

@@ -395,7 +395,7 @@ export async function identifySpeakers({
       write += chunk.length;
     }
     return {
-      durationSec: Number((totalSamples / SAMPLE_RATE).toFixed(3)),
+      durationSec: totalSamples / SAMPLE_RATE,
       flatProbs: flat,
     };
   });

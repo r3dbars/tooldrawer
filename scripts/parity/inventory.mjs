@@ -28,7 +28,7 @@ export const SURFACES = Object.freeze(["web", "panel", "directory", "cli", "loca
 export const EDITION_SURFACES = Object.freeze({ [ENDPOINTS[0]]: "panel", [ENDPOINTS[1]]: "directory" });
 
 // The tool names the package's stdio server registers, read from its source.
-export function localMcpNames(source = readFileSync(ROOT + "packages/tooldrawer/src/mcp-server.mjs", "utf8")) {
+export function localMcpNames(source = ["mcp-server", "mcp-file-tools"].map(name => readFileSync(ROOT + "packages/tooldrawer/src/" + name + ".mjs", "utf8")).join("\n")) {
   return [...source.matchAll(/server\.registerTool\(\s*"([a-z_]+)"/g)].map(m => m[1]);
 }
 

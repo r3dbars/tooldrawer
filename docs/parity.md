@@ -31,11 +31,18 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-Seven of the eight tools run on all five surfaces (Add Captions runs on the three browser surfaces). The website's Image Upscaler makes 4× with a larger model and the other four surfaces make 3×, so only those four are compared. Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
+Image Upscaler runs on all five surfaces. The website makes a 4× PNG and the other four surfaces make 3× PNGs. Each must match its own [released reference](#checking-the-photo-tools). Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that names each of them: in `surfaces` to compare it, or in `leftOut` with the reason it cannot give the same result. `tests/parity.test.mjs` fails when one is missing, so a tool that gains a surface needs a case before `npm run check` passes.
 
-Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. The runner builds the inputs at run time (`scripts/parity/inputs.mjs`) except for one fixed synthetic PNG.
+Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. The runner builds the inputs at run time (`scripts/parity/inputs.mjs`) except for one fixed synthetic PNG and pinned saved audio inputs kept outside Git.
+
+For Remove Background Music, use the saved `remove-music-44k.wav` from the five-second parity probe. [The input loader](../scripts/parity/inputs.mjs) checks its length, SHA-256 and stereo 44.1 kHz PCM format before copying it unchanged. It searches `TOOLDRAWER_PARITY_MEDIA_DIR` first, then `TOOLDRAWER_BENCH_MEDIA_DIR`. A missing or changed recording stops the run.
+
+```sh
+export TOOLDRAWER_PARITY_MEDIA_DIR="$HOME/tooldrawer-lab/next-dec24/4/probe/in"
+QA_PORT=9371 npm run loop:slot -- run --owner parity-audio -- npm run parity -- --port 9371 --tools remove-music --no-scores
+```
 
 There are two sets of cases:
 
@@ -128,3 +135,11 @@ On December 21, 2026, on 15 synthesized recordings whose sentence times are know
 Parity is one of the release's required checks (`requiredChecks()` in `scripts/loop/release-scores.mjs`). The candidate needs all three totals from one clean, full run. `npm run score:candidate` runs parity when those totals are missing. Filtered runs and `--compare-only` store totals under `parity.partial` for diagnosis. The run totals (`pairs_matched`, `pairs_mismatched`, `pairs_failed`) are gated, so a pair that stops matching fails the release; the per-tool `parity.<tool>` records stay in history for `npm run score -- compare`.
 
 `npm run score:seed` has a `parity` part that runs the commit's own `npm run parity -- --port <port>`. A commit from before parity has no `scripts/parity/run.mjs`: the seed leaves the part out without failing, and the gate then shows the candidate's parity keys as new, not missing. `tests/release-candidate.test.mjs` covers seeding. `tests/release-scores.test.mjs` verifies that a mismatch in the candidate's first parity run still fails.
+
+## Failed comparisons
+
+Before scratch cleanup, fresh runs save failed cases in `~/.local/share/tooldrawer-loop/parity-failures/`. Each numbered directory holds one case with its input, saved results, default exports, metadata and [offline replay instructions](output-audit.md#reopen-a-failed-comparison). If a surface run fails without an identified case, the runner attempts to preserve the selected cases. A comparison exception preserves the case being read and still throws.
+
+Only known built-in fixtures are archived automatically. Use `--retain-external` only with permission to retain outside media and its derivatives. The pinned Remove Background Music fixture requires this opt-in. As before, `--keep` explicitly keeps **all** scratch media including outside inputs until the port is reused. `--compare-only` does not create archives.
+
+Eight slots hold at most 96 MiB each, including the manifest. The runner logs missing or oversized files and warns when full. It never evicts earlier evidence. Ask the storage owner to move reviewed slots before another run. Successful runs clean up as usual.

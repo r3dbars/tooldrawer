@@ -8,6 +8,8 @@ export const CLIP_STD = Object.freeze([0.26862954, 0.26130258, 0.27577711]);
 export const CLIP_MAX_LEN = 77;
 export const CLIP_BOS_ID = 49406;
 export const CLIP_EOS_ID = 49407;
+export const DEFAULT_TOP = 5;
+export const AUDIO_RMS_RATE = 16000;
 
 function buildByteEncoder() {
   const bs = [];
@@ -224,6 +226,59 @@ export function clampFps(fps) {
   return Math.max(0.1, Math.min(2.0, v));
 }
 
+/**
+ * Computes the canonical frame-sampling timestamps (in seconds) for a video window.
+ * Shared across browser and CLI/MCP so every surface samples the same frame centers.
+ */
+export function sampleTimestamps(durationSec, fps, { startSec = 0, endSec } = {}) {
+  const start = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
+  const rawEnd = Number.isFinite(endSec) && endSec > start ? endSec : Number(durationSec);
+  const end = Number.isFinite(durationSec) && durationSec > 0 ? Math.min(durationSec, rawEnd) : rawEnd;
+  const windowDur = end - start;
+  if (!(Number.isFinite(windowDur) && windowDur > 0)) return [];
+  const rate = clampFps(fps);
+  const step = 1 / rate;
+  const out = [];
+  for (let idx = 0; ; idx++) {
+    const t = start + (idx + 0.5) * step;
+    if (t >= end - 0.05) break;
+    out.push(round2(t));
+  }
+  if (!out.length) out.push(round2(start + windowDur * 0.5));
+  return out;
+}
+
+/** Half-window in seconds around each frame timestamp for audio RMS calculation. */
+export function audioRmsHalfWindow(stepSec) {
+  const step = Number(stepSec);
+  return Math.max(0.25, (Number.isFinite(step) && step > 0 ? step : 1) * 0.5);
+}
+
+/**
+ * Maps frame timestamps to `[startSample, endSample)` audio RMS windows at `sampleRate`,
+ * relative to `offsetSec` (0 for full-file decode, `startSec` for trimmed streams).
+ */
+export function audioRmsSampleWindows(timestamps, stepSec, sampleRate = AUDIO_RMS_RATE, { offsetSec = 0, maxSamples = Infinity } = {}) {
+  if (!Array.isArray(timestamps) || !timestamps.length) return [];
+  const half = audioRmsHalfWindow(stepSec);
+  const rate = Number(sampleRate) > 0 ? Number(sampleRate) : AUDIO_RMS_RATE;
+  const offset = Number.isFinite(offsetSec) ? offsetSec : 0;
+  const cap = Number.isFinite(maxSamples) ? Math.max(0, Math.floor(maxSamples)) : Infinity;
+  return timestamps.map((t) => {
+    const rel = Number(t) - offset;
+    const s0 = Math.max(0, Math.min(cap, Math.floor((rel - half) * rate)));
+    const s1 = Math.max(s0, Math.min(cap, Math.ceil((rel + half) * rate)));
+    return [s0, s1];
+  });
+}
+
+/** Default temporal diversity spacing between ranked highlight moments. */
+export function defaultHighlightMinGap(durationSec) {
+  const dur = Number(durationSec);
+  if (!Number.isFinite(dur) || dur <= 0) return 8;
+  return dur < 24 ? Math.max(2.5, dur / 4) : Math.max(8, dur * 0.05);
+}
+
 function round2(n) {
   return Math.round(n * 100) / 100;
 }
@@ -262,7 +317,7 @@ export function rankQueryMoments(
   frames,
   queryEmbed,
   {
-    top = 5,
+    top = DEFAULT_TOP,
     padSec = 2,
     minScore = 0.16,
     durationSec,
@@ -274,7 +329,7 @@ export function rankQueryMoments(
   } = {},
 ) {
   if (!Array.isArray(frames) || !frames.length || !queryEmbed?.length) return [];
-  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || 5)));
+  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || DEFAULT_TOP)));
   const pad = Math.max(0, Number.isFinite(padSec) ? padSec : 2);
   const threshold = Number.isFinite(minScore) ? minScore : 0.16;
   const resolvedStep = Number.isFinite(stepSec) && stepSec > 0
@@ -406,9 +461,11 @@ export function rankQueryMoments(
   });
 }
 
-function zScores(values) {
+const VIS_FLAT_FLOOR = 0.04;
+
+function zScoreStats(values, minSd = 0) {
   const n = values.length;
-  if (!n) return [];
+  if (!n) return { sd: 0, z: [] };
   let mean = 0;
   for (let i = 0; i < n; i++) mean += values[i];
   mean /= n;
@@ -418,8 +475,9 @@ function zScores(values) {
     variance += d * d;
   }
   const sd = Math.sqrt(variance / n);
-  if (!(sd > 1e-9)) return new Array(n).fill(0);
-  return values.map((v) => (v - mean) / sd);
+  const denom = Math.max(sd, minSd);
+  if (!(denom > 1e-9)) return { sd, z: new Array(n).fill(0) };
+  return { sd, z: values.map((v) => (v - mean) / denom) };
 }
 
 function median(values) {
@@ -433,12 +491,12 @@ function median(values) {
  * Discovers highlight moments automatically by combining rolling-window visual
  * novelty (`zNov`), adjacent semantic scene jump (`zJump`), and audio RMS energy
  * (`zAudio`), gated against silent/flat intro & outro edges and filtered with
- * temporal diversity NMS (`minGapSec = Math.max(8, durationSec * 0.05)`).
+ * temporal diversity NMS (`defaultHighlightMinGap(durationSec)`).
  */
 export function rankHighlightMoments(
   frames,
   {
-    top = 5,
+    top = DEFAULT_TOP,
     padSec = 2,
     durationSec,
     mode = "auto",
@@ -447,7 +505,7 @@ export function rankHighlightMoments(
   } = {},
 ) {
   if (!Array.isArray(frames) || !frames.length) return [];
-  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || 5)));
+  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || DEFAULT_TOP)));
   const pad = Math.max(0, Number.isFinite(padSec) ? padSec : 2);
 
   const valid = [];
@@ -514,12 +572,19 @@ export function rankHighlightMoments(
   const hasAudioSignal = valid.some((v) => v.audioRms !== null && v.audioRms > 1e-6);
   const audioMedian = hasAudioSignal ? median(audioVals.filter((v) => v > 0)) : 0;
 
-  const zNov = zScores(visNov);
-  const zJump = zScores(visJump);
-  const zAudio = hasAudioSignal ? zScores(audioVals) : new Array(n).fill(0);
+  // Regularize visual cosine-distance z-scores by VIS_FLAT_FLOOR so near-static
+  // clips (e.g. single-frame Zoom interviews where visual SD is below the
+  // quantized embedding noise floor) cannot inflate sub-noise jitter into
+  // high-confidence visual reveals.
+  const novStats = zScoreStats(visNov, VIS_FLAT_FLOOR);
+  const jumpStats = zScoreStats(visJump, VIS_FLAT_FLOOR);
+  const zNov = novStats.z;
+  const zJump = jumpStats.z;
+  const zAudio = hasAudioSignal ? zScoreStats(audioVals).z : new Array(n).fill(0);
 
   // Determine whether audio has meaningful variance.
   const useAudio = hasAudioSignal && zAudio.some((z) => Math.abs(z) > 1e-4);
+  const visReliability = Math.min(1, Math.max(novStats.sd, jumpStats.sd) / VIS_FLAT_FLOOR);
 
   const edgeSec = dur * 0.05;
   const candidates = [];
@@ -530,9 +595,9 @@ export function rankHighlightMoments(
     const prevJump = visJump[i];
     const nextJump = i + 1 < n ? 1 - cosineSim(valid[i].emb, valid[i + 1].emb) : 0;
     const isFlatAtEdge =
-      Math.max(prevJump, nextJump) < 0.04 ||
-      (t >= dur - edgeSec && nextJump < 0.04) ||
-      (t <= edgeSec && prevJump < 0.04);
+      Math.max(prevJump, nextJump) < VIS_FLAT_FLOOR ||
+      (t >= dur - edgeSec && nextJump < VIS_FLAT_FLOOR) ||
+      (t <= edgeSec && prevJump < VIS_FLAT_FLOOR);
     const isSilentEdge = useAudio
       ? (audioVals[i] <= audioMedian * 0.25 || zAudio[i] < -0.5)
       : false;
@@ -551,9 +616,15 @@ export function rankHighlightMoments(
     if (mode === "visual") {
       score = 0.6 * posNov + 0.4 * posJump;
     } else if (mode === "energy" && useAudio) {
-      score = 0.25 * posNov + 0.2 * posJump + 0.55 * posAudio;
+      const wNov = 0.25 * visReliability;
+      const wJump = 0.2 * visReliability;
+      const wAudio = 1 - wNov - wJump;
+      score = wNov * posNov + wJump * posJump + wAudio * posAudio;
     } else if (useAudio) {
-      score = 0.45 * posNov + 0.3 * posJump + 0.25 * posAudio;
+      const wNov = 0.45 * visReliability;
+      const wJump = 0.3 * visReliability;
+      const wAudio = 1 - wNov - wJump;
+      score = wNov * posNov + wJump * posJump + wAudio * posAudio;
     } else {
       score = 0.6 * posNov + 0.4 * posJump;
     }
@@ -589,7 +660,7 @@ export function rankHighlightMoments(
 
   pool.sort((a, b) => b.score - a.score || a.t - b.t);
 
-  const gap = Number.isFinite(minGapSec) && minGapSec >= 0 ? minGapSec : Math.max(8, dur * 0.05);
+  const gap = Number.isFinite(minGapSec) && minGapSec >= 0 ? minGapSec : defaultHighlightMinGap(dur);
   const picked = [];
   for (const c of pool) {
     if (picked.every((p) => Math.abs(p.t - c.t) >= gap - 1e-6)) {
