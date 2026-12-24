@@ -276,16 +276,20 @@ test("captions mode validates timings as invalid_input and supports cachedTiming
   globalThis.fetch = async () => new Response(new Uint8Array([0, 1, 2, 3]));
   globalThis.FontFace = class { async load() { return this; } };
   globalThis.document = { fonts: { add() {} } };
+  const painted = [];
   const fakeCtx = canvas => ({
     canvas,
     save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, drawImage() {},
-    beginPath() {}, roundRect() {}, fill() {}, strokeText() {}, fillText() {},
+    beginPath() {}, roundRect() {}, fill() {}, strokeText() {}, fillText(text) { painted.push([text, canvas.readback]); },
     measureText: text => ({ width: text.length * 8 }),
     getImageData: () => ({ data: new Uint8ClampedArray(canvas.width * canvas.height * 4) }),
   });
   globalThis.OffscreenCanvas = class {
     constructor(width, height) { this.width = width; this.height = height; }
-    getContext() { return fakeCtx(this); }
+    getContext(type, options) {
+      this.readback = options?.willReadFrequently;
+      return fakeCtx(this);
+    }
   };
 
   // Valid cachedTimings skips the speech worker and marks analysisCached: true.
@@ -299,6 +303,8 @@ test("captions mode validates timings as invalid_input and supports cachedTiming
   assert.equal(cached.height, 32);
   assert.equal(cached.wordCount, 2);
   assert.deepEqual(cached.words, cachedWords);
+  assert.deepEqual([...new Set(painted.map(([text]) => text))], ["GOOD", "MORNING"]);
+  assert.ok(painted.every(([, readback]) => readback), "draw every word on the readback canvas");
 
   // Out-of-range cachedTimings is treated as a cache miss and falls back to recognition.
   script = worker => worker.onmessage({ data: { result: { words: cachedWords } } });
