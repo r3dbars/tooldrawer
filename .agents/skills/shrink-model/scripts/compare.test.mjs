@@ -11,6 +11,22 @@ import { split, lockSelection } from "./sweep.mjs";
 import { finish, metrics } from "./evaluate.mjs";
 import { select } from "./judge.mjs";
 
+const CLEANUP = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
+
+function findPython3() {
+  const candidates = process.platform === "win32"
+    ? [["py", ["-3"]], ["python", []], ["python3", []]]
+    : [["python3", []], ["python", []]];
+  for (const [cmd, prefix] of candidates) {
+    const probe = spawnSync(cmd, [...prefix, "-c", "import sys; print(sys.version_info[0])"], {
+      encoding: "utf8",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    });
+    if (!probe.error && probe.status === 0 && (probe.stdout ?? "").trim() === "3") return { cmd, prefix };
+  }
+  return null;
+}
+
 test("HF owner and revision must match the manifest", () => {
   const model = "https://huggingface.co/onnx-community/ormbg-ONNX";
   const { revision, name, asset } = identify({ model });
@@ -24,7 +40,7 @@ test("HF owner and revision must match the manifest", () => {
 
 test("standalone screening fails closed and cannot certify a device", t => {
   const dir = mkdtempSync(join(tmpdir(), "shrink-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, CLEANUP));
   const local = join(dir, "data");
   const request = join(dir, "request.json");
   const bytes = Buffer.alloc(8192, 17);
@@ -62,7 +78,7 @@ test("rejects reencoded confirmation overlap", async t => {
   const { createRequire } = await import("node:module");
   const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.json", import.meta.url))("sharp");
   const dir = mkdtempSync(join(tmpdir(), "split-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, CLEANUP));
   const files = ["red", "blue", "red"].map((_, i) => join(dir, i + ".png"));
   for (const [i,path] of files.entries()) {
     await sharp({ create: { width: 20, height: 20, channels: 3, background: i === 1 ? "blue" : "red" } })
@@ -74,7 +90,15 @@ test("rejects reencoded confirmation overlap", async t => {
 test("sweep and direct builder require separate permission", async () => {
   const { sweep } = await import("./sweep.mjs");
   await assert.rejects(sweep({ sweep: true }), /opt-in/);
-  assert.match(spawnSync("python3", [join(import.meta.dirname, "build.py")], { encoding: "utf8" }).stderr, /opt-in/);
+  const py = findPython3();
+  assert.ok(py, "Python 3 interpreter is required to verify build.py opt-in guard");
+  const result = spawnSync(py.cmd, [...py.prefix, "-B", join(import.meta.dirname, "build.py")], {
+    encoding: "utf8",
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+  });
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr ?? "", /opt-in/);
 });
 
 test("parity and correctness are separate", () => {
@@ -120,7 +144,7 @@ test("target ranking never hides a lost expected detail", () => {
 
 test("confirmation cannot switch to the runner-up after selection", t => {
   const dir = mkdtempSync(join(tmpdir(), "locked-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, CLEANUP));
   const researchShortlist = ["gptq", "mixed"];
   const candidates = researchShortlist.map(variant => ({ variant, outputs: [{}], sha256: "model", packedSha256: "transfer" }));
   const report = { candidates, groundTruth: { researchShortlist } };
