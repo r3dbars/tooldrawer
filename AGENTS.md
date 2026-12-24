@@ -2,9 +2,9 @@
 
 ToolDrawer gives people and their agents a library of small AI tools that run on their own devices. Each tool does one job. The agent chooses how to combine tools for the outcome the person wants. Skills capture combinations worth repeating. Start any new tool with the [new tool playbook](docs/new-tool-playbook.md).
 
-## Public forks
+## Public development
 
-If you cloned the public repository or a fork of it, start with [Contributing](CONTRIBUTING.md). Branch from public `main` in your fork. The `dev` branch, development pushes and release steps below apply only to the private maintainer checkout.
+Use [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer). Read [Contributing](CONTRIBUTING.md) before opening a pull request. Base changes on `dev`. The released site tracks `main`. Everything pushed here is public. Keep private experiments, personal data and earlier private history out of this repository.
 
 ## How we build
 
@@ -54,8 +54,7 @@ When delegating product work, include the user outcome and these guide paths in 
 - "Commit", "push", "save" and "show me" refer to development only. Push experiments to `origin/dev`. Keep previews local unless Justin requests a shared preview.
 - Production requires Justin's explicit request to release or go live. Use `npm run release` on a clean, pushed `dev` that contains `origin/main`, and use its exact command for the approved commit. Recheck if the candidate changed. Do not deploy with raw Wrangler or push directly to main. Publishing `tooldrawer` to npm or an MCP registry is also a production release.
 - After publishing, verify the public site and report the release tag and remaining test gaps, including signed-in hosts (`npm run verify:connectors -- --status`). Keep the local checkout on `dev`.
-- The development remote is the private `r3dbars/tooldrawer-dev`. The public `r3dbars/tooldrawer` is a release mirror with its own history. Never add it as a remote here or push this history, a branch or a tag to it. Update it only when Justin asks, following [the mirror steps](docs/distribution.md#github).
-- Keep model execution local, except for Pro tools (below). Preserve the no-account flow and avoid adding hosted infrastructure without discussing it with Justin.
+- Use a GitHub no-reply address. Never attach the old private repository as a remote, merge its history or push its tags. Transfer outstanding patches as reviewed diffs only. Follow [distribution](docs/distribution.md#github) for release approvals.
 
 ## Pro: hosted large models
 
