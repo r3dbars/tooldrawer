@@ -63,7 +63,7 @@ test("/tools SSR preserves direct links, hides JS-only controls in noscript, and
   assert.deepEqual(cards.map((m) => m[2]), siteTools.map((t) => t.id));
   assert.match(html, /<noscript><style>\.dir-controls\{display:none!important\}<\/style><\/noscript>/);
   assert.match(html, /id="dirSearch"/);
-  assert.match(html, /data-dir-cat="all"/);
+  assert.equal(html.includes('data-dir-cat="all"'), siteTools.length >= 25);
   const lazyCount = (html.match(/loading="lazy"/g) || []).length;
   assert.equal(lazyCount, Math.max(0, siteTools.length - 8));
 });

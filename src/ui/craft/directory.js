@@ -19,7 +19,7 @@ export function installDirectory() {
   const totalEl = document.getElementById("dirTotal");
   const moreEl = document.getElementById("dirMore");
   const moreBtn = moreEl?.querySelector("[data-dir-show-all]");
-  if (!grid || !search || !catsEl) return;
+  if (!grid || !search) return;
 
   const cards = [...grid.querySelectorAll("a.tool")];
   const catalog = cards.map((el, index) => ({
@@ -30,7 +30,7 @@ export function installDirectory() {
     category: categoryId(el.dataset.category),
     index,
   }));
-  const catButtons = [...catsEl.querySelectorAll("button[data-dir-cat]")];
+  const catButtons = catsEl ? [...catsEl.querySelectorAll("button[data-dir-cat]")] : [];
   const baseCounts = new Map(categoriesFor(catalog).map((c) => [c.id, c.count]));
 
   let activeCat = "all";
@@ -273,7 +273,7 @@ export function installDirectory() {
     render();
   });
 
-  catsEl.addEventListener("click", (e) => {
+  catsEl?.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-dir-cat]");
     if (!btn) return;
     if (btn.dataset.dirCat !== activeCat) {
@@ -284,7 +284,7 @@ export function installDirectory() {
     }
   });
 
-  catsEl.addEventListener("keydown", (e) => {
+  catsEl?.addEventListener("keydown", (e) => {
     const btn = e.target.closest("button[data-dir-cat]");
     if (!btn || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     e.preventDefault();

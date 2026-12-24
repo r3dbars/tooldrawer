@@ -30,15 +30,19 @@ test("@craft All tools supports job-first search, category filters and keyboard 
   await expect(search).toHaveValue("");
   await expect(visible).toHaveCount(Object.keys(websiteApps).length);
 
-  // Category chips filter and support roving arrow-key navigation.
-  const allChip = page.locator('[data-dir-cat="all"]');
-  await allChip.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.locator('[data-dir-cat="audio"]')).toBeFocused();
-  await expect(page.locator('[data-dir-cat="audio"]')).toHaveAttribute("aria-pressed", "true");
-  await page.locator('[data-dir-cat="images"]').click();
-  await expect(visible).toHaveCount(2);
-  await allChip.click();
+  if (Object.keys(websiteApps).length < 25) {
+    await expect(page.locator("#dirCats")).toHaveCount(0);
+  } else {
+    // Category chips filter and support roving arrow-key navigation.
+    const allChip = page.locator('[data-dir-cat="all"]');
+    await allChip.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('[data-dir-cat="audio"]')).toBeFocused();
+    await expect(page.locator('[data-dir-cat="audio"]')).toHaveAttribute("aria-pressed", "true");
+    await page.locator('[data-dir-cat="images"]').click();
+    await expect(visible).toHaveCount(await cards.evaluateAll(rows => rows.filter(row => row.dataset.category.toLowerCase() === "images").length));
+    await allChip.click();
+  }
 
   // ArrowDown from search moves directly into the grid and Enter follows the native link.
   await search.fill("remove hiss");

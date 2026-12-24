@@ -42,7 +42,7 @@ ${toolPrefetch()}<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2)
 <button type="button" class="dir-clear" id="dirClear" aria-label="Clear search" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
 <kbd class="dir-kbd" aria-hidden="true">/</kbd>
 </div>
-<div class="dir-cats" id="dirCats" role="group" aria-label="Filter by category">${categoryChips}</div>
+${siteTools.length >= 25 ? `<div class="dir-cats" id="dirCats" role="group" aria-label="Filter by category">${categoryChips}</div>` : ""}
 </div>
 <div class="dir-note" id="dirNote" hidden></div>
 <p class="sr-only" id="dirStatus" role="status"></p>
