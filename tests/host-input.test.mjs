@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { connectHost } from "../src/ui/host-input.js";
 import { startMetrics, offerPanelMetrics, begin, opened, bindCall } from "../src/ui/metrics.js";
+import { createTranscribeTool } from "../src/tools/transcribe.js";
+import { createVoiceHarness } from "./voice-harness.mjs";
+import { read } from "./helpers.mjs";
 
 const CALL_A = "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e";
 const CALL_B = "1a2b3c4d-5e6f-4a7b-9c8d-7e6f5a4b3c2d";
@@ -80,7 +83,8 @@ test("a delayed launch cannot stop a recording", t => {
   app.onhostcontextchanged({ toolInfo: { tool: { name: "read_aloud" } } });
   app.ontoolresult({ structuredContent: { tab: "voice", text: "Old script" } });
   assert.equal(state.activeTab, "transcribe");
-  assert.match(notices.at(-1), /recording/);
+  assert.equal(notices.at(-1), read("src/ui/app.js").match(/finishFirst = "(.+)"/)?.[1],
+    "Use the words of finishFirst in app.js, which clears the notice by its text when the recording is over.");
   assert.deepEqual(inputs, []);
 });
 
@@ -323,8 +327,8 @@ test("chat panel forwards unhandled file drops to the active drawer without doub
   const dropped = [];
   state.activeTab = "cutout";
   state.mountedTools.set("cutout", {
-    acceptFiles(files, sample, pasted, again, via) {
-      dropped.push({ names: files.map(f => f.name), sample, pasted, again, via });
+    acceptFiles(files, options) {
+      dropped.push({ names: files.map(f => f.name), ...options });
     },
   });
   const file = { name: "pet.png", size: 1200 };
@@ -340,7 +344,7 @@ test("chat panel forwards unhandled file drops to the active drawer without doub
   // Unhandled drop outside .studio is forwarded to the active tool.
   const first = fireDrop(false);
   assert.equal(first.defaultPrevented, true);
-  assert.deepEqual(dropped, [{ names: ["pet.png"], sample: false, pasted: false, again: false, via: "drop" }]);
+  assert.deepEqual(dropped, [{ names: ["pet.png"], via: "drop" }]);
 
   // A drop already handled by .studio (defaultPrevented) is not forwarded twice.
   fireDrop(true);
@@ -351,6 +355,26 @@ test("chat panel forwards unhandled file drops to the active drawer without doub
   const behindDialog = fireDrop(false);
   assert.equal(behindDialog.defaultPrevented, true);
   assert.equal(dropped.length, 1);
+});
+
+// The real panel, so a member the shell does not know by name fails here.
+test("a recording dropped anywhere on the Speech to Text chat panel is taken", t => {
+  const { state } = simulate(t), page = window;
+  const { appEl, cleanup } = createVoiceHarness(t, { chat: true });
+  const container = document.createElement("main");
+  // The voice page's stand-in elements miss two methods this panel calls.
+  Object.assign(Object.getPrototypeOf(container), { after() {}, pause() {} });
+  const panel = createTranscribeTool({ container, appEl, isStandalone: () => false });
+  state.activeTab = "transcribe";
+  state.mountedTools.set("transcribe", panel);
+  page.dispatchEvent(Object.assign(new Event("drop", { cancelable: true }), {
+    dataTransfer: { types: ["Files"], files: [new File([new Uint8Array(1000)], "talk.mp3", { type: "audio/mpeg" })] },
+  }));
+  const reading = panel.modelBusy;
+  panel.dispose();
+  state.mountedTools.delete("transcribe");
+  cleanup();
+  assert.equal(reading, true, "the panel is reading the recording");
 });
 
 test("a repeated input cannot consume the current result's call reference", t => {

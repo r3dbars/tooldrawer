@@ -1,33 +1,18 @@
 import { el, line, button, encodePng, outputName, save, scrollSafe } from "./controls.js";
 import { cutoutOnGpu, infer } from "./inference.js";
+import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
+import { limitedDevice } from "./device.js";
 import { control, reportError } from "../ui/metrics.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
 
-// Telemetry helpers. Each failure is reported once with the original error, and
-// callers that catch an error thrown here can skip it with alreadyReported().
-const reportedErrors = new WeakSet();
-// The drawer and the workflow runner skip errors marked with this symbol.
-const REPORTED = Symbol.for("td.reported");
-export function alreadyReported(err) {
-  return !!err && typeof err === "object" && (reportedErrors.has(err) || !!err[REPORTED]);
-}
-// Mark an error as reported here and for the drawer, so it is never sent twice.
-export function markReported(err) {
-  try {
-    if (err && typeof err === "object") {
-      reportedErrors.add(err);
-      if (!err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true });
-    }
-  } catch {}
-  return err;
-}
 // Report `err` at `stage` unless it was already reported. `thrown` is the
 // product error that carries on to the caller when `err` only describes it.
 export function reportOnce(stage, err, data, thrown = err) {
   try {
-    if (alreadyReported(thrown) || alreadyReported(err)) return;
+    if (wasReported(thrown) || wasReported(err)) return;
     markReported(thrown);
     markReported(err);
-    const quiet = err?.name === "AbortError" || thrown?.name === "AbortError" || err?.name === "RenderingCancelledException";
+    const quiet = err?.name === "AbortError" || thrown?.name === "AbortError";
     if (!quiet) reportError(stage, err, data);
   } catch {}
 }
@@ -165,9 +150,8 @@ function isHeicOrAvif(source, bytes) {
   return /^image\/(heic|heif|avif)/i.test(source?.type || "") || /\.(heic|heif|avif)$/i.test(source?.name || "");
 }
 
-function mobileDevice(n = globalThis.navigator) {
-  return !!n && (/Android|iPhone|iPad|iPod/.test(n.userAgent || "") || n.maxTouchPoints > 1 || n.deviceMemory < 8);
-}
+// Image Upscaler's limit in words, for both of its messages.
+export const UPSCALE_LIMIT = `up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total`;
 
 // Check a photo's size from its header first, so an oversized image is turned
 // away before it is decoded into memory. Decoding checks again afterwards.
@@ -190,12 +174,12 @@ async function precheck(source, validateSize, maxPixels) {
   // header did not expose dimensions, reject large HEIC/AVIF or huge
   // unknown-header files before decoding them into mobile RAM.
   if (maxPixels > 0 && maxPixels <= 1e6 && source?.size > 0) {
-    const mobile = mobileDevice();
+    const limited = limitedDevice();
     const heicAvif = isHeicOrAvif(source, bytes);
-    const limit = heicAvif ? (mobile ? 1e6 : 2e6) : mobile ? 2e6 : Infinity;
+    const limit = heicAvif ? (limited ? 1e6 : 2e6) : limited ? 2e6 : Infinity;
     if (source.size > limit) {
       throw Object.assign(
-        new Error("This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG or WebP (up to 1,024 px per side and 600,000 pixels total)."),
+        new Error(`This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG or WebP (${UPSCALE_LIMIT}).`),
         { code: "too_large" },
       );
     }
@@ -281,50 +265,35 @@ async function refuseCutOff(source) {
 // `apart` draws on a canvas that is not part of the page and stays out of GPU
 // memory. When a driver or the browser restarts the GPU, it keeps its picture
 // and every canvas element is cleared.
-export async function raster(source, opaque = false, validateSize, { maxSide = 3200, maxPixels, apart } = {}) {
+export async function raster(source, validateSize, { maxSide = 3200, maxPixels, apart } = {}) {
   if (!source) {
     const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
     reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
     throw e;
   }
-  const pdf = typeof source.getViewport === "function";
-  if (!pdf) {
-    await precheck(source, validateSize, maxPixels);
-    await refuseCutOff(source);
-  }
+  await precheck(source, validateSize, maxPixels);
+  await refuseCutOff(source);
   const canvas = apart ? new OffscreenCanvas(1, 1) : el("canvas");
-  const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
+  const image = await decodePhoto(source);
   try {
     const width = image?.naturalWidth ?? image?.width;
     const height = image?.naturalHeight ?? image?.height;
     if (!(width > 0 && height > 0)) {
-      const e = new Error("This page or image has no usable dimensions.");
+      const e = new Error("This image has no usable dimensions.");
       reportOnce("input_decode", fault("bad_format"), {}, e);
       throw e;
     }
     validateSize?.(width, height);
-    const scale = Math.min(pdf ? 2 : 1, maxSide / Math.max(width, height));
+    const scale = Math.min(1, maxSide / Math.max(width, height));
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
     const c = canvas.getContext("2d", apart && { willReadFrequently: true });
     if (!c) {
-      const e = new Error("Could not allocate image memory. Try a smaller image or PDF.");
+      const e = new Error("Could not allocate image memory. Try a smaller image.");
       reportOnce("input_decode", fault("out_of_memory"), {}, e);
       throw e;
     }
-    if (pdf)
-      await source.render({ canvasContext: c, viewport: source.getViewport({ scale }) }).promise.catch((e) => {
-        reportOnce("input_decode", e);
-        throw e;
-      });
-    else {
-      // Match the white page used in Redact, but preserve alpha for Cutout.
-      if (opaque) {
-        c.fillStyle = "#fff";
-        c.fillRect(0, 0, canvas.width, canvas.height);
-      }
-      c.drawImage(image, 0, 0, canvas.width, canvas.height);
-    }
+    c.drawImage(image, 0, 0, canvas.width, canvas.height);
     return canvas;
   } catch (error) {
     release(canvas);
@@ -417,21 +386,24 @@ async function flatten(pic, color) {
     release(canvas);
   }
 }
-// The upscaler takes at most 1,024 px on the long side and 600,000 pixels.
+// The upscaler takes at most MAX_UPSCALE_SIDE and MAX_UPSCALE_PIXELS.
 // A larger cutout would be shrunk before upscaling, so the result could come
-// out smaller than the cutout itself: offer the handoff only up to 1,024 px.
+// out smaller than the cutout itself: offer the handoff only up to that side.
 // Within that, report the exact size it is resized to before the person taps.
 export function upscaleOffer(width, height) {
-  if (!(width > 0 && height > 0) || Math.max(width, height) > 1024) return null;
-  const scale = Math.min(1, Math.sqrt(600000 / (width * height)));
+  if (!(width > 0 && height > 0) || Math.max(width, height) > MAX_UPSCALE_SIDE) return null;
+  const scale = Math.min(1, Math.sqrt(MAX_UPSCALE_PIXELS / (width * height)));
   return { scale, w: Math.max(1, Math.floor(width * scale)), h: Math.max(1, Math.floor(height * scale)) };
 }
+
+// The command menu (../ui/craft/actions.js) finds the button by these words.
+export const colorSaveLabel = color => `Save with ${color} background`;
 
 export async function cutout(ctx, file) {
   // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
   // largest canvas Safari allows.
   let source;
-  let original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
+  let original = await raster(file, (w, h) => (source = { w, h }), { maxSide: 4096 });
   if (ctx.signal.aborted) {
     release(original);
     ctx.signal.throwIfAborted();
@@ -446,7 +418,7 @@ export async function cutout(ctx, file) {
     throw e;
   });
   // Read the file again, for when a GPU restart cleared the canvas with the photo.
-  const reread = () => raster(file, false, undefined, { maxSide: 4096, apart: true });
+  const reread = () => raster(file, undefined, { maxSide: 4096, apart: true });
   if (pixels) {
     before = original;
     ctx.cleanup(() => release(before));
@@ -473,7 +445,7 @@ export async function cutout(ctx, file) {
     }
     // Chat sandboxes can block blob: images even after successful inference.
     // Decode the PNG directly, and reuse these pixels for colored exports.
-    pic = await raster(blob, false, undefined, { maxSide: 4096 });
+    pic = await raster(blob, undefined, { maxSide: 4096 });
     subject = solid(pic);
   }
   ctx.cleanup(() => release(pic));
@@ -498,7 +470,7 @@ export async function cutout(ctx, file) {
     loading = true;
     try {
       if (!before) {
-        before = await raster(input, false, undefined, { maxSide: 4096 });
+        before = await raster(input, undefined, { maxSide: 4096 });
         ctx.cleanup(() => release(before));
         restore(before, reread);
       }
@@ -585,7 +557,7 @@ export async function cutout(ctx, file) {
     stage.style.background = color;
     stage.style.border = index === 1 ? "1px solid var(--line, #e2ddd5)" : "1px solid transparent";
     exportButton.hidden = !color;
-    if (color) exportButton.textContent = "Save with " + (index === 1 ? "white" : "dark") + " background";
+    if (color) exportButton.textContent = colorSaveLabel(index === 1 ? "white" : "dark");
     feedback.textContent = "";
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
   }
@@ -642,7 +614,7 @@ export async function cutout(ctx, file) {
   });
   // A GPU restart clears every canvas on the page without an error. Draw from
   // the PNG while the picture is gone, and put it back once the browser can.
-  const saved = async () => raster(await encoded(), false, undefined, { maxSide: 4096, apart: true });
+  const saved = async () => raster(await encoded(), undefined, { maxSide: 4096, apart: true });
   const picture = async () => !subject || solid(pic) ? pic : saved();
   function restore(canvas, source) {
     canvas.addEventListener("contextrestored", async () => {

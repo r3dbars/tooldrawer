@@ -2,10 +2,12 @@
 // the whole file in memory, so a long recording works on a small machine.
 import {
   Input, BlobSource, MP4, QTFF, MATROSKA, WEBM, AudioSampleSink, VideoSampleSink, EncodedPacketSink, AudioSample, AudioSampleSource,
-  VideoSample, VideoSampleSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget, canEncodeAudio, canEncodeVideo,
+  VideoSample, VideoSampleSource, Output, Mp4OutputFormat, WebMOutputFormat, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { keptLength, tidyRanges } from "./cuts.js";
 import { checkWhole } from "./cut-short.js";
+import { scratchFolder } from "./scratch.js";
+import { VIDEO_FOLDER } from "./support.js";
 
 // FADE hides the click at each join. JITTER is how far a timestamp may stray
 // from the sample count before it means a real gap. Over a cut shorter than
@@ -49,7 +51,7 @@ export async function openVideo(file) {
   }
 }
 
-function planesOf(sample) {
+export function planesOf(sample) {
   return Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
     const plane = new Float32Array(sample.numberOfFrames);
     sample.copyTo(plane, { planeIndex, format: "f32-planar" });
@@ -63,7 +65,7 @@ function monoOf(sample) {
 }
 // Surround sound keeps its center channel, which is where the voice usually is.
 // Order: left, right, center, bass, then the surrounds. Four channels have no center.
-function mixTo(channels, planes) {
+export function mixTo(channels, planes) {
   if (planes.length === channels) return planes;
   if (planes.length < channels) return [planes[0], planes[0]];
   if (channels === 1) return [planes[0].map((_, i) => planes.reduce((sum, plane) => sum + plane[i], 0) / planes.length)];
@@ -78,7 +80,7 @@ function mixTo(channels, planes) {
 // Decoded sound carrying the file's own clock. Browsers may close small gaps in
 // AAC, which adds up to seconds of drift over a long recording. Each packet
 // decodes to one block, so take the time from the packet.
-async function* timedSamples(track, from, to) {
+export async function* timedSamples(track, from, to) {
   const samples = new AudioSampleSink(track).samples(from, to);
   if (await track.getCodec() !== "aac") {
     yield* samples;
@@ -226,72 +228,10 @@ async function saveFormat(video, { rate, channels }) {
     return { mp4: false, video: codec, audio: "opus", bitrate, ...drawn && { picture: { force: true } }, ...soundAt(48000) };
   throw plain("This browser cannot save video. Use Chrome on a computer.", "not_supported");
 }
-const soundRate = channels => channels > 1 ? 192e3 : 128e3;
+export const soundRate = channels => channels > 1 ? 192e3 : 128e3;
 
-// ---- Where the new file is written ----
-// A file in the browser's private storage, so a long export never sits in
-// memory. Each has its own name and a lock this page holds while the file is
-// still wanted. Whatever a closed or crashed page left behind has no lock.
-const FOLDER = "edited-videos", DAY = 864e5, holds = new Map();
-const folder = async create => (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER, { create });
-const lockName = name => FOLDER + "/" + name;
-const hold = name => new Promise(ready => {
-  if (!navigator.locks) return ready();
-  navigator.locks.request(lockName(name), () => {
-    ready();
-    return new Promise(free => holds.set(name, free));
-  }).catch(ready);
-});
-
-// With the `scratch` name of a finished export, deletes that file: call it once
-// the video is no longer needed. Without one, deletes what other visits left.
-export async function clearSaved(name) {
-  try {
-    const place = await folder(false);
-    if (name) {
-      holds.get(name)?.();
-      holds.delete(name);
-      return await place.removeEntry(name);
-    }
-    for await (const [old, handle] of place.entries()) {
-      // Exports take the lock before creating their unique file. Query after
-      // seeing the entry so a concurrent save in another tab is protected.
-      const wanted = navigator.locks
-        ? (await navigator.locks.query()).held.some(lock => lock.name === lockName(old))
-        : Date.now() - (await handle.getFile()).lastModified < DAY;
-      if (!wanted) await place.removeEntry(old).catch(() => {});
-    }
-  } catch { /* No storage here, or nothing in it. */ }
-}
-
-// A download may still be reading the file on pagehide. Let the browser
-// release locks at unload and the next visit sweep any leftover exports.
-async function scratch() {
-  let name;
-  try {
-    const place = await folder(true);
-    name = crypto.randomUUID();
-    await hold(name);
-    const handle = await place.getFileHandle(name, { create: true }), writer = await handle.createWritable();
-    return {
-      name,
-      target: new StreamTarget(new WritableStream({
-        write: chunk => writer.write({ type: "write", data: chunk.data, position: chunk.position }),
-        close: () => writer.close(),
-        abort: () => writer.abort().catch(() => {}),
-      }), { chunked: true }),
-      result: async type => new Blob([await handle.getFile()], { type }),
-      async discard() {
-        await writer.abort().catch(() => {});
-        await clearSaved(name);
-      },
-    };
-  } catch {
-    if (name) await clearSaved(name);
-    const target = new BufferTarget();
-    return { name: null, target, result: async type => new Blob([target.buffer], { type }), async discard() {} };
-  }
-}
+const files = scratchFolder(VIDEO_FOLDER);
+export const clearSaved = files.clear;
 
 // Reopens the finished file. A save only counts if it holds both tracks at the
 // length the cuts add up to.
@@ -346,7 +286,7 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
     const ranges = tidyRanges(kept, length), total = keptLength(ranges), runs = planReads(ranges);
     if (!ranges.length) throw plain("Nothing is left to save. Put some words back.", "empty_input");
     await clearSaved();
-    store = await scratch();
+    store = await files.create();
     stop.signal.throwIfAborted();
     output = new Output({ format: format.mp4 ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(), target: store.target });
     // An overlay sees the upright picture, including the source rotation and flip.

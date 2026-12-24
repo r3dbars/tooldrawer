@@ -76,6 +76,7 @@ function fakeRelease({ fail, release = sha, remoteMain = "b".repeat(40) } = {}) 
     run: (...args) => {
       const step = args.slice(0, 2).join(" ");
       steps.push(step);
+      if (step === "wrangler deploy") assert.equal(process.env.TOOLDRAWER_DEPLOY, "release", "the deploy guard would refuse this");
       if (fail === step) throw Error("Command failed: " + step);
       if (args[1] === "push" && args[3] === sha + ":refs/heads/main") main = sha;
     },
@@ -102,6 +103,25 @@ for (const [name, options] of [
     /Main and tags were not changed\..*\n  wrangler rollback --message "Roll back ToolDrawer aaaaaaa"/s);
   if (name === "deploy") await assert.rejects(publishRelease(sha, tag, io), /Only if it shows ToolDrawer a{40} as current/);
   assert.ok(!steps.some(step => step.startsWith("git")), steps.join());
+});
+
+test("a tag that cannot be pushed says that the release is done, and its scores are kept", async () => {
+  const { io } = fakeRelease(), run = io.run, recorded = [];
+  io.run = (...args) => { run(...args); if (args[3]?.startsWith("refs/tags/")) throw Error("no network"); };
+  io.recordPublished = commit => recorded.push(commit);
+  await assert.rejects(publishRelease(sha, tag, io), /no network\nThe release itself is done.*\n  git push origin refs\/tags\/live-20260101-aaaaaaa/s);
+  assert.deepEqual(recorded, [sha]);
+});
+
+test("a release stopped while it waits for the site names the rollback", async t => {
+  const { steps, io } = fakeRelease({ release: "old" }), said = [];
+  t.mock.method(console, "error", line => said.push(line));
+  t.mock.method(process, "exit", code => { throw Error("exit " + code); });
+  io.delay = async () => { process.emit("SIGINT", "SIGINT"); };
+  await assert.rejects(publishRelease(sha, tag, io), /exit 1/);
+  assert.match(said.join(), /Stopped by SIGINT\..*wrangler rollback/s);
+  assert.deepEqual(steps, ["npm view", "wrangler deploy"]);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.removeAllListeners(signal);
 });
 
 test("release deploys nothing when remote main moved since the check", async () => {

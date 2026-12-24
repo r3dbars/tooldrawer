@@ -28,7 +28,6 @@ const FILL = { check: fillGate("check"), discovery: fillGate("discovery"), "disc
 export function requirements({ metrics = TOOL_METRICS, shipped = SHIPPED, release = [] } = {}) {
   const out = [];
   for (const [tool, entry] of Object.entries(metrics)) {
-    if (entry.same) continue;
     for (const task of entry.tasks ?? []) {
       const check = "bench." + task, fill = fillBench(task);
       if (!shipped[task]) { out.push({ id: check + " (no shipped adapter)", check, tool, metric: "completed", fill }); continue; }

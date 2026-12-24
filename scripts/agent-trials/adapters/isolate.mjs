@@ -1,10 +1,10 @@
-// Isolation helpers for agent CLIs that have no write sandbox of their own (opencode, Cursor).
+// Isolation helpers for agent CLIs that trials run without a write sandbox of their own (Claude, opencode, Cursor).
 //
 // sandboxed() wraps a command in macOS sandbox-exec with a profile that allows everything
 // except file writes, and allows writes only under the folders given: the scratch work folder,
 // the throwaway home and the shared model cache. Child processes (the agent's shell, the local
-// MCP server) inherit the profile. On other systems it returns the command unchanged and says
-// so in `sandbox`, so the trial summary never claims a sandbox that did not run.
+// MCP server) inherit the profile. Other systems have no such command, so there the agent runs
+// without a limit.
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SKILL_FILE } from "./common.mjs";
@@ -33,11 +33,11 @@ export function sandboxAvailable() {
 
 // command: { cmd, args, env, model }. writable: folders the agent may write. home holds the profile.
 export function sandboxed(command, { writable, home }) {
-  if (!sandboxAvailable()) return { ...command, sandbox: "none" };
+  if (!sandboxAvailable()) return command;
   for (const p of writable) if (p) mkdirSync(p, { recursive: true });
   const file = join(home, "write-sandbox.sb");
   writeFileSync(file, sandboxProfile(writable));
-  return { ...command, cmd: SANDBOX_EXEC, args: ["-f", file, command.cmd, ...command.args], sandbox: "sandbox-exec" };
+  return { ...command, cmd: SANDBOX_EXEC, args: ["-f", file, command.cmd, ...command.args] };
 }
 
 // Cursor's CLI setup: the agent skill as project instructions in the work folder's AGENTS.md.

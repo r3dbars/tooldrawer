@@ -109,7 +109,7 @@ let bridge;
 function host({ mounted = ["voice", "transcribe", "cutout"] } = {}) {
   bridge?.app.onteardown?.();
   const app = Object.assign(new EventTarget(), { connect: () => new Promise(() => {}), getHostContext: () => ({}) });
-  const state = { mountedTools: new Map(), activeTab: "voice" };
+  const state = { mountedTools: new Map(), activeTab: "voice", panelRevision: 0 };
   for (const id of mounted) state.mountedTools.set(id, { applyInput() {}, changes: 0 });
   const setActiveTab = id => {
     state.activeTab = id;
@@ -205,6 +205,16 @@ test("edited: a late copy of the result after a local edit stays unlinked", asyn
   app.ontoolinput({ arguments: { text, voice: "af_heart" } });
   state.mountedTools.get("voice").changes++;
   app.ontoolresult(result);
+  const row = await run("voice");
+  assert.equal(row.call_link, "edited");
+});
+
+test("edited: the panel refused the script to keep what the person typed", async () => {
+  const { app, state } = host();
+  state.mountedTools.get("voice").applyInput = () => false;
+  const text = SCRIPT + " not taken";
+  app.ontoolinput({ arguments: { text, voice: "af_heart" } });
+  app.ontoolresult(await call("read_aloud", { text }));
   const row = await run("voice");
   assert.equal(row.call_link, "edited");
 });

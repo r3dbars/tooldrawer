@@ -3,6 +3,7 @@ import { link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/p
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { BATCH } from "../src/catalog.mjs";
 import { planBatch } from "../src/core/batch-plan.mjs";
 
 describe("batch plan", () => {
@@ -38,13 +39,14 @@ describe("batch plan", () => {
     for (const [tool, input, ext] of [
       ["speak", "txt", ".wav"], ["transcribe", "wav", ".txt"], ["clean-audio", "wav", ".wav"],
       ["cutout", "png", ".png"], ["upscale", "png", ".png"], ["edit-video", "mp4", ".mp4"],
+      ["add-captions", "mp4", ".mp4"], ["reframe-video", "mp4", ".mp4"],
+      ["find-moments", "mp4", ".json"], ["identify-speakers", "wav", ".json"], ["remove-music", "wav", ".wav"],
     ]) {
       const [item] = await plan({ inputs: [files[input]], steps: [tool] });
       assert.equal(path.extname(last(item)), ext, tool);
       assert.equal(path.dirname(last(item)), outputDir);
     }
   });
-
   it("applies format to the last transcript and keeps earlier ones as text", async () => {
     const input = await add("talk.mp4");
     const [item] = await plan({ inputs: [input], steps: ["edit-video", "transcribe", "speak", "transcribe"], format: "srt" });
@@ -98,6 +100,20 @@ describe("batch plan", () => {
     await refuses({ ...scripts, keepPauses: true }, /edit-video/);
     await refuses({ ...videos, voice: "Emma" }, /speak/);
     await refuses({ ...scripts, solidBackground: true }, /cutout/);
+  });
+
+  it("never reuses a result made with another setting", async () => {
+    const samples = {
+      voice: ["a.txt", "speak", "Emma"], width: ["a.png", "upscale", 720], keepPauses: ["a.mp4", "edit-video", true],
+      solidBackground: ["a.png", "cutout", true], format: ["a.wav", "transcribe", "srt"],
+    };
+    const settings = Object.keys(BATCH.jsonSchema.input.properties).filter((name) => !["inputs", "steps", "outputDir", "offline"].includes(name));
+    assert.deepEqual(Object.keys(samples).sort(), settings.sort(), "Add a new setting to SETTINGS in core/batch-plan.mjs, and here.");
+    for (const [name, [file, tool, value]] of Object.entries(samples)) {
+      const job = { inputs: [await add(file)], steps: [tool] };
+      assert.notEqual(last((await plan({ ...job, [name]: value }))[0]), last((await plan(job))[0]), name);
+    }
+    await refuses({ inputs: [await add("a.txt")], steps: ["speak"], pitch: 2 }, /Unknown setting: pitch/);
   });
 
   it("keeps long names within file system limits", async () => {
@@ -154,5 +170,32 @@ describe("batch plan", () => {
     await refuses({ inputs: [wav], steps: ["transcribe"], outputDir: wav }, /Cannot save/);
     await refuses({ inputs: [path.join(media, "gone.wav")], steps: ["transcribe"] }, /not found/);
     await refuses({ inputs: [media], steps: ["cutout"] }, /No supported files/);
+  });
+
+  it("chains remove-music video outputs into reframe-video and add-captions while keeping wav for audio", async () => {
+    const mp4 = await add("clip.mp4");
+    const mov = await add("clip.mov");
+    const wav = await add("memo.wav");
+    const [videoChain] = await plan({ inputs: [mp4], steps: ["remove-music", "reframe-video", "add-captions"] });
+    assert.deepEqual(videoChain.steps.map((s) => [s.tool, path.extname(s.outputPath)]), [
+      ["remove-music", ".mp4"], ["reframe-video", ".mp4"], ["add-captions", ".mp4"],
+    ]);
+    const [movOnly] = await plan({ inputs: [mov], steps: ["remove-music"] });
+    assert.equal(path.extname(movOnly.steps[0].outputPath), ".mov");
+    const [audioOnly] = await plan({ inputs: [wav], steps: ["remove-music"] });
+    assert.equal(path.extname(audioOnly.steps[0].outputPath), ".wav");
+    await refuses({ inputs: [wav], steps: ["remove-music", "reframe-video"] }, /first step cannot open/);
+  });
+
+  it("supports format for identify-speakers as the final step", async () => {
+    const wav = await add("interview.wav");
+    for (const [format, ext, normalized] of [
+      ["json", ".json", "json"], ["srt", ".srt", "srt"], ["vtt", ".vtt", "vtt"], ["txt", ".txt", "txt"], ["text", ".txt", "txt"],
+    ]) {
+      const [item] = await plan({ inputs: [wav], steps: ["remove-music", "identify-speakers"], format });
+      assert.equal(path.extname(last(item)), ext, format);
+      assert.equal(item.steps.at(-1).format, normalized, format);
+    }
+    await refuses({ inputs: [wav], steps: ["identify-speakers"], format: "docx" }, /Unknown speaker format/);
   });
 });

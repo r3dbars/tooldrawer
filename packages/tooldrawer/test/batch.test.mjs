@@ -406,6 +406,28 @@ describe("files that are already there", () => {
     const now = await snapshot(folder);
     for (const [name, file] of originals) assert.deepEqual(now.get(name), file, `${name} is an original`);
   });
+  it("persists summary facts for find-moments, identify-speakers and remove-music in the manifest", async (t) => {
+    const box = await sandbox(t);
+    const clip = box.at("clips/episode.mp4");
+    await put(clip, "video");
+    const execute = async (step) => {
+      await put(step.outputPath, step.tool);
+      if (step.tool === "remove-music") return { tool: step.tool, path: step.outputPath, durationSec: 12, musicRemovedDb: 15.3, lowVoiceWarning: false };
+      if (step.tool === "identify-speakers") return { tool: step.tool, path: step.outputPath, durationSec: 12, speakerCount: 2, turnCount: 8 };
+      return { tool: step.tool, path: step.outputPath, matchCount: 3 };
+    };
+    const res = await runBatch({ inputs: [clip], steps: ["remove-music", "identify-speakers"], outputDir: box.outputDir, format: "srt", execute });
+    assertCounts(res, { total: 1, succeeded: 1, failed: 0, skipped: 0 });
+    const manifest = JSON.parse(await readFile(res.manifestPath, "utf8"));
+    const [rmOut, isOut] = manifest.items[0].outputs;
+    assert.deepEqual(rmOut.facts, { durationSec: 12, musicRemovedDb: 15.3, lowVoiceWarning: false });
+    assert.deepEqual(isOut.facts, { durationSec: 12, speakerCount: 2, turnCount: 8 });
+
+    const out2 = box.at("moments-out");
+    const res2 = await runBatch({ inputs: [clip], steps: ["find-moments"], outputDir: out2, execute });
+    const manifest2 = JSON.parse(await readFile(res2.manifestPath, "utf8"));
+    assert.deepEqual(manifest2.items[0].outputs[0].facts, { matchCount: 3 });
+  });
 });
 
 describe("a plan that cannot work", () => {

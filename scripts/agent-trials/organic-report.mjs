@@ -1,11 +1,15 @@
 // Private benchmark. Keep verbatim replies and human labels under dist, never in analytics.
+//
+//   node scripts/agent-trials/organic-report.mjs <run-name>   a run of organic.mjs
 import { readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { searchScope } from './search-scope.mjs';
-import { ROOT } from './adapters/common.mjs';
+import { guardArgs, refuse } from '../args.mjs';
+import { ROOT, RUN_NAME } from './adapters/common.mjs';
 
+guardArgs(null, import.meta);
 const run = process.argv[2];
-if (!/^[a-z0-9-]+$/.test(run || '')) throw Error('Pass the run name.');
+if (!RUN_NAME.test(run || '')) refuse('Name the run.', import.meta);
 const folder = join(ROOT, 'dist/organic', run);
 const tasks = JSON.parse(readFileSync(join(ROOT,'tests/organic-100.json')));
 const reviews = join(folder, 'reviews.json');

@@ -4,62 +4,29 @@
 //
 // --budgets checks each adapter against the shipped one for its task with the budgets in
 // scripts/loop/budgets.mjs (the proposed swap gates) and exits 1 when any fails.
-import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { loadBudgets, SWAP_MIN_GAIN } from "../loop/budgets.mjs";
-import { compareGroup, FAILING } from "../loop/score-cli.mjs";
-import { AUDIO_SCORECARD } from "./tasks/audio-refs.mjs";
+import { compareGroup, FAILING, median } from "../loop/score-cli.mjs";
+import { QUALITY } from "./scores.mjs";
 import { EDIT_VIDEO_SCORECARD } from "./tasks/edit-video-refs.mjs";
 import { REFRAME_VIDEO_SCORECARD } from "./tasks/reframe-video-refs.mjs";
+import { SHIPPED } from "./tool-metrics.mjs";
 
 // Tool quality tasks: one short summary per case, "case value / case value".
 const pct = v => (100 * v).toFixed(1) + "%";
 const TOOL_TASKS = {
   "add-captions": ["Word error rate and mean edge error", s => pct(s.wer) + " / " + Math.round(s.edgeMs) + " ms"],
-  caption: ["Word p95 ms", s => (s.p95Ms == null ? "—" : Math.round(s.p95Ms)) + " (match " + pct(s.matchRate) + ")"],
-  spreadsheet: ["Cell F1", s => pct(s.f1) + " (exact rows " + pct(s.exactRowRate) + ")"],
-  "missing-receipts": ["Field F1", s => pct(s.f1)],
-  "blur-faces": ["Faces covered", s => s.covered + "/" + s.faces + " (IoU " + s.iou.toFixed(2) + ")"],
-  "translate-subtitles": ["chrF", s => s.chrf.toFixed(1)],
   "transcribe-hard": ["WER", s => pct(s.rate)],
   "cutout-hard": ["IoU", s => s.iou.toFixed(3) + " (boundary F " + s.boundaryF.toFixed(2) + ")"],
   upscale: ["PSNR gain dB", s => s.gainDb.toFixed(2) + " (" + s.psnr.toFixed(1) + " dB)"],
-  "depth-pop": ["Near minus far depth", s => s.contrast.toFixed(3)],
-  trace: ["Line F", s => s.f.toFixed(2) + " (P " + s.precision.toFixed(2) + ", R " + s.recall.toFixed(2) + ")"],
-  "split-song": ["Mean stem SNR dB", s => s.stemDb.toFixed(2) + " (mix " + s.reconstructionDb.toFixed(2) + " dB)"],
-  "speaker-turns": ["Speaker accuracy", s => pct(s.accuracy) + " (" + s.turns + " turns)"],
-  "clean-contacts": ["Pair F1", s => pct(s.f1) + " (" + s.right + "/" + s.pairs + " right, " + s.made + "/" + s.needed + " merges)"],
-  "find-screenshot": ["Top 1", s => pct(s.wordsTop1) + " words, " + pct(s.relatedTop1) + " related"],
-  // Text tools (scripts/bench/text-quality.mjs).
-  compare: ["Change F1", s => pct(s.f1) + " (" + s.right + "/" + s.edits + " edits, " + s.falseChanges + " false)"],
-  "client-check": ["Names caught", s => s.caught + "/" + s.names + " (" + s.falseFlags + " false flags)"],
-  "private-copy": ["Replaced", s => pct(s.recall) + " (" + s.leaked + " leaked, consistency " + pct(s.consistency) + ")"],
-  "fit-thread": ["Excerpt recall", s => pct(s.recall) + " (precision " + pct(s.precision) + ")"],
-  cluster: ["ARI", s => s.ari.toFixed(2) + " (V " + s.vMeasure.toFixed(2) + ", " + s.groups + "/" + s.topics + " groups)"],
-  feedback: ["Quotes verbatim", s => pct(s.verbatim) + " (ARI " + s.ari.toFixed(2) + ", " + s.groups + "/" + s.topics + " themes)"],
-  "find-source": ["Top 1", s => pct(s.wordsTop1) + " words, " + pct(s.relatedTop1) + " related"],
-  // Image tools (scripts/bench/image-tasks.mjs).
-  erase: ["PSNR in marks dB", s => s.psnr.toFixed(1) + " (+" + s.gainDb.toFixed(1) + ", leak " + s.leak + ")"],
-  dumpling: ["Fields right", s => pct(s.fieldAccuracy) + " (eyes " + pct(s.eyeAccuracy) + ", mouth " + pct(s.mouthAccuracy) + ")"],
-  "product-photos": ["IoU", s => s.iou.toFixed(3) + (s.found ? " (offset " + s.offsetPx.toFixed(1) + " px, white " + pct(s.whiteShare) + ")" : " (no product)")],
-  attention: ["Peak on target", s => pct(s.hitRate) + " (NSS " + s.nss.toFixed(2) + ", AUC " + s.auc.toFixed(3) + ")"],
-  grab: ["IoU", s => s.iou.toFixed(3) + " (boundary F " + s.boundaryF.toFixed(2) + ")"],
-  whiteboard: ["Corner error px", s => s.cornerMeanPx.toFixed(1) + " (ink F " + s.inkF.toFixed(2) + ")"],
-  takes: ["Take F1", s => pct(s.f1) + " (" + s.right + "/" + s.takes + " takes)"],
-  "takes-camera": ["Thumbs-up frames found", s => pct(s.frameRecall) + " (take F1 " + pct(s.f1) + ")"],
-  "searchable-pdf": ["CER", s => pct(s.cer) + " (word boxes " + pct(s.wordHitRate) + ", pages " + (s.pagesOk ? "ok" : "wrong") + ")"],
-  "support-ticket": ["Field F1", s => pct(s.fieldF1) + " (errors P " + pct(s.errorPrecision) + " R " + pct(s.errorRecall) + ", masked " + pct(s.maskRecall) + ")"],
-  "compare-estimates": ["Left out F1", s => pct(s.leftF1) + " (P " + pct(s.leftPrecision) + " R " + pct(s.leftRecall) + ", items F1 " + pct(s.itemF1) + ")"],
-  handwriting: ["CER", s => pct(s.cer) + " (WER " + pct(s.wer) + ")"],
-  "fill-forms": ["Fields right", s => pct(s.fieldMatch) + " (reuse " + pct(s.reuseRecall) + ", untouched " + pct(s.untouched) + ")"],
-  charts: ["Box F1", s => pct(s.f1) + " (P " + pct(s.precision) + " R " + pct(s.recall) + ", IoU " + s.meanIoU.toFixed(2) + ")"],
-  redact: ["Spans hidden", s => s.hidden + "/" + s.spans + " (precision " + pct(s.wordPrecision) + ", legible " + s.legible + ")"],
-  ...AUDIO_SCORECARD,
   ...EDIT_VIDEO_SCORECARD,
   ...REFRAME_VIDEO_SCORECARD,
+  "find-moments": ["P@1 / P@3", s => pct(s.precisionAt1) + " / " + pct(s.precisionAt3)],
+  "identify-speakers": ["DER (250ms)", s => pct(s.der250ms) + " (err " + s.speakerCountError + ")"],
+  "remove-music": ["Vocal SI-SDR / suppression", s => s.vocalSisdrDb.toFixed(1) + " / " + s.musicSuppressionDb.toFixed(1) + " dB"],
 };
-const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr", ...Object.keys(TOOL_TASKS)]);
+const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", ...Object.keys(TOOL_TASKS)]);
 const BAD_ID_RE = /[|\r\n]/;
 const HEADER = [
   "| Task | Adapter | Cold bytes | First ms | Repeat ms | RSS Δ MiB | Quality |",
@@ -162,32 +129,22 @@ export function quality(row) {
     return out + "%";
   }
 
-  const isVoice = task === "voice";
+  // Voice.
   let edits = 0;
   let count = 0;
-  if (isVoice) {
-    for (let i = 0; i < len; i++) {
-      const s = scores[i];
-      if (!Object.hasOwn(s, "wer") || !isRecord(s.wer)) {
-        throw Error(`Missing Voice grading pass in ${ctx} scores[${i}]`);
-      }
-    }
-    for (let i = 0; i < len; i++) {
-      const item = scores[i].wer;
-      edits += scoreField(item, "edits", ctx, i, ".wer", 0, Infinity, true);
-      count += scoreField(item, "count", ctx, i, ".wer", 1, Infinity, true);
-      optionalField(item, "rate", ctx, i, ".wer", 0, Infinity, false);
-    }
-    return "Round-trip WER " + (100 * edits / count).toFixed(1) + "% (" + edits + "/" + count + ")";
-  }
-
   for (let i = 0; i < len; i++) {
-    const item = scores[i];
-    edits += scoreField(item, "edits", ctx, i, "", 0, Infinity, true);
-    count += scoreField(item, "count", ctx, i, "", 1, Infinity, true);
-    optionalField(item, "rate", ctx, i, "", 0, Infinity, false);
+    const s = scores[i];
+    if (!Object.hasOwn(s, "wer") || !isRecord(s.wer)) {
+      throw Error(`Missing Voice grading pass in ${ctx} scores[${i}]`);
+    }
   }
-  return "CER " + (100 * edits / count).toFixed(1) + "% (" + edits + "/" + count + ")";
+  for (let i = 0; i < len; i++) {
+    const item = scores[i].wer;
+    edits += scoreField(item, "edits", ctx, i, ".wer", 0, Infinity, true);
+    count += scoreField(item, "count", ctx, i, ".wer", 1, Infinity, true);
+    optionalField(item, "rate", ctx, i, ".wer", 0, Infinity, false);
+  }
+  return "Round-trip WER " + (100 * edits / count).toFixed(1) + "% (" + edits + "/" + count + ")";
 }
 
 function roundMetric(value, field, context, min = -Infinity) {
@@ -228,8 +185,6 @@ export function formatScorecard(report) {
   return lines.join("\n");
 }
 
-// The shipped adapter per task: the first id of each group in scripts/bench/run.mjs.
-export const SHIPPED = { voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise" };
 const COSTS = [["first_ms", "firstMs", "ms"], ["repeat_ms", "medianMs", "ms"], ["cold_bytes", "coldBytes", "bytes"], ["rss_delta_mib", "deltaMiB", "mib"]];
 const band = name => String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "case";
 
@@ -239,48 +194,61 @@ export function benchMetrics(row) {
   const { task, scores } = row, out = [];
   const add = (metric, value, unit, better) => out.push({ metric, value, unit, better });
   const pooled = items => items.reduce((a, s) => a + s.edits, 0) / items.reduce((a, s) => a + s.count, 0);
-  if (task === "voice") add("wer", pooled(scores.map(s => s.wer)), "ratio", "lower");
-  if (task === "ocr") add("cer", pooled(scores), "ratio", "lower");
-  if (task === "transcribe") for (const s of scores) add("wer_" + band(s.name), s.rate, "ratio", "lower");
-  if (task === "cleanup") for (const s of scores) add("aligned_gain_db_" + band(s.name), s.alignedGainDb, "db", "higher");
-  if (task === "cutout") {
+  if (task === "voice") {
+    add("wer", pooled(scores.map(s => s.wer)), "ratio", "lower");
+    // The worst clip: an average would hide it behind the clean ones.
+    add("clipped_ratio", Math.max(...scores.map((s, i) => scoreField(s, "clipped", "voice/" + row.id, i, "", 0, 1))), "ratio", "lower");
+  } else if (task === "transcribe") for (const s of scores) add("wer_" + band(s.name), s.rate, "ratio", "lower");
+  else if (task === "cleanup") for (const s of scores) add("aligned_gain_db_" + band(s.name), s.alignedGainDb, "db", "higher");
+  else if (task === "cutout") {
     add("iou", scores.reduce((a, s) => a + s.iou, 0) / scores.length, "ratio", "higher");
     add("alpha_mae", scores.reduce((a, s) => a + s.alphaMAE, 0) / scores.length, "ratio", "lower");
-  }
+  } else for (const { metric, value, unit, better } of QUALITY[task](scores)) add(metric, value, unit, better);
   for (const [metric, field, unit] of COSTS) add(metric, Number.isFinite(row[field]) ? row[field] : null, unit, "lower");
   return out;
 }
 
-const group = (task, m) => ({ key: `bench.${task}|${m.metric}`, check: "bench." + task, tool: null, metric: m.metric, unit: m.unit,
-  better: m.better, n: 1, values: m.value === null ? [] : [m.value], median: m.value, sigma: null, threshold: null, verdict: "info" });
+// One group per metric over an adapter's rows. A run with --repeat has several: their median counts.
+function adapterGroups(task, rows) {
+  const byMetric = Map.groupBy(rows.flatMap(benchMetrics), m => m.metric);
+  return new Map([...byMetric].map(([metric, list]) => {
+    const value = median(list.map(m => m.value).filter(v => v !== null));
+    return [metric, { key: `bench.${task}|${metric}`, check: "bench." + task, tool: null, metric, unit: list[0].unit,
+      better: list[0].better, n: list.length, values: value === null ? [] : [value], median: value, sigma: null, threshold: null, verdict: "info" }];
+  }));
+}
 
-// Check every row against the shipped adapter of its task. The shipped row is held to the
-// budget limits only. A candidate must also cut first time, repeat time or cold bytes by
-// SWAP_MIN_GAIN. Returns rows shaped like score compare rows, plus task and id.
+// What only a candidate must show: a shipped result to be judged by, and SWAP_MIN_GAIN off the
+// first time, repeat time or cold bytes.
+function candidateRow(base, head, shippedId) {
+  const row = { metric: "swap_gain", unit: "ratio", better: "higher", base: null, head: null, delta: null, tolerance: null };
+  if (!base) return { ...row, metric: "shipped_result", status: "missing", reason: `no ${shippedId} result to compare with: run the task without --candidates` };
+  const gains = COSTS.slice(0, 3).map(([metric]) => [base.get(metric).median, head.get(metric).median])
+    .filter(([x, y]) => x > 0 && y !== null).map(([x, y]) => (x - y) / x);
+  if (gains.length) row.head = Math.max(...gains);
+  return row.head >= SWAP_MIN_GAIN ? { ...row, status: "improved", reason: "" }
+    : { ...row, status: "regressed", reason: `needs ${SWAP_MIN_GAIN * 100}% lower first time, repeat time or cold bytes` };
+}
+
+// Check every adapter against the shipped one for its task. The shipped one is held to the budget
+// limits only. Every run of a task must cover the same cases: an average over fewer of them can
+// leave out the hard one. Returns rows shaped like score compare rows, plus task and id.
 export function checkBudgets(report, budgets, shipped = SHIPPED) {
   if (!isRecord(report) || !Array.isArray(report.results) || !report.results.length) throw Error("Invalid or empty benchmark results");
+  for (const row of report.results) if (!isRecord(row) || row.error) throw Error(`Benchmark row ${row?.id ?? "?"} failed or is invalid`);
   const rows = [];
-  for (const row of report.results) {
-    if (!isRecord(row) || row.error) throw Error(`Benchmark row ${row?.id ?? "?"} failed or is invalid`);
-    const base = report.results.find(r => r.task === row.task && r.id === shipped[row.task]);
-    const head = benchMetrics(row), baseMetrics = base ? benchMetrics(base) : head;
-    for (const m of head) {
-      const b = baseMetrics.find(x => x.metric === m.metric);
-      const r = compareGroup(b && group(row.task, b), group(row.task, m), budgets, null, "swap");
-      if (!FAILING.has(r.status) && base === row) r.reason = "";
-      if (!FAILING.has(r.status) && !base) r.reason = "no shipped row; limits only";
-      rows.push({ task: row.task, id: row.id, ...r });
-    }
-    if (base && base !== row) {
-      const gains = COSTS.slice(0, 3).map(([metric]) => {
-        const x = baseMetrics.find(m => m.metric === metric)?.value, y = head.find(m => m.metric === metric)?.value;
-        return x > 0 && y != null ? (x - y) / x : null;
-      });
-      const best = Math.max(...gains.filter(g => g !== null));
-      const ok = best >= SWAP_MIN_GAIN;
-      rows.push({ task: row.task, id: row.id, key: `bench.${row.task}|swap_gain`, metric: "swap_gain", unit: "ratio", better: "higher",
-        base: null, head: Number.isFinite(best) ? best : null, delta: null, tolerance: null, status: ok ? "improved" : "regressed",
-        reason: ok ? "" : `needs ${SWAP_MIN_GAIN * 100}% lower first time, repeat time or cold bytes` });
+  for (const [task, results] of Map.groupBy(report.results, r => r.task)) {
+    const adapters = new Map([...Map.groupBy(results, r => r.id)].map(([id, list]) => [id, adapterGroups(task, list)]));
+    const base = adapters.get(shipped[task]), cases = new Set(results.flatMap(r => r.scores.map(s => s.name)));
+    for (const [id, head] of adapters) {
+      for (const metric of new Set([...(base?.keys() ?? []), ...head.keys()])) {
+        const r = compareGroup(base?.get(metric), head.get(metric), budgets, null, "swap");
+        if (base === head && !FAILING.has(r.status)) r.reason = "";
+        rows.push({ task, id, ...r });
+      }
+      const gaps = [...cases].filter(name => results.some(r => r.id === id && !r.scores.some(s => s.name === name)));
+      if (gaps.length) rows.push({ task, id, metric: "cases", status: "missing", reason: `a run has no result for ${gaps.join(", ")}: run the task again` });
+      if (base !== head) rows.push({ task, id, ...candidateRow(base, head, shipped[task]) });
     }
   }
   return rows;
@@ -295,16 +263,9 @@ export function formatBudgets(rows) {
   return lines.join("\n");
 }
 
-function isMain() {
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-}
 
-if (isMain()) {
+if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const args = process.argv.slice(2);
   const budgetArg = args.find(a => a === "--budgets" || a.startsWith("--budgets="));
   const input = args.find(a => !a.startsWith("--")) ?? "dist/bench-" + (process.env.QA_PORT || 8978) + "/results.json";

@@ -74,14 +74,15 @@ test("landingHead carries the origin into its links and JSON-LD and escapes it",
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
       [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
       [origin + "/upscale", "Image Upscaler"], [origin + "/edit-video", "Remove Fillers & Pauses"], [origin + "/add-captions", "Add Captions"],
-      [origin + "/reframe-video", "Reframe Video"],
+      [origin + "/reframe-video", "Reframe Video"], [origin + "/find-moments", "Find Video Moments"],
+      [origin + "/identify-speakers", "Identify Speakers"], [origin + "/remove-music", "Remove Background Music"],
     ]);
   }
   const hostile = landingHead('https://a"><script>x');
   assert.ok(!hostile.includes('"><script>x'));
 });
 
-test("info page renderers preserve escaping, active nav, and bounded origin caching", () => {
+test("info page renderers preserve escaping, active nav and each origin's own address", () => {
   const special = `https://a&b"c<d>e'f\u2014g.example`;
   const escapedSpecial = "https://a&amp;b&quot;c&lt;d&gt;e&#39;f - g.example";
 
@@ -95,7 +96,6 @@ test("info page renderers preserve escaping, active nav, and bounded origin cach
 
   for (const [name, pathname, fn, hasActive] of cases) {
     const html = fn("https://tooldrawer.app");
-    assert.equal(fn("https://tooldrawer.app"), html, `${name} warm cache`);
     assert.ok(html.includes(`<link rel="canonical" href="https://tooldrawer.app${pathname}">`));
     assert.ok(html.includes(`<meta property="og:image" content="https://tooldrawer.app${shareImage}">`));
     if (hasActive) {
@@ -114,13 +114,7 @@ test("info page renderers preserve escaping, active nav, and bounded origin cach
     assert.ok(undefHtml.includes(`<link rel="canonical" href="undefined${pathname}">`), `${name} undefined canonical`);
     assert.ok(undefHtml.includes(`<meta property="og:image" content="${shareImage}">`), `${name} undefined og:image`);
 
-    // Roll over bounded 16-origin cache.
-    for (let i = 0; i < 22; i++) {
-      const origin = `https://${name}-${i}.example.test`;
-      const out = fn(origin);
-      assert.ok(out.includes(`<link rel="canonical" href="${origin}${pathname}">`));
-    }
-    assert.equal(fn("https://tooldrawer.app"), html, `${name} matches after eviction`);
+    assert.ok(fn("https://staging.example").includes(`<link rel="canonical" href="https://staging.example${pathname}">`));
   }
 
   const priv = renderPrivacyPage("https://staging.example");

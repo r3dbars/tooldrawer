@@ -50,6 +50,14 @@ test("higher-is-better and relative cost budgets", () => {
   assert.equal(rel(100, 80).status, "improved");
 });
 
+test("a timing that gets faster is judged by the same ratio as one that gets slower", () => {
+  const ms = (commit, value) => mk(commit, { check: "bench.mcp", metric: "p95_ms", unit: "ms", value });
+  const status = (b, h, rel) => compareScores([ms(BASE, b)], [ms(HEAD, h)], { budgets: [{ unit: "ms", rel, gate: "drift", why: "noisy" }] }).rows[0].status;
+  // Allowed up to three times the base, so a third of it is the same size of move.
+  assert.deepEqual([290, 310, 35, 32].map(h => status(100, h, 2)), ["unchanged", "regressed", "unchanged", "improved"]);
+  assert.equal(status(100, 0, 2), "unchanged", "no ratio to a time of zero");
+});
+
 test("repeats use the median and a spread-based tolerance", () => {
   const ms = (commit, values) => many(commit, values, { check: "bench.mcp", metric: "ready_ms", unit: "ms" });
   // Noisy repeats: medians 100 and 125, spread wide enough to call it noise (10% budget alone would not).
@@ -147,7 +155,6 @@ test("records that disagree on unit or direction are bad input", () => {
 
 test("budgets: first match wins, patterns, tolerance and validation", () => {
   assert.equal(budgetFor({ check: "bench.voice", metric: "wer", unit: "ratio" }).abs, 0.01);
-  assert.equal(budgetFor({ check: "bench.ocr", metric: "cer", unit: "ratio" }).abs, 0.005);
   assert.equal(budgetFor({ check: "bench.transcribe", metric: "wer_0db", unit: "ratio" }).abs, 0.01);
   assert.deepEqual(budgetFor({ check: "bench.cutout", metric: "alpha_mae", unit: "ratio" }).limits, [{ op: "<=", value: 0.03 }]);
   // Costs between commits come from measured noise; the 10% swap rule only in the swap scorecard.
@@ -155,7 +162,7 @@ test("budgets: first match wins, patterns, tolerance and validation", () => {
   assert.equal(budgetFor({ check: "bench.voice", metric: "first_ms", unit: "ms" }, BUDGETS, "swap").rel, 0.1);
   assert.equal(budgetFor({ check: "anything", metric: "x", unit: "count" }).gate, "default");
   assert.equal(budgetFor({ check: "x", metric: "y", unit: "z" }, [{ check: "q" }]), null);
-  assert.equal(budgetFor({ check: "bench.ocr", tool: "redact", metric: "cer" }, [{ tool: /^red/, abs: 2 }]).abs, 2);
+  assert.equal(budgetFor({ check: "bench.upscale", tool: "upscale", metric: "psnr_db" }, [{ tool: /^up/, abs: 2 }]).abs, 2);
   assert.equal(budgetFor({ check: "a.b", tool: null, metric: "m" }, [{ check: "a*b", tool: "-", abs: 3 }]).abs, 3);
   assert.equal(budgetTolerance({ abs: 0.01, rel: 0.1 }, 0.05), 0.01);
   assert.equal(budgetTolerance({ abs: 0.01, rel: 0.1 }, -5), 0.5);
@@ -255,19 +262,8 @@ test("resolveRef reports ambiguous prefixes", () => {
   assert.throws(() => resolveRef("abc1234", { dir, cwd: dir }), /Ambiguous/);
 });
 
-test("Blur Faces budget: more faces at under 100 ms a photo keeps; a lost face or a slow photo reverts", async () => {
-  const { budgetFor, BUDGETS } = await import("../scripts/loop/budgets.mjs");
-  const r = (metric, unit) => ({ check: "bench.blur-faces", tool: "blur-faces", metric, unit });
-  assert.equal(budgetFor(r("face_recall.group", "ratio"), BUDGETS).abs, 0);
-  assert.equal(budgetFor(r("iou.small-tilted", "ratio"), BUDGETS).abs, 0.01);
-  const ms = budgetFor(r("repeat_ms", "ms"), BUDGETS);
-  assert.deepEqual(ms.limits, [{ op: "<=", value: 100 }]);
-  // Other tools use the bench repeat-time budget measured from noise.
-  assert.equal(budgetFor({ check: "bench.cutout", tool: "cutout", metric: "repeat_ms", unit: "ms" }, BUDGETS).why, "Bench repeat run");
-});
-
-test("Clean Contacts timing uses measured bench noise at submillisecond and longer durations", () => {
-  const ms = (commit, metric, value, i) => score({ check: "bench.clean-contacts", tool: "clean-contacts", metric, unit: "ms", better: "lower",
+test("a task that runs in under a millisecond is held to the same measured noise as a longer one", () => {
+  const ms = (commit, metric, value, i) => score({ check: "bench.reframe-video", tool: "reframe-video", metric, unit: "ms", better: "lower",
     host: "ci-mac", value, git: { commit, dirty: false }, at: `2026-12-18T00:00:0${i}Z` });
   const pair = (metric, base, head) => compareScores([ms(BASE, metric, base, 0), ms(BASE, metric, base, 1)], [ms(HEAD, metric, head, 0), ms(HEAD, metric, head, 1)]).rows[0];
   // Seen in a real fixer run: 0.8 to 0.9 ms and 0.2 to 0.3 ms between two runs, both sides spread 0.
@@ -276,5 +272,5 @@ test("Clean Contacts timing uses measured bench noise at submillisecond and long
   assert.equal(pair("repeat_ms", 0.2, 0.5).status, "regressed");
   assert.equal(pair("repeat_ms", 20, 23).status, "unchanged");
   assert.equal(pair("repeat_ms", 20, 46).status, "regressed");
-  assert.equal(budgetFor({ check: "guard.bench.clean-contacts", metric: "repeat_ms", unit: "ms" }).abs, undefined);
+  assert.equal(budgetFor({ check: "guard.bench.reframe-video", metric: "repeat_ms", unit: "ms" }).abs, undefined);
 });

@@ -1,6 +1,7 @@
 import { test, expect, download } from "./fixture.mjs";
 import { capture } from "./capture-metrics.mjs";
-import { validEvent, forward } from "../../src/worker/observability.js";
+import { forward } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 const canary = "private-cedar-7319";
 

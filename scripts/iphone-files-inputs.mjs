@@ -6,7 +6,7 @@
 import { deflateSync } from "node:zlib";
 import { parseWav } from "./voice-wav.mjs";
 
-// A fixed fictional sentence for Speech to Text and the clean speech under Audio Enhancer's noise.
+// A fixed fictional sentence for Speech to Text and the clean speech under Clean Up Audio's noise.
 export const TRANSCRIBE_TEXT = "Marta packed seven blue lanterns into the wagon before the river fog rolled across the quiet meadow.";
 export const CLEAN_TEXT = "Please bring the copper kettle and two warm blankets to the cabin by the lake tonight.";
 
@@ -131,7 +131,7 @@ export function cutoutPicture(width = 641, height = 481) {
 }
 
 // A detailed picture at an odd size for the upscaler: color grades, rings, a fine checker,
-// thin diagonal strokes and soft dots, all at frequencies a 3x enlargement must keep.
+// thin diagonal strokes and soft dots, all at frequencies an enlargement must keep.
 export function detailPicture(width = 211, height = 157) {
   const rgba = new Uint8ClampedArray(width * height * 4), rand = rng(7);
   const dots = Array.from({ length: 14 }, () => [rand() * width, rand() * height, 4 + rand() * 10, rand() * 360]);

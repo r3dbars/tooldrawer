@@ -9,6 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { BATCH, LOCAL_TOOLS, findTool } from "../src/catalog.mjs";
+import { compositionFor } from "../src/core/composition.mjs";
 import { encodeWav } from "../src/shared/encode-wav.js";
 
 process.env.TOOLDRAWER_DIAGNOSTICS = "0";
@@ -21,18 +24,25 @@ const RESULTS = {
   cutout: { tool: "cutout", inputPath: "/in/photo.png", width: 100, height: 100, originalWidth: 100, originalHeight: 100, background: "transparent", transparentRatio: 0.4, trimmed: false, square: null, bytes: 4000, sha256: "d".repeat(64), cachedModel: true },
   "clean-audio": { tool: "clean-audio", inputPath: "/in/memo.wav", sampleRate: 48000, originalDurationSec: 3, durationSec: 3, shortenedPauses: false, pauseCuts: 0, removedSec: 0, inputRmsDb: -20, outputRmsDb: -22, bytes: 288044, sha256: "e".repeat(64) },
   "edit-video": { tool: "edit-video", inputPath: "/in/update.mp4", durationSec: 50, originalDurationSec: 60, fillerCuts: 4, pauseCuts: 3, removedSec: 10, held: 1, bytes: 900000, sha256: "f".repeat(64) },
+  "add-captions": { tool: "add-captions", inputPath: "/in/update.mp4", durationSec: 50, wordCount: 80, bytes: 910000, sha256: "8".repeat(64), words: [{ text: "hello", start: 0, end: 0.5 }], srt: "1\n00:00:00,000 --> 00:00:00,500\nhello\n" },
+  "reframe-video": { tool: "reframe-video", inputPath: "/in/talk.mp4", width: 1080, height: 1920, originalWidth: 1920, originalHeight: 1080, durationSec: 9000, shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0, scenes: Array.from({ length: 500 }, (_, i) => ({ scene: i + 1, start: i, end: i + 1, layout: "follow", speaker: "left", people: [{ id: "s0p1", side: "left", speaking: true }], why: "speaker" })), analysisCached: false, bytes: 900000, sha256: "9".repeat(64) },
+  "find-moments": { tool: "find-moments", inputPath: "/in/demo.mp4", mode: "query", query: "whiteboard", durationSec: 60, fps: 1, sampledFrames: 60, matchCount: 1, topScore: 0.42, moments: [{ rank: 1, start: 5, end: 12, peakSec: 8, score: 0.42, confidence: "high", reason: "visual match" }], indexCached: false, chapters: "00:00 Intro\n00:05 Whiteboard\n", bytes: 420, sha256: "7".repeat(64) },
+  "identify-speakers": { tool: "identify-speakers", inputPath: "/in/interview.wav", format: "json", durationSec: 120, speakerCount: 2, turnCount: 2, overlapCount: 0, speakers: [{ id: "speaker_1", label: "Host", speakingSec: 60, share: 0.5, turnCount: 1 }], transcriptAligned: false, turns: [{ speaker: "Host", start: 0, end: 60 }], bytes: 640, sha256: "6".repeat(64) },
+  "remove-music": { tool: "remove-music", inputPath: "/in/vlog.mp4", musicPath: null, stem: "voice", videoCopied: true, durationSec: 45, sampleRate: 44100, channels: 2, musicRemovedDb: 14.2, voiceRatio: 0.78, lowVoiceWarning: false, bytes: 820000, sha256: "5".repeat(64) },
 };
-const EXPORTS = { speak: "speak", transcribe: "transcribe", upscale: "upscale", cutout: "cutout", "clean-audio": "cleanAudio", "edit-video": "editVideo" };
 
 globalThis.standIn = (name, { outputPath }) =>
   name === "transcribe" ? { ...RESULTS[name], outputPath: outputPath ?? null } : { ...RESULTS[name], path: outputPath };
 registerHooks({
   load(url, context, next) {
     const name = /\/src\/tools\/([a-z-]+)\.mjs$/.exec(url)?.[1];
-    if (!Object.hasOwn(EXPORTS, name ?? "")) return next(url, context);
+    if (!Object.hasOwn(RESULTS, name ?? "")) return next(url, context);
+    const exported = name.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
     return {
       format: "module", shortCircuit: true,
-      source: `export const ${EXPORTS[name]} = async (options) => globalThis.standIn(${JSON.stringify(name)}, options);`,
+      source: `export const ${exported} = async (options) => globalThis.standIn(${JSON.stringify(name)}, options);
+        ${name === "edit-video" ? `export const addCaptions = async (options) => globalThis.standIn("add-captions", options);` : ""}
+        export const resultNotice = ({ warning }) => warning ? { warning } : {};`,
     };
   },
 });
@@ -62,14 +72,26 @@ describe("saved results", () => {
     cutout: ["cutout", "photo.png", "-o", "/out/b.png"],
     "clean-audio": ["clean-audio", "memo.wav", "-o", "/out/b.wav"],
     "edit-video": ["edit-video", "update.mp4", "-o", "/out/a.mp4"],
+    "add-captions": ["add-captions", "update.mp4", "-o", "/out/c.mp4"],
+    "reframe-video": ["reframe-video", "talk.mp4", "-o", "/out/b.mp4"],
+    "find-moments": ["find-moments", "demo.mp4", "-q", "whiteboard", "-o", "/out/moments.json"],
+    "identify-speakers": ["identify-speakers", "interview.wav", "-o", "/out/speakers.json"],
+    "remove-music": ["remove-music", "vlog.mp4", "-o", "/out/vlog-voice.mp4"],
   };
-  for (const [name, args] of Object.entries(saved)) {
+  // The check an MCP client runs on a reply, against the schema `tooldrawer schema` prints.
+  const assertMatchesSchema = (name, body) =>
+    assert.equal(new AjvJsonSchemaValidator().getValidator(findTool(name).jsonSchema.output)(body).errorMessage, undefined, name);
+
+  for (const { cliName: name } of LOCAL_TOOLS) {
     it(`${name} --json is a short receipt with the path, and --full has every field`, async () => {
+      const args = saved[name];
+      assert.ok(args && RESULTS[name], `add ${name} to RESULTS and saved in this file`);
       const short = await json([...args, "--json"]);
       assert.equal(short.code, 0, short.stdout);
       assert.equal(short.body.ok, true);
       assert.equal(short.body.path, args.at(-1));
       assert.ok(short.stdout.length < 1000, `${name} receipt is ${short.stdout.length} characters`);
+      assertMatchesSchema(name, short.body);
 
       const full = await json([...args, "--json", "--full"]);
       assert.equal(full.code, 0, full.stdout);
@@ -78,6 +100,7 @@ describe("saved results", () => {
       for (const [key, value] of Object.entries(RESULTS[name])) {
         if (key !== "outputPath") assert.deepEqual(full.body[key], value, `${name} --full ${key}`);
       }
+      assertMatchesSchema(name, full.body);
     });
   }
 
@@ -86,30 +109,54 @@ describe("saved results", () => {
     assert.equal(body.text, LONG);
     assert.equal(body.srt, LONG);
     assert.equal(body.path, null);
+    assertMatchesSchema("transcribe", body);
   });
 
   it("still prints the transcript to people", async () => {
     assert.equal((await run(["transcribe", "memo.wav", "-q"])).stdout.trim(), LONG.trim());
   });
+
+  for (const name of ["speak", "reframe-video"]) it(`${name} prints a warning about its result, also with --quiet`, async (t) => {
+    const made = { ...RESULTS[name], path: saved[name].at(-1), warning: "Something is missing." };
+    t.mock.method(globalThis, "standIn", () => made);
+    for (const quiet of [[], ["--quiet"]]) {
+      const { code, stdout, stderr } = await run([...saved[name], ...quiet]);
+      assert.equal(code, 0);
+      assert.ok(stdout.includes(made.path));
+      assert.match(stderr, /^(Warning: )?Something is missing\.\n$/);
+    }
+    const { body, stderr } = await json([...saved[name], "--json"]);
+    assert.ok(body.warning);
+    if (name === "speak") assert.equal(stderr, "");
+  });
 });
 
-describe("composition", () => {
-  it("is in list and both schema forms for every tool", async () => {
-    const { compositionFor } = await import("../src/core/composition.mjs");
-    const { tools } = (await json(["list", "--json"])).body;
-    const all = (await json(["schema"])).body.tools;
-    assert.equal(tools.length, 8);
-    const batch = (await json(["list", "--json"])).body.batch;
-    assert.equal(batch.mcpName, "run_batch");
-    assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, tools.map(t => t.cliName));
-    assert.deepEqual((await json(["schema", "batch"])).body.jsonSchema, batch.jsonSchema);
-    for (const tool of tools) {
-      const expected = compositionFor(tool.cliName);
-      assert.ok(expected, tool.cliName);
-      assert.deepEqual(tool.composition, expected);
-      assert.deepEqual(all[tool.id].composition, expected);
-      assert.deepEqual((await json(["schema", tool.cliName])).body.composition, expected);
+describe("list and schema", () => {
+  it("describe a tool the same way and print each schema once", async () => {
+    const list = await json(["list", "--json"]);
+    assert.ok(list.stdout.length < 15_000, `list --json is ${list.stdout.length} characters`);
+    assert.equal(list.body.tools.length, 11);
+    const listed = [...list.body.tools, list.body.batch];
+    const all = await json(["schema"]);
+    const catalog = [...LOCAL_TOOLS, BATCH];
+    assert.deepEqual(listed.map((tool) => tool.mcpName), catalog.map((tool) => tool.mcpName));
+    assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, list.body.tools.map((t) => t.cliName));
+
+    for (const [i, tool] of listed.entries()) {
+      assert.deepEqual(tool.composition ?? null, compositionFor(tool.cliName));
+      for (const name of [tool.cliName, tool.mcpName]) {
+        const { stdout, body } = await json(["schema", name]);
+        assert.deepEqual(body, { ok: true, ...tool, ...catalog[i].jsonSchema });
+        assert.equal(stdout, `${JSON.stringify(body)}\n`, "no spaces an agent has to read");
+      }
     }
+    assert.deepEqual([...all.body.tools, all.body.batch], listed.map((tool, i) => ({ ...tool, ...catalog[i].jsonSchema })));
+  });
+
+  it("name every command to people", async () => {
+    const { stdout } = await run(["list"]);
+    for (const { cliName, mcpName } of [...LOCAL_TOOLS, BATCH]) assert.ok(stdout.includes(`${cliName}  (MCP: ${mcpName})`), cliName);
+    assert.doesNotMatch(stdout, /undefined/);
   });
 });
 
@@ -120,6 +167,12 @@ describe("batch", () => {
     return json(["batch", ...args, "--json"], { runBatch: async (options) => { calls.push(options); return result; } })
       .then((done) => ({ ...done, calls }));
   };
+
+  it("prints a warning about its files, also with --quiet", async () => {
+    const io = { runBatch: async () => ({ ...summary, warning: "Check the manifest." }) }, args = ["batch", "a.txt", "--steps", "speak", "-o", "/out"];
+    assert.match((await run(args, io)).stdout, /100 of 100 done · Check the manifest\./);
+    assert.deepEqual(await run([...args, "--quiet"], io), { code: 0, stdout: "/out\n", stderr: "Check the manifest.\n" });
+  });
 
   it("passes one plan for many inputs and returns only the summary", async () => {
     const { code, body, calls } = await batch(

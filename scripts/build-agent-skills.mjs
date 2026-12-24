@@ -1,7 +1,13 @@
 // Canonical Markdown lives at the public discovery URLs. Package the same bytes for offline stdio.
+//
+//   node scripts/build-agent-skills.mjs          write the public index and the package's copy
+//   node scripts/build-agent-skills.mjs --check  fail if either is stale
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { readArgs } from "./args.mjs";
+
+const { check } = readArgs(null, import.meta, { check: { type: "boolean" } });
 const base = new URL("../public/.well-known/agent-skills/", import.meta.url);
 const names = readdirSync(base, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort();
 const skills = ["tooldrawer", ...names.filter(n => n !== "tooldrawer")].map(name => {
@@ -13,7 +19,7 @@ const skills = ["tooldrawer", ...names.filter(n => n !== "tooldrawer")].map(name
 });
 function emit(url, data) {
   const content = JSON.stringify(data, null, 2) + "\n";
-  if (!process.argv.includes("--check")) writeFileSync(url, content);
+  if (!check) writeFileSync(url, content);
   else if (readFileSync(url, "utf8") !== content) throw Error("Rebuild " + fileURLToPath(url));
 }
 emit(new URL("index.json", base), {

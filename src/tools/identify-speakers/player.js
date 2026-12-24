@@ -1,0 +1,407 @@
+// Audio decoding, Web Audio PCM fallback playback, diarization worker runner,
+// and chat-context helpers for Identify Speakers.
+// Bundled alongside identify-speakers.js in /media-tools-local.
+// No default exports.
+import { assetBase } from "../asset-base.js";
+import { nextTask } from "../controls.js";
+import { mixInSteps, resampleMono } from "../mono.js";
+import { audioFallback } from "../mp4-audio.js";
+import { videoWorker } from "../video-worker.js";
+import { SAMPLE_RATE, formatClock, formatSpeakersTxt, resamplePcmLinear } from "./core.js";
+
+export const MAX_MEDIA_FILE_BYTES = 500 * 1024 * 1024;
+export const CHAT_CONTEXT_MAX_TURNS = 40;
+const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
+
+const TRANSCRIPT_EXTS = new Set(["json", "srt", "vtt"]);
+export const TRANSCRIPT_TYPES = new Set([
+  "application/json",
+  "text/json",
+  "text/vtt",
+  "application/x-subrip",
+  "text/srt",
+]);
+
+export function isTranscriptFile(file) {
+  if (!file) return false;
+  const ext = String(file.name || "").toLowerCase().split(".").pop();
+  if (TRANSCRIPT_EXTS.has(ext)) return true;
+  return TRANSCRIPT_TYPES.has(String(file.type || "").toLowerCase());
+}
+
+export function formatDurationShort(seconds) {
+  const s = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
+}
+
+export function splitDroppedFiles(files) {
+  let mediaFile = null;
+  let transcriptFile = null;
+  for (const f of files || []) {
+    if (!f) continue;
+    if (isTranscriptFile(f)) {
+      if (!transcriptFile) transcriptFile = f;
+    } else if (!mediaFile) {
+      mediaFile = f;
+    }
+  }
+  return { mediaFile, transcriptFile };
+}
+
+/**
+ * Build a concise chat-context payload capped at `maxTurns` so long meetings
+ * do not bloat the host chat window while still giving full speaker stats.
+ */
+export function buildChatContextPayload(result, maxTurns = CHAT_CONTEXT_MAX_TURNS) {
+  const speakers = result?.speakers || [];
+  const allTurns = result?.turns || [];
+  const cap = Math.max(1, Math.floor(maxTurns || CHAT_CONTEXT_MAX_TURNS));
+  const includedTurns = allTurns.slice(0, cap);
+  const truncated = allTurns.length > cap;
+
+  const spkWord = speakers.length === 1 ? "speaker" : "speakers";
+  const turnWord = allTurns.length === 1 ? "turn" : "turns";
+  const lines = [
+    `${speakers.length} ${spkWord} · ${allTurns.length} ${turnWord} · ${formatClock(result?.durationSec || 0)}`,
+  ];
+  for (const s of speakers) {
+    const pct = Math.round((s.share || 0) * 100);
+    const tWord = s.turnCount === 1 ? "turn" : "turns";
+    lines.push(`- ${s.label}: ${formatDurationShort(s.speakingSec)} (${pct}%, ${s.turnCount} ${tWord})`);
+  }
+  const turnsText = formatSpeakersTxt({ ...result, turns: includedTurns }).trimEnd();
+  if (turnsText) {
+    lines.push("", turnsText);
+  }
+  if (truncated) {
+    lines.push(`\n… and ${allTurns.length - cap} more turns (${allTurns.length} total).`);
+  }
+
+  return {
+    summary: lines.join("\n"),
+    structured: {
+      durationSec: result?.durationSec ?? 0,
+      speakerCount: speakers.length,
+      totalTurns: allTurns.length,
+      truncated,
+      speakers,
+      turns: includedTurns,
+    },
+  };
+}
+
+/**
+ * Decode an audio or video File into 16 kHz mono Float32Array PCM in-browser,
+ * using Web Audio decodeAudioData with mp4-audio ADTS fallback for MP4/MOV.
+ */
+export async function decodeMediaTo16k(file, signal) {
+  signal?.throwIfAborted();
+  if (Number.isFinite(file?.size) && file.size > MAX_MEDIA_FILE_BYTES) {
+    throw Object.assign(
+      new Error("Choose a recording under 500 MB to open on this device."),
+      { code: "too_large" },
+    );
+  }
+  const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (typeof AudioCtx !== "function") {
+    throw Object.assign(new Error("This browser cannot decode audio locally."), { code: "not_supported" });
+  }
+  let buffer = await file.arrayBuffer();
+  signal?.throwIfAborted();
+
+  const audioCtx = new AudioCtx();
+  let decoded;
+  try {
+    try {
+      decoded = await audioCtx.decodeAudioData(buffer);
+    } catch (firstErr) {
+      signal?.throwIfAborted();
+      const retry = await file.arrayBuffer().catch(() => null);
+      signal?.throwIfAborted();
+      const adts = retry ? audioFallback(retry) : null;
+      if (!adts) {
+        throw Object.assign(
+          new Error("Could not decode audio from this file. Try WAV, MP3, M4A, MP4, or WebM."),
+          { name: "EncodingError", cause: firstErr },
+        );
+      }
+      decoded = await audioCtx.decodeAudioData(adts);
+    }
+  } finally {
+    buffer = null;
+    await audioCtx.close?.().catch(() => {});
+  }
+
+  signal?.throwIfAborted();
+  const mono = await mixInSteps(decoded, nextTask);
+  signal?.throwIfAborted();
+  if (decoded.sampleRate === SAMPLE_RATE) return mono;
+  if (typeof globalThis.OfflineAudioContext === "function") {
+    try {
+      const rendered = await resampleMono(mono, decoded.sampleRate, SAMPLE_RATE);
+      return rendered.getChannelData(0);
+    } catch {
+      // Fall back to pure-JS linear resampler if OfflineAudioContext fails.
+    }
+  }
+  return resamplePcmLinear(mono, decoded.sampleRate, SAMPLE_RATE);
+}
+
+/**
+ * Web Audio fallback playback backed directly by decoded 16 kHz mono PCM,
+ * wired onto an <audio> element so shared transport() and timeline controls
+ * keep working inside CSP-restricted chat iframes that block blob: media URLs.
+ */
+export function installPcmFallbackPlayer(ctx, player, pcm16k, sampleRate = SAMPLE_RATE) {
+  const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (typeof AudioCtx() !== "function" || !pcm16k?.length) return false;
+
+  const duration = pcm16k.length / sampleRate;
+  let audioCtx = null;
+  let audioBuffer = null;
+  let source = null;
+  let playing = false;
+  let ended = false;
+  let offset = 0;
+  let startCtxTime = 0;
+  let speed = 1;
+  let gen = 0;
+  let disposed = false;
+
+  const fire = (type) => {
+    try {
+      if (typeof player.dispatchEvent === "function" && typeof Event === "function") {
+        player.dispatchEvent(new Event(type));
+      } else {
+        player.dispatch?.(type);
+      }
+    } catch {}
+  };
+
+  const currentTime = () => {
+    if (!playing || !audioCtx) return Math.min(duration, Math.max(0, offset));
+    return Math.min(duration, offset + Math.max(0, (audioCtx.currentTime - startCtxTime) * speed));
+  };
+
+  const stopNode = () => {
+    if (!source) return;
+    source.onended = null;
+    try { source.stop(); } catch {}
+    try { source.disconnect(); } catch {}
+    source = null;
+  };
+
+  const ensureGraph = () => {
+    if (audioCtx?.state === "closed") {
+      audioCtx = null;
+      audioBuffer = null;
+    }
+    if (!audioCtx) {
+      const Ctx = AudioCtx();
+      audioCtx = new Ctx();
+    }
+    if (!audioBuffer) {
+      audioBuffer = audioCtx.createBuffer(1, pcm16k.length, sampleRate);
+      audioBuffer.copyToChannel(pcm16k, 0);
+    }
+  };
+
+  const startNode = (myGen) => {
+    stopNode();
+    const startAt = Math.min(Math.max(0, offset), duration);
+    const syncTime = audioCtx.currentTime;
+    startCtxTime = syncTime;
+    const node = audioCtx.createBufferSource();
+    node.buffer = audioBuffer;
+    if (node.playbackRate) node.playbackRate.value = speed;
+    node.connect(audioCtx.destination);
+    node.onended = () => {
+      if (myGen !== gen || !playing || disposed) return;
+      stopNode();
+      playing = false;
+      offset = duration;
+      ended = true;
+      fire("pause");
+      fire("ended");
+      audioCtx?.suspend?.().catch?.(() => {});
+    };
+    node.start(syncTime, startAt);
+    source = node;
+  };
+
+  const play = () => {
+    if (disposed) return Promise.resolve();
+    if (playing) return Promise.resolve();
+    if (typeof AudioCtx() !== "function") {
+      return Promise.reject(Object.assign(new Error("AudioContext unavailable"), { name: "NotSupportedError" }));
+    }
+    if (offset >= duration - 0.01) offset = 0;
+    ended = false;
+    try {
+      ensureGraph();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    const myGen = ++gen;
+    const resuming =
+      audioCtx.state !== "running" && typeof audioCtx.resume === "function"
+        ? Promise.resolve(audioCtx.resume())
+        : Promise.resolve();
+    return resuming.then(() => {
+      if (myGen !== gen || disposed) return;
+      playing = true;
+      startNode(myGen);
+      fire("play");
+      fire("playing");
+    });
+  };
+
+  const pause = () => {
+    if (!playing) return;
+    offset = currentTime();
+    gen++;
+    stopNode();
+    playing = false;
+    fire("pause");
+    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch?.(() => {});
+  };
+
+  const seek = (t) => {
+    offset = Math.max(0, Math.min(duration, Number.isFinite(t) ? t : 0));
+    ended = false;
+    fire("seeking");
+    if (playing && audioCtx) {
+      const myGen = ++gen;
+      stopNode();
+      if (offset >= duration) {
+        playing = false;
+        ended = true;
+        fire("seeked");
+        fire("pause");
+        fire("ended");
+        return;
+      }
+      startNode(myGen);
+    }
+    fire("seeked");
+  };
+
+  try {
+    player.removeAttribute?.("src");
+    player.load?.();
+  } catch {}
+  player.controls = false;
+  if (player.dataset) {
+    player.dataset.stream = "1";
+    player.dataset.source = "identify-speakers";
+  }
+
+  Object.defineProperties(player, {
+    paused: { configurable: true, get: () => !playing },
+    ended: { configurable: true, get: () => ended },
+    readyState: { configurable: true, get: () => 4 },
+    currentTime: { configurable: true, get: () => currentTime(), set: (t) => seek(t) },
+    duration: { configurable: true, get: () => duration },
+    playbackRate: {
+      configurable: true,
+      get: () => speed,
+      set: (v) => {
+        const next = Number.isFinite(v) && v > 0 ? v : 1;
+        if (playing && audioCtx) {
+          offset = currentTime();
+          startCtxTime = audioCtx.currentTime;
+        }
+        speed = next;
+        if (source?.playbackRate) source.playbackRate.value = next;
+        fire("ratechange");
+      },
+    },
+    play: { configurable: true, writable: true, value: play },
+    pause: { configurable: true, writable: true, value: pause },
+  });
+
+  ctx?.cleanup?.(() => {
+    disposed = true;
+    gen++;
+    stopNode();
+    playing = false;
+    audioCtx?.close?.().catch?.(() => {});
+    audioCtx = null;
+    audioBuffer = null;
+  });
+
+  fire("loadedmetadata");
+  return true;
+}
+
+export function runDiarizationInWorker(pcm16k, ctx) {
+  const { signal } = ctx;
+  const origin = assetBase || globalThis.location?.origin || "";
+  const worker = videoWorker(origin + "/edit-video-runtime/speakers-worker.js" + build);
+  const requestId = 1;
+  const small = typeof window !== "undefined" && window.innerWidth < 760;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      worker.terminate();
+      fn(value);
+    };
+
+    const onAbort = () => {
+      try {
+        worker.postMessage({ type: "cancel", targetId: requestId });
+      } catch {}
+      finish(reject, signal.reason ?? Object.assign(new Error("Cancelled"), { name: "AbortError" }));
+    };
+
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    worker.onmessage = ({ data }) => {
+      if (!data || typeof data !== "object") return;
+      if (data.type === "progress") {
+        if (!signal.aborted) {
+          ctx.status(data.label || "Finding speakers…", data.fraction, data.transfer);
+        }
+        return;
+      }
+      if (data.id !== requestId) return;
+      if (data.failure) {
+        const err = Object.assign(new Error(data.failure.message || "Could not identify speakers."), {
+          code: data.failure.code,
+          stage: data.failure.stage,
+          status: data.failure.status,
+        });
+        finish(reject, err);
+        return;
+      }
+      finish(resolve, data.result);
+    };
+
+    worker.onerror = (event) => {
+      event.preventDefault?.();
+      const err = Object.assign(
+        new Error(event?.message || "Speaker analysis worker failed. Choose Retry to try again."),
+        { code: "worker_failed", stage: "worker" },
+      );
+      finish(reject, err);
+    };
+
+    // Transfer a copy so the main thread retains pcm16k for the waveform display.
+    const transferPcm = new Float32Array(pcm16k);
+    worker.postMessage(
+      { id: requestId, type: "diarize", pcm: transferPcm, small },
+      [transferPcm.buffer],
+    );
+  });
+}

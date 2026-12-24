@@ -5,11 +5,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason,
+  FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason,
   classifyError, ERROR_CODES,
 } from "../src/telemetry/vocab.js";
 import { BASIC_DATA, BASIC_FIELD_SET } from "../src/telemetry/basic.js";
-import { eventSchema, validEvent, stripUnsafeFields } from "../src/worker/observability.js";
+import { eventSchema, validEvent, stripUnsafeFields } from "../src/worker/event-schema.js";
 import { validLocalEvent } from "../src/worker/local-events.js";
 import { createEngine } from "../src/tools/engine.js";
 import { infer, fallbackFields } from "../src/tools/inference.js";
@@ -29,8 +29,6 @@ test("the reason vocabulary is a short list of fixed labels in the collector and
   assert.deepEqual(eventSchema.options.fallback_reason, FALLBACK_REASONS);
   assert.ok(eventSchema.binary.has("mirror_fallback"));
   assert.ok(BASIC_DATA.includes("fallback_reason") && BASIC_DATA.includes("mirror_fallback"));
-  assert.equal(fallbackReason("mirror_http_4xx"), "mirror_http_4xx");
-  assert.equal(fallbackReason("Failed to fetch https://example.com"), "other");
 });
 
 test("host failures map to mirror reasons from status and code", () => {
@@ -58,7 +56,6 @@ test("host failures map to mirror reasons from status and code", () => {
     assert.ok(FALLBACK_REASONS.includes(mirrorReason(code, status)), code);
     assert.ok(FALLBACK_REASONS.includes(gpuReason(code)), code);
     assert.ok(FALLBACK_REASONS.includes(gpuReason(code, true)), code);
-    assert.ok(FALLBACK_REASONS.includes(sessionReason(code)), code);
   }
 });
 
@@ -71,8 +68,6 @@ test("GPU failures map to init, memory, lost or runtime reasons", () => {
   assert.equal(gpuReason(classifyError(new Error("odd")), false), "gpu_init_failed");
   assert.equal(gpuReason(classifyError(new Error("odd")), true), "gpu_runtime_error");
   assert.equal(gpuReason(classifyError(new Error("Invalid voice output")), true), "gpu_runtime_error");
-  assert.equal(sessionReason(classifyError(new RangeError("Array buffer allocation failed"))), "out_of_memory");
-  assert.equal(sessionReason(classifyError(new Error("Can't create a session"))), "session_failed");
 });
 
 test("the collector keeps the reason on basic model_load events and rejects free text", () => {
@@ -87,6 +82,18 @@ test("the collector keeps the reason on basic model_load events and rejects free
   assert.equal(validEvent({ ...base, fallback_reason: "mirror http 5xx at example.com" }), false);
   assert.equal(validEvent({ ...base, fallback_reason: "made_up" }), false);
   assert.ok(BASIC_FIELD_SET.has("fallback_reason"));
+});
+
+test("the guide says which function picks each reason", () => {
+  const guide = readFileSync(new URL("../docs/telemetry-reference.md", import.meta.url), "utf8");
+  const rows = guide.split("| Group | Reasons | Chosen by |")[1].split("\n\n")[0].split("\n").slice(2);
+  const names = cell => [...cell.matchAll(/`(\w+)/g)].map(m => m[1]);
+  const table = rows.map(row => row.split("|").slice(2, 4).map(names));
+  const listed = by => table.filter(([, pickers]) => !by || pickers.includes(by)).flatMap(([reasons]) => reasons).sort();
+  const picked = (pick, extras) => [...new Set(ERROR_CODES.flatMap(code => extras.map(x => pick(code, x))))].filter(r => r !== "other").sort();
+  assert.deepEqual(listed(), [...FALLBACK_REASONS].sort());
+  assert.deepEqual(listed("mirrorReason"), picked(mirrorReason, [undefined, 404, 503]));
+  assert.deepEqual(listed("gpuReason"), picked(gpuReason, [false, true]));
 });
 
 // The fake Worker from tests/telemetry-engine.test.mjs.

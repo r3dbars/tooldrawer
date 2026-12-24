@@ -2,10 +2,13 @@ import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
-import { automatic, deferModel, downloadMB, slow, compactBucket, noiseKey, noisePath, reframeBucket, videoBucket } from "../tools/model-storage.js";
+import { automatic, deferModel, downloadMB, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket, momentsBucket, speakersBucket, musicBucket } from "../tools/model-storage.js";
+import { slowConnection } from "../tools/device.js";
 
-// Typical model transfers. The upscaler includes the local browser runtime.
-const models = {
+// What the line under a tool names, and what its Delete button removes: everything
+// saved from `repo` and `voices`. `files` are what the model needs to start.
+// tests/model-note.test.mjs compares both with the pinned files.
+export const models = {
   kokoro: {
     name: "Kokoro 82M", repo: "onnx-community/Kokoro-82M-v1.0-ONNX", size: "32–35 MB",
     files: ["onnx/model.onnx", "onnx/model_quantized.onnx"], either: true,
@@ -19,8 +22,8 @@ const models = {
     files: ["kitten_tts_nano_v0_2.onnx", "voices.npz"], compact: true,
   },
   phonon: {
-    name: "Phonon 31M", repo: "gradium/phonon-31m-en",
-    files: ["model.q8.gguf", "tokenizer.json"], compact: true,
+    name: "Phonon 31M", repo: "gradium/phonon-31m-en", voices: "gradium/phonon-voices",
+    files: ["model.q8.gguf", "tokenizer.json", "config.json"], compact: true,
   },
   transcribe: {
     name: "Moonshine Tiny", repo: "onnx-community/moonshine-tiny-ONNX",
@@ -54,6 +57,15 @@ const models = {
       { name: "Silero VAD", repo: "istupakov/silero-vad-onnx" },
     ],
   },
+  "find-moments": {
+    name: "TinyCLIP ViT-40M-32", repo: "onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX",
+  },
+  "identify-speakers": {
+    name: "Nemotron-3-Diarization", repo: "onnx-community/Nemotron-3-Diarization-ONNX",
+  },
+  "remove-music": {
+    name: "SCNet", repo: "rostrumstudios/scnet",
+  },
 };
 
 // Each video tool needs every file in its own bucket: its models come from
@@ -66,8 +78,11 @@ async function storedVideo(bucket, remove, speechOnly = false) {
   if (!saved.size) return { ready: false, any: false };
   // Only the website shows this line. The check keeps the list out of chat documents.
   // Without the list, saved files can still be removed.
-  const files = typeof __SITE_BUILD__ !== "undefined" && __SITE_BUILD__ &&
+  const files = typeof __SITE_BUILD__ !== "undefined" &&
     await (bucket === reframeBucket ? import("../tools/reframe-video/assets.js").then(m => m.REFRAME_ASSETS)
+      : bucket === momentsBucket ? import("../tools/find-moments/assets.js").then(m => m.FIND_MOMENTS_ASSETS)
+      : bucket === speakersBucket ? import("../tools/identify-speakers/assets.js").then(m => m.IDENTIFY_SPEAKERS_ASSETS)
+      : bucket === musicBucket ? import("../tools/remove-music/assets.js").then(m => m.REMOVE_MUSIC_ASSETS)
       : import("../tools/edit-video/assets.js").then(m => m.VIDEO_ASSETS)).catch(() => null);
   const required = speechOnly ? files?.filter(f => f.path.startsWith("nano/")) : files;
   if (remove && required) {
@@ -85,22 +100,25 @@ async function stored(model, remove = false) {
   if (model === models["add-captions"]) return storedVideo(videoBucket, remove, true);
   if (model === models["edit-video"]) return storedVideo(videoBucket, remove);
   if (model === models["reframe-video"]) return storedVideo(reframeBucket, remove);
-  const buckets = [model.compact ? compactBucket : "transformers-cache"];
-  if (model === models.kokoro) buckets.push("kokoro-voices");
-  let prefix = "https://huggingface.co/" + model.repo + "/resolve/";
+  if (model === models["find-moments"]) return storedVideo(momentsBucket, remove);
+  if (model === models["identify-speakers"]) return storedVideo(speakersBucket, remove);
+  if (model === models["remove-music"]) return storedVideo(musicBucket, remove);
+  const buckets = [model.compact ? compactBucket : modelBucket];
+  if (model === models.kokoro) buckets.push(voiceBucket);
+  let prefixes = [model.repo, model.voices].filter(Boolean).map(repo => "https://huggingface.co/" + repo + "/resolve/");
   let exact;
   if (model === models.upscale) {
     exact = webUpscaler.url;
   } else if (model === models["clean-audio"]) {
     const { models: manifest } = await import("../tools/model-manifest.js");
-    prefix = location.origin + noisePath;
+    prefixes = [location.origin + noisePath];
     exact = noiseKey(Object.values(manifest.rnnoise.files)[0].sha256);
   }
   const urls = [];
   for (const name of buckets) {
     if (!await caches.has(name)) continue;
     const cache = await caches.open(name);
-    const keys = (await cache.keys()).filter(r => r.url.startsWith(prefix));
+    const keys = (await cache.keys()).filter(r => prefixes.some(prefix => r.url.startsWith(prefix)));
     if (remove) await Promise.all(keys.map(r => cache.delete(r)));
     urls.push(...keys.map(r => r.url));
   }
@@ -193,7 +211,7 @@ export function showModelNote(id, bar, instance) {
   async function start(chosen) {
     const tool = instance(), download = automatic(selected, navigator.connection, navigator.onLine);
     if (running || (attempted && !chosen) || document.hidden || deleting || !note.isConnected || !tool?.preloadModel ||
-        tool.modelBusy || tool.modelReady || !(download || (saved && !slow(navigator.connection)))) return;
+        tool.modelBusy || tool.modelReady || !(download || (saved && !slowConnection()))) return;
     attempted = true;
     const controller = running = new AbortController();
     if (!saved) remove.hidden = true;

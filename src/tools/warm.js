@@ -16,8 +16,6 @@ const crashed = (code, worker) => {
 };
 
 function park(key, worker) {
-  // An engine that runs its own library worker (OCR) watches that worker itself.
-  if (worker.ready) return idle.set(key, worker);
   // A parked worker posts nothing a job waits for. Its preparation notes
   // ({prepare: true}) and cache notes reach listeners that whoever spawned it
   // added (watch in prepare(), watchWorker in inference.js), which outlive this.
@@ -67,19 +65,6 @@ export function prepare(key, spawn, message, { watch, tags } = {}) {
 // when nothing was prepared. Releasing the tool closes it again.
 export function hold(key) {
   if (!idle.has(key)) idle.set(key, null);
-}
-
-// Start an engine for an open tool that has none. An engine is an object with
-// a `ready` promise and terminate() that works at any stage. It is parked
-// while it loads, so a job can claim it and wait rather than load a second copy.
-export function prepareEngine(key, start) {
-  if (idle.get(key) !== null) return;
-  const engine = start();
-  if (!engine) return;
-  park(key, engine);
-  engine.ready.catch(() => {
-    if (idle.get(key) === engine) idle.set(key, null);
-  });
 }
 
 // Take the idle worker for a job, if there is one.

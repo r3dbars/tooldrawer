@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { checkManifest } from "../scripts/add-model.mjs";
@@ -13,7 +14,7 @@ import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { REFRAME_ASSETS, REFRAME_CACHE, REFRAME_TOTAL_BYTES, fetchReframeAsset } from "../src/tools/reframe-video/assets.js";
 import { allowWebGpu, boxReader, createWork, helpersFor, putScores, watchQuiet } from "../src/tools/reframe-video/analyze.js";
 import { speechSpans } from "../src/tools/reframe-video/asd.js";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { LR_ASD_BYTES, LR_ASD_CACHE, LR_ASD_URL, loadLrAsd, rebuildGraph } from "../src/tools/reframe-video/lr-asd.js";
 import graphs from "../src/tools/reframe-video/lr-asd-graph.json" with { type: "json" };
 import origins from "../src/tools/reframe-video/origins.json" with { type: "json" };
@@ -541,7 +542,7 @@ test("the bar never stops or goes back while the amount of work changes, and end
 
 const FPS = 25, pass1 = { width: 1920, height: 1080 };
 const { outputFiles: [{ text: bundle }], metafile } = await build({
-  entryPoints: ["src/tools/reframe-video/analyze.js"], absWorkingDir: new URL("..", import.meta.url).pathname,
+  entryPoints: ["src/tools/reframe-video/analyze.js"], absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
   bundle: true, write: false, metafile: true, format: "esm", platform: "browser", logLevel: "error",
   plugins: [{ name: "stand-in", setup(b) {
     b.onResolve({ filter: /^\.\/media\.js$/ }, ({ path }) => ({ path, namespace: "stand-in" }));

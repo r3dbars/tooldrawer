@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { directoryIds } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { guardArgs, refuse } from "./args.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const port = Number(process.env.QA_PORT || 8965);
@@ -31,7 +32,10 @@ const WIDTH = 680, SCALE = 2;
 
 const prompts = readFileSync(root + "plugin/claude-review/prompts.md", "utf8");
 const listed = [...prompts.matchAll(/^- ([a-z-]+)\.png — (.+)$/gm)].map(([, id, prompt]) => ({ id, prompt }));
+guardArgs(null, import.meta);
 const only = process.argv.slice(2);
+const unknown = only.find(id => !listed.some(s => s.id === id));
+if (unknown) refuse(`${unknown} is not in plugin/claude-review/prompts.md.`, import.meta);
 const shots = listed.filter(s => !only.length || only.includes(s.id));
 for (const { id } of shots) if (!directoryIds.includes(id)) throw Error(id + " is outside the Claude edition");
 
@@ -97,6 +101,9 @@ const STEPS = {
     for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
       if (Date.now() > end) throw Error("the vertical preview has no picture");
   },
+  "find-moments": sample,
+  "identify-speakers": sample,
+  "remove-music": sample,
 };
 
 async function startWorker() {

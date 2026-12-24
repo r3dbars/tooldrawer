@@ -1,0 +1,12 @@
+[
+  "search ./footage/harbor_day.mp4 for scenes showing sailboats with red sails, offline",
+  "find highlight moments in ./streams/charity_marathon.mp4, local browser tool",
+  "visual timestamp lookup on ./training/safety_walk.mov for yellow hard hats, private",
+  "match reference still ./pics/logo_card.png against frames in ./ads/reel_raw.mp4",
+  "locate every whiteboard diagram shot in ./classes/physics_week4.mp4, no upload",
+  "scan ./broll/coffee_shop.mov and list timestamps where espresso pours into a cup",
+  "find moments in ./games/finals_vod.mp4 showing scoreboard celebrations locally",
+  "user wants to search a 40 minute field inspection video for cracked concrete pipes",
+  "image similarity search inside ./archive/parade.mp4 using ./ref/float_03.jpg",
+  "pull top visual highlight moments from ./events/launch_keynote.mp4 on device"
+]

@@ -113,6 +113,9 @@ test("an offline miss suggests a command that prepares the requested tool, voice
   for (const tool of ["transcribe", "upscale", "cutout"]) {
     await assert.rejects(prepareCache(tool, { offline: true }), { ...empty, hint: new RegExp("tooldrawer cache prepare " + tool + "`") });
   }
+  for (const tool of ["find-moments", "identify-speakers", "remove-music", "all"]) {
+    await assert.rejects(prepareCache(tool, { offline: true }), empty);
+  }
   assert.equal(mock.mock.callCount(), 0);
 });
 

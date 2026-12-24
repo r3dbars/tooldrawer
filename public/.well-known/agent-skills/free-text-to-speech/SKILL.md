@@ -33,13 +33,15 @@ elif [ "$voice" = Heart ] && td help batch >/dev/null 2>&1; then
   td batch "$scripts" --steps speak -o "$out" --json
 else
   mkdir -p "$out"
-  failed=0
+  failed=0 seen=0
   for file in "$scripts"/*.txt; do
     [ -f "$file" ] || continue
+    seen=$((seen + 1))
     saved="$out/${file##*/}.wav"
     [ ! -e "$saved" ] || continue
     td speak --text-file "$file" -v "$voice" -o "$saved" </dev/null || { echo "Failed: $file" >&2; failed=$((failed + 1)); }
   done
+  [ "$seen" -gt 0 ] || { echo "No .txt files in $scripts" >&2; exit 1; }
   [ "$failed" -eq 0 ]
 fi
 ```

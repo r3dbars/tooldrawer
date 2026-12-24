@@ -49,7 +49,7 @@ function voiceSession() {
     row("run_finished", "failed", { run, workflow, call_id, stage: "infer", problem: "quota", backend: "webgpu" }),
     row("run_finished", "timeout", { run, workflow, call_id, stage: "load", problem: "timeout" }),
     row("export", "timeout", { run, workflow }),
-    row("issue", "decode", { stage: "decode", problem: "encoding" }),
+    row("issue", "script", { run, workflow }),
   ];
   // Neighbours of the fault set that must stay out of Sentry.
   const quiet = [

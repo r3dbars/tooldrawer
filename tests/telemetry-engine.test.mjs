@@ -42,6 +42,15 @@ function capture(t) {
   };
 }
 
+// The first engine without WebGPU on a page sends one extra "fallback" event. Send it here, so that a
+// test sees the same events alone as after the others.
+test.before(async () => {
+  const cleanup = [];
+  harness({ after: fn => cleanup.push(fn) }, w => w.reply({ result: "ok" }), { gpu: null });
+  await createEngine("voice").run(voice);
+  for (const fn of cleanup) fn();
+});
+
 test("only real network codes ask the person to check their connection", () => {
   const connection = /Check your connection/;
   assert.match(modelError(new TypeError("Failed to fetch")), connection);
@@ -226,7 +235,7 @@ test("self-timed worker records go through unchanged and are not reported twice"
     const port = {
       postMessage(data) {
         requests.push(data);
-        port.onmessage({ data: { type: "td", kind: "error", model_id: "kokoro_compact", stage: "model_decode",
+        port.onmessage({ data: { type: "td", kind: "error", model_id: "kokoro", stage: "model_decode",
           fields: { backend: "javascript" }, err: { name: "TypeError", code: "bad_format", msg: "Unexpected header" } } });
         port.onmessage({ data: { error: "Speech failed" } });
       },
@@ -240,7 +249,7 @@ test("self-timed worker records go through unchanged and are not reported twice"
   const errors = log.errors();
   assert.equal(errors.length, 1);
   assert.equal(errors[0].action, "model_decode");
-  assert.equal(errors[0].fields.model_id, "kokoro_compact");
+  assert.equal(errors[0].fields.model_id, "kokoro");
   assert.equal(errors[0].fields.err_code, "bad_format");
   assert.equal(log.loads().length, 0, "the outer engine drops its own timeline");
 });

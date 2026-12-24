@@ -8,21 +8,27 @@ import { QUICK_VOICES } from "./quick-voices.js";
 export { KOKORO_VOICES, PHONON_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
+import { Scrubber, createAuditions, cue } from "../ui/feedback.js";
 import { assignExperiment } from "../ui/assignment.js";
 import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, unlinkCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
 import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
 import { cpuPolicyReason } from "../telemetry/capabilities.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
 import { voiceFrame } from "./voice-frame.js";
+import { previewBars, previewTimeline, takeBars, timedSegment } from "./voice-timeline.js";
+import { voiceMark } from "./voice-mark.js";
+import { TakeCache } from "./voice-takes.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
+import { slowConnection } from "./device.js";
 import { recordedSpeech } from "./voice-samples.js";
 import { deviceSpeech } from "./device-speech.js";
 import { followWords, save, copyResult } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
 
-import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, deferVoiceDownload, recordVoiceSpeed } from "./engine.js";
+import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed } from "./engine.js";
 
 const SILENT_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -42,8 +48,6 @@ const SAMPLES = [
     "He lit the lamp, sat down in his old chair, and waited for the boats to come home."],
 ].map(([id, label, voice, text]) => ({ id, label, voice, text }));
 
-const CPS = 17.8;
-
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const bind = (el, ev, fn, opt) => el.addEventListener(ev, fn, opt);
 const setAttr = (el, k, v) => el.setAttribute(k, v);
@@ -61,33 +65,9 @@ function fmt(s) {
 
 const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "decode_ms", "transfer_kb", "mirror_fallback", "compact", "threads", "fallback_reason"];
 
-function mulberry32(a) {
-  a = ((a | 0) + 0x6d2b79f5) | 0;
-  let t = Math.imul(a ^ (a >>> 15), 1 | a);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
-
-function wordLen(w) {
-  let n = 0;
-  for (let i = 0; i < w.length; i++) {
-    const c = w.charCodeAt(i);
-    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 39) n++;
-  }
-  return n || 1;
-}
-
-function noise(i, s) {
-  const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453;
-  return x - Math.floor(x);
-}
-
-// Telemetry stage for a failed load or run. The original error decides it,
-// before modelError() turns it into a sentence for the person.
+// Telemetry stage for a failed load or run. The engine has already set one on
+// its own errors (STAGE_BY_CODE in engine.js). This names the rest.
 const FRAME_ERRORS = ["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"];
-// An error someone already reported (the convention studio.js uses). One
-// failure is one error event, even when it reaches several catch blocks.
-const REPORTED = Symbol.for("td.reported");
 export function voiceFailStage(err, phase) {
   try {
     if (ERROR_STAGES.includes(err?.stage)) return err.stage;
@@ -95,42 +75,12 @@ export function voiceFailStage(err, phase) {
     if (phase === "output") return "output";
     if (phase === "infer") return "model_infer";
     if (phase === "run") return "run";
-    const code = classifyError(err);
-    if (/^(fetch_failed|offline|http_|cors_blocked|csp_blocked|redirect_blocked|connection_reset|dns_failed|tls_failed|stalled|timeout)/.test(code)) return "model_fetch";
-    if (/^(hash_mismatch|size_mismatch|truncated)$/.test(code)) return "model_verify";
-    if (/^(quota_exceeded|cache_unavailable|opfs_unavailable|idb_failed|storage_blocked)$/.test(code)) return "model_cache";
-    if (/^(bad_format|decompress_failed|parse_failed)$/.test(code)) return "model_decode";
-    if (code === "module_load_failed" || code === "blocked_by_client") return "model_fetch";
   } catch {}
   return "model_session";
 }
 
-function computePcmPeaks(pcm, barCount) {
-  const peaks = new Float32Array(barCount);
-  const len = pcm ? pcm.length : 0;
-  if (!len) return peaks;
-  const samplesPerBar = len / barCount;
-  let maxVal = 0.001;
-  for (let i = 0; i < barCount; i++) {
-    const start = (i * samplesPerBar) | 0;
-    const end = Math.min(len, Math.max(start + 1, ((i + 1) * samplesPerBar) | 0));
-    let sumSq = 0;
-    for (let j = start; j < end; j++) {
-      const v = pcm[j];
-      sumSq += v * v;
-    }
-    const rms = Math.sqrt(sumSq / (end - start));
-    peaks[i] = rms;
-    if (rms > maxVal) maxVal = rms;
-  }
-  const invMax = 1 / maxVal;
-  for (let i = 0; i < barCount; i++) {
-    const norm = peaks[i] * invMax;
-    peaks[i] = norm < 0.02 ? 0.03 : clamp(norm ** 0.72, 0.04, 1);
-  }
-  return peaks;
-}
-
+// One closure, so every function below shares its state. List the sections with
+// grep -n "^  // ---" src/tools/voice.js
 export function createVoiceTool({
   container,
   appEl,
@@ -148,16 +98,12 @@ export function createVoiceTool({
   canDownload,
   voiceLinkOpener,
 }) {
+  // ---------- Host, voices and engine ----------
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
   // Embedded cards without a tab hint mount Voice as a placeholder before the
   // host names the requested tool. Defer WebGPU adapter probing until the route
   // settles so non-voice visits never queue a voice/kokoro adapter event.
-  let routeSettled = !chat || (() => {
-    try {
-      return Boolean((typeof location === "object" && new URLSearchParams(location.search).get("tab")) ||
-        typeof globalThis.__TD_TAB__ === "string");
-    } catch { return false; }
-  })();
+  let routeSettled = !chat || Boolean(typeof location === "object" && new URLSearchParams(location.search).get("tab"));
   const restricted = self !== top && !canCompile();
   // Put the three demo voices first without changing the model's bank or web shortcuts.
   const featured = ["af_heart", "af_nova", "bm_george"];
@@ -182,11 +128,14 @@ export function createVoiceTool({
     } : null,
   });
 
-  const takeCache = new Map();
+  // ---------- Shared state ----------
+  const takeCache = new TakeCache();
+  // `revision` moves with every run and cancel, `playRevision` with every play,
+  // pause, seek and new take. After an await, compare the number you started
+  // with before you touch the page. If it moved, something newer owns the page.
   let revision = 0, playRevision = 0;
   let progressTimer;
   let pendingTouch = null;
-  const MAX_TAKES = 6;
 
   let curVoice = voices[0],
     curText = DEFAULT_TEXT,
@@ -203,13 +152,8 @@ export function createVoiceTool({
     activeTake = null,
     audioUnlocked = false;
 
-  let scrubber, auditions;
-  let cue = () => {};
-  import("../ui/feedback.js").then(fx => {
-    scrubber = new fx.Scrubber();
-    cue = fx.cue;
-    auditions = fx.createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
-  }).catch(() => {});
+  const scrubber = new Scrubber();
+  const auditions = createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
   let pcm, pcmReady, pcmTake, resumeDrag;
   function ensurePcm(take) {
     if (!take) return null;
@@ -231,6 +175,8 @@ export function createVoiceTool({
   const played = new WeakSet();
   let mediaStart;
   let dragFrom, dragStarted;
+
+  // ---------- Usage and error reports ----------
   const seconds = value => Math.min(86400, Math.round(Math.abs(value)));
   function playbackStats() {
     return { rate_pct: Math.round(playSpeed * 100), position_s:seconds(playT) };
@@ -273,10 +219,12 @@ export function createVoiceTool({
   // The cancel a newer request sends to the job it replaces.
   const supersededBy = err => err?.name === "AbortError" || ["aborted", "cancelled"].includes(classifyError(err));
   function failed(stage, err, extra) {
-    if (err?.[REPORTED]) return;
+    if (wasReported(err)) return;
     reportError(stage, err, { tool: "voice", model_id: modelId(), backend: knownBackend, ...extra });
-    try { if (err && typeof err === "object") err[REPORTED] = true; } catch {}
+    markReported(err);
   }
+
+  // ---------- Streamed playback ----------
   function drained() {
     if (!stream) return;
     if (isSynth) {
@@ -310,6 +258,7 @@ export function createVoiceTool({
   audio.preload = "auto";
   audio.preservesPitch = true;
 
+  // ---------- Markup ----------
   // Restricted chat voices may discover a pronunciation problem mid-sentence.
   // Leave room for the note to grow below Play without moving the controls.
   const voiceNote = '<p class="note" id="v-skips" role="status" hidden></p>';
@@ -396,6 +345,10 @@ export function createVoiceTool({
   function scriptId(text = curText.trim()) {
     return text === DEFAULT_TEXT ? "radio" : SAMPLES.find(s => s.text === text)?.id;
   }
+
+  // ---------- Model choice ----------
+  // `modelSelect.value` is also the state: the model in use, "fast" on the GPU
+  // or "small" on the CPU, whether the menu shows or not.
   const modelSelect = $("#v-model");
   const autoOpt = modelSelect.querySelector('[value="auto"]');
   const options = $("#v-options");
@@ -422,7 +375,7 @@ export function createVoiceTool({
     if (override) saved = override === "auto" ? null : override;
     const [available, reuseSmall] = await Promise.all([
       !restricted && engine.canAccelerate(),
-      !restricted && !saved && !deferVoiceDownload() && onlySmallVoiceCached(),
+      !restricted && !saved && !slowConnection() && onlySmallVoiceCached(),
     ]);
     if (token !== preferenceRevision) return;
     modelSelect.value = !available || reuseSmall || preferSmallVoice(saved) ? "small" : "fast";
@@ -436,7 +389,7 @@ export function createVoiceTool({
   function showVoiceStatus() {
     container.dataset.backend = engine.ready ? (restricted && grok() ? "JavaScript" : engine.backend) : "";
     if (engine.ready) noteBackend(container.dataset.backend);
-    onStatus?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
+    onStatus?.(engine.ready ? "Ready on this device" : slowConnection() ? "Play to download" : "On this device");
   }
   bind(modelSelect, "change", () => {
     const mode = modelSelect.value;
@@ -452,6 +405,8 @@ export function createVoiceTool({
     invalidateTake();
     prepareOnOpen();
   });
+
+  // ---------- Elements and the chat layout ----------
   const progEl = $("#v-prog");
   const progFill = $("#v-progFill");
   const curEl = $("#v-cur");
@@ -538,6 +493,7 @@ export function createVoiceTool({
   });
   const chipPairs = Array.from(container.querySelectorAll(".chip[data-sample]"), c => [c, SAMPLES.find(x => x.id === c.dataset.sample), "false"]);
 
+  // ---------- When a chat cannot play the voice ----------
   const alternate = $("#v-alternate");
   const altReason = $("#v-alternate .reason");
   const altRetry = alternate.querySelector(".retry");
@@ -612,6 +568,7 @@ export function createVoiceTool({
     buildReader();
   }
 
+  // ---------- Messages and progress ----------
   function syncChips(cur = normalizeText(curText)) {
     for (let i = 0; i < chipPairs.length; i++) {
       const pair = chipPairs[i];
@@ -675,60 +632,10 @@ export function createVoiceTool({
 
   // ---------- Preview timeline (before synthesis) ----------
   function buildPreviewTimeline() {
-    const v = curVoice;
     let sents = voiceParts(curText);
     if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !scriptId())
       sents = splitOpeningClause(sents);
-    const segs = new Array(sents.length);
-    const invRate = 1 / (CPS * v.rate);
-    const seedBase = v.seed * 7919;
-    let t = 0.14;
-    for (let i = 0; i < sents.length; i++) {
-      const s = sents[i];
-      const words = s.split(" ");
-      const start = t;
-      const ws = new Array(words.length);
-      const sentSeed = seedBase + i * 131;
-      for (let j = 0; j < words.length; j++) {
-        const w = words[j];
-        const len = wordLen(w);
-        const d = (len + 2.4) * invRate;
-        const r = mulberry32(sentSeed + j * 17 + len);
-        const amp = clamp(v.base * (1 - v.varr + 2 * v.varr * r) * (0.86 + Math.min(len, 9) * 0.02), 0.16, 1);
-        ws[j] = { start: t, end: t + d, amp, syl: Math.max(1, Math.round(len / 3)), text: w };
-        const last = w.charCodeAt(w.length - 1);
-        t += d + (last === 44 || last === 59 || last === 58 ? 0.16 : 0);
-      }
-      segs[i] = { start, end: t, words: ws, text: s };
-      t += i < sents.length - 1 ? 0.42 : 0.2;
-    }
-    curSegs = segs;
-    curTotal = segs.length ? t : 0;
-  }
-
-  function buildRealSegment(seg) {
-    const words = seg.text.split(" ");
-    const n = words.length;
-    const weights = new Float64Array(n);
-    let totalWeight = 0;
-    for (let i = 0; i < n; i++) {
-      const wt = wordLen(words[i]) + 1.8;
-      weights[i] = wt;
-      totalWeight += wt;
-    }
-    const scale = Math.max(0.05, seg.end - seg.start) / (totalWeight || 1);
-    let cursor = seg.start;
-    const ws = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const wd = weights[i] * scale;
-      ws[i] = { start: cursor, end: cursor + wd, text: words[i] };
-      cursor += wd;
-    }
-    return { ...seg, words: ws };
-  }
-
-  function buildRealSegments(segMeta) {
-    return segMeta.map(buildRealSegment);
+    ({ segs: curSegs, total: curTotal } = previewTimeline(sents, curVoice));
   }
 
   // ---------- Reader ----------
@@ -857,6 +764,7 @@ export function createVoiceTool({
     lastOn = on;
   }
 
+  // ---------- Clock, keys and header line ----------
   let lastCurSec = -1, lastTotSec = -1, lastApprox = null, lastAriaNow = NaN, lastCurStr = "", lastTotStr = "";
   function updatePosition() {
     const curSec = wholeSec(playT);
@@ -926,12 +834,13 @@ export function createVoiceTool({
     if (meter && isSynth) return;
     deckLeft.textContent = isSynth ? "Preparing audio…" : "";
     if (!restricted && !isSynth && !activeTake && !engine.ready &&
-        deferVoiceDownload() && trimmed && !isScript) {
+        slowConnection() && trimmed && !isScript) {
       deckHeader.hidden = false;
       deckLeft.textContent = "First play downloads the voice";
     }
   }
 
+  // ---------- Play a finished take ----------
   async function playTake(start, action = "started") {
     stopAudition();
     const take = activeTake;
@@ -947,17 +856,17 @@ export function createVoiceTool({
         if (attempt !== playRevision || take !== activeTake) return;
         if (!queue.ctx) {
           const err = Object.assign(new Error("AudioContext could not be created"), { code: "audio_context_failed" });
-          if (queue.unlockReported) err[REPORTED] = true;
+          if (queue.unlockReported) markReported(err);
           throw err;
         }
         if (queue.ctx.state !== "running") {
           const err = Object.assign(new Error("AudioContext resume blocked"), { name: "NotAllowedError", code: "autoplay_blocked" });
-          if (queue.unlockReported) err[REPORTED] = true;
+          if (queue.unlockReported) markReported(err);
           throw err;
         }
         if (!pcm?.length || take.sampleRate !== 24000) {
           const err = Object.assign(new Error("audio buffer unavailable"), { code: "decode_failed" });
-          if (!pcmTake) err[REPORTED] = true;
+          if (!pcmTake) markReported(err);
           throw err;
         }
 
@@ -1021,39 +930,7 @@ export function createVoiceTool({
 
   function computeTargets(morph) {
     const n = Math.max(1, Math.floor(cw / STEP));
-    let next;
-    if (activeTake) {
-      next = computePcmPeaks(activeTake.peaks, n);
-    } else {
-      next = new Float32Array(n);
-      const T = curTotal;
-      if (!T) {
-        for (let i = 0; i < n; i++) next[i] = 0.02 + noise(i, 3) * 0.015;
-      } else {
-        const v = curVoice, segs = curSegs, segCount = segs.length;
-        const dt = T / n;
-        let si = 0, wi = 0;
-        for (let i = 0; i < n; i++) {
-          const t = (i + 0.5) * dt;
-          const nv = noise(i, v.seed);
-          while (si < segCount && t >= segs[si].end) { si++; wi = 0; }
-          const seg = si < segCount && t >= segs[si].start ? segs[si] : null;
-          if (!seg) { next[i] = 0.02 + nv * 0.02; continue; }
-          const words = seg.words, wLen = words.length;
-          while (wi < wLen && t >= words[wi].end) wi++;
-          const w = wi < wLen && t >= words[wi].start ? words[wi] : null;
-          if (!w) { next[i] = 0.035 + nv * 0.03; continue; }
-          const q = (t - w.start) / (Math.max(0.01, w.end - w.start) * 0.86);
-          if (q >= 1) { next[i] = 0.04 + nv * 0.03; continue; }
-          const body = Math.sin(Math.PI * q) ** 0.6;
-          const syl = 1 - v.syl + v.syl * Math.abs(Math.sin(Math.PI * q * w.syl));
-          const prog = (t - seg.start) / Math.max(0.01, seg.end - seg.start);
-          const contour = 1 - v.fall * prog + 0.08 * Math.sin(prog * Math.PI);
-          const jitter = 1 - v.rough + v.rough * 2 * nv;
-          next[i] = clamp(w.amp * body * syl * contour * jitter, 0.035, 1);
-        }
-      }
-    }
+    const next = activeTake ? takeBars(activeTake.peaks, n) : previewBars(curSegs, curTotal, curVoice, n);
     if (morph && !reducedMotion.matches && disp.length === n) {
       from = disp.slice();
       morphStart = performance.now();
@@ -1252,6 +1129,7 @@ export function createVoiceTool({
     if (again) requestFrame();
   }
 
+  // ---------- Playing and generating states ----------
   function setPlayingVisual(on) {
     if (on && !queue.playing && (isSynth || audio.src !== activeTake?.url || audio.paused)) return;
     isPlaying = on;
@@ -1294,6 +1172,7 @@ export function createVoiceTool({
     cancelSynthesis();
   });
 
+  // ---------- Loading the model ----------
   // Keep one script-free model load across quick sample changes. Actual
   // synthesis and explicit cancellation never wait for the next interaction.
   let preparation, releaseTimer, clipRequest, warmTimer, aheadTimer;
@@ -1310,7 +1189,7 @@ export function createVoiceTool({
   function preloadExample() {
     const text = curText.trim();
     const script = scriptId(text);
-    if (!script || isPhonon(curVoice) || container.hidden || document.hidden || deferVoiceDownload() ||
+    if (!script || isPhonon(curVoice) || container.hidden || document.hidden || slowConnection() ||
         activeTake || isSynth || (!isStandalone() && !isConnected?.())) return;
     const voice = curVoice.id;
     if (preload?.voice === voice && preload.script === script) return;
@@ -1380,6 +1259,8 @@ export function createVoiceTool({
     modelSelect.value = "small";
     recordVoiceSpeed("fallback");
   }
+
+  // ---------- Early render (before Play) ----------
   // The script to render before Play. In a chat it is the text the chat sent.
   // On the website it is whatever the person has written, on a computer whose
   // GPU reads a sentence in a fraction of a second. Phones and CPUs wait for
@@ -1455,6 +1336,8 @@ export function createVoiceTool({
       }
     });
   }
+
+  // ---------- Load on open, and cancel ----------
   function finishPreparation() {
     cancelBtn.hidden = true;
     setProgress(null);
@@ -1464,7 +1347,7 @@ export function createVoiceTool({
   function prepareOnOpen() {
     routeSettled = true;
     preloadExample();
-    if (typeof __SITE_BUILD__ !== "undefined" || restricted || container.hidden || deferVoiceDownload()) return;
+    if (typeof __SITE_BUILD__ !== "undefined" || restricted || container.hidden || slowConnection()) return;
     if (document.hidden) {
       bind(document, "visibilitychange", prepareOnOpen, { once: true });
       return;
@@ -1509,6 +1392,7 @@ export function createVoiceTool({
     showVoiceStatus();
   }
 
+  // ---------- Takes ----------
   function applyTake(key, take, morphWave = true) {
     playRevision++;
     activeTakeKey = key;
@@ -1532,24 +1416,7 @@ export function createVoiceTool({
     computeTargets(morphWave);
   }
 
-  function storeTake(key, take) {
-    const prev = takeCache.get(key);
-    if (prev) {
-      URL.revokeObjectURL(prev.url);
-      takeCache.delete(key);
-    }
-    let bytes = take.bytes;
-    for (const item of takeCache.values()) bytes += item.bytes;
-    while (takeCache.size && (takeCache.size >= MAX_TAKES || bytes > 32 * 1024 * 1024)) {
-      const oldestKey = takeCache.keys().next().value;
-      const old = takeCache.get(oldestKey);
-      bytes -= old.bytes;
-      URL.revokeObjectURL(old.url);
-      takeCache.delete(oldestKey);
-    }
-    takeCache.set(key, take);
-  }
-
+  // ---------- Synthesis ----------
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
     stopAudition();
     const raw = curText.trim();
@@ -1829,7 +1696,7 @@ export function createVoiceTool({
               setPlayingVisual(true);
             }
           } else if (i < sentences.length - 1 && (native || queue.ctx.state === "running") && plan.canStart(cursorSec,playSpeed,0)) {
-            for (let n = 0; n < i; n++) Object.assign(curSegs[n], buildRealSegment(segMeta[n]));
+            for (let n = 0; n < i; n++) Object.assign(curSegs[n], timedSegment(segMeta[n]));
             queue.offset = 0;
             queue.resetGaps?.();
             streamed = true;
@@ -1841,7 +1708,7 @@ export function createVoiceTool({
           }
           if (stream) {
             // Keep the rendered words aligned without rebuilding the reader.
-            Object.assign(curSegs[i], buildRealSegment(segMeta[i]));
+            Object.assign(curSegs[i], timedSegment(segMeta[i]));
             curTotal = Math.max(curTotal, cursorSec);
             if (curSegs[i+1]) curSegs[i+1].start = cursorSec;
           }
@@ -1867,7 +1734,7 @@ export function createVoiceTool({
       const total = cursorSec;
       stats.stage = "output";
       const wavBlob = encodeWav(chunks, sampleRate);
-      const segs = buildRealSegments(segMeta);
+      const segs = segMeta.map(timedSegment);
       const url = (typeof __SITE_BUILD__ === "undefined" && grok()) ? await grokVoice.dataAudio(wavBlob) : URL.createObjectURL(wavBlob);
       // A newer request owns the player now. Release this take's object URL.
       if (job !== revision) {
@@ -1886,7 +1753,7 @@ export function createVoiceTool({
         segs,
       };
       const finalKey = takeKeyFor(voice.id, raw);
-      storeTake(finalKey, take);
+      takeCache.store(finalKey, take);
       rememberArtifact(take);
       stats.edited = edited;
       stats.regenerated = takes++ > 0;
@@ -2010,6 +1877,7 @@ export function createVoiceTool({
     }
   }
 
+  // ---------- New text, voice or model ----------
   function invalidateTake(morphWave = true, keepLoad = false, preloadAllowed = true) {
     discardRecording();
     device?.reset();
@@ -2048,7 +1916,7 @@ export function createVoiceTool({
     activeTakeKey = null;
     pcm = null;
     pcmTake = null;
-    scrubber?.end(false);
+    scrubber.end(false);
     activeTake = null;
     playT = 0;
     buildPreviewTimeline();
@@ -2060,6 +1928,7 @@ export function createVoiceTool({
     lookAheadSoon();
   }
 
+  // ---------- Play, pause and seek ----------
   function seek(t, play = false, user = true) {
     const from = playT;
     playRevision++;
@@ -2148,10 +2017,11 @@ export function createVoiceTool({
     syncUI();
   });
 
+  // ---------- Voice picker ----------
   const picker = keysEl.closest("details");
   const pickerSummary = picker.querySelector("summary");
   const voiceTone = voiceMeta.nextElementSibling;
-  function stopAudition() { auditions?.stop(); }
+  function stopAudition() { auditions.stop(); }
   let voiceChanged = false, voicePress;
   bind(picker, "toggle", () => {
     press("voices", { on: picker.open });
@@ -2176,35 +2046,6 @@ export function createVoiceTool({
   const hearEls = [];
   const kregEls = [];
   const keysFrag = document.createDocumentFragment();
-  // Nine rows of dots per voice. The preview button and the closed picker share the mark.
-  function emblem(v) {
-    let rows = {
-      Heart:[0,102,255,255,255,126,60,24,0], Nova:[16,16,56,124,511,124,56,16,16],
-      George:[0,56,198,257,313,257,198,56,0], Bella:[0,108,108,16,198,16,108,108,0],
-      Sky:[0,0,24,36,194,257,254,0,0], Michael:[0,16,56,124,254,124,56,16,0],
-      Adam:[16,40,68,130,257,130,68,40,16], Emma:[16,84,56,84,387,84,56,84,16],
-      Luna:[0,120,28,14,14,30,190,124,0], Jasper:[0,0,68,170,273,68,170,17,0],
-      Rosie:[0,56,56,198,214,198,56,56,0], Bruno:[0,0,14,28,56,112,224,0,0],
-    }[v.name];
-    if (!rows) {
-      // Deterministic symmetric 9x9 glyph for voices without a handcrafted mark.
-      rows = [0];
-      for (let y = 1; y < 8; y++) {
-        let bits = 0;
-        for (let x = 0; x <= 4; x++) {
-          if (mulberry32((v.seed || 7) * 97 + y * 13 + x) > 0.56) bits |= (1 << x) | (1 << (8 - x));
-        }
-        rows.push(bits);
-      }
-      rows.push(0);
-    }
-    let dots = "";
-    rows.forEach((bits,y) => {
-      for (let x=0; x<9; x++) if (bits & (1<<x))
-        dots += '<circle cx="'+(x*3+(v.name==="Heart"?3.5:2))+'" cy="'+(y*3+2)+'" r="1.22"/>';
-    });
-    return dots;
-  }
   const sectionLabels = new Map([
     [PHONON_VOICES.find(x => x.group === "us"), "Natural voices · US"],
     [PHONON_VOICES.find(x => x.group === "uk"), "Natural voices · UK"],
@@ -2239,12 +2080,11 @@ export function createVoiceTool({
     row.innerHTML = `<button type="button" class="hear" aria-pressed="false" aria-label="Hear ${v.name}">▶</button>`;
     const listen = row.firstChild;
     if (chat) {
-      b.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 28 28" aria-hidden="true">'+emblem(v)+'</svg>');
+      b.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 28 28" aria-hidden="true">'+voiceMark(v)+'</svg>');
       listen.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5 14 8 5 13.5Z"/><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>';
     }
     hearEls.push(listen);
     listen.onclick = () => {
-      if (!auditions) return showError("Voice previews are unavailable. Reload the page.");
       const on = listen.getAttribute("aria-pressed") !== "true";
       if (on) reportChoice("audition");
       press("audition", { voice_id: v.id, on });
@@ -2452,7 +2292,7 @@ export function createVoiceTool({
       clearTimeout(sendBtn._t);
       sendBtn.classList.remove("done");
       sending = sendBtn.disabled = true;
-      const ok = await Promise.resolve(onSendToHost?.({
+      const ok = await onSendToHost?.({
         tool: "read_aloud",
         summary: `ToolDrawer Text to Speech script, voice ${curVoice.name} (${curVoice.id}), ${fmt(curTotal)}:\n\n${raw}`,
         structured: {
@@ -2462,9 +2302,6 @@ export function createVoiceTool({
           durationSec: Math.round(curTotal * 10) / 10,
           text: raw,
         },
-      })).catch(err => {
-        failed("host", err);
-        throw err;
       });
       sending = false;
       updateTime();
@@ -2473,7 +2310,7 @@ export function createVoiceTool({
         showError("");
         flashDone(sendBtn);
       } else {
-        failed("host", Object.assign(new Error("send to chat was not accepted"), { code: "host_refused" }));
+        // sendSilentContext() in app.js reports the reason itself.
         showError("Couldn’t send to chat. Try again or copy the script.");
         revealSendError(errEl);
       }
@@ -2544,7 +2381,7 @@ export function createVoiceTool({
 
   function enterEdit() {
     device?.stop();
-    if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !deferVoiceDownload()) grokVoice.hintVoice();
+    if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !slowConnection()) grokVoice.hintVoice();
     cancelSynthesis(!!preparation?.background);
     pausePlayback();
     const h = reader.offsetHeight;
@@ -2634,14 +2471,14 @@ export function createVoiceTool({
     isDragging = true;
     dragLeft = canvas.getBoundingClientRect().left;
     ensurePcm(activeTake);
-    scrubber?.begin(tOf(xOf(e)), e.timeStamp, resumeDrag);
+    scrubber.begin(tOf(xOf(e)), e.timeStamp, resumeDrag);
   }
   function scrub(e) {
     const x = xOf(e);
     hoverX = x;
     if (isDragging) {
       seek(tOf(x));
-      if (pcm) scrubber?.move(playT, e.timeStamp, sampleAt);
+      if (pcm) scrubber.move(playT, e.timeStamp, sampleAt);
     }
     showTip(x);
     requestFrame();
@@ -2689,7 +2526,7 @@ export function createVoiceTool({
     if (!isDragging) return;
     isDragging = false;
     dragLeft = null;
-    scrubber?.end();
+    scrubber.end();
     if (activeTake) {
       // One event per drag gesture, however many frames it moved.
       press("scrub_drag", { drag: true, drag_ms: Math.round(performance.now() - dragStarted), position_s: seconds(playT),
@@ -2768,11 +2605,6 @@ export function createVoiceTool({
   }
   bind(document, "keydown", onKeydown);
 
-  const clearTakes = () => {
-    for (const take of takeCache.values()) URL.revokeObjectURL(take.url);
-    takeCache.clear();
-  };
-
   // Boot voice view
   syncSendLabel();
   invalidateTake(false);
@@ -2780,8 +2612,8 @@ export function createVoiceTool({
     resize();
   });
 
+  // ---------- What app.js calls ----------
   return {
-    id: "voice",
     get modelReady() { return engine.ready; },
     get modelBusy() { return isSynth && !scriptId(); },
     // For the website's model line. savedOnly: read the copy on this device and
@@ -2832,7 +2664,7 @@ export function createVoiceTool({
       if (isStandalone() || isConnected?.()) prepareOnOpen();
       // A chat names its tool after the handshake. Until then, start only a
       // model this browser has already stored. Another tool cancels it.
-      else if (chat && !restricted && !deferVoiceDownload()) selection.then(() => !isAlt(curVoice) && choice === selection && engine.warm())
+      else if (chat && !restricted && !slowConnection()) selection.then(() => !isAlt(curVoice) && choice === selection && engine.warm())
         .then(() => { if (engine.ready && !isSynth && !preparation) showVoiceStatus(); });
       requestAnimationFrame(() => {
         resize();
@@ -2869,7 +2701,7 @@ export function createVoiceTool({
       stopAudition();
       device?.dispose();
       clearSampleDraft();
-      clearTakes();
+      takeCache.clear();
       ahead = null;
       engine.clear();
     },
@@ -2891,7 +2723,7 @@ export function createVoiceTool({
       choice = null;
       cancelSynthesis();
       engine.clear();
-      clearTakes();
+      takeCache.clear();
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
@@ -2946,7 +2778,7 @@ export function createVoiceTool({
         if (isEditing) exitEdit();
         invalidateTake(true);
         if (typeof __SITE_BUILD__ === "undefined" && host && chatDraft && !scriptId() &&
-            grokPhone() && !document.hidden && !container.hidden && !deferVoiceDownload()) grokVoice.hintVoice();
+            grokPhone() && !document.hidden && !container.hidden && !slowConnection()) grokVoice.hintVoice();
         lookAhead();
       }
     },

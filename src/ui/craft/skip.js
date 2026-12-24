@@ -1,10 +1,9 @@
 // A focus-only "Skip to …" link, first in Tab order, that jumps past the nav
-// straight to the page's working controls: the tool, the /tools search, or
+// straight to the page's working controls: the tool, the /tools list or
 // the home samples. Does nothing when the page already has a skip link.
 const TARGETS = [
   ["#tool-panels", "Skip to tool"],
   ["main #tools.grid", "Skip to tools"],
-  ['input[type="search"][aria-controls="tools"]', "Skip to search"],
   ["body#top #stage", "Skip to samples"],
 ];
 const FOCUSABLE =

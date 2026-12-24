@@ -19,6 +19,14 @@ export function phononRuntime(persist = false, report, decode) {
       report(r);
     } catch {}
   };
+  // Storage only saves a download, so its failures never stop the voice. Name each cause once.
+  const noted = new Set();
+  const storageNote = (e, code = "cache_unavailable", st = "model_cache") => {
+    if (e?.name === "QuotaExceededError") code = "quota_exceeded";
+    if (noted.has(code)) return;
+    noted.add(code);
+    note("error", st, undefined, { fallback: true }, { name: e?.name, code, message: "" });
+  };
   const sha = async b => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map(x => x.toString(16).padStart(2, "0")).join("");
   function phononAssets() {
     const root = "https://huggingface.co/gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f/";
@@ -40,8 +48,9 @@ export function phononRuntime(persist = false, report, decode) {
   }
   async function store() {
     if (!persist) return null;
+    // Keep this cache name written out: scripts/compact-chat.mjs leaves worker code whole where it finds it.
     try { return await (cacheP ??= caches.open("tooldrawer-compact-v1")); }
-    catch { cacheP = null; return null; }
+    catch (e) { cacheP = null; storageNote(e); return null; }
   }
   async function pull(url, expected, onBytes) {
     let res;
@@ -79,36 +88,40 @@ export function phononRuntime(persist = false, report, decode) {
   }
   async function verified(url, digest, expected) {
     const cache = await store();
-    if (cache) {
-      const hit = await cache.match(url).catch(noop);
+    try {
+      const hit = await cache?.match(url);
       if (hit) {
         const data = new Uint8Array(await hit.arrayBuffer());
         if ((!expected || data.byteLength === expected) && await sha(data) === digest) return data;
-        await cache.delete(url).catch(noop);
+        storageNote(null, "hash_mismatch", "model_verify");
+        await cache.delete(url);
       }
-    }
+    } catch (e) { storageNote(e); }
     const data = await pull(url, expected);
     if (await sha(data) !== digest) throw tag(coded(new Error("Corrupt model download: checksum mismatch"), "hash_mismatch"), "model_verify");
-    await cache?.put(url, new Response(data)).catch(noop);
+    await cache?.put(url, new Response(data)).catch(storageNote);
     return data;
   }
   async function loadWeights(spec, marks, progress) {
     const cache = await store(), began = now();
     marks("fetch_start");
     if (cache) {
-      const hit = await cache.match(spec.url).catch(noop);
-      if (hit) {
-        const data = new Uint8Array(await hit.arrayBuffer());
-        if (data.byteLength === spec.bytes) {
-          const got = await sha(data);
-          if (got === spec.sha256 || (typeof decode === "function" && got === spec.compact?.decoded)) {
-            marks("cache_hit", now() - began);
-            marks("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: true });
-            return { bytes: data, compact: got === spec.sha256 ? "off" : "cached" };
+      try {
+        const hit = await cache.match(spec.url);
+        if (hit) {
+          const data = new Uint8Array(await hit.arrayBuffer());
+          if (data.byteLength === spec.bytes) {
+            const got = await sha(data);
+            if (got === spec.sha256 || (typeof decode === "function" && got === spec.compact?.decoded)) {
+              marks("cache_hit", now() - began);
+              marks("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: true });
+              return { bytes: data, compact: got === spec.sha256 ? "off" : "cached" };
+            }
           }
+          storageNote(null, "hash_mismatch", "model_verify");
+          await cache.delete(spec.url);
         }
-        await cache.delete(spec.url).catch(noop);
-      }
+      } catch (e) { storageNote(e); }
       marks("cache_miss", now() - began);
     }
     const onBytes = (loaded, total) => progress?.({ phase: "download", mb: loaded / 1e6, totalMb: total / 1e6, gpu: false });
@@ -130,7 +143,7 @@ export function phononRuntime(persist = false, report, decode) {
             else {
               marks("verify_done", now() - vs);
               marks("fetch_done", now() - began, { bytes_mb: tdk.byteLength / 1e6, cache: false, compact: "used" });
-              await cache?.put(spec.url, new Response(dec, { headers: { "x-tooldrawer-decoded": spec.compact.decoded } })).catch(noop);
+              await cache?.put(spec.url, new Response(dec, { headers: { "x-tooldrawer-decoded": spec.compact.decoded } })).catch(storageNote);
               return { bytes: dec, compact: "used" };
             }
           }
@@ -142,7 +155,7 @@ export function phononRuntime(persist = false, report, decode) {
     const vs = now();
     if (await sha(data) !== spec.sha256) throw tag(coded(new Error("Corrupt model download: checksum mismatch"), "hash_mismatch"), "model_verify");
     marks("verify_done", now() - vs);
-    await cache?.put(spec.url, new Response(data)).catch(noop);
+    await cache?.put(spec.url, new Response(data)).catch(storageNote);
     return { bytes: data, compact: outcome || "off" };
   }
   async function importWasm() {

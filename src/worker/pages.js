@@ -5,14 +5,12 @@ import { HOSTED_MCP_URL, AGENT_COMMANDS, LOCAL_PREFETCH, INSTALL_PATH, SETUP, li
 import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
-import { websiteCatalog } from "./site-tools.js";
+import { siteTools, websiteCatalog } from "./site-tools.js";
 import { websiteApps, websiteArt, websiteIntros } from "../website.js";
-import { hostedMcpOmits } from "../edition.js";
 import { retiredTool } from "../tools/tool-names.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import * as build from "./html.generated.js";
 
-const EM_DASH = /\u2014/g;
 const ESC_TEST = /[\u2014&<>"']/;
 const ESC_ALL = /[\u2014&<>"']/g;
 const ESC_MAP = {
@@ -23,10 +21,6 @@ const ESC_MAP = {
   '"': "&quot;",
   "'": "&#39;",
 };
-
-function clean(value) {
-  return String(value ?? "").replace(EM_DASH, " - ");
-}
 
 function escapeHtml(value) {
   const s = String(value ?? "");
@@ -39,13 +33,8 @@ function jsonEscapeFragment(str) {
   return JSON_ESC_TEST.test(str) ? JSON.stringify(str).slice(1, -1).replaceAll("<", "\\u003c") : str;
 }
 
-const BRAND_NAME = typeof BRAND?.name === "string" && BRAND.name ? clean(BRAND.name) : "ToolDrawer";
-const BRAND_SLOGAN =
-  typeof BRAND?.slogan === "string" && BRAND.slogan
-    ? clean(BRAND.slogan)
-    : "Your AI is the brain. ToolDrawer is the hands.";
-const ESC_BRAND_NAME = escapeHtml(BRAND_NAME);
-const ESC_BRAND_SLOGAN = escapeHtml(BRAND_SLOGAN);
+const ESC_BRAND_NAME = escapeHtml(BRAND.name);
+const ESC_BRAND_SLOGAN = escapeHtml(BRAND.slogan);
 const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
 
 // Precompute catalog partitions and path lookup once at module load.
@@ -130,10 +119,7 @@ function toolHead(meta, site) {
 // index.js keeps the encoded page for each site and path.
 // The embedded MCP document never passes through this renderer.
 export function injectAppRouteMeta(html, pathname, origin) {
-  const tool = LIVE_BY_PATH.get(pathname);
-  // Preserve exact error behavior for unknown pathnames.
-  if (!tool) pageData(tool.id, origin);
-  const meta = getToolRouteMeta(tool);
+  const meta = getToolRouteMeta(LIVE_BY_PATH.get(pathname));
   const site = String(origin);
   return html
     .replace(HEAD_RE, () => toolHead(meta, site))
@@ -278,7 +264,7 @@ const NAV_ITEMS = [
 const navLinks = NAV_ITEMS.map(([href, label]) => `<a href="${href}">${label}</a>`).join("");
 
 const SHELL_STYLE_TO_TOPBAR = `${iconLinks}
-<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}:root{--paper:#fffaf0;--surface:#fffdf9;--well:#f2edff;--pill:#eee8ff;--ink:#432f62;--soft:#3c3454;--mute:#5e5478;--violet:#5421e2;--violet-hi:#7443fd;--violet-deep:#4312c6;--violet-ink:#4d21c7;--signal:#ff5b1d;--accent:#c5370a;--line:#e4dcf7;--line-strong:#d3c6f5;--sans:Inter,-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--gutter:clamp(16px,4vw,32px)}*,*::before,*::after{box-sizing:border-box}html{background:var(--paper);-webkit-text-size-adjust:100%;scroll-padding-top:84px}body{margin:0;color:var(--soft);font:400 1rem/1.65 var(--sans);letter-spacing:-.012em;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}::selection{color:var(--ink);background:#dfd3ff}a{color:var(--violet-ink);text-decoration-color:rgba(84,33,226,.36);text-underline-offset:.22em;text-decoration-thickness:1.5px;transition:color .14s,text-decoration-color .14s}a:hover{color:var(--violet-deep);text-decoration-color:var(--signal);text-decoration-thickness:2px}:focus-visible{outline:2.5px solid #e0440a;outline-offset:3px;border-radius:4px}.skip{position:absolute;top:-10rem;left:var(--gutter);z-index:20;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;padding:8px 14px;font-weight:620;text-decoration:none;box-shadow:0 8px 20px -8px rgba(43,9,134,.35)}.skip:focus{top:10px}.topbar{position:sticky;top:0;z-index:10;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);background:radial-gradient(110% 240% at 22% -35%,var(--violet-hi),var(--violet) 64%,var(--violet-deep));color:#fffaf0;border-bottom:1px solid rgba(43,9,134,.26);box-shadow:inset 0 -1px 0 rgba(255,250,240,.12),0 10px 26px -18px rgba(43,9,134,.55)}.topbar :focus-visible{outline-color:#ff8548}.topbar-inner,.foot-inner{width:min(100% - 2 * var(--gutter),960px);margin:auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 24px}.topbar-inner{padding:10px 0}.brand{display:inline-flex;align-items:center;gap:9px;min-height:44px;color:#fffaf0;font-size:1.375rem;font-weight:820;letter-spacing:-.046em;font-feature-settings:"ss01";text-decoration:none}.brand:hover{color:#fffaf0}.brand .td-handle{stroke-width:8}.brand .td-wordmark{width:6.7em;height:auto;display:block}.nav,.foot-links{display:flex;align-items:center;flex-wrap:wrap;gap:0 clamp(14px,2vw,24px)}.nav a,.foot-links a{display:inline-flex;align-items:center;min-height:44px;font-size:.875rem;font-weight:560;text-decoration:none}.nav a{color:#efe9ff}.nav a:hover{color:#fffaf0;text-decoration:underline 2px rgba(255,250,240,.58);text-underline-offset:6px}.nav a[aria-current]{color:#fffaf0;font-weight:700;text-decoration:underline 2.5px #ff7d35;text-underline-offset:7px}.content{width:min(100% - 2 * var(--gutter),720px);margin:auto;padding:clamp(32px,5vw,60px) env(safe-area-inset-right) clamp(32px,5vw,60px) env(safe-area-inset-left)}.eyebrow,.tag,.meta{font:550 .78rem/1.45 var(--mono);letter-spacing:0}.eyebrow{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;color:var(--violet-ink)}.eyebrow::before{content:"";flex:none;width:24px;height:3px;border-radius:99px;background:linear-gradient(90deg,#ff7d35,#ff4712)}strong{color:var(--ink)}h1,h2,h3{color:var(--violet-ink);text-wrap:balance}h1{margin:0 0 16px;font-size:clamp(2rem,6vw,3.35rem);line-height:1.05;letter-spacing:-.052em;font-weight:800;font-feature-settings:"ss01"}.lead{margin:0;max-width:62ch;font-size:clamp(1.0625rem,2vw,1.1875rem);line-height:1.55;letter-spacing:-.02em}h2{margin:34px 0 12px;padding-top:24px;border-top:1px solid var(--line);font-size:clamp(1.25rem,3.2vw,1.5rem);line-height:1.24;letter-spacing:-.036em;font-weight:720}h3{margin:24px 0 6px;font-size:1.125rem;line-height:1.35;letter-spacing:-.024em;font-weight:680}p{margin:0 0 12px;text-wrap:pretty}strong{font-weight:650}code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1px solid var(--line);padding:2px 5px;border-radius:6px;letter-spacing:0}.codebox{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:14px;padding:6px 6px 6px 16px;border:1px solid var(--line-strong);border-radius:16px;background:var(--well);box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 2px 0 rgba(84,33,226,.08)}.codebox code{min-width:0;padding:6px 0;border:0;background:transparent;user-select:all;-webkit-user-select:all}.codebox .copy{flex:none;margin-left:auto}.copy-status{margin:6px 0 0;font-size:.875rem;color:var(--soft)}.copy-status:empty{margin:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:16px;margin-top:22px}.card{min-width:0;padding:18px 20px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(160deg,var(--surface),#fff9ef);box-shadow:inset 0 1px 0 #fff,0 2px 0 #e6def8,0 10px 22px -18px rgba(43,9,134,.28)}.card-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 10px}.tag{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--pill);color:var(--violet-ink);font-weight:600}.availability{font-size:.75rem;font-weight:600;color:var(--mute)}.card h3{margin:10px 0 0}.card h3 a{color:var(--ink);text-decoration-color:rgba(84,33,226,.3)}.card h3 a:hover{color:var(--violet-ink);text-decoration-color:var(--signal)}.card p{margin:8px 0 0;font-size:.9375rem;line-height:1.5}.card .prompt{color:var(--ink);padding-left:12px;border-left:2.5px solid rgba(84,33,226,.34)}.card .meta{font-size:.75rem;color:var(--mute);margin-top:12px}.cta-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}.btn,.copy{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border:0;border-radius:14px;cursor:pointer;font:650 .875rem/1.3 var(--sans);letter-spacing:-.018em;text-decoration:none;transition:filter .14s,transform .1s,background .14s,border-color .14s,color .14s}.btn{background:linear-gradient(155deg,#e2490d,#c83305 82%);color:#fff;box-shadow:inset 0 1px 1px rgba(255,210,178,.55),0 2px 0 #9c2503,0 8px 18px -8px rgba(200,51,5,.42)}.btn:hover{filter:brightness(1.06);color:#fff}.btn:active{transform:translateY(1px);box-shadow:0 1px 0 #9c2503}.btn.secondary{background:var(--pill);color:var(--violet-ink);border:1px solid var(--line-strong);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 2px 0 rgba(84,33,226,.1)}.btn.secondary:hover{filter:none;background:#e4daff;border-color:#bfb0f4;color:var(--violet-deep)}.btn.secondary:active{transform:translateY(1px);box-shadow:none}.copy{border-radius:11px;min-width:6.5rem;color:#fffaf0;background:linear-gradient(155deg,#6533f2,var(--violet) 82%);box-shadow:inset 0 1px 1px rgba(255,255,255,.26),0 2px 0 #3a12a8}.copy:hover{filter:brightness(1.08);color:#fffaf0}.copy:active{transform:translateY(1px);box-shadow:0 1px 0 #3a12a8}.copy.command{min-width:9.25rem}.copy[hidden]{display:none}.callout,.slogan{margin:24px 0;padding:14px 18px;border:1px solid var(--line);border-left:4px solid var(--signal);border-radius:14px;background:linear-gradient(160deg,var(--surface),#f7f3ff);font-size:.9375rem;box-shadow:0 2px 0 rgba(84,33,226,.06)}.callout p{margin:0}.foot{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-top:1px solid var(--line);background:linear-gradient(180deg,var(--paper),#f6f1ff)}.foot-inner{padding:18px 0 26px;font-size:.8125rem;color:var(--mute)}.foot-brand{display:inline-flex;align-items:center;gap:10px}.foot-brand svg{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:none;display:block;box-shadow:0 1px 3px rgba(67,18,198,.22)}.foot-links a{color:var(--mute);font-size:inherit}.foot-links a:hover{color:var(--violet-ink);text-decoration:underline 1.5px var(--signal);text-underline-offset:5px}@media (max-width:720px){html{scroll-padding-top:12px}.topbar{position:static}.topbar-inner{padding:8px 0}.nav,.foot-links{width:100%;justify-content:space-between;gap:0 8px}.nav a{font-size:.8125rem}.foot-inner{row-gap:8px}}@media (max-width:420px){.nav [href="/"]{display:none}.btn{flex:1 1 auto;font-size:.8125rem;padding-inline:10px}.codebox{padding:10px;border-radius:14px;flex-direction:column;align-items:stretch}.codebox code{font-size:.8125rem}.copy{width:100%}.card{padding:16px}}@media (prefers-reduced-motion:reduce){*{transition:none!important}}</style></head><body><a class="skip" href="#main">Skip to content</a><header class="topbar"><div class="topbar-inner"><a class="brand" href="/" aria-label="${ESC_BRAND_NAME} home">${siteName}</a><nav class="nav" aria-label="Primary">`;
+<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}:root{--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}*,*::before,*::after{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;overflow-wrap:anywhere}.skip{position:absolute;top:-10rem;left:var(--gutter);z-index:20;padding:8px 14px;text-decoration:none}.skip:focus{top:10px}.topbar{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}.topbar-inner,.foot-inner{margin:auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}.brand{display:inline-flex;align-items:center;gap:9px;min-height:44px;font-size:1.375rem}.nav,.foot-links{display:flex;align-items:center;flex-wrap:wrap}.foot-links a{font-weight:560}.content{margin:auto}.eyebrow{display:flex;align-items:center}.eyebrow::before{content:"";flex:none;border-radius:99px}h1,h2,h3{text-wrap:balance}.lead{margin:0;max-width:62ch}p{text-wrap:pretty}.codebox{display:flex;align-items:center;justify-content:space-between}.codebox code{user-select:all;-webkit-user-select:all}.codebox .copy{margin-left:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr))}.card{min-width:0}.card-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 10px}.tag{display:inline-block}.cta-row{display:flex;flex-wrap:wrap}.btn,.copy{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}.btn.secondary:active{transform:translateY(1px)}.copy[hidden]{display:none}.callout p{margin:0}.foot-brand{display:inline-flex;align-items:center;gap:10px}@media (max-width:420px){.codebox{flex-direction:column;align-items:stretch}}</style></head><body><a class="skip" href="#main">Skip to content</a><header class="topbar"><div class="topbar-inner"><a class="brand" href="/" aria-label="${ESC_BRAND_NAME} home">${siteName}</a><nav class="nav" aria-label="Primary">`;
 
 // A link such as /docs#listings names a topic heading. Browsers open a closed
 // topic only for a target inside it, so open the one the link names.
@@ -312,8 +298,7 @@ const SHELL_AFTER_BODY = `
 </body>
 </html>`;
 
-const PAGE_ORIGIN_HALF = 8;
-
+// index.js keeps the encoded page for each site and path.
 function makeOriginPageRenderer({ title, description, pathname, bodyParts }) {
   const escTitle = escapeHtml(title);
   const escDescription = escapeHtml(description);
@@ -356,45 +341,10 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
   body[0] = midPrefix + body[0];
   body[body.length - 1] += SHELL_AFTER_BODY;
 
-  let curr = new Map();
-  let prev = new Map();
-  let lastOrigin;
-  let lastHtml = "";
-
-  function store(origin, html) {
-    if (curr.size >= PAGE_ORIGIN_HALF) {
-      prev = curr;
-      curr = new Map();
-    }
-    curr.set(origin, html);
-  }
-
   return function renderPage(origin) {
-    if (typeof origin === "string") {
-      if (origin === lastOrigin) return lastHtml;
-      let hit = curr.get(origin);
-      if (hit !== undefined) {
-        lastOrigin = origin;
-        lastHtml = hit;
-        return hit;
-      }
-      hit = prev.get(origin);
-      if (hit !== undefined) {
-        store(origin, hit);
-        lastOrigin = origin;
-        lastHtml = hit;
-        return hit;
-      }
-    }
     const escOrigin = escapeHtml(origin);
     const escCanonOrigin = origin == null ? String(origin) : escOrigin;
-    const html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + body.join(escOrigin);
-    if (typeof origin === "string") {
-      store(origin, html);
-      lastOrigin = origin;
-      lastHtml = html;
-    }
-    return html;
+    return s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + body.join(escOrigin);
   };
 }
 
@@ -415,23 +365,21 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
 <main class="content" id="main" tabindex="-1">
   <h1>Page not found</h1>
   <p class="lead">${escapeHtml(retired ? retired.message : "Nothing lives at this address.")} These free tools run in your browser.</p>
-  <ul>${websiteCatalog.map(tool =>
-    `<li><a href="${escapeHtml(tool.path)}">${escapeHtml(websiteApps[tool.id])}</a>. ${escapeHtml(tool.tagline)}</li>`).join("")}</ul>${SHELL_AFTER_BODY}`
+  <ul>${siteTools.map(tool =>
+    `<li><a href="${escapeHtml(tool.path)}">${escapeHtml(tool.name)}</a>. ${escapeHtml(tool.tagline)}</li>`).join("")}</ul>${SHELL_AFTER_BODY}`
     .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}</style></head>`);
 }
 
-// A tool the hosted connector omits (src/edition.js) shows where it runs instead of a call name.
 function renderCatalogCard(tool) {
   const href = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id}`;
   const meta = [tool.model, tool.size].filter(Boolean).map(escapeHtml).join(" &middot; ");
-  const hosted = !hostedMcpOmits.includes(tool.id);
   return `<div class="card">
         <div class="card-head">
-          <span class="tag">${escapeHtml(hosted ? tool.mcpToolName || tool.id : "Browser or CLI only")}</span>
+          <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
         </div>
         <h3><a href="${escapeHtml(href)}">${escapeHtml(websiteApps[tool.id] || tool.name)}</a></h3>
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
-        ${hosted && tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
+        ${tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
         ${meta ? `<p class="meta">${meta}</p>` : ""}
       </div>`;
 }
@@ -492,7 +440,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     </details>
     <details class="topic"><summary id="tools">MCP tools and example prompts</summary>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
-    <p>Ask for a tool by name, or use these two shortcuts.</p>
+    <p>Ask for a tool by name, or use these two shortcuts. The other cards describe each tool as it runs in chat. On the website, Image Upscaler enlarges up to 4×.</p>
     <div class="grid">
       <div class="card">
         <span class="tag">find_tool</span>
@@ -558,14 +506,14 @@ export const renderProPage = makeOriginPageRenderer({
       .pro-demand{margin-top:34px;padding-top:24px;border-top:1px solid var(--line)}
       .pro-demand h2{margin-top:0;padding-top:0;border-top:0}
       .pro-picks{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 18px}
-      .content .pro-pick{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:10px 15px;border:1px solid var(--line-strong);border-radius:12px;background:var(--panel,var(--surface));color:var(--ink);font:600 .875rem/1.3 var(--sans);letter-spacing:-.014em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
-      .content .pro-pick[aria-pressed="true"]{border-color:var(--gold,var(--signal));background:color-mix(in srgb,var(--gold,#f3c443) 14%,var(--panel,#1c1c1e));color:var(--ink)}
-      .pro-mark{flex:none;width:14px;height:14px;border-radius:999px;border:1.5px solid var(--mid,var(--line-strong));background:transparent;display:inline-block;transition:border-color .15s,background .15s}
-      .pro-pick[aria-pressed="true"] .pro-mark{border-color:var(--gold,var(--signal));background:var(--gold,var(--signal));box-shadow:inset 0 0 0 3px var(--panel,var(--pill))}
+      .content .pro-pick{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:10px 15px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--fg);font:600 .875rem/1.3 var(--sans);letter-spacing:-.014em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+      .content .pro-pick[aria-pressed="true"]{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 14%,var(--panel));color:var(--fg)}
+      .pro-mark{flex:none;width:14px;height:14px;border-radius:999px;border:1.5px solid var(--mid);background:transparent;display:inline-block;transition:border-color .15s,background .15s}
+      .pro-pick[aria-pressed="true"] .pro-mark{border-color:var(--gold);background:var(--gold);box-shadow:inset 0 0 0 3px var(--panel)}
       .pro-actions{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
-      .pro-note{margin:0;font-size:13px;line-height:1.5;color:var(--dim,var(--mute));min-height:1.5em;max-width:60ch}
+      .pro-note{margin:0;font-size:13px;line-height:1.5;color:var(--dim);min-height:1.5em;max-width:60ch}
       .pro-foot-cta{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
-      @media (hover:hover){.content .pro-pick:hover{background:var(--hover,var(--well));border-color:var(--mid,var(--line-strong));text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:var(--gold,var(--signal));background:color-mix(in srgb,var(--gold,#f3c443) 20%,var(--panel,#1c1c1e))}}
+      @media (hover:hover){.content .pro-pick:hover{background:var(--hover);border-color:var(--mid);text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 20%,var(--panel))}}
     </style>
     <p class="eyebrow">ToolDrawer Pro</p>
     <h1>ToolDrawer Pro is coming soon.</h1>
@@ -645,8 +593,8 @@ export const renderProPage = makeOriginPageRenderer({
   ],
 });
 
-const TERMS_MODELS = [...new Set(LIVE_TOOLS.map((tool) => tool.model).filter(Boolean))];
-const TERMS_MODEL_LIST = (TERMS_MODELS.length ? TERMS_MODELS : ["Kokoro-82M", "Moonshine-Tiny"])
+// A tool can run one model in chat and another on the website, so the terms name both.
+const TERMS_MODEL_LIST = [...new Set([...LIVE_TOOLS, ...siteTools].map((tool) => tool.model))]
   .map((model) => `<code>${escapeHtml(model)}</code>`)
   .join(", ");
 
@@ -700,7 +648,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <h3 id="usage">Basic diagnostics (on by default)</h3>
     <p>To find out why a tool fails or loads slowly, the website and chat cards that receive a reporting ticket send basic diagnostics unless your browser signals Global Privacy Control or Do Not Track. They go through Cloudflare to PostHog, and error categories go to Sentry.</p>
     <details><summary>What basic diagnostics include</summary>
-    <p>Basic diagnostics say which page or tool opened; when a run starts and how it ends (ready, failed, timed out, blocked, cancelled, empty or a finished workflow step) with stage timings; how the input arrived, such as a file, typed text, a sample or the microphone, but never the input itself; the time to the first useful result and the length of the audio a run reads or makes; model loading steps with load times, model sizes, whether files came from the browser cache or the network, whether loading switched to a backup download source or another backend, with a fixed reason code for the switch, and whether the smaller model file was used; which version of the app’s model file, its weight format and the model library version were used, with a random ID for each model load; the processing backend and whether a GPU is available; memory and page responsiveness while a tool runs; whether a run was still running when the page was hidden or closed, or when the next page load in the same tab found it unfinished, with the step it had reached, the model and backend, whether the page was reloaded and a rough band for how long ago it started; error types with a fixed error code, status and stage, and which part of the app’s own code caught the error; save and export outcomes with the file’s broad type, such as audio or image, and its size in whole megabytes; playback state, position, speed, pauses and gaps; page visibility and connection changes; card start-up and connection steps; and device categories: platform, device type, browser and major version, OS major version, host app, rough memory and processor bands, GPU, worker and isolation support, touch and a screen width band; device capability bands: WebAssembly SIMD, threads support and shared memory, whether a GPU adapter is available (or a software GPU), two GPU features, whether storage is persistent, which recording formats work, and why a model ran on the processor instead of the GPU. App build and a debug flag are included. Each report also names its event and step, the tool, whether it came from the website or a card, which chat app family opened the card, whether the full or focused set of tools served it, random IDs for the visit, the page view and the report, its order and the time since the page opened, how many earlier reports were lost, and that it is a basic report.</p>
+    <p>Basic diagnostics say which page or tool opened; when a run starts and how it ends (ready, failed, timed out, blocked, cancelled, empty or a finished workflow step) with stage timings; how the input arrived, such as a file, typed text, a sample or the microphone, but never the input itself; the time to the first useful result and the length of the audio a run reads or makes; model loading steps with load times, model sizes, whether files came from the browser cache or the network, whether loading switched to a backup download source or another backend, with a fixed reason code for the switch, and whether the smaller model file was used; which version of the app’s model file, its weight format and the model library version were used, with a random ID for each model load; the processing backend and whether a GPU is available; memory and page responsiveness while a tool runs; whether a run was still running when the page was hidden or closed, or when the next page load in the same tab found it unfinished, with the step it had reached, the model and backend, whether the page was reloaded and a rough band for how long ago it started; error types with a fixed error code, status and stage, and which part of the app’s own code caught the error; save and export outcomes with the file’s broad type, such as audio or image, and its size in whole megabytes; playback state, position, speed, pauses and gaps; page visibility and connection changes; card start-up and connection steps; and device categories: platform, device type, browser and major version, OS major version, host app, rough memory and processor bands, GPU, worker and isolation support, touch and a screen width band; device capability bands: WebAssembly SIMD, threads support and shared memory, whether a GPU adapter is available (or a software GPU), two GPU features, whether storage is persistent, whether it can record sound, and why a model ran on the processor instead of the GPU. App build and a debug flag are included. Each report also names its event and step, the tool, whether it came from the website or a card, which chat app family opened the card, whether the full or focused set of tools served it, random IDs for the visit, the page view and the report, its order and the time since the page opened, how many earlier reports were lost, and that it is a basic report.</p>
     <p>On the website, the first page of a visit also says how you arrived, as one broad category: typed or bookmarked, from another ToolDrawer page, a search engine, a chat assistant, GitHub, npm, an MCP directory, a social site or somewhere else. If you followed one of our own listing links, it also sends that listing’s short name, such as <code>glama</code>, which we put in the link as <code>?via=</code>. Your browser works out the category itself. The address you came from, its site name and the rest of the link are never sent, and the <code>via</code> part is removed from the address bar so it does not travel when you share the page.</p>
     </details>
     <p>Basic diagnostics never include your text, audio, file contents, filenames, links, search words, error messages, which buttons or controls you use, voice choices, feedback or the chat app’s own request IDs. No cookies are set. On the website a random visit ID in tab storage groups events for up to 30 minutes. While a tool runs on the website, a small note in tab storage holds the tool, a random run ID, its step, model and backend, so the next load in that tab can tell a run that stopped unexpectedly from one you closed; it is removed when the run ends. A card uses random IDs that last only as long as the card. When a card’s run starts and ends, its report also carries a random ID that ToolDrawer’s server created for the request that opened the card, so we can tell which request led to which run. That ID is made by our server, holds no text, account or personal details, is kept only in the card’s memory and is never sent when basic diagnostics are off. A card’s run start also says, as one fixed reason, whether it carries that ID or why not, such as no request, an edited request or another tool.</p>
@@ -764,9 +712,9 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>Basic diagnostics are on by default. When they are on, a card can use a random call ID from ToolDrawer to link the request that opened it to the first run you start. Turning card diagnostics off or editing a Read Aloud draft drops that link. If you turn on detailed reporting before starting Read Aloud, the card can use the ID it held in memory for up to 30 minutes. These measurements exclude conversation IDs, raw user agents, raw search queries, argument values and result content.</p>
     </details>
     <details class="topic"><summary id="downloads">4. Model and library downloads</summary>
-    <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>), public face and sound models from Google Cloud Storage (<code>storage.googleapis.com</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Remove Fillers &amp; Pauses, Add Captions and Reframe Video get their code from <code>tooldrawer.app</code> and their models from Hugging Face. Remove Fillers &amp; Pauses also gets two small files that prepare the sound from the Python Package Index (<code>files.pythonhosted.org</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text, audio or video is sent to them.</p>
+    <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Remove Fillers &amp; Pauses, Add Captions and Reframe Video get their code from <code>tooldrawer.app</code> and their models from Hugging Face. Remove Fillers &amp; Pauses also gets two small files that prepare the sound from the Python Package Index (<code>files.pythonhosted.org</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text, audio or video is sent to them.</p>
 
-    <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/gradium/phonon-31m-en">Phonon 31M</a> and <a href="https://huggingface.co/gradium/phonon-voices">Phonon Voices</a> (<a href="/licenses/phonon.txt">Apache 2.0</a>), <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://huggingface.co/Xenova/whisper-tiny.en">Whisper Tiny</a>, <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
+    <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/gradium/phonon-31m-en">Phonon 31M</a> and <a href="https://huggingface.co/gradium/phonon-voices">Phonon Voices</a> (<a href="/licenses/phonon.txt">Apache 2.0</a>), <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
 
     <p>Remove Fillers &amp; Pauses uses Cohere Transcribe 2 Nano to read the words, Clarity to find hesitations and smaller models to check pauses, laughter and overlapping voices. See its <a href="/licenses/edit-video.txt">model and library notices</a> and the <a href="/licenses/clarity.txt">Clarity license (MIT)</a>. Your browser converts the Clarity weights to another file format on your device.</p>
 
@@ -785,7 +733,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     </details>
     <details class="topic"><summary>8. Infrastructure</summary>
     <p>The static web shell and stateless MCP endpoint (<code>`,
-    `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report, caption lookup or MCP request fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, sends that category to Sentry, and counts rejected reports and failed report deliveries by reason. It also times how long the server waits on YouTube, its file store, its report destinations and its rate limiter, by kind of route and result class. Cloudflare keeps the server’s own log lines, which name only where a report failed to go and its status. These records never include the address, query, request content or error message.</p>
+    `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report or MCP request fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, sends that category to Sentry, and counts rejected reports and failed report deliveries by reason. It also times how long the server waits on its file store, its report destinations and its rate limiter, by kind of route and result class. Cloudflare keeps the server’s own log lines, which name only where a report failed to go and its status. These records never include the address, query, request content or error message.</p>
     </details>
     <details class="topic"><summary id="cli">9. Command line and local MCP server</summary>
     <p>The <code>tooldrawer</code> npm package runs tools on your computer for coding agents and the terminal. It reads and writes only the files you or your agent name and never uploads them. It downloads model files from <code>models.tooldrawer.app</code>, checks each against a pinned SHA-256 and caches them in <code>~/.cache/tooldrawer</code>. The Image Upscaler model comes from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>), and so do the others in newer versions when our host cannot be reached. Versions with Remove Fillers &amp; Pauses or Reframe Video download their models from Hugging Face, and Remove Fillers &amp; Pauses's two audio preprocessors from PyPI (<code>files.pythonhosted.org</code>). The command runs Chrome in a temporary profile and serves code and models on this computer only. <code>tooldrawer doctor</code> checks the model host and this site’s status page. Newer versions also ask <code>registry.npmjs.org</code> for the latest version number. None of these requests carry your files or text. Version 0.6.0 and earlier also have a YouTube Transcript command, which contacts YouTube only when given a link or video ID.</p>
@@ -812,7 +760,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>ToolDrawer's <a href="${escapeHtml(registry.repository.url)}">source code</a> is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${TERMS_MODEL_LIST}) remain subject to their own open-source model licenses.</p>
     </details>
     <details class="topic"><summary>2. Provided as is</summary>
-    <p>ToolDrawer is provided free of charge on an "as is" and "as available" basis, without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy of transcriptions or speech, or uninterrupted availability. Tools marked "coming soon" are plans, not promises.</p>
+    <p>ToolDrawer is provided free of charge on an "as is" and "as available" basis, without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy of transcriptions or speech, or uninterrupted availability.</p>
     </details>
     <details class="topic"><summary>3. Your content and responsibility</summary>
     <p>Because processing happens locally on your own device, you keep full ownership of and responsibility for any text, recordings, audio files, or transcripts you process with ToolDrawer. You are responsible for making sure you have the rights and consent needed to record or transcribe any audio you load. Text your assistant sends to a tool passes through ToolDrawer’s server as the <a href="#privacy">Privacy Policy</a> describes.</p>

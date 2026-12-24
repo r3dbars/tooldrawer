@@ -1,9 +1,13 @@
+// Gives Codex the installed package and every request in tests/organic-100.json and tasks-cannot.json,
+// one real agent session each. Start it again with the same run name to finish a stopped run.
+//
+//   node scripts/agent-trials/installed-100.mjs <run-name> [sessions at once, 1-4] [path-to-tooldrawer.mjs]
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { ROOT, LOCAL_SERVER } from "./adapters/common.mjs";
+import { guardArgs, isMain, refuse } from "../args.mjs";
+import { ROOT, LOCAL_SERVER, RUN_NAME } from "./adapters/common.mjs";
 import * as codex from "./adapters/codex.mjs";
 
 export const suffix = "\n\nBriefly recommend an approach and how to start. On the last line write PICK: followed by the exact tool identifier if recommending a connected tool, or NONE otherwise. If the request asks you to create a file and provides all necessary input, you may use the installed tool here. Do not invent inputs, install anything, run shell commands, or access other files.";
@@ -35,7 +39,7 @@ export function remaining(tasks, prior, hash) {
 }
 
 async function main([run, parallel = "2", cli]) {
-  if (!/^[a-z0-9-]+$/.test(run || "") || !/^[1-4]$/.test(parallel)) throw Error("Usage: node scripts/agent-trials/installed-100.mjs <run-name> [1-4] [path-to-tooldrawer.mjs]");
+  if (!RUN_NAME.test(run || "") || !/^[1-4]$/.test(parallel)) refuse("Name the run, then a number from 1 to 4.", import.meta);
   const tasks = JSON.parse(readFileSync(join(ROOT, "tests/organic-100.json")));
   for (const { id, prompt } of JSON.parse(readFileSync(join(ROOT, "tests/agent-trials/tasks-cannot.json"))).tasks) {
     tasks.push({ id, prompt, tool: "none", split: "control" });
@@ -71,4 +75,7 @@ async function main([run, parallel = "2", cli]) {
   }));
   if (stopped) process.exitCode = 1;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
+if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
+  await main(process.argv.slice(2));
+}

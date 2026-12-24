@@ -1,12 +1,12 @@
 import { imageCompare } from "../ui/components/image-compare.js";
-import { el, button, encodePng, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
-import { raster, png } from "./local-vision.js";
-import * as vision from "./local-vision.js";
+import { el, button, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
+import { raster, png, release, UPSCALE_LIMIT } from "./local-vision.js";
+import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { applyDetail, lumaDiff, UPSCALE_DETAIL } from "./photo-detail.js";
 import { enlargePhoto } from "./inference.js";
 import { control, reportError } from "../ui/metrics.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
 
-const REPORTED = Symbol.for("td.reported");
 // Pixels redrawn before checking the clock: well under a millisecond on a computer.
 const SLICE = 1 << 17;
 
@@ -29,13 +29,9 @@ function tap(ctx, id, data) {
 function failed(ctx, stage, err) {
   try {
     if (ctx?.signal?.aborted || err?.name === "AbortError") return;
-    // Skip what decoding or encoding already reported, and mark the error so
-    // the run handler in studio.js does not report it again as "run".
-    const known = !!err && typeof err === "object" && (err[REPORTED] || vision.alreadyReported?.(err));
-    try {
-      if (err && typeof err === "object" && !err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true });
-    } catch {}
-    if (!known) reportError(stage, err, { tool: toolId(ctx) });
+    // Decoding or encoding may have reported it already, and the run handler
+    // in studio.js would report it again as "run".
+    if (!wasReported(err)) reportError(stage, markReported(err), { tool: toolId(ctx) });
   } catch {}
 }
 // Name a plain button for the shared click listener (src/ui/interaction.js).
@@ -107,16 +103,16 @@ export async function upscale(ctx, file) {
   }
 }
 async function enlarge(ctx, file, step) {
-  if (file.size > 12e6)
-    throw Object.assign(new Error("Choose a small image under 12 MB."), { code: "too_large" });
+  if (file.size > MAX_UPSCALE_MB * 1e6)
+    throw Object.assign(new Error(`Choose a small image under ${MAX_UPSCALE_MB} MB.`), { code: "too_large" });
   step("input_decode");
-  const source = await raster(file, false, (width, height) => {
-    if (Math.max(width, height) > 1024 || width * height > 600000)
+  const source = await raster(file, (width, height) => {
+    if (Math.max(width, height) > MAX_UPSCALE_SIDE || width * height > MAX_UPSCALE_PIXELS)
       throw Object.assign(
-        new Error(`This photo is ${width} × ${height} px. Try a smaller crop up to 1,024 px per side and 600,000 pixels total.`),
+        new Error(`This photo is ${width} × ${height} px. Try a smaller crop ${UPSCALE_LIMIT}.`),
         { code: "too_large" },
       );
-  }, { maxPixels: 600000 });
+  }, { maxPixels: MAX_UPSCALE_PIXELS });
   const { width, height } = source;
   let photo, disposed = false, retained = false;
   try {
@@ -183,21 +179,21 @@ async function enlarge(ctx, file, step) {
         job.signal.throwIfAborted();
         const w = widthField.valueAsNumber;
         let result;
-        if (w === photo.width) result = await encodePng(photo) ?? await png(photo);
+        if (w === photo.width) result = await png(photo);
         else {
           resized = canvas(w, outputHeight());
           const context = context2d(resized);
           context.imageSmoothingQuality = "high";
           context.drawImage(photo, 0, 0, w, resized.height);
-          result = await encodePng(resized) ?? await png(resized);
-          vision.release(resized);
+          result = await png(resized);
+          release(resized);
           resized = null;
         }
         job.signal.throwIfAborted();
         job.exportReady();
         await save(result, outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png"));
       } catch (err) {
-        if (resized) vision.release(resized);
+        if (resized) release(resized);
         failed(job, "export", err);
         throw err;
       }
@@ -256,12 +252,12 @@ async function enlarge(ctx, file, step) {
       dimensions, web ? line(saveButton) : line(zoom, saveButton));
     ctx.cleanup(() => {
       disposed = true;
-      if (web) vision.release(source);
-      vision.release(photo);
+      if (web) release(source);
+      release(photo);
     });
     retained = true;
   } finally {
-    if (!retained || typeof __SITE_BUILD__ === "undefined") vision.release(source);
-    if (!retained && photo) vision.release(photo);
+    if (!retained || typeof __SITE_BUILD__ === "undefined") release(source);
+    if (!retained && photo) release(photo);
   }
 }

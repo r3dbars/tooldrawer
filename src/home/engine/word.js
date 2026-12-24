@@ -1,6 +1,6 @@
 // The ToolDrawer name as an object. The letters come from the real logo, and the bar of the T is a real drawer.
 // It is built in logo units: 1336 wide, y up, the origin in the middle of the T's bar. Front faces sit at z = 0.
-import { THREE, M, V3, box, extrude, group, mesh, roundRect, shapesOf } from './forms.js';
+import { THREE, M, V3, extrude, group, mesh, roundRect, shapesOf } from './forms.js';
 import { smooth, span, mix } from './ease.js';
 
 export const WIDE = 1336, OX = 84, OY = 19.5, DEPTH = 54;   // logo width, centre of the T bar, thickness of the letters

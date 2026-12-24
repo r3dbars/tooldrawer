@@ -4,14 +4,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
-// Stand-in for the CDN denoiser.
+// Stand-in for the denoiser. sound.js loads it through verified-import.js, which would download it.
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier.includes("rnnoise-wasm")) return { shortCircuit: true, url: "mock:rnnoise" };
+    if (specifier === "./verified-import.js") return { shortCircuit: true, url: "mock:verified-import" };
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (url === "mock:rnnoise") return { shortCircuit: true, format: "module", source: "export const Rnnoise = { load: async () => globalThis.__noiseModel };" };
+    if (url === "mock:verified-import") return { shortCircuit: true, format: "module",
+      source: "export function forgetImport() {} export const deliveredImport = async () => ({ Rnnoise: { load: async () => globalThis.__noiseModel } });" };
     return nextLoad(url, context);
   },
 });

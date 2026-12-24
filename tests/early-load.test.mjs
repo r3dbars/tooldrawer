@@ -14,6 +14,7 @@ import { mountDrawer } from "../src/tools/studio.js";
 import { hold, release } from "../src/tools/warm.js";
 import { onDiagnostic, startMetrics } from "../src/ui/metrics.js";
 import { loadModel, showModelNote, stopModelDownloads } from "../src/ui/model-note.js";
+import { checkReports } from "./reports.mjs";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const until = async (check) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(check()); };
@@ -43,6 +44,7 @@ class FakeWorker extends EventTarget {
   }
 }
 function page(t) {
+  checkReports(t, "upscale");
   const made = [], entries = [], saved = [globalThis.Worker, URL.createObjectURL, URL.revokeObjectURL];
   globalThis.Worker = class extends FakeWorker { constructor() { super(); made.push(this); } };
   URL.createObjectURL = () => "blob:synthetic";
@@ -290,6 +292,7 @@ test("a job that joins an early load is not warm, and clearing models does not r
   const end = () => entries.find((e) => e.event === "run_finished");
   await until(end);
   assert.equal(end().fields.warm, false);
+  assert.equal(end().fields.stage, "infer", "the run got past the model load");
   assert.deepEqual([made.length, made[0].terminated], [1, undefined]);
   drawer.onDeactivate();
   assert.equal(made[0].terminated, true);

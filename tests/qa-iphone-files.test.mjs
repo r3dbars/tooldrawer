@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodePng, upscaleStats } from "../scripts/qa-iphone-six.mjs";
+import { decodePng, upscaleStats, WEB_SCALE } from "../scripts/qa-iphone-six.mjs";
 import { cleanCompare, cutoutPicture, detailPicture, encodePng, encodeWav, maskIou, noisyClip, readPcm, rng } from "../scripts/iphone-files-inputs.mjs";
 import { HOOKS, MUTATIONS, TOOLS } from "../scripts/qa-iphone-files.mjs";
 import { JUDGE, proof } from "../scripts/proof/proofs/iphone-files.mjs";
@@ -71,9 +71,9 @@ test("the detail picture is odd-sized and detailed, and a 1 px offset fails the 
   const pic = detailPicture();
   assert.deepEqual([pic.width, pic.height], [211, 157]);
   const big = (dx) => {
-    const w = pic.width * 3, h = pic.height * 3, rgba = new Uint8Array(w * h * 4);
+    const w = pic.width * WEB_SCALE, h = pic.height * WEB_SCALE, rgba = new Uint8Array(w * h * 4);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const sx = Math.min(pic.width - 1, Math.max(0, Math.floor((x - dx) / 3))), sy = Math.min(pic.height - 1, Math.max(0, Math.floor((y - dx) / 3)));
+      const sx = Math.min(pic.width - 1, Math.max(0, Math.floor((x - dx) / WEB_SCALE))), sy = Math.min(pic.height - 1, Math.max(0, Math.floor((y - dx) / WEB_SCALE)));
       rgba.set(pic.rgba.subarray((sy * pic.width + sx) * 4, (sy * pic.width + sx) * 4 + 4), (y * w + x) * 4);
     }
     return { width: w, height: h, rgba };
@@ -81,7 +81,7 @@ test("the detail picture is odd-sized and detailed, and a 1 px offset fails the 
   const good = upscaleStats(big(0), pic);
   assert.equal(good.psnr_db, 99);
   assert(good.input_stddev >= 20);
-  assert(upscaleStats(big(3), pic).psnr_db < 30);
+  assert(upscaleStats(big(WEB_SCALE), pic).psnr_db < 30);
 });
 
 test("cleanCompare finds the noise floor drop and follows the clean speech", () => {
@@ -119,7 +119,7 @@ test("the judge passes good rows and fails each mutation's kind of damage", () =
   assert.deepEqual(fails(JUDGE["clean-audio"]({ clean: wav, compare: { ...cmp, noise_floor_out_dbfs: -36 } }, input)), ["clean-audio file: noise floor drops in the noise-only room"]);
   assert(fails(JUDGE["clean-audio"]({ clean: wav, compare: { ...cmp, corr_clean_out: 0.7 } }, input)).includes("clean-audio file: follows the clean speech"));
 
-  const up = { image: { width: 633, height: 471, expected_width: 633, expected_height: 471, name_3x: true, psnr_db: 35, input_stddev: 60 } };
+  const up = { image: { width: 844, height: 628, expected_width: 844, expected_height: 628, name_ok: true, psnr_db: 35, input_stddev: 60 } };
   assert.deepEqual(fails(JUDGE.upscale(up)), []);
   assert.deepEqual(fails(JUDGE.upscale({ image: { ...up.image, height: 470, psnr_db: null } })).length, 2);
   assert.deepEqual(fails(JUDGE.upscale({ image: { ...up.image, psnr_db: 21 } })), ["upscale file: shrunk back, matches the input"]);

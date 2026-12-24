@@ -1,8 +1,6 @@
 import { test, expect } from "./fixture.mjs";
-import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
+import { siteTools } from "../../src/worker/site-tools.js";
 import { websiteApps } from "../../src/website.js";
-
-const live = TOOLS_CATALOG.filter(t => t.status === "live" && Object.hasOwn(websiteApps, t.id));
 
 test("@site @mobile tool menu shows only matching artwork and tool names", async ({ page }) => {
   await page.goto("/transcribe");
@@ -43,8 +41,8 @@ test("@site @mobile all tools is reachable after the demos and from the homepage
 test("@site directory lists all website tools with their artwork and website output sizes", async ({ page }) => {
   await page.goto("/tools");
   const cards = page.locator(".tool:visible");
-  await expect(cards).toHaveCount(live.length);
-  const byPath = new Map(live.map(t => [t.path, t]));
+  await expect(cards).toHaveCount(siteTools.length);
+  const byPath = new Map(siteTools.map(t => [t.path, t]));
   const entries = await cards.evaluateAll(nodes => Promise.all(nodes.map(async node => {
     const icon = node.querySelector("img");
     await icon.decode();
@@ -53,11 +51,9 @@ test("@site directory lists all website tools with their artwork and website out
   for (const [path, name, copy, icon] of entries) {
     const tool = byPath.get(path);
     expect(tool).toBeTruthy();
-    expect(name).toBe(websiteApps[tool.id] || tool.name);
-    if (tool.id === "upscale") {
-      expect(copy).toBe("Enlarge a small photo to four times its size.");
-      expect(tool.tagline).toBe("Enlarge a small photo to three times its size.");
-    } else expect(copy).toBe(tool.tagline);
+    expect(name).toBe(tool.name);
+    expect(copy).toBe(tool.tagline);
+    if (tool.id === "upscale") expect(copy).toBe("Enlarge a small photo to four times its size.");
     expect(icon).toBe("/art/tools/" + tool.id + ".svg");
     byPath.delete(path);
   }

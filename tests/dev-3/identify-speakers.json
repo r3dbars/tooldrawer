@@ -1,0 +1,12 @@
+[
+  "Label who spoke at each timestamp in this two-person podcast.",
+  "Run speaker diarization on ./calls/client_checkin.wav privately.",
+  "Separate speaker turns in this recorded classroom discussion.",
+  "Show me how many speakers are in this interview audio and when each speaks.",
+  "Can you tell the interviewer and guest apart across this whole recording?",
+  "Mark every speaker change in my recorded user testing session.",
+  "Give me a speaker timeline and talk time share for this team retro.",
+  "Identify which voice is speaking when in ./audio/panel_talk.mp3.",
+  "Separate the voices by speaker turn in this recorded mediation session.",
+  "Diarize this conference Q&A audio so I can see every questioner turn."
+]

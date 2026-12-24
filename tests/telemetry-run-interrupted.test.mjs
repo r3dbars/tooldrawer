@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { RUN_MARKER_KEY, elapsedBand, navType, runMarkers } from "../src/ui/run-marker.js";
-import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { BASIC_EVENTS, BASIC_FIELD_SET, BASIC_OFF_KEY } from "../src/telemetry/basic.js";
 import { ELAPSED_BANDS, NAV_TYPES, RUN_MARK_STAGES } from "../src/telemetry/vocab.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
@@ -35,10 +35,10 @@ test("a started run leaves a note of fixed labels that run_finished removes", ()
   const visit = randomUUID(), run = randomUUID();
   m.start({ tool: "transcribe", run, visit, backend: "webgpu" });
   assert.deepEqual(saved(), [{ tool: "transcribe", run, visit, stage: "work", at: 1_000_000, backend: "webgpu" }]);
-  m.note("transcribe", run, { stage: "load", model_id: "whisper" });
+  m.note("transcribe", run, { stage: "load", model_id: "moonshine" });
   m.note("transcribe", run, { stage: "infer", heap_pct: 45 });
   assert.equal(saved()[0].stage, "infer");
-  assert.equal(saved()[0].model_id, "whisper");
+  assert.equal(saved()[0].model_id, "moonshine");
   assert.equal(saved()[0].heap_pct, 45);
   m.finish("transcribe", run);
   assert.equal(session.getItem(RUN_MARKER_KEY), null);
@@ -48,11 +48,11 @@ test("an unfinished, unclosed run comes back once on the next load in the same v
   const { m, tick, session } = notes();
   const visit = randomUUID(), run = randomUUID();
   m.start({ tool: "transcribe", run, visit });
-  m.note("transcribe", run, { stage: "load", model_id: "whisper", backend: "wasm" });
+  m.note("transcribe", run, { stage: "load", model_id: "moonshine", backend: "wasm" });
   m.note("transcribe", run, { hidden: true, heap_pct: 80 });
   tick(42_000);
   assert.deepEqual(m.recover(visit), [{ tool: "transcribe", run, stage: "load", elapsed_band: "under_1m", hidden: true,
-    model_id: "whisper", backend: "wasm", heap_pct: 80 }]);
+    model_id: "moonshine", backend: "wasm", heap_pct: 80 }]);
   assert.equal(session.getItem(RUN_MARKER_KEY), null, "recover removes every note");
   assert.deepEqual(m.recover(visit), [], "reported once");
 });
@@ -147,10 +147,10 @@ test("the collector accepts the run marks as basic events and nothing looser", (
   assert.deepEqual(eventSchema.actions.run_hidden, RUN_MARK_STAGES);
   assert.deepEqual(eventSchema.actions.run_closed, RUN_MARK_STAGES);
   assert.deepEqual(eventSchema.actions.run_interrupted, NAV_TYPES);
-  for (const s of RUN_MARK_STAGES) assert.ok(eventSchema.options.stage.includes(s), s);
+  assert.deepEqual(eventSchema.options.stage, RUN_MARK_STAGES);
   const base = { tool: "transcribe", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(), basic: true };
   const ok = { ...base, event: "run_interrupted", action: "reload", run: randomUUID(), stage: "load", elapsed_band: "under_1m",
-    hidden: true, model_id: "whisper", backend: "webgpu", heap_pct: 80 };
+    hidden: true, model_id: "moonshine", backend: "webgpu", heap_pct: 80 };
   assert.equal(validEvent(ok), true);
   assert.equal(validEvent({ ...base, event: "run_closed", action: "infer", run: randomUUID(), ms: 1234, hidden: false }), true);
   for (const change of [{ run: undefined }, { action: "crashed" }, { stage: "private-cedar-7319" }, { elapsed_band: "42s" },
@@ -218,7 +218,7 @@ test("website: a run cut off without pagehide is reported as run_interrupted on 
     p.m.opened("transcribe", "route");
     p.m.begin("transcribe", "sample");
     run = p.named("run_started")[0].run;
-    const timer = p.m.modelTimer("whisper", { backend: "webgpu" });
+    const timer = p.m.modelTimer("moonshine", { backend: "webgpu" });
     timer.mark("start");
     timer.mark("fetch_start");
     p.hide();
@@ -226,7 +226,7 @@ test("website: a run cut off without pagehide is reported as run_interrupted on 
     assert.equal(hidden.length, 1);
     assert.equal(hidden[0].action, "load");
     assert.equal(hidden[0].run, run);
-    assert.equal(hidden[0].model_id, "whisper");
+    assert.equal(hidden[0].model_id, "moonshine");
     assert.equal(hidden[0].heap_pct, 80);
     assert.equal(hidden[0].basic, true);
     assert.ok(p.posts.at(-1).init.keepalive, "the hidden mark leaves with keepalive right away");
@@ -246,7 +246,7 @@ test("website: a run cut off without pagehide is reported as run_interrupted on 
   assert.equal(e.run, run);
   assert.equal(e.stage, "load");
   assert.equal(e.hidden, true);
-  assert.equal(e.model_id, "whisper");
+  assert.equal(e.model_id, "moonshine");
   assert.equal(e.backend, "webgpu");
   assert.equal(e.heap_pct, 80);
   assert.ok(ELAPSED_BANDS.includes(e.elapsed_band));
@@ -308,8 +308,6 @@ test("website: a finished run leaves no note and no marks", async t => {
     const p = await page(t, { session });
     p.m.opened("transcribe", "route");
     const done = p.m.begin("transcribe", "sample");
-    p.m.runStage("transcribe", "decode");
-    assert.equal(JSON.parse(session.getItem(RUN_MARKER_KEY))[0].stage, "decode");
     done("ready");
     assert.equal(session.getItem(RUN_MARKER_KEY), null);
     p.hide();
@@ -321,25 +319,20 @@ test("website: a finished run leaves no note and no marks", async t => {
   assert.deepEqual(p.named("run_interrupted"), []);
 });
 
-test("website: model loads only move the stage forward and a tool can name its stage", async t => {
+test("website: model loads only move a run's stage forward", async t => {
   const session = storage();
   const p = await page(t, { session });
   p.m.opened("transcribe", "route");
   p.m.begin("transcribe", "sample");
   const stage = () => JSON.parse(session.getItem(RUN_MARKER_KEY))[0].stage;
   assert.equal(stage(), "work");
-  const timer = p.m.modelTimer("whisper");
+  const timer = p.m.modelTimer("moonshine");
   timer.mark("start");
   assert.equal(stage(), "load");
   timer.done();
   assert.equal(stage(), "infer");
   p.m.modelTimer("silero_vad").mark("start");
   assert.equal(stage(), "infer", "a second load does not move it back");
-  p.m.runStage("transcribe", "output");
-  assert.equal(stage(), "output");
-  p.m.runStage("transcribe", "private-cedar-7319");
-  assert.equal(stage(), "output");
-  assert.doesNotMatch(session.getItem(RUN_MARKER_KEY), /private-cedar/);
 });
 
 test("website: a back-forward cache restore keeps the run unclosed", async t => {
@@ -418,7 +411,6 @@ test("chat card: runs never touch web storage, and missing storage is silent", a
   t.after(() => old && Object.defineProperty(globalThis, "sessionStorage", old));
   assert.doesNotThrow(() => {
     q.m.begin("transcribe", "sample");
-    q.m.runStage("transcribe", "infer");
     q.hide();
     q.pagehide();
   });

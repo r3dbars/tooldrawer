@@ -1,7 +1,6 @@
 // Reproduce a field failure: on iPhone the first Kokoro weights download can fail with a
-// TypeError whose wording the classifier does not know, so it is reported as `unknown`.
-// Production (14 days to 2026-12-18): 3 of 16 cold iPhone Kokoro loads in real traffic, in
-// Safari, the ChatGPT app and the Claude app. A second load in the same visit worked each time.
+// TypeError whose wording the classifier does not know, so it is reported as `unknown`. It was
+// seen in Safari, the ChatGPT app and the Claude app. A second load in the same visit worked.
 //
 // The Fetch spec rejects every network failure with a TypeError. Chrome words it "Failed to
 // fetch". WebKit words it after the iOS network error ("cancelled", "Could not connect to the
@@ -14,9 +13,11 @@
 // records at HEAD for `npm run score -- compare`. Labels and counts only.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { readArgs } from "../args.mjs";
 import { appendScores, score } from "../loop/contracts.mjs";
 
-const args = new Set(process.argv.slice(2));
+// --case is how this script starts itself for one case.
+const args = readArgs(null, import.meta, { json: { type: "boolean" }, scores: { type: "boolean" }, case: { type: "string" } });
 const { createEngine, modelError } = await import("../../src/tools/engine.js");
 const { onDiagnostic } = await import("../../src/ui/metrics.js");
 
@@ -75,8 +76,8 @@ async function runCase({ message, name = "TypeError", gpu = false, always = fals
 }
 
 // The page sends at most a few error reports per view, so each case runs in its own process.
-if (process.argv[2] === "--case") {
-  console.log(JSON.stringify(await runCase(JSON.parse(process.argv[3]))));
+if (args.case) {
+  console.log(JSON.stringify(await runCase(JSON.parse(args.case))));
   process.exit(0);
 }
 const one = spec => {
@@ -118,14 +119,14 @@ const LIMITS = {
 const pass = (v, [op, t]) => op === ">=" ? v >= t : v <= t;
 const failed = Object.entries(metrics).filter(([k, v]) => !pass(v, LIMITS[k])).map(([k]) => k);
 
-if (args.has("--scores")) {
+if (args.scores) {
   const file = appendScores(Object.entries(metrics).map(([metric, value]) => {
     const [op, t, unit, better] = LIMITS[metric];
     return score({ check: "repro.voice-download", tool: "voice", metric, value, unit, better, threshold: { op, value: t }, n: all.length });
   }));
-  if (!args.has("--json")) console.log("scores -> " + file);
+  if (!args.json) console.log("scores -> " + file);
 }
-if (args.has("--json")) console.log(JSON.stringify({ metrics, failed, cases: all.map(({ message, ...c }) => c), bug, offline }, null, 1));
+if (args.json) console.log(JSON.stringify({ metrics, failed, cases: all.map(({ message, ...c }) => c), bug, offline }, null, 1));
 else {
   for (const [k, v] of Object.entries(metrics)) console.log((failed.includes(k) ? "FAIL " : "ok   ") + k.padEnd(24) + " " + Math.round(v * 1000) / 1000);
 }

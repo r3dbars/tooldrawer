@@ -7,24 +7,29 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { plan } from "../scripts/new-tool/plan.mjs";
+import { main } from "../scripts/new-tool.mjs";
+import { DRAWER_ACCEPTS, plan } from "../scripts/new-tool/plan.mjs";
+import { TOOL_CATEGORIES } from "../src/tools/registry.js";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
+import { Element } from "./helpers.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const script = join(repo, "scripts/new-tool.mjs");
-const drawer = ["paper-lantern", "--kind", "drawer", "--title", "Paper Lantern", "--does",
-  "Pick a short story and get a TXT copy back.", "--text", "--wasm"];
+const drawer = ["paper-lantern", "--title", "Paper Lantern", "--does",
+  "Pick a short story and get a TXT copy back.", "--text"];
 
 // Every file a drawer tool can edit, plus the folders new files land in.
 const touched = [...new Set(
-  plan({ id: "x", snake: "x", kind: "drawer", title: "X", does: "X.", accepts: "text",
-    category: "Text", related: "cutout", keywords: "x", model: "X", example: "X", wasm: true, text: true })
+  plan({ id: "x", snake: "x", title: "X", does: "X.", accepts: "text",
+    category: "Text", related: "cutout", keywords: "x", model: "X", example: "X", text: true })
     .edits.map((e) => e.file))];
 
-function copyRepo() {
+function copyRepo(...more) {
   const root = mkdtempSync(join(tmpdir(), "new-tool-"));
-  for (const file of touched) {
+  // The test loads drawers.js, which imports limits.js. The generator reads registry.js.
+  for (const file of [...touched, "src/tools/limits.js", "src/tools/registry.js", ...more]) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
-    cpSync(join(repo, file), join(root, file));
+    cpSync(join(repo, file), join(root, file), { recursive: true, filter: (path) => !path.endsWith(".generated.js") });
   }
   return root;
 }
@@ -46,6 +51,9 @@ test("a drawer lands in every contract list and --remove restores each file byte
     const [required, optional] = made.out.split("Next steps")[1].split("Optional:");
     assert.match(required, /CLI command and local MCP/);
     assert.doesNotMatch(optional, /\bCLI\b/);
+    // The last step is a search for the lists that are still typed by hand.
+    const search = spawnSync("sh", ["-c", required.match(/git grep -L[^]*\)\n/)[0]], { cwd: repo, encoding: "utf8" });
+    for (const file of ["src/ui/library.js", "packages/tooldrawer/src/cli.mjs"]) assert.ok(search.stdout.split("\n").includes(file), file);
 
     const { DRAWERS } = await import(join(root, "src/tools/drawers.js"));
     const entry = DRAWERS.find((t) => t.id === "paper-lantern");
@@ -55,13 +63,12 @@ test("a drawer lands in every contract list and --remove restores each file byte
     assert.match(read(root, "tests/mcp-smoke.mjs"), /\{ name: "paper_lantern", tab: "paper-lantern", fields: \["text"\] \}/);
     assert.match(read(root, "tests/qa/embedded.spec.mjs"), /\["paper_lantern", "paper-lantern", "Paper Lantern", "Continue"/);
     assert.match(read(root, "tests/mcp-client.mjs"), /paper_lantern: "paper-lantern"/);
-    assert.match(read(root, "src/worker/index.js"), /drawerTool\("paper_lantern", /);
-    assert.match(read(root, "src/worker/index.js"), /TEXT_CAPABLE_TOOL_IDS = new Set\(\["paper-lantern"\]\)/);
-    assert.match(read(root, "src/worker/index.js"), /Optional text already in chat for Paper Lantern, /);
-    assert.match(read(root, "src/tools/studio.js"), /case "paper-lantern": return \(await import\("\.\/paper-lantern\.js"\)\)\.run\(ctx, files\);/);
+    assert.match(read(root, "src/worker/mcp.js"), /drawerTool\("paper_lantern", /);
+    assert.match(read(root, "src/worker/mcp.js"), /TEXT_CAPABLE_TOOL_IDS = new Set\(\["paper-lantern"\]\)/);
+    assert.match(read(root, "src/worker/mcp.js"), /Optional text already in chat for Paper Lantern, /);
     assert.match(read(root, "src/guides.js"), /"paper-lantern": \{/);
     assert.match(read(root, "src/examples.js"), /"paper-lantern": /);
-    for (const folder of ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"]) {
+    for (const folder of Object.keys(DISCOVERY_SETS)) {
       const phrases = JSON.parse(read(root, `tests/${folder}/paper-lantern.json`));
       assert.equal(new Set(phrases.map((p) => p.toLowerCase())).size, 10);
     }
@@ -93,6 +100,72 @@ test("a drawer lands in every contract list and --remove restores each file byte
   }
 });
 
+test("every input and category the help offers works, and the app's categories are all there", (t) => {
+  const root = copyRepo();
+  try {
+    const help = run(root, ["--help"]).out;
+    const offered = (option) => help.match(RegExp(`--${option} ([\\w|]+)`))[1].split("|");
+    const chips = TOOL_CATEGORIES.slice(1).map((c) => c.label);
+    assert.deepEqual(chips.filter((label) => !offered("category").includes(label)), []);
+    t.mock.method(console, "log", () => {});
+    for (const accepts of offered("accepts")) for (const category of offered("category"))
+      assert.doesNotThrow(() => main(["paper-lantern", "--accepts", accepts, "--category", category, "--title", "Paper Lantern",
+        "--does", "Fold a lantern.", "--dry-run", "--root", root]), `--accepts ${accepts} --category ${category}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a new tool of every kind opens on the website, runs its file and offers the result", async (t) => {
+  const root = copyRepo("package.json", "src");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const before = snapshot(root);
+  // Its category, and the tool whose sample it borrows. Text kinds make their own.
+  const kinds = { audio: ["Audio", "clean-audio"], video: ["Video", "edit-video"], image: ["Images", "cutout"],
+    pdf: ["Text"], text: ["Text"], docs: ["Text"] };
+  assert.deepEqual(Object.keys(kinds).sort(), Object.keys(DRAWER_ACCEPTS).sort());
+  for (const kind in kinds) {
+    const made = run(root, ["new-" + kind, "--title", "New " + kind, "--does", `Make a ${kind} file better.`, "--accepts", kind]);
+    assert.equal(made.status, 0, made.out);
+    const filtered = TOOL_CATEGORIES.some((c) => c.label === kinds[kind][0]);
+    assert.equal(made.out.includes("TOOL_CATEGORIES"), !filtered, kind + ": says when the app has no filter for its category");
+  }
+
+  const set = (name, value) => { globalThis[name] = value; t.after(() => delete globalThis[name]); };
+  const questions = [], fetched = [];
+  set("__SITE_BUILD__", true);
+  set("window", { confirm: (question) => { questions.push(question); return false; } });
+  set("document", { createElement: (tag) => new Element(tag), body: new Element("body"), hasFocus: () => false });
+  for (const name of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) set(name, class {});
+  t.mock.method(globalThis, "fetch", async (url) => { fetched.push(String(url)); throw new Error("offline"); });
+  const [{ DRAWERS }, { mountDrawer, needs }, { examples }, { renderGuide }] = await Promise.all(["tools/drawers", "tools/studio", "tools/examples", "guides"]
+    .map((name) => import(join(root, "src", name + ".js"))));
+  for (const [kind, [category, sample]] of Object.entries(kinds)) {
+    const tool = DRAWERS.find((d) => d.id === "new-" + kind), panel = new Element("main");
+    assert.deepEqual([tool.category, tool.size, !!needs[tool.id].supported], [category, "TODO", category === "Video"], kind);
+    mountDrawer(tool, { container: panel, isStandalone: () => true, onStatus() {} })
+      .acceptFiles([new File(["Some words."], "File.txt", { type: "text/plain" })]);
+    const result = () => panel.all().find((n) => n.tag === "textarea")?.value;
+    for (let i = 0; i < 400 && !result(); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.match(result() ?? panel.all().map((n) => n.textContent).join(" "), RegExp(`^Placeholder result for New ${kind}\\.[^]*Some words\\.$`));
+    assert.ok(panel.all().some((n) => n.textContent === "Save TXT"), kind);
+    // Its size is still a word, as it stays for a tool without a model.
+    const shown = panel.all().map((n) => n.textContent), guide = renderGuide(tool.id);
+    assert.ok(shown.includes("TODO") && guide.includes("<dd>TODO</dd>"), kind + ": the panel and the guide print the size as written");
+    assert.doesNotMatch(guide.replace("undefined license", ""), /undefined/, kind + ": only the license is left to add");
+    if (!sample) continue;
+    const asksFor = async (id) => { await assert.rejects(examples(id, { tool })); return fetched.splice(0); };
+    assert.deepEqual(await asksFor(tool.id), await asksFor(sample), kind + " borrows a sample of its own kind");
+  }
+  assert.deepEqual(questions, [], "nobody is asked to download a model that is not there yet");
+
+  for (const kind in kinds) {
+    const gone = run(root, ["new-" + kind, "--remove"]);
+    assert.equal(gone.status, 0, gone.out);
+  }
+  assert.deepEqual(snapshot(root), before);
+});
+
 test("--dry-run lists the plan and writes nothing, for generate and remove", () => {
   const root = copyRepo();
   try {
@@ -116,10 +189,10 @@ test("bad input fails loudly with the reason and changes nothing", () => {
   const root = copyRepo();
   try {
     const before = snapshot(root);
-    assert.match(run(root, ["Paper_Lantern", "--kind", "drawer", "--title", "X", "--does", "X."]).out, /not a kebab-case id/);
-    assert.match(run(root, ["docs", "--kind", "drawer", "--title", "X", "--does", "X."]).out, /reserved/);
-    assert.match(run(root, ["cutout", "--kind", "drawer", "--title", "X", "--does", "X."]).out, /already used/);
-    assert.match(run(root, ["paper-lantern", "--kind", "tab", "--title", "X", "--does", "X."]).out, /--kind must be/);
+    assert.match(run(root, ["Paper_Lantern", "--title", "X", "--does", "X."]).out, /not a kebab-case id/);
+    assert.match(run(root, ["docs", "--title", "X", "--does", "X."]).out, /reserved/);
+    assert.match(run(root, ["cutout", "--title", "X", "--does", "X."]).out, /already used/);
+    assert.match(run(root, ["paper-lantern", "--accepts", "tab", "--title", "X", "--does", "X."]).out, /--accepts must be one of/);
     assert.match(run(root, ["paper-lantern", "--remove"]).out, /nothing generated to remove/);
     // A moved anchor names its file instead of guessing, and nothing is half-written.
     const examples = join(root, "src/tools/examples.js");

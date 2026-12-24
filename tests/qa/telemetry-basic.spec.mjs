@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 
 // Website basic diagnostics are on by default. Read the actual report bodies a

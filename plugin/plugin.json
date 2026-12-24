@@ -39,7 +39,7 @@
               "description": "Remove a photo background with the built-in sample",
               "prompt": "Open ToolDrawer to remove a photo background.",
               "tools_triggered": "cutout",
-              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls cutout with no arguments and does not ask for an upload. Cutout opens inline. Select Try a sample: a photo of a drawer loads and its background is removed on the device. Switch the preview background. Select Save transparent PNG and open the file: the drawer is intact and the backdrop around it is transparent."
+              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls cutout with no arguments and does not ask for an upload. Background Remover opens inline. Select Try a sample: a photo of a drawer loads and its background is removed on the device. Switch the preview background. Select Save transparent PNG and open the file: the drawer is intact and the backdrop around it is transparent."
             },
             {
               "description": "Transcribe a sample voice memo to text",
@@ -51,7 +51,7 @@
               "description": "Reduce background noise in the sample recording",
               "prompt": "Open ToolDrawer to reduce noise in a recording.",
               "tools_triggered": "clean_audio",
-              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls clean_audio with no arguments. Clean Audio opens inline. Select Try a sample: a short street recording with speech loads and is cleaned on the device. Switch between Original and Cleaned during playback and hear less street noise with the speech still clear. Select Save clean WAV and play the file."
+              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls clean_audio with no arguments. Clean Up Audio opens inline. Select Try a sample: a short street recording with speech loads and is cleaned on the device. Switch between Original and Cleaned during playback and hear less street noise with the speech still clear. Select Save clean WAV and play the file."
             },
             {
               "description": "Enlarge a small sample photo 3x",

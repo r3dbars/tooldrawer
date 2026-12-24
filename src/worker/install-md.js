@@ -6,7 +6,7 @@ import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../setup-prompt.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import { localRecipes } from "./discovery.js";
 
-export const INSTALL_LEDE = "ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal, image upscaling and video reframing. No account or API key needed.";
+export const INSTALL_LEDE = "ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing and video reframing. No account or API key needed.";
 const RESULTS = {
   voice: "WAV voiceover",
   transcribe: "English transcript",
@@ -16,10 +16,13 @@ const RESULTS = {
   "edit-video": "Video without the ums and long pauses",
   "add-captions": "Video with permanent captions",
   "reframe-video": "Vertical video that follows the speaker",
+  "find-moments": "Ranked video timestamps, thumbnails and optional clips",
+  "identify-speakers": "Speaker-labeled turns as JSON, SRT, VTT or TXT",
+  "remove-music": "Voice-only WAV or video without background music",
 };
 // In the source but not in the npm package these pages install. When a tool is added here or removed,
 // update the table and notes in public/install.html with it.
-export const NOT_ON_NPM = [];
+export const NOT_ON_NPM = ["find-moments", "identify-speakers", "remove-music"];
 export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
   const tool = TOOLS_CATALOG.find(t => t.id === id);
   return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: NOT_ON_NPM.includes(id) ? null : localRecipes[id]?.call.name ?? null };

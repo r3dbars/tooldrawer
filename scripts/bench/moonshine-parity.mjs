@@ -16,7 +16,9 @@ import { dirname, join, resolve } from "node:path";
 import { parseModel } from "../../src/tools/kokoro-js/model.js";
 import { prepareModels, readTokenizer, transcribe } from "../../src/tools/moonshine-js/transcriber.js";
 import lock from "../../src/tools/model-files.json" with { type: "json" };
+import { guardArgs } from "../args.mjs";
 
+guardArgs(null, import.meta);
 const clips = process.argv.slice(2);
 if (!clips.length) clips.push("public/examples/jfk.wav");
 const dir = resolve(process.env.QA_MODEL_DIR || "dist/qa-models");

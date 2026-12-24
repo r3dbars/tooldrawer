@@ -10,7 +10,7 @@ Don't write a skill to loop over a folder. [`batch` and `run_batch`](agent-cli.m
 
 ## Browse before installing
 
-From a checkout, list skills with `npx skills add . --list`. To install only one in a project, inspect its Markdown and run `npx skills add . --skill subtitle-generator`. For the public mirror replace the dot with `r3dbars/tooldrawer` once the wanted skill appears in its list. A listing in a repository does not imply inclusion in a searchable directory.
+From a checkout, list skills with `npx skills add . --list`. To install only one in a project, inspect its Markdown and run `npx skills add . --skill subtitle-generator`. For the public repository replace the dot with `r3dbars/tooldrawer` once the wanted skill appears in its list. A listing in a repository does not imply inclusion in a searchable directory.
 
 | Workflow | Result |
 | --- | --- |

@@ -68,8 +68,7 @@ export async function buildCases(worker) {
       if (name === "open_tool") {
         add("tools/call:open_tool:home", "tools/call", { name, arguments: { tool_id: "home" } });
         add("tools/call:open_tool:noargs", "tools/call", { name, arguments: {} });
-        const id = tabs.includes("redact") ? "redact" : tabs[0];
-        add("tools/call:open_tool:text", "tools/call", { name, arguments: { tool_id: id, text: LONG_TEXT } });
+        add("tools/call:open_tool:text", "tools/call", { name, arguments: { tool_id: tabs[0], text: LONG_TEXT } });
         continue;
       }
       add(`tools/call:${name}:noargs`, "tools/call", { name, arguments: {} });

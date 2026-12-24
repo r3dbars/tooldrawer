@@ -6,10 +6,11 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
 import { installDelivery } from "../src/tools/delivery.js";
 import { BLOCK, GZIP_MIN_SAVING, MANIFEST, checkManifest, fileEntry, gzipWorthIt, hashFile, main } from "../scripts/add-model.mjs";
 
-const fixture = new URL("./fixtures/add-model/config.json", import.meta.url).pathname;
+const fixture = fileURLToPath(new URL("./fixtures/add-model/config.json", import.meta.url));
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const quiet = () => {
   const out = [];

@@ -14,11 +14,11 @@ const CORE = fileURLToPath(new URL("../src/core/", import.meta.url));
 const RUNTIME = ["inter.woff2", "agent.js", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
 const ONE = "https://models.example/one.onnx", TWO = "https://models.example/two.onnx";
 
-async function setup(t, videoModel, models = [{ url: ONE, sha256: "a", bytes: 5 }, { url: TWO, sha256: "b", bytes: 3 }]) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "td-video-server-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const core = path.join(dir, "core"), runtime = path.join(dir, "video-runtime");
-  await mkdir(core);
+async function setup(t, videoModel, models = [{ url: ONE, sha256: "a", bytes: 5 }, { url: TWO, sha256: "b", bytes: 3 }], place = "") {
+  const root = await mkdtemp(path.join(os.tmpdir(), "td-video-server-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, place), core = path.join(dir, "core"), runtime = path.join(dir, "video-runtime");
+  await mkdir(core, { recursive: true });
   await mkdir(runtime);
   await writeFile(path.join(dir, "package.json"), '{"type":"module"}');
   for (const name of ["video-server.mjs", "errors.mjs"]) await copyFile(path.join(CORE, name), path.join(core, name));
@@ -297,7 +297,9 @@ test("the caller's signal stops the server, before or after it starts", async t 
 });
 
 test("a package without its built runtime says so before anything starts", async t => {
-  const { runtime, start } = await setup(t);
-  await unlink(path.join(runtime, "transformers.min.js"));
-  await assert.rejects(start(), error => error.code === "runtime_missing" && /transformers\.min\.js/.test(error.message));
+  for (const [place, hint] of [["", "Run `npm run build:video-cli`."], ["node_modules/tooldrawer/src", "Reinstall the tooldrawer package."]]) {
+    const { runtime, start } = await setup(t, undefined, undefined, place);
+    await unlink(path.join(runtime, "transformers.min.js"));
+    await assert.rejects(start(), { code: "runtime_missing", errCode: "module_load_failed", message: /transformers\.min\.js/, hint });
+  }
 });

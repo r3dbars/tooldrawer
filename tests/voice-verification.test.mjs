@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { verifyVoice, voiceQuery } from "../scripts/analytics/voice.mjs";
+import { fileURLToPath } from "node:url";
+import { verifyVoice, voiceArgs, voiceQuery } from "../scripts/analytics/voice.mjs";
 import { report } from "../scripts/agent-report.mjs";
 
 const args = ["a".repeat(40), "2026-12-14T20:00:00Z","2026-12-14T20:03:00Z"];
@@ -296,7 +297,7 @@ test("strict control receipts refuse a control that arrived before its take star
 
 test("the command line refuses unknown flags and unreadable input instead of falling back", async () => {
   const { spawnSync } = await import("node:child_process");
-  const script = new URL("../scripts/analytics/voice.mjs", import.meta.url).pathname;
+  const script = fileURLToPath(new URL("../scripts/analytics/voice.mjs", import.meta.url));
   const window = WINDOWS.nova.slice(0,2), rows = windowRows("nova");
   const cli = (argv,input = JSON.stringify(rows)) => spawnSync(process.execPath,[script,...argv],{input,encoding:"utf8"});
   const ok = cli(["nova",SHA,...window]);
@@ -316,4 +317,16 @@ test("the command line refuses unknown flags and unreadable input instead of fal
   const query = cli(["--query",SHA,...window],"");
   assert.equal(query.status,0);
   assert.match(query.stdout,/LIMIT 501$/m);
+});
+
+test("a marked test run is selected by its id and exported as the release it tested", () => {
+  const run = "a1b2c3d4e5", query = voiceQuery(...args,run);
+  assert.match(query,/ properties\.release = 'local' AND properties\.audit_release = '[a-f0-9]{40}' AND properties\.qa_run = 'a1b2c3d4e5'\n/);
+  assert.match(query,/properties\.`audit_release` AS `release`/);
+  // Same columns in the same order as an unmarked export, so one checker reads both.
+  const names = q => q.split("\n")[1].match(/(?<= AS `)[^`]+/g);
+  assert.deepEqual(names(query),names(voiceQuery(...args)));
+  assert.throws(()=>voiceQuery(...args,"x' OR 1=1"),/QA run/);
+  assert.deepEqual(voiceArgs(["--query",...args,"--qa-run",run]),{query:[...args,run]});
+  for (const argv of [["nova",...args,"--qa-run",run],["--query",...args,"--qa-run"]]) assert.throws(()=>voiceArgs(argv),/Usage/);
 });

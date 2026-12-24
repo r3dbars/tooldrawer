@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { verifiedImport } from "../src/tools/verified-import.js";
 
 const source = "export const answer = 42;";

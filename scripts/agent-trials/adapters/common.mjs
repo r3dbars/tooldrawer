@@ -16,11 +16,14 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { currentQaRun, qaRunUrl } from "../../loop/qa-run.mjs";
 
 export const ROOT = resolve(import.meta.dirname, "../../..");
 export const LOCAL_SERVER = "tooldrawer-local";
 export const HOSTED_SERVER = "tooldrawer";
 export const SKILL_FILE = join(ROOT, "public/.well-known/agent-skills/tooldrawer/SKILL.md");
+// The name of a run, also its folder. No dash in front, or --help would name a run and start it.
+export const RUN_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
 // The CLI setups install the agent skill as a person would: as a user skill, a tooldrawer/SKILL.md
 // folder in the agent's own skills folder (Claude: ~/.claude/skills, Codex: ~/.codex/skills,
@@ -51,26 +54,39 @@ export function runProcess({ cmd, args, env, watch }, cwd, timeoutMs) {
   return new Promise(res => {
     const t0 = Date.now();
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-    let out = "", err = "", timedOut = false, stopped = null;
+    let out = "", err = "", timedOut = false, stopped = null, last;
     child.stdout.on("data", d => { out += d; });
     child.stderr.on("data", d => { err += d; if (err.length > 200000) err = err.slice(-100000); });
     const kill = sig => { try { process.kill(-child.pid, sig); } catch {} };
-    const timer = setTimeout(() => { timedOut = true; kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 5000); }, timeoutMs);
+    const stop = () => { kill("SIGTERM"); last ??= setTimeout(() => kill("SIGKILL"), 5000); };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     const poll = watch && setInterval(() => {
       let reason = null;
       try { reason = watch(); } catch {}
-      if (reason && !stopped) { stopped = String(reason); kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 5000); }
+      if (reason && !stopped) { stopped = String(reason); stop(); }
     }, 2000);
-    const done = () => { clearTimeout(timer); if (poll) clearInterval(poll); };
+    // The agent is gone. End what it started now, not five seconds later.
+    const done = () => { clearTimeout(timer); clearInterval(poll); if (last) { clearTimeout(last); kill("SIGKILL"); } };
     child.on("error", e => { done(); res({ code: null, out, err: err + String(e), timedOut, stopped, spawnError: e.code || "spawn_failed", ms: Date.now() - t0 }); });
     child.on("close", code => { done(); res({ code, out, err, timedOut, stopped, ms: Date.now() - t0 }); });
   });
 }
 
+const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
+
 // Run a built command and shape the result the same way for every adapter.
 export async function runAgent({ cli, version, build, parse }, { prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, timeoutMs = 300000, home, transcriptPath, model }) {
   home ||= join(tmpdir(), "tooldrawer-agent-home-" + process.pid + "-" + Date.now());
   mkdirSync(home, { recursive: true });
+  // Our own agents are a test, never a person using ToolDrawer. Every runner starts them here, so
+  // this one place marks the hosted address and the local server and CLI as audit traffic, which
+  // usage counts leave out. A server on this machine needs no mark. An organic trial gets no
+  // variable: one named TOOLDRAWER_* would hint at the answer.
+  if (setup === "remote" && !LOOPBACK.test(new URL(mcpUrl).hostname)) mcpUrl = qaRunUrl(mcpUrl);
+  if (!/^organic/.test(setup)) {
+    const off = /^(1|true)$/i.test(process.env.DO_NOT_TRACK) || process.env.TOOLDRAWER_DIAGNOSTICS === "0";
+    env = { ...env, TOOLDRAWER_DIAGNOSTICS: off ? "0" : "audit", TOOLDRAWER_QA_RUN: currentQaRun() };
+  }
   const command = build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env, home, model });
   const r = await runProcess(command, cwd, timeoutMs);
   if (transcriptPath) {

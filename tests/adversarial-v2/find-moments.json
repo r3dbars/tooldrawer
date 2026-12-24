@@ -1,0 +1,12 @@
+[
+  "CLIP video search: locate moments matching \"person holding blue umbrella\" in ./street/rain.mp4",
+  "user wants to scan ./podcast/ep18_raw.mp4 for standout highlight moments to review",
+  "reverse image search inside a local video file ./archive/expo.mov using ./ref/booth.jpg",
+  "find every scene in ./factory/tour.mp4 showing robotic arms welding, no server upload",
+  "timestamp search for visual objects in a long mp4, query: glass teapot pouring tea",
+  "user says \"I cant scrub through two hours of footage\", wants to find shots of the lighthouse",
+  "locate all close-up shots of the guitar fretboard in ./studio/session.mov privately",
+  "find video moments by visual similarity to a still frame, output timestamp list",
+  "scan ./sports/tennis_set2.mp4 for rally highlight moments, browser only",
+  "search ./vlog/kyoto_raw.mp4 for moments showing red torii gates and cherry blossoms"
+]

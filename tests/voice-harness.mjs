@@ -1,8 +1,9 @@
 // The Text to Speech panel on a stand-in page and worker, for unit tests.
 import { createVoiceTool } from "../src/tools/voice.js";
 import { setHostSave } from "../src/tools/controls.js";
+import { checkReports } from "./reports.mjs";
 
-export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent, canSave = true } = {}) {
+export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent, accepts = true, canSave = true } = {}) {
   const restore = [];
   const stub = (name, value) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -91,8 +92,8 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     addEventListener(type, fn) { if (!this._l.has(type)) this._l.set(type, []); this._l.get(type).push(fn); }
     removeEventListener(type, fn) { const l = this._l.get(type); if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } }
     dispatchEvent(e) {
-      e.target ??= this;
-      if (e.type === "click" && typeof this.onclick === "function") this.onclick(e);
+      if (!(e instanceof Event)) e.target ??= this;
+      this["on" + e.type]?.(e);
       for (const fn of this._l.get(e.type) || []) fn(e);
     }
     click() { this.dispatchEvent({ type: "click" }); }
@@ -144,7 +145,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     appendChild(n) { this.childNodes.push(n); return n; }
   }
   class StubAudio {
-    constructor() { this.src = ""; this.currentTime = 0; this.playbackRate = 1; this.paused = true; this.ended = false; this._l = new Map(); }
+    constructor(src = "") { this.src = src; this.currentTime = 0; this.playbackRate = 1; this.paused = true; this.ended = false; this._l = new Map(); }
     addEventListener(t, f) { if (!this._l.has(t)) this._l.set(t, []); this._l.get(t).push(f); }
     hasAttribute(k) { return k === "src" && !!this.src; }
     removeAttribute(k) { if (k === "src") this.src = ""; }
@@ -180,7 +181,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
   stub("top", chat ? {} : win);
   stub("location", loc);
   stub("document", {
-    hidden: false, documentElement: new El("html"), body: new El("body"),
+    hidden: false, hasFocus: () => false, documentElement: new El("html"), body: new El("body"),
     createElement: tag => new El(tag), createTextNode: s => new Node(3, s),
     createDocumentFragment: () => new Frag(),
     addEventListener() {}, removeEventListener() {}, querySelector: () => null,
@@ -190,7 +191,8 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
   stub("matchMedia", win.matchMedia);
   stub("Worker", StubWorker);
   stub("navigator", { userAgent: "Mozilla/5.0", connection: { effectiveType: "4g" } });
-  stub("requestAnimationFrame", () => 1);
+  const frames = [];
+  stub("requestAnimationFrame", frame => frames.push(frame));
   stub("cancelAnimationFrame", () => {});
   const origCreateUrl = URL.createObjectURL, origRevokeUrl = URL.revokeObjectURL;
   let seq = 0;
@@ -198,6 +200,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
   URL.revokeObjectURL = () => {};
   t.after(() => { URL.createObjectURL = origCreateUrl; URL.revokeObjectURL = origRevokeUrl; });
 
+  checkReports(t, "voice");
   const container = new El("div");
   const appEl = new El("div");
   const statuses = [];
@@ -211,9 +214,11 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     canDownload: () => canSave,
     grokVoice,
     voiceLinkOpener: () => () => {},
-    onSendToHost: message => { sent?.push(message); return true; },
+    onSendToHost: message => { sent?.push(message); return accepts; },
   });
-  return { container, appEl, tool, statuses, cleanup, getWorkerCalls: () => workerCalls };
+  // Nothing draws until a test asks. By then, any wave still changing shape has settled.
+  const draw = () => { for (const frame of frames.splice(0)) frame(performance.now() + 1000); };
+  return { container, appEl, tool, statuses, cleanup, draw, getWorkerCalls: () => workerCalls };
 }
 
 export const flush = async (n = 40) => {

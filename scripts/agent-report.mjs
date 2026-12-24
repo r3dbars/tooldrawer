@@ -1,6 +1,5 @@
 // Read a bounded PostHog export locally. No credentials, network or model access.
-import { readFile, writeFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { exportQuery, connectorRows, normalizePropertiesFast, KEY_KIND_MAP, coerceString } from "./analytics/export.mjs";
 import { voiceOutcomes } from "./analytics/voice-outcomes.mjs";
@@ -16,16 +15,17 @@ import { gaps } from "./analytics/gaps.mjs";
 import { performanceReport } from "./analytics/performance.mjs";
 import { quality } from "./analytics/quality.mjs";
 import { navigation } from "./analytics/navigation.mjs";
-import { eventSchema } from "../src/worker/observability.js";
+import { eventSchema } from "../src/worker/event-schema.js";
 import { isDiagnostic } from "./analytics/diagnostic-events.mjs";
 import { diagnosticsSummary } from "./analytics/diagnostics-summary.mjs";
 import { isTestRow, isTestTraffic } from "./posthog-scope.mjs";
 import { diagnosticFindings } from "./analytics/diagnostics-summary.mjs";
 import { findings as buildFindings, nextSteps, failing, findingsFile, takeFindingFlags, windowOf } from "./analytics/findings.mjs";
 import { causesFromFindings, mergeCauses } from "./analytics/fault-signatures.mjs";
-import { readPulled } from "./analytics/edge-findings.mjs";
+import { readJson, readPulled } from "./analytics/edge-findings.mjs";
 import { sentryFindings } from "./analytics/sentry-issues.mjs";
 import { mcpEdgeFindings } from "./analytics/mcp-edge.mjs";
+import { guardArgs, isMain, refuse } from "./args.mjs";
 
 // Diagnostic events (errors, model loading, panel, controls) are not run steps, so they never
 // count as accepted rows here.
@@ -34,12 +34,13 @@ const RELEASE_RE = /^[a-f0-9]{7,40}$/;
 // No export value equals this, so a missing release is always checked.
 const NO_RELEASE = Symbol("no release");
 const MAX_MISSING = eventSchema.numeric.missing_events;
+const INCOMPLETE_ROW = "Incomplete export row. Pull the export again.";
 
 function rows(input) {
   const data = typeof input?.results === "string" ? connectorRows(input.results) :
     Array.isArray(input) ? input : input?.results;
   if (!Array.isArray(data) || data.length > MAX_EVENTS || input?.hasMore || input?.next)
-    throw Error("Expected a complete, bounded export");
+    throw Error("Expected a complete, bounded export: every page, at most " + MAX_EVENTS + " rows. Narrow the window and pull it again.");
   const seen = new Set(), events = [];
   const cols = Array.isArray(input?.columns) ? input.columns : null;
   let colPlan = null;
@@ -72,7 +73,7 @@ function rows(input) {
   for (let idx = 0; idx < data.length; idx++) {
     let row = data[idx];
     if (Array.isArray(row)) {
-      if (!colPlan || row.length !== colPlan.colLen) throw Error("Incomplete export row");
+      if (!colPlan || row.length !== colPlan.colLen) throw Error(INCOMPLETE_ROW);
       if (colPlan.propsIdx < 0) {
         const event = colPlan.eventIdx >= 0 ? row[colPlan.eventIdx] : undefined;
         const uuid = colPlan.uuidIdx >= 0 ? row[colPlan.uuidIdx] : undefined;
@@ -116,7 +117,7 @@ function rows(input) {
     if (!row || typeof row !== "object") continue;
     const { uuid, event, timestamp, distinct_id } = row;
     let p = row.properties ?? row;
-    if (typeof p === "string") p = JSON.parse(p);
+    if (typeof p === "string") { try { p = JSON.parse(p); } catch { throw Error(INCOMPLETE_ROW); } }
     if (!allowed.has(event) || !p || isTestTraffic(p, timestamp) ||
         typeof uuid !== "string" || !uuid || typeof timestamp !== "string" ||
         typeof distinct_id !== "string" || !distinct_id || seen.has(uuid)) continue;
@@ -232,14 +233,18 @@ export function example() {
   }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  const usage = `Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD]
+           [--findings-out FILE] [--fail-on high|medium|low] [--sentry sentry-issues.json]
+           [--mcp-edge cf-mcp.json] [--diagnostics current.json [baseline.json]]
+       npm run analytics:report -- --query [--baseline]    print the query for current.json, or for baseline.json
+--diagnostics goes last. Use complete JSON event arrays up to 200,000 rows per window.
+Exits 1 only when --fail-on finds a regression, 2 on bad input.`;
+  guardArgs("analytics:report", usage);
   const args = process.argv.slice(2);
-  const [input] = args;
-  const read = async file => JSON.parse(await readFile(file, "utf8"));
   try {
-    if (!input) throw Error();
-    if (input === "--query") {
-      if (args.length > 2 || args.length === 2 && args[1] !== "--baseline") throw Error();
+    if (args[0] === "--query") {
+      if (args.length > 2 || args.length === 2 && args[1] !== "--baseline") refuse("--query takes only --baseline.", usage);
       console.log(exportQuery(args[1] === "--baseline"));
       process.exit(0);
     }
@@ -249,21 +254,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const i = args.indexOf(flag);
       if (i < 0) continue;
       const file = args[i + 1];
-      if (!file || file.startsWith("--")) throw Error();
+      if (!file || file.startsWith("--")) refuse(flag + " needs a file.", usage);
       args.splice(i, 2);
       edge.push(...read(readPulled(file)).findings);
     }
     // Last: --diagnostics current.json [baseline.json], the separate aggregate from diagnostics-summary.mjs.
     const d = args.indexOf("--diagnostics");
     const diagFiles = d < 0 ? [] : args.splice(d).slice(1);
-    if (d >= 0 && !(diagFiles.length && diagFiles.length <= 2 && diagFiles.every(f => !f.startsWith("--")))) throw Error();
-    const diagnostics = diagFiles.length ? diagnosticsSummary(await read(diagFiles[0]), diagFiles[1] ? await read(diagFiles[1]) : undefined) : undefined;
-    const flags = takeFindingFlags(args);
+    if (d >= 0 && !(diagFiles.length && diagFiles.length <= 2 && diagFiles.every(f => !f.startsWith("--"))))
+      refuse("--diagnostics goes last, with one or two files.", usage);
+    const diagnostics = diagFiles.length ? diagnosticsSummary(...diagFiles.map(readJson)) : undefined;
+    let flags;
+    try { flags = takeFindingFlags(args); } catch (error) { refuse(error.message, usage); }
     const build = args.at(-2) === "--build" ? args.pop() : undefined;
     if (build !== undefined) args.pop();
-    if (args.length > 2 || args.includes("--build") || !args.length) throw Error();
-    const demo = input === "--demo";
-    const current = demo ? example() : await read(input), baseline = args[1] ? await read(args[1]) : undefined;
+    const demo = args[0] === "--demo", stray = args.slice(demo ? 1 : 0).find(a => a.startsWith("--"));
+    if (stray) refuse(stray + " is unknown or out of place.", usage);
+    if (!args.length || args.length > 2) refuse("Name one export and at most one baseline.", usage);
+    const current = demo ? example() : readJson(args[0]), baseline = args[1] ? readJson(args[1]) : undefined;
     const result = report(current, baseline, {build, diagnostics, edge});
     console.log(JSON.stringify({ source:demo ? "synthetic" : "export", ...result }, null, 2));
     // The named causes ride along, so loop:triage can put fault, cohort and stage in its briefs.
@@ -273,8 +281,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.error(`agent-report: ${failed.length} regressed finding(s) at or above ${flags.failOn}: ` + failed.map(f => f.id).join(", "));
       process.exitCode = 1;
     }
-  } catch {
-    console.error("Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD] [--findings-out FILE] [--fail-on high|medium|low] [--sentry sentry-issues.json] [--mcp-edge cf-mcp.json] [--diagnostics current.json [baseline.json]] (diagnostics last). Use complete JSON event arrays up to 200,000 rows per window.");
-    process.exitCode = 1;
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
   }
 }

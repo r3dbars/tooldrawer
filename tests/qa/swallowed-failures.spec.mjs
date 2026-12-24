@@ -3,7 +3,7 @@
 // a card the host app closes mid-run, and a lost WebGPU device. Every report
 // is captured locally and checked with the real collector validation.
 import { test, expect, rpc } from "./fixture.mjs";
-import { stripUnsafeFields, validEvent } from "../../src/worker/observability.js";
+import { stripUnsafeFields, validEvent } from "../../src/worker/event-schema.js";
 import { issueTicket } from "../../src/worker/panel-ticket.js";
 import { intercepted } from "./capture-metrics.mjs";
 import { createRuntime } from "../../src/tools/engine-runtime.js";

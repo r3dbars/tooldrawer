@@ -39,7 +39,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
     ["mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback", "Feedback"],
   ]);
   assert.deepEqual([...html.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
-    ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"]);
+    ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
   assert.equal(hero.includes("No ToolDrawer account needed"), false);
 });
 
@@ -48,7 +48,7 @@ test("addresses of the retired homepages show today's homepage or a useful page"
   for (const query of ["?tour=1", "?classic=1", "?atelier=1", "?demo=1"])
     assert.equal(await (await get("/" + query)).text(), home, query);
   // Old chapter bookmarks open the tool they named.
-  assert.ok(home.includes('["#m-voice","#m-transcribe","#m-cutout","#m-clean-audio","#m-upscale","#m-edit-video","#m-add-captions","#m-reframe-video"].includes(location.hash)) location.replace("/" + location.hash.slice(3))'));
+  assert.ok(home.includes('["#m-voice","#m-transcribe","#m-cutout","#m-clean-audio","#m-upscale","#m-edit-video","#m-add-captions","#m-reframe-video","#m-find-moments","#m-identify-speakers","#m-remove-music"].includes(location.hash)) location.replace("/" + location.hash.slice(3))'));
   const compare = await get("/compare-apps?tool=cutout", { redirect: "manual" });
   assert.equal(compare.status, 308);
   assert.equal(compare.headers.get("location"), "https://tooldrawer.app/install");

@@ -1,6 +1,8 @@
 // Rebuild the SQL tiles on the existing Voice dashboard. Never sends events.
+//
+//   node scripts/analytics/voice-health.mjs   prints them as JSON. scripts/posthog-publish.mjs saves them.
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
-import { pathToFileURL } from "node:url";
+import { isMain, readArgs } from "../args.mjs";
 
 const scope = `timestamp >= now() - INTERVAL 30 DAY AND ${ADOPTION_SQL}`;
 const voice = scope + " AND properties.tool = 'voice'";
@@ -63,4 +65,7 @@ export const health = [
       AND properties.action IN ('paused','resumed','replayed','speed','seek','ended')
     GROUP BY 1,2,3,4,5,6 ORDER BY actions DESC LIMIT 100`),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(health));
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
+  console.log(JSON.stringify(health));
+}

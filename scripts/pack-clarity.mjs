@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { isMain } from "./args.mjs";
 import origin from "../src/tools/edit-video/clarity-origin.json" with { type: "json" };
 import { rebuildClarity, widen } from "../src/tools/edit-video/clarity.js";
 
@@ -128,7 +129,7 @@ ${tensors.map(t => "    " + JSON.stringify(t)).join(",\n")}
 }
 `;
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   const [onnxFile, weightFile] = process.argv.slice(2);
   if (!onnxFile || !weightFile) {
     console.error("Usage: node scripts/pack-clarity.mjs <clarity.onnx> <weight.bin>");

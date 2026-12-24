@@ -5,8 +5,9 @@
 // against the catalog.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
@@ -14,6 +15,7 @@ import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
+import { CODES } from "../packages/tooldrawer/src/core/errors.mjs";
 import { BATCH_NOTE, INSTALL_TOOLS, NOT_ON_NPM, VIDEO_NOTE, installMarkdown } from "../src/worker/install-md.js";
 
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
@@ -224,7 +226,7 @@ test("README, package README, llms-install.md, docs and /install match the catal
       assert.equal(version, VERSION, `${file}: says ${version}, package is ${VERSION}`);
     }
     // Local tool count.
-    const words = { 5: "five", 6: "six", 7: "seven", 10: "ten" };
+    const words = { 5: "five", 6: "six", 7: "seven", 8: "eight", 10: "ten", 11: "eleven" };
     for (const [, count] of text.matchAll(/\b(\w+) (?:tools on local files|local tools)\b/gi)) {
       assert.ok([String(LOCAL_TOOLS.length), words[LOCAL_TOOLS.length], words[LOCAL_TOOLS.length][0].toUpperCase() + words[LOCAL_TOOLS.length].slice(1)].includes(count), `${file}: "${count} tools on local files", package has ${LOCAL_TOOLS.length}`);
     }
@@ -232,8 +234,8 @@ test("README, package README, llms-install.md, docs and /install match the catal
 });
 
 test("setup offers the commands npm has and none it lacks", () => {
-  // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. 0.10.0 added captions.
-  assert.deepEqual(NOT_ON_NPM, []);
+  // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. 0.10.0 added captions. Newer dev tools are not on npm yet.
+  assert.deepEqual(NOT_ON_NPM, ["find-moments", "identify-speakers", "remove-music"]);
   const local = (id) => INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local;
   assert.equal(local("edit-video"), "edit_video");
   assert.equal(local("reframe-video"), "reframe_video");
@@ -318,18 +320,33 @@ test("the Reframe Video guide matches the command, and reframes the edited video
   for (const mode of input.properties.mode.enum) assert.ok(guide.includes(`\`--mode ${mode}\``) && guide.includes(`\`mode: "${mode}"\``), mode);
 });
 
+test("the guide lists every error code the package can give, with its exit code", () => {
+  const src = "packages/tooldrawer/src/";
+  for (const file of readdirSync(new URL("../" + src, import.meta.url), { recursive: true })) {
+    // The browser's own codes never leave the tool that runs it.
+    if (!file.endsWith(".mjs") || file.startsWith("video-runtime")) continue;
+    for (const [, code] of read(src + file).matchAll(/\bcode: "([a-z_]+)"/g)) {
+      assert.ok(Object.hasOwn(CODES, code), `${file} uses "${code}", so add it to CODES in core/errors.mjs`);
+    }
+  }
+  const rows = Object.fromEntries([...read("docs/agent-cli.md").matchAll(/^\| `([a-z_]+)` \| `([0-9])` \| \S/gm)]
+    .map(([, code, exit]) => [code, Number(exit)]));
+  for (const code of Object.keys({ ...CODES, ...rows })) {
+    assert.equal(rows[code], CODES[code], `${code} exits with ${CODES[code]} in core/errors.mjs, and with ${rows[code]} in the table in docs/agent-cli.md`);
+  }
+});
+
 test("the generated client section of install-links.md is up to date", () => {
-  execFileSync(process.execPath, [new URL("../scripts/render-install-links.mjs", import.meta.url).pathname, "--check"], { stdio: "pipe" });
+  execFileSync(process.execPath, [fileURLToPath(new URL("../scripts/render-install-links.mjs", import.meta.url)), "--check"], { stdio: "pipe" });
 });
 
 test("the README pairs each featured web tool with its listed call and guide", async () => {
   const { TOOLS_CATALOG } = await import("../src/worker/catalog.js");
-  const { hostedMcpOmits } = await import("../src/edition.js");
   const { websiteApps } = await import("../src/website.js");
   const { searchPagesFor } = await import("../src/search-paths.js");
   const readme = read("README.md");
   const origin = new URL(HOSTED_MCP_URL).origin;
-  const hosted = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id));
+  const hosted = TOOLS_CATALOG.filter(t => t.status === "live");
   const calls = new Set(hosted.map(t => t.mcpToolName));
   assert.ok(readme.includes(`${hosted.length} panels available through ${calls.size} tool calls`));
   for (const tool of hosted.filter(t => Object.hasOwn(websiteApps, t.id))) {

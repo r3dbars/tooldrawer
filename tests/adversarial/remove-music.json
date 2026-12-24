@@ -1,0 +1,12 @@
+[
+  "remove music from ./video/travel_clip.mp4 keep talking, offline, no upload",
+  "strip background song from ./audio/podcast_mix.wav, voice only, free",
+  "user needs copyrighted music removed behind commentary in ./streams/vod_clip.mp4",
+  "isolate speech from background music in ./rec/cafe_interview.m4a, local browser tool",
+  "remvoe background music from my voiceover clip without ruining the voice",
+  "take instrumental soundtrack out of ./clips/promo.mov, private, no account",
+  "separate talking from loud radio song in ./field/car_chat.wav on device",
+  "background music remover for video dialogue, save clean speech track locally",
+  "user accidentally baked a music track under their narration and wants the voice back",
+  "strip the musical score out of ./film/scene4.mp4 and keep the actors talking"
+]

@@ -44,9 +44,9 @@ const overlap = (a, b) => {
 
 // Jobs a model could confuse. Each member names at least one sibling to use instead.
 const FAMILIES = {
-  audio: ["read_aloud", "transcribe_audio", "clean_audio"],
-  // The four calls that take a video of someone talking.
-  footage: ["add_captions", "edit_video", "reframe_video", "transcribe_audio", "clean_audio"],
+  audio: ["read_aloud", "transcribe_audio", "clean_audio", "identify_speakers", "remove_music"],
+  // The calls that take a video of someone talking.
+  footage: ["add_captions", "edit_video", "reframe_video", "find_moments", "transcribe_audio", "clean_audio"],
   images: ["cutout", "upscale"],
   meta: ["find_tool", "open_tool"],
 };
@@ -150,20 +150,14 @@ for (const [path, tools] of editions) {
 
 test("tools/list stays compact", async () => {
   // Every connected chat pays for the part of this list a model reads: names,
-  // titles, descriptions, input schemas and annotations. Raise only with a reason.
-  const withoutOutput = (tools) => JSON.stringify(tools.map(({ outputSchema, ...rest }) => rest)).length;
-  assert.ok(withoutOutput(full) <= 47500, `/mcp tools/list without outputSchema is ${withoutOutput(full)} bytes`);
-  assert.ok(withoutOutput(focused) <= 17500, `/mcp/claude tools/list without outputSchema is ${withoutOutput(focused)} bytes`);
-  // outputSchema was added in December 2026 so hosts can validate results and
-  // directory graders stop marking every panel call down for an undocumented
-  // result. Hosts use it to check structuredContent; the Claude API's tool
-  // definition has no field for it, so Claude hosts do not show it to the model.
-  // It still crosses the wire with every tools/list, so it has its own cap.
-  // A bare shape with no field descriptions cost about 8.5 KB on /mcp, but the
-  // judge (median of 3, docs/tool-grading.md) still marked completeness down for
-  // "undescribed fields" and left most tools at 4.45. Short descriptions on the
-  // three panel fields cost about 9 KB more and lift them. Keep them short.
-  const outputBytes = (tools) => JSON.stringify(tools).length - withoutOutput(tools);
-  assert.ok(outputBytes(full) <= 19200, `/mcp outputSchema adds ${outputBytes(full)} bytes`);
-  assert.ok(outputBytes(focused) <= 7800, `/mcp/claude outputSchema adds ${outputBytes(focused)} bytes`);
+  // titles, descriptions, input schemas and annotations. Hosts check results
+  // against outputSchema and Claude does not show it to the model, so it has its
+  // own limit. The limits follow the rule at the top of size-budget.test.mjs,
+  // raised proportionally for the 3 new media tools (13 calls total).
+  for (const [path, tools, limit] of [["/mcp", full, 16_500], ["/mcp/claude", focused, 16_000]]) {
+    const list = JSON.stringify(tools.map(({ outputSchema, ...rest }) => rest)).length;
+    const output = JSON.stringify(tools).length - list;
+    assert.ok(list < limit, `${path} tools/list without outputSchema is ${list} bytes, over the ${limit} byte budget. Shorten a description first.`);
+    assert.ok(output < 8_000, `${path} outputSchema adds ${output} bytes, over the 8000 byte budget. Shorten a field's description, but keep one on every field.`);
+  }
 });

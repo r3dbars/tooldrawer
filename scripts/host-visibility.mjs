@@ -12,9 +12,9 @@
 // Refreshing reads PostHog (Keychain posthog-personal-api-key) and, when a token is available,
 // Analytics Engine (Keychain cloudflare-api-token), read-only. It writes counts and fixed labels only.
 import { readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "./args.mjs";
 import { HOST_APPS } from "../src/telemetry/vocab.js";
-import { clientFamily } from "../src/worker/observability.js";
+import { clientFamily } from "../src/telemetry/client.js";
 import { validQaRun, newQaRun, qaRunHeaders, qaRunUrl } from "./loop/qa-run.mjs";
 
 export const DATA = "docs/host-visibility.json";
@@ -537,6 +537,7 @@ export async function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("host:visibility", import.meta);
   main().then(code => { process.exitCode = code; }, err => { console.error(err.message); process.exitCode = 2; });
 }

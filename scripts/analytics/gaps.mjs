@@ -3,7 +3,9 @@
 // opt-in web search misses (td_action_taken with action "search_empty").
 // Output holds aggregate counts, shares and allowlisted categories from
 // intentCategories only: never uuids, distinct ids, tool ids, timestamps or raw text.
-import { pathToFileURL } from "node:url";
+//
+//   node scripts/analytics/gaps.mjs events.json
+import { guardArgs, isMain, refuse } from "../args.mjs";
 import { intentCategories } from "../../src/tools/intent-category.js";
 
 export const CATEGORIES = Object.freeze([...intentCategories]);
@@ -24,36 +26,6 @@ const counts = (keys) => Object.fromEntries(keys.map((k) => [k, 0]));
 const round = (x) => Math.round(x * 10000) / 10000 || 0;
 const categoryOf = (v) => (typeof v === "string" && ALLOWED_CATEGORIES.has(v) ? v : "unknown");
 const sourceOf = (v) => (typeof v === "string" && ALLOWED_SOURCES.has(v) ? v : "none");
-
-function classify(raw) {
-  if (!raw || typeof raw !== "object" || typeof raw.event !== "string") return;
-  const p = raw.properties;
-  if (!p || typeof p !== "object" || Array.isArray(p)) return;
-  const uuid = typeof raw.uuid === "string" && raw.uuid ? raw.uuid : undefined;
-
-  if (raw.event === "$mcp_tool_call") {
-    if (typeof p.missing_capability !== "string" || !ALLOWED_CAPABILITIES.has(p.missing_capability)) return;
-    return {
-      channel: "mcp",
-      uuid,
-      category: categoryOf(p.intent),
-      capability: p.missing_capability,
-      intentSource: sourceOf(p.intent_source),
-    };
-  }
-
-  if (
-    (raw.event === "td_action_taken" || raw.event === "action_taken") &&
-    p.action === "search_empty" &&
-    (p.surface === undefined || (typeof p.surface === "string" && WEB_SURFACES.has(p.surface)))
-  ) {
-    return {
-      channel: "web",
-      uuid,
-      category: categoryOf(p.intent),
-    };
-  }
-}
 
 /**
  * Aggregate and compare missed capabilities across MCP calls and opt-in web
@@ -171,13 +143,10 @@ export function gaps(events) {
   return { rows, mcp, web, comparison };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const { readFile } = await import("node:fs/promises");
-  const file = process.argv[2];
-  if (!file) {
-    console.error("usage: node scripts/analytics/gaps.mjs events.json");
-    process.exit(2);
-  }
+  const file = process.argv[2] || refuse("Name the file of exported events.", import.meta);
   const data = JSON.parse(await readFile(file, "utf8"));
   console.log(JSON.stringify(gaps(Array.isArray(data) ? data : data.results), null, 2));
 }

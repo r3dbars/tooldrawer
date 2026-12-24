@@ -7,9 +7,9 @@
 // Only clean-tree records count. Every function takes its git runner and score loader so tests
 // need no repository.
 import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
-import { score } from "./contracts.mjs";
+import { score, scoreKey } from "./contracts.mjs";
 import { gitRunner, loadScores, resolveBaseline } from "./history.mjs";
-import { BUDGETS } from "./budgets.mjs";
+import { BUDGETS, meets } from "./budgets.mjs";
 import { compareScores, FAILING } from "./score-cli.mjs";
 import { loadNoise } from "./noise.mjs";
 
@@ -17,8 +17,7 @@ import { loadNoise } from "./noise.mjs";
 const PARITY_TOTALS = ["pairs_matched", "pairs_mismatched", "pairs_failed"];
 const COST = new Set(["completed", "first_ms", "repeat_ms", "cold_bytes", "rss_delta_mib"]);
 
-// The checks a release candidate must have. Bench quality for every tool with its own metric
-// (a `same:` tool is covered by the tool it names).
+// The checks a release candidate must have, with bench quality for every tool.
 export function requiredChecks(metrics = TOOL_METRICS) {
   const list = [
     { id: "check", check: "check", has: r => r.metric === "passed" && r.value !== null, run: "npm run check" },
@@ -33,7 +32,6 @@ export function requiredChecks(metrics = TOOL_METRICS) {
         t.tool === null && t.metric === metric && t.value !== null && t.run_id === r.run_id && t.at === r.at)), run: "npm run parity -- --port <port>" },
   ];
   for (const [tool, entry] of Object.entries(metrics)) {
-    if (entry.same) continue;
     for (const task of entry.tasks ?? [])
       list.push({ id: "bench." + task, check: "bench." + task, tool, has: r => !COST.has(r.metric) && r.value !== null,
         run: `QA_PORT=<port> npm run bench:models -- --run ${task}` });
@@ -41,17 +39,40 @@ export function requiredChecks(metrics = TOOL_METRICS) {
   return list;
 }
 
+// A release runs the quick package check. A full one (it prepares the models) writes more keys under
+// the same names, so comparing the two refuses an unchanged product. Records from before `run_id` said
+// which it was are told apart by the keys, which a run that failed early does not have. Every record of one package run
+// has the same `at`.
+const splitPackageRuns = records => {
+  const full = new Set(records.filter(r => r.check === "local-package" && (r.run_id === "full" || r.metric.startsWith("cache.prepare"))).map(r => r.at));
+  const isFull = r => r.check === "local-package" && full.has(r.at);
+  return { full: records.filter(isFull), comparable: records.filter(r => !isFull(r)) };
+};
+const newestOf = (runs, metric) => runs.filter(r => r.check === "local-package" && r.metric === metric)
+  .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+
 // Keys the comparison gates: the required checks' own records. Other gates are kept in history
 // but do not hold a release (their runs differ in scope from one commit to the next).
-export const gated = (records, required) => {
+// A pass count is a verdict, so the newest run replaces an earlier failed one at the same commit. The
+// last release (`baseline`) counts with its newest run that passed: a later failure must not lower the bar.
+// Timings and bench scores are measurements: every run counts and the comparison takes the median.
+const VERDICT_CHECKS = new Set(["check", "qa-required", "parity", "local-package"]);
+const isVerdict = r => VERDICT_CHECKS.has(r.check) && ["count", "bool"].includes(r.unit);
+export const gated = (records, required, { baseline = false } = {}) => {
   const checks = new Set(required.map(c => c.check));
-  return records.filter(r => checks.has(r.check));
+  const mine = splitPackageRuns(records).comparable.filter(r => checks.has(r.check) && r.metric !== "checks_skipped"); // scoreGate says that one
+  const runOf = r => r.check + " " + r.at;
+  const failed = new Set(baseline ? mine.filter(r => isVerdict(r) && r.threshold && !meets(r.value, r.threshold)).map(runOf) : []);
+  const newest = new Map();
+  for (const r of mine.filter(isVerdict).sort((a, b) => failed.has(runOf(b)) - failed.has(runOf(a)) || Date.parse(a.at) - Date.parse(b.at)))
+    newest.set(scoreKey(r), r);
+  return mine.filter(r => !isVerdict(r) || newest.get(scoreKey(r)) === r);
 };
 
 // The required checks a commit has no clean stored score for. The release gate and
 // `npm run score:candidate` both ask this, so they always agree on what is missing.
 export function missingRequired(head, { load = commit => loadScores(commit), metrics = TOOL_METRICS } = {}) {
-  const records = load(head).filter(r => !r.dirty);
+  const records = splitPackageRuns(load(head).filter(r => !r.dirty)).comparable;
   return requiredChecks(metrics).filter(c => !records.some(r => r.check === c.check && c.has(r, records)));
 }
 
@@ -95,11 +116,19 @@ export function scoreGate({ head, git = gitRunner(), load = commit => loadScores
     return result;
   }
   // Stored noise (scripts/loop/noise.json) judges keys with one record a side, as in score compare.
-  const cmp = compareScores(gated(baseRecords, required), gated(headRecords, required), { budgets, noise });
+  const cmp = compareScores(gated(baseRecords, required, { baseline: true }), gated(headRecords, required), { budgets, noise });
   result.rows = cmp.rows;
   result.failing = cmp.rows.filter(r => FAILING.has(r.status));
+  // Only a full package run checks what the tools really make. One that failed holds the release until a newer one passes.
+  const full = newestOf(splitPackageRuns(headRecords).full, "checks_failed");
+  if (full?.value) result.failing.push({ ...full, status: "regressed", key: scoreKey(full), base: null, head: full.value,
+    reason: "in the newest full package run; run it again: npm run verify:local-package" });
   const summary = Object.entries(cmp.counts).filter(([, n]) => n).map(([s, n]) => `${n} ${s}`).join(", ");
   lines.push(`Compared ${cmp.rows.length} keys: ${summary || "none"}.`);
+  // A new tool adds steps the quick run skips, so more of them is not a regression. A step that stopped
+  // running looks the same, and a new one can hide it in checks_passed. So say it.
+  const [was, now] = [baseRecords, headRecords].map(records => newestOf(splitPackageRuns(records).comparable, "checks_skipped")?.value);
+  if (now > was) lines.push(`Look at this: the package check skips ${now} steps, ${was} at ${base.ref}. A new tool adds some. If there is none, a step stopped running.`);
   if (!result.failing.length) { result.ok = true; return result; }
   lines.push(...result.failing.map(r => `  ${r.status}  ${r.key}  ${r.base ?? "-"} -> ${r.head ?? "-"}${r.reason ? "  (" + r.reason + ")" : ""}`));
   if (allow) {

@@ -21,7 +21,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { AUDIT_SQL, isAuditTraffic, isTestTraffic } from "../posthog-scope.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { columns as EXPORT_COLUMNS, exportEvents, CURSOR_TIMESTAMP, CURSOR_UUID } from "../analytics/export.mjs";
@@ -175,7 +175,7 @@ function parse(argv) {
   return o;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   try {
     const o = parse(process.argv.slice(2));
     if (o.cmd === "export") {

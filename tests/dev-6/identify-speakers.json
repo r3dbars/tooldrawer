@@ -1,0 +1,12 @@
+[
+  "diarize ./meetings/all_hands_qa.wav into labeled speaker turns, offline",
+  "identify speakers and speaking time percentages in ./podcasts/ep32.mp3 locally",
+  "separate speaker turns in ./interviews/user_study_07.m4a, private browser tool",
+  "speaker segmentation timestamps for ./calls/sales_demo.wav, no upload",
+  "label who spoke when across a 4-speaker roundtable in ./audio/summit.mp3",
+  "detect speaker switches and overlaps in ./rec/editorial_sync.wav on device",
+  "user wants a speaker timeline from ./interviews/clinic_notes.m4a kept completely local",
+  "count unique speakers and map their talk intervals in ./panel/session2.wav",
+  "distinguish interviewer and interviewee turns in ./field/story_09.mp3 offline",
+  "run local speaker diarization on ./meetings/ops_weekly.m4a, export segments"
+]

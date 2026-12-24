@@ -1,0 +1,12 @@
+[
+  "Tell me who spoke when in this interview recording.",
+  "Label each speaker in my podcast audio.",
+  "Separate speaker turns in this meeting recording.",
+  "Diarize this two-person interview and show speaking time.",
+  "Find out how many speakers are in this call recording and when each talks.",
+  "Split this panel audio by speaker so I can see who is talking at each timestamp.",
+  "Identify the different speakers in my team standup recording.",
+  "Show a speaker timeline for this podcast episode.",
+  "Distinguish between the host and guest voices in interview.wav.",
+  "Detect speaker changes across this hour-long roundtable audio."
+]

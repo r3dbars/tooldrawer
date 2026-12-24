@@ -20,7 +20,7 @@ function runCli(report) {
   }
 }
 
-test("preserves valid formatting across all five benchmark tasks", () => {
+test("preserves valid formatting across the first four benchmark tasks", () => {
   const report = {
     results: [
       {
@@ -37,13 +37,6 @@ test("preserves valid formatting across all five benchmark tasks", () => {
           { name: "clean", rate: 0 },
           { name: "10dB", rate: 0 },
           { name: "0dB", rate: 0.5 },
-        ],
-      },
-      {
-        task: "ocr", id: "best-int", coldBytes: 4121639, firstMs: 799, medianMs: 88, deltaMiB: 175,
-        scores: [
-          { name: "invoice-1", edits: 0, count: 85, rate: 0 },
-          { name: "invoice-0.5", edits: 2, count: 85, rate: 2 / 85 },
         ],
       },
       {
@@ -68,7 +61,6 @@ test("preserves valid formatting across all five benchmark tasks", () => {
     "| --- | --- | ---: | ---: | ---: | ---: | --- |",
     "| voice | kokoro | 96891677 | 20841 | 3872 | 810 | Round-trip WER 0.0% (0/25) |",
     "| transcribe | moonshine | 37831983 | 4395 | 177 | — | WER 0.0 / 0.0 / 50.0% |",
-    "| ocr | best-int | 4121639 | 799 | 88 | 175 | CER 1.2% (2/170) |",
     "| cutout | ormbg | 50080012 | 13753 | 7395 | 1403 | IoU 0.999, MAE 0.0025 |",
     "| cleanup | rnnoise | 3163438 | 597 | 203 | 45 | Aligned gain 5.7 / -1.2 dB |",
   ].join("\n");
@@ -124,7 +116,7 @@ test("rejects null, coerced, and out-of-range cutout scores that could look perf
   }
 });
 
-test("rejects null, zero-count, and non-integer edits/counts in voice and ocr", () => {
+test("rejects null, zero-count, and non-integer edits/counts in voice", () => {
   const badPairs = [
     { edits: null, count: 25 },
     { edits: false, count: 25 },
@@ -141,11 +133,9 @@ test("rejects null, zero-count, and non-integer edits/counts in voice and ocr", 
     { edits: 0, count: 25, rate: -0.1 },
   ];
   for (const item of badPairs) {
-    assert.throws(() => quality({ task: "ocr", id: "fast", scores: [item] }), /Invalid|Out-of-range|Missing/);
     assert.throws(() => quality({ task: "voice", id: "kokoro", scores: [{ wer: item }] }), /Invalid|Out-of-range|Missing/);
   }
   assert.throws(() => quality({ task: "voice", id: "kokoro", scores: [{ wer: null }] }), /Missing Voice grading pass/);
-  assert.throws(() => quality({ task: "ocr", id: "fast", scores: [null] }), /Invalid score entry/);
 });
 
 test("rejects null and non-finite cleanup gains", () => {
@@ -205,8 +195,8 @@ test("CLI fails atomically with empty stdout on malformed or partially valid rep
   assert.match(single.stderr, /Invalid rate in transcribe\/synthetic scores\[2\].*null/);
 
   const validRow = {
-    task: "ocr", id: "fast", coldBytes: 100, firstMs: 10, medianMs: 5, deltaMiB: 2,
-    scores: [{ name: "invoice-1", edits: 0, count: 100, rate: 0 }],
+    task: "voice", id: "kokoro", coldBytes: 100, firstMs: 10, medianMs: 5, deltaMiB: 2,
+    scores: [{ name: "sentence-0", wer: { edits: 0, count: 100, rate: 0 } }],
   };
   const partial = runCli({ results: [validRow, nullRateRow] });
   assert.notEqual(partial.status, 0);

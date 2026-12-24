@@ -71,7 +71,7 @@ A saved file returns its path and counts, not the text. Older versions return th
 
 - For a batch, `succeeded` plus `failed` should equal `total`. `skipped` counts successes already done by an earlier run. Subfolders are not searched, so check that `total` matches the files they meant. Name each failed file and spot-check a few episodes.
 - Compare a quiet passage in the cleaned track with the original. If quiet words disappear, transcribe the original instead.
-- Check any quote against the original recording. Transcripts have no speaker labels.
+- Check any quote against the original recording. `transcribe` outputs words without speaker labels; use `identify-speakers` (or https://tooldrawer.app/identify-speakers) to label who spoke when and align a transcript.
 - Play the introduction before the first answer. Leave the clips separate for mixing.
 
 Choose a fresh destination for a new job. Report saved paths and any checks that still need a person.

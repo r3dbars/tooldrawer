@@ -1,4 +1,4 @@
-import { classifyError, ERROR_STAGES } from "../telemetry/vocab.js";
+import { classifyError } from "../telemetry/vocab.js";
 import { speechCuts } from "./speech-cuts.js";
 export { speechCuts, speechSpan } from "./speech-cuts.js";
 
@@ -46,23 +46,6 @@ export function firstCut(pcm, rate, end) {
 
 // Telemetry helpers. They only map an error to fixed labels; nothing here
 // reads audio, text or file names.
-const CACHE_CODES = new Set(["quota_exceeded", "cache_unavailable", "opfs_unavailable", "idb_failed", "storage_blocked"]);
-const VERIFY_CODES = new Set(["hash_mismatch", "size_mismatch", "truncated"]);
-const FETCH_CODES = new Set(["fetch_failed", "offline", "cors_blocked", "csp_blocked", "redirect_blocked", "connection_reset",
-  "dns_failed", "tls_failed", "stalled", "timeout", "blocked_by_client", "module_load_failed", "decompress_failed"]);
-
-// Where a speech model load failed: storage, integrity, download or session.
-// The engine tags its errors with the exact stage; that wins, so a second
-// report of the same error matches the engine's and is deduplicated.
-export function loadFailureStage(err) {
-  if (ERROR_STAGES.includes(err?.stage)) return err.stage;
-  const code = classifyError(err);
-  if (CACHE_CODES.has(code)) return "model_cache";
-  if (VERIFY_CODES.has(code)) return "model_verify";
-  if (FETCH_CODES.has(code) || code.startsWith("http_")) return "model_fetch";
-  return "model_session";
-}
-
 // A browser that cannot decode the audio says so in many ways. Keep the
 // original name, status and message, and settle the reason on one of the two
 // input codes so every unreadable file groups together.

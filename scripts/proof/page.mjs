@@ -12,8 +12,9 @@
 // --max-age-days (default 7) is shown as stale and does not count as passing or caught.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { loopHome } from "./run.mjs";
+import { fileURLToPath } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
+import { loopHome } from "../loop/history.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -150,7 +151,8 @@ function parse(argv) {
   return o;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("proof:page", import.meta);
   try {
     const o = parse(process.argv.slice(2));
     const manual = o.manual ? JSON.parse(readFileSync(o.manual, "utf8")) : [];

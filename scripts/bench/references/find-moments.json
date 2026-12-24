@@ -1,0 +1,50 @@
+{
+  "tool": "find-moments",
+  "model": "onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX",
+  "revision": "737108a175dc6c043d9e64cf738baa91a272f7cb",
+  "license": "MIT",
+  "about": "Synthetic video-frame retrieval cases for Find Video Moments. Each case draws distinct seeded scenes at known timestamps and scores text-to-frame and image-to-frame ranking against TinyCLIP ViT-40M-32.",
+  "assets": {
+    "onnx/model_quantized.onnx": {
+      "bytes": 85618595,
+      "gzip": 60728009
+    },
+    "tokenizer.json": {
+      "bytes": 3642073,
+      "gzip": 599697
+    }
+  },
+  "cases": [
+    {
+      "name": "text-scene-search",
+      "seed": 5101,
+      "durationSec": 20,
+      "fps": 1,
+      "queries": [
+        { "prompt": "a bright red stop sign", "targetWindowSec": [3, 6] },
+        { "prompt": "a white chart on a dark board", "targetWindowSec": [9, 12] },
+        { "prompt": "a golden sunset over ocean waves", "targetWindowSec": [15, 18] }
+      ],
+      "top1RecallTarget": 0.9,
+      "minMargin": 0.05
+    },
+    {
+      "name": "reference-frame-match",
+      "seed": 5102,
+      "durationSec": 16,
+      "fps": 1,
+      "targetWindowSec": [7, 10],
+      "cropScale": 0.92,
+      "top1RecallTarget": 1.0,
+      "minCosine": 0.85
+    },
+    {
+      "name": "highlight-peaks",
+      "seed": 5103,
+      "durationSec": 24,
+      "fps": 1,
+      "highlightWindowsSec": [[4, 7], [16, 19]],
+      "peakRecallTarget": 0.85
+    }
+  ]
+}

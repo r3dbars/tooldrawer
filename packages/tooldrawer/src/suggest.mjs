@@ -37,6 +37,13 @@ export function retiredCommand(query) {
   return `"${query}" was removed after ToolDrawer 0.6.0, and 0.6.0 still has it: \`npx -y tooldrawer@0.6.0 ${name}\`.`;
 }
 
+/** The page of a tool that only the website has, such as Add Captions, or null. */
+export function websiteOnly(query) {
+  const id = COMMAND_FOR.get(fold(query));
+  const local = UTILITY_COMMANDS.includes(id) || LOCAL_TOOLS.some((tool) => tool.cliName === id);
+  return id && !local ? `https://tooldrawer.app/${id}` : null;
+}
+
 function normalize(query) {
   return String(query ?? "")
     .trim()

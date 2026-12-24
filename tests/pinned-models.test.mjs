@@ -4,9 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { models } from "../src/tools/model-manifest.js";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
+import worker from "../src/worker/index.js";
 import { VOICES as CLI_VOICES, DEFAULT_VOICE as CLI_DEFAULT } from "../packages/tooldrawer/src/tools/voices.mjs";
 import { BLOCK, checkManifest } from "../scripts/add-model.mjs";
-import { read, readJson } from "./helpers.mjs";
+import { readJson } from "./helpers.mjs";
 
 test("model-manifest re-exports the pinned model-files.json unchanged", () => {
   assert.deepEqual(models, readJson("src/tools/model-files.json"));
@@ -16,6 +17,7 @@ test("model-manifest re-exports the pinned model-files.json unchanged", () => {
 test("every pinned model file passes the add-model checks", () => {
   assert.deepEqual(checkManifest(models), []);
   for (const [key, model] of Object.entries(models)) {
+    assert.ok(model.revision || model.npm, `${key}: delivery.js fetches by revision or npm version, not from a base URL`);
     for (const [name, file] of Object.entries(model.files)) {
       assert.equal(file.parts.length, Math.ceil(file.bytes / BLOCK), `${key} ${name}`);
     }
@@ -54,13 +56,14 @@ test("Kokoro voices have unique ids, names and seeds, with a region from the id"
   }
 });
 
-test("the Worker and the CLI offer the same Kokoro voices, with the same default", () => {
+test("the Worker and the CLI offer the same Kokoro voices, with the same default", async () => {
   const ids = KOKORO_VOICES.map((v) => v.id);
-  const worker = read("src/worker/index.js");
-  const list = worker.match(/const KOKORO_VOICES = \[([^\]]*)\]/);
-  assert.ok(list, "Worker voice list not found");
-  assert.deepEqual(JSON.parse("[" + list[1] + "]"), ids);
-  assert.match(worker, new RegExp(`const DEFAULT_VOICE = "${ids[0]}"`));
+  const rpc = async (method, params) => (await (await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), {}, {})).json()).result;
+  const readAloud = (await rpc("tools/list")).tools.find((tool) => tool.name === "read_aloud");
+  assert.deepEqual(readAloud.inputSchema.properties.voice.enum, ids);
+  assert.ok(readAloud.description.includes(`in ${ids.length} English voices`));
+  assert.equal((await rpc("tools/call", { name: "read_aloud", arguments: { text: "Hello" } })).structuredContent.voice, ids[0]);
   assert.deepEqual(CLI_VOICES.map((v) => v.id), ids);
   assert.equal(CLI_DEFAULT, ids[0]);
   for (const v of CLI_VOICES) {

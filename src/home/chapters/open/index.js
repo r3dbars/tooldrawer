@@ -7,7 +7,7 @@ import { SHOW, show } from './show.js';
 import { createIntro } from './intro.js';
 
 export default (S, c) => {
-  const { group: g, f } = c, name = c.$('.name'), logos = [...name.querySelectorAll('svg')], rows = c.$$('.rows li'), spots = rows.map(r => r.querySelector('.obj'));
+  const { group: g } = c, name = c.$('.name'), logos = [...name.querySelectorAll('svg')], rows = c.$$('.rows li'), spots = rows.map(r => r.querySelector('.obj'));
   const word = makeWord(S.letters).layout(S.two), cast = kit(g, ['voice', 'transcribe', 'cutout', 'upscale', 'clean']), falling = kit(g); g.add(word.g);
   // The page starts at rest, with the finished name. A click plays the show.
   const st = S.name = { t: 99, hover: 0, over: false, hot: -1, flat: false, again: false, replay() { if (S.still || st.t < SHOW.flat) return false; st.t = SHOW.knock; st.hover = 0; st.again = true; return true; } };

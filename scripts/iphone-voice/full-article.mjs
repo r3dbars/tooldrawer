@@ -1,15 +1,18 @@
 // Opt-in real-time soak of the built card. No connector, account or phone required.
+//
+//   node scripts/iphone-voice/full-article.mjs [--webkit]   Playwright WebKit in place of Chrome
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium, webkit } from "playwright";
 import * as generated from "../../src/worker/html.generated.js";
 import { withBuildFiles } from "../../tests/build-output.mjs";
 import { inspectWav } from "../voice-wav.mjs";
+import { readArgs } from "../args.mjs";
 
+const { webkit: useWebKit } = readArgs(null, import.meta, { webkit: { type: "boolean" } });
 const { UI_HTML, CHUNKS, UI_HASH } = withBuildFiles(generated);
 const text = readFileSync(new URL("river.txt", import.meta.url), "utf8").trim();
 assert.equal(text.split(/\s+/).length, 1253);
-const useWebKit = process.argv.includes("--webkit");
 const browser = useWebKit ? await webkit.launch() : await chromium.launch({channel:"chrome"});
 try {
   const page = await browser.newPage({viewport:{width:390,height:844}, userAgent:"iPhone simulated Grok Bot"});

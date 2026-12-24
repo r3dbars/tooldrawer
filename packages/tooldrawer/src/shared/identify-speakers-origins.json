@@ -1,0 +1,42 @@
+{
+  "Nemotron-3-Diarization-ONNX": {
+    "revision": "353b6f8ad2cac3580e982d7fbdf0a010786b0406",
+    "files": {
+      "onnx/model_q4.onnx": {
+        "bytes": 359731,
+        "parts": [
+          "Pl6T39gol3A0PEAgedNgNPqkourCYPZhFfhbqaLeQbI="
+        ],
+        "sha256": "3e5e93dfd8289770343c402079d36034faa4a2eac260f66115f85ba9a2de41b2",
+        "gzip": 26281
+      },
+      "onnx/model_q4.onnx_data": {
+        "bytes": 82768000,
+        "parts": [
+          "LVjRRO+KkqD9lqcgmP8ODVwbjyFotZxBzPg/fIQ8Kso=",
+          "LvCoIPtho4xJuHvx4JXgTEQC7Dsrp78XcvGi7mihs14=",
+          "TwPxCbCCuOBl2DUcub2k0+h6XHamkxX+4XF4CrsD4AM=",
+          "sDWX8bGIaVd9Ns3jssDrP0gYqkfsykkUovweUWTb/Nw=",
+          "DeZMphISyOT4cCsHjyAm79yQ9KD3K8UqSmthAjRfcco=",
+          "wJHOGCifKoxJ/K43ojhlPidgXXVtTrHwciGCsZJUtgs=",
+          "1yBldtj4HGKMu1cn+XXUF52CSTpxaB78/uAfaRSniFI=",
+          "7L0M61D26og+ICC28dxHRMmi2dO2tFUL0sRo/NW+CrU=",
+          "aCb16orMhaYQhZ90sqdiRBqMH/bsuIkAAYGA/FwmZu4=",
+          "Q+5+Il2YeC5VNdf4Eqt+9x7CGtl5CUTp2XrFpHHrsog=",
+          "91QIhxwzdIRk7dLBnljAqU897KMT1Z8ZN5bRb7EUozk=",
+          "ySEPgOkfNGSFFfFnpphTbXtFnSdeiBWZ8THdX56rFOo=",
+          "ZdLGshn+6fe7KCHT7bCndTrgZJjYm7wOguFquPlgHxk=",
+          "z7+SXCDcVwKFnZ8EwigQtRPqcLxcJqyWOrNB6GQ4JcI=",
+          "V0qNIf+tTOUWLSD0DWUjxPCm7sz7ykXz5y1ExmJLRR0=",
+          "b2V+yWJUVtakbejneuHRXvI07mVmeHZJ6S81VwNkzHg=",
+          "PlmgPlbcsE4Ym/4SymWeTcMFHgYrZuhlvSZFO/n/cLg=",
+          "1H7O1S0NqvIWgD/MeygBRj8j/kbOLpbwSqw0ZqPGy8A=",
+          "J1URsKQhjJmwVjnYAzJFsk+ISHdVmMQcPxv1u2ue/i0=",
+          "UzIvlrGie836z/xif4zGbFBB+AOWG0hVvsvsBI09YIk="
+        ],
+        "sha256": "4513ed877d7cb83944bcb27c747221a7180e03f790d1c703e50af01792b7b8f4",
+        "gzip": 75454782
+      }
+    }
+  }
+}

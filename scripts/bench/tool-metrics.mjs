@@ -3,12 +3,11 @@
 // scores.mjs turns each result into score records (docs/agent-loop.md).
 //
 // Each entry:
-//   tasks      bench tasks in scripts/bench/run.mjs that measure this tool
+//   tasks      bench tasks (GROUPS below) that measure this tool
 //   reference  the generator or small JSON the fixture is built from
 //   thresholds proposed gates for the shipped model, by task and then metric name (see scores.mjs)
-//   same       another tool whose bench covers this one (same model and output path)
 //   info       a reason the metric is reported without a gate
-//   todo       set by `npm run new-tool`: tests/tool-metrics.test.mjs fails until it is filled
+//   todo       set by `npm run new-tool`: tests/tool-quality.test.mjs fails until it is filled
 //
 // Thresholds were set from the shipped model's December 18, 2026 run with some headroom (see
 // docs/model-benchmarks.md#tool-quality-metrics). Move one only with a new measured run.
@@ -90,6 +89,27 @@ export const TOOL_METRICS = {
   } } },
   // The cleanup cases are the shipped story sample under white noise from NOISE_SEED (metrics.mjs).
   "clean-audio": { tasks: ["cleanup"], reference: "scripts/bench/metrics.mjs", thresholds: { cleanup: { "aligned_gain_db.0db": { op: ">=", value: 3 } } } },
+  "find-moments": {
+    tasks: ["find-moments"], reference: "scripts/bench/references/find-moments.json",
+    thresholds: { "find-moments": {
+      "precision_at_1.synthetic": { op: ">=", value: 0.9 },
+      "precision_at_3.interview": { op: ">=", value: 0.9 },
+    } },
+  },
+  "identify-speakers": {
+    tasks: ["identify-speakers"], reference: "scripts/bench/references/identify-speakers.json",
+    thresholds: { "identify-speakers": {
+      "der_250ms.two_speaker": { op: "<=", value: 0.05 },
+      "der_250ms.three_speaker": { op: "<=", value: 0.05 },
+    } },
+  },
+  "remove-music": {
+    tasks: ["remove-music"], reference: "scripts/bench/references/remove-music.json",
+    thresholds: { "remove-music": {
+      "vocal_sisdr_db.0db": { op: ">=", value: 16 },
+      "music_suppression_db.pauses": { op: ">=", value: 40 },
+    } },
+  },
 };
 
 // Tools with only pass/fail sample checks so far. Shrink this list; never grow it: a new tool
@@ -97,12 +117,23 @@ export const TOOL_METRICS = {
 export const PENDING = [
 ];
 
-// The adapter in scripts/bench/run.mjs that matches what each task's tool ships.
-export const SHIPPED = {
-  voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise",
-  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano", "add-captions": "cohere-words",
-  "reframe-video": "framing-planner",
+// Every bench task and the adapters it compares. The first is the one the task's tool ships.
+export const GROUPS = {
+  voice: ["kokoro", "kitten", "kitten08"],
+  transcribe: ["moonshine", "whisper"],
+  cutout: ["ormbg", "modnet"],
+  cleanup: ["rnnoise", "jitsi"],
+  "transcribe-hard": ["moonshine", "whisper"],
+  "cutout-hard": ["ormbg", "modnet"],
+  upscale: ["espcn"],
+  "add-captions": ["cohere-words"],
+  "edit-video": ["cohere-nano"],
+  "reframe-video": ["framing-planner"],
+  "find-moments": ["tinyclip-40m-32"],
+  "identify-speakers": ["nemotron-3-diarization"],
+  "remove-music": ["scnet"],
 };
+export const SHIPPED = Object.fromEntries(Object.entries(GROUPS).map(([task, [shipped]]) => [task, shipped]));
 
 // The tool a task's scores belong to.
 export function toolOf(task) {

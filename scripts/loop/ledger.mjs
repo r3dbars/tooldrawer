@@ -17,8 +17,8 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
   writeFileSync, writeSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 import os from "node:os";
+import { guardArgs, isMain } from "../args.mjs";
 import { LABEL, BETTER, SCORES_DIR } from "./contracts.mjs";
 
 export const LEDGER_VERSION = 1;
@@ -630,4 +630,7 @@ export async function main(argv, { log = console.log, error = console.error, env
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2));
+if (isMain(import.meta)) {
+  guardArgs("loop:ledger", USAGE);
+  process.exitCode = await main(process.argv.slice(2));
+}

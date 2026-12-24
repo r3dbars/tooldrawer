@@ -7,7 +7,7 @@
 //   - /health and /api/status name that commit, its build and its pinned models;
 //   - that commit's own MCP smoke test (tests/mcp-smoke.mjs) passes against the site;
 //   - every route, bundle, chunk, public text file and MCP tools/list and resources/read body is
-//     byte-identical, after normalizing the one build-path-dependent chunk id (lib/served.mjs);
+//     byte-identical;
 //   - a string each commit in the latest release range added to served code is in what is served.
 // It never deploys or writes anything. Smoke and replay requests carry X-ToolDrawer-Probe: smoke.
 //
@@ -21,9 +21,9 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { acquireSlot, waitingFor } from "../../loop/slots.mjs";
 import { check } from "../contract.mjs";
-import { takeSlot } from "../lib/slot.mjs";
-import { sha256, normalize } from "../lib/served.mjs";
+import { sha256 } from "../lib/served.mjs";
 
 const PRODUCTION = "https://tooldrawer.app";
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 }).trim();
@@ -123,8 +123,7 @@ async function replay(origin, requests) {
     for (let i; (i = next++) < requests.length;) {
       const r = requests[i];
       const res = await get(origin + r.path, { method: r.method, body: r.body, headers: r.body ? { "content-type": "application/json" } : {} });
-      const n = normalize(res.bytes);
-      out[i] = { status: res.status, sha256: sha256(n.bytes), raw_sha256: sha256(res.bytes), text: n.bytes.toString("utf8") };
+      out[i] = { status: res.status, sha256: sha256(res.bytes), text: res.bytes.toString("utf8") };
     }
   }));
   return out;
@@ -175,6 +174,7 @@ export const proof = {
   mutations: [
     { id: "status-field-dropped", describe: "A Worker built from the live tag whose /api/status omits manifest_sha, served locally",
       env: { PROOF_SITE: "local" }, serve: { edits: [{ file: "src/worker/status.js", find: "    manifest_sha: sha,\n", replace: "" }] } },
+    // This edits a checkout of the newest live tag. Change the path to src/worker/mcp.js once a release has that file.
     { id: "tool-description-changed", describe: "A Worker built from the live tag with find_tool's description reworded, served locally",
       env: { PROOF_SITE: "local" }, serve: { edits: [{ file: "src/worker/index.js", find: "Search ToolDrawer's tools by the result the user wants.", replace: "Search ToolDrawer's tools." }] } },
     { id: "bundle-changed", describe: "A Worker built from the live tag with one extra statement in the panel bundle, served locally",
@@ -206,9 +206,9 @@ export const proof = {
         const served = serve.edits?.length ? checkoutAt(ctx.root, live.sha, "broken", serve.edits) : clean;
         if (served !== clean) cleanup.push(() => drop(ctx.root, served));
         const release = serve.release === "previous" ? prev.sha : live.sha;
-        const free = await takeSlot("proof:production:" + (ctx.mutation?.id || "local"),
-          { env: ctx.env, log: ctx.log, waitMs: (Number(ctx.env.PROOF_SLOT_WAIT_MIN) || 45) * 60000 });
-        cleanup.push(free);
+        const slot = await acquireSlot({ owner: "proof:production:" + (ctx.mutation?.id || "local"), home: ctx.env.TOOLDRAWER_SLOT_HOME,
+          timeoutMs: (Number(ctx.env.PROOF_SLOT_WAIT_MIN) || 45) * 60000, onWait: slots => ctx.log(waitingFor(slots)) });
+        cleanup.push(slot.release);
         const port = await freePort(ctx.env.PROOF_PORT);
         const server = await serveLocally(served, release, port, ctx.log);
         cleanup.push(server.stop);
@@ -257,9 +257,7 @@ export const proof = {
       // The served bytes.
       const observed = await replay(target, expected.requests);
       const mism = expected.requests.map((r, i) => ({ r, o: observed[i] })).filter(({ r, o }) => r.status !== o.status || r.sha256 !== o.sha256);
-      const rawSame = expected.requests.filter((r, i) => r.raw_sha256 === observed[i].raw_sha256 && r.status === observed[i].status).length;
-      evidence.bodies = { compared: expected.requests.length, identical: expected.requests.length - mism.length, raw_identical: rawSame,
-        normalized_paths: expected.requests.filter(r => r.normalized).map(r => r.key), capped: expected.capped,
+      evidence.bodies = { compared: expected.requests.length, identical: expected.requests.length - mism.length, capped: expected.capped,
         mismatched: mism.slice(0, 12).map(({ r, o }) => r.key + " " + r.status + "/" + o.status) };
       checks.push(check("every served route, bundle, chunk and public file matches the tag's build", mism.length === 0 && !expected.capped && expected.requests.length > 100,
         expected.requests.length + " of " + expected.requests.length, (expected.requests.length - mism.length) + " of " + expected.requests.length + (mism.length ? "; first: " + mism.slice(0, 3).map(({ r }) => r.key).join(", ") : "")));

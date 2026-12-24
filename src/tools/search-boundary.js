@@ -21,6 +21,9 @@ const speechLanguage = new RegExp(String.raw`\b(?:${otherLanguage}) (?:language 
 const foreignCaptions = new RegExp(String.raw`\b(?:${otherLanguage}) (?:subtitles?|captions?|subs)\b`);
 const boundaryClip = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|films?|movies?|reels?|vlogs?|tiktoks?|clips?)\b/;
 
+// "Before I post it" is not about a post.
+const photoOrPost = "(?:photos?|pictures?|pics?|images?|selfies?|screenshots?|png|jpe?g|memes?|(?<!(?:i|we|to|can) )posts?)";
+
 const boundaryRules = [
   {
     id: "word-file",
@@ -113,29 +116,21 @@ const boundaryRules = [
   {
     id: "remove-captions",
     message: "ToolDrawer can't remove captions already in a video.",
-    test: (q) => /\b(?:remove|erase|strip|delete) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)\b/.test(q) && boundaryClip.test(q),
+    // A word for another job ends the match: "remove ums and add captions".
+    test: (q) => /\b(?:remove|erase|strip|delete|hide|disable|turn off|get rid of) (?:(?!(?:add|and(?! captions| subtitles| subs)|then|from|ums?|fillers?|words?|pauses?|silences?|stutters?|noise|background)\b)\w+ ){0,3}(?:captions?|subtitles?|subs)\b/.test(q) ||
+      /\b(?:captions?|subtitles?|subs) (?:remov(?:er|al)\b|off $)/.test(q),
   },
   {
     id: "photo-caption",
     message: "ToolDrawer can't caption photos or write captions for posts.",
     test: (q) => !boundaryClip.test(q) &&
-      /\b(?:(?:add|put|write|make|create|generate|think of|suggest|need|want) (?:\w+ ){0,4}captions?|caption) (?:\w+ ){0,3}(?:photos?|pictures?|pics?|images?|selfies?|posts?)\b/.test(q.replace(/\b(?:in|on)(?:to)? the picture\b/g, "")),
+      new RegExp(String.raw`\bcaptions? (?:\w+ ){0,3}${photoOrPost}\b|\b${photoOrPost} caption`).test(q.replace(/\b(?:in|on)(?:to)? the picture\b/g, "")),
   },
   {
     id: "translate",
     message: "ToolDrawer can't translate documents, text or subtitles.",
     test: (q) => /(?<!\bwithout )\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||
       (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && (translateTo.test(q) || foreignCaptions.test(q))),
-  },
-  {
-    id: "speaker-labels",
-    message: "ToolDrawer can't identify speakers or label who said what.",
-    instead: ["transcribe"],
-    // If transcription is a separate request, offer it and explain the limit.
-    test: (q) => !/\btranscrib(?:e|ing)\b.*\band (?:also )?(?:label|identify|distinguish|separate)\b/.test(q) &&
-      !/\b(?:no|without|don t need) (?:timestamps? (?:or |and )?)?(?:speaker (?:names?|labels?)|diari[sz]\w*)\b/.test(q) &&
-      ((/\bwho is speaking\b/.test(q) && !/\b(?:reframe|vertical|9 16|follow|center|frame|crop)\b/.test(q)) ||
-      /\b(?:diari[sz]\w*|speaker (?:names?|labels?|identification)|who (?:said what|speaks when)|(?:identify|label|separate|distinguish) (?:the |each |different |individual )?speakers?|tell (?:\w+ ){0,3}speakers apart)\b/.test(q)),
   },
   {
     id: "english-only",

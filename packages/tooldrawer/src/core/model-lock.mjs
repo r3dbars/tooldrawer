@@ -77,8 +77,8 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
       const owner = await handle.stat();
       const current = await stat(path);
       if (current.ino === owner.ino && current.dev === owner.dev) await unlink(path);
-    } catch (e) {
-      if (e.code !== "ENOENT") throw e;
+    } catch {
+      // A lock left behind frees itself after STALE_MS. It must not hide how the job ended.
     } finally {
       await handle.close();
     }

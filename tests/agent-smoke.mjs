@@ -1,12 +1,16 @@
-import { appIconSvg, appIconDarkSvg } from "../src/brand.js";
 // Exercise the actual served documents, including static assets and headers.
+//
+//   node tests/agent-smoke.mjs [origin]   default http://127.0.0.1:8787
+import { appIconSvg, appIconDarkSvg } from "../src/brand.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { guides } from "../src/guides.js";
 import { examples } from "../src/examples.js";
+import { guardArgs } from "../scripts/args.mjs";
 
+guardArgs(null, import.meta);
 const base = new URL(process.argv[2] || "http://127.0.0.1:8787");
 const marker = "private-phrase-4256";
 async function get(path, type, headers = {}) {

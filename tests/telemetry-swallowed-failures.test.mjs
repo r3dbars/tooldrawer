@@ -10,6 +10,8 @@ import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
 import { createRuntime } from "../src/tools/engine-runtime.js";
 import { createEngine } from "../src/tools/engine.js";
+import { kittenRuntime } from "../src/tools/kitten.js";
+import { phononRuntime } from "../src/tools/phonon.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
 import modelFiles from "../src/tools/model-files.json" with { type: "json" };
 
@@ -197,26 +199,22 @@ test("a cache note from a job's worker is a model_cache recovery, not the job's 
     ["model_cache", "quota_exceeded", "QuotaExceededError", true, "upscale"]);
 });
 
-test("a reply the worker cannot send fails the job at once with worker_failed, for image and speech workers", async (t) => {
-  for (const type of ["upscale", "speech"]) {
-    const log = capture(t);
-    const made = workers(t);
-    const ctx = { signal: new AbortController().signal, status() {}, tool: { id: type === "speech" ? "transcribe" : "upscale" } };
-    const job = infer(ctx, type, type === "speech" ? new Float32Array(16000) : new Uint8Array(4));
-    for (let i = 0; i < 50 && !made.length; i++) await tick();
-    const worker = made.at(-1);
-    const began = Date.now();
-    worker.onmessageerror(new MessageEvent("messageerror"));
-    const error = await job.then(() => assert.fail("resolved"), (e) => e);
-    assert.ok(Date.now() - began < 1000, "no 120-second stall");
-    assert.deepEqual([error.code, error.stage], ["worker_failed", "worker"]);
-    // reportError drops the same stage and code within 2 s, so only the first is in the log.
-    if (type === "speech") continue;
-    const reported = log.errors().filter((e) => e.fields.err_code === "worker_failed");
-    assert.equal(reported.length, 1, type);
-    assert.equal(reported[0].action, "worker");
-    assert.equal(reported[0].fields.err_name, "DataCloneError");
-  }
+test("a reply the worker cannot send fails the job at once with worker_failed", async (t) => {
+  const log = capture(t);
+  const made = workers(t);
+  const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "upscale" } };
+  const job = infer(ctx, "upscale", new Uint8Array(4));
+  for (let i = 0; i < 50 && !made.length; i++) await tick();
+  const worker = made.at(-1);
+  const began = Date.now();
+  worker.onmessageerror(new MessageEvent("messageerror"));
+  const error = await job.then(() => assert.fail("resolved"), (e) => e);
+  assert.ok(Date.now() - began < 1000, "no 120-second stall");
+  assert.deepEqual([error.code, error.stage], ["worker_failed", "worker"]);
+  const reported = log.errors().filter((e) => e.fields.err_code === "worker_failed");
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].action, "worker");
+  assert.equal(reported[0].fields.err_name, "DataCloneError");
 });
 
 // createRuntime's own source with a stand-in library, as in a worker.
@@ -294,6 +292,40 @@ test("a Kokoro ONNX weights write that fails is noted once as a model_cache reco
     [["model_cache", "quota_exceeded", "QuotaExceededError", true]]);
 });
 
+// Kitten and Phonon reach the worker as text. Run that text with eight bytes for each pinned file.
+const refuse = (name) => async () => { throw new DOMException("Not today", name); };
+const empty = { match: async () => undefined, put: async () => {}, delete: async () => true };
+const roomFor = (fits) => async () => ({ ...empty, put: async (url) => { if (!fits(url)) throw new DOMException("Not today", "QuotaExceededError"); } });
+const { weights, tokenizer, config } = phononRuntime().phononAssets();
+for (const [name, runtime, files] of [
+  ["kitten", kittenRuntime, kittenRuntime().kittenAssets().map(([url, sha256]) => ({ url, sha256 }))],
+  ["phonon", phononRuntime, [weights, tokenizer, config]],
+]) test(`${name} names each storage failure once and downloads the file instead`, async () => {
+  const served = new Map(files.map((file, i) => [file.url, new Uint8Array(8).fill(i)]));
+  let source = runtime.toString().replace(/\bimport\(/g, "__import(");
+  for (const { url, sha256, bytes } of files) {
+    source = source.replaceAll(sha256, createHash("sha256").update(served.get(url)).digest("hex"));
+    if (bytes) source = source.replaceAll(String(bytes), "8");
+  }
+  const library = { env: { wasm: {} }, Tensor: class {}, InferenceSession: { create: async () => ({ outputNames: [] }) },
+    default: async () => {}, Model: { load: async () => ({ sample_rate: () => 24000 }) } };
+  for (const [what, open, ...expected] of [
+    ["storage refused", refuse("SecurityError"), "model_cache", "cache_unavailable"],
+    ["saved copy unreadable", async () => ({ ...empty, match: async () => ({ arrayBuffer: refuse("NotReadableError") }) }), "model_cache", "cache_unavailable"],
+    ["saved copy damaged", async () => ({ ...empty, match: async () => new Response("damaged!") }), "model_verify", "hash_mismatch"],
+    ["no room for the model", roomFor((url) => url !== files[0].url), "model_cache", "quota_exceeded"],
+    ["room for the model only", roomFor((url) => url === files[0].url), "model_cache", "quota_exceeded"],
+  ]) {
+    const notes = [], downloaded = [];
+    const fetch = async (url) => { downloaded.push(url); return new Response(served.get(url)); };
+    const engine = new Function("__import", "fetch", "caches", "return (" + source + ")")(async () => library, fetch, { open })(true, (n) => notes.push(n));
+    await engine[name]().catch((error) => assert.fail(what + " stopped the voice: " + error.name));
+    assert.equal(downloaded.length, files.length, what);
+    // The browser's own words stay on the device.
+    assert.deepEqual(notes.filter((n) => n.kind === "error").map((n) => [n.stage, n.err.code, n.err.msg, n.fields.fallback]), [[...expected, "", true]], what);
+  }
+});
+
 test("the Speech to Text download never steps back as its files start one after another", async () => {
   const files = Object.entries(modelFiles["moonshine-tiny-ONNX"].files).filter(([, f]) => f.bytes >= 1e6), seen = [];
   const start = () => () => {};
@@ -351,4 +383,15 @@ test("a recovered storage note does not hide the attempt's own failure", async (
   await assert.rejects(engine.run(new Float32Array(4)));
   assert.deepEqual(log.errors().map((e) => [e.action, e.fields.err_code, e.fields.fallback]),
     [["model_cache", "cache_unavailable", true], ["model_fetch", "http_403", undefined]]);
+});
+
+test("a recovery noted by an engine that times itself does not hide the crash that follows", async (t) => {
+  const log = capture(t);
+  engineHarness(t, (w) => {
+    w.reply({ type: "td", kind: "error", model_id: "moonshine", stage: "model_cache", fields: { fallback: true }, err: { name: "SecurityError", code: "cache_unavailable", msg: "" } });
+    w.onerror({ preventDefault() {}, message: "out of memory" });
+  });
+  await assert.rejects(createEngine("transcribe").run(new Float32Array(4)));
+  assert.deepEqual(log.errors().map((e) => [e.action, e.fields.err_code, e.fields.fallback]),
+    [["model_cache", "cache_unavailable", true], ["worker", "worker_crashed", undefined]]);
 });

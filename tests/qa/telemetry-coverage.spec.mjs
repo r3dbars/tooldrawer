@@ -4,7 +4,7 @@ import { cleanUp, savedLength, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE } from "./helpe
 import { reframeReady, REFRAME_READY, REFRAME_SAVE, WIDE_CLIP } from "./helpers/reframe.mjs";
 import { readFile } from "node:fs/promises";
 import { serveModels, routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
-import { cardTools, judgeCard, judgeWeb, pickTools, report, settledWeb, writeMatrix, writeScores } from "../../scripts/qa/telemetry-coverage.mjs";
+import { judgeCard, judgeWeb, pickTools, report, settledWeb, writeMatrix, writeScores } from "../../scripts/qa/telemetry-coverage.mjs";
 
 // Telemetry coverage: open every live tool on the website in a real browser, run its own sample,
 // capture what the page sends to /api/events at the default (basic) level, and judge it against
@@ -26,7 +26,7 @@ import { cardTools, judgeCard, judgeWeb, pickTools, report, settledWeb, writeMat
 const CARD = process.env.TD_COVERAGE_CARD === "1";
 const surface = CARD ? "card" : "web";
 const PORT = Number(process.env.QA_PORT || 8937);
-const TOOLS = pickTools(process.env.TD_COVERAGE_TOOLS, CARD ? cardTools() : undefined);
+const TOOLS = pickTools(process.env.TD_COVERAGE_TOOLS);
 if (!TOOLS.length) throw Error("No tools selected for this surface");
 const ALONE = process.env.TD_COVERAGE_ALONE === "1";
 test.describe.configure({ mode: "serial" });

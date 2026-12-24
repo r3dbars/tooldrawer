@@ -12,7 +12,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 
 // Paths as the scheduled agent's shell reads them (~ is the owner's home folder).
 export const LOOP_HOME = "~/.local/share/tooldrawer-loop";
@@ -21,8 +21,8 @@ export const RUNNER = LOOP_HOME + "/runner"; // a detached worktree at origin/de
 export const STATUS_HTML = LOOP_HOME + "/status.html";
 export const TIMEZONE = "America/Chicago"; // the Mac's local zone; fixed_time runs in local time
 
-// Per-fixer cap and picks per week. Two real claude -p fixer runs cost $1.04 (11 turns) and $0.58
-// (23 turns), so $5 is about five times the observed cost.
+// Per-fixer cap (loop:auto's default too) and picks per week. Two real claude -p fixer runs cost $1.04
+// (11 turns) and $0.58 (23 turns), so $5 is about five times the observed cost.
 export const FIXER_BUDGET_USD = 5;
 export const MAX_FIXES = 3;
 export const AUTO_MAX_MINUTES = 240;
@@ -84,8 +84,8 @@ export const TASKS = [
       "You run the ToolDrawer weekly hill-climb on this Mac, unattended. Do exactly these steps and nothing else.",
       "",
       ...setup,
-      `3. \`npm run loop:auto -- --dry-run --max ${MAX_FIXES}\`. If it plans no candidates, skip to step 5.`,
-      `4. \`npm run loop:auto -- --max ${MAX_FIXES} --max-budget-usd ${FIXER_BUDGET_USD} --max-minutes ${AUTO_MAX_MINUTES}\`. It takes a heavy-job slot for each fixer and waits when all three are taken. Do not run it twice, and do not raise the limits.`,
+      `3. \`npm run loop:auto -- --max ${MAX_FIXES}\`. It prints the plan and starts nothing. If it picks nothing, skip to step 5.`,
+      `4. \`npm run loop:auto -- --run --max ${MAX_FIXES} --max-budget-usd ${FIXER_BUDGET_USD} --max-minutes ${AUTO_MAX_MINUTES}\`. It takes a heavy-job slot for each fixer and waits when all three are taken. Do not run it twice, and do not raise the limits.`,
       `5. \`npm run loop:status -- --html ${STATUS_HTML}\`.`,
       "6. Reply in at most 15 lines: each pick with its verdict (KEEP with the pull request link, REVERT with its reason, BROKEN with its step), the total fixer cost in dollars from the run summary, the \"Waiting on you\" lines from loop:status, any health issues, and the page path.",
       ...rules([`- loop:auto pushes only \`loop/fix-*\` branches and opens pull requests against dev labelled \`needs-owner-approval\`. Leave every pull request for the owner.`,
@@ -128,7 +128,7 @@ export function packetMarkdown(tasks = TASKS) {
   return out.join("\n");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   const args = process.argv.slice(2);
   if (args[0] === "--json") console.log(JSON.stringify(TASKS.map(t => ({ ...t, schedule_task: scheduleTaskArgs(t) })), null, 2));
   else if (args[0] === "--mark-scheduled") {

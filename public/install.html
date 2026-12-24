@@ -33,7 +33,7 @@
 </header>
 <main>
   <h1>Add ToolDrawer to your AI</h1>
-  <p class="lede">ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal, image upscaling and video reframing. No account or API key needed.</p>
+  <p class="lede">ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing and video reframing. No account or API key needed.</p>
   <div class="tabs" role="tablist" aria-label="Where will you use ToolDrawer?" hidden>
     <button type="button" role="tab" id="tab-chatgpt" aria-controls="chatgpt">ChatGPT</button>
     <button type="button" role="tab" id="tab-claude" aria-controls="claude">Claude</button>
@@ -229,6 +229,9 @@ openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts 
         <tr><th scope="row"><a href="/edit-video">Remove Fillers & Pauses</a> <span>Video without the ums and long pauses</span></th><td><code>edit_video</code></td><td><code>edit_video</code></td></tr>
         <tr><th scope="row"><a href="/add-captions">Add Captions</a> <span>Video with permanent captions</span></th><td><code>add_captions</code></td><td><code>add_captions</code></td></tr>
         <tr><th scope="row"><a href="/reframe-video">Reframe Video</a> <span>Vertical video that follows the speaker</span></th><td><code>reframe_video</code></td><td><code>reframe_video</code></td></tr>
+        <tr><th scope="row"><a href="/find-moments">Find Video Moments</a> <span>Ranked video timestamps, thumbnails and optional clips</span></th><td><code>find_moments</code></td><td>No local command</td></tr>
+        <tr><th scope="row"><a href="/identify-speakers">Identify Speakers</a> <span>Speaker-labeled turns as JSON, SRT, VTT or TXT</span></th><td><code>identify_speakers</code></td><td>No local command</td></tr>
+        <tr><th scope="row"><a href="/remove-music">Remove Background Music</a> <span>Voice-only WAV or video without background music</span></th><td><code>remove_music</code></td><td>No local command</td></tr>
       </tbody>
     </table>
     <p class="note">In chat, the server at <code>https://tooldrawer.app/mcp</code> opens a panel where you choose the file. On your computer, the npm package runs a local server that lets your agent work on your files.</p>

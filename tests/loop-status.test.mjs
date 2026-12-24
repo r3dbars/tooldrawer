@@ -35,7 +35,7 @@ function fixture() {
       counts: { regressed: 2, unchanged: 40 } } },
     { id: "discovery_miss.speech-3f2a", metric: "discovery_miss.speech", severity: "low", cohort: {}, status: "fix_pr_open", first_seen: iso(1440), last_seen: iso(1440),
       fix_run: { at: iso(120), run: "discovery_miss-speech-3f2a-b", verdict: "keep", step: "done", base: BASE, head: HEAD2, pr: 41 } },
-    { id: "ms_p95.cold.uncached.redact-9c", metric: "ms_p95.cold.uncached", severity: "medium", cohort: { tool: "redact" }, status: "merged", fix_commit: HEAD2,
+    { id: "ms_p95.cold.uncached.upscale-9c", metric: "ms_p95.cold.uncached", severity: "medium", cohort: { tool: "upscale" }, status: "merged", fix_commit: HEAD2,
       first_seen: iso(9 * 1440), history: [{ status: "open", at: iso(9 * 1440) }, { status: "merged", at: iso(2 * 1440), ref: "5f00ba1" }] },
     { id: "cutout.iou-target", source: "score", check: "bench.cutout", metric: "iou", severity: "medium", status: "needs_review_v9", first_seen: iso(200) },
     { id: "done.thing-1", metric: "failed_rate", severity: "low", status: "verified_in_field" },
@@ -112,14 +112,14 @@ test("sections sort each item to who it waits on", () => {
   const h = fixture();
   const m = collectStatus({ home: h, now: NOW, gh: ghPrs, git: noGit, alive, host: "this-host" });
   // Waiting on you: the green PR and the merged fix that needs a release.
-  assert.deepEqual(m.waiting.map(w => [w.kind, w.pr ?? w.id]), [["review", 41], ["release", "ms_p95.cold.uncached.redact-9c"]]);
+  assert.deepEqual(m.waiting.map(w => [w.kind, w.pr ?? w.id]), [["review", 41], ["release", "ms_p95.cold.uncached.upscale-9c"]]);
   assert.equal(m.waiting[0].id, "discovery_miss.speech-3f2a");
   assert.equal(m.waiting[0].checks, "passing");
   // In flight: the running fixer and the PR whose checks still run.
   assert.deepEqual(m.in_flight.map(f => f.kind + ":" + (f.run ?? f.pr)), ["fixer:cutout-iou-target-c", "pr:42"]);
   assert.equal(m.in_flight[0].id, "cutout.iou-target");
   // Open findings: high first, closed ones left out, unknown status kept as-is.
-  assert.deepEqual(m.open.map(e => e.id), ["run_failed_rate.voice-1a2b", "ms_p95.cold.uncached.redact-9c", "cutout.iou-target", "discovery_miss.speech-3f2a"]);
+  assert.deepEqual(m.open.map(e => e.id), ["run_failed_rate.voice-1a2b", "ms_p95.cold.uncached.upscale-9c", "cutout.iou-target", "discovery_miss.speech-3f2a"]);
   assert.equal(m.closed, 2);
   const unknown = m.open.find(e => e.id === "cutout.iou-target");
   assert.equal(unknown.status, "needs_review_v9");
@@ -175,7 +175,7 @@ test("loop health: last runs, slots, stale locks, orphan worktrees and stalled r
   assert.deepEqual(s.slots.map(x => x.stale ?? false), [true, false, false]);
   assert.equal(s.locks[0].name, "auto.lock");
   assert.equal(s.locks[0].stale, true);
-  assert.deepEqual(s.issues, ["slot-1 is stale: its owner has been gone 45 min", "auto.lock is stale: its owner has been gone 50 min"]);
+  assert.deepEqual(s.issues, ["slot-1 is stale: taken 45 min ago, and its owner is gone", "auto.lock is stale: taken 50 min ago, and its owner is gone"]);
 });
 
 test("git's prunable worktrees under the loop home are reported", () => {
@@ -188,7 +188,7 @@ test("git's prunable worktrees under the loop home are reported", () => {
 test("without gh the page says so and takes review items from the ledger", () => {
   const m = collectStatus({ home: fixture(), now: NOW, gh: () => ({ ok: false, note: "gh pr list failed (ENOENT)" }), git: noGit, alive });
   assert.equal(m.health.github.ok, false);
-  assert.deepEqual(m.waiting.map(w => w.kind + ":" + (w.pr ?? w.id)), ["review:41", "release:ms_p95.cold.uncached.redact-9c"]);
+  assert.deepEqual(m.waiting.map(w => w.kind + ":" + (w.pr ?? w.id)), ["review:41", "release:ms_p95.cold.uncached.upscale-9c"]);
   assert.match(m.waiting[0].what, /GitHub not checked/);
   assert.match(renderHtml(m), /gh pr list failed \(ENOENT\); review items come from the ledger/);
   const skipped = collectStatus({ home: home(), now: NOW, useGh: false, git: noGit });
@@ -303,7 +303,8 @@ test("schedule packet: exact, bounded task definitions that never merge or relea
   assert.match(daily.prompt, /`npm run loop:triage`/);
   assert.match(daily.prompt, /Never run `npm run loop:fix` or `npm run loop:auto`/);
   assert.deepEqual(weekly.schedule.weekdays, [0]);
-  assert.match(weekly.prompt, new RegExp(`npm run loop:auto -- --max ${MAX_FIXES} --max-budget-usd ${FIXER_BUDGET_USD} --max-minutes \\d+`));
+  assert.match(weekly.prompt, new RegExp(`3\\. \`npm run loop:auto -- --max ${MAX_FIXES}\``));
+  assert.match(weekly.prompt, new RegExp(`4\\. \`npm run loop:auto -- --run --max ${MAX_FIXES} --max-budget-usd ${FIXER_BUDGET_USD} --max-minutes \\d+\``));
   assert.match(weekly.prompt, /needs-owner-approval/);
   assert.match(weekly.cost, new RegExp(`\\$${MAX_FIXES * FIXER_BUDGET_USD} per week`));
   const md = packetMarkdown();
@@ -317,12 +318,12 @@ test("reads ledger.mjs entries, loop:fix state files and loop:auto summaries by 
   const hist = (...steps) => steps.map(([status, min, ref, by]) => ({ status, at: iso(min), ref, by }));
   ledgerLines(h, [
     // A score target loop:auto briefed (scripts/loop/ledger.mjs recordScoreTarget), with a kept run.
-    { id: "target.receipts-small-f1", kind: "target", status: "brief_written", source: "score", target_id: "receipts-small-f1",
-      target: { check: "bench.missing-receipts", metric: "cell_f1.small", tool: "missing-receipts", better: "higher" }, metric: "cell_f1.small",
+    { id: "target.transcribe-hard-wer", kind: "target", status: "brief_written", source: "score", target_id: "transcribe-hard-wer",
+      target: { check: "bench.transcribe-hard", metric: "wer_hard", tool: "transcribe", better: "lower" }, metric: "wer_hard",
       severity: "medium", first_seen: iso(300), last_seen: iso(300), updated: iso(200),
-      history: hist(["open", 300, "target:receipts-small-f1", "auto"], ["brief_written", 300, "brief:target.receipts-small-f1", "auto"]),
-      fix_run: { at: iso(200), run: "target-receipts-small-f1-a", verdict: "keep", step: "done" },
-      fix_runs: [{ at: iso(200), run: "target-receipts-small-f1-a", verdict: "keep", step: "done" }] },
+      history: hist(["open", 300, "target:transcribe-hard-wer", "auto"], ["brief_written", 300, "brief:target.transcribe-hard-wer", "auto"]),
+      fix_run: { at: iso(200), run: "target-transcribe-hard-wer-a", verdict: "keep", step: "done" },
+      fix_runs: [{ at: iso(200), run: "target-transcribe-hard-wer-a", verdict: "keep", step: "done" }] },
     // A merged field fix: merge_commit, not fix_commit, and a history with evidence.
     { id: "voice.fail-1", kind: "finding", status: "merged", metric: "run_failed_rate", severity: "high", cohort: { tool: "voice" }, merge_commit: HEAD2,
       first_seen: iso(2000), history: hist(["open", 2000, "window:a/b", "triage"], ["merged", 100, "merge:" + HEAD2, "sync"]) },
@@ -332,27 +333,27 @@ test("reads ledger.mjs entries, loop:fix state files and loop:auto summaries by 
   // loop:fix runs: one interrupted (state only), one live, one whose owner died mid-run.
   write(join(h, "fix-runs/voice-fail-1-b/state.json"), { run: "voice-fail-1-b", id: "voice.fail-1", pid: deadPid, host: "this-host", status: "interrupted",
     step: "agent", reason: "SIGTERM", interrupted_at: iso(50), auto_run: "auto-x" });
-  write(join(h, "fix-runs/target-receipts-small-f1-c/state.json"), { run: "target-receipts-small-f1-c", id: "target.receipts-small-f1", pid: process.pid,
+  write(join(h, "fix-runs/target-transcribe-hard-wer-c/state.json"), { run: "target-transcribe-hard-wer-c", id: "target.transcribe-hard-wer", pid: process.pid,
     host: "this-host", status: "running", step: "measure-base" });
   write(join(h, "fix-runs/legacy-one-d/state.json"), { run: "legacy-one-d", id: "legacy.one", pid: deadPid, host: "this-host", status: "running", step: "scores" });
   // A loop:auto pass that is still going, and one whose process died without finishing.
   write(join(h, "fix-runs/auto-20261218t1100z/summary.json"), { run: "auto-20261218t1100z", pid: process.pid, host: "this-host", started: iso(10),
-    status: "running", picks: [{ id: "target.receipts-small-f1", source: "target" }], results: [] });
+    status: "running", picks: [{ id: "target.transcribe-hard-wer", source: "target" }], results: [] });
   write(join(h, "fix-runs/auto-20261218t0900z/summary.json"), { run: "auto-20261218t0900z", pid: deadPid, host: "this-host", started: iso(180),
     status: "running", picks: [], results: [] });
   const m = collectStatus({ home: h, now: NOW, gh: noGh, git: noGit, alive, host: "this-host" });
-  const target = m.open.find(e => e.id === "target.receipts-small-f1");
+  const target = m.open.find(e => e.id === "target.transcribe-hard-wer");
   assert.deepEqual([target.kind, target.source, target.target_id, target.check, target.tool, target.metric, target.waiting_on, target.fix_runs, target.last_fix.verdict],
-    ["target", "score", "receipts-small-f1", "bench.missing-receipts", "missing-receipts", "cell_f1.small", "fixer", 1, "keep"]);
+    ["target", "score", "transcribe-hard-wer", "bench.transcribe-hard", "transcribe", "wer_hard", "fixer", 1, "keep"]);
   // Merged fixes wait on a release, with the merge commit; the old status reads as merged.
   assert.deepEqual(m.waiting.filter(w => w.kind === "release").map(w => [w.id, w.commit]), [["voice.fail-1", HEAD2], ["legacy.one", HEAD1]]);
   assert.equal(m.open.find(e => e.id === "legacy.one").status, "merged");
   // In flight: the live fixer and the live hill-climb pass.
-  assert.deepEqual(m.in_flight.map(f => [f.kind, f.run]), [["fixer", "target-receipts-small-f1-c"], ["auto", "auto-20261218t1100z"]]);
+  assert.deepEqual(m.in_flight.map(f => [f.kind, f.run]), [["fixer", "target-transcribe-hard-wer-c"], ["auto", "auto-20261218t1100z"]]);
   // History: the interrupted run, with its fixed reason; the ledger's keep without a summary still counts.
   const interrupted = m.history.find(r => r.run === "voice-fail-1-b");
   assert.deepEqual([interrupted.verdict, interrupted.step, interrupted.reason, interrupted.auto], ["interrupted", "agent", "SIGTERM", true]);
-  assert.ok(m.history.some(r => r.run === "target-receipts-small-f1-a" && r.verdict === "keep"));
+  assert.ok(m.history.some(r => r.run === "target-transcribe-hard-wer-a" && r.verdict === "keep"));
   // Health: the dead fixer and the dead pass are named; the newest pass is the running one.
   assert.ok(m.health.issues.some(i => /legacy-one-d stopped without a verdict/.test(i)), m.health.issues.join("; "));
   assert.ok(m.health.issues.some(i => /auto-20261218t0900z stopped without a verdict/.test(i)), m.health.issues.join("; "));

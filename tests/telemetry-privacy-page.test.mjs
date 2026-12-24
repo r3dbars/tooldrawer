@@ -1,6 +1,6 @@
 // The privacy page says exactly what basic diagnostics send. The lists come
 // from the code: every basic event and field in src/telemetry/basic.js, the
-// collector schema that enforces them (src/worker/observability.js) and the
+// collector schema that enforces them (src/worker/event-schema.js) and the
 // run outcomes it accepts. A field sent but not described fails here, and so
 // does a description of something basic diagnostics do not send. The same
 // holds for the Basic events and Basic fields lists in docs/telemetry.md.
@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_ENTRY, BASIC_ENVELOPE, BASIC_EVENTS, BASIC_FIELDS, BASIC_HOST_ACTIONS, BASIC_LINK } from "../src/telemetry/basic.js";
-import { eventSchema, schemaFields } from "../src/worker/observability.js";
+import { eventSchema, schemaFields } from "../src/worker/event-schema.js";
 
 const source = readFileSync(new URL("../src/worker/pages.js", import.meta.url), "utf8");
 const start = source.indexOf('<h3 id="usage">');
@@ -51,13 +51,13 @@ const FIELDS = {
   err_name: "error types", err_code: "fixed error code", err_site: "which part of the app’s own code caught the error", status: "status", online: "connection changes",
   mode: "card start-up", handshake_ms: "connection steps", on: "card start-up",
   ttfv_ms: "first useful result", ttfv_stage: "first useful result", input_kind: "how the input arrived",
-  setup_ms: "first useful result", gaps: "pauses and gaps", gap_ms: "pauses and gaps", gap_max_ms: "pauses and gaps",
+  gaps: "pauses and gaps", gap_ms: "pauses and gaps", gap_max_ms: "pauses and gaps",
   model_rev: "version of the app’s model file", model_variant: "weight format", runtime: "model library version",
   load: "random ID for each model load",
   elapsed_band: "rough band for how long ago it started",
   wasm_simd: "WebAssembly SIMD", wasm_threads: "threads support", sab: "shared memory",
   persisted: "storage is persistent",
-  rec_audio: "recording formats", rec_mp4: "recording formats", rec_webm: "recording formats", canvas_stream: "recording formats",
+  rec_audio: "whether it can record sound",
   gpu_adapter: "GPU adapter", gpu_probe: "GPU adapter", gpu_fallback: "software GPU", gpu_f16: "two GPU features",
   gpu_subgroups: "two GPU features",
   cpu_reason: "why a model ran on the processor",

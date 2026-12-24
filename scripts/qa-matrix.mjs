@@ -1,10 +1,14 @@
 // Report only bounded synthetic evidence. Never forward titles, requests, traces or errors.
+//
+//   node scripts/qa-matrix.mjs <protocol|stdio|hourly|browser|followup> <report> <build> <output> [--publish]
+//
+// Writes the report as telemetry events. browser also reads the plan named by TD_QA_PLAN. --publish
+// sends them to PostHog with POSTHOG_PROJECT_TOKEN. docs/qa-fleet.md has the whole sequence.
 import { randomUUID } from "node:crypto";
 import { validQaRun } from "../src/telemetry/qa-run.js";
 import { readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain, refuse } from "./args.mjs";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
-import { hostedMcpOmits } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 const tools = new Set(TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id));
@@ -34,8 +38,8 @@ export function browserMatrix(report, collectControls=true) {
       const name = spec.title;
       const tokens = name.toLowerCase().split(/[^a-z0-9-]+/);
       const tool = /shell-/.test(spec.file) ? "shell" : tokens.find(label=>tools.has(label)) || "shell";
-      const web = /\b(web|website|site)\b/i.test(name) || /shell-web|audio-controls|telemetry-basic/.test(spec.file) || /whiteboard: an unreadable/.test(name);
-      const panel = /\b(card|panel|mcp|simulated)\b/i.test(name) || /shell-panel/.test(spec.file);
+      const web = /\b(web|website|site)\b/i.test(name) || /shell-web|audio-controls|telemetry-basic/.test(spec.file);
+      const panel = /\b(card|panel|mcp|simulated)\b/i.test(name) || /shell-panel|directory-acceptance/.test(spec.file);
       const host = hosts.find(([pattern])=>name.includes(pattern))?.[1];
       const result = t.results?.at(-1);
       const qa_status = statusOf(spec,t);
@@ -66,18 +70,12 @@ export function browserMatrix(report, collectControls=true) {
 // For the full sweep, a removed test or absent capture must not quietly turn green.
 export function fullMatrix(report, plan) {
   const matrix=browserMatrix(report);
-  // Historical control IDs remain valid for older clients. The nightly plan
-  // measures the five live tools and shared controls, including any new hits.
-  matrix.controls=matrix.controls.filter(({control,observed})=>observed ||
-    /^(voice|transcribe|clean_audio|player|studio|photos|delivery|app|panel|host|diagnostics)\./.test(control) ||
-    /^(vision\.cutout_|atelier\.actions_|extras\.(sound|add_))/.test(control));
   const ids=new Set(matrix.rows.map(row=>row.qa_id));
   const expected=browserMatrix(plan,false).rows;
   for (const row of expected) {
     if (!ids.has(row.qa_id)) matrix.rows.push({...row,qa_status:"blocked"});
   }
   for (const tool of tools) for (const qa_surface of ["web","panel"]) {
-    if (qa_surface==="panel" && hostedMcpOmits.includes(tool)) continue;
     if (!matrix.rows.some(row=>row.tool===tool && [qa_surface,"both"].includes(row.qa_surface)
       && row.qa_status==="passed" && !["dnt","gpc","off","error"].includes(row.qa_case))) {
       matrix.rows.push({tool,qa_case:"missing",qa_status:"blocked",qa_surface});
@@ -91,7 +89,7 @@ export function fullMatrix(report, plan) {
 }
 export function protocolMatrix(log) {
   const labels = new Set([...log.matchAll(/^tools\/call ([a-z_0-9()-]+) OK:/gm)].map(m=>m[1]));
-  const rows=TOOLS_CATALOG.filter(({id})=>!hostedMcpOmits.includes(id)).flatMap(({id,mcpToolName})=>
+  const rows=TOOLS_CATALOG.flatMap(({id,mcpToolName})=>
     [[mcpToolName,"direct"],["open_tool("+id+")","open_tool"]].map(([label,qa_case])=>({
       tool:id,qa_surface:"loopback",qa_case,qa_status:labels.has(label)?"passed":"blocked"
     })));
@@ -105,7 +103,10 @@ export function stdioMatrix(log) {
     clean_audio:"runs clean_audio on a synthetic noisy WAV",cutout:"runs cutout on a synthetic PNG",
     add_captions:"runs add_captions and reuses timed words",
     edit_video:"runs edit_video and transcribes its saved MP4",
-    reframe_video:"runs reframe_video and saves a vertical MP4 beside the video",
+    reframe_video:"runs reframe_video",
+    find_moments:"runs find_moments on a synthetic video",
+    identify_speakers:"runs identify_speakers on a synthetic WAV",
+    remove_music:"runs remove_music on a synthetic WAV",
     upscale:"upscales a transparent image with the requested width and detail",
   };
   const lines=log.split("\n").map(line=>line.trim());
@@ -159,8 +160,10 @@ export async function post(events,env=process.env,send=fetch) {
     if (!response.ok) throw Error("QA ingestion HTTP "+response.status);
   }
 }
-if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs(null, import.meta);
   const [suite,input,build,output,flag]=process.argv.slice(2);
+  if (!output) refuse("Name the suite, its report, the build and the file to write.", import.meta);
   const raw=readFileSync(input,"utf8");
   const matrix=suite==="protocol"?protocolMatrix(raw):suite==="stdio"?stdioMatrix(raw):suite==="hourly"?hourlyMatrix(JSON.parse(raw)):
     suite==="browser"?fullMatrix(JSON.parse(raw),JSON.parse(readFileSync(process.env.TD_QA_PLAN,"utf8"))):browserMatrix(JSON.parse(raw),suite==="followup");

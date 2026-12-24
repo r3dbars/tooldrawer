@@ -9,7 +9,6 @@ label:has(> #usage-choice),
   --pv-line: #e7e7e8;
   --pv-panel: #f6f6f7;
   --pv-hover: #ededee;
-  --pv-highlight: #f2cf3b65;
 }
 @media (prefers-color-scheme: dark) {
   label:has(> #usage-choice),
@@ -21,7 +20,6 @@ label:has(> #usage-choice),
     --pv-line: #303035;
     --pv-panel: #1c1c1e;
     --pv-hover: #2b2b2f;
-    --pv-highlight: #ffcf3940;
   }
 }
 

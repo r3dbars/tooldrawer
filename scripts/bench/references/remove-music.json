@@ -1,0 +1,44 @@
+{
+  "tool": "remove-music",
+  "model": "rostrumstudios/scnet",
+  "revision": "03ed13573ff7657544aa54579d497eaea0b592e5",
+  "license": "MIT",
+  "about": "Synthetic 44.1 kHz stereo speech-over-music mixtures for Remove Background Music. Known clean speech and instrumental music beds are mixed at fixed ratios and scored against SCNet ONNX for speech preservation and music suppression.",
+  "assets": {
+    "scnet.onnx": {
+      "bytes": 42769577,
+      "gzip": 39298659
+    }
+  },
+  "cases": [
+    {
+      "name": "voice-over-soft-music",
+      "seed": 7101,
+      "sampleRate": 44100,
+      "channels": 2,
+      "durationSec": 6.0,
+      "speechToMusicDb": 6,
+      "minSpeechSdrGainDb": 6.0,
+      "minMusicSuppressionDb": 12.0
+    },
+    {
+      "name": "voice-over-loud-music",
+      "seed": 7102,
+      "sampleRate": 44100,
+      "channels": 2,
+      "durationSec": 6.0,
+      "speechToMusicDb": 0,
+      "minSpeechSdrGainDb": 8.0,
+      "minMusicSuppressionDb": 14.0
+    },
+    {
+      "name": "speech-only-passthrough",
+      "seed": 7103,
+      "sampleRate": 44100,
+      "channels": 2,
+      "durationSec": 4.0,
+      "speechToMusicDb": null,
+      "minSpeechPreservationSnrDb": 14.0
+    }
+  ]
+}

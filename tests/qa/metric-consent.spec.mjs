@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 async function capture(context) {
   const events = [];

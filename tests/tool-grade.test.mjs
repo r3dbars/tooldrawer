@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DIMENSIONS, gradeServer, gradeTool, overlapReport, round1, tdqs, tier } from "../scripts/tool-grade/rubric.mjs";
-import { hostedTools } from "../scripts/tool-grade/sources.mjs";
+import { hostedTools, urlTools } from "../scripts/tool-grade/sources.mjs";
 
 const MIN = 4.5;
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -114,4 +114,15 @@ test("only a tool whose runs straddle the bar gets more judge runs", async () =>
   assert.equal(straddles(runs(4.5, 4.4, 4.4), 4.5), true, "4.5 itself passes");
   assert.equal(straddles(runs(4.6, 4.6, 4.8), 4.5), false, "all pass: settled already");
   assert.equal(straddles(runs(4.2, 4.3, 4.0), 4.5), false, "all fail: settled already");
+});
+
+test("grading the live server is marked as a test, and another server gets its own address", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(new URL(url));
+    return Response.json({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
+  });
+  for (const url of ["https://tooldrawer.app/mcp", "https://example.com/mcp"]) assert.deepEqual(await urlTools(url), []);
+  assert.deepEqual(asked.map((url) => `${url.host} ${url.searchParams.get("td_probe")}`),
+    ["tooldrawer.app audit", "tooldrawer.app audit", "example.com null", "example.com null"]);
 });

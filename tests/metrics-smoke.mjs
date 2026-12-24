@@ -1,6 +1,13 @@
-// Real Worker routing and generated resources. The only sink is this array.
+// Which requests the Worker counts, and that no request text reaches a count. Real routing and
+// generated resources, in this process.
+//
+//   node tests/metrics-smoke.mjs   after npm run build:ui
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
+import { readArgs } from "../scripts/args.mjs";
+
+readArgs(null, import.meta);
+// The only sink.
 const points = [];
 const env = { MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (point) => points.push(point) } };
 const canary = "never-forward-this-string";

@@ -6,9 +6,9 @@ A tool passes only when automation and a person both pass it. Record them separa
 
 Run these from the repository root on your working branch. Use synthetic or public inputs only. "Pass" means exit code 0 with zero failed and zero flaky tests. The browser config runs with no retries and rejects `test.only` ([playwright.config.mjs](../tests/qa/playwright.config.mjs)). Write down every skipped test and why it skipped. A test skipped for a missing model cache or env flag was not run.
 
-1. `npm run check` exits 0. It builds the UI, runs `npm test`, both discovery checks (including the held-out set), the metrics smoke test, `wrangler deploy --dry-run`, then MCP, search and agent smoke tests against a local Worker ([check.mjs](../scripts/check.mjs)). `tests/catalog.test.mjs` fails if the new tool lacks its direct MCP call or catalog entry. Allow time: on December 18, 2026 `npm test` alone ran 1,556 tests (5 skipped) in about 33 seconds. The slowest file is `tests/voice-loop/report-privacy-sweep.test.mjs` at about 10 seconds; `REPORT_LEAK_SWEEP=full` runs its full cross product in over a minute. It has no per-test timeout.
+1. `npm run check` exits 0. `STEPS` in [check.mjs](../scripts/check.mjs) lists what it runs. `tests/catalog.test.mjs` fails if the new tool lacks its direct MCP call or catalog entry.
 2. `npm run qa -- --grep "@<tool-id>"` passes. Confirm with `--list` first that the tool's tag selects at least one test. If it selects none, add one.
-3. The tool runs in its family's end-to-end spec: `e2e-audio` or `e2e-images` in [tests/qa](../tests/qa/). These specs list their tools by hand (`TOOLS` in `e2e-images`, per-tool tests in `e2e-audio`), so a new tool is not covered until you add it. The spec must press every control, reopen the saved file and check the reports. `embedded.spec.mjs` and `design/results.spec.mjs` pick up registered tools on their own. Tag one real run on the website and one in a chat panel `@required`, then run `npm run qa:required` ([the required set](browser-qa.md#the-required-set)). A release refuses without it.
+3. The tool runs in its family's end-to-end spec: `e2e-audio`, `e2e-images` or `e2e-video` in [tests/qa](../tests/qa/). These specs list their tools by hand (`TOOLS` in `e2e-images`, per-tool tests in the other two), so a new tool is not covered until you add it. The spec must press every control, reopen the saved file and check the reports. `design/results.spec.mjs` picks up registered tools on its own, and `embedded.spec.mjs` stops until the tool has a row in `calls`. Tag one real run on the website and one in a chat panel `@required`, then run `npm run qa:required` ([the required set](browser-qa.md#the-required-set)). A release refuses without it.
 4. `npm run qa -- --grep "@craft"` passes if the tool uses shared controls.
 5. `QA_DESIGN=1 npm run qa -- design/results.spec.mjs --grep "@<tool-id> "` passes, and a person looks at the 320, 390 and 1280 px screenshots in `npm run qa:report`.
 6. The tool has a row in the [sample and export checklist](sample-checks.md), and a person has reopened the exported file and checked its contents.
@@ -67,13 +67,16 @@ Run `npm run dev`. Use light and dark, phone and desktop widths, mouse, keyboard
 - [ ] Reloading leaves no input stored.
 - [ ] The download matches what is shown on screen.
 
-## Human review for the first five
+## What to check in each tool
 
 - [ ] **/voice** Type two sentences and play them. The speech is clear and complete. Seeking works, including on a touch screen, and the WAV you download plays.
 - [ ] **/transcribe** Record or upload a short clip. The words match the audio and the timestamps line up.
 - [ ] **/cutout** Upload a photo with a clear subject. The edges are clean and the background in the PNG is transparent.
 - [ ] **/clean-audio** Upload noisy speech. The noise goes down, the voice is not muffled, and the file length is unchanged.
 - [ ] **/upscale** Upload a small image. It gets larger and sharper with no visible tile seams, and transparency is kept.
+- [ ] **/edit-video** Try the sample in desktop Chrome. Press **Remove fillers** and **Shorten pauses**, then play across each cut. No other word is clipped, and the saved video is shorter.
+- [ ] **/add-captions** Correct a word and change the style. The saved video shows both, and the last line is still in time.
+- [ ] **/reframe-video** The frame follows the person talking. Pick another person in one section. The saved video is vertical and as long as the original.
 
 ## Record
 
@@ -84,5 +87,8 @@ Run `npm run dev`. Use light and dark, phone and desktop widths, mouse, keyboard
 | cutout | | | |
 | clean-audio | | | |
 | upscale | | | |
+| edit-video | | | |
+| add-captions | | | |
+| reframe-video | | | |
 
 Leave cells blank until run. Use synthetic or public samples, and keep recordings, reports and results out of Git.

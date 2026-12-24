@@ -10,6 +10,9 @@ export async function examples(id, ctx) {
   if (id === "add-captions") return [await (await import("./edit-video/sample.js")).sampleVideo(ctx, true)];
   if (id === "edit-video") return [await (await import("./edit-video/sample.js")).sampleVideo(ctx)];
   if (id === "reframe-video") return [await (await import("./reframe-video/sample.js")).reframeSampleVideo(ctx)];
+  if (id === "find-moments") return [await (await import("./find-moments/sample.js")).findMomentsSample(ctx)];
+  if (id === "identify-speakers") return [await (await import("./identify-speakers/sample.js")).identifySpeakersSample(ctx)];
+  if (id === "remove-music") return [await (await import("./remove-music/sample.js")).removeMusicSample(ctx)];
   // Keep dedicated homepage demos tied to the image the visitor saw there.
   const site = typeof __SITE_BUILD__ !== "undefined" && ctx.tool?.id === id && !assetBase;
   const showcase = site && (globalThis.location?.hash === "#example"

@@ -21,7 +21,7 @@ function synth(ctx, sec, fill, floor) {
 
 export function getAudioContext() {
   if (document.documentElement.dataset.sound !== "on") return null;
-  if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording,.sharing-tab .tab-live:not([hidden])")) return null;
+  if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording")) return null;
   try {
     if (!ac || ac.state === "closed") {
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -73,47 +73,6 @@ export function tick(soft = false) {
     o.stop(t + 0.07);
   } catch {
     // ignore autoplay restriction
-  }
-}
-
-const sounds = {
-  tick: [[0, 970, 0.045]],
-  click: [[0, 510, 0.08], [0.013, 330, 0.04]],
-  open: [[0, 380, 0.065], [0.043, 660, 0.055]],
-  close: [[0, 540, 0.05], [0.034, 270, 0.085]],
-};
-
-// A short contact transient followed by two damped resonances.
-export function cue(kind) {
-  if (!Object.hasOwn(sounds, kind)) return;
-  // Never queue animation sounds while the browser is waiting for user input.
-  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
-  const audio = getAudioContext();
-  if (!audio) return;
-  try {
-    const now = audio.currentTime;
-    // The attack is random noise. Synthesize it per play rather than caching it.
-    const parts = sounds[kind].map(([delay, hz, level]) => [
-      delay,
-      synth(audio, 0.065, (data, rate, len) => {
-        const w = 2 * Math.PI * hz / rate, ad = Math.exp(-850 / rate), bd = Math.exp(-125 / rate);
-        let att = 1, env = 1;
-        for (let i = 0; i < len; i++) {
-          const p = w * i;
-          data[i] = level * ((Math.random() - 0.5) * att + (Math.sin(p) + 0.32 * Math.sin(2.68 * p)) * env);
-          att *= ad;
-          env *= bd;
-        }
-      }),
-    ]);
-    for (const [delay, buffer] of parts) {
-      const source = audio.createBufferSource();
-      source.buffer = buffer;
-      source.connect(audio.destination);
-      source.start(now + delay);
-    }
-  } catch {
-    // Audio may be unavailable in an embedded browser.
   }
 }
 

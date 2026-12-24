@@ -12,15 +12,17 @@ const calls = {
   edit_video: "edit-video",
   add_captions: "add-captions",
   reframe_video: "reframe-video",
+  find_moments: "find-moments",
+  identify_speakers: "identify-speakers",
+  remove_music: "remove-music",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {
-  const { liveMatches, upcomingMatches, totalLive, totalCatalog } = searchCatalog("");
+  const { liveMatches, totalLive, totalCatalog } = searchCatalog("");
   assert.equal(totalLive, Object.keys(calls).length);
   assert.equal(liveMatches.length, totalLive);
   assert.equal(totalCatalog, TOOLS_CATALOG.length);
   assert.equal(new Set(TOOLS_CATALOG.map((tool) => tool.id)).size, totalCatalog);
-  assert.ok(upcomingMatches.every((tool) => tool.mcpToolName === null));
   for (const [name, id] of Object.entries(calls)) {
     const entry = getToolById(id);
     assert.equal(entry.mcpToolName, name);
@@ -28,7 +30,6 @@ test("each live tool has one direct MCP call and one catalog entry", () => {
     assert.equal(resolveTool(name)?.id, id);
     const result = searchCatalog(`  ${name.toUpperCase()}  `);
     assert.deepEqual(result.liveMatches, [entry], name);
-    assert.deepEqual(result.upcomingMatches, []);
   }
 });
 
@@ -71,7 +72,6 @@ test("natural discovery questions list the drawer and prioritize the requested o
   for (const query of ["Which tools are available today?", "Which ToolDrawer tools are ready?", "List all available tools", "What can ToolDrawer do?"]) {
     const result = searchCatalog(query);
     assert.equal(result.liveMatches.length, result.totalLive, query);
-    assert.equal(result.upcomingMatches.length, 0);
   }
   for (const [query, id] of [
     ["Read this quote aloud", "voice"],

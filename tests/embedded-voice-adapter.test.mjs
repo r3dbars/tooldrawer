@@ -155,7 +155,7 @@ function parseMini(html) {
   return root.childNodes;
 }
 
-function setupEnv(t, { embedded = true, search = "", tabGlobal = undefined } = {}) {
+function setupEnv(t, { embedded = true, search = "" } = {}) {
   resetCapabilities();
   t.after(resetCapabilities);
   const prev = new Map();
@@ -189,7 +189,6 @@ function setupEnv(t, { embedded = true, search = "", tabGlobal = undefined } = {
   stub("self", win);
   stub("top", embedded ? {} : win);
   stub("location", win.location);
-  stub("__TD_TAB__", tabGlobal);
   stub("document", {
     hidden: false, documentElement: new El("html"), body: new El("body"),
     createElement: tag => new El(tag), createTextNode: s => new Node(3, s),

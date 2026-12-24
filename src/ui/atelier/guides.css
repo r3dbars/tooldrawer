@@ -1,5 +1,5 @@
-/* Standalone tool pages only. Load after apps.css. Compact guide and related
-   links that replace the remaining purple and orange accents in src/ui/site-guides.css. */
+/* Standalone tool pages only. Load after apps.css. The guide under a tool and its
+   related links. src/ui/site-guides.css holds the rest of their layout. */
 @media screen {
   /* Guide body. */
   .standalone #tool-guide {
@@ -36,7 +36,6 @@
   .standalone #tool-guide dl {
     margin: 12px 0;
     padding: 6px 12px;
-    background: var(--field);
   }
   .standalone #tool-guide dl div {
     grid-template-columns: 4.6em minmax(0, 1fr);
@@ -46,7 +45,6 @@
     border-top: 1px solid var(--line);
   }
   .standalone #tool-guide dt {
-    color: var(--mute);
     font-size: 12px;
     font-weight: 500;
     letter-spacing: 0;
@@ -95,21 +93,6 @@
   .standalone #tool-guide details p {
     color: var(--soft);
     margin-bottom: 8px;
-  }
-
-  /* The featured tools fold the whole guide into one summary row. */
-  .standalone #tool-guide:has(
-      > details > summary h2
-    ) {
-    padding: 0;
-    border-top: 0;
-  }
-  .standalone #tool-guide > details:has(summary h2) {
-    padding: 0;
-  }
-  .standalone #tool-guide summary h2 {
-    color: inherit;
-    letter-spacing: -0.01em;
   }
 
   /* Related tools: quiet chips that keep 44px touch targets. */
@@ -168,18 +151,6 @@
     outline-offset: 2px;
     border-radius: var(--control-radius);
   }
-
-  /* Tab capture panel on the YouTube page. */
-  .standalone :is( .tab-live) {
-    background: var(--card-2);
-    border-radius: var(--control-radius);
-  }
-  .standalone :is( .tab-live span) {
-    color: var(--text);
-  }
-  .standalone .tab-live strong::before {
-    background: var(--signal-ink);
-  }
 }
 
 @media screen and (max-width: 560px) {
@@ -200,9 +171,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .standalone #tool-guide :is(nav a, nav a::after, summary::before) {
-    transition: none;
-  }
   .standalone #tool-guide nav a:hover::after {
     transform: none;
   }

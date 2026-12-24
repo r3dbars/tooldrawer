@@ -1,25 +1,17 @@
-import { verifyTicket } from "./panel-ticket.js";
-import { intentCategories } from "../tools/intent-category.js";
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
-import { TOOLS_CATALOG } from "./catalog.js";
-import {
-  ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
-  HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
-  FALLBACK_REASONS,
-  CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS, ERROR_SITES,
-} from "../telemetry/vocab.js";
-import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
-import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS, REF_CATS, VIA_LABELS, CALL_LINKS } from "../telemetry/vocab.js";
-import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
-import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
+// event-schema.js lists the events and fields that may pass.
+import { verifyTicket } from "./panel-ticket.js";
+import { ids, isUuidV4, live, stripUnsafeFields, validEvent } from "./event-schema.js";
+import { CLIENTS, clientFamily } from "../telemetry/client.js";
+import { errorName, classifyError } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
+import { SEARCH_PATHS } from "../search-paths.js";
+import { limited } from "./rate-limit.js";
 
 // The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
 // by the router only on audit traffic. Never present on real traffic.
 export const auditRun = env => env?.PROBE === "audit" && validQaRun(env.PROBE_RUN) ? env.PROBE_RUN : undefined;
 
-const live = TOOLS_CATALOG.filter((t) => t.status === "live");
-const ids = new Set(["home", ...live.map((t) => t.id)]);
 const toolIdByMcpName = new Map();
 for (const t of live) {
   if (!toolIdByMcpName.has(t.mcpToolName)) toolIdByMcpName.set(t.mcpToolName, t.id);
@@ -59,7 +51,6 @@ export const MCP_METHODS = Object.freeze([
 ]);
 const methods = new Map(MCP_METHODS.map((m) => [m, m.toLowerCase()]));
 export const methodLabel = (raw) => methods.get(raw) ?? (typeof raw === "string" ? "unsupported" : "other");
-const clients = ["claude", "openai", "grok", "cursor", "codex", "t3", "other"];
 
 // `$mcp_client_name` on native MCP events (src/worker/mcp-analytics.js). A
 // reported name is matched against a fixed allowlist in the Worker and never
@@ -75,93 +66,9 @@ export const MCP_CLIENT_NAMES = Object.freeze([
 // client's own initialize name (listed or `unlisted`), `hint` a user agent that
 // names a chat host, `inferred` only the HTTP client family. Never proof.
 export const MCP_CLIENT_EVIDENCE = Object.freeze(["reported", "hint", "inferred", "unknown"]);
-export function clientFamily(name) {
-  if (typeof name !== "string") return "other";
-  const n = name.toLowerCase();
-  if (/^t3([ -]?code)?$/i.test(n)) return "t3";
-  if (n.indexOf("claude") !== -1) return "claude";
-  if (n.indexOf("openai") !== -1) return "openai";
-  if (n.indexOf("grok") !== -1) return "grok";
-  if (n.indexOf("cursor") !== -1) return "cursor";
-  if (n.indexOf("codex") !== -1) return "codex";
-  if (n.indexOf("other") !== -1) return "other";
-  return n.indexOf("chatgpt") !== -1 ? "openai" : "other";
-}
 
-function hasNonWhitespace(s) {
-  if (s.length === 0) return false;
-  const c0 = s.charCodeAt(0);
-  if (c0 > 32 && c0 < 127) return true;
-  return s.trim().length > 0;
-}
-
-const editionCache = new Map();
-export function editionFromUrl(url) {
-  if (typeof url === "string") {
-    const hit = editionCache.get(url);
-    if (hit !== undefined) return hit;
-    const scheme = url.startsWith("https://") ? 8 : url.startsWith("http://") ? 7 : 0;
-    if (scheme) {
-      const p = url.indexOf("/", scheme);
-      if (p === -1) {
-        if (url.indexOf("\\", scheme) === -1) {
-          if (url.length <= 128 && url.indexOf("?") === -1 && url.indexOf("#") === -1) {
-            if (editionCache.size >= 16) editionCache.clear();
-            editionCache.set(url, "full");
-          }
-          return "full";
-        }
-      } else {
-        let ok = true;
-        for (let i = scheme; i < p; i++) {
-          const c = url.charCodeAt(i);
-          if (c <= 32 || c === 92 || c === 63 || c === 35) {
-            ok = false;
-            break;
-          }
-        }
-        if (
-          ok &&
-          url.charCodeAt(p + 1) === 109 &&
-          url.charCodeAt(p + 2) === 99 &&
-          url.charCodeAt(p + 3) === 112
-        ) {
-          const next = p + 4;
-          if (next === url.length) {
-            if (url.length <= 128) {
-              if (editionCache.size >= 16) editionCache.clear();
-              editionCache.set(url, "full");
-            }
-            return "full";
-          }
-          const nc = url.charCodeAt(next);
-          if (nc === 63 || nc === 35) return "full";
-          if (
-            nc === 47 &&
-            url.charCodeAt(next + 1) === 99 &&
-            url.charCodeAt(next + 2) === 108 &&
-            url.charCodeAt(next + 3) === 97 &&
-            url.charCodeAt(next + 4) === 117 &&
-            url.charCodeAt(next + 5) === 100 &&
-            url.charCodeAt(next + 6) === 101
-          ) {
-            const end = next + 7;
-            if (end === url.length) {
-              if (url.length <= 128) {
-                if (editionCache.size >= 16) editionCache.clear();
-                editionCache.set(url, "focused");
-              }
-              return "focused";
-            }
-            const ec = url.charCodeAt(end);
-            if (ec === 63 || ec === 35) return "focused";
-          }
-        }
-      }
-    }
-  }
-  return new URL(url).pathname === "/mcp/claude" ? "focused" : "full";
-}
+// `/mcp/claude` serves the focused edition, `/mcp` the full one.
+export const editionFromUrl = (url) => (new URL(url).pathname === "/mcp/claude" ? "focused" : "full");
 
 const results = new WeakMap();
 export function replyOutcome(response) {
@@ -176,7 +83,7 @@ export function tagReply(response, result, code, reason) {
     outcome = String(code);
   } else if (result?.isError) {
     outcome = "error";
-  } else if (data && (data.status === "soon" || data.status === "not_found")) {
+  } else if (data?.status === "not_found") {
     outcome = data.status;
   } else if (readyNow) {
     outcome = readyNow.length ? "matches" : "no_matches";
@@ -196,16 +103,10 @@ export function tagReply(response, result, code, reason) {
 
 export function rpcSummary(msg, response) {
   const method = methodLabel(msg?.method);
-  const tag = results.get(response);
-  const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
-  const count = tag ? tag.count : 0;
-  const rawFirst = tag ? tag.first : undefined;
-  const rawReason = tag ? tag.reason : undefined;
-  const reason =
-    rawReason === "unsupported_key" || rawReason === "unavailable" || rawReason === "unknown_tool"
-      ? rawReason
-      : undefined;
-  const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
+  const outcome = replyOutcome(response);
+  const { count = 0, first: match, reason: why } = results.get(response) ?? {};
+  const reason = why === "unsupported_key" ? why : undefined;
+  const first = ids.has(match) ? match : "none";
   const rejected = outcome === "-32602";
 
   if (method !== "tools/call" || !msg.params) {
@@ -227,7 +128,7 @@ export function rpcSummary(msg, response) {
   let mode;
   let id;
   if (name === "find_tool") {
-    mode = typeof args?.query === "string" && hasNonWhitespace(args.query) ? "search" : "browse";
+    mode = typeof args?.query === "string" && args.query.trim() ? "search" : "browse";
   } else if (name === "open_tool") {
     mode = "open";
     if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
@@ -238,12 +139,7 @@ export function rpcSummary(msg, response) {
 
   let shape = "none";
   if (!rejected && mode !== "search" && mode !== "browse") {
-    shape =
-      typeof args?.youtube_url === "string"
-        ? "video"
-        : typeof args?.text === "string"
-          ? "prefill"
-          : "launch";
+    shape = typeof args?.text === "string" ? "prefill" : "launch";
   }
 
   return {
@@ -263,43 +159,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
   const usage = env.MCP_USAGE;
   if (!usage) return;
   try {
-    const method = methodLabel(msg?.method);
-    const tag = results.get(response);
-    const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
-    const count = tag ? tag.count : 0;
-    const rawFirst = tag ? tag.first : undefined;
-    const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
-    const rejected = outcome === "-32602";
-
-    let mode = "none";
-    let tool = "none";
-    let shape = "none";
-    if (method === "tools/call" && msg.params) {
-      const call = msg.params;
-      const name = call.name;
-      const args = call.arguments;
-      let id;
-      if (name === "find_tool") {
-        mode = typeof args?.query === "string" && hasNonWhitespace(args.query) ? "search" : "browse";
-      } else if (name === "open_tool") {
-        mode = "open";
-        if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
-      } else {
-        mode = "direct";
-        id = toolIdByMcpName.get(name);
-      }
-      if (id !== undefined && ids.has(id)) tool = id;
-      if (!rejected && mode !== "search" && mode !== "browse") {
-        shape =
-          typeof args?.youtube_url === "string"
-            ? "video"
-            : typeof args?.text === "string"
-              ? "prefill"
-              : "launch";
-      }
-    }
-    if (rejected) mode = "rejected";
-
+    const { method, mode, tool, outcome, count, first, shape } = rpcSummary(msg, response);
     const reported = method === "initialize" ? clientFamily(msg.params?.clientInfo?.name) : "other";
     const host = reported === "other" ? hostHint || "other" : reported;
     const edition = editionFromUrl(request.url);
@@ -368,506 +228,14 @@ export function observeDiscovery(env, path, method, host, tool) {
   }
 }
 
-// Detailed, opt-in gestures. Nothing here accepts a label from the DOM.
-export const audioControls = {
-  voice: ["voices_opened", "voice_changed", "audition", "samples_opened", "sample_chosen",
-    "sample_undone", "edit_opened", "text_edited", "options_opened", "model_auto", "model_small",
-    "model_fast", "model_changed", "speed", "sentence_jump"],
-  transcribe: ["pick_file", "pick_cancel", "file_unsupported", "record_stop", "record_discard",
-    "mic_cancel", "take_discard", "play", "pause", "end", "seek", "share"],
-  "clean-audio": ["pick_file", "start_over", "play", "pause", "end", "seek", "more_opened",
-    "compare_original", "compare_clean", "compare_shortened", "shorten", "undo_shorten",
-    "save_original", "save_clean", "save_shortened", "transcribe_original", "transcribe_clean", "transcribe_shortened"],
-};
-const actions = {
-  audio_control: [...new Set(Object.values(audioControls).flat())],
-  quality: ["checked"],
-  feedback: ["helpful", "unhelpful"],
-  artifact: ["restored"],
-  page_viewed: ["home", "app", "panel", "tools", "docs", "support", "terms", "privacy", "pro"],
-  demo: ["shown", "failed", "loading-model", "working", "playing", "done", "error"],
-  voice_load: ["loading", "compressed", "buffered", "progress", "ready", "load_failed", "cancelled"],
-  interaction: ["file_picked", "file_dropped", "paste", "edited", "option_changed", "button", "link", "expanded", "collapsed"],
-  lifecycle: ["hidden", "visible", "offline", "online", "exit", "restored", "storage_blocked"],
-  action_taken: [
-    "tour_complete", "moment_shown", "setup_seen", "handoff", "commands_open",
-    "tour_skip",
-    "tool_card",
-    "setup",
-    "copied",
-    "copy_failed",
-    "switch",
-    "search_empty",
-    "search_hit",
-    "sample",
-    "cache_clear", "cache_failed", "favorite", "unfavorite", "recent_clear",
-    "tour_start", "tour_replay", "setup_host", "install_open", "library_filter",
-    "tab_request", "tab_denied", "tab_missing_audio", "tab_started", "tab_failed",
-    "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "mic_capture", "picker_cancel",
-  ],
-  host: [
-    "connected",
-    "failed",
-    "input",
-    "result",
-    "cancel",
-    "closed",
-    "context_sent",
-    "context_failed",
-    "launch_failed",
-    "busy",
-    "stale",
-    "unchanged",
-    "linked",
-  ],
-  tool_opened: ["route", "switch", "host", "library"],
-  run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "prefill", "captions"],
-  run_finished: ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"],
-  // A run still active when the page was hidden or closed (action: last
-  // stage), and one the next load found unfinished and unclosed (action: how
-  // that page loaded). See src/ui/run-marker.js.
-  run_hidden: RUN_MARK_STAGES,
-  run_closed: RUN_MARK_STAGES,
-  run_interrupted: NAV_TYPES,
-  export: [
-    "requested",
-    "browser_started",
-    "host_confirmed",
-    "unconfirmed",
-    "declined",
-    "failed",
-    "timeout",
-    "unsupported",
-    "dialog_opened",
-    "approved",
-    "host_requested",
-  ],
-  playback: ["started", "blocked", "paused", "resumed", "replayed", "seek", "speed", "ended", "stalled", "recovered", "interrupted"],
-  issue: [
-    "script",
-    "promise",
-    "recording_interrupted",
-    "decode",
-    "runtime",
-    "lookup",
-    "permission",
-    "worker",
-    "network",
-  ],
-  // Where a failure happened, with a fixed name and reason. See src/telemetry/vocab.js.
-  error: ERROR_STAGES,
-  // Model loading milestones with per-stage timings.
-  model_load: MODEL_STAGES,
-  // Panel lifecycle: mount, host handshake, mode and backend.
-  panel: PANEL_ACTIONS,
-  // Detailed-only gestures named by fixed per-area IDs in src/telemetry/controls.
-  control: CONTROLS,
-  // Time to first value: input to the first useful result, one per input.
-  ttfv: TTFV_STAGES,
-  // Device capability bands: one snapshot, one adapter summary, backend choices.
-  capability: CAPABILITY_ACTIONS,
-};
-const options = {
-  intent: intentCategories,
-  check: [
-    "reframe_video_results",
-    "add_captions_results",
-    "edit_video_results",
-    "split_song_results",
-    "depth_pop_results",
-    "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",
-    "extract_pages", "redact_text_auto", "redact_auto", "redact_export_fixes", "sheet_rows", "receipt_rows", "sheet_fixes",
-    "speech_word_times", "speaker_turn_times", "speaker_word_coverage", "clip_passage_times", "sound_label_frames",
-    "subtitle_cue_translations", "audio_edit_first_preview", "ocr_pages_without_words", "face_photos_without_detection",
-    "face_photos_export_unmasked", "face_photos_masks_adjusted", "contacts_merge_suggested", "receipts_unmatched_rows",
-    "private_copy_names", "estimate_lines", "estimate_related", "audiobook_chapters", "queue_sections", "ticket_steps",
-    "feedback_themes", "search_words", "search_related", "clean_audio_output", "clip_words", "caption_rows",
-    "trace_blank_outline", "erase_unchanged_selection", "upscale_invalid_detail", "attention_flat_map", "grab_empty_mask",
-    "board_default_corners", "charts_pages_without_figures", "takes_without_markers", "thread_excerpts", "compare_changes",
-    "client_name_flags", "ocr_pages", "cutout_images",
-  ],
-  error: ["no_captions", "lookup_blocked", "busy", "video_unavailable", "other", "bad_json"],
-  experiment: ["voice_startup"],
-  variant: ["control", "treatment"],
-  return_band: ["first", "same_day", "week", "month", "later", "unknown"],
-  // How a website visit arrived, on page_viewed only (see entryMisplaced).
-  ref_cat: REF_CATS,
-  via: VIA_LABELS,
-  layout: ["receipts", "table"],
-  target: ["script", "grok", "claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
-  browser: ["chrome", "safari", "firefox", "edge", "other"],
-  device_class: ["iphone","ipad","android","computer","other"],
-  direction: ["forward","backward"],
-  // Compact Kokoro weights: used, cached (served from browser storage), or why the original was downloaded.
-  compact: COMPACT_OUTCOMES,
-  // Why a load switched to a backup host, file or backend. See src/telemetry/fallback.js.
-  fallback_reason: FALLBACK_REASONS,
-  platform: ["mac", "windows", "ios", "android", "linux", "other"],
-  surface: ["web", "panel"],
-  edition: ["full", "focused"],
-  client: clients,
-  model: ["device", "auto", "fast", "small", "quick", "phonon", "recording", "cached", "moonshine", "other"],
-  requested: ["auto", "fast", "small", "quick", "phonon", "recording"],
-  execution: ["main", "worker", "bridge", "unknown"],
-  player: ["device", "media", "stream", "web_audio"],
-  backend: BACKENDS,
-  stage: ["load", "read", "decode", "infer", "output", "work"],
-  problem: ["compile", "abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
-  format: ["audio", "video", "image", "text", "application", "other"],
-  err_name: ERROR_NAMES,
-  err_code: ERROR_CODES,
-  // Which catch site in our own code reported an error (fixed ids).
-  err_site: ERROR_SITES,
-  model_id: MODEL_IDS,
-  mode: PANEL_MODES,
-  host_app: HOST_APPS,
-  gpu_vendor: GPU_VENDORS,
-  voice_id: VOICE_IDS,
-  // Which model file and how it arrived (model_load and error events).
-  asset: ASSET_KINDS,
-  transfer: TRANSFER_KINDS,
-  ttfv_stage: TTFV_STAGES,
-  input_kind: INPUT_KINDS,
-  // Exactly which pinned model file, weight variant and library version ran a
-  // load. Generated labels only (src/telemetry/model-labels.js).
-  model_rev: MODEL_REV_LABELS,
-  model_variant: MODEL_VARIANTS,
-  runtime: RUNTIMES,
-  elapsed_band: ELAPSED_BANDS,
-  // Why a card's run_started does or does not carry the server's call ID.
-  call_link: CALL_LINKS,
-  // td_capability bands and reasons.
-  cpu_reason: CPU_REASONS,
-  gpu_buf: GPU_LIMIT_BANDS,
-  gpu_bind: GPU_LIMIT_BANDS,
-  gpu_probe: GPU_PROBES,
-  storage_band: STORAGE_BANDS,
-};
-const binary = new Set([
-  "basic",
-  "save_only", "hidden", "edited", "regenerated", "retry", "silent", "mirror_fallback",
-  "gpu",
-  "fallback",
-  "worker",
-  "isolated",
-  "cache",
-  "share",
-  "download",
-  "touch",
-  "warm",
-  "sample",
-  "saveData",
-  "on", "drag", "online", "webview", "debug",
-  // td_capability flags.
-  "wasm_simd", "wasm_threads", "sab", "persisted", "rec_audio", "rec_mp4", "rec_webm", "canvas_stream",
-  "gpu_adapter", "gpu_fallback", "gpu_f16", "gpu_subgroups",
-]);
-const numeric = {
-  items: 1000000, issues: 1000000, rank: 1000, words: 1000000, cues: 1000000, status: 599,
-  heap_pct: 100, long_tasks: 100, blocked_ms: 600000, read_ms: 86400000, decode_ms: 86400000,
-  import_ms: 86400000, init_ms: 86400000, load_ms: 86400000, download_ms: 86400000, verify_ms: 86400000, encode_ms: 86400000, transfer_kb: 10000000, threads: 64,
-  ms: 86400000,
-  compute_ms: 86400000,
-  first_ms: 86400000,
-  audio_s: 86400,
-  processed_s: 86400,
-  chunks: 10000,
-  empty: 10000,
-  reused: 10000,
-  mb: 10000,
-  cores: 16,
-  ram: 16,
-  width: 12,
-  bytes_mb: 1024,
-  major: 9999,
-  files: 1000,
-  matches: 1000,
-  processed_ms: 86400000,
-  elapsed_ms: 86400000, generation_pct: 1000000,
-  rate_pct: 200, position_s: 86400, jump_s: 86400,
-  mount_ms: 86400000, ttfb_ms: 86400000,
-  load_pct: 100, seq: 1000000000,
-  missing_events: 10000, stalls: 10000, stall_ms: 86400000,
-  fetch_ms: 86400000, session_ms: 86400000, first_infer_ms: 86400000, handshake_ms: 86400000, drag_ms: 86400000,
-  attempt: 10, os_major: 99, index: 100000, count: 1000000,
-  chars: 1000000, chars_added: 1000000, chars_removed: 1000000,
-  ttfv_ms: 86400000, setup_ms: 86400000, gaps: 100000, gap_ms: 86400000, gap_max_ms: 86400000,
-};
 const sentryUserRe = /^[a-f0-9]{16,64}$/;
 const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;
 const sentryPathRe = /^\/\d+$/;
-const safeSchemaStrRe = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
 
-const HEX = new Uint8Array(128);
-for (let c = 48; c <= 57; c++) HEX[c] = 1;
-for (let c = 97; c <= 102; c++) HEX[c] = 1;
-
-function isUuidV4(s) {
-  if (typeof s !== "string" || s.length !== 36) return false;
-  if (
-    s.charCodeAt(8) !== 45 ||
-    s.charCodeAt(13) !== 45 ||
-    s.charCodeAt(18) !== 45 ||
-    s.charCodeAt(23) !== 45 ||
-    s.charCodeAt(14) !== 52
-  )
-    return false;
-  const v = s.charCodeAt(19);
-  if (v !== 56 && v !== 57 && v !== 97 && v !== 98) return false;
-  return (
-    (HEX[s.charCodeAt(0)] &
-      HEX[s.charCodeAt(1)] &
-      HEX[s.charCodeAt(2)] &
-      HEX[s.charCodeAt(3)] &
-      HEX[s.charCodeAt(4)] &
-      HEX[s.charCodeAt(5)] &
-      HEX[s.charCodeAt(6)] &
-      HEX[s.charCodeAt(7)] &
-      HEX[s.charCodeAt(9)] &
-      HEX[s.charCodeAt(10)] &
-      HEX[s.charCodeAt(11)] &
-      HEX[s.charCodeAt(12)] &
-      HEX[s.charCodeAt(15)] &
-      HEX[s.charCodeAt(16)] &
-      HEX[s.charCodeAt(17)] &
-      HEX[s.charCodeAt(20)] &
-      HEX[s.charCodeAt(21)] &
-      HEX[s.charCodeAt(22)] &
-      HEX[s.charCodeAt(24)] &
-      HEX[s.charCodeAt(25)] &
-      HEX[s.charCodeAt(26)] &
-      HEX[s.charCodeAt(27)] &
-      HEX[s.charCodeAt(28)] &
-      HEX[s.charCodeAt(29)] &
-      HEX[s.charCodeAt(30)] &
-      HEX[s.charCodeAt(31)] &
-      HEX[s.charCodeAt(32)] &
-      HEX[s.charCodeAt(33)] &
-      HEX[s.charCodeAt(34)] &
-      HEX[s.charCodeAt(35)]) === 1
-  );
-}
-
-function isAppBuild(s) {
-  if (typeof s !== "string" || s.length !== 12) return false;
-  return (
-    (HEX[s.charCodeAt(0)] &
-      HEX[s.charCodeAt(1)] &
-      HEX[s.charCodeAt(2)] &
-      HEX[s.charCodeAt(3)] &
-      HEX[s.charCodeAt(4)] &
-      HEX[s.charCodeAt(5)] &
-      HEX[s.charCodeAt(6)] &
-      HEX[s.charCodeAt(7)] &
-      HEX[s.charCodeAt(8)] &
-      HEX[s.charCodeAt(9)] &
-      HEX[s.charCodeAt(10)] &
-      HEX[s.charCodeAt(11)]) === 1
-  );
-}
-
-const RESOLVED = Promise.resolve();
 const POSTHOG_US_URL = "https://us.i.posthog.com/batch/";
 const POSTHOG_EU_URL = "https://eu.i.posthog.com/batch/";
 const NO_STORE_HEADERS = new Headers({ "Cache-Control": "no-store", Vary: "Origin" });
 const utf8Decoder = new TextDecoder();
-
-const actionSets = new Map();
-const runRequiredEvents = new Set(["voice_load", "feedback", "quality", "artifact"]);
-let schemaStringsSafe = true;
-for (const id of ids) {
-  if (typeof id !== "string" || !safeSchemaStrRe.test(id)) schemaStringsSafe = false;
-}
-for (const [ev, list] of Object.entries(actions)) {
-  if (!safeSchemaStrRe.test(ev)) schemaStringsSafe = false;
-  for (const a of list) {
-    if (typeof a !== "string" || !safeSchemaStrRe.test(a)) schemaStringsSafe = false;
-  }
-  actionSets.set(ev, new Set(list));
-  if (ev.startsWith("run_")) runRequiredEvents.add(ev);
-}
-// Share the merged control set so validation and the vocabulary never drift.
-actionSets.set("control", CONTROL_SET);
-
-const RULE_SKIP = 0;
-const RULE_UUID = -1;
-const RULE_CALL_ID = -2;
-const RULE_APP_BUILD = -3;
-const RULE_BINARY = -4;
-const RULE_ERR_MSG = -5;
-
-const fieldRules = new Map();
-// Signed, collector-only fields need a serializer entry but must not be
-// accepted as fields submitted by the browser.
-const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":'], ["qa_run", '"qa_run":']]);
-for (const [key, list] of Object.entries(options)) {
-  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
-  for (const v of list) {
-    if (typeof v !== "string" || !safeSchemaStrRe.test(v)) schemaStringsSafe = false;
-  }
-  fieldRules.set(key, new Set(list));
-  keyJsonPrefix.set(key, '"' + key + '":');
-}
-for (const [key, max] of Object.entries(numeric)) {
-  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
-  fieldRules.set(key, max);
-  keyJsonPrefix.set(key, '"' + key + '":');
-}
-for (const key of binary) {
-  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
-  fieldRules.set(key, RULE_BINARY);
-  keyJsonPrefix.set(key, '"' + key + '":');
-}
-fieldRules.set("app_build", RULE_APP_BUILD);
-fieldRules.set("view_id", RULE_UUID);
-fieldRules.set("run", RULE_UUID);
-fieldRules.set("workflow", RULE_UUID);
-fieldRules.set("retry_of", RULE_UUID);
-fieldRules.set("call_id", RULE_CALL_ID);
-// A random ID for one model load, shared by its stages and the tool's runs.
-fieldRules.set("load", RULE_UUID);
-keyJsonPrefix.set("load", '"load":');
-// A scrubbed developer error message. Only on detailed `error` events.
-fieldRules.set("err_msg", RULE_ERR_MSG);
-// Validated upfront before the own-key loop:
-fieldRules.set("event", RULE_SKIP);
-fieldRules.set("action", RULE_SKIP);
-fieldRules.set("tool", RULE_SKIP);
-fieldRules.set("surface", RULE_SKIP);
-fieldRules.set("edition", RULE_SKIP);
-fieldRules.set("visit", RULE_SKIP);
-fieldRules.set("id", RULE_SKIP);
-
-for (const key of ["app_build", "view_id", "run", "workflow", "retry_of", "call_id", "err_msg", "action", "tool", "surface", "edition"]) {
-  keyJsonPrefix.set(key, '"' + key + '":');
-}
-
-const posthogSuffixKeys = new Set([
-  "release",
-  "audit_release",
-  "schema",
-  "distinct_id",
-  "$process_person_profile",
-  "$geoip_disable",
-]);
-
-export const eventSchema = {actions, options, binary, numeric};
-
-// Every field the collector accepts, with the kind of value its rule allows:
-// `enum` (a fixed list in eventSchema.options), `number` (a bounded integer),
-// `flag` (a boolean), `id` (a random UUID or the 12-hex app build), `scrubbed`
-// (err_msg, only as scrubMessage leaves it) or `envelope` (event, action, tool,
-// surface, edition, visit and id, checked first from fixed lists or as UUIDs).
-// A rule of any other kind reads `unclassified`, and the privacy canary
-// (tests/telemetry-privacy-canary.test.mjs) refuses it until it is classified.
-export function schemaFields() {
-  const out = {};
-  for (const [key, rule] of fieldRules) {
-    out[key] = rule instanceof Set ? "enum"
-      : typeof rule !== "number" ? "unclassified"
-      : rule > 0 ? "number"
-      : rule === RULE_BINARY ? "flag"
-      : rule === RULE_UUID || rule === RULE_CALL_ID || rule === RULE_APP_BUILD ? "id"
-      : rule === RULE_ERR_MSG ? "scrubbed"
-      : rule === RULE_SKIP ? "envelope"
-      : "unclassified";
-  }
-  return out;
-}
-
-// err_msg is accepted only on a detailed `error` event and only when it is
-// exactly what scrubMessage would produce. The collector drops a field that
-// fails this instead of discarding the whole event.
-function errMsgAllowed(e, value) {
-  return e.event === "error" && e.basic !== true && isScrubbedMessage(value);
-}
-// Basic diagnostics are on by default, so the collector enforces their
-// contract (src/telemetry/basic.js) itself: a basic event loses every field
-// outside the basic list, and validEvent rejects a basic event of any other
-// type. A basic call_id survives only as a UUID on a card's run start or
-// finish; anywhere else it is stripped like any other non-basic field.
-// call_link (why a run has, or lacks, that ID) survives only on a card's
-// run_started, basic or detailed.
-// How a visit arrived (ref_cat, via) belongs only on a website page_viewed.
-const entryMisplaced = e => (e.surface !== "web" || !BASIC_ENTRY_EVENTS.includes(e.event)) &&
-  BASIC_ENTRY.some(k => Object.hasOwn(e, k));
-export function stripUnsafeFields(e) {
-  if (!e || typeof e !== "object") return e;
-  if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
-  // Why a run has no call ID belongs only on a card's run start, at any level.
-  if (Object.hasOwn(e, "call_link") && (e.surface !== "panel" || !CALL_LINK_EVENTS.includes(e.event))) delete e.call_link;
-  if (e.basic === true) {
-    for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
-    if (entryMisplaced(e)) for (const key of BASIC_ENTRY) delete e[key];
-    if (Object.hasOwn(e, "call_id") &&
-        (e.surface !== "panel" || !BASIC_LINK_EVENTS.includes(e.event) || !isUuidV4(e.call_id)))
-      delete e.call_id;
-  }
-  return e;
-}
-
-export function validEvent(e) {
-  if (!e || typeof e !== "object") return false;
-  const ev = e.event;
-  if (typeof ev !== "string") return false;
-  const allowedActions = actionSets.get(ev);
-  if (
-    allowedActions === undefined ||
-    !allowedActions.has(e.action) ||
-    !ids.has(e.tool) ||
-    (e.surface !== "web" && e.surface !== "panel") ||
-    (e.edition !== "full" && e.edition !== "focused") ||
-    (ev === "voice_load" && e.tool !== "voice") ||
-    (ev === "audio_control" && (e.basic || !audioControls[e.tool]?.includes(e.action))) ||
-    (ev === "control" && e.basic) ||
-    // Defaults stay narrow even if stripUnsafeFields was skipped.
-    (e.basic === true && (!basicEvent(ev, e.action) || Object.keys(e).some(k => !BASIC_FIELD_SET.has(k)))) ||
-    (e.basic === true && Object.hasOwn(e, "call_id") && !BASIC_LINK_EVENTS.includes(ev)) ||
-    entryMisplaced(e) ||
-    (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
-    (runRequiredEvents.has(ev) && !e.run) ||
-    // A late opt-in links its first Voice run to an earlier panel result.
-    (ev === "host" &&
-      e.action === "linked" &&
-      (e.surface !== "panel" || e.tool !== "voice" || !e.call_id || !e.run)) ||
-    !isUuidV4(e.visit) ||
-    !isUuidV4(e.id)
-  )
-    return false;
-
-  const keys = Object.keys(e);
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    const rule = fieldRules.get(key);
-    if (rule === undefined) return false;
-    if (typeof rule === "number") {
-      if (rule === RULE_SKIP) continue;
-      const value = e[key];
-      if (rule > 0) {
-        if (!Number.isInteger(value) || value < 0 || value > rule) return false;
-      } else if (rule === RULE_UUID) {
-        if (!isUuidV4(value)) return false;
-      } else if (rule === RULE_BINARY) {
-        if (typeof value !== "boolean") return false;
-      } else if (rule === RULE_ERR_MSG) {
-        if (!errMsgAllowed(e, value)) return false;
-      } else if (rule === RULE_CALL_ID) {
-        if (
-          e.surface !== "panel" ||
-          (ev !== "host" && ev !== "run_started" && ev !== "run_finished") ||
-          !isUuidV4(value)
-        )
-          return false;
-      } else {
-        // RULE_APP_BUILD
-        if (!isAppBuild(value)) return false;
-      }
-    } else if (!rule.has(e[key])) {
-      return false;
-    }
-  }
-  return true;
-}
 
 const sentryDsnCache = new Map();
 function parseSentryDsn(raw) {
@@ -885,86 +253,21 @@ function parseSentryDsn(raw) {
     return;
   cached = {
     endpoint: dsn.origin + "/api" + dsn.pathname + "/envelope/",
-    hrefJson: JSON.stringify(dsn.href),
+    href: dsn.href,
   };
   if (sentryDsnCache.size >= 8) sentryDsnCache.clear();
   sentryDsnCache.set(raw, cached);
   return cached;
 }
 
-function stripHyphens(id) {
-  if (
-    id.length === 36 &&
-    id.indexOf("-") === 8 &&
-    id.indexOf("-", 9) === 13 &&
-    id.indexOf("-", 14) === 18 &&
-    id.indexOf("-", 19) === 23 &&
-    id.indexOf("-", 24) === -1
-  ) {
-    return id.slice(0, 8) + id.slice(9, 13) + id.slice(14, 18) + id.slice(19, 23) + id.slice(24);
-  }
-  return id.replaceAll("-", "");
+// An envelope is three lines of JSON: a header, the item's type and the event.
+function sentryEnvelope(dsn, item) {
+  const lines = [{ event_id: item.event_id, dsn: dsn.href }, { type: "event" }, item];
+  return lines.map((line) => JSON.stringify(line) + "\n").join("");
 }
 
-function buildSentryBodyTrusted(dsn, e, environment, releaseJson) {
-  const event_id = stripHyphens(e.id);
-  const ts = Date.now() / 1000;
-  const stage = e.stage || "none";
-  const problem = e.problem || "none";
-  let tags = "";
-  if (e.app_build !== undefined) tags += '"app_build":"' + e.app_build + '"';
-  if (e.tool !== undefined) tags += (tags ? "," : "") + '"tool":"' + e.tool + '"';
-  if (e.surface !== undefined) tags += (tags ? "," : "") + '"surface":"' + e.surface + '"';
-  if (e.stage !== undefined) tags += (tags ? "," : "") + '"stage":"' + e.stage + '"';
-  if (e.browser !== undefined) tags += (tags ? "," : "") + '"browser":"' + e.browser + '"';
-  if (e.model !== undefined) tags += (tags ? "," : "") + '"model":"' + e.model + '"';
-  if (e.client !== undefined) tags += (tags ? "," : "") + '"client":"' + e.client + '"';
-  if (e.qa_run !== undefined) tags += (tags ? "," : "") + '"qa_run":"' + e.qa_run + '"';
-  return (
-    '{"event_id":"' +
-    event_id +
-    '","dsn":' +
-    dsn.hrefJson +
-    '}\n{"type":"event"}\n{"event_id":"' +
-    event_id +
-    '","platform":"javascript","timestamp":' +
-    ts +
-    ',"level":"error","environment":"' +
-    environment +
-    '","release":' +
-    releaseJson +
-    ',"message":"' +
-    e.surface +
-    " / " +
-    e.tool +
-    " / " +
-    e.event +
-    " / " +
-    e.action +
-    " / " +
-    stage +
-    " / " +
-    problem +
-    '","fingerprint":["' +
-    e.surface +
-    '","' +
-    e.tool +
-    '","' +
-    e.event +
-    '","' +
-    e.action +
-    '","' +
-    stage +
-    '","' +
-    problem +
-    '"],"tags":{' +
-    tags +
-    "}}\n"
-  );
-}
-
-function buildSentryBodyUntrusted(dsn, e, environment, release) {
-  const event_id = stripHyphens(e.id);
+function buildSentryBody(dsn, e, environment, release) {
+  const event_id = e.id.replaceAll("-", "");
   const fingerprint = [e.surface, e.tool, e.event, e.action, e.stage || "none", e.problem || "none"];
   const item = {
     event_id,
@@ -986,15 +289,7 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
       qa_run: e.qa_run,
     },
   };
-  return (
-    '{"event_id":' +
-    JSON.stringify(event_id) +
-    ',"dsn":' +
-    dsn.hrefJson +
-    '}\n{"type":"event"}\n' +
-    JSON.stringify(item) +
-    "\n"
-  );
+  return sentryEnvelope(dsn, item);
 }
 
 // os_major and major (browser major version) slice an issue by system and browser release; a
@@ -1005,7 +300,7 @@ const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "err_site", 
 // A `td_error` event grouped by tool, stage and reason. The scrubbed message
 // goes in `extra`, never in a tag, the message or the fingerprint.
 function buildSentryErrorBody(dsn, e, environment, release) {
-  const event_id = stripHyphens(e.id);
+  const event_id = e.id.replaceAll("-", "");
   const stage = typeof e.action === "string" ? e.action : "none";
   const code = typeof e.err_code === "string" ? e.err_code : "unknown";
   const tags = { stage };
@@ -1026,15 +321,7 @@ function buildSentryErrorBody(dsn, e, environment, release) {
     tags,
   };
   if (typeof e.err_msg === "string" && e.basic !== true) item.extra = { err_msg: e.err_msg };
-  return (
-    '{"event_id":' +
-    JSON.stringify(event_id) +
-    ',"dsn":' +
-    dsn.hrefJson +
-    '}\n{"type":"event"}\n' +
-    JSON.stringify(item) +
-    "\n"
-  );
+  return sentryEnvelope(dsn, item);
 }
 
 // Which accepted events become Sentry issues. Model load failures are
@@ -1090,296 +377,59 @@ async function sendTelemetry(service, url, body, send) {
   }
 }
 
-export function deliverPostHogRaw(env, body, send = fetch) {
-  if (env.PROBE === "smoke") return RESOLVED;
+export async function deliverPostHogRaw(env, body, send = fetch) {
+  if (env.PROBE === "smoke") return;
   const region = env.POSTHOG_REGION;
-  if (!env.POSTHOG_PROJECT_TOKEN || (region !== "us" && region !== "eu")) return RESOLVED;
+  if (!env.POSTHOG_PROJECT_TOKEN || (region !== "us" && region !== "eu")) return;
   return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
 }
 
-export function sendPostHog(env, events, send = fetch) {
-  if (env.PROBE === "smoke") return RESOLVED;
-  const token = env.POSTHOG_PROJECT_TOKEN;
-  const region = env.POSTHOG_REGION;
-  if (!token || (region !== "us" && region !== "eu")) return RESOLVED;
-  let body;
+// How an event becomes a PostHog record: its own fields, then the release and the settings
+// every record shares. An audit probe is sent as release "local", with the tested release
+// beside it, so it never counts as use.
+export function postHogRecord(env, event, uuid, distinct_id, fields) {
+  const isAudit = env.PROBE === "audit";
+  return {
+    event,
+    uuid,
+    properties: {
+      ...fields,
+      release: isAudit ? "local" : env.RELEASE_SHA || "local",
+      audit_release: isAudit ? env.RELEASE_SHA : undefined,
+      schema: 1,
+      distinct_id,
+      $process_person_profile: false,
+      $geoip_disable: true,
+    },
+  };
+}
+export const postHogBody = (env, batch) => JSON.stringify({ api_key: env.POSTHOG_PROJECT_TOKEN, batch });
+
+// Accepted reports go to PostHog, and the failures among them to Sentry too.
+export async function forward(env, events, send = fetch) {
+  if (env.PROBE === "smoke") return;
+  const jobs = [];
   try {
-    const isAudit = env.PROBE === "audit";
-    const auditRelease = env.RELEASE_SHA;
-    const release = isAudit ? "local" : auditRelease || "local";
-    const n = events.length;
-    const batch = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const item = events[i];
-      batch[i] = {
-        event: item.event,
-        uuid: item.id,
-        properties: isAudit
-          ? {
-              ...item.data,
-              release,
-              audit_release: auditRelease,
-              schema: 1,
-              distinct_id: item.visit,
-              $process_person_profile: false,
-              $geoip_disable: true,
-            }
-          : {
-              ...item.data,
-              release,
-              schema: 1,
-              distinct_id: item.visit,
-              $process_person_profile: false,
-              $geoip_disable: true,
-            },
-      };
-    }
-    body = JSON.stringify({ api_key: token, batch });
+    const batch = events.map(({ event, id, visit, ...fields }) => postHogRecord(env, "td_" + event, id, visit, fields));
+    jobs.push(deliverPostHogRaw(env, postHogBody(env, batch), send));
   } catch {
     deliveryFailed("posthog", "build");
-    return RESOLVED;
   }
-  return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
-}
-
-function serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease) {
-  const n = events.length;
-  const batch = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const e = events[i];
-    const props = {};
-    const keys = Object.keys(e);
-    for (let j = 0; j < keys.length; j++) {
-      const k = keys[j];
-      if (k !== "event" && k !== "id" && k !== "visit") props[k] = e[k];
-    }
-    props.release = phRelease;
-    if (isAudit) props.audit_release = auditRelease;
-    props.schema = 1;
-    props.distinct_id = e.visit;
-    props.$process_person_profile = false;
-    props.$geoip_disable = true;
-    batch[i] = { event: "td_" + e.event, uuid: e.id, properties: props };
-  }
-  return JSON.stringify({ api_key: token, batch });
-}
-
-function serializeTrustedBatch(token, events, phRelease, isAudit, auditRelease) {
-  const suffixHead =
-    '"release":' +
-    JSON.stringify(phRelease) +
-    (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
-    ',"schema":1,"distinct_id":';
-  const suffixTail = ',"$process_person_profile":false,"$geoip_disable":true}}';
-  let out = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i];
-    out += (i ? ',{"event":"td_' : '{"event":"td_') + e.event + '","uuid":"' + e.id + '","properties":{';
-    const keys = Object.keys(e);
-    let sep = false;
-    for (let j = 0; j < keys.length; j++) {
-      const k = keys[j];
-      if (k === "event" || k === "id" || k === "visit") continue;
-      const v = e[k];
-      if (v === undefined) continue;
-      if (sep) out += ",";
-      sep = true;
-      out += keyJsonPrefix.get(k) + (typeof v === "string" ? (k === "err_msg" ? JSON.stringify(v) : '"' + v + '"') : v);
-    }
-    out += (sep ? "," : "") + suffixHead + '"' + e.visit + '"' + suffixTail;
-  }
-  return out + "]}";
-}
-
-function serializeUntrustedBatch(token, events, phRelease, isAudit, auditRelease) {
-  const suffixHead =
-    '"release":' +
-    JSON.stringify(phRelease) +
-    (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
-    ',"schema":1,"distinct_id":';
-  const suffixTail = ',"$process_person_profile":false,"$geoip_disable":true}}';
-  let out = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i];
-    if (!e || typeof e !== "object") {
-      return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
-    }
-    const ev = "td_" + e.event;
-    out += (i ? ',{"event":' : '{"event":') + JSON.stringify(ev);
-    if (e.id !== undefined) out += ',"uuid":' + JSON.stringify(e.id);
-    out += ',"properties":{';
-    const keys = Object.keys(e);
-    let sep = false;
-    for (let j = 0; j < keys.length; j++) {
-      const k = keys[j];
-      if (k === "event" || k === "id" || k === "visit") continue;
-      if (posthogSuffixKeys.has(k)) {
-        return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
-      }
-      const v = e[k];
-      if (v === undefined) continue;
-      const t = typeof v;
-      if (t === "function" || t === "symbol" || t === "bigint") {
-        return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
-      }
-      if (sep) out += ",";
-      sep = true;
-      const kp = keyJsonPrefix.get(k);
-      const keyPart = kp !== undefined ? kp : JSON.stringify(k) + ":";
-      if (t === "string") {
-        out += keyPart + JSON.stringify(v);
-      } else if (t === "number") {
-        out += keyPart + (Number.isFinite(v) ? v : "null");
-      } else if (t === "boolean") {
-        out += keyPart + (v ? "true" : "false");
-      } else {
-        out += keyPart + JSON.stringify(v);
-      }
-    }
-    const visitJson = e.visit === undefined ? undefined : JSON.stringify(e.visit);
-    if (visitJson === undefined) {
-      out +=
-        (sep ? "," : "") +
-        '"release":' +
-        JSON.stringify(phRelease) +
-        (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
-        ',"schema":1,"$process_person_profile":false,"$geoip_disable":true}}';
-    } else {
-      out += (sep ? "," : "") + suffixHead + visitJson + suffixTail;
-    }
-  }
-  return out + "]}";
-}
-
-function forwardTrusted(env, events) {
-  if (env.PROBE === "smoke") return RESOLVED;
-  const token = env.POSTHOG_PROJECT_TOKEN;
-  const region = env.POSTHOG_REGION;
-  const canPostHog = Boolean(token && (region === "us" || region === "eu"));
-  const canSentry = Boolean(env.SENTRY_DSN);
-  if (!canPostHog && !canSentry) return RESOLVED;
-
-  const isAudit = env.PROBE === "audit";
-  const auditRelease = env.RELEASE_SHA;
-  const release = auditRelease || "local";
-  let phJob = null;
-  if (canPostHog) {
-    try {
-      const body = serializeTrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
-      phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, fetch);
-    } catch {
-      deliveryFailed("posthog", "build");
-    }
-  }
-
-  let jobs = null;
-  if (canSentry) {
-    let dsn;
-    let dsnResolved = false;
-    const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
-    let releaseJson;
-    for (let i = 0; i < events.length; i++) {
-      const e = events[i];
-      if (sentryWorthy(e)) {
-        try {
-          if (!dsnResolved) {
-            dsn = parseSentryDsn(env.SENTRY_DSN);
-            dsnResolved = true;
-            if (dsn) releaseJson = JSON.stringify(release);
-          }
-          if (!dsn) throw Error();
-          const body =
-            e.event === "error"
-              ? buildSentryErrorBody(dsn, e, sentryEnv, release)
-              : buildSentryBodyTrusted(dsn, e, sentryEnv, releaseJson);
-          if (!jobs) jobs = phJob ? [phJob] : [];
-          jobs.push(sendTelemetry("sentry", dsn.endpoint, body, fetch));
-        } catch {
-          deliveryFailed("sentry", "build");
-        }
+  if (env.SENTRY_DSN) {
+    const environment = env.PROBE === "audit" ? "audit" : env.RELEASE_SHA ? "production" : "development";
+    const release = env.RELEASE_SHA || "local";
+    for (const e of events.filter(sentryWorthy)) {
+      try {
+        const dsn = parseSentryDsn(env.SENTRY_DSN);
+        if (!dsn) throw Error();
+        const build = e.event === "error" ? buildSentryErrorBody : buildSentryBody;
+        jobs.push(sendTelemetry("sentry", dsn.endpoint, build(dsn, e, environment, release), send));
+      } catch {
+        deliveryFailed("sentry", "build");
       }
     }
   }
-
-  if (jobs) return Promise.all(jobs).then(() => undefined);
-  return phJob || RESOLVED;
-}
-
-export function forward(env, events, send = fetch) {
-  if (env.PROBE === "smoke") return RESOLVED;
-  const token = env.POSTHOG_PROJECT_TOKEN;
-  const region = env.POSTHOG_REGION;
-  const canPostHog = Boolean(token && (region === "us" || region === "eu"));
-  const canSentry = Boolean(env.SENTRY_DSN);
-  if (!canPostHog && !canSentry) return RESOLVED;
-
-  const isAudit = env.PROBE === "audit";
-  const auditRelease = env.RELEASE_SHA;
-  const release = auditRelease || "local";
-  let phJob = null;
-  if (canPostHog) {
-    try {
-      const body = serializeUntrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
-      phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
-    } catch {
-      deliveryFailed("posthog", "build");
-    }
-  }
-
-  let jobs = null;
-  if (canSentry) {
-    let dsn;
-    let dsnResolved = false;
-    const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
-    for (let i = 0; i < events.length; i++) {
-      const e = events[i];
-      if (sentryWorthy(e)) {
-        try {
-          if (!dsnResolved) {
-            dsn = parseSentryDsn(env.SENTRY_DSN);
-            dsnResolved = true;
-          }
-          if (!dsn) throw Error();
-          const body =
-            e.event === "error"
-              ? buildSentryErrorBody(dsn, e, sentryEnv, release)
-              : buildSentryBodyUntrusted(dsn, e, sentryEnv, release);
-          if (!jobs) jobs = phJob ? [phJob] : [];
-          jobs.push(sendTelemetry("sentry", dsn.endpoint, body, send));
-        } catch {
-          deliveryFailed("sentry", "build");
-        }
-      }
-    }
-  }
-
-  if (jobs) return Promise.all(jobs).then(() => undefined);
-  return phJob || RESOLVED;
-}
-
-function sameOrigin(url, origin) {
-  let start = 0;
-  if (url.startsWith("https://")) start = 8;
-  else if (url.startsWith("http://")) start = 7;
-  else return origin === new URL(url).origin;
-  let end = url.indexOf("/", start);
-  if (end === -1) end = url.length;
-  if (end <= start) return origin === new URL(url).origin;
-  const last = url.charCodeAt(end - 1);
-  if (last < 97 || last > 122) return origin === new URL(url).origin;
-  let prevDot = false;
-  for (let i = start; i < end; i++) {
-    const c = url.charCodeAt(i);
-    if (c === 46) {
-      if (prevDot || i === start) return origin === new URL(url).origin;
-      prevDot = true;
-    } else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) {
-      prevDot = false;
-    } else {
-      return origin === new URL(url).origin;
-    }
-  }
-  return origin.length === end && url.startsWith(origin);
+  await Promise.all(jobs);
 }
 
 let cachedPanelOriginsRaw;
@@ -1404,7 +454,7 @@ const SIGNED_CARD_VSCODE_RE = /^vscode-webview:\/\/[a-z0-9.-]+$/i;
 function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
   if (origin === null || origin === "null" || origin === "https://grok.com") return true;
   if (typeof origin !== "string" || !origin) return false;
-  if (sameOrigin(requestUrl, origin)) return true;
+  if (origin === new URL(requestUrl).origin) return true;
   if (origin.startsWith("https://")) {
     return (
       isAllowedPanelOrigin(rawPanelOrigins, origin) ||
@@ -1422,19 +472,18 @@ function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
 // Where a Worker failure happened. MCP calls also report through mcp-analytics.
 export const SERVER_ROUTES = [
   "home", "page", "tool_page", "directory", "asset", "sample", "health", "discovery",
-  "events", "panel_events", "youtube", "mcp", "other",
+  "events", "panel_events", "mcp", "other",
 ];
 const SERVER_ROUTE_SET = new Set(SERVER_ROUTES);
 const toolPaths = new Set(live.map((t) => t.path).filter((p) => typeof p === "string"));
-const sitePages = new Set(["/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/voice-engine.html"]);
+const sitePages = new Set([...Object.keys(SEARCH_PATHS), "/install", "/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/voice-engine.html"]);
 
 // A bounded route category from a pathname. The pathname itself is never kept.
 export function serverRoute(pathname) {
   if (typeof pathname !== "string") return "other";
   if (pathname === "/") return "home";
-  if (pathname === "/api/events") return "events";
+  if (pathname === "/api/events" || pathname === "/api/local-events") return "events";
   if (pathname === "/api/panel-events") return "panel_events";
-  if (pathname.startsWith("/api/youtube/")) return "youtube";
   if (pathname === "/mcp" || pathname === "/mcp/claude") return "mcp";
   if (pathname === "/health" || pathname === "/api/status") return "health";
   if (pathname.startsWith("/examples/")) return "sample";
@@ -1482,30 +531,9 @@ function throttle(t, key, now) {
 const serverPostHogThrottle = makeThrottle();
 const serverSentryThrottle = makeThrottle();
 
-function phRelease(env) {
-  const isAudit = env.PROBE === "audit";
-  const props = { release: isAudit ? "local" : env.RELEASE_SHA || "local" };
-  if (isAudit && env.RELEASE_SHA !== undefined) props.audit_release = env.RELEASE_SHA;
-  if (auditRun(env)) props.qa_run = auditRun(env);
-  return props;
-}
-
 function serverPostHogBody(env, event, props) {
-  return JSON.stringify({
-    api_key: env.POSTHOG_PROJECT_TOKEN,
-    batch: [{
-      event,
-      uuid: crypto.randomUUID(),
-      properties: {
-        ...props,
-        ...phRelease(env),
-        schema: 1,
-        distinct_id: "tooldrawer-worker",
-        $process_person_profile: false,
-        $geoip_disable: true,
-      },
-    }],
-  });
+  const fields = { ...props, qa_run: auditRun(env) };
+  return postHogBody(env, [postHogRecord(env, event, crypto.randomUUID(), "tooldrawer-worker", fields)]);
 }
 
 function serverPostHogOn(env) {
@@ -1527,7 +555,7 @@ function serverSentryBody(env, message, level, fingerprint, tags, extra) {
   if (!dsn) return;
   const isAudit = env.PROBE === "audit";
   const qa_run = auditRun(env);
-  const event_id = stripHyphens(crypto.randomUUID());
+  const event_id = crypto.randomUUID().replaceAll("-", "");
   const item = {
     event_id,
     platform: "javascript",
@@ -1541,7 +569,7 @@ function serverSentryBody(env, message, level, fingerprint, tags, extra) {
     tags: { runtime: "worker", ...tags, ...(qa_run && { qa_run }) },
     extra,
   };
-  return '{"event_id":"' + event_id + '","dsn":' + dsn.hrefJson + '}\n{"type":"event"}\n' + JSON.stringify(item) + "\n";
+  return sentryEnvelope(dsn, item);
 }
 
 function sendServerSentry(env, ctx, body) {
@@ -1565,12 +593,9 @@ function keep(ctx, job) {
 // PostHog, so an MCP failure goes to Sentry only. Pass recorded = false for an
 // MCP failure outside that per-call record (before or around the call), so it
 // is counted here too.
-// `upstreamMs`, when given, is how long the route waited on its upstream before failing
-// (YouTube lookups): AE double1, td_server_error `upstream_ms` and Sentry extra.
-export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown", recorded = true, upstreamMs) {
+export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown", recorded = true) {
   if (!env || env.PROBE === "smoke") return;
   try {
-    const waited = upstreamMs === undefined ? undefined : clampMs(upstreamMs);
     const r = SERVER_ROUTE_SET.has(route) ? route : "other";
     const returned = kind === "returned";
     const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
@@ -1584,7 +609,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
         indexes: ["server"],
         blobs: ["server_error", r, "none", err_code, err_name, "none", "none", "none",
           env.PROBE === "audit" ? "audit-" + rel : rel, "error", ...(auditRun(env) ? [auditRun(env)] : [])],
-        doubles: [waited ?? 0, 0, s],
+        doubles: [0, 0, s],
       });
     }
     const now = Date.now();
@@ -1593,7 +618,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
       const repeats = throttle(serverPostHogThrottle, key, now);
       if (repeats >= 0) {
         keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
-          route: r, err_name, err_code, status: s, repeats, ...(waited !== undefined && { upstream_ms: waited }),
+          route: r, err_name, err_code, status: s, repeats,
         })));
       }
     }
@@ -1604,7 +629,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
           "td_server_error " + r + " " + err_name + " " + s, "error",
           [r, err_name, String(s)],
           { route: r, err_name, err_code, status: String(s), kind: returned ? "returned" : "thrown" },
-          { repeats, ...(waited !== undefined && { upstream_ms: waited }) }));
+          { repeats }));
       }
     }
   } catch {
@@ -1690,17 +715,17 @@ export function flushUpstreamTiming(env) {
 }
 
 // ---- Upstream waits ----
-// Workers advance Date.now() only across I/O (docs/telemetry.md#worker-clock), so the clock read
+// Workers advance Date.now() only across I/O (docs/telemetry-reference.md#worker-clock), so the clock read
 // on each side of an awaited upstream call is the real time spent waiting on it. Two shapes, both
 // in Analytics Engine with index1 "server" and blob1 "upstream":
 // - "request" rows (blob10): one per request on a low-volume route that waits on an upstream
-//   (YouTube lookups, sample clips, assets the Worker fetches). double1 is the wait in ms, double2
+//   (sample clips, assets the Worker fetches). double1 is the wait in ms, double2
 //   the upstream calls, double3 the reply status, double4 the longest single call.
 // - "minute" rows: per-isolate sums for high-volume waits (PostHog and Sentry delivery after the
 //   reply, the collector's rate limiter), written at most once a minute. double1 is the summed
 //   wait, double2 the calls, double4 the longest. Mean = sum(double1) / sum(double2).
 // Labels only: route category, upstream, outcome class, release. Never a URL, path or body.
-export const UPSTREAMS = ["assets", "youtube", "caption_origin", "posthog", "sentry", "ratelimit"];
+export const UPSTREAMS = ["assets", "posthog", "sentry", "ratelimit"];
 export const UPSTREAM_OUTCOMES = ["2xx", "3xx", "4xx", "5xx", "timeout", "transport"];
 // Route categories for upstream rows: the server routes plus work after the reply.
 export const UPSTREAM_ROUTES = [...SERVER_ROUTES, "background"];
@@ -1859,7 +884,7 @@ export async function collect(request, env, ctx, card = false) {
   if (card && !isAllowedCardOrigin(request.url, env.PANEL_ORIGINS, origin))
     return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
   if (!card && (!origin || origin === "null")) return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
-  const panel = card || !sameOrigin(request.url, origin);
+  const panel = card || origin !== new URL(request.url).origin;
   if (!card && panel && (!origin.startsWith("https://") || !isAllowedPanelOrigin(env.PANEL_ORIGINS, origin))) {
     return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
   }
@@ -1891,11 +916,16 @@ export async function collect(request, env, ctx, card = false) {
   // the address cap, EVENT_LIMIT keys on the address alone, as before.
   const ip = request.headers.get("CF-Connecting-IP") || "local";
   const perVisit = !!(env.EVENT_LIMIT && env.EVENT_IP_LIMIT);
-  if (env.EVENT_LIMIT) {
+  // A limiter that fails is not a refused report. worker.fetch reports the 503 and the page sends the batch again.
+  const overLimit = async (limiter, key) => {
     const waitStart = Date.now();
-    const { success } = await (perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT).limit({ key: ip });
-    noteUpstream(card ? "panel_events" : "events", "ratelimit", "2xx", Date.now() - waitStart);
-    if (!success) return reject(env, ctx, card, "rate", 429, headers);
+    const status = await limited(limiter, key);
+    noteUpstream(card ? "panel_events" : "events", "ratelimit", status === 503 ? "transport" : "2xx", Date.now() - waitStart);
+    if (status) return status === 503 ? new Response(null, { status, headers }) : reject(env, ctx, card, "rate", status, headers);
+  };
+  if (env.EVENT_LIMIT) {
+    const refused = await overLimit(perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT, ip);
+    if (refused) return refused;
   }
   if (!request.body) return reject(env, ctx, card, "schema", 400, headers);
   const reader = request.body.getReader();
@@ -1942,10 +972,8 @@ export async function collect(request, env, ctx, card = false) {
     if (!Array.isArray(events) || !events.length || events.length > 8) return reject(env, ctx, card, "schema", 400, headers);
     if (perVisit) {
       const visit = isUuidV4(events[0]?.visit) ? events[0].visit : "none";
-      const waitStart = Date.now();
-      const { success } = await env.EVENT_LIMIT.limit({ key: ip + "|" + visit });
-      noteUpstream(card ? "panel_events" : "events", "ratelimit", "2xx", Date.now() - waitStart);
-      if (!success) return reject(env, ctx, card, "rate", 429, headers);
+      const refused = await overLimit(env.EVENT_LIMIT, ip + "|" + visit);
+      if (refused) return refused;
     }
     // A page that learned it is an audit probe marks its events, because a report
     // sent while the page closes can lose the probe header. Like the header, the
@@ -1980,7 +1008,7 @@ export async function collect(request, env, ctx, card = false) {
       // Basic card diagnostics need a signed ticket. Basic website events come
       // only from the same origin, like detailed ones.
       const mark = runMarks.get(e);
-      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) &&
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || CLIENTS.includes(e.client)) &&
           (e.basic !== true || !panel || card) && (mark === undefined || (probed && validQaRun(mark)))) {
         const hadMsg = Object.hasOwn(e, "err_msg"), before = Object.keys(e).length;
         stripUnsafeFields(e);
@@ -2016,7 +1044,7 @@ export async function collect(request, env, ctx, card = false) {
         headers["X-ToolDrawer-QA-Run"] = batchRun;
       }
     }
-    ctx.waitUntil(schemaStringsSafe ? forwardTrusted(env, accepted) : forward(env, accepted));
+    ctx.waitUntil(forward(env, accepted));
     try {
       flushRejects(env, ctx);
     } catch {

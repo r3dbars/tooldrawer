@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { save, setHostSave } from "../src/tools/controls.js";
 import { installHostDownloads } from "../src/ui/host-download.js";
 import { startMetrics, opened } from "../src/ui/metrics.js";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 
 class FakeNode extends EventTarget {
   constructor(tag) {

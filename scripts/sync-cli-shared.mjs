@@ -9,15 +9,25 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./args.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), "..");
 
 export const SHARED_FILES = Object.freeze([
+  ["src/tools/edit-video/caption-paint.js", "packages/tooldrawer/src/shared/caption-paint.js"],
+  ["src/tools/edit-video/caption-text.js", "packages/tooldrawer/src/shared/caption-text.js"],
   ["src/tools/model-files.json", "packages/tooldrawer/src/shared/model-files.json"],
   ["src/tools/edit-video/origins.json", "packages/tooldrawer/src/shared/edit-video-origins.json"],
   ["src/tools/edit-video/clarity-origin.json", "packages/tooldrawer/src/shared/edit-video-clarity-origin.json"],
   ["src/tools/reframe-video/origins.json", "packages/tooldrawer/src/shared/reframe-origins.json"],
+  ["src/tools/find-moments/origins.json", "packages/tooldrawer/src/shared/find-moments-origins.json"],
+  ["src/tools/find-moments/core.js", "packages/tooldrawer/src/shared/find-moments/core.js"],
+  ["src/tools/identify-speakers/origins.json", "packages/tooldrawer/src/shared/identify-speakers-origins.json"],
+  ["src/tools/identify-speakers/core.js", "packages/tooldrawer/src/shared/identify-speakers/core.js"],
+  ["src/tools/identify-speakers/format.js", "packages/tooldrawer/src/shared/identify-speakers/format.js"],
+  ["src/tools/remove-music/origins.json", "packages/tooldrawer/src/shared/remove-music-origins.json"],
+  ["src/tools/remove-music/core.js", "packages/tooldrawer/src/shared/remove-music/core.js"],
   ["src/tools/reframe-video/planner.js", "packages/tooldrawer/src/shared/reframe-video/planner.js"],
   ["src/tools/reframe-video/edits.js", "packages/tooldrawer/src/shared/reframe-video/edits.js"],
   ["src/tools/reframe-video/agent-plan.js", "packages/tooldrawer/src/shared/reframe-video/agent-plan.js"],
@@ -157,9 +167,4 @@ async function main() {
   }
 }
 
-const isDirectRun =
-  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
-
-if (isDirectRun) {
-  await main();
-}
+if (isMain(import.meta)) await main();

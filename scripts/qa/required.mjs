@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // `npm run qa:required`: the browser runs a release needs. Every tool does one real job on the
-// website and one in a simulated chat panel, and each run checks the file it saved. The tests are
+// website and one in a simulated chat panel, and that run checks the file it saved. Text to Speech
+// has more runs, for cancelling, changing voice, early playback and losing the GPU. The tests are
 // the ones tagged @required in tests/qa; this runs them, prints a line per tool and surface, and
 // writes `qa-required` scores for the release gate (docs/agent-loop.md, "Release gate").
 //
 // A tool with no @required run on a surface fails here, so a new tool needs both before a release.
 // A skipped or flaky run is not a pass. Uses QA_PORT like every other browser run.
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "../args.mjs";
 import { score } from "../loop/contracts.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
 import { ROOT, flowsFromReport, specsIn, toolIndexFrom } from "./flows.mjs";
@@ -45,6 +46,7 @@ export async function main({ run = defaultRun, write = writeGateScores, log = co
   registry ??= (await import("../../src/tools/registry.js")).TOOL_REGISTRY;
   // A run that dies before it reports must not be judged on the last run's results.
   rmSync(results, { force: true });
+  if (process.env.QA_MODEL_CACHE !== "1") log("This run downloads about 2.3 GB of models, as the run before a release must. While you work, run `npm run models -- --cache` once and set QA_MODEL_CACHE=1 to use saved ones.");
   const started = clock(), status = run();
   let report = { suites: [] };
   try { report = JSON.parse(readFileSync(results, "utf8")); } catch {}
@@ -57,4 +59,13 @@ export async function main({ run = defaultRun, write = writeGateScores, log = co
   return status === 0 && rows.every(r => r.ok) ? 0 : 1;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();
+if (isMain(import.meta)) {
+  readArgs("qa:required", `Usage: npm run qa:required
+
+Runs the browser tests tagged ${TAG}, several minutes: each tool does one real job on the website and one in a
+chat panel. Prints a line for each and writes the qa-required scores a release needs.
+Set QA_PORT to a free port when another browser run is going. Each run downloads about 2.3 GB of models, and
+the run before a release must. While you work, run npm run models -- --cache once and set QA_MODEL_CACHE=1 to
+use saved ones.`);
+  process.exitCode = await main();
+}

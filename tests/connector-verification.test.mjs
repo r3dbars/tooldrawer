@@ -24,8 +24,9 @@ test("submission check accepts only a matching plaintext domain challenge", () =
   }
 });
 
-import { clients, surfaces, interview, latest, outcome, target } from "../scripts/connector-acceptance.mjs";
+import { AUDIT_MCP_URL, METHOD, NOT_TRIED, clients, surfaces, interview, latest, outcome, target } from "../scripts/connector-acceptance.mjs";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
+import { startingTools } from "../src/tools/registry.js";
 
 const answers = (...items) => async () => {
   assert.ok(items.length, "Unexpected question");
@@ -56,6 +57,15 @@ test("each manual target needs its own observed inline results and excludes raw 
   }
 });
 
+test("a tester is sent to the audit address and told which tools a result leaves out", async () => {
+  const asked = [];
+  await interview("claude", "web", async question => { asked.push(question); return "blocked"; });
+  assert.ok(asked[0].includes(AUDIT_MCP_URL));
+  assert.equal(new URL(AUDIT_MCP_URL).searchParams.get("td_probe"), "audit");
+  assert.equal(NOT_TRIED.length, startingTools.length - 2);
+  assert.ok(!NOT_TRIED.includes("Text to Speech") && !NOT_TRIED.includes("Speech to Text"));
+});
+
 test("blocked setup and an incorrect transcript cannot pass", async () => {
   assert.equal(outcome(await interview("grokbot", "iphone", answers("blocked"))), "blocked");
   for (const answer of ["no", "unknown"])
@@ -69,10 +79,10 @@ test("blocked setup and an incorrect transcript cannot pass", async () => {
 });
 
 test("status isolates releases, clients and devices and never borrows a simulation or an older pass", () => {
-  const r = { method: "manual-v2", endpoint: HOSTED_MCP_URL, sha: "a", client: "grokbot",
+  const r = { method: METHOD, endpoint: AUDIT_MCP_URL, sha: "a", client: "grokbot",
     surface: "windows", checkedAt: "2026-01-01T00:00:00Z" };
   const recent = { ...r, checkedAt: "2026-01-02T00:00:00Z", setup: "blocked" };
-  for (const change of [{ method: "simulation" }, { sha: "b" }, { surface: "mac" }, { client: "claude" }, { endpoint: "local" }]) {
+  for (const change of [{ method: "simulation" }, { sha: "b" }, { surface: "mac" }, { client: "claude" }, { endpoint: HOSTED_MCP_URL }]) {
     assert.equal(latest([{ ...recent, ...change }], "a", "grokbot", "windows"), undefined);
   }
   assert.equal(latest([null, { ...r, checkedAt:"2099-01-01T00:00:00Z" }, recent, r], "a", "grokbot", "windows"), recent);

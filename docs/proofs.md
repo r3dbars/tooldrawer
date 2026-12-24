@@ -3,7 +3,7 @@
 `npm run proof` runs every end-to-end proof again from scratch and writes a dated report. A proof exercises a whole flow and asserts on its real output: a ledger status, a transcript, decoded audio, pixels in an exported PNG. A screenshot or a "done" message never counts.
 
 ```sh
-npm run proof                        # every proof once
+npm run proof                        # every proof once: needs a paired iPhone and Keychain secrets
 npm run proof -- --list              # proofs, what each needs, and its mutations
 npm run proof -- --only field-regression,panel-outcome
 npm run proof -- --mutate            # also break each feature and expect its proof to fail
@@ -15,7 +15,7 @@ npm run proof -- --host m1mac --only field-regression   # on a fleet computer, r
 | --- | --- |
 | 0 | Every proof passed, and with `--mutate` every mutation made its proof fail |
 | 1 | A proof failed, or a mutation went unnoticed |
-| 2 | Bad arguments or a broken proof file |
+| 2 | Bad arguments, a broken proof file or a report folder it cannot write to |
 
 A proof that cannot run, such as the phone proof with no phone attached, fails. It is never skipped as a pass. A run with `--only` or `--skip` lists the proofs it left out at the top of its report.
 
@@ -27,7 +27,7 @@ Each run happens in its own process group, so `--timeout-min` (default 60) stops
 | --- | --- | --- |
 | `field-regression` | nothing | A planted field regression goes through triage: briefed once, escalated, fixed, verified and reopened. See [below](#field-regression-a-planted-field-regression-goes-through-triage) |
 | `iphone-six` | `iphone`, `production`, `network` | The website's tools run on the paired physical iPhone in Safari against production. It checks each saved WAV, PNG, TXT or MP4, and has one in-page mutation per tool. Remove Fillers & Pauses and Reframe Video have not been run on the phone yet. Setup: [device QA](device-qa.md#the-websites-tools-on-a-physical-iphone) |
-| `iphone-files` | `iphone`, `production`, `network` | Speech to Text, Background Remover, Clean Up Audio and Image Upscaler on the same phone, each given a synthetic chosen file instead of its sample. Each saved result is scored against the known answer: WER, alpha IoU with the subject mask, noise floor and correlation with the clean speech, exact 3× size and PSNR. Six in-page mutations, at least one per check family. Setup: [device QA](device-qa.md#chosen-files-on-a-physical-iphone) |
+| `iphone-files` | `iphone`, `production`, `network` | Speech to Text, Background Remover, Clean Up Audio and Image Upscaler on the same phone, each given a synthetic chosen file instead of its sample. Each saved result is scored against the known answer: WER, alpha IoU with the subject mask, noise floor and correlation with the clean speech, exact 4× size and PSNR. Six in-page mutations, at least one per check family. Setup: [device QA](device-qa.md#chosen-files-on-a-physical-iphone) |
 | `live-detection` | `keychain`, `network` | Today's production telemetry, read-only: PostHog, Sentry and Cloudflare pulls are whole and match counts taken straight from each source, test traffic stays out, and the real triage loop runs on them against a copy of the real ledger. Nothing is planted. [Details](#live-detection-detection-on-real-production-data) |
 | `ios-download-retry` | nothing | An iPhone voice download that the network dropped is named `fetch_failed` and retried once on the same backend, never after the model loaded, offline or for a code bug |
 | `ios-retry-device` | `iphone`, `production`, `network` | The same retry on the paired physical iPhone in Safari: this checkout's site code runs in the released `/voice` page, the load the person's tap waits on is dropped with WebKit's own network error, and one tap still saves a WAV the local transcriber reads back. Setup: [device QA](device-qa.md#a-dropped-voice-download-on-a-physical-iphone) |
@@ -160,11 +160,11 @@ Read-only checks of https://tooldrawer.app after a release. It never deploys or 
 3. It checks the live site against that build:
    - `/health` and `/api/status` name the tag's commit, build (`app_build`) and version. `/api/status` lists the tag's pinned models, a `manifest_sha` equal to the SHA-256 of its `src/tools/model-files.json`, the tool counts, the reporting switches on, and the model mirror answering `?check=mirror`.
    - The tag's own `tests/mcp-smoke.mjs` passes against the site, and the tool list it prints is the tag's. It runs from the tag, not from `dev`. `dev` is usually ahead, and its smoke test checks the next release.
-   - Every route `/health` lists, the versioned bundles, every chunk, every text file in `public/`, MCP `tools/list` and `resources/read` on `/mcp` and `/mcp/claude`, and every same-origin text path those link to (about 260 bodies) is byte-identical. `tools/list` names and descriptions are also compared one by one.
+   - Every route `/health` lists, the versioned bundles, every chunk, every text file in `public/`, MCP `tools/list` and `resources/read` on `/mcp` and `/mcp/claude`, and every same-origin text path those link to is byte-identical. `tools/list` names and descriptions are also compared one by one.
    - For each commit since the previous live tag that changed `src/` or `public/`, a string literal it added, not in the previous tag's tree, is in the served bodies. Commits that change no served file, or add no served string (code-only changes), are listed in the evidence. The byte comparison still covers them.
    - `/health` names the same release at the end of the run, so a deploy in the middle fails the proof instead of mixing two builds.
 
-One part of a build cannot be byte-compared: Bun names the panel's entry chunk with a hash of the absolute folder it was built in. The proof replaces that 8-character name, and the `/panel.js?v=` and `/in-chat/page.js?v=` hashes computed from those bytes, with placeholders before hashing ([`scripts/proof/lib/served.mjs`](../scripts/proof/lib/served.mjs)). The evidence counts both raw and normalized matches. A build of the tag served by `wrangler dev` matches byte for byte with no normalizing.
+The same commit gives the same bytes in any folder, as long as `node_modules` is a real folder in the checkout. With a link to a `node_modules` outside it, Bun orders modules differently and most chunk names change, so the proof copies `node_modules` into its scratch worktree.
 
 `PROOF_SITE` points the proof at another URL. `PROOF_SITE=local` serves the live tag with `wrangler dev` on a free port from 9381 (or `PROOF_PORT`) in a heavy-job slot, which is a control: it should pass. Production cannot be broken on purpose, so each mutation serves a broken copy of the live tag locally:
 

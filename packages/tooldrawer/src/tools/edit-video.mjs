@@ -4,8 +4,9 @@
 // from the page, so it cannot leave this computer.
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
-import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
+import { CHROME_ARGS, LOOPBACK, chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
+import { subtitleWords } from "../core/subtitle-input.mjs";
 import { checkFacts, saveMp4 } from "../core/video-output.mjs";
 
 const START_MS = 60_000;
@@ -14,13 +15,6 @@ const LIMIT_MS = 4 * 60 * 60_000;
 // The download only copies a finished file from one place on this disk to another.
 const COPY_MS = 10 * 60_000;
 const CLOSE_MS = 5000;
-
-const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
-const CHROME_ARGS = [
-  "--mute-audio", "--no-proxy-server",
-  // A second lock behind the request filter, for anything Chrome itself might look up.
-  `--host-resolver-rules=MAP * ~NOTFOUND , ${LOOPBACK.map((host) => `EXCLUDE ${host}`).join(" , ")}`,
-];
 
 // ---- Runs inside the page, so each must stay self-contained ----
 async function editInPage({ agent, edits }) {
@@ -107,26 +101,56 @@ export function editVideo(options, parts) {
 const styles = { highlight: "mark", karaoke: "sing", classic: "classic", stack: "stack", editorial: "serif", solo: "solo" };
 const colors = { gold: "#ffdc41", mint: "#77ffbc", pink: "#ff98d1", sky: "#92e4ff", white: "#ffffff" };
 
-async function readSidecar(path) {
+async function readSidecar(path, subtitles = false) {
   const { readFile, stat } = await import("node:fs/promises");
-  if ((await stat(path)).size > 4e6) throw inputError("Choose a JSON file under 4 MB.");
+  const maxReviewBytes = 4_000_000;
+  if ((await stat(path)).size > maxReviewBytes) throw inputError("Choose a review file up to 4 MB.");
+  const raw = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
+  if (subtitles && /\.(srt|vtt)$/i.test(path)) return subtitleWords(raw);
   try {
-    return JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
+    return JSON.parse(raw);
   } catch {
     throw inputError("Choose a readable JSON file.");
   }
 }
 
-export async function addCaptions({ style = "highlight", color = "gold", wordsPath, layoutPath, full = false, ...options } = {}, parts) {
+export async function captionConfig(file) {
+  const data = await readSidecar(await ensureReadableFile(file));
+  const keys = ["style", "color", "position", "maxWords", "maxLines", "fontSize", "font", "textColor", "highlightColor", "safeMargin"];
+  if (!data || Array.isArray(data) || typeof data !== "object" || Object.entries(data).some(([key, value]) =>
+    !keys.includes(key) || !["string", "number"].includes(typeof value))) {
+    throw inputError("Use only caption style settings in the JSON file.", "Allowed keys: " + keys.join(", "));
+  }
+  return data;
+}
+
+export async function addCaptions({
+  style = "highlight", color = "gold", wordsPath, layoutPath, position = "auto", cache = true, full = false,
+  maxWords, maxLines, fontSize, font, textColor, highlightColor, safeMargin, previewStart = 0, previewDuration, dryRun = false, configPath, ...options
+} = {}, parts) {
   if (!Object.hasOwn(styles, style) || !Object.hasOwn(colors, color)) {
     throw inputError("Unknown caption style or color.", "See tooldrawer add-captions --help.");
   }
-  const captions = { style: styles[style], color: colors[color], includeWords: full === true };
-  const inputs = [];
+  if (!["auto", "top", "center", "bottom"].includes(position) || typeof cache !== "boolean") throw inputError("Choose a valid caption position and cache setting.");
+  for (const [key, value, min, max] of [["maxWords", maxWords, 1, 12], ["maxLines", maxLines, 1, 2], ["fontSize", fontSize, 8, 256]]) {
+    if (value !== undefined && (!Number.isInteger(value) || value < min || value > max)) throw inputError(key + " must be an integer from " + min + " to " + max + ".");
+  }
+  if (safeMargin !== undefined && (!Number.isFinite(safeMargin) || safeMargin < 0 || safeMargin > 0.4)) throw inputError("Use a safe margin between 0 and 40%.");
+  if (font !== undefined && (typeof font !== "string" || !/^[a-zA-Z][a-zA-Z0-9 -]{0,63}$/.test(font))) throw inputError("Choose an installed font family by name.");
+  for (const tint of [textColor, highlightColor]) {
+    if (tint !== undefined && (typeof tint !== "string" || !/^#[a-f0-9]{6}$/i.test(tint))) throw inputError("Use a six-digit hex color such as #FFD700.");
+  }
+  if (!Number.isFinite(previewStart) || previewStart < 0 || (previewStart && previewDuration === undefined) ||
+      (previewDuration !== undefined && (!Number.isFinite(previewDuration) || previewDuration <= 0))) {
+    throw inputError("Choose a non-negative preview start and a positive duration in seconds.");
+  }
+  const captions = { position, cache, dryRun, previewStart, previewDuration, style: styles[style], color: highlightColor ?? colors[color], includeWords: full === true,
+    maxWords, maxLines, fontSize, font, textColor, safeMargin };
+  const inputs = configPath ? [await ensureReadableFile(configPath)] : [];
   if (wordsPath !== undefined) {
     const path = await ensureReadableFile(wordsPath);
     inputs.push(path);
-    const data = await readSidecar(path);
+    const data = await readSidecar(path, true);
     captions.timings = data?.words ?? data;
     if (!Array.isArray(captions.timings)) throw inputError("Choose a JSON array of timed words or a full caption result.");
   }
@@ -189,14 +213,21 @@ async function runVideo({
   const tell = (event) => { if (!stop.signal.aborted) onProgress?.(event); };
 
   let launching, starting;
-  const canRender = !parts.chromium && (!captions || (captions.style === "mark" && !captions.timings && !captions.scenes));
+  const canRender = !parts.chromium && process.env.TOOLDRAWER_VIDEO_ENGINE !== "chrome";
   const render = async () => {
     const { localVideo } = await import("../core/local-video.mjs");
-    return localVideo({ tool, captions, removeFillers, shortenPauses, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
+    return localVideo({ tool, captions, inputPaths, removeFillers, shortenPauses, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
   };
   let opening = true;
   try {
-    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
+    if (canRender && (captions || process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg")) {
+      opening = false;
+      const { nativeSupport } = await import("../core/native-support.mjs");
+      if (!captions || (await nativeSupport(stop.signal)).captions) return await render();
+      if (process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") throw unsupportedError("The FFmpeg caption engine is unavailable.", "Check tooldrawer doctor --offline --json for missing codecs, ffprobe or the platform canvas package.");
+    }
+    if (captions?.dryRun) throw unsupportedError("Caption preflight requires FFmpeg and ffprobe.");
+    if (captions?.previewDuration) throw unsupportedError("Caption previews require FFmpeg and ffprobe.", "Install FFmpeg with libx264 and AAC.");
     tell({ stage: "start", message: "Opening Chrome in the background" });
     const chromium = parts.chromium ?? await loadChrome(tool);
     stop.signal.throwIfAborted();

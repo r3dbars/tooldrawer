@@ -1,21 +1,26 @@
-// Unmodified requests. Do not mention available tools or request a structured choice.
+// Unmodified requests. Do not mention available tools or request a structured choice. Codex gets the
+// package's MCP server (local) or a local Worker's (remote), and one real session for each request.
+//
+//   node scripts/agent-trials/spontaneous.mjs <local|remote> <run-name> <absolute-cli-path|worker-url> [sessions at once, 1-6] [--skill]
 import { writeFileSync, appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, isAbsolute, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { ROOT, HOSTED_SERVER, LOCAL_SERVER, installSkill, SKILL_FILE } from "./adapters/common.mjs";
+import { guardArgs, refuse } from "../args.mjs";
+import { ROOT, HOSTED_SERVER, LOCAL_SERVER, RUN_NAME, installSkill, SKILL_FILE } from "./adapters/common.mjs";
 import { cliCommands, CLI_INFO, CLI_TO_MCP } from "./score.mjs";
 import * as codex from "./adapters/codex.mjs";
 
+guardArgs(null, import.meta);
 const [setup, run, target, parallel = "3", extra] = process.argv.slice(2);
 if (
   !["local", "remote"].includes(setup) ||
-  !/^[a-z0-9-]+$/.test(run || "") ||
+  !RUN_NAME.test(run || "") ||
   !target ||
   (extra !== undefined && extra !== "--skill") ||
   !/^[1-6]$/.test(parallel)
 )
-  throw Error("Usage: spontaneous.mjs local|remote run-name absolute-cli-path|worker-url [1-6] [--skill]");
+  refuse("Name the setup, the run and its target, then a number from 1 to 6.", import.meta);
 const local = setup === "local";
 if (local && (!isAbsolute(target) || !existsSync(target))) throw Error("Missing CLI");
 if (!local && !/^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(target))

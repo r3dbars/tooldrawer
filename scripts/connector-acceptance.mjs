@@ -1,9 +1,15 @@
 import { inspectWav } from "./voice-wav.mjs";
 import { randomInt } from "node:crypto";
 import { HOSTED_MCP_URL, LIBRARY_PROMPT, firstRun } from "../src/connectors.js";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 export const clients = { claude: "Claude", chatgpt: "ChatGPT", grokbot: "Grok Bot" };
 export const surfaces = ["web", "mac", "windows", "iphone"];
+// The mark on the address keeps a tester's calls out of the usage numbers.
+export const AUDIT_MCP_URL = HOSTED_MCP_URL + "?td_probe=audit";
+export const METHOD = "manual-v4";
+// A result says nothing about these. The interview opens the library and the other two tools only.
+export const NOT_TRIED = TOOLS_CATALOG.filter(t => t.status === "live" && !["voice", "transcribe"].includes(t.id)).map(t => t.name);
 
 export function target(client, surface) {
   if (!Object.hasOwn(clients, client) || !surfaces.includes(surface))
@@ -22,7 +28,7 @@ export async function interview(client, surface, ask, readExport) {
     }
   };
   const panel = question => choose(question, ["inline", "browser", "failed", "blocked", "unknown"]);
-  record.setup = await choose(`Use a fresh authorized ${clients[client]} connection on ${surface}. Is ${HOSTED_MCP_URL} connected?`,
+  record.setup = await choose(`Use a fresh authorized ${clients[client]} connection on ${surface}. Is ${AUDIT_MCP_URL} connected?`,
     ["yes", "failed", "blocked", "unavailable"]);
   if (record.setup !== "yes") return record;
   record.isolated = await choose("Are MCP calls, panel reports and browser handoffs isolated from usage analytics?");
@@ -80,7 +86,7 @@ export function outcome(r) {
 }
 
 export function latest(records, sha, client, surface) {
-  return records.filter(r => ["manual-v2", "manual-v3"].includes(r?.method) && r.sha === sha && r.client === client &&
-    r.surface === surface && r.endpoint === HOSTED_MCP_URL && Date.parse(r.checkedAt) <= Date.now())
+  return records.filter(r => r?.method === METHOD && r.sha === sha && r.client === client &&
+    r.surface === surface && r.endpoint === AUDIT_MCP_URL && Date.parse(r.checkedAt) <= Date.now())
     .sort((a, b) => Date.parse(b.checkedAt) - Date.parse(a.checkedAt))[0];
 }

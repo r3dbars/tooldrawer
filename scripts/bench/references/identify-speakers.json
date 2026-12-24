@@ -1,0 +1,65 @@
+{
+  "tool": "identify-speakers",
+  "model": "onnx-community/Nemotron-3-Diarization-ONNX",
+  "revision": "353b6f8ad2cac3580e982d7fbdf0a010786b0406",
+  "license": "OpenMDW-1.1",
+  "about": "Synthetic multi-speaker audio dialogues for Identify Speakers. Known speaker turn intervals are synthesized at 16 kHz mono and scored against Nemotron-3-Diarization Q4 ONNX for speaker count, speaker accuracy and diarization error rate.",
+  "assets": {
+    "onnx/model_q4.onnx": {
+      "bytes": 359731,
+      "gzip": 26281
+    },
+    "onnx/model_q4.onnx_data": {
+      "bytes": 82768000,
+      "gzip": 75454782
+    }
+  },
+  "cases": [
+    {
+      "name": "clean-two-speakers",
+      "seed": 6101,
+      "sampleRate": 16000,
+      "durationSec": 30,
+      "expectedSpeakers": 2,
+      "voices": ["af_heart", "am_michael"],
+      "turns": [
+        { "speaker": 0, "start": 0.5, "end": 5.2 },
+        { "speaker": 1, "start": 5.6, "end": 11.4 },
+        { "speaker": 0, "start": 11.8, "end": 18.0 },
+        { "speaker": 1, "start": 18.4, "end": 24.5 },
+        { "speaker": 0, "start": 24.9, "end": 29.2 }
+      ],
+      "maxDer": 0.15,
+      "minSpeakerAccuracy": 0.9
+    },
+    {
+      "name": "three-speaker-panel",
+      "seed": 6102,
+      "sampleRate": 16000,
+      "durationSec": 45,
+      "expectedSpeakers": 3,
+      "voices": ["af_heart", "am_michael", "bf_emma"],
+      "turns": [
+        { "speaker": 0, "start": 0.5, "end": 7.5 },
+        { "speaker": 1, "start": 8.0, "end": 16.0 },
+        { "speaker": 2, "start": 16.5, "end": 24.5 },
+        { "speaker": 0, "start": 25.0, "end": 31.5 },
+        { "speaker": 2, "start": 32.0, "end": 38.0 },
+        { "speaker": 1, "start": 38.5, "end": 44.2 }
+      ],
+      "maxDer": 0.25,
+      "minSpeakerAccuracy": 0.82
+    },
+    {
+      "name": "overlap-turns",
+      "seed": 6103,
+      "sampleRate": 16000,
+      "durationSec": 30,
+      "expectedSpeakers": 2,
+      "voices": ["af_bella", "bm_george"],
+      "overlapSec": 0.5,
+      "maxDer": 0.25,
+      "minSpeakerAccuracy": 0.82
+    }
+  ]
+}

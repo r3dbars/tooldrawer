@@ -6,7 +6,7 @@
 //   npm run analytics:mcp-edge -- --query [--since 24h] [--baseline]
 //
 // The dataset stores fixed labels and numbers only (docs/telemetry.md, MCP activity by hour).
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { rateChange, rateSeverity, newSeverity, MIN_RUNS, LATENCY_RISE, LATENCY_MEDIUM } from "./findings.mjs";
 import { countChange, makeFinding, readerCli, label, toolPath, MIN_COUNT } from "./edge-findings.mjs";
 
@@ -141,7 +141,8 @@ export function mcpEdgeFindings({ rows, skipped = 0, window, days, baseline_days
 
 const USAGE = `Usage: npm run analytics:mcp-edge -- <cf-mcp.json> [--findings-out file] [--fail-on high|medium|low] [--json]
        npm run analytics:mcp-edge -- --query [--since 24h] [--baseline]`;
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("analytics:mcp-edge", USAGE);
   const argv = process.argv.slice(2);
   if (argv.includes("--query")) {
     try {

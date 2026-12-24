@@ -1,11 +1,10 @@
 # Listing drafts for MCP directories
 
-Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). MCPServers.org and MCP.Directory confirmed receipt on December 20. See the [publish packet](publish-packet.md) before taking further action. Submitting, opening a pull request elsewhere or creating an account needs the owner.
+Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). MCPServers.org and MCP.Directory confirmed receipt on December 20, so do not submit there again. Check both on January 3, 2027. Submitting, opening a pull request elsewhere or creating an account needs the owner.
 
 - [Release order](release-order.md): the owner's steps for the next npm, site and registry release
 - [Install links](install-links.md) for Cursor, VS Code, LM Studio and Goose
-- [Publish packet](publish-packet.md): status, ranked plan and the owner's steps for every channel
-- [Docker MCP Catalog entry](docker-mcp-registry/servers/tooldrawer/), validated with the catalog's own validator and pushed to a fork branch; [test steps and pull request text](#docker-mcp-catalog)
+- [Docker MCP Catalog entry](docker-mcp-registry/servers/tooldrawer/), with [what to refresh, test steps and pull request text](#docker-mcp-catalog)
 
 ## Shared copy
 
@@ -13,7 +12,7 @@ Use the [current listing copy](../distribution.md#listing-copy) and [tool names]
 
 ## Glama
 
-Compare the [remote listing](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer) with [live health](https://tooldrawer.app/health). Both hosted endpoints have five direct calls plus `find_tool` and `open_tool`. Recheck the grade after a crawl.
+Compare the [remote listing](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer) with [live health](https://tooldrawer.app/health). Both hosted endpoints list the [current tools](../../README.md#tool-reference) plus `find_tool` and `open_tool`. Recheck the grade after a crawl.
 
 Claiming lets the owner manage the listing and see its health checks. Glama verifies a remote connector by the exact JSON it shows, served at `https://tooldrawer.app/.well-known/glama.json`, or by DNS. The Worker serves that path from the `GLAMA_CONNECTOR_CLAIM` secret and returns 404 while it is unset or not a JSON object.
 
@@ -49,30 +48,11 @@ Pull request body:
 
 ## Docker MCP Catalog
 
-Remote entry in [docker-mcp-registry/servers/tooldrawer](docker-mcp-registry/servers/tooldrawer/): `server.yaml`, `tools.json` (`[]`, as the catalog requires for remote servers) and `readme.md`. The description and tags name the five tools. The catalog accepts remote servers without a public repository or license. A local container entry would need a public repository with a Dockerfile, so skip it.
+Remote entry in [docker-mcp-registry/servers/tooldrawer](docker-mcp-registry/servers/tooldrawer/): `server.yaml`, `tools.json` (`[]`, as the catalog requires for remote servers) and `readme.md`. The catalog accepts remote servers without a public repository or license. A local container entry would need a public repository with a Dockerfile, so skip it.
 
-**Refresh before testing.** The local entry removes YouTube Transcript from hosted discovery. Copy the revised entry to the fork and repeat validation before the Desktop test. The recorded result below covers the earlier entry. The entry is committed on the fork branch [r3dbars/mcp-registry `add-tooldrawer`](https://github.com/r3dbars/mcp-registry/tree/add-tooldrawer) (commit `6bbb032`, on top of `docker/mcp-registry` `main` at `7acac06`). No pull request is open.
+**Refresh before testing.** The description and tags name five tools. Add the three video tools there and in the pull request text below. Then copy the entry to the fork branch [r3dbars/mcp-registry `add-tooldrawer`](https://github.com/r3dbars/mcp-registry/tree/add-tooldrawer), which holds an older one (commit `6bbb032`), and validate it again. No pull request is open.
 
-**Local validation, December 19, 2026.** The catalog validator accepted the revised entry using Go 1.27.5 in a temporary copy of the catalog. It checked the YAML, remote configuration, icon and empty tool list. It skipped the license check for this remote server. The fork still contains the earlier version.
-
-**Fork validator, December 18, 2026.** `go run ./cmd/validate --name tooldrawer` (Go 1.27.5) on that branch:
-
-```text
-✅ Name is valid
-✅ Directory is valid
-✅ Title is valid
-✅ YAML formatting is valid
-✅ Commit pin not required (non-local server)
-✅ Secrets are valid
-✅ Config env is valid
-✅ License validation skipped (remote server)
-✅ Icon is valid (SVG)
-✅ tools.json is valid. Found 0 tools.
-✅ Remote is valid
-✅ OAuth dynamic configuration is valid
-```
-
-The validator no longer lists the remote's tools when `tools.json` exists, so a direct `initialize` and `tools/list` against `https://tooldrawer.app/mcp` was checked separately the same day: server 0.6.0, 46 tools including `find_tool`, no auth. `go run ./cmd/catalog tooldrawer` wrote `catalogs/tooldrawer/catalog.yaml` with the entry. The catalog import, gateway run and a client call were not tested: they need Docker Desktop.
+The catalog's validator accepted this entry on December 19, 2026. It checks the YAML, the remote configuration and the icon. It does not list the remote's tools when `tools.json` exists, so check `tools/list` on `https://tooldrawer.app/mcp` separately. The catalog import, a gateway run and a client call have not been tested. They need Docker Desktop.
 
 ### Docker Desktop test
 

@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { dropDamaged, modelBytes } from "../src/tools/cached-model.js";
+import { cachedModel, dropDamaged } from "../src/tools/cached-model.js";
+const modelBytes = (url, sha, size, signal, note) => cachedModel(url, "sha256-" + Buffer.from(sha, "hex").toString("base64"), size, signal, async () => {
+  const response = await fetch(url, { integrity: "sha256-" + Buffer.from(sha, "hex").toString("base64"), credentials: "omit", referrerPolicy: "no-referrer", signal });
+  if (!response.ok) throw Object.assign(Error("Model download failed"), { status: response.status });
+  return new Uint8Array(await response.arrayBuffer());
+}, undefined, note);
 
 const key = "https://models.tooldrawer.app/v1/example";
 const bytes = Uint8Array.of(4, 5, 6);

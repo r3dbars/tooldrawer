@@ -8,7 +8,7 @@ import origins from "./origins.json" with { type: "json" };
 export const REFRAME_CACHE = LR_ASD_CACHE;
 
 // The name the worker asks for: [origins.json key, file].
-const SOURCES = {
+export const SOURCES = {
   "leanscene-features.onnx": ["LeanScene", "onnx/features.onnx"],
   "leanscene-head.onnx": ["LeanScene", "onnx/head.onnx"],
   "yunet.onnx": ["face_detection_yunet_2026may", "face_detection_yunet_2026may.onnx"],

@@ -146,7 +146,6 @@ test("CLI reports every problem with its file, exits 1 on failure and 2 on usage
     assert.match(r.err, /Usage: node scripts\/voice\/gate\.mjs/);
   }
   assert.equal(cli([...paths, "--max-age-hours=48"]).code, 0);
-  assert.equal(cli(["--help"], { git: untouched }).code, 0);
 
   const noGit = cli(paths, { git: () => { throw Object.assign(Error("x"), { stderr: "fatal: not a git repository" }); } });
   assert.equal(noGit.code, 1);

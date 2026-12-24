@@ -1,5 +1,5 @@
 // One capability snapshot per page, for every tool. Fixed labels and coarse
-// bands only (docs/telemetry.md, "Device capabilities"): never a raw adapter
+// bands only (docs/telemetry-reference.md#td_capability): never a raw adapter
 // string, exact limit, exact quota or codec list. Best effort: nothing here
 // throws, waits on a person or changes a decision.
 //
@@ -8,7 +8,7 @@
 //   in any case just before the first run start of each visit (metrics.js
 //   calls back here), so every run's visit has one. Cheap probes only:
 //   Wasm SIMD and threads, SharedArrayBuffer, a storage quota band, persisted
-//   storage and the recording formats the tools use. Never asks for a GPU.
+//   storage and whether it can record sound. Never asks for a GPU.
 // - `adapter`: once per page, only when a tool asks for a WebGPU adapter.
 //   The request is shared, so the page never asks twice.
 // - `backend`: once per tool and model, where the app chooses where a model
@@ -34,17 +34,9 @@ export function wasmFeatures(wasm = globalThis.WebAssembly, scope = globalThis) 
   };
 }
 
-// Recording formats the tools use: video export (video.js) tries MP4 then
-// WebM; Speech to Text and tab capture record audio with the default format.
-export function codecFlags(scope = globalThis) {
-  const rec = safe(() => scope.MediaRecorder);
-  const supports = type => !!safe(() => rec.isTypeSupported(type));
-  return {
-    rec_audio: typeof rec === "function",
-    rec_mp4: !!rec && supports("video/mp4;codecs=avc1.42E01E,mp4a.40.2"),
-    rec_webm: !!rec && supports("video/webm;codecs=vp8,opus"),
-    canvas_stream: typeof safe(() => scope.HTMLCanvasElement?.prototype?.captureStream) === "function",
-  };
+// Speech to Text records audio with the default format.
+export function recordingFacts(scope = globalThis) {
+  return { rec_audio: typeof safe(() => scope.MediaRecorder) === "function" };
 }
 
 // Order-of-magnitude quota bands. Quota tracks free disk space, so exact
@@ -226,7 +218,7 @@ export function noteBackend({ tool, model_id, backend, cpu_reason, gpu_vendor } 
     const b = BACKENDS.includes(backend) ? backend : "other";
     const fields = {
       ...toolField(tool), ...modelField(model_id), backend: b,
-      ...(b !== "webgpu" && b !== "webgl" && { cpu_reason: CPU_REASONS.includes(cpu_reason) ? cpu_reason : "policy_other" }),
+      ...(b !== "webgpu" && { cpu_reason: CPU_REASONS.includes(cpu_reason) ? cpu_reason : "policy_other" }),
       ...(GPU_VENDORS.includes(gpu_vendor) && { gpu_vendor }),
     };
     if (sink) return void sink(fields);
@@ -245,8 +237,8 @@ function flushBackends() {
   }
 }
 
-// The facts a page can read at once: Wasm features and recording formats.
-const quickFacts = scope => ({ ...wasmFeatures(safe(() => scope.WebAssembly) ?? null, scope), ...codecFlags(scope) });
+// The facts a page can read at once: Wasm features and whether it can record.
+const quickFacts = scope => ({ ...wasmFeatures(safe(() => scope.WebAssembly) ?? null, scope), ...recordingFacts(scope) });
 
 // Gather the cheap facts once. Never requests an adapter.
 export async function probeCapabilities(scope = globalThis) {

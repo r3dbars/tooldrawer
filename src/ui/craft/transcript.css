@@ -280,9 +280,6 @@ body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data
   border: 1px solid var(--td-line);
   border-radius: var(--td-radius);
 }
-:where(body.standalone) #tx-editor[hidden] {
-  display: none;
-}
 :where(body.standalone) :is(#tx-editor, #tx-output, .tx-edit-actions .ghost, .tx-deck-acts .act):focus-visible {
   outline: 2px solid var(--td-ring);
   outline-offset: 2px;

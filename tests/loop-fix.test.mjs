@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, chmodSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runFix, defaultDeps, reproFromBrief, parseArgs, fixerSettings, fixerPrompt, agentResult, prBody, scoresTable, failedUnitTests, sameDependencies,
@@ -10,6 +10,7 @@ import { runFix, defaultDeps, reproFromBrief, parseArgs, fixerSettings, fixerPro
 import { readLedger, renderBrief, plansById } from "../scripts/loop/triage.mjs";
 import { plan as reproPlan, DISCOVERY_COMMAND } from "../scripts/loop/repro.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
+import { extractRefs } from "../scripts/check-fast.mjs";
 
 const ID = "discovery_miss.speech-3f2a";
 const REPRO = "npm run bench:discovery -- --check --verbose";
@@ -18,6 +19,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 // A repo with a dev branch on a local bare origin, a ledger entry and a brief, all in a temp folder.
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);
@@ -283,11 +285,21 @@ test("the fixer's settings deny pushes, gh, network and edits outside the worktr
   assert.deepEqual(s.sandbox.network.allowedDomains, []);
   assert.ok(s.permissions.allow.includes("Bash(node tests/*)"));
   assert.ok(s.permissions.allow.includes("Bash(npm run check:fast *)"));
-  for (const p of ["scripts/loop/", "package.json", "package-lock.json", "tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/"])
+  for (const p of ["scripts/loop/", "scripts/test-end.mjs", "scripts/test-reporter.mjs", "scripts/test-results.mjs", "package.json", "package-lock.json",
+    "tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/"])
     assert.ok(GATE_PATHS.includes(p), p);
   for (const d of ["Edit(//w/t/package.json)", "Edit(//w/t/tests/discovery-bench.mjs)", "Edit(//w/t/tests/holdout/**)"])
     assert.ok(s.permissions.deny.includes(d), d);
   assert.match(fixerPrompt({ brief: "B", worktree: "/w/t", base: "abc1234def", repro: REPRO, scores: DEFAULT_SCORES, id: ID }), /refuses any fix/);
+});
+
+// The code that decides pass or fail: check:fast, npm run check, what npm test loads, and all they import.
+test("a fix may not edit a file that a test run loads", () => {
+  const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8");
+  const files = new Set(["scripts/check-fast.mjs", "scripts/check.mjs", ...JSON.parse(read("package.json")).scripts.test.match(/scripts\/[\w-]+\.mjs/g)]);
+  for (const file of files) for (const ref of extractRefs(read(file)).imports) if (ref.startsWith(".")) files.add(join(dirname(file), ref));
+  const open = [...files].filter(file => !GATE_PATHS.some(p => p.endsWith("/") ? file.startsWith(p) : file === p));
+  assert.deepEqual(open, [], "add these to GATE_PATHS in scripts/loop/fix.mjs");
 });
 
 test("worktrees share node_modules when only the package's own version differs", () => {
@@ -336,6 +348,7 @@ test("commands a run starts do not inherit the run's own process variables", () 
   assert.equal(env.KEEP_ME, "yes");
   assert.equal(env.QA_PORT, "9190");
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-env-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const saved = Object.fromEntries(RUN_ENV.map(k => [k, process.env[k]]));
   Object.assign(process.env, { LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "11", LOOP_FIX_PARENT: "12", LOOP_AUTO_RUN: "auto-x" });
   try {

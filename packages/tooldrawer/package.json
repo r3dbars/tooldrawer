@@ -49,10 +49,11 @@
   "scripts": {
     "start": "node ./bin/tooldrawer.mjs mcp",
     "prepack": "npm ls --omit=dev @modelcontextprotocol/sdk zod playwright-core 1>&2 && node ../../scripts/build-video-cli.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --test-timeout=300000 --import=../../scripts/test-end.mjs --test-global-setup=../../scripts/test-temp.mjs --test-reporter=../../scripts/test-reporter.mjs test/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@napi-rs/canvas": "0.1.88",
     "@shiguredo/rnnoise-wasm": "2025.1.5",
     "cmu-pronouncing-dictionary": "3.0.0",
     "onnxruntime-node": "1.24.3",

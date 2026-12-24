@@ -3,17 +3,17 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
+      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:862a54ac8bd10639410e6539cf824be206782b34ba1c4c0aa2301f96737e8aca"
+      "digest": "sha256:b4f832c7f6b4da12840e2e2d879adfe4e9bfa68add04e66ff185419179d53b70"
     },
     {
       "name": "audio-cleanup",
       "description": "Reduce steady fan noise and hiss in one spoken recording or a whole folder, saved as local WAV files. Optionally shorten pauses when timing can change, or pass the clean audio on for a transcript.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/audio-cleanup/SKILL.md",
-      "digest": "sha256:edd44db9d94a1ef28709a23bee178719068e91f6a4a833126fe073c35e281222"
+      "digest": "sha256:f0f462ae81f95ddd6ff79a5fd69ab85939ccf09e3fc4d55284c940d8ca9aa875"
     },
     {
       "name": "batch-image-processing",
@@ -27,21 +27,21 @@
       "description": "Turn an approved English script, or a folder of scripts, into downloadable narration WAV files without a speech API key. Use for voiceovers, lessons and slide narration, with matching subtitles if asked.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/free-text-to-speech/SKILL.md",
-      "digest": "sha256:aa750019cfa514a1c88cb331006a6645885e61ff4547a3da421690683be03d1d"
+      "digest": "sha256:f49f4b3376877f0cbf3cbc0412d4bb1098231e5c961867e156c1f7deea7f3d27"
     },
     {
       "name": "meeting-transcription",
       "description": "Turn one English meeting recording, or a folder of hundreds, into local transcript files. Resume an interrupted run, retry only the failures and look up a date or action item without reading every transcript.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/meeting-transcription/SKILL.md",
-      "digest": "sha256:aeddeab5f27129d32cc32316c5cddecba90347933d0527fb3fdc1e4ec8eeb5ba"
+      "digest": "sha256:3887992b2b7c28013cab18b5497c19743edfb3ae017d634c30ffbda94b3e42e1"
     },
     {
       "name": "podcast-production",
       "description": "Prepare spoken podcast recordings for editing, one episode or a whole back catalog, with cleaner dialogue, English transcripts or subtitles and a separate spoken introduction. Runs only the steps the person asked for.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/podcast-production/SKILL.md",
-      "digest": "sha256:d8d4e910466337b6363c3e8362d49144bef8108ec59fb7750859815d4cd0a499"
+      "digest": "sha256:6769bb2c8aa5656c4d8137ea9ed1547a734a99246512a557eab710edae52dad5"
     },
     {
       "name": "product-photography",

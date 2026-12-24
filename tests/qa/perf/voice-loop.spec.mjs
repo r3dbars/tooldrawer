@@ -1,6 +1,6 @@
 import { test, expect, download, wav } from "../fixture.mjs";
 import { capture } from "../capture-metrics.mjs";
-import { validEvent } from "../../../src/worker/observability.js";
+import { validEvent } from "../../../src/worker/event-schema.js";
 
 test("@voice repeated navigation and click to decoded speech benchmark", async ({ page }, info) => {
   test.skip(process.env.QA_VOICE_LOOP !== "1", "Opt-in repeat benchmark");

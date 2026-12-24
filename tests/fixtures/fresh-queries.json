@@ -1446,7 +1446,7 @@
   {
    "id": "fq-207",
    "query": "separate vocals from a song",
-   "expect": null,
+   "expect": "remove_music",
    "kind": "audioedit",
    "split": "tune"
   },
@@ -1488,7 +1488,7 @@
   {
    "id": "fq-213",
    "query": "who is speaking in this recording",
-   "expect": null,
+   "expect": "identify_speakers",
    "kind": "audioedit",
    "split": "tune"
   },

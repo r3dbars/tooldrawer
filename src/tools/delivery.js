@@ -24,8 +24,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
   // Responses holding decoded compact bytes. Their header follows the bytes
   // into Cache Storage, so later readers can tell them from the original file.
   const decodedBodies = new WeakSet();
-  for (const [model, { files: entries, revision, repo, base, npm }] of Object.entries(lock)) {
-    if (base) continue; // Tesseract manages its own language files.
+  for (const [model, { files: entries, revision, repo, npm }] of Object.entries(lock)) {
     // A runtime pinned to an npm version comes from jsDelivr at that version.
     // Model files come from their Hugging Face revision.
     const root = npm ? "https://cdn.jsdelivr.net/npm/" + npm + "/"

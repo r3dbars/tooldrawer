@@ -14,7 +14,9 @@ test("local runs accept only bounded metrics",async()=>{
   const env={APP_METRICS:"on", POSTHOG_PROJECT_TOKEN:"test", PROBE:"smoke"};
   assert.equal((await localEvents(req.clone(),env,{})).status,204);
   env.EVENT_LIMIT={limit:async()=>({success:false})};
-  assert.equal((await localEvents(req,env,{})).status,429);
+  assert.equal((await localEvents(req.clone(),env,{})).status,429);
+  env.EVENT_LIMIT={limit:async()=>{throw new Error("synthetic limiter failure")}};
+  assert.equal((await localEvents(req,env,{})).status,503);
 });
 
 test("every shipped local command has an allowed diagnostics label", () => {

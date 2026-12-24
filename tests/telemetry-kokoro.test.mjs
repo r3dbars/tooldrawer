@@ -294,16 +294,16 @@ test("the page forwards records through metrics, drops unknown fields and scrubs
   assert.doesNotThrow(() => forwardTd(undefined));
 });
 
-test("forwarded records keep asset, transfer and the webgl backend as fixed labels", () => {
+test("forwarded records keep backend, asset and transfer as fixed labels", () => {
   const before = diagnosticLog().length;
   forwardTd([
     { type: "td", kind: "model_load", model_id: "kokoro", stage: "fallback", ms: 4,
-      fields: { backend: "webgl", fallback: true, asset: "runtime", transfer: "native" }, err: { name: "Error", code: "webgl_context_lost" } },
+      fields: { backend: "javascript", fallback: true, asset: "runtime", transfer: "native" }, err: { name: "Error", code: "webgl_context_lost" } },
     // A different stage than the earlier test, so the 2 s error dedupe does not drop it.
     { type: "td", kind: "error", model_id: "kokoro", stage: "model_cache",
       fields: { asset: "avery-notes.txt", transfer: "gzip", bytes_mb: 12.3 }, err: { name: "TypeError", msg: "Load failed" } },
   ], { tool: "voice" });
   const [load, error] = diagnosticLog().slice(before);
-  assert.deepEqual([load.fields.backend, load.fields.asset, load.fields.transfer, load.fields.err_code], ["webgl", "runtime", "native", "webgl_context_lost"]);
+  assert.deepEqual([load.fields.backend, load.fields.asset, load.fields.transfer, load.fields.err_code], ["javascript", "runtime", "native", "webgl_context_lost"]);
   assert.deepEqual([error.fields.asset, error.fields.transfer, error.fields.bytes_mb], ["other", "gzip", 12]);
 });

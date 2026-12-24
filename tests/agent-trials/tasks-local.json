@@ -365,6 +365,19 @@
       ]
     },
     {
+      "id": "cutout-photo",
+      "tool": ["cutout"],
+      "fixtures": ["sneaker.jpg"],
+      "prompt": "Can you remove the background from this photo? (sneaker.jpg)",
+      "check": {
+        "type": "cutout",
+        "glob": "*.png",
+        "mode": "alpha",
+        "preserve": "sneaker.jpg"
+      },
+      "oracle": ["cutout", "sneaker.jpg"]
+    },
+    {
       "id": "cutout-mug-transparent",
       "tool": [
         "cutout"
@@ -376,6 +389,7 @@
       "check": {
         "type": "cutout",
         "file": "mug-clear.png",
+        "preserve": "mug.png",
         "mode": "alpha"
       },
       "oracle": [
@@ -1049,6 +1063,202 @@
         "karaoke",
         "-o",
         "karaoke.mp4"
+      ]
+    },
+    {
+      "id": "find-moments-highlights",
+      "tool": [
+        "find_moments"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "prompt": "Scan weekly-update.mp4 for the top highlight moments and save the timestamps as moments.json.",
+      "check": {
+        "type": "json",
+        "file": "moments.json"
+      },
+      "oracle": [
+        "find-moments",
+        "weekly-update.mp4",
+        "--highlights",
+        "-o",
+        "moments.json"
+      ]
+    },
+    {
+      "id": "find-moments-query",
+      "tool": [
+        "find_moments"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "prompt": "Find the moment in weekly-update.mp4 showing a presenter speaking on screen and save the ranked timestamps to query-moments.json.",
+      "check": {
+        "type": "json",
+        "file": "query-moments.json"
+      },
+      "oracle": [
+        "find-moments",
+        "weekly-update.mp4",
+        "--query",
+        "person talking on screen",
+        "-o",
+        "query-moments.json"
+      ]
+    },
+    {
+      "id": "find-moments-top3",
+      "tool": [
+        "find_moments"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "prompt": "Pull the top 3 standout moments from weekly-update.mp4 and save them to top3.json.",
+      "check": {
+        "type": "json",
+        "file": "top3.json"
+      },
+      "oracle": [
+        "find-moments",
+        "weekly-update.mp4",
+        "--highlights",
+        "--top",
+        "3",
+        "-o",
+        "top3.json"
+      ]
+    },
+    {
+      "id": "identify-speakers-json",
+      "tool": [
+        "identify_speakers"
+      ],
+      "fixtures": [
+        "podcast-pauses.wav"
+      ],
+      "prompt": "Identify who spoke when in podcast-pauses.wav and save the speaker timeline as speakers.json.",
+      "check": {
+        "type": "json",
+        "file": "speakers.json"
+      },
+      "oracle": [
+        "identify-speakers",
+        "podcast-pauses.wav",
+        "-o",
+        "speakers.json"
+      ]
+    },
+    {
+      "id": "identify-speakers-srt",
+      "tool": [
+        "identify_speakers"
+      ],
+      "fixtures": [
+        "podcast-pauses.wav"
+      ],
+      "prompt": "Detect the speaker turns in podcast-pauses.wav and export them as subtitles in speakers.srt.",
+      "check": {
+        "type": "text",
+        "file": "speakers.srt"
+      },
+      "oracle": [
+        "identify-speakers",
+        "podcast-pauses.wav",
+        "--format",
+        "srt",
+        "-o",
+        "speakers.srt"
+      ]
+    },
+    {
+      "id": "identify-speakers-named",
+      "tool": [
+        "identify_speakers"
+      ],
+      "fixtures": [
+        "podcast-pauses.wav"
+      ],
+      "prompt": "Separate speaker turns in podcast-pauses.wav, label the speakers Host and Guest, and save the timeline as named-speakers.txt.",
+      "check": {
+        "type": "text",
+        "file": "named-speakers.txt"
+      },
+      "oracle": [
+        "identify-speakers",
+        "podcast-pauses.wav",
+        "--speakers",
+        "Host,Guest",
+        "--format",
+        "txt",
+        "-o",
+        "named-speakers.txt"
+      ]
+    },
+    {
+      "id": "remove-music-voice-wav",
+      "tool": [
+        "remove_music"
+      ],
+      "fixtures": [
+        "podcast-pauses.wav"
+      ],
+      "prompt": "Remove any background music from podcast-pauses.wav and keep only the spoken voice in voice-only.wav.",
+      "check": {
+        "type": "audio",
+        "file": "voice-only.wav"
+      },
+      "oracle": [
+        "remove-music",
+        "podcast-pauses.wav",
+        "-o",
+        "voice-only.wav"
+      ]
+    },
+    {
+      "id": "remove-music-both-stems",
+      "tool": [
+        "remove_music"
+      ],
+      "fixtures": [
+        "podcast-pauses.wav"
+      ],
+      "prompt": "Separate the voice from the background music in podcast-pauses.wav and save both voice-stem.wav and music-stem.wav.",
+      "check": {
+        "type": "audio",
+        "file": "voice-stem.wav"
+      },
+      "oracle": [
+        "remove-music",
+        "podcast-pauses.wav",
+        "--stem",
+        "both",
+        "-o",
+        "voice-stem.wav",
+        "--music-output",
+        "music-stem.wav"
+      ]
+    },
+    {
+      "id": "remove-music-video",
+      "tool": [
+        "remove_music"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "prompt": "Strip any background music from weekly-update.mp4 while keeping the spoken dialogue and original video, saving clean-talk.mp4.",
+      "check": {
+        "type": "video",
+        "file": "clean-talk.mp4"
+      },
+      "oracle": [
+        "remove-music",
+        "weekly-update.mp4",
+        "-o",
+        "clean-talk.mp4"
       ]
     }
   ]

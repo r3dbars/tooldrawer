@@ -1,8 +1,12 @@
+// Builds the chat panels, the website's tool pages and their hashed code into public/ and
+// src/worker/html.generated.js. Takes no flags. Run it with `npm run build:ui`: it needs Bun.
 import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
 import { buildEditVideo } from "./edit-video-asset.mjs";
-import { projectLinks } from "../src/ui/project-links.js";
+import { buildMediaTools } from "./media-tools-asset.mjs";
+import { sourceHash } from "./ui-sources.mjs";
+import { projectLinks } from "../src/project-links.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
 import fs from "node:fs";
@@ -14,6 +18,7 @@ import { Worker } from "node:worker_threads";
 import { minify } from "terser";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isMain, readArgs } from "./args.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -341,7 +346,7 @@ parentPort.on("message", async (jobs) => {
 // under public/static/<version>/, where the Worker reads them through ASSETS to
 // answer /tools.js?v=… and friends. Both are git-ignored and rewritten each build.
 // No build writes panel-*.js any more. The name stays so old copies get deleted, not deployed.
-export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local)-[\w-]+\.js$/;
+export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local|media-tools-local)-[\w-]+\.js$/;
 export const STATIC_DIR = "static";
 
 export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
@@ -369,15 +374,7 @@ export function writeStaticFiles({ chunks, design, versioned }, publicDir = path
 
 async function runBuild() {
   // Stable client source fingerprint. A retained panel can outlive its serving Worker.
-  const digest = crypto.createHash("sha256");
-  const sources = ["src/tools", "src/ui"].flatMap(dir =>
-    fs.readdirSync(path.join(root, dir), { recursive: true }).map(name => dir + "/" + name));
-  for (const file of [...sources, "src/edition.js", "src/brand.js", "src/tagline.js", "src/worker/catalog.js",
-    "scripts/build-html.mjs", "scripts/edit-video-asset.mjs", "scripts/edit-video-runtime.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
-    if (/\.(?:m?js|html|css|json|svg)$/.test(file))
-      digest.update(file).update("\0").update(fs.readFileSync(path.join(root, file))).update("\0");
-  }
-  const appBuild = digest.digest("hex").slice(0, 12);
+  const appBuild = sourceHash(root);
 
   // Spawn worker threads immediately so terser/acorn imports overlap with Bun.build and CSS/HTML prep.
   const cpus = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
@@ -489,13 +486,7 @@ async function runBuild() {
       customContents: `export default ${JSON.stringify({ "moonshine-tiny-ONNX": { files: moonshineLocalFiles } })}`,
     });
 
-    // Remove literal schema descriptions and mark unreferenced Zod constructors
-    // pure inside the pinned client SDK. Keep all active validation and server-side
-    // tool descriptions unchanged.
-    const describeRe = /\.describe\((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60$\\]|\\.)*\x60)\)/g;
-    const pureExtAppsZodRe = /(?<![\w$])(Q\.(?:object|looseObject|strictObject|union|discriminatedUnion|intersection|literal|string|number|boolean|record|array|any|unknown|enum|tuple|bigint|null|undefined|void|never|custom|lazy|preprocess|coerce))\(/g;
     const dirSet = new Set(directoryIds);
-    const anyInDir = ids => ids.some(id => dirSet.has(id));
     const dirModels = {};
     if (dirSet.has("voice")) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
     if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
@@ -508,10 +499,6 @@ async function runBuild() {
     const directoryPrune = {
       name: "directory-edition-prune",
       setup(build) {
-        // The directory frame uses a small App with the SDK App's protocol
-        // behavior instead of the SDK protocol layer and its schema library.
-        // tests/directory-app.test.mjs compares the two.
-        build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
         if (!dirSet.has("voice")) swapImport(build, "src/tools/registry-mounts.js", "./voice.js", [], ["createVoiceTool"]);
         build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
@@ -523,43 +510,20 @@ async function runBuild() {
       },
     };
 
-    const compactMcpClient = {
-      name: "compact-mcp-client",
-      setup(build) {
-        build.onLoad({ filter: /@modelcontextprotocol\/ext-apps\/dist\/src\/app\.js$/ }, async ({ path: p }) => {
-          const js = await fs.promises.readFile(p, "utf8");
-          return { contents: js.replace(describeRe, "").replace(pureExtAppsZodRe, "/*@__PURE__*/$1("), loader: "js" };
-        });
-        build.onLoad({ filter: /@modelcontextprotocol\/(?:core|client)\/dist\/.*\.mjs$/ }, async ({ path: p }) => {
-          const js = await fs.promises.readFile(p, "utf8");
-          return { contents: js.replace(describeRe, ""), loader: "js" };
-        });
-      },
-    };
-
-    // The full chat resource uses the same small App as the directory resource
-    // (src/ui/directory-app.js, compared with the SDK App in
-    // tests/directory-app.test.mjs), so the SDK protocol layer and its schema
-    // library ship in neither self-contained chat document.
-    const liteChatApp = {
-      name: "lite-chat-app",
-      setup(build) {
-        build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
-      },
-    };
-
     // The Edit Video editor and its media library are one file that both surfaces
     // fetch on first use. It is built first, because every page bundle names it.
-    const editVideo = await buildEditVideo({ root, minifyCss });
+    const [editVideo, mediaTools] = await Promise.all([
+      buildEditVideo({ root, minifyCss }),
+      buildMediaTools({ root, minifyCss }),
+    ]);
 
     const buildChat = (define) => {
       const focused = define.__DIRECTORY_BUILD__ === "true";
       return Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
-        // __CHAT_RESOURCE__ drops YouTube Transcript from both chat panels (src/edition.js hostedMcpOmits).
-        define: { ...define, __CHAT_RESOURCE__: "true", __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp, editVideo.plugin],
+        define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
+        plugins: [inlineVersion, focused ? dirManifest : compactManifest, ...(focused ? [directoryPrune] : []), editVideo.plugin, mediaTools.plugin],
       });
     };
 
@@ -617,7 +581,7 @@ async function runBuild() {
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [inlineVersion, compactManifest, splitWebsiteTools, editVideo.plugin],
+        plugins: [inlineVersion, compactManifest, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
         define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
@@ -645,7 +609,10 @@ async function runBuild() {
     ]);
 
     const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
-    const tpl = ui("template.html").replace("{{drawer}}", ui("drawer.html")).replace("{{drawer-css}}", ui("drawer.css")).replace("{{tool-switch}}", toolSwitch).replace("{{sound-switch}}", soundSwitch);
+    // Every replacement must find its text. One that finds nothing would ship an unfinished page.
+    const fill = (html, ...pairs) => pairs.reduce((out, [from, to]) => patch(out, "src/ui/template.html", from, to), html);
+    const tpl = fill(ui("template.html"), ["{{drawer}}", ui("drawer.html")], ["{{drawer-css}}", ui("drawer.css")],
+      ["{{tool-switch}}", toolSwitch], ["{{sound-switch}}", soundSwitch]);
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
@@ -654,10 +621,8 @@ async function runBuild() {
     const panelCss = css + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
     const styleTag = /<style>[\s\S]*?<\/style>/;
-    const shell = compactHtml(tpl.replace(styleTag, "<style></style>"))
-
-      .replace('aria-label="ToolDrawer home"></a>', () => 'aria-label="ToolDrawer home">' + siteName + '</a>')
-      .replace('content="#fffaf0"', 'content="#ffffff"')
+    const shell = fill(compactHtml(tpl.replace(styleTag, "<style></style>")),
+      ['aria-label="ToolDrawer home"></a>', () => 'aria-label="ToolDrawer home">' + siteName + '</a>'])
       .replaceAll("<!--BRAND_MARK-->", () => iconSvg);
     // Keep chat resources self-contained without making the host transfer the
     // full stylesheet as JSON. Older webviews can request the same versioned CSS.
@@ -668,9 +633,10 @@ async function runBuild() {
     // property, so src/ui/embedded.js would boot without waiting for it.
     // Keep the unstyled page out of layout entirely, and decode the payload
     // with a plain loop instead of a per-byte callback.
-    const embeddedShell = shell.replace("<body>", '<body class="td-theme">')
-      .replace("<!--TOOL_GUIDE-->", "")
-      .replace(styleTag, () => `<style id="app-style">body{display:none}</style><script>globalThis.toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
+    const embeddedShell = fill(shell,
+      ["<body>", '<body class="td-theme">'],
+      ["<!--TOOL_GUIDE-->", ""],
+      [styleTag, () => `<style id="app-style">body{display:none}</style><script>globalThis.toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`]);
 
     const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
 
@@ -790,26 +756,28 @@ async function runBuild() {
       .replaceAll("__KOKORO_JS_HASH__", localHash)
       .replaceAll("__MOONSHINE_JS_PATH__", speechPath)
       .replaceAll("__MOONSHINE_JS_HASH__", speechHash);
-    const chunks = { [editVideo.path]: editVideo.code, [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
+    const chunks = { [editVideo.path]: editVideo.code, [mediaTools.path]: mediaTools.code, [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
     for (const chunk of siteChunks) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
     }
-    const js = compactChat(outMap.get("tools"), "module").replace("__GUIDE_VERSION__", guideVersion);
+    const js = patch(compactChat(outMap.get("tools"), "module"), "the website bundle", "__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
-    const intent = Object.entries(site.metafile.outputs).find(([, info]) =>
-      info.entryPoint?.replaceAll("\\", "/").endsWith("src/tools/intent.js"));
-    if (!intent) throw Error("Missing standalone search chunk");
-    const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild);
+    const chunkOf = file => {
+      const hit = Object.entries(site.metafile.outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
+      if (!hit) throw Error("No chunk for " + file + ". Load it with import() on the tool pages, or drop its line in scripts/site-assets.mjs.");
+      return "/" + path.basename(hit[0]);
+    };
+    const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
     const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
     // stylesheet before it builds the panel. Wrap the bundle in a
     // parenthesized function so V8 compiles it once, without a separate
     // pre-parse, and keeps its names off the window.
-    const makeHtml = source => embeddedShell
-      .replace("https://tooldrawer.app/tools.css?v=" + panelCssVersion, "https://tooldrawer.app/tools.css?v=" + version)
-      .replace("/*__INLINE_APP_JS__*/", () => `(function(){${pinEngines(source)}})();`);
+    const makeHtml = source => fill(embeddedShell,
+      ["https://tooldrawer.app/tools.css?v=" + panelCssVersion, "https://tooldrawer.app/tools.css?v=" + version],
+      ["/*__INLINE_APP_JS__*/", () => `(function(){${pinEngines(source)}})();`]);
     const html = makeHtml(uiChatCode);
     const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
@@ -847,15 +815,15 @@ async function runBuild() {
     const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.querySelector("main>*,.td-recovery"))return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
     // Match the website while leaving embedded panels in their host’s theme.
     // Keep the sound switch in the bottom row from the first paint.
-    const standalone = shell
-      .replace('<div class="tool-info">', '<div class="tool-info site-sound">')
-      .replace(siteName, () => wordmarkSvg)
-      .replace('<a class="tb-link" href="/support">Help</a>', () => projectLinks)
-      .replace('<html lang="en">', '<html lang="en" data-theme="dark">')
-      .replace('name="theme-color" content="#fffaf0"', 'name="theme-color" content="#0b0b0c"')
-      .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
-      .replace(styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`)
-      .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
+    const standalone = fill(shell,
+      ['<div class="tool-info">', '<div class="tool-info site-sound">'],
+      [siteName, () => wordmarkSvg],
+      ['<a class="tb-link" href="/support">Help</a>', () => projectLinks],
+      ['<html lang="en">', '<html lang="en" data-theme="dark">'],
+      ['name="theme-color" content="#ffffff"', 'name="theme-color" content="#0b0b0c"'],
+      ["</head>", '<link rel="icon" href="/favicon.png"></head>'],
+      [styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`],
+      [/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, ""]);
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
     // Hashed chunks and versioned scripts and styles ship as static files
@@ -891,6 +859,7 @@ async function runBuild() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   await runBuild();
 }

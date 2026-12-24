@@ -3,10 +3,11 @@
 // for the cheap gates (check:fast, discovery, a tiny Playwright run with the QA reporter) and with
 // injected runners or the gate's own adapter on a fixture report for the heavy ones.
 // Adding a gate to GATES fails this file until it has a proof in PROOFS below.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const WRITER = join(ROOT, "scripts/loop/gate-scores.mjs");
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const git = { commit: SHA, dirty: false };
-const tmp = () => mkdtempSync(join(tmpdir(), "gate-scores-"));
+const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "gate-scores-")); after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const readDir = dir => existsSync(dir) ? readdirSync(dir).flatMap(f => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).map(l => validateScore(JSON.parse(l)))) : [];
 const has = (rs, check, metric, tool = null) => rs.find(r => r.check === check && r.metric === metric && r.tool === tool);
 const node = (args, env) => spawnSync(process.execPath, args, { cwd: ROOT, encoding: "utf8", env: { ...process.env, ...env } });
@@ -58,6 +59,43 @@ test("every gate's entry point calls the shared writer with its id", () => {
   assert.match(readFileSync(join(ROOT, "scripts/check.mjs"), "utf8"), /save\(git\.commit/);
 });
 
+test("a check whose scores cannot be saved still reports its own result", async () => {
+  const lines = [], opts = { git, dir: tmp(), log: line => lines.push(line), save: () => { throw Error("disk full"); } };
+  await assert.rejects(runCheck({ ...opts, body: steps => steps.step("build-ui", () => { throw Error("the build broke"); }) }), /the build broke/);
+  assert.match(lines.join("\n"), /Scores were not saved.*disk full[^]*check FAILED at build-ui: 0 of 16 steps passed/);
+  lines.length = 0;
+  await runCheck({ ...opts, body: async steps => { for (const name of STEPS) await steps.step(name, () => {}); } });
+  assert.equal(lines.at(-1), "check passed: 16 of 16 steps.");
+  await assert.rejects(runCheck({ ...opts, body: async steps => { await steps.step("build-ui", () => {}); throw Error("no free port"); } }), /no free port/);
+  assert.match(lines.at(-1), /^check FAILED: 1 of 16 steps passed/, "an error between two steps is not a pass");
+});
+
+test("a check that is stopped saves no score and ends the step it was running", async () => {
+  // A checkout whose first step does not end by itself. The check judges the checkout it sits in.
+  const cwd = tmp(), sh = (...args) => assert.equal(spawnSync("git", args, { cwd }).status, 0);
+  for (const file of ["scripts/check.mjs", "scripts/args.mjs", "scripts/local-worker.mjs", "scripts/loop/contracts.mjs", "scripts/loop/gate-scores.mjs", "scripts/loop/history.mjs",
+    "tests/discovery-sets.mjs", ".bun-version", "node_modules/.bin/wrangler"]) cpSync(join(ROOT, file), join(cwd, file));
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "build:ui": "node step.mjs" } }));
+  writeFileSync(join(cwd, "step.mjs"), 'console.log("step runs"); setTimeout(() => {}, 30000);');
+  sh("init", "-q");
+  sh("add", ".");
+  sh("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  // Ctrl-C reaches every process of the group, kill only the one it names.
+  await Promise.all([["SIGINT", "group"], ["SIGTERM", "group"], ["SIGTERM", "check"], ["SIGHUP", "check"]].map(async ([signal, target]) => {
+    const home = tmp(), name = signal + " to the " + target;
+    const run = spawn(process.execPath, [join(cwd, "scripts/check.mjs")], { cwd: home, detached: true, env: { ...process.env, TOOLDRAWER_LOOP_HOME: home, TOOLDRAWER_SCORES_DIR: join(home, "dist") } });
+    let out = "", sent = 0;
+    run.stdout.on("data", d => { out += d; if (!sent && /step runs/.test(out)) { sent = Date.now(); process.kill(target === "group" ? -run.pid : run.pid, signal); } });
+    run.stderr.on("data", d => { out += d; });
+    // The output closes when the last process that can write to it is gone, the step included.
+    const [code] = await once(run, "close");
+    assert.equal(code, 1, name + "\n" + out);
+    assert.ok(Date.now() - sent < 15000, name + ": the step went on");
+    assert.equal([join(home, "dist"), join(home, "scores")].flatMap(readDir).length, 0, name + ": the stopped check was saved as a failed one");
+    assert.match(out, new RegExp(`check stopped by ${signal}\\. No score was saved\\.`), name);
+  }));
+});
+
 const checks = (rs, id) => rs.every(r => gateFor(id).checks.some(p => p.endsWith("*") ? r.check.startsWith(p.slice(0, -1)) : r.check === p));
 
 // One proof per gate. Each returns the records the gate wrote.
@@ -77,8 +115,11 @@ const PROOFS = {
   },
   "check-fast"() {
     const dir = tmp();
-    const r = node(["scripts/check-fast.mjs", "--files", "no-such-file.txt"], { TOOLDRAWER_SCORES_DIR: dir });
+    // One test that reads no page: a build here would replace the page while other tests read it. Without
+    // the "./", check:fast would also pick this file, because it names that test, and so start itself for ever.
+    const r = node(["scripts/check-fast.mjs", "--direct", "--files", "./tests/pauses.test.mjs"], { TOOLDRAWER_SCORES_DIR: dir });
     assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^Build UI first: no /m);
     const rs = readDir(dir);
     assert.equal(has(rs, "check-fast", "failed").value, 0);
     assert.ok(has(rs, "check-fast", "passed").value >= 1);

@@ -48,6 +48,11 @@ async function within(ms, work) {
  */
 export async function checkVideoSupport({ signal, chromium, tool = "edit-video" } = {}) {
   signal?.throwIfAborted();
+  if (["add-captions", "reframe-video"].includes(tool) && !chromium && process.env.TOOLDRAWER_VIDEO_ENGINE !== "chrome") {
+    const { nativeSupport } = await import("./native-support.mjs");
+    const native = await nativeSupport(signal);
+    if (tool === "reframe-video" ? native.speakerTracking : native.captions) return { chrome: "skipped", error: null };
+  }
   let context;
   const began = performance.now();
   try {
