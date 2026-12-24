@@ -38,8 +38,9 @@ import {
   decodeMediaTo16k,
   installPcmFallbackPlayer,
 } from "../src/tools/identify-speakers.js";
-import { decodeWav16k } from "../src/tools/identify-speakers/player.js";
+import { decodeWavTo16k } from "../src/tools/identify-speakers/player.js";
 import { wavHeader } from "../src/tools/encode-wav.js";
+import { resample as cliResample } from "../packages/tooldrawer/src/core/audio.mjs";
 import {
   IDENTIFY_SPEAKERS_ASSETS,
   IDENTIFY_SPEAKERS_GRAPH_FILE,
@@ -653,7 +654,7 @@ test("decodeMediaTo16k enforces 500 MB file size guard and avoids unconditional 
   }
 });
 
-test("decodeWav16k matches Node WAV scaling exactly and rejects non-16k or truncated WAVs", async () => {
+test("decodeWavTo16k matches Node WAV scaling, stereo averaging, windowed-sinc resampling, and limits", async () => {
   // 16 kHz stereo 16-bit PCM WAV with an extra LIST chunk before data.
   const samples = new Int16Array([32767, -32768, 16384, -16384, 1, 1, 0, -1]);
   const listBody = new Uint8Array([0x49, 0x4e, 0x46, 0x4f, 0x00]); // odd length (5) to test pad byte
@@ -681,7 +682,7 @@ test("decodeWav16k matches Node WAV scaling exactly and rejects non-16k or trunc
   view.setUint32(dataOff + 4, samples.byteLength, true);
   header.set(new Uint8Array(samples.buffer), dataOff + 8);
 
-  const mono = await decodeWav16k(header.buffer);
+  const mono = await decodeWavTo16k(header.buffer);
   assert.ok(mono instanceof Float32Array);
   assert.equal(mono.length, 4);
   const expected = new Float32Array([
@@ -692,20 +693,66 @@ test("decodeWav16k matches Node WAV scaling exactly and rejects non-16k or trunc
   ]);
   assert.deepEqual(mono, expected);
 
-  // Non-16 kHz WAV returns null so Web Audio handles resampling.
-  const wav48k = Buffer.concat([Buffer.from(wavHeader(8, 48000, 1)), Buffer.alloc(8)]);
-  assert.equal(await decodeWav16k(wav48k.buffer.slice(wav48k.byteOffset, wav48k.byteOffset + wav48k.byteLength)), null);
+  // 48 kHz mono and 44.1 kHz stereo WAVs match CLI audio.mjs windowed-sinc resample bit-for-bit
+  // across multi-block (>65536 frames) streams and preserve exact resampled duration.
+  for (const [rate, channels, frames] of [[48000, 1, 70000], [44100, 2, 4410]]) {
+    const i16 = new Int16Array(frames * channels);
+    const monoSrc = new Float32Array(frames);
+    for (let f = 0; f < frames; f++) {
+      const a = ((f * 251) % 65536) - 32768;
+      const b = channels === 2 ? (((f * 131 + 1000) % 65536) - 32768) : a;
+      i16[f * channels] = a;
+      if (channels === 2) i16[f * channels + 1] = b;
+      monoSrc[f] = Math.max(-1, Math.min(1, (channels === 2 ? a / 32768 + b / 32768 : a / 32768) / channels));
+    }
+    const wavBuf = Buffer.concat([Buffer.from(wavHeader(i16.byteLength, rate, channels)), Buffer.from(i16.buffer)]);
+    const got = await decodeWavTo16k(wavBuf.buffer.slice(wavBuf.byteOffset, wavBuf.byteOffset + wavBuf.byteLength));
+    assert.equal(got.length, Math.round((frames * SAMPLE_RATE) / rate));
 
-  // Truncated 16 kHz WAV returns null instead of partially decoding.
+    async function* blocks() {
+      for (let at = 0; at < monoSrc.length; at += 65536) {
+        yield monoSrc.subarray(at, Math.min(monoSrc.length, at + 65536));
+      }
+    }
+    const cliParts = [];
+    for await (const chunk of cliResample(blocks(), rate, SAMPLE_RATE)) cliParts.push(chunk);
+    const cliOut = new Float32Array(cliParts.reduce((s, c) => s + c.length, 0));
+    let w = 0;
+    for (const c of cliParts) {
+      cliOut.set(c, w);
+      w += c.length;
+    }
+    assert.deepEqual(got, cliOut, `${rate} Hz ${channels}ch WAV must match CLI resample bit-for-bit`);
+  }
+
+  // Truncated WAV returns null instead of partially decoding.
   const trunc = Buffer.concat([Buffer.from(wavHeader(32, SAMPLE_RATE, 1)), Buffer.alloc(8)]);
-  assert.equal(await decodeWav16k(trunc.buffer.slice(trunc.byteOffset, trunc.byteOffset + trunc.byteLength)), null);
+  assert.equal(await decodeWavTo16k(trunc.buffer.slice(trunc.byteOffset, trunc.byteOffset + trunc.byteLength)), null);
+
+  // Pathological low-rate WAV whose resampled length would exceed the 12-hour memory cap fails cleanly.
+  const hugeFrames = 50000;
+  const lowRateHeader = Buffer.from(wavHeader(hugeFrames, 1, 1));
+  // Override bits=8, blockAlign=1, byteRate=1 so 50,000 bytes = 50,000s (~13.9 hours > 12h cap).
+  lowRateHeader.writeUInt32LE(1, 28);
+  lowRateHeader.writeUInt16LE(1, 32);
+  lowRateHeader.writeUInt16LE(8, 34);
+  const lowRateWav = Buffer.concat([lowRateHeader, Buffer.alloc(hugeFrames, 128)]);
+  await assert.rejects(
+    () => decodeWavTo16k(lowRateWav.buffer.slice(lowRateWav.byteOffset, lowRateWav.byteOffset + lowRateWav.byteLength)),
+    (err) => err?.code === "too_large" && /12 hours/.test(err.message),
+  );
 });
 
-test("decodeMediaTo16k decodes 16 kHz WAV directly and uses 16 kHz OfflineAudioContext otherwise", async () => {
+test("decodeMediaTo16k decodes 16 kHz and 48 kHz WAV directly and uses 16 kHz OfflineAudioContext otherwise", async () => {
   // 1. 16 kHz WAV bypasses Web Audio completely for exact Node parity.
   const i16 = new Int16Array([0, 1, -1, 16384, -32768, 32767]);
   const wav = Buffer.concat([Buffer.from(wavHeader(i16.byteLength, SAMPLE_RATE, 1)), Buffer.from(i16.buffer)]);
   const wavAb = wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength);
+
+  // 2. 48 kHz WAV also decodes directly via matching windowed-sinc resampler without Web Audio.
+  const i16_48 = new Int16Array(480);
+  const wav48 = Buffer.concat([Buffer.from(wavHeader(i16_48.byteLength, 48000, 1)), Buffer.from(i16_48.buffer)]);
+  const wav48Ab = wav48.buffer.slice(wav48.byteOffset, wav48.byteOffset + wav48.byteLength);
 
   const prevOffline = globalThis.OfflineAudioContext;
   const prevAudio = globalThis.AudioContext;
@@ -743,7 +790,17 @@ test("decodeMediaTo16k decodes 16 kHz WAV directly and uses 16 kHz OfflineAudioC
       new Float32Array([0, 1 / 32768, -1 / 32768, 16384 / 32768, -1, 32767 / 32768]),
     );
 
-    // 2. Non-WAV input decodes via OfflineAudioContext(1, 1, 16000), never device-rate AudioContext.
+    const direct48 = await decodeMediaTo16k({
+      size: wav48Ab.byteLength,
+      async arrayBuffer() {
+        return wav48Ab;
+      },
+    });
+    assert.equal(audioCtxCalls, 0, "48 kHz PCM WAV must not open AudioContext");
+    assert.equal(offlineArgs, null, "48 kHz PCM WAV must not invoke OfflineAudioContext");
+    assert.equal(direct48.length, 160);
+
+    // 3. Non-WAV input decodes via OfflineAudioContext(1, 1, 16000), never device-rate AudioContext.
     const nonWav = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0]).buffer;
     const fromOffline = await decodeMediaTo16k({
       size: nonWav.byteLength,

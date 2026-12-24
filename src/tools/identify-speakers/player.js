@@ -93,7 +93,13 @@ export function buildChatContextPayload(result, maxTurns = CHAT_CONTEXT_MAX_TURN
   };
 }
 
+const WAV_READ_FRAMES = 65536;
 const WAV_STEP_FRAMES = 1 << 20;
+const MAX_WAV_HOURS = 12;
+const MAX_WAV_OUT_SAMPLES = MAX_WAV_HOURS * 3600 * SAMPLE_RATE;
+const MAX_RESAMPLE_FILTER_FLOATS = 4_000_000;
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 
 function readWavSample(view, at, bits, isFloat) {
   if (isFloat) {
@@ -110,12 +116,13 @@ function readWavSample(view, at, bits, isFloat) {
 }
 
 /**
- * Directly decode a complete 16 kHz uncompressed PCM or IEEE-float WAV buffer to
- * mono Float32Array using the exact same sample scaling and channel averaging as
- * packages/tooldrawer/src/core/audio.mjs. Returns null for non-WAV, non-16 kHz,
- * compressed, or incomplete WAV inputs so Web Audio decodeAudioData handles them.
+ * Directly decode a complete uncompressed PCM or IEEE-float WAV buffer at any
+ * sample rate into 16 kHz mono Float32Array using the exact same sample scaling,
+ * channel averaging, and streaming Blackman-windowed sinc resampler as
+ * packages/tooldrawer/src/core/audio.mjs. Returns null for non-WAV, compressed,
+ * or incomplete WAV inputs so Web Audio decodeAudioData handles them.
  */
-export async function decodeWav16k(buffer, signal) {
+export async function decodeWavTo16k(buffer, signal) {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 44) return null;
   const view = new DataView(buffer);
   if (view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645) return null; // RIFF, WAVE
@@ -147,7 +154,7 @@ export async function decodeWav16k(buffer, signal) {
     offset = start + length + (length & 1);
   }
 
-  if (!fmt || !data || fmt.sampleRate !== SAMPLE_RATE || fmt.channels < 1 || fmt.channels > 32) {
+  if (!fmt || !data || fmt.sampleRate < 1 || fmt.sampleRate > 768000 || fmt.channels < 1 || fmt.channels > 32) {
     return null;
   }
   const isPcm = fmt.encoding === 1 && (fmt.bits === 8 || fmt.bits === 16 || fmt.bits === 24 || fmt.bits === 32);
@@ -159,21 +166,117 @@ export async function decodeWav16k(buffer, signal) {
   const frames = Math.floor(data.bytes / frameBytes);
   if (!frames) return null;
 
-  const mono = new Float32Array(frames);
-  const { channels, bits } = fmt;
-  for (let f = 0; f < frames; f++) {
-    if (f && (f & (WAV_STEP_FRAMES - 1)) === 0) {
-      await nextTask();
-      signal?.throwIfAborted();
+  const { channels, bits, sampleRate: fromRate } = fmt;
+  if (fromRate === SAMPLE_RATE) {
+    if (frames > MAX_WAV_OUT_SAMPLES) {
+      throw Object.assign(
+        new Error(`This recording is longer than ${MAX_WAV_HOURS} hours.`),
+        { code: "too_large" },
+      );
     }
-    let sum = 0;
-    const base = data.start + f * frameBytes;
-    for (let c = 0; c < channels; c++) {
-      sum += readWavSample(view, base + c * sampleBytes, bits, isFloat);
+    const mono = new Float32Array(frames);
+    for (let f = 0; f < frames; f++) {
+      if (f && (f & (WAV_STEP_FRAMES - 1)) === 0) {
+        await nextTask();
+        signal?.throwIfAborted();
+      }
+      let sum = 0;
+      const base = data.start + f * frameBytes;
+      for (let c = 0; c < channels; c++) {
+        sum += readWavSample(view, base + c * sampleBytes, bits, isFloat);
+      }
+      mono[f] = Math.max(-1, Math.min(1, sum / channels));
     }
-    mono[f] = Math.max(-1, Math.min(1, sum / channels));
+    return mono;
   }
-  return mono;
+
+  const divisor = gcd(fromRate, SAMPLE_RATE);
+  const up = SAMPLE_RATE / divisor;
+  const down = fromRate / divisor;
+  const totalOut = Math.max(1, Math.round((frames * up) / down));
+  if (totalOut > MAX_WAV_OUT_SAMPLES) {
+    throw Object.assign(
+      new Error(`This recording is longer than ${MAX_WAV_HOURS} hours.`),
+      { code: "too_large" },
+    );
+  }
+
+  // Match packages/tooldrawer/src/core/audio.mjs windowed-sinc polyphase resampler
+  // block-by-block so peak scratch memory stays bounded regardless of duration.
+  const cutoff = 0.95 * Math.min(1, SAMPLE_RATE / fromRate);
+  const half = Math.ceil(32 / cutoff);
+  const taps = 2 * half;
+  const phases = Math.min(up, 1024);
+  if (taps * (phases + 1) > MAX_RESAMPLE_FILTER_FLOATS) return null;
+
+  const filters = new Array(phases + 1).fill(null);
+  const filterFor = (phase) => {
+    const filter = new Float32Array(taps);
+    let sum = 0;
+    for (let j = 0; j < taps; j++) {
+      const t = j - half + 1 - phase / phases;
+      const x = Math.PI * cutoff * t;
+      const w = (Math.PI * t) / half;
+      const window = Math.abs(t) < half ? 0.42 + 0.5 * Math.cos(w) + 0.08 * Math.cos(2 * w) : 0;
+      filter[j] = (x ? Math.sin(x) / x : 1) * window;
+      sum += filter[j];
+    }
+    return filter.map((v) => v / sum);
+  };
+
+  const out = new Float32Array(totalOut);
+  let held = new Float32Array(half);
+  let base = -half;
+  let read = 0;
+  let made = 0;
+
+  const convert = (block, last) => {
+    const input = new Float32Array(held.length + block.length + (last ? half + 1 : 0));
+    input.set(held);
+    input.set(block, held.length);
+    read += block.length;
+    const target = Math.max(1, Math.round((read * up) / down));
+    for (;;) {
+      const position = made * down;
+      const whole = Math.floor(position / up);
+      if (last ? made >= target : whole + half >= read) break;
+      const phase = Math.round(((position % up) * phases) / up);
+      const filter = (filters[phase] ??= filterFor(phase));
+      const start = whole - half + 1 - base;
+      let v = 0;
+      for (let j = 0; j < taps; j++) v += input[start + j] * filter[j];
+      out[made++] = v;
+    }
+    const keep = Math.floor((made * down) / up) - half + 1 - base;
+    held = input.slice(keep);
+    base += keep;
+  };
+
+  let lastYield = typeof performance !== "undefined" ? performance.now() : 0;
+  for (let done = 0; done < frames;) {
+    const count = Math.min(WAV_READ_FRAMES, frames - done);
+    const block = new Float32Array(count);
+    for (let f = 0; f < count; f++) {
+      let sum = 0;
+      const off = data.start + (done + f) * frameBytes;
+      for (let c = 0; c < channels; c++) {
+        sum += readWavSample(view, off + c * sampleBytes, bits, isFloat);
+      }
+      block[f] = Math.max(-1, Math.min(1, sum / channels));
+    }
+    convert(block, false);
+    done += count;
+    if (done < frames) {
+      const now = typeof performance !== "undefined" ? performance.now() : 0;
+      if (!lastYield || now - lastYield > 8) {
+        await nextTask();
+        signal?.throwIfAborted();
+        lastYield = typeof performance !== "undefined" ? performance.now() : 0;
+      }
+    }
+  }
+  if (read) convert(new Float32Array(0), true);
+  return out;
 }
 
 function createDecoderContext() {
@@ -192,9 +295,10 @@ function createDecoderContext() {
 
 /**
  * Decode an audio or video File into 16 kHz mono Float32Array PCM in-browser.
- * Reads 16 kHz PCM/float WAVs directly for exact parity with Node, and otherwise
- * decodes at 16 kHz via OfflineAudioContext (with mp4-audio ADTS fallback for MP4/MOV)
- * so inputs are never upsampled to the hardware sample rate and resampled back down.
+ * Reads uncompressed PCM/float WAVs directly (including windowed-sinc resampling
+ * matching Node CLI/MCP), and otherwise decodes at 16 kHz via OfflineAudioContext
+ * (with mp4-audio ADTS fallback for MP4/MOV) so inputs are never upsampled to the
+ * hardware sample rate and resampled back down.
  */
 export async function decodeMediaTo16k(file, signal) {
   signal?.throwIfAborted();
@@ -207,8 +311,11 @@ export async function decodeMediaTo16k(file, signal) {
   let buffer = await file.arrayBuffer();
   signal?.throwIfAborted();
 
-  const directWav = await decodeWav16k(buffer, signal);
-  if (directWav) return directWav;
+  const directWav = await decodeWavTo16k(buffer, signal);
+  if (directWav) {
+    buffer = null;
+    return directWav;
+  }
   signal?.throwIfAborted();
 
   const decoder = createDecoderContext();
