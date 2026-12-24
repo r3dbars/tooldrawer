@@ -151,6 +151,11 @@ const notesToSpeech = new RegExp([
 // Find Video Moments searches pictures, not the words people say.
 const spokenLookup = /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/;
 
+export function transcriptionFirst(phrase) {
+  return /\btranscribe\b(?: \w+){0,8} (?:and|then|with) (?:\w+ ){0,4}(?:label|labels|tag|identify|diari[sz]e)\b/.test(phrase)
+    && !/\b(?:not|never|don t|without) (?:\w+ ){0,2}transcribe\b/.test(phrase);
+}
+
 const speakerChange = /\b(?:speaker (?:changes?|switches|handoffs?)|(?:different|new|another|each) (?:person|speaker|voice) (?:starts?|begins?) (?:speaking|talking))\b/;
 export const speechSearch = phrase => spokenLookup.test(phrase) || speakerChange.test(phrase);
 
@@ -645,8 +650,11 @@ export function searchCatalog(query, scope, jobTerms) {
   const file = scored.find((r) => r.entry.id === "transcribe");
   if (other && file && plainCaptions(phrase)) other.score = Math.max(other.score, file.score + 1);
   else if (other && other.score < floor && captionsOrFile(phrase)) other.score = floor;
-  // When someone asks to transcribe AND label speakers, keep Speech to Text behind Identify Speakers.
-  if (file && file.score < floor && /\btranscri\w*\b/.test(phrase) && outcomeScore("identify-speakers", phrase) >= 46) file.score = floor;
+  // Keep both steps. If transcription is the leading action, get the words first.
+  if (file && /\btranscri\w*\b/.test(phrase) && outcomeScore("identify-speakers", phrase) >= 46) {
+    const speakers = scored.find(r => r.entry.id === "identify-speakers");
+    file.score = Math.max(file.score, speakers && transcriptionFirst(phrase) ? speakers.score + 1 : floor);
+  }
   const ranked = scored
     .filter((r) => r.score > 0 && r.score >= floor)
     // Requests often lead with the action and describe the input later.

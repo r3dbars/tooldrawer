@@ -95,3 +95,12 @@ test("taking music off existing narration is separation", () => {
     assert.equal(searchTools(query).liveMatches[0]?.id, "remove-music", query);
   }
 });
+
+test("transcription and speaker labels keep both jobs in the requested order", () => {
+  for (const query of ["Transcribe this interview and label each speaker", "Transcribe the recording with speaker labels"]) {
+    assert.deepEqual(searchTools(query).liveMatches.slice(0, 2).map(t => t.id), ["transcribe", "identify-speakers"], query);
+  }
+  for (const query of ["Label each speaker then transcribe the recording", "Do not transcribe this, just label each speaker"]) {
+    assert.equal(searchTools(query).liveMatches[0]?.id, "identify-speakers", query);
+  }
+});
