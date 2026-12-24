@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { identify } from "./compare.mjs";
 import { pack } from "./tdk.mjs";
-import { split } from "./sweep.mjs";
+import { split, lockSelection } from "./sweep.mjs";
 import { finish, metrics } from "./evaluate.mjs";
 import { select } from "./judge.mjs";
 
@@ -58,8 +58,23 @@ test("TDK1 crosses block boundaries with sparse and constant tensors", async () 
   await assert.rejects(pack(bytes, [[3,5],[7,4]]));
 });
 
-test("same calibration bytes cannot enter the evaluation set", () => {
-  assert.throws(() => split({ calibration: [import.meta.filename], fixtures: [import.meta.filename] }), /Repeated/);
+test("rejects reencoded confirmation overlap", async t => {
+  const { createRequire } = await import("node:module");
+  const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.json", import.meta.url))("sharp");
+  const dir = mkdtempSync(join(tmpdir(), "split-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const files = ["red", "blue", "red"].map((_, i) => join(dir, i + ".png"));
+  for (const [i,path] of files.entries()) {
+    await sharp({ create: { width: 20, height: 20, channels: 3, background: i === 1 ? "blue" : "red" } })
+      .png({ compressionLevel: i }).toFile(path);
+  }
+  await assert.rejects(split({ calibration: [files[0]], fixtures: [files[1]], confirmation: [files[2]] }), /Repeated pixels/);
+});
+
+test("sweep and direct builder require separate permission", async () => {
+  const { sweep } = await import("./sweep.mjs");
+  await assert.rejects(sweep({ sweep: true }), /opt-in/);
+  assert.match(spawnSync("python3", [join(import.meta.dirname, "build.py")], { encoding: "utf8" }).stderr, /opt-in/);
 });
 
 test("parity and correctness are separate", () => {
@@ -73,28 +88,43 @@ test("parity and correctness are separate", () => {
   assert.equal(lost.lostForegroundPixels,1);
 });
 
-test("no shortcut or altered PNG wins the exact shortlist", () => {
-  const row = (variant, downloadBytes, sha256) => ({ variant, downloadBytes, outputs: [{ sha256 }] });
-  const report = { baseline: row("baseline",80,"a"), deviceGates: {}, limitations: [],
-    candidates: [row("lazy",0,"a"),row("distilled",1,"b"),row("mixed",50,"a"),row("tdk",40,"a")] };
+test("100-byte baseline retains 65-byte Brotli ahead of altered 80-byte GPTQ with matching PNG", () => {
+  const outputs = [{ sha256: "same" }];
+  const br = { variant: "br6", kind: "transport", downloadBytes: 65, decodedSha256: "original" };
+  const changed = { variant: "gptq", downloadBytes: 80, sha256: "changed", outputs };
+  const report = { baseline: { downloadBytes: 100, sha256: "original", outputs },
+    deviceGates: {}, limitations: [], candidates: [br, changed] };
   finish(report);
-  assert.deepEqual(report.shortlist,["tdk","mixed"]);
-  assert.equal(report.status,"review");
+  assert.deepEqual(report.shortlist, ["br6"]);
+  assert.equal(changed.exactOutput, true);
+  assert.equal(changed.status, "review");
+  br.decodedSha256 = "wrong";
+  assert.throws(() => finish(report), /pin mismatch/);
 });
-
 
 test("target ranking rejects one boundary regression despite better mean quality", () => {
   const row = (variant, downloadBytes, edgeMae) => ({ variant, downloadBytes,
-    pairs: [{ iou: 1, mae: 0, edgeMae, probes: [] }] });
+    pairs: [{ newlyMissing: 0, newlyExtra: 0, iou: 1, mae: 0, edgeMae, probes: [] }] });
   assert.deepEqual(select([row("baseline",80,.02),row("mixed",50,.01),
     row("gptq",40,.03),row("lazy",0,0)]),["mixed"]);
 });
 
 test("target ranking never hides a lost expected detail", () => {
-  const pair = pass => ({ iou: .99, mae: .01, edgeMae: .01, probes: [{ pass }] });
+  const pair = pass => ({ newlyMissing: 0, newlyExtra: 0, iou: .99, mae: .01, edgeMae: .01, probes: [{ pass }] });
   const rows = [
     { variant: "baseline", downloadBytes: 40, pairs: [pair(true),pair(true)] },
     { variant: "mixed", downloadBytes: 30, pairs: [pair(true),pair(false)] },
   ];
   assert.deepEqual(select(rows), []);
+});
+
+test("confirmation cannot switch to the runner-up after selection", t => {
+  const dir = mkdtempSync(join(tmpdir(), "locked-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const researchShortlist = ["gptq", "mixed"];
+  const candidates = researchShortlist.map(variant => ({ variant, outputs: [{}], sha256: "model", packedSha256: "transfer" }));
+  const report = { candidates, groundTruth: { researchShortlist } };
+  assert.equal(lockSelection(report, dir).variant, "gptq");
+  researchShortlist.reverse();
+  assert.throws(() => lockSelection(report, dir), { code: "EEXIST" });
 });

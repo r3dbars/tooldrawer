@@ -8,13 +8,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { pack } from "./tdk.mjs";
-import { prove } from "./cutout.mjs";
+import { scoreMasks } from "./masks.mjs";
 
 const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.json", import.meta.url))("sharp");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const alpha = path => sharp(path).extractChannel(3).raw().toBuffer({ resolveWithObject: true });
 
-async function trial(dir, port, mode, raw, body, fixtures) {
+export async function trial(dir, port, mode, raw, body, fixtures) {
   mkdirSync(dir);
   const cache = join(dir, "cache");
   const requests = [];
@@ -43,20 +43,13 @@ async function trial(dir, port, mode, raw, body, fixtures) {
 export async function evaluate(input, report, dir, bodies) {
   report.build = JSON.parse(readFileSync(join(dir, "build.json")));
   const { fixtures, port } = input;
-  const bad = Buffer.from(bodies.raw);
-  bad[0] ^= 1;
-  const { brotliCompressSync, constants } = await import("node:zlib");
-  bodies.bad = brotliCompressSync(bad, { params: { [constants.BROTLI_PARAM_QUALITY]: 6 } });
-  const proof = await prove(dir, port, resolve(fixtures[0]), report.baseline.sha256, bodies, input.alphaChecks?.[0] ?? []);
-  report.runs = [proof];
-  report.fallback = "Baseline adapter corruption rejected, raw retry and offline verified. Variant fallback pending.";
-  report.candidates[0].downloadBytes = proof.gzip.downloadBytes;
-  report.candidates[1].downloadBytes = proof.br.downloadBytes;
+  const proof = report.runs[0];
   const run = (mode, raw, body) => trial(join(dir, mode), port, mode, raw, body, fixtures);
   Object.assign(report.baseline, await run("baseline", bodies.raw, bodies.gzip));
   assert.equal(report.baseline.outputs[0].sha256, proof.gzip.png);
   const refs = await Promise.all(report.baseline.outputs.map(o => alpha(o.path)));
   report.baseline.quality = await score(report.baseline, refs, input);
+  assert(!report.baseline.quality.failedProbes, "Baseline probe failed");
   for (const mode of ["quantized", "mixed", "gptq", "tdk", "pruned", "distilled", "lazy"]) {
     try {
       const raw = mode === "lazy" ? Buffer.alloc(0) :
@@ -77,27 +70,16 @@ export async function evaluate(input, report, dir, bodies) {
 
 export function metrics(ref, actual, width, checks) {
   assert.equal(actual.length, ref.length);
-  let union = 0, intersection = 0, error = 0, edges = 0, edgeError = 0, lost = 0;
-  for (let i = 0; i < ref.length; i++) {
-    const a = ref[i] >= 128, b = actual[i] >= 128;
-    if (a || b) union++;
-    if (a && b) intersection++;
-    if (a && !b) lost++;
-    const diff = Math.abs(ref[i] - actual[i]);
-    error += diff;
-    if ((i % width && a !== (ref[i-1] >= 128)) || (i >= width && a !== (ref[i-width] >= 128))) {
-      edges++;
-      edgeError += diff;
-    }
-  }
+  const image = data => ({ data, width, height: data.length / width });
+  const result = scoreMasks(image(ref), image(ref), image(actual)).candidate;
   const probes = checks.map(([x,y,target]) => {
     assert(Number.isInteger(x) && x >= 0 && x < width);
     assert(Number.isInteger(y) && y >= 0 && y < actual.length / width && [0,255].includes(target));
     const alpha = actual[y*width+x];
     return { x, y, target, alpha, pass: Math.abs(alpha-target) < 15 };
   });
-  return { iou: union ? intersection / union : 0, lostForegroundPixels: lost,
-    mae: error / (255 * actual.length), edgeMae: edges ? edgeError / (255 * edges) : null, probes };
+  return { iou: result.iou, lostForegroundPixels: result.missed,
+    mae: result.alphaMAE, edgeMae: result.edgeMAE, probes };
 }
 
 async function score(run, refs, input) {
@@ -115,18 +97,25 @@ async function score(run, refs, input) {
 }
 
 export function finish(report) {
-  const trials = report.candidates.filter(c => c.outputs);
   const teacher = report.baseline;
-  for (const c of trials) {
-    const parity = c.outputs.every((o,i) => o.sha256 === teacher.outputs[i].sha256);
-    c.exactOutput = parity;
+  assert(!teacher.quality?.failedProbes, "Baseline probe failed");
+  for (const c of report.candidates) {
+    if (c.status === "blocked") continue;
+    if (c.downloadBytes == null) continue;
     c.savedBytes = teacher.downloadBytes - c.downloadBytes;
-    c.status = c.variant === "lazy" ? "conditional" : parity ? "exact" : "review";
+    if (c.kind === "transport") {
+      assert(teacher.sha256 && c.decodedSha256 === teacher.sha256, "Decoded pin mismatch");
+      c.status = "exact";
+    } else if (c.outputs) {
+      c.exactOutput = c.outputs.length === teacher.outputs.length &&
+        c.outputs.every((o,i) => o.sha256 === teacher.outputs[i].sha256);
+      c.status = c.variant === "lazy" ? "conditional" : c.quality?.failedProbes ? "rejected" : "review";
+    }
   }
-  report.shortlist = trials.filter(c => c.status === "exact" && c.savedBytes > 0)
+  report.shortlist = report.candidates.filter(c => c.kind === "transport" && c.status === "exact" && c.savedBytes > 0)
     .sort((a,b) => a.downloadBytes-b.downloadBytes).map(c => c.variant);
   report.quality = "Paired alpha vs shipped CLI and expected probes. Human review pending.";
-  report.deviceGates["desktop-cpu"] = trials.length === 7 ? "pass" : "review";
+  report.deviceGates["desktop-cpu"] = "review";
   report.status = "review";
   report.next = "Inspect worst masks and repeat on independent representative data before promotion.";
   report.limitations.push("Research-only loopback payloads with process-local candidate pins. TDK decodes in an adapter. Lazy uses the flat artwork path only. First export is cold. Later exports reuse the session. No physical phone, browser or live proof.");

@@ -4,6 +4,9 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+if __name__ == "__main__" and sys.argv[1:2] != ["--allow-weight-changes"]:
+    sys.exit("Explicit weight opt-in required")
+
 import numpy as np
 import onnx
 import onnxruntime as ort
@@ -182,4 +185,4 @@ def build(source, dest, images):
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:])
+    build(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:])

@@ -6,13 +6,13 @@ import { readFile } from "node:fs/promises";
 
 const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.json", import.meta.url))("sharp");
 
-async function load(path, truth) {
+export async function load(path, truth) {
   const bytes = await readFile(path);
   const image = sharp(bytes, { limitInputPixels: 16_000_000 });
   const { format, width, height, channels, depth } = await image.metadata();
   assert(format === "png" && depth === "uchar", "Use 8-bit PNGs");
-  assert(truth ? channels === 1 : channels === 4, "Use grayscale truth and RGBA exports");
-  const data = await (truth ? image.greyscale() : image.extractChannel("alpha")).raw().toBuffer();
+  assert(channels === 4 || (truth && channels === 1), "Use grayscale truth and RGBA exports");
+  const data = await (channels === 1 ? image.greyscale() : image.extractChannel("alpha")).raw().toBuffer();
   assert.equal(data.length, width * height);
   return { width, height, data, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
@@ -21,6 +21,10 @@ export async function compareMasks(reference, baseline, candidate) {
   const truth = await load(reference, true);
   const base = await load(baseline, false);
   const trial = await load(candidate, false);
+  return scoreMasks(truth, base, trial);
+}
+
+export function scoreMasks(truth, base, trial) {
   const { width, height, data } = truth;
   for (const image of [base, trial]) assert.deepEqual([image.width, image.height], [width, height]);
   const edge = Buffer.alloc(data.length);
@@ -44,7 +48,7 @@ export async function compareMasks(reference, baseline, candidate) {
       } else if (alpha[i] >= 128) extra++;
     }
     return { iou: intersection / (intersection + missed + extra), missed, extra,
-      alphaMAE: total / data.length, edgeMAE: boundary / edgePixels };
+      alphaMAE: total / (255 * data.length), edgeMAE: boundary / (255 * edgePixels) };
   }
   const a = score(base.data), b = score(trial.data);
   let newlyMissing = 0, newlyExtra = 0;

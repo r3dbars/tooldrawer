@@ -52,13 +52,12 @@ async function compare(input, report, dir) {
     const decoded = decode(data);
     const decodeMs = performance.now() - start;
     assert.equal(hash(decoded), pin);
-    report.candidates.push({ variant, encodedBytes: data.length, decodeMs, exact: true, downloadBytes: null });
+    report.candidates.push({ variant, encodedBytes: data.length, decodeMs, kind: "transport", decodedSha256: hash(decoded), exact: true, downloadBytes: null });
   }
   const reference = asset?.compact?.bytes ?? asset?.gzip ?? size;
-  report.shortlist = report.candidates.filter(c => c.encodedBytes < reference).sort((a,b) => a.encodedBytes - b.encodedBytes).map(c => c.variant);
-  report.next = size < 5e6 ? "Check lazy loading and cache reuse first" :
-    /quantized|int8|q8/i.test(name) ? "Already appears quantized. Require held-out tests before reducing precision" :
-    "Inspect tensor dtypes before testing quantization";
+  report.fileShortlist = report.candidates.filter(c => c.encodedBytes < reference).sort((a,b) => a.encodedBytes - b.encodedBytes).map(c => c.variant);
+  report.shortlist = [];
+  report.next = "Verify unchanged model bytes, runtime costs and output on each requested device";
   report.recommendedVariant = "baseline";
   if (!(asset && repo === "onnx-community/ormbg-ONNX" && name === "onnx/model_quantized.onnx" &&
     input.task === "cutout" && input.devices.includes("desktop-cpu") && input.fixtures?.length && input.port)) {
@@ -70,14 +69,13 @@ async function compare(input, report, dir) {
     report.status = "review";
     return;
   }
-  if (input.sweep) {
-    const { sweep } = await import("./sweep.mjs");
-    return sweep(input, report, dir, file, { raw, gzip, br: brotli });
-  }
   const { prove } = await import("./cutout.mjs");
   const damaged = Buffer.from(raw);
+  damaged[0] ^= 1;
+  const early = br(damaged);
+  damaged[0] ^= 1;
   damaged[damaged.length - 1] ^= 1;
-  const bodies = { raw, gzip, br: brotli, bad: br(damaged) };
+  const bodies = { raw, gzip, br: brotli, early, late: br(damaged) };
   report.runs = [];
   for (const [i, fixture] of input.fixtures.entries()) {
     report.runs.push(await prove(mkdtempSync(join(dir, "case-")), input.port, resolve(fixture), pin, bodies, input.alphaChecks?.[i] ?? []));
@@ -91,7 +89,25 @@ async function compare(input, report, dir) {
   report.quality = { parity: "exact exported PNG and RGBA", alphaChecks: checked ? "pass" :
     report.runs.some(r => r.checks.some(c => !c.pass)) ? "fail" : "pending" };
   if (!checked) report.limitations.push("Review expected alpha on baseline and candidate before using the output");
-  report.fallback = "corrupt decoded payload rejected, raw retry verified";
+  report.fallback = "Early and late corruption recovered via raw retry. Poisoned cache repaired. Empty offline and wrong pin rejected.";
+  report.runtime = { additionalDownloadBytes: 0, decoder: "Installed Node HTTP stack", timing: "processMs includes startup through child exit" };
+  assert(report.quality.alphaChecks !== "fail", "Baseline alpha probe failed");
+  if (input.targets) {
+    const { judge } = await import("./judge.mjs");
+    report.baseline.outputs = report.runs.map(r => ({ path: r.gzip.outputPath, sha256: r.gzip.png }));
+    report.baseline.quality = { pairs: report.runs.map(r => ({
+      probes: r.checks.map(c => ({ ...c, target: c.expected })),
+    })) };
+    report.groundTruth = await judge(report, input.targets);
+  }
+  report.shortlist = report.candidates.filter(c => c.downloadBytes && c.downloadBytes < report.baseline.downloadBytes &&
+    c.decodedSha256 === pin).map(c => c.variant);
+  if (input.sweep === true) {
+    assert(input.allowWeightChanges === true, "Separate allowWeightChanges opt-in required");
+    assert(checked, "Supply baseline probes for each fixture");
+    const { sweep } = await import("./sweep.mjs");
+    return sweep(input, report, dir, file, bodies);
+  }
   report.deviceGates["desktop-cpu"] = "pass";
   report.limitations.push("Loopback HTTP body bytes, regenerated gzip and prototype br response at gzip URL. No browser, live mirror or physical phone proof. One latency and RSS sample per case.");
   report.status = checked && Object.values(report.deviceGates).every(g => g === "pass") ? "pass" : "review";
@@ -110,6 +126,7 @@ if (process.argv[1] === import.meta.filename) {
     await compare(input, report, dir);
   } catch (error) {
     report.status = "blocked";
+    report.shortlist = [];
     report.recommendedVariant = null;
     report.limitations.push(error.message);
     process.exitCode = 1;

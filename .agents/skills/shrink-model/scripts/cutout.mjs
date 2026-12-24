@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 
@@ -19,19 +19,26 @@ export async function prove(dir, port, fixture, pin, bodies, probes) {
   const server = createServer((req, res) => {
     const raw = req.url === "/raw";
     const key = raw ? "raw" : mode;
-    const body = bodies[key];
+    const body = bodies[["poison","wrongPin"].includes(key) ? "br" : key];
     if (!body) return res.writeHead(404).end();
     res.setHeader("Content-Length", body.length);
-    if (!raw) res.setHeader("Content-Encoding", mode === "bad" ? "br" : mode);
+    if (!raw) res.setHeader("Content-Encoding", mode === "gzip" ? "gzip" : "br");
     res.on("finish", () => requests.push({ key, bytes: body.length }));
     res.end(body);
   });
   await new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   const runs = {};
   try {
-    for (mode of ["gzip", "br", "warm", "bad"]) {
+    for (mode of ["gzip", "br", "warm", "freshOffline", "poison", "early", "late", "wrongPin"]) {
       const cache = join(dir, mode === "warm" ? "br" : mode);
+      if (mode === "poison") {
+        mkdirSync(cache);
+        const poison = Buffer.from(bodies.raw);
+        poison[0] ^= 1;
+        writeFileSync(join(cache, pin + ".bin"), poison);
+      }
       requests.length = 0;
+      const start = performance.now();
       const { stdout } = await promisify(execFile)(process.execPath,
         [import.meta.filename, mode, String(port), fixture, join(dir, mode + ".png"), pin], {
           timeout: 120000,
@@ -39,14 +46,24 @@ export async function prove(dir, port, fixture, pin, bodies, probes) {
             TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID() },
         });
       const result = JSON.parse(stdout);
-      assert.deepEqual(requests.map(r => r.key), mode === "warm" ? [] : mode === "bad" ? ["bad", "raw"] : [mode]);
+      result.processMs = performance.now() - start;
+      const offline = ["warm","freshOffline"].includes(mode);
+      const retry = ["early","late"].includes(mode);
+      assert.deepEqual(requests.map(r => r.key), offline ? [] : mode === "wrongPin" ? [mode,"raw","raw"] : retry ? [mode,"raw"] : [mode]);
+      runs[mode] = { ...result, requests: [...requests], downloadBytes: requests.reduce((n, r) => n + r.bytes, 0) };
+      if (mode === "freshOffline" || mode === "wrongPin") {
+        assert(result.rejected);
+        assert(!existsSync(join(dir, mode + ".png")));
+        assert(!existsSync(cache) || !readdirSync(cache).some(name => /\.(part|bin)$/.test(name)));
+        continue;
+      }
       const saved = readFileSync(join(cache, pin + ".bin"));
-      assert.equal(createHash("sha256").update(saved).digest("hex"), pin);
+      runs[mode].decodedSha256 = createHash("sha256").update(saved).digest("hex");
+      assert.equal(runs[mode].decodedSha256, pin);
       assert(!readdirSync(cache).some(name => name.endsWith(".part")));
       assert.equal(result.cached, mode === "warm");
       assert.equal(result.pixels, runs.gzip?.pixels ?? result.pixels);
       assert.equal(result.png, runs.gzip?.png ?? result.png);
-      runs[mode] = { ...result, requests: [...requests], downloadBytes: requests.reduce((n, r) => n + r.bytes, 0) };
     }
     // Pixel equality makes one set of expected-alpha checks sufficient.
     const { data, info } = await sharp(runs.gzip.outputPath).raw().toBuffer({ resolveWithObject: true });
@@ -65,15 +82,33 @@ export async function prove(dir, port, fixture, pin, bodies, probes) {
 
 if (process.argv[1] === import.meta.filename) {
   const [, , mode, port, inputPath, outputPath, pin] = process.argv;
+  const offline = ["warm","freshOffline"].includes(mode);
+  let attempts = 0;
+  let digest = pin;
+  if (mode === "wrongPin") {
+    const { default: manifest } = await import(new URL("src/shared/model-files.json", pkg), { with: { type: "json" } });
+    digest = "0".repeat(64);
+    manifest["ormbg-ONNX"].files["onnx/model_quantized.onnx"].sha256 = digest;
+  }
   const localFetch = globalThis.fetch;
   globalThis.fetch = (url, init) => {
-    const base = "https://models.tooldrawer.app/v1/" + pin + ".bin";
-    assert([base, base + ".gz"].includes(url) && mode !== "warm");
-    return localFetch("http://127.0.0.1:" + port + (url === base ? "/raw" : "/encoded"), init);
+    attempts++;
+    const base = "https://models.tooldrawer.app/v1/" + digest + ".bin";
+    const origin = mode === "wrongPin" && url.startsWith("https://huggingface.co/onnx-community/ormbg-ONNX/resolve/");
+    assert((origin || [base, base + ".gz"].includes(url)) && !offline);
+    return localFetch("http://127.0.0.1:" + port + (origin || url === base ? "/raw" : "/encoded"), init);
   };
   const { cutout } = await import(new URL("src/tools/cutout.mjs", pkg));
   const start = performance.now();
-  const result = await cutout({ inputPath, outputPath, offline: mode === "warm" });
+  const work = cutout({ inputPath, outputPath, offline });
+  if (mode === "freshOffline" || mode === "wrongPin") {
+    await assert.rejects(work, offline ? /offline mode/ : /integrity check/);
+    assert.equal(attempts, offline ? 0 : 3);
+    console.log(JSON.stringify({ rejected: true, attempts }));
+    process.exit(0);
+  }
+  const result = await work;
+  if (offline) assert.equal(attempts, 0);
   const latencyMs = performance.now() - start;
   const peakMemoryBytes = process.resourceUsage().maxRSS * 1024;
   const { data, info } = await sharp(outputPath).raw().toBuffer({ resolveWithObject: true });
