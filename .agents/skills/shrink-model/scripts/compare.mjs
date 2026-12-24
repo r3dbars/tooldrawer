@@ -62,9 +62,17 @@ async function compare(input, report, dir) {
   report.recommendedVariant = "baseline";
   if (!(asset && repo === "onnx-community/ormbg-ONNX" && name === "onnx/model_quantized.onnx" &&
     input.task === "cutout" && input.devices.includes("desktop-cpu") && input.fixtures?.length && input.port)) {
+    if (input.sweep) {
+      report.pending = ["quantized", "mixed", "gptq", "tdk", "pruned", "distilled", "lazy", "cache"];
+      report.limitations.push("Full sweep requires pinned OR-MBG Q8, task cutout, desktop-cpu, fixtures and a port");
+    }
     report.limitations.push("File screening only. App transfer, quality, fallback and devices pending");
     report.status = "review";
     return;
+  }
+  if (input.sweep) {
+    const { sweep } = await import("./sweep.mjs");
+    return sweep(input, report, dir, file, { raw, gzip, br: brotli });
   }
   const { prove } = await import("./cutout.mjs");
   const damaged = Buffer.from(raw);
@@ -101,6 +109,8 @@ if (process.argv[1] === import.meta.filename) {
     report.task = input.task;
     await compare(input, report, dir);
   } catch (error) {
+    report.status = "blocked";
+    report.recommendedVariant = null;
     report.limitations.push(error.message);
     process.exitCode = 1;
   }
