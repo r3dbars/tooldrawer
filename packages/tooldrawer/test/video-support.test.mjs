@@ -32,6 +32,11 @@ test("asks installed Chrome, with an empty profile and no network, then closes i
   assert.equal(seen.closed, 1);
 });
 
+test("cache preparation can use FFmpeg without a caption canvas for editing", async () => {
+  const checkNative = async () => ({ ffprobe: true, h264: true, aac: true, captions: false });
+  assert.deepEqual(await checkVideoSupport({ tool: "edit-video", checkNative }), { chrome: "skipped", error: null });
+});
+
 test("names the missing encoder, whatever the system", async () => {
   for (const [found, says] of [[{ h264: true, aac: false }, /AAC sound/], [{ h264: false, aac: true }, /H\.264 video/]]) {
     const { seen, chromium } = browser({ found });

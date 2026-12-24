@@ -198,6 +198,17 @@ describe("doctor checks", () => {
     assert.doesNotMatch(JSON.stringify(report), /home\/example/);
   });
 
+  it("recommends only the usable FFmpeg fallback when Chrome lacks MP4", async () => {
+    const report = await runDoctor(options({
+      offline: true, findAsset: async () => null,
+      checkVideo: async () => ({ chrome: "no_mp4", error: unsupportedError("No AAC encoder.", "Try a Mac.") }),
+      checkNative: async () => ({ ffprobe: true, h264: true, aac: true, captions: false }),
+    }));
+    const advice = name => report.problems.find(p => p.check === "models" && p.message.startsWith(name)).hint;
+    assert.match(advice("edit-video"), /cache prepare edit-video/);
+    assert.doesNotMatch(advice("add-captions"), /cache prepare/);
+  });
+
   it("suggests preparing Reframe alone on a browser that can copy AAC but cannot make it", async () => {
     const checkVideo = async () => ({ chrome: "no_mp4", canReframeAac: true, error: unsupportedError("No AAC encoder.", "Try a Mac.") });
     const report = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null, reframeStatus: reframeStatus(false) }));

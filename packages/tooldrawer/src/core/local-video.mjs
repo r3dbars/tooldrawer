@@ -21,7 +21,7 @@ const failed = () => new ToolError("Local video processing failed.", {
 async function analyze(pcm, wordsOnly, offline, signal, tell) {
   // Prepare outside the worker so network and cache policy stay in the CLI.
   for (const [key, name] of wordsOnly ? CAPTION_FILES : VIDEO_FILES) {
-    await fetchVideoFile(key, name, { offline, signal });
+    await fetchVideoFile(key, name, { offline, signal, tool: wordsOnly ? "add-captions" : "edit-video" });
   }
   signal.throwIfAborted();
   const worker = new Worker(new URL("./video-worker.mjs", import.meta.url), { workerData: { pcm, wordsOnly } });
