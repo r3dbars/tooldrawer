@@ -472,3 +472,62 @@ test("one fresh metric cannot refresh an old green score and future receipts can
   assert.equal(report.checks.find(c => c.id === "score:qa-required").status, "stale");
   assert.equal(report.checks.find(c => c.id === "proof:field-regression").status, "stale");
 });
+
+test("saved package receipts cover only the exact deliberate omissions in one fresh clean run", async () => {
+  const { fromLocalPackage } = await import("../scripts/loop/collect.mjs");
+  const pass = (phase, name) => ({ phase, name, status: "pass" });
+  const skip = (phase, name) => ({ phase, name, status: "skip", reason: "--skip-models" });
+  const models = ["cache prepare speak (two processes at once)", "every cached file matches its SHA-256"];
+  const receipt = quick => ({
+    git: { commit: HEAD, dirty: false }, result: "pass", finishedAt: quick ? FRESH_AT : MID_AT,
+    environment: { platform: "darwin", arch: "arm64", node: "v24.0.0", ci: false,
+      cpuModel: "test", cpus: 4, memoryGb: 16, osRelease: "27.0.0" },
+    package: { name: "tooldrawer", version: "1.0.0", tarballSha256: "1".repeat(64) },
+    options: { "skip-models": quick },
+    perf: [{ key: "cli.help", value: 50, budget: 1000 }],
+    ...(quick && { omittedModels: models }),
+    checks: [pass("pack", "npm pack"), ...quick ? [
+      skip("models", "model downloads"), skip("tools", "speak CLI scenario"), skip("mcp", "speak MCP scenario"),
+    ] : [
+      ...models.map(name => pass("models", name)), pass("tools", "speak CLI output is correct"),
+      pass("mcp", "speak MCP output is correct"),
+    ]],
+  });
+  const read = r => fromLocalPackage(JSON.parse(JSON.stringify(r)), { git: r.git ?? { commit: HEAD, dirty: false } });
+  const evaluate = async (edit = () => {}, changeRows = () => {}) => {
+    const q = receipt(true), f = receipt(false);
+    edit(q, f);
+    const quick = read(q), full = read(f);
+    changeRows(quick, full);
+    const base = read(receipt(true)).map(r => ({ ...r, commit: BASE }));
+    const report = await assess({ byCommit: { [BASE]: base, [HEAD]: [...quick, ...full] } });
+    return report.checks.find(c => c.id === "score:local-package");
+  };
+  const ok = await evaluate();
+  assert.equal(ok.status, "passed", ok.detail);
+  assert.equal(ok.covered_steps, 3);
+  assert.equal(ok.skipped_steps, 0);
+  for (const edit of [
+    (q, f) => delete f.git,
+    (q, f) => f.git.dirty = true,
+    (q, f) => f.git.commit = OTHER,
+    (q, f) => f.finishedAt = STALE_AT,
+    (q, f) => f.package.tarballSha256 = "2".repeat(64),
+    (q, f) => f.package.version = "2.0.0",
+    (q, f) => f.environment.cpuModel = "other",
+    (q, f) => f.checks.splice(2, 1),
+    (q, f) => f.checks[3].name = "other CLI output is correct",
+    (q, f) => f.checks[4] = f.checks[3],
+    q => q.checks[2].reason = "missing encoder",
+    q => delete q.omittedModels,
+  ]) assert.equal((await evaluate(edit)).status, "skipped", String(edit));
+  assert.equal((await evaluate((q, f) => f.checks[1].status = "skip")).skipped_steps, 4);
+  assert.equal((await evaluate((q, f) => { f.result = "fail"; f.checks[1].status = "fail"; })).status, "failed");
+  assert.equal((await evaluate(q => q.perf[0].value = 1500)).status, "failed");
+  assert.equal((await evaluate(undefined, (q, f) => f.pop())).status, "skipped");
+  assert.equal((await evaluate(undefined, (q, f) => f[0].env.arch = "other")).status, "skipped");
+  assert.equal((await evaluate(undefined, q => q.pop())).status, "failed");
+  assert.notEqual((await evaluate(undefined, (q, f) => f.push({ ...f[0], at: FRESH_AT }))).status, "passed");
+  assert.equal((await evaluate(undefined, (q, f) => f.push({ ...f[0], at: "2026-12-22T12:00:00Z" }))).status, "skipped");
+  assert.throws(() => fromLocalPackage(receipt(false), { git: { commit: OTHER, dirty: false } }), /commit mismatch/);
+});
