@@ -11,13 +11,13 @@ import { PARITY_CASES, SECOND_CASES, VARIANTS, VOICE_SCRIPT, SAME_RUNTIME, pairs
 import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { checkDefaultExport, compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
+import { canonicalJson, checkDefaultExport, compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
 import { buildInputs } from "../scripts/parity/inputs.mjs";
 import { checkDefault, checkPhotoPair, fingerprint, photosPass } from "../scripts/parity/photos.mjs";
 import upscaleReference from "../scripts/parity/upscale-reference.json" with { type: "json" };
 import { recordEnv, sameEncoderInput, watchEncoder } from "../scripts/parity/encoder.mjs";
-import { CLOCK, cropOf, editSpans, framingProblems, reframeReportProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
-import { runPackage } from "../scripts/parity/package.mjs";
+import { CLOCK, cropOf, editSpans, findMomentsProblems, framingProblems, identifySpeakersProblems, reframeReportProblems, removeMusicProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
+import { assertPathInside, runPackage, validateCliArgs, validateMcpCall } from "../scripts/parity/package.mjs";
 import { sampleTrack } from "../src/tools/edit-video/sample.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { GATES } from "../scripts/loop/gate-scores.mjs";
@@ -533,4 +533,140 @@ test("a transcript's words are compared, not the website's start times", async (
   const web = "[00:00] The boat leaves at noon.\n\n[00:24] It is back [by] nine.\n";
   assert.equal((await compareCase(c, results({ "web.txt": web, "cli.txt": "The boat leaves at noon. It is back [by] nine." }))).pairs[0].match, 1);
   assert.equal((await compareCase(c, results({ "web.txt": web, "cli.txt": "The boat leaves at noon. It is back by nine." }))).pairs[0].match, 0);
+});
+
+test("every package parity case builds valid CLI and MCP arguments whose explicit outputs stay inside the parity dir", () => {
+  const ext = { wav: ".wav", png: ".png", text: ".txt", json: ".json", video: ".mp4" };
+  const dir = tmp();
+  for (const c of Object.values(VARIANTS).flatMap(Object.values)) {
+    const input = c.input.file ? join(dir, c.input.file) : null;
+    if (c.surfaces.includes("cli")) {
+      const out = c.output === "text" ? undefined : join(dir, "cli" + ext[c.output]);
+      assert.doesNotThrow(() => validateCliArgs(c.cli({ input, out }), dir), `${c.id} cli`);
+    }
+    if (c.surfaces.includes("local-mcp")) {
+      const out = c.output === "text" ? undefined : join(dir, "local-mcp" + ext[c.output]);
+      assert.doesNotThrow(() => validateMcpCall(c.mcp({ input, out }), dir), `${c.id} local-mcp`);
+    }
+  }
+  assert.throws(() => validateCliArgs(["find-moments", "/in/a.mp4", "-o", undefined], dir), /Invalid CLI args/);
+  assert.throws(() => validateCliArgs(["find-moments", "/in/a.mp4", "-o", "undefined.json"], dir), /outside parity dir/);
+  assert.throws(() => validateMcpCall(["identify_speakers", { inputPath: "/in/a.wav", outputPath: undefined }], dir), /Undefined MCP arg/);
+  assert.throws(() => validateMcpCall(["identify_speakers", { inputPath: "/in/a.wav", outputPath: "/tmp/outside.json" }], dir), /outside parity dir/);
+  assert.throws(() => assertPathInside(dir, join(dir, "../escape.json"), "test"), /outside parity dir/);
+});
+
+test("runPackage writes JSON outputs inside the parity dir and refuses a reported path outside it", async () => {
+  const dir = tmp(), inputs = "/in", out = join(dir, "local-mcp.json");
+  const payload = JSON.stringify({
+    durationSec: 4.7, speakerCount: 1, transcriptAligned: false,
+    speakers: [{ id: "speaker_1", label: "Speaker 1", speakingSec: 2, share: 1, turnCount: 1, sampleStartSec: 0.2, sampleEndSec: 2.2 }],
+    turns: [{ id: "turn_1", speakerId: "speaker_1", speaker: "Speaker 1", start: 0.2, end: 2.2, durationSec: 2, overlap: false }],
+  });
+  const mcp = { call: async (_name, args) => { writeFileSync(args.outputPath, payload); return { tool: "identify-speakers", path: args.outputPath, bytes: Buffer.byteLength(payload), sha256: sha256(Buffer.from(payload)) }; } };
+  const ok = await runPackage(PARITY_CASES["identify-speakers"], "local-mcp", { inputs, dir, mcp });
+  assert.deepEqual([ok.file, ok.problems], [out, []]);
+  const escaped = { call: async () => ({ tool: "identify-speakers", path: join(dir, "../undefined.json") }) };
+  await assert.rejects(runPackage(PARITY_CASES["identify-speakers"], "local-mcp", { inputs, dir, mcp: escaped }), /outside parity dir/);
+});
+
+test("compare: structured JSON results for find-moments and identify-speakers enforce exact semantic parity", async () => {
+  const fmWeb = {
+    tool: "find-moments", source: "find-moments.mp4", mode: "highlights", durationSec: 9, sampledFrames: 9,
+    moments: [{ rank: 1, start: 4.5, end: 8.5, peakSec: 6.5, score: 1.407, confidence: "high", reason: "Scene shift" }],
+    chapters: "0:04 Scene shift",
+  };
+  const fmCli = {
+    tool: "find-moments", inputPath: "/in/find-moments.mp4", outputPath: "/out/cli.json", mode: "highlights", query: null,
+    durationSec: 9, fps: 1, sampledFrames: 9, matchCount: 1, topScore: 1.407,
+    moments: [{ rank: 1, start: 4.5, end: 8.5, peakSec: 6.5, score: 1.407, confidence: "high", reason: "Scene shift" }],
+    exportedClips: [], thumbnails: [], indexCached: false, chapters: "0:04 Scene shift",
+  };
+  const fmMcp = { ...fmCli, outputPath: "/out/local-mcp.json" };
+  const fmDiff = { ...fmCli, moments: [{ ...fmCli.moments[0], score: 1.244, confidence: "medium" }] };
+  assert.deepEqual(canonicalJson("find-moments", fmWeb), canonicalJson("find-moments", fmCli));
+  const fmOk = await compareCase({ tool: "find-moments", surfaces: ["web", "cli", "local-mcp"] }, results({
+    "web.json": JSON.stringify(fmWeb), "cli.json": JSON.stringify(fmCli), "local-mcp.json": JSON.stringify(fmMcp),
+  }));
+  assert.deepEqual(fmOk.pairs.map(p => p.match), [1, 1, 1]);
+  const fmBad = await compareCase({ tool: "find-moments", surfaces: ["web", "cli"] }, results({
+    "web.json": JSON.stringify(fmWeb), "cli.json": JSON.stringify(fmDiff),
+  }));
+  assert.equal(fmBad.pairs[0].match, 0);
+  assert.equal(fmBad.pairs[0].fields.score_diff, 0.163);
+  assert.deepEqual(fmBad.pairs[0].failing.sort(), ["json_equal", "score_diff"]);
+
+  const isWeb = {
+    durationSec: 4.735, speakerCount: 1, transcriptAligned: false,
+    speakers: [{ id: "speaker_1", label: "Speaker 1", speakingSec: 2.96, share: 1, turnCount: 2, sampleStartSec: 0.29, sampleEndSec: 2.08 }],
+    turns: [
+      { id: "turn_1", speakerId: "speaker_1", speaker: "Speaker 1", start: 0.29, end: 2.08, durationSec: 1.79, overlap: false },
+      { id: "turn_2", speakerId: "speaker_1", speaker: "Speaker 1", start: 2.96, end: 4.13, durationSec: 1.17, overlap: false },
+    ],
+  };
+  const isCli = {
+    ...isWeb,
+    speakers: [{ ...isWeb.speakers[0], speakingSec: 2.95 }],
+    turns: [isWeb.turns[0], { ...isWeb.turns[1], start: 2.97, durationSec: 1.16 }],
+  };
+  const isBad = await compareCase({ tool: "identify-speakers", surfaces: ["web", "cli"] }, results({
+    "web.json": JSON.stringify(isWeb), "cli.json": JSON.stringify(isCli),
+  }));
+  assert.equal(isBad.pairs[0].match, 0);
+  assert.equal(isBad.pairs[0].fields.timing_diff_ms, 10);
+  assert.deepEqual(isBad.pairs[0].failing.sort(), ["json_equal", "timing_diff_ms"]);
+
+  // Corrupt JSON is a missing result, never a match, and valid score records emit cleanly.
+  const corrupt = await compareCase({ tool: "identify-speakers", surfaces: ["web", "cli"] }, results({
+    "web.json": "{bad", "cli.json": JSON.stringify(isCli),
+  }));
+  assert.deepEqual(corrupt.pairs[0].missing, ["web"]);
+  assert.equal(corrupt.pairs[0].match, null);
+  const records = parityScores({ cases: [fmOk, fmBad, isBad] }, { git });
+  assert.ok(records.some(r => r.check === "parity.find-moments" && r.metric === "web:cli.score_diff"));
+  assert.ok(records.some(r => r.check === "parity.identify-speakers" && r.metric === "web:cli.timing_diff_ms"));
+});
+
+test("compare: stereo WAV duration_diff_ms divides by channels as well as sample rate", async () => {
+  const { encodeStereoWav } = await import("../src/tools/remove-music/core.js");
+  const wav = frames => Buffer.from(encodeStereoWav(new Float32Array(frames).fill(0.1), new Float32Array(frames).fill(0.1), 44100));
+  const diff = await fieldDiff(
+    { type: "wav", sha: "a", bytes: wav(44100) },
+    { type: "wav", sha: "b", bytes: wav(44101) },
+  );
+  assert.equal(diff.rate_equal, 1);
+  assert.ok(Math.abs(diff.duration_diff_ms - 1000 / 44100) < 1e-9);
+});
+
+test("output validators for find-moments, identify-speakers and remove-music catch broken files and bad receipts", async () => {
+  const { encodeStereoWav } = await import("../src/tools/remove-music/core.js");
+  const dir = tmp();
+
+  const fmFile = join(dir, "fm.json");
+  const fmBytes = Buffer.from(JSON.stringify({
+    tool: "find-moments", mode: "highlights", durationSec: 9, sampledFrames: 9,
+    moments: [{ rank: 1, start: 4.5, end: 8.5, peakSec: 6.5, score: 1.2, confidence: "medium", reason: "Scene shift" }],
+  }));
+  writeFileSync(fmFile, fmBytes);
+  assert.deepEqual(await findMomentsProblems(fmFile, { tool: "find-moments", bytes: fmBytes.length, sha256: sha256(fmBytes), indexCached: false }), []);
+  assert.ok((await findMomentsProblems(fmFile, { tool: "find-moments", bytes: 1, sha256: "0", indexCached: true })).length >= 3);
+
+  const isFile = join(dir, "is.json");
+  const isBytes = Buffer.from(JSON.stringify({
+    durationSec: 4.7, speakerCount: 1,
+    speakers: [{ id: "speaker_1", label: "Speaker 1" }],
+    turns: [{ id: "turn_1", speakerId: "speaker_1", start: 0.2, end: 2.0 }],
+  }));
+  writeFileSync(isFile, isBytes);
+  assert.deepEqual(await identifySpeakersProblems(isFile, { tool: "identify-speakers", bytes: isBytes.length, sha256: sha256(isBytes) }), []);
+  writeFileSync(isFile, JSON.stringify({ durationSec: 4.7, speakerCount: 2, speakers: [{ id: "speaker_1" }], turns: [] }));
+  assert.ok((await identifySpeakersProblems(isFile)).length >= 2);
+
+  const rmFile = join(dir, "rm.wav");
+  const l = Float32Array.from({ length: 88200 }, (_, i) => 0.2 * Math.sin(i / 20));
+  const rmBytes = Buffer.from(encodeStereoWav(l, l, 44100));
+  writeFileSync(rmFile, rmBytes);
+  assert.deepEqual(await removeMusicProblems(rmFile, { tool: "remove-music", bytes: rmBytes.length, sha256: sha256(rmBytes), sampleRate: 44100, channels: 2 }), []);
+  writeFileSync(rmFile, Buffer.from(encodeStereoWav(new Float32Array(88200), new Float32Array(88200), 44100)));
+  assert.match((await removeMusicProblems(rmFile)).join("; "), /silent/);
 });
