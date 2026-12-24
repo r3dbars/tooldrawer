@@ -87,6 +87,10 @@ export const needs = {
   },
 };
 
+export function registerNeed(id, entry) {
+  needs[id] = entry;
+}
+
 export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
   let preparation, heldSpeech;

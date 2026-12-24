@@ -1,9 +1,10 @@
-import { websiteApps } from "../website.js";
+import { websiteApps, websiteIntros } from "../website.js";
 import { inEdition } from "../edition.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "./drawers.js";
 import { categoriesFor, toolMatchesCategory } from "./categories.js";
 // Split website builds swap this import for registry-mounts-lazy.js.
 import { mountFor, loadTool } from "./registry-mounts.js";
+import { loadNeed } from "./registry-site-needs.js";
 
 /**
  * ToolDrawer tool registry.
@@ -97,3 +98,25 @@ export { categoriesFor };
 
 /** No-op in single-file chat builds; split website builds lazy-load tool modules. */
 export { loadTool };
+
+export function ensureCatalog() {
+  return Promise.resolve();
+}
+
+export function catalogReady() {
+  return true;
+}
+
+export function startingToolsCount() {
+  return startingTools.length;
+}
+
+export function isWebsiteApp(id) {
+  return typeof __SITE_BUILD__ !== "undefined" && Object.hasOwn(websiteApps, id);
+}
+
+export function websiteIntroFor(id) {
+  return typeof __SITE_BUILD__ !== "undefined" ? websiteIntros[id] : undefined;
+}
+
+export { loadNeed };

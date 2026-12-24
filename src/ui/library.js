@@ -8,7 +8,7 @@ import { el, button } from "../tools/controls.js";
 import { assetBase } from "../tools/asset-base.js";
 import { directoryBuild } from "../edition.js";
 import { chatRow } from "./chat-limits.js";
-import { websiteIcon } from "../website.js";
+import { websiteIcon } from "../website-art.js";
 import { listRecent as list, writeRecent as write, remember } from "./recent-tools.js";
 export { remember };
 

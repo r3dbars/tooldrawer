@@ -6,7 +6,7 @@ import { watchCapabilities } from "../telemetry/capabilities.js";
 import { searchPageTool } from "../search-paths.js";
 import { tryChunkReload, clearChunkReloadGuard } from "./chunk-recovery.js";
 import { directoryBuild } from "../edition.js";
-import { TOOL_REGISTRY, toolById, toolByPath, loadTool } from "../tools/registry.js";
+import { TOOL_REGISTRY, toolById, toolByPath, loadTool, ensureCatalog, catalogReady } from "../tools/registry.js";
 import { setupTapeKeys } from "./tape-keys.js";
 import { closest } from "./closest.js";
 import { tick, setupSound } from "./sfx.js";
@@ -163,21 +163,41 @@ function setupStandalone(installAddDialog) {
   document.getElementById("tool-guide")?.addEventListener("click", event => {
     if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = closest(event.target, "a[href]");
-    const tool = link?.origin === location.origin && toolByPath(link.pathname);
-    if (!tool) return;
-    event.preventDefault();
-    control("app.guide_link", { tool: tool.id });
-    if (!keepsRecording(tool.id)) setActiveTab(tool.id);
-    window.scrollTo(0, 0);
-    switchBtn.focus({ preventScroll: true });
+    if (!link || link.origin !== location.origin || link.target) return;
+    const open = (tool) => {
+      control("app.guide_link", { tool: tool.id });
+      if (!keepsRecording(tool.id)) setActiveTab(tool.id);
+      window.scrollTo(0, 0);
+      switchBtn.focus({ preventScroll: true });
+    };
+    const tool = toolByPath(link.pathname);
+    if (tool) {
+      event.preventDefault();
+      return open(tool);
+    }
+    if (!catalogReady() && /^\/[a-z0-9-]+$/.test(link.pathname)) {
+      event.preventDefault();
+      ensureCatalog().then(() => {
+        const loaded = toolByPath(link.pathname);
+        if (loaded) open(loaded);
+        else location.assign(link.href);
+      }, () => location.assign(link.href));
+    }
   });
   window.addEventListener("popstate", () => {
-    const id = initialTab().id;
-    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
-    if (state.modalOpen) addDialog?.close();
-    if (keepsRecording(id)) return syncUrl(state.activeTab); // Back stays on this tool, so its address does too.
-    if (id !== state.activeTab) setActiveTab(id, false, { updateUrl: false });
-    syncTitle(id);
+    const go = () => {
+      const id = initialTab().id;
+      if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+      if (state.modalOpen) addDialog?.close();
+      if (keepsRecording(id)) return syncUrl(state.activeTab); // Back stays on this tool, so its address does too.
+      if (id !== state.activeTab) setActiveTab(id, false, { updateUrl: false });
+      syncTitle(id);
+    };
+    if (!catalogReady() && !toolByPath(location.pathname) && !toolById(searchPageTool(location.pathname))) {
+      ensureCatalog().then(go, () => location.reload());
+      return;
+    }
+    go();
   });
 
   if (toolByPath(window.location.pathname) || searchPageTool(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
@@ -227,6 +247,12 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
     parent.addEventListener("error", e => {
       if (e.target instanceof HTMLImageElement) e.target.hidden = true;
     }, true);
+  }
+  if (!embedded && !catalogReady()) {
+    const q = new URLSearchParams(window.location.search).get("tab");
+    const needFull = (q && !toolById(q)) ||
+      (!toolByPath(location.pathname) && !toolById(searchPageTool(location.pathname)));
+    if (needFull) await ensureCatalog().catch(err => reportError("network", err, { err_site: "lazy_chunk" }));
   }
   const tabHint = embedded && new URLSearchParams(location.search).get("tab");
   const hinted = tabHint && toolById(tabHint);

@@ -2,7 +2,7 @@ import { loadModel, showModelNote, refreshModelNote, stopModelDownloads } from "
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
-import { websiteApps, websiteArt, websiteIntros } from "../website.js";
+import { websiteArt } from "../website-art.js";
 import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
 import { reportHostError as hostFailed } from "./host-error.js";
 import { legacyCopy } from "./legacy-copy.js";
@@ -14,7 +14,7 @@ import { getLibrary, loadLibrary } from "./app-extras.js";
 import { chatRow } from "./chat-limits.js";
 import { canCompile, diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
-import { TOOL_REGISTRY, startingTools, toolById, loadTool } from "../tools/registry.js";
+import { TOOL_REGISTRY, toolById, loadTool, catalogReady, startingToolsCount, isWebsiteApp, websiteIntroFor } from "../tools/registry.js";
 import { browserLink } from "../tools/controls.js";
 import { ownedBuckets } from "../tools/model-storage.js";
 import { tick } from "./sfx.js";
@@ -47,7 +47,7 @@ const cacheInfoEl = document.getElementById("cacheInfo");
 export const state = {
   connected: false,
   standalone: false,
-  activeTab: TOOL_REGISTRY[0].id,
+  activeTab: TOOL_REGISTRY[0]?.id || "voice",
   mountedTools: new Map(),
   nudged: false,
   modalOpen: false,
@@ -253,13 +253,13 @@ export function withToolCode(id, use, stage = "network") {
 export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (tabId === "home") return showLibrary();
   const def = toolById(tabId);
-  if (!def) return;
-  if (!def.mount && !state.mountedTools.has(tabId)) {
+  if (!def && catalogReady()) return;
+  if ((!def || !def.mount) && !state.mountedTools.has(tabId)) {
     const target = (state.pendingTab = tabId);
     loadTool(tabId).then(() => {
       if (state.pendingTab === target) {
         state.pendingTab = null;
-        setActiveTab(tabId, playSound, { updateUrl });
+        if (toolById(tabId)) setActiveTab(tabId, playSound, { updateUrl });
       }
     }).catch((err) => {
       if (state.pendingTab === target) state.pendingTab = null;
@@ -420,7 +420,7 @@ export function ensureTool(id) {
           else target.applyInput?.(payload);
         }, "panel");
       },
-      onOpenInVoice: !toolById("voice") ? null : (text) => {
+      onOpenInVoice: !(site || toolById("voice")) ? null : (text) => {
         metric("action_taken","handoff",{tool:"voice"});
         control("host.handoff_voice");
         withToolCode("voice", () => {
@@ -463,15 +463,15 @@ export function syncSwitcher(tabId) {
   const sound = document.getElementById("sound");
   const audioTool = ["transcribe", "clean-audio"].includes(tabId);
   const target = appEl.querySelector(!site && (tabId === "voice" || audioTool) ? ".hd" : ".tool-info");
-  target.classList.toggle("site-sound", site && Boolean(websiteApps[tabId]));
+  target.classList.toggle("site-sound", site && isWebsiteApp(tabId));
   if (site) showModelNote(tabId, target, () => state.mountedTools.get(tabId));
   if (sound.parentElement !== target) target.append(sound);
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = (site ? websiteIntros[tabId] : audioTool ? "" : undefined) ?? def.blurb + ".";
-  switchIconEl.innerHTML = site && websiteApps[tabId] ? websiteArt(tabId, { lazy: false }) : toolIcon(def.id);
+  introEl.querySelector("p").textContent = (site ? websiteIntroFor(tabId) : audioTool ? "" : undefined) ?? def.blurb + ".";
+  switchIconEl.innerHTML = site && isWebsiteApp(tabId) ? websiteArt(tabId, { lazy: false }) : toolIcon(def.id);
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
-  const ready = startingTools.length;
+  const ready = startingToolsCount();
   switchBtn.setAttribute(
     "aria-label",
     `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
@@ -576,7 +576,7 @@ export function showLibrary() {
 }
 
 function chooseTool(id) {
-  if (!toolById(id)) return;
+  if (!toolById(id) && catalogReady()) return;
   if (keepsRecording(id)) return closeDrawer({ focusSwitcher: true });
   state.chosePanel = true;
   state.panelRevision++;

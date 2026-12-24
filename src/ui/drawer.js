@@ -1,9 +1,9 @@
 // Shared tool picker for the homepage, standalone apps and chat panels.
 import { closest } from "./closest.js";
-import { control } from "./metrics.js";
+import { control, reportError } from "./metrics.js";
 import { assetBase } from "../tools/asset-base.js";
 import { getIntentHelpers, loadIntentHelpers } from "./app-extras.js";
-import { websiteApps, websiteArt, websiteIcon } from "../website.js";
+import { websiteArt, websiteIcon } from "../website-art.js";
 import { directoryBuild } from "../edition.js";
 import { categoryLabel, expandTitleMatches } from "../tools/categories.js";
 import {
@@ -11,6 +11,10 @@ import {
   startingTools,
   toolById,
   toolInCategory,
+  ensureCatalog,
+  catalogReady,
+  startingToolsCount,
+  isWebsiteApp,
 } from "../tools/registry.js";
 
 // Used only when the page is opened from a non-web origin (file://, about:srcdoc).
@@ -26,7 +30,7 @@ export const escapeHtml = (s) =>
 
 // Only the active tool and visible drawer rows should request artwork.
 export const toolIcon = id => {
-  if (site && Object.hasOwn(websiteApps, id)) {
+  if (site && isWebsiteApp(id)) {
     return websiteArt(id, { lazy: true });
   }
   const src = (site ? "" : assetBase) + websiteIcon(id);
@@ -56,19 +60,23 @@ function createDrawerView(state, chatRow) {
       }
     }, () => { /* app-extras reported it. */ searchPending = null; });
   }
-  // Warm search when the user reaches for the switcher.
+  // Warm search and the full catalog when the user reaches for the switcher.
   if (site && switchBtn) {
-    for (const type of ["pointerenter", "focus"]) switchBtn.addEventListener(type, () => loadSearch(), { passive: true });
+    for (const type of ["pointerenter", "focus"]) {
+      switchBtn.addEventListener(type, () => {
+        loadSearch();
+        if (!catalogReady()) ensureCatalog().catch(err => reportError("network", err, { err_site: "lazy_chunk" }));
+      }, { passive: true });
+    }
   }
 
   let found;
   let totalInView = 0;
   let renderedInView = 0;
   const rowCache = new Map();
-  const categories = categoriesFor(startingTools, toolInCategory);
 
   function renderDrawerCats() {
-    drawerCats.innerHTML = categories.map(
+    drawerCats.innerHTML = categoriesFor(startingTools, toolInCategory).map(
       (c, i) =>
         `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="${i === 0 ? "true" : "false"}" tabindex="${i === 0 ? "0" : "-1"}">${escapeHtml(
           c.label
@@ -363,15 +371,27 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     state.drawerCat = "all";
     state.drawerShowAll = false;
     drawerSearch.value = "";
-    const activeIndex = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
-    state.drawerKb = activeIndex;
-    state.drawerWindow = Math.max(BROWSE_WINDOW, activeIndex + 4);
-    syncDrawerCats();
-    renderDrawerList();
-    // Home has no current tool. Keep a Tab stop without preselecting a result.
-    if (state.activeTab === null) {
-      drawerList.querySelector(".kb")?.classList.remove("kb");
-      state.drawerKb = -1;
+    const populate = () => {
+      if (!state.drawerOpen) return;
+      if (!drawerCats.childElementCount) renderDrawerCats();
+      const activeIndex = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
+      state.drawerKb = state.drawerQuery.trim() ? 0 : activeIndex;
+      state.drawerWindow = Math.max(BROWSE_WINDOW, activeIndex + 4);
+      syncDrawerCats();
+      renderDrawerList();
+      // Home has no current tool. Keep a Tab stop without preselecting a result.
+      if (state.activeTab === null) {
+        drawerList.querySelector(".kb")?.classList.remove("kb");
+        state.drawerKb = -1;
+      }
+      if (!finePointer() && !drawerEl.contains(document.activeElement)) {
+        (drawerList.querySelector('[aria-current="true"]') || drawerSheet).focus({ preventScroll: true });
+      }
+    };
+    if (catalogReady()) {
+      populate();
+    } else {
+      ensureCatalog().then(populate, populate);
     }
     syncDrawerBrowse();
     tick(true);
@@ -454,10 +474,10 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     if (typeof __SITE_BUILD__ !== "undefined") {
       drawerEl.querySelector(".dr-esc")?.remove();
       drawerEl.querySelector(".dr-ft")?.remove();
-      drawerSearch.placeholder = "Search " + startingTools.length + " tools";
+      drawerSearch.placeholder = "Search " + startingToolsCount() + " tools";
     }
     drawerSheet.tabIndex = -1;
-    renderDrawerCats();
+    if (catalogReady()) renderDrawerCats();
 
     if (!site) drawerBrowse.addEventListener("click", () => control("app.drawer_browse"));
 
