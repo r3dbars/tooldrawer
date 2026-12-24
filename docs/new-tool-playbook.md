@@ -1,5 +1,7 @@
 # New model to shipped tool
 
+For a Hugging Face link, start with the [new-tool skill](../.agents/skills/new-tool/SKILL.md). It screens public metadata, extends the panel generator with local CLI, MCP and batch wiring, and prepares a private review. Stage 4 uses the shrink-model skill when installed. Record pending compression separately from a measured baseline.
+
 You see a new local model, try it in an afternoon and want a working tool soon after. This playbook takes an agent from "here is a model" to a released tool on the website, in a chat panel, in the `tooldrawer` CLI and through local MCP. Most of the stack already exists. Each stage below says what exists, which files to touch and how to check the result. Where the work is still manual, the stage says so. Read [AGENTS.md](../AGENTS.md) first. Its rules on branches, checks and releases apply throughout.
 
 ## The stages
