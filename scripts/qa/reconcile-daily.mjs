@@ -81,14 +81,14 @@ export function reconcileQuery(uuids, { days = 2 } = {}) {
   const unique = [...new Set(uuids)];
   const list = unique.map(id => `toUUID('${id}')`).join(", ");
   return [
-    "SELECT toString(uuid) AS uuid, event, timestamp,",
+    "SELECT toString(events.uuid) AS uuid, event, timestamp,",
     "  properties.qa_run AS qa_run, properties.qa_status AS qa_status, properties.qa_build AS qa_build,",
     "  properties.tool AS tool, properties.qa_surface AS qa_surface,",
     "  properties.release AS release, properties.audit_release AS audit_release, properties.debug AS debug,",
     `  if(${ADOPTION_SQL}, 1, 0) AS counted_as_adoption`,
     "FROM events",
     `WHERE timestamp > now() - INTERVAL ${days} DAY`,
-    `  AND uuid IN (${list})`,
+    `  AND events.uuid IN (${list})`,
     `LIMIT ${unique.length + 1}`,
   ].join("\n");
 }

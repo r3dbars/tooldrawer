@@ -33,7 +33,7 @@ test("delivery includes failed and skipped outcomes without changing their statu
     assert.equal(result.mismatches.status, 0);
   }
   assert.equal(events.at(-1).properties.qa_status, "failed");
-  assert.match(reconcileQuery(events.map(e => e.uuid)), /uuid IN/);
+  assert.match(reconcileQuery(events.map(e => e.uuid)), /events\.uuid IN/);
   assert.ok(reconcileQuery([events[0].uuid]).includes(ADOPTION_SQL));
   assert.throws(() => reconcileQuery(["invalid"]));
 });
