@@ -10,7 +10,19 @@ import {
   removeMusicCacheStatus,
   removeMusicModels,
 } from "../src/tools/remove-music.mjs";
-import { encodeStereoWav, SCNET_SAMPLE_RATE, SOFT_LIMIT_CEILING } from "../src/shared/remove-music/core.js";
+import {
+  createStreamingWavWriter,
+  openStereo44kStream,
+} from "../src/tools/remove-music-io.mjs";
+import {
+  decodePcmWavToStereo44k,
+  encodeStereoWav,
+  parsePcmWavBuffer,
+  resampledLength,
+  SCNET_DEFAULT_CHUNK_SEC,
+  SCNET_SAMPLE_RATE,
+  SOFT_LIMIT_CEILING,
+} from "../src/shared/remove-music/core.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -96,6 +108,73 @@ test("removeMusicModels lists pinned scnet.onnx metadata", async () => {
   assert.equal(models[0].file, "scnet.onnx");
   assert.equal(models[0].bytes, 42769577);
   assert.equal(models[0].sha256, "926c27fe5cf1b16913e1232ca00c94a7c318ef70dad815d48a164e0f86c8957b");
+});
+
+test("streaming WAV writer and 48 kHz resampler match browser core bit-for-bit", async () => {
+  assert.equal(SCNET_DEFAULT_CHUNK_SEC, 4);
+  const dir = await mkdtemp(join(tmpdir(), "td-rm-parity-unit-"));
+  try {
+    // 1. Limiter parity across quiet, knee (0.88..0.944], and hot (> 0.944) samples.
+    const left = new Float32Array([0, 0.5, 0.88, 0.9, -0.93, 1.2, -1.4]);
+    const right = new Float32Array([0.1, -0.5, -0.88, -0.9, 0.93, -1.2, 0.944]);
+    const browserWav = encodeStereoWav(left, right, SCNET_SAMPLE_RATE);
+
+    const outPath = join(dir, "streamed.wav");
+    const writer = await createStreamingWavWriter(outPath, { sampleRate: SCNET_SAMPLE_RATE, overwrite: true });
+    await writer.writeChunk(left.subarray(0, 3), right.subarray(0, 3));
+    await writer.writeChunk(left.subarray(3), right.subarray(3));
+    await writer.finalize();
+    const nodeWav = await readFile(outPath);
+    assert.ok(nodeWav.equals(Buffer.from(browserWav)), "streaming WAV must match encodeStereoWav byte-for-byte");
+
+    // 2. 48 kHz mono WAV streaming resample matches browser decodePcmWavToStereo44k bit-for-bit.
+    const srcFrames = 4800;
+    const dataBytes = srcFrames * 2;
+    const wavBuf = Buffer.alloc(44 + dataBytes);
+    wavBuf.write("RIFF", 0, "ascii");
+    wavBuf.writeUInt32LE(36 + dataBytes, 4);
+    wavBuf.write("WAVE", 8, "ascii");
+    wavBuf.write("fmt ", 12, "ascii");
+    wavBuf.writeUInt32LE(16, 16);
+    wavBuf.writeUInt16LE(1, 20);
+    wavBuf.writeUInt16LE(1, 22);
+    wavBuf.writeUInt32LE(48000, 24);
+    wavBuf.writeUInt32LE(48000 * 2, 28);
+    wavBuf.writeUInt16LE(2, 32);
+    wavBuf.writeUInt16LE(16, 34);
+    wavBuf.write("data", 36, "ascii");
+    wavBuf.writeUInt32LE(dataBytes, 40);
+    for (let i = 0; i < srcFrames; i++) {
+      wavBuf.writeInt16LE(((i * 73) % 16001) - 8000, 44 + i * 2);
+    }
+    const wavPath = join(dir, "in48k.wav");
+    await writeFile(wavPath, wavBuf);
+
+    const parsed = parsePcmWavBuffer(wavBuf);
+    const browserDec = decodePcmWavToStereo44k(wavBuf, parsed);
+
+    const stream = await openStereo44kStream(wavPath, null);
+    const blocksL = [];
+    const blocksR = [];
+    for await (const b of stream.blocks) {
+      blocksL.push(b.left);
+      blocksR.push(b.right);
+    }
+    const total = blocksL.reduce((s, a) => s + a.length, 0);
+    assert.equal(total, resampledLength(srcFrames, 48000, SCNET_SAMPLE_RATE));
+    const nodeL = new Float32Array(total);
+    const nodeR = new Float32Array(total);
+    let at = 0;
+    for (let i = 0; i < blocksL.length; i++) {
+      nodeL.set(blocksL[i], at);
+      nodeR.set(blocksR[i], at);
+      at += blocksL[i].length;
+    }
+    assert.ok(Buffer.from(nodeL.buffer).equals(Buffer.from(browserDec.mixL.buffer)));
+    assert.ok(Buffer.from(nodeR.buffer).equals(Buffer.from(browserDec.mixR.buffer)));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("removeMusic validates stem, input path, keepVideo, and overwrite safety", async () => {

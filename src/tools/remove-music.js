@@ -6,7 +6,14 @@
 import { assetBase } from "./asset-base.js";
 import { button, el, line, outputName, save } from "./controls.js";
 import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
-import { encodeStereoWav, SCNET_SAMPLE_RATE, stereoCompareGain } from "./remove-music/core.js";
+import {
+  decodePcmWavToStereo44k,
+  encodeStereoWav,
+  parsePcmWavBuffer,
+  resampleMonoFloat32,
+  SCNET_SAMPLE_RATE,
+  stereoCompareGain,
+} from "./remove-music/core.js";
 import { transport, waveform } from "./transport.js";
 import { videoWorker } from "./video-worker.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
@@ -131,19 +138,24 @@ export function downmixMultichannelToStereo(buffer) {
 }
 
 export async function resampleBufferToStereo(buffer, targetRate) {
-  const targetLen = Math.max(1, Math.round(buffer.duration * targetRate));
   const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
-  if (typeof Offline === "function") {
-    const offline = new Offline(2, targetLen, targetRate);
-    const src = offline.createBufferSource();
-    src.buffer = buffer;
-    src.connect(offline.destination);
-    src.start(0);
-    return offline.startRendering();
+  // For multichannel (>2ch) inputs, prefer OfflineAudioContext's stereo downmix
+  // when available (e.g. ITU-R 5.1/7.1), then resample with the shared sinc filter.
+  let stereo = buffer;
+  if (buffer.numberOfChannels > 2 && typeof Offline === "function") {
+    try {
+      const offline = new Offline(2, buffer.length, buffer.sampleRate);
+      const src = offline.createBufferSource();
+      src.buffer = buffer;
+      src.connect(offline.destination);
+      src.start(0);
+      stereo = await offline.startRendering();
+    } catch {
+      stereo = buffer;
+    }
   }
-  // Linear + ITU-R downmix fallback when OfflineAudioContext rendering is unavailable.
-  const { srcL, srcR } = downmixMultichannelToStereo(buffer);
-  if (buffer.sampleRate === targetRate) {
+  const { srcL, srcR } = downmixMultichannelToStereo(stereo);
+  if (stereo.sampleRate === targetRate) {
     return {
       sampleRate: targetRate,
       numberOfChannels: 2,
@@ -151,21 +163,12 @@ export async function resampleBufferToStereo(buffer, targetRate) {
       getChannelData: (ch) => (ch === 0 ? srcL : srcR),
     };
   }
-  const ratio = buffer.sampleRate / targetRate;
-  const outL = new Float32Array(targetLen);
-  const outR = new Float32Array(targetLen);
-  for (let i = 0; i < targetLen; i++) {
-    const pos = i * ratio;
-    const lo = Math.floor(pos);
-    const hi = Math.min(srcL.length - 1, lo + 1);
-    const frac = pos - lo;
-    outL[i] = srcL[lo] + (srcL[hi] - srcL[lo]) * frac;
-    outR[i] = srcR[lo] + (srcR[hi] - srcR[lo]) * frac;
-  }
+  const outL = resampleMonoFloat32(srcL, stereo.sampleRate, targetRate);
+  const outR = srcR === srcL ? outL : resampleMonoFloat32(srcR, stereo.sampleRate, targetRate);
   return {
     sampleRate: targetRate,
     numberOfChannels: 2,
-    length: targetLen,
+    length: outL.length,
     getChannelData: (ch) => (ch === 0 ? outL : outR),
   };
 }
@@ -175,17 +178,33 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal) {
   if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
     throw Object.assign(new Error("Choose a file under 200 MB to open on this device."), { code: "too_large" });
   }
-  const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
-  if (typeof Offline !== "function") {
-    throw Object.assign(new Error("This browser cannot decode audio files."), { code: "not_supported" });
-  }
-  const decoder = new Offline(2, 1, SCNET_SAMPLE_RATE);
   let buffer;
   let data;
   try {
     data = await file.arrayBuffer();
     signal?.throwIfAborted();
     if (incompleteWav(data)) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
+
+    // Decode 1-2 channel uncompressed PCM/IEEE-float WAVs directly with the same
+    // parser and Blackman-windowed-sinc resampler as the CLI/MCP so browser and
+    // Node produce bit-identical 44.1 kHz stereo inputs with bounded memory.
+    const wav = parsePcmWavBuffer(data);
+    if (wav?.incomplete) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
+    if (wav && wav.frames > 0) {
+      if (wav.frames / wav.sampleRate > maxSeconds) {
+        throw Object.assign(new Error(tooLong), { code: "too_large" });
+      }
+      const decoded = decodePcmWavToStereo44k(data, wav, { targetRate: SCNET_SAMPLE_RATE });
+      data = null;
+      signal?.throwIfAborted();
+      return decoded;
+    }
+
+    const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+    if (typeof Offline !== "function") {
+      throw Object.assign(new Error("This browser cannot decode audio files."), { code: "not_supported" });
+    }
+    const decoder = new Offline(2, 1, SCNET_SAMPLE_RATE);
     try {
       buffer = await decoder.decodeAudioData(data);
     } catch (decodeError) {
@@ -199,7 +218,7 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal) {
       buffer = await new Offline(2, 1, SCNET_SAMPLE_RATE).decodeAudioData(adts);
     }
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted || error?.code === "too_large" || error?.code === "not_supported") throw error;
     reportError(data ? "input_decode" : "input_read", error, { tool: TOOL_ID });
     if (error?.message === INCOMPLETE_WAV || error?.message === NO_AUDIO_TRACK) throw markReported(error);
     throw markReported(
@@ -213,9 +232,9 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal) {
     throw Object.assign(new Error(tooLong), { code: "too_large" });
   }
 
-  // Always render through 2-channel OfflineAudioContext when sampleRate differs
-  // OR when multichannel (>2 ch, e.g. 5.1 surround) so Center dialogue & surrounds
-  // are properly downmixed instead of dropping channels 2+.
+  // Always render through 2-channel downmix + shared sinc resampler when
+  // sampleRate differs OR when multichannel (>2 ch, e.g. 5.1 surround) so
+  // Center dialogue & surrounds are properly downmixed instead of dropping channels 2+.
   if (buffer.sampleRate !== SCNET_SAMPLE_RATE || buffer.numberOfChannels > 2) {
     buffer = await resampleBufferToStereo(buffer, SCNET_SAMPLE_RATE);
     signal?.throwIfAborted();
