@@ -403,7 +403,8 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
       });
     }
     syncDrawerBrowse();
-    tick(true);
+    const opened = enterVersion;
+    tick(true, () => state.drawerOpen && opened === enterVersion);
     drawerEl.hidden = false;
     drawerEl.inert = false;
     fitDrawer();
