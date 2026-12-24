@@ -58,6 +58,11 @@ test("findMomentsCacheStatus and prepareFindMomentsModels honor offline mode on 
   }
 });
 
+test("a native fallback index cannot override browser highlight scores", () => {
+  const input = { modelSha256: "a", filePath: "/tmp/scenes.mp4", size: 100, mtimeMs: 1000, fps: 1, startSec: 0, endSec: null };
+  assert.notEqual(indexCachePath(input), indexCachePath({ ...input, engine: "browser" }));
+});
+
 test("findMoments index cache uses v3 format and ignores stale v1/v2 entries", async () => {
   const workDir = await mkdtemp(join(tmpdir(), "td-fm-cache-v3-"));
   const v1Path = join(workDir, "v1.json");

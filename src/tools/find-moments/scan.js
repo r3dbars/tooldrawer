@@ -1,0 +1,179 @@
+// Shared by the panel and local browser indexer. Keep seeks, resampling and
+// batch boundaries identical: TinyCLIP quantization depends on the whole batch.
+import { AUDIO_RMS_RATE, CLIP_SIZE, audioRmsSampleWindows, rgbToClipTensor } from "./core.js";
+import { MAX_VIDEO_MINUTES } from "../limits.js";
+const SEEK_TIMEOUT_MS = 5000;
+const MAX_VIDEO_SECONDS = MAX_VIDEO_MINUTES * 60;
+const MAX_AUDIO_DECODE_BYTES = 180 * 1024 * 1024;
+const BATCH_SIZE = 8;
+
+export function loadVideoMetadata(video, url, signal) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason || Object.assign(new Error("Cancelled"), { name: "AbortError" }));
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(Object.assign(new Error("Could not open this video. Try an MP4 or WebM file."), { code: "unsupported_format" }));
+    }, 15000);
+    video.onloadedmetadata = () => {
+      cleanup();
+      const duration = video.duration;
+      if (!(Number.isFinite(duration) && duration > 0)) {
+        reject(Object.assign(new Error("Could not read this video's duration. Try an MP4 copy."), { code: "unsupported_format" }));
+        return;
+      }
+      if (duration > MAX_VIDEO_SECONDS) {
+        reject(Object.assign(
+          new Error(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes long to search in this browser.`),
+          { code: "too_large" },
+        ));
+        return;
+      }
+      if (!(video.videoWidth > 0 && video.videoHeight > 0)) {
+        reject(Object.assign(
+          new Error("This file has no video track. Choose a video file such as MP4 or WebM."),
+          { code: "unsupported_format" },
+        ));
+        return;
+      }
+      resolve({
+        duration,
+        width: video.videoWidth,
+        height: video.videoHeight,
+      });
+    };
+    video.onerror = () => {
+      cleanup();
+      reject(Object.assign(new Error("This browser cannot play this video. Try an MP4 or WebM file."), { code: "unsupported_format" }));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    video.src = url;
+    video.load();
+  });
+}
+
+export function seekVideo(video, timeSec, signal) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const target = Math.max(0, Math.min(timeSec, Math.max(0, (video.duration || 0) - 0.02)));
+    if (Math.abs(video.currentTime - target) < 0.02 && video.readyState >= 2) {
+      resolve();
+      return;
+    }
+    const cleanup = () => {
+      clearTimeout(timer);
+      video.onseeked = null;
+      video.onerror = null;
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason || Object.assign(new Error("Cancelled"), { name: "AbortError" }));
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, SEEK_TIMEOUT_MS);
+    video.onseeked = () => {
+      cleanup();
+      resolve();
+    };
+    video.onerror = () => {
+      cleanup();
+      reject(Object.assign(new Error("Could not decode frames from this video."), { code: "decode_failed" }));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      video.currentTime = target;
+    } catch {
+      cleanup();
+      resolve();
+    }
+  });
+}
+
+export async function tryDecodeAudioRms(file, timestamps, stepSec, signal) {
+  if (!file || file.size > MAX_AUDIO_DECODE_BYTES) return null;
+  const OfflineCtx = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  const LiveCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!OfflineCtx && !LiveCtx) return null;
+  let audioCtx;
+  try {
+    const buf = await file.arrayBuffer();
+    signal?.throwIfAborted();
+    audioCtx = OfflineCtx ? new OfflineCtx(1, 1, AUDIO_RMS_RATE) : new LiveCtx();
+    const decoded = await audioCtx.decodeAudioData(buf);
+    signal?.throwIfAborted();
+    const rate = decoded.sampleRate;
+    const chCount = decoded.numberOfChannels;
+    const channels = Array.from({ length: chCount }, (_, c) => decoded.getChannelData(c));
+    const len = decoded.length;
+    const windows = audioRmsSampleWindows(timestamps, stepSec, rate, { maxSamples: len });
+
+    return windows.map(([s0, s1]) => {
+      if (s1 <= s0) return 0;
+      let sumSq = 0;
+      for (let i = s0; i < s1; i++) {
+        let mono = 0;
+        for (let c = 0; c < chCount; c++) mono += channels[c][i];
+        mono /= chCount;
+        sumSq += mono * mono;
+      }
+      return Math.sqrt(sumSq / (s1 - s0));
+    });
+  } catch {
+    // Gracefully degrade to visual-only highlights when audio decode fails or track is absent.
+    return null;
+  } finally {
+    audioCtx?.close?.().catch?.(() => {});
+  }
+}
+
+export async function scanFrames(file, video, timestamps, stepSec, { signal, encode, thumbnail, onBatch, onFrame }) {
+  const clipCanvas = document.createElement("canvas");
+  clipCanvas.width = CLIP_SIZE;
+  clipCanvas.height = CLIP_SIZE;
+  const clipCtx = clipCanvas.getContext("2d", { willReadFrequently: true });
+  clipCtx.imageSmoothingEnabled = true;
+  clipCtx.imageSmoothingQuality = "high";
+
+  const frames = [];
+  const audio = tryDecodeAudioRms(file, timestamps, stepSec, signal);
+  const stride = 3 * CLIP_SIZE * CLIP_SIZE;
+  try {
+    for (let start = 0; start < timestamps.length; start += BATCH_SIZE) {
+      const count = Math.min(BATCH_SIZE, timestamps.length - start);
+      const pixels = new Float32Array(count * stride);
+      for (let i = 0; i < count; i++) {
+        const t = timestamps[start + i];
+        await seekVideo(video, t, signal);
+        signal?.throwIfAborted();
+        clipCtx.drawImage(video, 0, 0, CLIP_SIZE, CLIP_SIZE);
+        const rgba = clipCtx.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE).data;
+        pixels.set(rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE), i * stride);
+        frames.push({ t, thumb: thumbnail?.(), audioRms: null });
+        if (i + 1 < count) await onFrame?.(frames.length / timestamps.length);
+      }
+      const { embeddings, dim } = await encode(pixels, count);
+      signal?.throwIfAborted();
+      onBatch?.();
+      for (let i = 0; i < count; i++) {
+        frames[start + i].embedding = embeddings.slice(i * dim, (i + 1) * dim);
+      }
+      await onFrame?.(frames.length / timestamps.length);
+    }
+    const rms = await audio;
+    if (rms?.length === frames.length) frames.forEach((f, i) => { f.audioRms = rms[i]; });
+    return frames;
+  } finally {
+    clipCanvas.width = clipCanvas.height = 0;
+  }
+}

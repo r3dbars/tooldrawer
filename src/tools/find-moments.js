@@ -19,14 +19,12 @@ import { actionKey } from "../ui/components/controls.js";
 import { formatTime } from "../ui/components/clock.js";
 import { control, firstValue, reportError } from "../ui/metrics.js";
 import {
-  CLIP_SIZE,
   DEFAULT_TOP,
   adaptiveFps,
   formatChapters,
   formatTimestamp,
   rankHighlightMoments,
   rankQueryMoments,
-  rgbToClipTensor,
   sampleTimestamps,
 } from "./find-moments/core.js";
 import {
@@ -36,12 +34,10 @@ import {
   loadVideoMetadata,
   rasterReferenceImage,
   resolveOrigin,
-  seekVideo,
   trimMomentClip,
-  tryDecodeAudioRms,
 } from "./find-moments/media.js";
+import { scanFrames } from "./find-moments/scan.js";
 
-const BATCH_SIZE = 8;
 const CLIP_PAD_OPTIONS = [2, 5, 10];
 const THUMB_W = 160;
 const THUMB_H = 90;
@@ -100,13 +96,6 @@ export async function runFindMoments(ctx, files) {
   scanVideo.playsInline = true;
   scanVideo.preload = "auto";
 
-  const clipCanvas = document.createElement("canvas");
-  clipCanvas.width = CLIP_SIZE;
-  clipCanvas.height = CLIP_SIZE;
-  const clipCtx = clipCanvas.getContext("2d", { willReadFrequently: true });
-  clipCtx.imageSmoothingEnabled = true;
-  clipCtx.imageSmoothingQuality = "high";
-
   const thumbCanvas = document.createElement("canvas");
   thumbCanvas.width = THUMB_W;
   thumbCanvas.height = THUMB_H;
@@ -133,78 +122,25 @@ export async function runFindMoments(ctx, files) {
     const step = 1 / sampledFps;
     const timestamps = sampleTimestamps(duration, sampledFps);
 
-    const audioPromise = tryDecodeAudioRms(file, timestamps, step, signal);
-
     ctx.status("Scanning video…", 0.35);
-    const batchPixels = new Float32Array(BATCH_SIZE * 3 * CLIP_SIZE * CLIP_SIZE);
-    let batchMeta = [];
-    let batchCount = 0;
-
-    async function flushBatch() {
-      if (!batchCount) return;
-      const sendCount = batchCount;
-      const payload = new Float32Array(sendCount * 3 * CLIP_SIZE * CLIP_SIZE);
-      payload.set(batchPixels.subarray(0, payload.length));
-      const metaList = batchMeta;
-      batchCount = 0;
-      batchMeta = [];
-
-      const { embeddings, dim } = await workerClient.call(
-        "encodeFrames",
-        { frames: payload, count: sendCount },
-        [payload.buffer],
-      );
-      signal.throwIfAborted();
-
-      load.firstInfer();
-      for (let i = 0; i < sendCount; i++) {
-        frames.push({
-          t: metaList[i].t,
-          thumb: metaList[i].thumb,
-          embedding: embeddings.slice(i * dim, (i + 1) * dim),
-          audioRms: null,
-        });
-      }
-    }
-
-    for (let i = 0; i < timestamps.length; i++) {
-      signal.throwIfAborted();
-      const t = timestamps[i];
-      await seekVideo(scanVideo, t, signal);
-      signal.throwIfAborted();
-
-      // Always full-frame resize 224x224 (fit: fill), never center-crop.
-      clipCtx.drawImage(scanVideo, 0, 0, CLIP_SIZE, CLIP_SIZE);
-      const rgba = clipCtx.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE).data;
-      const tensor = rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE);
-      batchPixels.set(tensor, batchCount * tensor.length);
-
-      thumbCtx.drawImage(scanVideo, 0, 0, THUMB_W, THUMB_H);
-      const thumb = thumbCanvas.toDataURL("image/jpeg", 0.72);
-
-      batchMeta.push({ t, thumb });
-      batchCount++;
-
-      if (batchCount >= BATCH_SIZE || i === timestamps.length - 1) {
-        await flushBatch();
-      }
-      ctx.status("Scanning video…", 0.35 + 0.63 * ((i + 1) / timestamps.length));
-      await nextTask();
-    }
-
-    const audioRms = await audioPromise;
-    signal.throwIfAborted();
-    if (Array.isArray(audioRms) && audioRms.length === frames.length) {
-      for (let i = 0; i < frames.length; i++) {
-        frames[i].audioRms = audioRms[i];
-      }
-    }
+    frames = await scanFrames(file, scanVideo, timestamps, step, {
+      signal,
+      encode: (frames, count) => workerClient.call("encodeFrames", { frames, count }, [frames.buffer]),
+      onBatch: () => load.firstInfer(),
+      thumbnail() {
+        thumbCtx.drawImage(scanVideo, 0, 0, THUMB_W, THUMB_H);
+        return thumbCanvas.toDataURL("image/jpeg", 0.72);
+      },
+      onFrame(fraction) {
+        ctx.status("Scanning video…", 0.35 + 0.63 * fraction);
+        return nextTask();
+      },
+    });
   } finally {
     load.close();
     scanVideo.removeAttribute("src");
     scanVideo.load();
     URL.revokeObjectURL(scanUrl);
-    clipCanvas.width = clipCanvas.height = 0;
     thumbCanvas.width = thumbCanvas.height = 0;
   }
 

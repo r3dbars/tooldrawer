@@ -1,5 +1,5 @@
-// Native Node implementation of Find Video Moments using onnxruntime-node,
-// sharp, and ffmpeg with TinyCLIP ViT-40M-32.
+// Browser-compatible frame indexing with a native FFmpeg fallback.
+import { browserIndex } from "./find-moments-browser.mjs";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import ort from "onnxruntime-node";
@@ -132,34 +132,18 @@ async function loadRuntime({ offline = false, signal, onProgress, origins } = {}
     ]);
     signal?.throwIfAborted();
 
-    emitProgress(onProgress, { stage: "session", message: "Initializing video search model", progress: 0.32 });
-    const tokJson = JSON.parse(tokAsset.bytes.toString("utf8"));
-    const tokenizer = createClipTokenizer(tokJson);
-    const session = await stageStep("model_session", () =>
-      ort.InferenceSession.create(modelAsset.path ?? modelAsset.bytes, {
-        executionProviders: ["cpu"],
-        graphOptimizationLevel: "all",
-        logSeverityLevel: 3,
-      }),
-    );
-
-    const hasAttentionMask = session.inputNames.includes("attention_mask");
-    const dummyIds = new ort.Tensor("int64", BigInt64Array.from([49406n, 320n, 49407n]), [1, 3]);
-    const dummyMask = new ort.Tensor("int64", BigInt64Array.from([1n, 1n, 1n]), [1, 3]);
-    const dummyPixels = new ort.Tensor(
-      "float32",
-      new Float32Array(3 * CLIP_SIZE * CLIP_SIZE),
-      [1, 3, CLIP_SIZE, CLIP_SIZE],
-    );
-
+    // Keep the native session lazy. A browser highlight run only needs the verified bytes.
+    let native;
     return {
-      session,
-      tokenizer,
-      hasAttentionMask,
-      dummyIds,
-      dummyMask,
-      dummyPixels,
       modelSha256: modelDef.sha256,
+      assets: new Map([[MODEL_FILE, modelAsset], [TOKENIZER_FILE, tokAsset]]),
+      native() {
+        native ??= nativeRuntime(modelAsset, tokAsset).catch(error => {
+          native = null;
+          throw error;
+        });
+        return native;
+      },
     };
   })();
 
@@ -174,6 +158,34 @@ async function loadRuntime({ offline = false, signal, onProgress, origins } = {}
     }
     throw err;
   }
+}
+
+async function nativeRuntime(modelAsset, tokAsset) {
+  const tokJson = JSON.parse(tokAsset.bytes.toString("utf8"));
+  const tokenizer = createClipTokenizer(tokJson);
+  const session = await stageStep("model_session", () =>
+    ort.InferenceSession.create(modelAsset.path ?? modelAsset.bytes, {
+      executionProviders: ["cpu"],
+      graphOptimizationLevel: "all",
+      logSeverityLevel: 3,
+    }),
+  );
+  const hasAttentionMask = session.inputNames.includes("attention_mask");
+  const dummyIds = new ort.Tensor("int64", BigInt64Array.from([49406n, 320n, 49407n]), [1, 3]);
+  const dummyMask = new ort.Tensor("int64", BigInt64Array.from([1n, 1n, 1n]), [1, 3]);
+  const dummyPixels = new ort.Tensor(
+    "float32",
+    new Float32Array(3 * CLIP_SIZE * CLIP_SIZE),
+    [1, 3, CLIP_SIZE, CLIP_SIZE],
+  );
+  return {
+    session,
+    tokenizer,
+    hasAttentionMask,
+    dummyIds,
+    dummyMask,
+    dummyPixels,
+  };
 }
 
 async function encodeImageBatch(runtime, rgbBatch, signal) {
@@ -408,7 +420,7 @@ export async function findMoments({
   const resolvedFps = fps !== undefined && fps !== null ? clampFps(fps) : adaptiveFps(windowDur);
   const stepSec = 1 / resolvedFps;
 
-  const cacheFile = indexCachePath({
+  const cacheKey = {
     modelSha256: runtime.modelSha256,
     filePath: input,
     size: inputInfo.size,
@@ -416,7 +428,8 @@ export async function findMoments({
     fps: resolvedFps,
     startSec: rangeStart,
     endSec: rangeEnd,
-  });
+  };
+  let cacheFile = indexCachePath({ ...cacheKey, engine: "browser" });
 
   let indexCached = false;
   let frames = null;
@@ -440,6 +453,26 @@ export async function findMoments({
       startSec: rangeStart,
       endSec: effectiveEnd,
     });
+    frames = await browserIndex(input, {
+      timestamps: expectedTimestamps, stepSec, signal, assets: runtime.assets,
+      onProgress: fraction => emitProgress(onProgress, {
+        stage: "index", message: "Indexing video frames", progress: 0.36 + 0.49 * fraction,
+      }),
+    });
+    if (!frames) {
+      cacheFile = indexCachePath(cacheKey);
+      if (!noIndexCache) {
+        frames = (await readIndexCache(cacheFile))?.frames;
+        indexCached = Boolean(frames);
+      }
+      if (!frames) frames = await nativeIndex(await runtime.native(), expectedTimestamps);
+    }
+    if (!noIndexCache && !indexCached) {
+      await writeIndexCache(cacheFile, { durationSec, fps: resolvedFps, frames, dim: frames[0].embedding.length });
+    }
+  }
+
+  async function nativeIndex(native, expectedTimestamps) {
     const estimatedFrames = Math.max(1, expectedTimestamps.length);
     const audioPromise = probe.hasAudio
       ? extractAudioRmsStreaming(input, stepSec, {
@@ -450,14 +483,14 @@ export async function findMoments({
         })
       : Promise.resolve(null);
 
-    const [{ embeddings, dim }, audioRms] = await Promise.all([
+    const [{ embeddings }, audioRms] = await Promise.all([
       streamEncodeVideoFrames(input, {
         fps: resolvedFps,
         startSec: rangeStart,
         endSec: effectiveEnd,
         estimatedFrames,
         maxFrames: expectedTimestamps.length,
-        encodeBatch: (rgbBatch, batchSignal) => encodeImageBatch(runtime, rgbBatch, batchSignal),
+        encodeBatch: (rgbBatch, batchSignal) => encodeImageBatch(native, rgbBatch, batchSignal),
         signal,
         onProgress,
       }),
@@ -473,23 +506,18 @@ export async function findMoments({
       (_, idx) => expectedTimestamps[idx] ?? round2(Math.min(effectiveEnd, rangeStart + (idx + 0.5) * stepSec)),
     );
     const hasAudioRms = Array.isArray(audioRms) && audioRms.length > 0;
-    frames = timestamps.map((t, idx) => ({
+    return timestamps.map((t, idx) => ({
       t,
       embedding: embeddings[idx],
       audioRms: hasAudioRms ? (audioRms[idx] ?? 0) : null,
     }));
-
-    if (!noIndexCache) {
-      await writeIndexCache(cacheFile, { durationSec, fps: resolvedFps, frames, dim });
-    }
   }
 
-  emitProgress(onProgress, { stage: "rank", message: "Ranking matching moments", progress: 0.88 });
   let rankedMoments = [];
   let queryResults = null;
 
   if (mode === "query") {
-    const [qEmb] = await encodeTextQueries(runtime, [trimmedQuery], signal);
+    const [qEmb] = await encodeTextQueries(await runtime.native(), [trimmedQuery], signal);
     const textFloor = explicitMinScore ?? 0.16;
     rankedMoments = rankQueryMoments(frames, qEmb, {
       top: topN,
@@ -501,7 +529,7 @@ export async function findMoments({
       query: trimmedQuery,
     });
   } else if (mode === "queries") {
-    const qEmbs = await encodeTextQueries(runtime, normalizedQueries, signal);
+    const qEmbs = await encodeTextQueries(await runtime.native(), normalizedQueries, signal);
     const textFloor = explicitMinScore ?? 0.16;
     queryResults = [];
     const perQueryHits = [];
@@ -536,7 +564,7 @@ export async function findMoments({
     }
     rankedMoments = interleaved.map((m, i) => ({ ...m, rank: i + 1 }));
   } else if (mode === "image") {
-    const imgEmb = await encodeReferenceImage(runtime, resolvedImagePath, signal);
+    const imgEmb = await encodeReferenceImage(await runtime.native(), resolvedImagePath, signal);
     const imgFloor = explicitMinScore ?? 0.35;
     rankedMoments = rankQueryMoments(frames, imgEmb, {
       top: topN,

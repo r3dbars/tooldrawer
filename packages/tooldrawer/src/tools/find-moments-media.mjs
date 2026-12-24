@@ -354,11 +354,12 @@ export function extractAudioRmsStreaming(inputPath, stepSec, { timestamps, start
   });
 }
 
-export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, startSec, endSec }) {
+export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, startSec, endSec, engine }) {
   const key = createHash("sha256")
     .update(
       JSON.stringify({
         v: INDEX_CACHE_VERSION,
+        engine,
         model: modelSha256,
         file: filePath,
         size,

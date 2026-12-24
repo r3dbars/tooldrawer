@@ -502,3 +502,48 @@ test("core.js is byte-for-byte synced with packages/tooldrawer and no default ex
     assert.equal(/\bexport\s+default\b/.test(src), false, `${rel} must not contain a default export`);
   }
 });
+
+test("shared scan keeps frame centers, full-frame high-quality pixels and the partial final TinyCLIP batch", async (t) => {
+  const { scanFrames } = await import("../src/tools/find-moments/scan.js");
+  const times = sampleTimestamps(9, 1);
+  const drawn = [];
+  const context = {
+    drawImage(video, ...rect) {
+      assert.equal(this.imageSmoothingQuality, "high");
+      assert.deepEqual(rect, [0, 0, 224, 224]);
+      drawn.push(video.currentTime);
+    },
+    getImageData() {
+      const data = new Uint8ClampedArray(224 * 224 * 4);
+      data[0] = drawn.length;
+      return { data };
+    },
+  };
+  const prior = globalThis.document;
+  t.after(() => {
+    if (prior === undefined) delete globalThis.document;
+    else globalThis.document = prior;
+  });
+  globalThis.document = { createElement: () => ({ getContext: () => context }) };
+  const video = {
+    duration: 9,
+    get currentTime() { return this.time ?? 0; },
+    set currentTime(time) { this.time = time; queueMicrotask(() => this.onseeked()); },
+  };
+  const batches = [];
+  const frames = await scanFrames(null, video, times, 1, {
+    encode(pixels, count) {
+      batches.push(count);
+      const stride = 3 * 224 * 224;
+      assert.equal(pixels.length, stride * count);
+      return { dim: 1, embeddings: Float32Array.from({ length: count }, (_, i) => pixels[i * stride]) };
+    },
+  });
+  assert.deepEqual(drawn, times);
+  assert.deepEqual(batches, [8, 1]);
+  assert.deepEqual(frames.map(f => f.t), times);
+  for (const [i, frame] of frames.entries()) {
+    assert.equal(frame.embedding[0], Math.fround(((i + 1) / 255 - CLIP_MEAN[0]) / CLIP_STD[0]));
+    assert.equal(frame.audioRms, null);
+  }
+});
