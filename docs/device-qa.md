@@ -39,6 +39,34 @@ Agents with device tools can open an iOS Simulator or Android Emulator and drive
 - [ ] **Android Chrome, local.** Run `npm run dev` on the computer. Enable USB debugging, connect by data cable, unlock and authorize. In desktop Chrome open `chrome://inspect/#devices` → **Discover USB devices** → **Port forwarding**. Map phone port `8787` to `127.0.0.1:8787` (use Wrangler’s port on the right). Enable forwarding → **Done**. Open `http://localhost:8787/voice` on the phone. Check `/health` reports `local`. Remove forwarding and restore debugging settings afterward. [Chrome guide](https://developer.chrome.com/docs/devtools/remote-debugging/local-server)
 - [ ] **Android Chrome and iPhone Safari, hosted.** Match [health](https://tooldrawer.app/health) → `release` to the intended SHA. Open [Text to Speech](https://tooldrawer.app/voice) on each phone. For diagnostics use [Safari Web Inspector](https://webkit.org/web-inspector/enabling-web-inspector/).
 
+## Private iPhone proof before publication
+
+Use a dedicated QA iPhone and a clean Mac checkout at the full commit you intend to test. Get authorization for phone control, synthetic speech, downloads and the private preview first. Pair and unlock the phone, enable Web Inspector and Remote Automation, and set `QA_IPHONE_UDID` privately. Use the usual project and CLI dependencies. Leave SafariDriver ports 51963–51965 free.
+
+Use an existing HTTPS Tailscale Serve origin on this Mac, restricted to the QA devices. Its root must proxy to a dedicated loopback port such as `http://127.0.0.1:8787`. Keep Funnel off. Set `PRIVATE_ORIGIN` to that origin without a trailing slash. Serve the clean checkout there with `npm run dev -- --ip 127.0.0.1 --port 8787 --var RELEASE_SHA:$(git rev-parse HEAD)` in a separate terminal, with the default metrics switches off and no production secrets. Stop the Worker when finished. The proof never configures sharing or deploys.
+
+```sh
+npm run proof:iphone -- --origin "$PRIVATE_ORIGIN" --sha "$(git rev-parse HEAD)"
+```
+
+Append `--preflight` to stop before Safari. Preflight checks the device setting, local tools, Serve mapping, clean HEAD, UI source hash, preview health and served JavaScript. Only the full run establishes pairing. It requires physical iPhone capabilities and the audit mark, checks the preview from Safari and rechecks build identity after each proof and at the end. Each proof gets a fresh audit ID. Local CLI helpers suppress outbound diagnostics. The browser uses the preview collector and the usual model hosts. The retry test clears Cache Storage on this origin and interrupts a real download. Use a fresh QA profile that permits detailed reporting for the retry events.
+
+| Tool | Sample or script | Chosen file | Interrupted download |
+| --- | --- | --- | --- |
+| Text to Speech | WAV | Text input | Cold voice model |
+| Speech to Text | TXT | WAV | Untested |
+| Background Remover | PNG | PNG | Untested |
+| Clean Up Audio | WAV | WAV | Untested |
+| Image Upscaler | PNG | PNG | Untested |
+| Remove Fillers & Pauses | MP4 | Untested | Untested |
+| Add Captions | MP4 | Untested | Untested |
+| Reframe Video | MP4 | Untested | Untested |
+| Find Video Moments | Ranked JSON | Untested | Untested |
+| Identify Speakers | Speakers and turns JSON | Untested | Untested |
+| Remove Background Music | Voice WAV | Untested | Untested |
+
+The table describes automated coverage. Read `dist/private-iphone/<sha>/<run>/report.json` for actual checks and the adjacent per-proof receipts and saved files. A failure stops the suite and leaves remaining cases untested. These results stay outside production proof history. They cannot establish signed-in host acceptance, PostHog delivery, use of the native picker or reopening a download from Files. Check those separately. The sample judges below check structure for moments and speakers and levels for separated voice. Review accuracy and separation by hand.
+
 ## The website's tools on a physical iPhone
 
 `npm run proof -- --only iphone-six` runs every tool on the phone in Safari against https://tooldrawer.app. Each tool uses its own page and its built-in sample. Each tap is a trusted activation, and each result is saved with the tool's own Save. The page catches the saved file before iOS shows a download sheet. The Mac then checks it:
@@ -53,6 +81,9 @@ Agents with device tools can open an iOS Simulator or Android Emulator and drive
 | Remove Fillers & Pauses | MP4 as long as the panel says and at least 1.5 s shorter than the sample, picture and sound ending together, no quiet stretch of 1.5 s, both “ums” gone and all four spoken lines whole |
 | Add Captions | MP4 of the sample's 4.6 seconds, picture and sound ending together, with the gold highlight drawn into the picture |
 | Reframe Video | MP4 at 720 × 1280 and the sample's full 10 seconds, with audible sound, showing only the right person at three moments: one scene changed by a tap and two framed automatically |
+| Find Video Moments | Saved JSON includes at least one ranked moment |
+| Identify Speakers | Saved JSON includes at least one speaker and one turn |
+| Remove Background Music | Non-silent 16-bit PCM voice WAV at 44.1 kHz |
 
 The Remove Fillers & Pauses run also checks the transcript on screen (WER ≤ 0.15), that **Remove fillers** cuts the two “ums” and no other word, that **Shorten pauses** adds a pause, and that the preview plays to its end. The Mac decodes the saved sound with `afconvert`, which comes with macOS, and searches it for each line and “um” of the sample. Safari reopens the file to check that the picture is not blank.
 
@@ -97,7 +128,7 @@ The proof starts its own `safaridriver -p 51964` and stops only that process. It
 
 ## A dropped voice download on a physical iPhone
 
-`npm run proof -- --only ios-retry-device` checks the voice download retry on the phone in Safari. Code that is not released yet cannot be served to the phone, so the proof builds this checkout (`npm run build:ui`) and `scripts/qa-iphone-retry.mjs` loads that build into the released `/voice` page. The driver opens a script-free tooldrawer.app document first and installs its hooks there. It then writes the released `/voice` page into that document, with the build's `tools.js` inline and every chunk name mapped to a blob of the build through an import map. Model files, workers and reports still use tooldrawer.app. With `IPHONE_RETRY_CODE=production` the released `tools.js` loads unchanged, which shows the released behavior.
+`npm run proof -- --only ios-retry-device` checks the voice download retry on the phone in Safari. By default this proof builds this checkout (`npm run build:ui`) and `scripts/qa-iphone-retry.mjs` loads that build into the released `/voice` page. The driver opens a script-free tooldrawer.app document first and installs its hooks there. It then writes the released `/voice` page into that document, with the build's `tools.js` inline and every chunk name mapped to a blob of the build through an import map. Model files, workers and reports still use tooldrawer.app. With `IPHONE_RETRY_CODE=production` the released `tools.js` loads unchanged, which shows the released behavior.
 
 The first inference worker holds its model requests until the tap on Save WAV (`IPHONE_RETRY_WHEN=tap`), then sends them to a port on the phone that refuses connections. With `open`, it drops the background load the page starts when it opens. WebKit rejects each request with its own `TypeError`. On iOS 27.0.1 every unreachable target tried (a refused port, an unknown host, an unroutable address, a 10-second timeout), in the page and in a worker, gave `TypeError: Load failed`, which the classifier already names `fetch_failed`.
 

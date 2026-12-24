@@ -70,17 +70,22 @@ export const proof = {
       throw Error("packages/tooldrawer has no dependencies: run npm ci --prefix packages/tooldrawer");
     const outDir = resolve(ctx.outDir);
 
-    ctx.log("building the site code" + (ctx.mutation ? " with mutation " + ctx.mutation.id : ""));
-    const built = await run("npm", ["run", "build:ui"], { cwd: ctx.root, env: ctx.env, timeoutMs: 10 * 60000 });
-    if (built.code !== 0) throw Error("npm run build:ui failed: " + (built.err.trim().split("\n").at(-1) || "exit " + built.code));
-    const { JS_VERSION } = await import(pathToFileURL(join(ctx.root, "src/worker/html.generated.js")).href + "?t=" + Date.now());
+    let JS_VERSION = ctx.candidate?.js;
+    let r;
+    if (ctx.candidate) r = await ctx.measure();
+    else {
+      ctx.log("building the site code" + (ctx.mutation ? " with mutation " + ctx.mutation.id : ""));
+      const built = await run("npm", ["run", "build:ui"], { cwd: ctx.root, env: ctx.env, timeoutMs: 10 * 60000 });
+      if (built.code !== 0) throw Error("npm run build:ui failed: " + (built.err.trim().split("\n").at(-1) || "exit " + built.code));
+      ({ JS_VERSION } = await import(pathToFileURL(join(ctx.root, "src/worker/html.generated.js")).href + "?t=" + Date.now()));
 
-    ctx.log("driving the iPhone");
-    const env = { ...ctx.env, IPHONE_RETRY_CODE: "branch", IPHONE_RETRY_WHEN: "tap", IPHONE_RETRY_OUT: outDir };
-    delete env.IPHONE_RETRY_SECOND_TAP;
-    const res = await run("node", ["scripts/qa-iphone-retry.mjs"], { cwd: ctx.root, env, timeoutMs: 20 * 60000 });
-    if (res.code !== 0) throw Error("phone run failed: " + (res.err.trim().split("\n").at(-1) || "exit " + res.code));
-    const r = JSON.parse(res.out);
+      ctx.log("driving the iPhone");
+      const env = { ...ctx.env, IPHONE_RETRY_CODE: "branch", IPHONE_RETRY_WHEN: "tap", IPHONE_RETRY_OUT: outDir };
+      delete env.IPHONE_RETRY_SECOND_TAP;
+      const res = await run("node", ["scripts/qa-iphone-retry.mjs"], { cwd: ctx.root, env, timeoutMs: 20 * 60000 });
+      if (res.code !== 0) throw Error("phone run failed: " + (res.err.trim().split("\n").at(-1) || "exit " + res.code));
+      r = JSON.parse(res.out);
+    }
     writeFileSync(join(outDir, "receipt.json"), JSON.stringify(r, null, 2) + "\n");
 
     const inference = (r.constructed || []).filter(w => w.inference);
@@ -104,11 +109,13 @@ export const proof = {
     const checks = [
       { ...check("physical iPhone Safari", r.device?.physical && r.device?.kind === "iPhone" && r.audit?.iphone === true,
         "physical iPhone", r.device && `${r.device.physical ? "physical" : "simulator"} ${r.device.kind} iOS ${r.device.ios}`), infra: true },
-      { ...check("production release unchanged during the run", r.release_before === r.release_after,
+      { ...check(ctx.candidate ? "private candidate unchanged" : "production release unchanged during the run", r.release_before === r.release_after,
         r.release_before?.slice(0, 12), r.release_after?.slice(0, 12)), infra: true },
       { ...check("reports marked as an audit probe", marked === true,
         "td_probe=audit with this run id, 0 unmarked", `marked ${!!r.audit?.marked}, unmarked ${r.reports?.unmarked}, accepted ${r.reports?.accepted}`), infra: true },
-      { ...check("this checkout's site code ran in the page", r.page?.branch_marker === JS_VERSION && r.injected?.hooks_kept === true,
+      { ...check("this checkout's site code ran in the page", r.injected?.hooks_kept === true && (ctx.candidate
+        ? r.code === "candidate" && !r.page?.branch_marker && r.injected?.released_js === JS_VERSION && r.page?.production_code_requests?.length === 0
+        : r.page?.branch_marker === JS_VERSION),
         "tools.js " + JS_VERSION, (r.page?.branch_marker || "none") + " (released " + r.injected?.released_js + ")"), infra: true },
       { ...check("the network dropped the first load at the tap, with WebKit's own error",
         forced.length > 0 && forced.every(f => f.error === "TypeError") && r.dropped === true && r.tap_at >= 0,
