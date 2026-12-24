@@ -340,6 +340,8 @@ test("default Chrome add-captions keeps receipt fields, split auto-placement, wo
   assert.equal(cachedRun.width, 180);
   assert.equal(cachedRun.height, 320);
 
+  // Keep the offline test isolated from models left by browser QA.
+  withEnv(t, { QA_MODEL_DIR: join(dir, "empty-qa-models") });
   // With cache: false (--no-cache) and offline: true (no speech models in cacheDir), cache must be ignored.
   await assert.rejects(
     addCaptions({ inputPath: splitPath, cache: false, outputPath: join(dir, "nocache-chrome.mp4"), offline: true }),
