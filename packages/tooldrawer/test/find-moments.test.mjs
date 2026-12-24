@@ -58,32 +58,35 @@ test("findMomentsCacheStatus and prepareFindMomentsModels honor offline mode on 
   }
 });
 
-test("findMoments index cache uses v2 format and ignores stale v1 entries", async () => {
-  const workDir = await mkdtemp(join(tmpdir(), "td-fm-cache-v2-"));
+test("findMoments index cache uses v3 format and ignores stale v1/v2 entries", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "td-fm-cache-v3-"));
   const v1Path = join(workDir, "v1.json");
   const v2Path = join(workDir, "v2.json");
+  const v3Path = join(workDir, "v3.json");
   try {
     const { writeFile } = await import("node:fs/promises");
     const emb = new Float32Array([1, 0, 0, 0]);
     const b64 = Buffer.from(emb.buffer).toString("base64");
-    await writeFile(v1Path, JSON.stringify({
-      v: 1,
-      durationSec: 9,
-      fps: 1,
-      dim: 4,
-      timestamps: [0.5],
-      audioRms: [0.05],
-      embeddingsBase64: b64,
-    }));
-    assert.equal(await readIndexCache(v1Path), null);
+    for (const [ver, filePath] of [[1, v1Path], [2, v2Path]]) {
+      await writeFile(filePath, JSON.stringify({
+        v: ver,
+        durationSec: 9,
+        fps: 1,
+        dim: 4,
+        timestamps: [0.5],
+        audioRms: [0.05],
+        embeddingsBase64: b64,
+      }));
+      assert.equal(await readIndexCache(filePath), null);
+    }
 
-    await writeIndexCache(v2Path, {
+    await writeIndexCache(v3Path, {
       durationSec: 9,
       fps: 1,
       dim: 4,
       frames: [{ t: 0.5, embedding: emb, audioRms: 0.05 }],
     });
-    const loaded = await readIndexCache(v2Path);
+    const loaded = await readIndexCache(v3Path);
     assert.equal(loaded?.durationSec, 9);
     assert.equal(loaded?.frames?.length, 1);
     assert.equal(loaded?.frames?.[0].t, 0.5);
@@ -203,6 +206,25 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
     const hlWindow = await findMoments({ inputPath: videoPath, highlights: true, startSec: 2, endSec: 7, noIndexCache: true, offline: true });
     assert.equal(hlWindow.sampledFrames, 5);
     assert.ok(hlWindow.moments.every((m) => m.peakSec >= 2 && m.peakSec <= 7));
+
+    // Exact half-second cut boundary on even-fps (24 fps) stream: cut at 4.500s
+    // must sample the post-cut scene at idx=4 (t=4.5s), matching browser <video>.currentTime.
+    const cutPath = join(workDir, "cut-at-4_5s-24fps.mp4");
+    const cutFilter = [pics[0], pics[1]].map((_, i) => `[${i}:v]scale=320:180:force_original_aspect_ratio=increase,crop=320:180,setsar=1,fps=24[v${i}]`).join(";") +
+      ";[v0][v1]concat=n=2:v=1:a=0[v]";
+    execFileSync("ffmpeg", [
+      "-v", "error", "-y",
+      "-loop", "1", "-t", "4.5", "-framerate", "24", "-i", pics[0],
+      "-loop", "1", "-t", "4.5", "-framerate", "24", "-i", pics[1],
+      "-filter_complex", cutFilter,
+      "-map", "[v]", "-t", "9",
+      "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+      "-map_metadata", "-1", "-bitexact",
+      cutPath,
+    ]);
+    const cutHl = await findMoments({ inputPath: cutPath, highlights: true, top: 1, noIndexCache: true, offline: true });
+    assert.equal(cutHl.sampledFrames, 9);
+    assert.equal(cutHl.moments[0].peakSec, 4.5);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

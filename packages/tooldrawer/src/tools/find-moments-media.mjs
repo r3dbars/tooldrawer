@@ -14,7 +14,7 @@ import { AUDIO_RMS_RATE, CLIP_SIZE, audioRmsSampleWindows } from "../shared/find
 const execFileAsync = promisify(execFile);
 
 const INDEX_CACHE_FOLDER = "find-moments-index";
-const INDEX_CACHE_VERSION = 2;
+const INDEX_CACHE_VERSION = 3;
 const BATCH_SIZE = 8;
 const FRAME_BYTES = CLIP_SIZE * CLIP_SIZE * 3;
 const AUDIO_RATE = AUDIO_RMS_RATE;
@@ -84,11 +84,16 @@ export async function streamEncodeVideoFrames(
   const args = ["-v", "error", "-nostdin"];
   if (startSec > 0) args.push("-ss", String(startSec));
   if (Number.isFinite(endSec) && endSec > startSec) args.push("-to", String(endSec));
+  // Align FFmpeg's fps filter bin boundaries with browser <video>.currentTime
+  // (largest pts <= target). Default round=near sends exact half-step frames
+  // (idx + 0.5)/fps into the next bin, picking 1 source frame early on 24/30/60
+  // fps streams. Shifting PTS by -100 us in AVTB microseconds keeps exact ties
+  // in bin idx without affecting non-boundary frames.
   args.push(
     "-i",
     inputPath,
     "-vf",
-    `fps=${fps},format=rgb24,scale=${CLIP_SIZE}:${CLIP_SIZE}:flags=area`,
+    `settb=AVTB,setpts=PTS-100,fps=${fps},format=rgb24,scale=${CLIP_SIZE}:${CLIP_SIZE}:flags=area`,
   );
   if (Number.isFinite(frameLimit)) args.push("-frames:v", String(frameLimit));
   args.push(
