@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { checkManifest } from "../../../../scripts/add-model.mjs";
 
-export function registerOrigins({ file, id, camel, title, model, revision, insert, updates, todo, run }) {
+export function registerOrigins({ file, graphs = [], id, camel, title, model, revision, insert, updates, todo, run }) {
   const text = readFileSync(file, "utf8");
   const pins = JSON.parse(text);
   assert.deepEqual(checkManifest(pins, { text }), []);
@@ -17,7 +17,14 @@ export function registerOrigins({ file, id, camel, title, model, revision, inser
     }
   }
   assert(assets.length && (!run || assets.some(a => a.sha256 === run.modelSha256)), "Missing CPU pin");
-  const mb = Math.max(.1, Math.round(assets.reduce((n,a) => n+a.bytes, 0) / 1e5) / 10);
+  for (const graph of graphs) {
+    if (!assets.some(a => a.name === graph.file)) continue;
+    for (const part of [graph, ...(graph.tensors ?? [])]) {
+      const asset = assets.find(a => a.name === part.file);
+      assert(asset && (!part.sha256 || asset.sha256 === part.sha256), "Missing or mismatched pin: " + part.file);
+    }
+  }
+  const mb = Math.max(1, Math.round(assets.reduce((n,a) => n+a.bytes, 0) / 1e6));
   const src = "src/tools/" + id;
   const shared = "packages/tooldrawer/src/shared/" + id;
   const origins = camel + "Origins";
@@ -65,7 +72,7 @@ export const fetchAsset = ({ key, file }, signal, progress, note) =>
   insert("core/prepare.mjs", "  FIND_MOMENTS_FOLDER,", `  ${folder},\n`);
   insert("core/prepare.mjs", "const ORIGIN_PREPARE_TARGETS = {\n", `  "${id}": [${folder}, "${title}", ${origins}],\n`, true);
   insert("core/prepare.mjs", "const ALL_PREPARE_TOOLS = [\n", `  "${id}",\n`, true);
-  return { size: Math.round(mb) + " MB", loader: `import origins from "../shared/${id}-origins.json" with { type: "json" };
+  return { size: mb + " MB", loader: `import origins from "../shared/${id}-origins.json" with { type: "json" };
 import { expandOriginModels, fetchOriginModel } from "../core/origin-assets.mjs";
 
 export async function loadAssets(options) {

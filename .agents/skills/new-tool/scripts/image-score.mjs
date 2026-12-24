@@ -56,18 +56,23 @@ function lines(data) {
 const rules = mode === "ruled-page" && lines(truth);
 if (rules) assert(rules.length >= 5 && rules.every(r => r.rms < 1), "Need straight ruled truth");
 function score(data) {
-  let sum = 0, min = 255, max = 0, alpha = 0;
+  let sum = 0, alpha = 0;
+  const min = [255,255,255], max = [0,0,0];
   for (let i = 0; i < data.length; i++) {
     const delta = data[i] - truth[i];
     sum += delta ** 2;
     if (i % 4 === 3) alpha = Math.max(alpha, Math.abs(delta));
-    else if (data[i - i%4 + 3]) { min = Math.min(min, data[i]); max = Math.max(max, data[i]); }
+    else if (data[i - i%4 + 3] > 16) {
+      const channel = i % 4;
+      min[channel] = Math.min(min[channel], data[i]);
+      max[channel] = Math.max(max[channel], data[i]);
+    }
   }
   const rmse = Math.sqrt(sum / data.length);
   const found = rules && lines(data);
   const bow = found?.length ? found.reduce((s,r) => s+r.rms, 0) / found.length : null;
   const aligned = rules && found.length === rules.length && found.every((r,i) => Math.abs(r.y-rules[i].y) < height * .09);
-  const pass = max-min >= 16 && alpha <= 1 && (rules ? aligned && bow < height * .008 && rmse < 70 : rmse <= 12);
+  const pass = max.some((value,i) => value-min[i] >= 16) && alpha <= 1 && (rules ? aligned && bow < height * .008 && rmse < 70 : rmse <= 12);
   return { rmse, bow, count: found?.length, pass };
 }
 const controls = [input, off].map(score);
@@ -82,7 +87,7 @@ const scores = outputs.map(data => {
     total += diff;
     fromTruth += Math.abs(data[i] - truth[i]);
   }
-  assert(fromTruth / data.length > .25, "Copied or near-identical reference: use exact mode");
+  assert(fromTruth / data.length > 1, "Copied or near-identical reference: use exact mode");
   assert(max <= 1 && total / data.length <= .25, "Cross-encoder pixel mismatch");
   return { ...result, max, mean: total / data.length, digest: hash(data) };
 });

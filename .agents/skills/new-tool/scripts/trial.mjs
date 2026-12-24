@@ -2,7 +2,7 @@ import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { clearRights, qualify, fingerprint, imageScore } from "./evidence.mjs";
+import { clearRights, qualify, fingerprint, imageScore, frozenFiles } from "./evidence.mjs";
 import { readFileSync, writeFileSync, realpathSync, mkdtempSync, existsSync } from "node:fs";
 import { join, resolve, sep, extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,11 +95,10 @@ function main([action, directory, ...args]) {
     if (upstream?.sha256) assert.equal(pin.sha256, upstream.sha256, "Graph differs from pinned metadata");
   }
   const { cases, brief } = rights;
-  if (brief !== undefined) validateBrief(brief);
+  validateBrief(brief);
   assert(Array.isArray(cases) && cases.length === 2);
   assert.equal(cases[0].scorer, cases[1].scorer);
-  const clearance = [path("intake.json"), path("rights.json"), rights.licenseEvidence, license.file,
-    ...cases.flatMap(c => [c.input, c.expected, ...(c.scorer !== undefined ? [c.modelOff] : []), ...(c.companion ? [c.companion] : [])])].map(fingerprint);
+  const clearance = frozenFiles(path("intake.json"), path("rights.json"), rights, license);
   if (action === "pack") {
     const packing = rights.pins.map(({ file, sha256 }) => JSON.parse(execFileSync(process.execPath, [helper("pack-check"), file, sha256])));
     save("baseline.json", { clearance, packing });
@@ -157,7 +156,6 @@ function main([action, directory, ...args]) {
   if (action === "prove" && !existsSync(path("verified.json"))) save("verified.json", { stamp, evidence });
   assert.deepEqual(read(path("verified.json")), { stamp, evidence });
   if (action === "review") {
-    assert(brief, "Unverified requirements. Freeze the brief in rights.json before packing.");
     const findings = existsSync(path("findings.json")) ? read(path("findings.json")) : [];
     const report = assess(brief, findings, evidence);
     console.log(brief.original, JSON.stringify(report, null, 2));

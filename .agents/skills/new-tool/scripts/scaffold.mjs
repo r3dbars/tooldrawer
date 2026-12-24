@@ -1,10 +1,10 @@
 // Run from the repo root. Dry by default. See --help.
 import { registerOrigins } from "./origins.mjs";
 import { execFileSync } from "node:child_process";
-import { dirname } from "node:path";
-import { mkdirSync } from "node:fs";
-import { qualify } from "./evidence.mjs";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import assert from "node:assert/strict";
+import { clearRights, frozenFiles, qualify } from "./evidence.mjs";
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { main } from "../../../../scripts/new-tool.mjs";
 import { findTool } from "../../../../packages/tooldrawer/src/catalog.mjs";
@@ -21,14 +21,27 @@ const types = { webp: "image/webp", md: "text/markdown", srt: "application/x-sub
 if (positionals.length !== 7 || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.length > 40 || !/^[A-Z][^.]*\.$/.test(sentence) || !/^[a-z0-9]+$/.test(input)
     || !Object.hasOwn(types, output) || !["image","text","docs","pdf","video","audio"].includes(accepts)
     || !/^[\w .&-]+$/.test(title) || /[\r\n<>$]/.test(sentence)) throw Error(usage);
-const { model, status, revision, blocked } = JSON.parse(readFileSync(file, "utf8"));
+const intake = JSON.parse(readFileSync(file, "utf8"));
+const { model, status, revision, blocked } = intake;
 if (!["candidate", "review"].includes(status) || blocked.length || !/^[\w.-]+\/[\w.-]+$/.test(model)
     || !/^[a-f0-9]{40}$/.test(revision)) throw Error("Blocked or invalid intake");
 let run;
 if (values.apply) {
   if (!values.evidence) throw Error("Provide --evidence checks.json after rights review and CPU trial");
   const checks = JSON.parse(readFileSync(values.evidence, "utf8"));
-  run = qualify(JSON.parse(readFileSync(file, "utf8")), checks, id);
+  run = qualify(intake, checks, id);
+  if (checks.scorer !== undefined) {
+    assert.equal(output, "png");
+    const path = name => join(dirname(resolve(file)), name);
+    const rights = JSON.parse(readFileSync(path("rights.json"), "utf8"));
+    const baseline = JSON.parse(readFileSync(path("baseline.json"), "utf8"));
+    assert.deepEqual(baseline.clearance, frozenFiles(resolve(file), path("rights.json"), rights, clearRights(intake, rights)));
+    assert.equal(rights.cases.length, 2);
+    assert(rights.cases.every(c => c.scorer === checks.scorer));
+    const hard = rights.cases[1];
+    assert(hard.input === run.input && hard.expected === run.expected && hard.modelOff === checks.modelOff);
+    assert(rights.licenseEvidence === checks.licenseEvidence && rights.pins.some(p => p.sha256 === run.modelSha256));
+  }
 }
 const root = "packages/tooldrawer/src/";
 const snake = id.replaceAll("-", "_");
@@ -50,7 +63,7 @@ function insert(name, anchor, code, after = false) {
   if (source.split(anchor).length !== 2) throw Error("Check anchor in " + path);
   updates.set(path, source.replace(anchor, () => after ? anchor + code : code + anchor));
 }
-const direct = values.origins && registerOrigins({ file: values.origins, id, camel, title, model, revision, insert, updates, todo, run });
+const direct = values.origins && registerOrigins({ file: values.origins, graphs: intake.graphs, id, camel, title, model, revision, insert, updates, todo, run });
 insert("scripts/check-fast.mjs", "export const PANELS = {\n", '  ' + q(id) + ': ' + q("src/tools/" + id + ".js") + ',\n', true);
 insert("src/ui/model-note.js", "export const models = {\n", '  // ' + todo + ': verify model files and wire cache deletion.\n  ' + q(id) + ': { name: ' + q(model.split("/")[1]) + ', repo: ' + q(model) + ' },\n', true);
 insert("src/website.js", '  upscale: "Image Upscaler",', '  ' + q(id) + ': ' + q(title) + ',\n');

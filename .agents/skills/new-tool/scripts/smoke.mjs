@@ -72,6 +72,13 @@ write("model.onnx", read("synthetic-weights"));
 write("model.onnx.data", "Synthetic tensor bytes");
 run(resolve("scripts/add-model.mjs"), [metadata.id, "--revision", metadata.sha, "--files", "model.onnx,model.onnx.data",
   "--from", cwd, "--manifest", "pins.json", "--out", local("packed")]);
+const partialPins = JSON.parse(read("pins.json"));
+delete partialPins.labels.files["model.onnx.data"];
+write("partialPins.json", JSON.stringify(partialPins, null, 2) + "\n");
+write("tensor.json", JSON.stringify({ ...metadata, siblings: [...metadata.siblings, { rfilename: "model.onnx.data", size: 100 }] }));
+write("tensor-intake.json", run(helper("intake"), [metadata.id, "--fixture", "tensor.json"]));
+run(scaffold, ["tensor-intake.json", ...args.slice(1), "--origins", "partialPins.json"], false);
+run(scaffold, ["tensor-intake.json", ...args.slice(1), "--origins", "pins.json"]);
 const direct = [...args, "--origins", "pins.json"];
 run(scaffold, direct);
 assert(!existsSync(local("src/tools/label-note/assets.js")));

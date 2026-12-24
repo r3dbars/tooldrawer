@@ -46,6 +46,12 @@ function weightDigest(path) {
   } finally { closeSync(fd); }
 }
 
+export function frozenFiles(intakePath, rightsPath, rights, license) {
+  return [intakePath, rightsPath, rights.licenseEvidence, license.file,
+    ...rights.cases.flatMap(c => [c.input, c.expected, ...(c.scorer !== undefined ? [c.modelOff] : []),
+      ...(c.companion ? [c.companion] : [])])].map(fingerprint);
+}
+
 export function qualify(intake, checks, id) {
   clearRights(intake, checks);
   assert(checks.id === id && checks.cpu === "pass");

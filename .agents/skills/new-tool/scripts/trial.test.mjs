@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, linkSync, readFileSync } from "node:fs";
+import { mkdirSync, existsSync, mkdtempSync, writeFileSync, rmSync, linkSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { contrast, fingerprint, qualify } from "./evidence.mjs";
+import { createRequire } from "node:module";
+import { assess } from "./requirements.mjs";
+import { contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
 import { inspect } from "./trial.mjs";
 
 function setup(t) {
@@ -68,7 +70,10 @@ test("lossless pack binds reviewed pins and fails on digest mismatch", t => {
   put("intake.json", { model, revision, source: "https://huggingface.co/api/models/example/model/revision/main?blobs=true",
     outcome: "Extract a label", review: [], blocked: [], status: "candidate" });
   const file = put("weights", "synthetic test bytes");
-  const rights = { model, revision, cases: [pair(0), pair(1)], rights: "pass", licenseEvidence: put("license", licenseReport(put, model, revision)), pins: [{ file, sha256: "0".repeat(64) }] };
+  const brief = { original: "Extract a label", requirements: [{ instruction: "Extract a label", check: "Read both exports", mandatory: true }] };
+  const rights = { brief, model, revision, cases: [pair(0), pair(1)], rights: "pass", licenseEvidence: put("license", licenseReport(put, model, revision)), pins: [{ file, sha256: "0".repeat(64) }] };
+  put("rights.json", { ...rights, brief: { ...brief, requirements: [] } });
+  assert.match(run("pack").stderr, /Map every instruction/);
   put("rights.json", rights);
   assert.match(run("pack").stderr, /failed verification/);
   rights.pins[0].sha256 = fingerprint(file).sha256;
@@ -163,10 +168,6 @@ test("a blocked intake or later rights stop offers no preview or review session"
   }
 });
 
-import { createRequire } from "node:module";
-import { imageScore } from "./evidence.mjs";
-import { assess } from "./requirements.mjs";
-
 test("PNG proof scores independent pixels, rejects bypasses and keeps exact mode strict", async t => {
   const { dir, put } = setup(t);
   const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.json", import.meta.url))("sharp");
@@ -185,6 +186,22 @@ test("PNG proof scores independent pixels, rejects bypasses and keeps exact mode
     await png("size", 9, 1, 17), put("fake", "invalid")]) assert.throws(() => imageScore(c, cli, bad));
   assert.throws(() => imageScore({ ...c, scorer: "custom" }, cli));
   assert.throws(() => imageScore({ ...c, modelOff: web }, cli), /also passes/);
+  const make = async (id, base) => {
+    const path = name => png(id + name, base + 5);
+    const cli = await path("cli");
+    const { bytes, sha256 } = fingerprint(cli);
+    return { scorer: c.scorer, input: await png(id+"input", base+60), expected: await png(id+"ref", base),
+      modelOff: await png(id+"off", base+32), web: await path("web"),
+      local: put(id+"receipt", { id: "example", cli, bytes, sha256, stdio: await path("stdio"), batch: await path("batch") }) };
+  };
+  const pair = [await make("a", 10), await make("b", 40)];
+  assert.equal(inspect("example", pair).length, 2);
+  const receipt = JSON.parse(readFileSync(pair[1].local));
+  put("breceipt", { ...receipt, bytes: 1 });
+  assert.throws(() => inspect("example", pair));
+  put("breceipt", receipt);
+  await png("bstdio", 49);
+  assert.throws(() => inspect("example", pair), /Cross-encoder/);
 });
 
 test("review binds observable requirements to saved files and blocks omissions and stale claims", t => {
@@ -205,4 +222,31 @@ test("review binds observable requirements to saved files and blocks omissions a
   assert.equal(assess(brief, findings, evidence).complete, false);
   put("capture", "changed");
   assert.throws(() => assess(brief, findings, evidence), /Stale/);
+});
+
+test("dependency reuse checks both locks before cloning and refuses existing installs", { skip: process.platform !== "darwin" }, t => {
+  const { dir, put } = setup(t);
+  const src = join(dir, "trusted");
+  for (const root of [src, dir]) for (const part of [".", "packages/tooldrawer"]) {
+    const folder = join(root, part);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "package.json"), '{"name":"example","version":"1.0.0"}');
+    writeFileSync(join(folder, "package-lock.json"), '{"lockfileVersion":3,"packages":{}}');
+    if (root === src) {
+      mkdirSync(join(folder, "node_modules"));
+      writeFileSync(join(folder, "node_modules/.package-lock.json"), '{"packages":{}}');
+    }
+  }
+  const clone = () => spawnSync(process.execPath, [fileURLToPath(new URL("./dependencies.mjs", import.meta.url)), src],
+    { cwd: dir, encoding: "utf8" });
+  const lock = "packages/tooldrawer/package-lock.json";
+  put(lock, "{}");
+  assert.match(clone().stderr, /Dependency mismatch/);
+  assert(!existsSync(join(dir, "node_modules")));
+  put(lock, readFileSync(join(src, lock), "utf8"));
+  const result = clone();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(clone().stderr, /Refusing existing/);
+  put("node_modules/.package-lock.json", "changed");
+  assert.equal(readFileSync(join(src, "node_modules/.package-lock.json"), "utf8"), '{"packages":{}}');
 });

@@ -19,9 +19,10 @@ for (const dir of dirs) {
   for (const [name, pkg] of Object.entries(installed)) {
     assert(locked[name]?.version === pkg.version && locked[name]?.integrity === pkg.integrity, "Stale install: " + name);
   }
-  execFileSync("npm", ["ls", "--depth=0"], { cwd: join(source, dir) });
+  execFileSync("npm", ["ls", "--all"], { cwd: join(source, dir) });
 }
 for (const dir of dirs) {
+  assert(!lstatSync(join(dir, "node_modules"), { throwIfNoEntry: false }));
   const temp = mkdtempSync(join(dir, ".deps-"));
   try {
     execFileSync("/bin/cp", ["-cR", join(source, dir, "node_modules"), temp]);
