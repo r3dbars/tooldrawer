@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import models from "../../src/tools/model-files.json" with { type: "json" };
-import { hostedMcpOmits } from "../../src/edition.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 import { devices } from "@playwright/test";
 import { canvasLook, checkReframed, chooseRight, reframeReady, savedVideo, who, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
 import { routeVideoRuntime } from "./helpers/video.mjs";
@@ -15,12 +15,16 @@ const calls = [
   ["add_captions", "add-captions", "Add Captions", "Choose a video"],
   ["edit_video", "edit-video", "Remove Fillers & Pauses", "Choose a video"],
   ["reframe_video", "reframe-video", "Reframe Video", "Choose a video"],
+  ["find_moments", "find-moments", "Find Video Moments", "Choose a video"],
+  ["identify_speakers", "identify-speakers", "Identify Speakers", "Choose a recording"],
+  ["remove_music", "remove-music", "Remove Background Music", "Choose file"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
   ["cutout", "cutout", "Background Remover", "Choose a photo"],
   ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
 ];
+for (const { id, status } of TOOLS_CATALOG) if (status === "live" && !calls.some(row => row[1] === id)) throw Error(`Add ${id} to calls in tests/qa/embedded.spec.mjs.`);
 
 async function openVoiceLibrary(frame) {
   await frame.locator("#toolSwitch").click();
@@ -202,7 +206,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
 // Replay one permutation on each host so differences can be compared directly.
 function connectorRoute(seed) {
   let state = seed;
-  const route = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id)).map(t => t.id);
+  const route = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
   for (let i = route.length - 1; i > 0; i--) {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
     const j = Math.floor(state / 2 ** 32 * (i + 1));
@@ -277,8 +281,8 @@ test("@mcp @connectors a fresh call reopens a tool after a repeated or unanswere
 });
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-// The video tools save a new video instead, so they have their own tests below.
-for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video", "add-captions", "reframe-video"].includes(id))) {
+// The video tools and lazy-chunked media tools have their own tests below.
+for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"].includes(id))) {
   test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
@@ -344,6 +348,9 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
       const save = {
         "add-captions": "Save video",
         "clean-audio": "Save clean WAV",
+        "find-moments": "Save JSON",
+        "identify-speakers": "Save JSON",
+        "remove-music": "Save voice WAV",
         cutout: "Save transparent PNG",
         upscale: "Save PNG",
       };
@@ -421,6 +428,161 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
       await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
       await expect(panel.locator("#tx-output")).toContainText("Reviewed.");
     }
+  });
+}
+
+const MEDIA_TOOL_STUBS = {
+  "find-moments": {
+    call: "find_moments",
+    worker: "moments-worker.js",
+    save: "Save JSON",
+    code: `let frameCursor = 0;
+    self.onmessage = (event) => {
+      const { id, type, count } = event.data || {};
+      const dim = 512;
+      if (type === "init") {
+        frameCursor = 0;
+        return self.postMessage({ id, result: { ready: true, dim } });
+      }
+      if (type === "encodeFrames") {
+        const n = count || 1;
+        const embeddings = new Float32Array(n * dim);
+        for (let i = 0; i < n; i++) embeddings[i * dim + ((frameCursor++) % 4)] = 1;
+        return self.postMessage({ id, result: { embeddings, count: n, dim } }, [embeddings.buffer]);
+      }
+      if (type === "encodeText") {
+        const embeddings = new Float32Array(dim);
+        embeddings[1] = 1;
+        return self.postMessage({ id, result: { embeddings, count: 1, dim } }, [embeddings.buffer]);
+      }
+      if (type === "encodeImage") {
+        const embedding = new Float32Array(dim);
+        embedding[0] = 1;
+        self.postMessage({ id, result: { embedding, dim } }, [embedding.buffer]);
+      }
+    };`,
+  },
+  "identify-speakers": {
+    call: "identify_speakers",
+    worker: "speakers-worker.js",
+    save: "Save JSON",
+    code: `self.onmessage = (event) => {
+      const { id, type, pcm } = event.data || {};
+      if (type === "cancel") return;
+      if (type === "preload") return self.postMessage({ id, result: { ready: true, cached: true } });
+      if (type === "release") return self.postMessage({ id, result: { released: true } });
+      if (type === "diarize") {
+        const durationSec = pcm && pcm.length ? Math.round((pcm.length / 16000) * 1000) / 1000 : 12.5;
+        self.postMessage({ id, result: {
+          durationSec,
+          speakerCount: 2,
+          transcriptAligned: false,
+          speakers: [
+            { id: "speaker_1", label: "Speaker 1", color: "#0072B2", speakingSec: 5.5, share: 0.5, turnCount: 2, sampleStartSec: 0.2, sampleEndSec: 3.0 },
+            { id: "speaker_2", label: "Speaker 2", color: "#E69F00", speakingSec: 5.5, share: 0.5, turnCount: 2, sampleStartSec: 3.4, sampleEndSec: 6.2 },
+          ],
+          turns: [
+            { id: "turn_1", speakerId: "speaker_1", speaker: "Speaker 1", start: 0.2, end: 3.1, durationSec: 2.9, overlap: false },
+            { id: "turn_2", speakerId: "speaker_2", speaker: "Speaker 2", start: 3.4, end: 6.3, durationSec: 2.9, overlap: false },
+          ],
+        } });
+      }
+    };`,
+  },
+  "remove-music": {
+    call: "remove_music",
+    worker: "music-worker.js",
+    save: "Save voice WAV",
+    code: `self.onmessage = (event) => {
+      const { id, type, mixL, mixR } = event.data || {};
+      if (type === "cancel") return;
+      if (type === "separate") {
+        const n = mixL ? mixL.length : 44100;
+        const voiceL = new Float32Array(n), voiceR = new Float32Array(n);
+        const musicL = new Float32Array(n), musicR = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          voiceL[i] = (mixL ? mixL[i] : 0) * 0.7;
+          voiceR[i] = (mixR ? mixR[i] : 0) * 0.7;
+          musicL[i] = (mixL ? mixL[i] : 0) * 0.3;
+          musicR[i] = (mixR ? mixR[i] : 0) * 0.3;
+        }
+        self.postMessage({ id, type: "done", result: {
+          voiceL, voiceR, musicL, musicR,
+          metrics: { durationSec: n / 44100, musicRemovedDb: 12.4, voiceRatio: 0.65, voicePeak: 0.5, voiceRms: 0.12, lowVoiceWarning: false },
+        } }, [voiceL.buffer, voiceR.buffer, musicL.buffer, musicR.buffer]);
+      }
+    };`,
+  },
+};
+
+for (const [id, spec] of Object.entries(MEDIA_TOOL_STUBS)) {
+  test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
+    const chunks = [];
+    await page.context().route(/^https:\/\/tooldrawer\.app\/(?:media-tools-local-|edit-video-runtime\/)/, async route => {
+      const { pathname, search } = new URL(route.request().url());
+      if (process.env.QA_MODEL_CACHE !== "1" && pathname.endsWith("/edit-video-runtime/" + spec.worker)) {
+        return route.fulfill({
+          contentType: "text/javascript",
+          body: spec.code,
+          headers: {
+            "access-control-allow-origin": "*",
+            "cross-origin-resource-policy": "cross-origin",
+            "cross-origin-embedder-policy": "require-corp",
+          },
+        });
+      }
+      const response = await request.get(pathname + search);
+      if (pathname.startsWith("/media-tools-local-")) {
+        chunks.push({ pathname, status: response.status(), cors: response.headers()["access-control-allow-origin"] });
+      }
+      await route.fulfill({ response });
+    });
+    await connect(page, request, true);
+    const events = await capture(page);
+    const frame = page.frameLocator("iframe");
+    await openVoiceLibrary(frame);
+    await frame.getByText("Device & privacy").click();
+    await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
+    const result = await rpc(request, "tools/call", { name: spec.call, arguments: {} });
+    const call = crypto.randomUUID();
+    result._meta["tooldrawer/call"] = call;
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    const panel = frame.getByRole("main");
+    await expect(panel).toHaveAttribute("data-panel", id);
+    await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+    await expect(panel.locator("progress")).toBeHidden({ timeout: 120_000 });
+    await expect(panel.locator(".readout")).toHaveText("");
+    expect(chunks.length).toBeGreaterThan(0);
+    for (const chunk of chunks) expect(chunk, chunk.pathname).toMatchObject({ status: 200, cors: "*" });
+
+    await panel.getByRole("button", { name: spec.save, exact: true }).click();
+    expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
+    await frame.getByRole("button", { name: "Save via chat app" }).click();
+    await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+    await expect.poll(() => events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.outcomes?.at(-1)?.structuredContent?.tooldrawer_run))
+      .toMatchObject({ tool: id, status: "ok", saved: "yes", output_kind: id === "remove-music" ? "audio" : "file" });
+    for (const event of events) expect(validEvent(event), JSON.stringify(event)).toBe(true);
+    const start = events.find(e => e.event === "run_started" && e.tool === id);
+    expect(start?.call_id).toBe(call);
+    expect(events.some(e => e.tool === id && e.event === "quality"), id).toBe(true);
+    expect(events.some(e => e.event === "run_finished" && e.run === start.run)).toBe(true);
+    if (id === "remove-music") {
+      expect(events.some(e => e.event === "audio_control" && e.tool === id && e.action === "save_voice")).toBe(true);
+    }
+    const file = await page.evaluate(() => window.saves[0]);
+    if (id === "remove-music") {
+      expect(file.uri).toMatch(/^file:\/\/\/.+\.wav$/i);
+      expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
+    } else {
+      expect(file.uri).toMatch(/^file:\/\/\/.+\.json$/i);
+      expect(file.mimeType).toBe("application/json");
+      expect(file).not.toHaveProperty("blob");
+      expect(() => JSON.parse(file.text)).not.toThrow();
+    }
+    expect(await page.evaluate(() => window.sent.length)).toBe(0);
   });
 }
 
@@ -881,7 +1043,7 @@ test("@mcp @transcribe @connectors @mic Grok Bot iPhone records through the phon
   const chooser = page.waitForEvent("filechooser");
   await panel.locator("#tx-recBtn").click();
   await expect(panel.locator("#tx-err")).toHaveText(/blocks the microphone, so Record uses your camera to capture sound/);
-  await (await chooser).setFiles(new URL("../../public/examples/jfk.wav", import.meta.url).pathname);
+  await (await chooser).setFiles(fileURLToPath(new URL("../../public/examples/jfk.wav", import.meta.url)));
   await expect(panel.locator("#tx-output")).toHaveText(/my fellow Americans,? ask not what your country can do for you/i, { timeout: 240_000 });
   await expect(panel.getByText(/recording\.wav/)).toBeVisible();
   // Later taps go straight to the capture screen.
@@ -1097,6 +1259,21 @@ test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser t
   }
   expect(await frame.locator("body").evaluate(() => window.picks)).toBe(0);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// A dark device reaches the panel by itself, whether or not the host sends a theme.
+test("@mcp @visual every chat panel keeps the neutral dark colors on a dark device", async ({ page, request }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await connect(page, request);
+  const frame = page.frameLocator("iframe");
+  for (const [name, id, , , args = {}] of calls) {
+    const result = await rpc(request, "tools/call", { name, arguments: args });
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    await expect(frame.getByRole("main")).toHaveAttribute("data-panel", id);
+    await expect(frame.locator("#app"), name).toHaveCSS("background-color", "rgb(11, 11, 12)");
+  }
 });
 
 async function restrictedVoice(page, request, frames, opaque = false, host = "Restricted") {

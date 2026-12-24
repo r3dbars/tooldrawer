@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
-import { receiptFor } from "../src/core/receipt.mjs";
+import { receiptFor, withoutBytes } from "../src/core/receipt.mjs";
 
 const SECRET = "marmalade";
 const saved = { bytes: 1234, sha256: "a".repeat(64) };
@@ -35,7 +35,31 @@ const RESULTS = {
     originalWidth: 1280, originalHeight: 720, durationSec: 60, shots: 3, speakerCuts: 2, layout: "mixed",
     wholePictureScenes: 1, sceneCount: 3, analysisCached: false, ...saved,
   },
+  "find-moments": {
+    tool: "find-moments", inputPath: "/in/demo.mp4", outputPath: "/out/moments.json", mode: "query", query: "red shoe",
+    durationSec: 45, fps: 1, sampledFrames: 45, matchCount: 1, topScore: 0.31,
+    moments: [{ rank: 1, start: 4, end: 9, peakSec: 6.5, score: 0.31, confidence: "high", reason: "Strong match" }],
+    exportedClips: [{ rank: 1, path: "/out/clips/moment-01.mp4", start: 4, end: 9, bytes: 2048 }],
+    thumbnails: [{ rank: 1, path: "/out/thumbs/moment-01.jpg", peakSec: 6.5, bytes: 512 }],
+    indexCached: false, ...saved,
+  },
+  "identify-speakers": {
+    tool: "identify-speakers", inputPath: "/in/interview.wav", path: "/out/interview-speakers.json", format: "json",
+    durationSec: 120, speakerCount: 2, turnCount: 14, overlapCount: 1, transcriptAligned: true,
+    speakers: [
+      { id: "speaker_1", label: "Host", speakingSec: 65, share: 0.55, turnCount: 7, sampleStartSec: 1, sampleEndSec: 4 },
+      { id: "speaker_2", label: "Guest", speakingSec: 53, share: 0.45, turnCount: 7, sampleStartSec: 10, sampleEndSec: 13 },
+    ],
+    ...saved,
+  },
+  "remove-music": {
+    tool: "remove-music", inputPath: "/in/vlog.mp4", path: "/out/vlog-no-music.mp4", musicPath: "/out/vlog-music.wav",
+    stem: "both", videoCopied: true, durationSec: 30, sampleRate: 44100, channels: 2,
+    musicRemovedDb: 18.4, voiceRatio: 0.62, lowVoiceWarning: false, musicBytes: 4096, musicSha256: "b".repeat(64), ...saved,
+  },
 };
+
+const COMPACT_ARRAY_KEYS = new Set(["moments", "exportedClips", "thumbnails", "speakers"]);
 
 const transcript = (lines) => {
   const segments = Array.from({ length: lines }, (_, i) => ({ start: i, end: i + 1, text: `${SECRET} two` }));
@@ -57,11 +81,21 @@ for (const [name, raw] of Object.entries(RESULTS)) {
     const bulky = {
       text: SECRET, srt: SECRET, vtt: SECRET, formatted: SECRET, base64: SECRET, somethingNew: SECRET,
       segments: [{ start: 0, end: 1, text: SECRET }], timings: [1, 2], words: [SECRET], cuts: [{ text: SECRET }],
+      turns: [{ id: "turn_1", speaker: SECRET, text: SECRET }], chapters: `00:00 ${SECRET}`, results: [{ query: SECRET }],
       buffer: Buffer.from(SECRET), wav: new Uint8Array(8), nested: { text: SECRET },
     };
     const receipt = receiptFor(name, { ...raw, ...bulky });
     assert.doesNotMatch(JSON.stringify(receipt), new RegExp(SECRET));
-    for (const [key, value] of Object.entries(receipt)) assert.notEqual(typeof value, "object", key);
+    for (const [key, value] of Object.entries(receipt)) {
+      if (COMPACT_ARRAY_KEYS.has(key)) {
+        assert.ok(Array.isArray(value), key);
+        for (const item of value) {
+          for (const [ik, iv] of Object.entries(item)) assert.notEqual(typeof iv, "object", `${key}.${ik}`);
+        }
+      } else {
+        assert.notEqual(typeof value, "object", key);
+      }
+    }
     for (const key of Object.keys(bulky)) assert.ok(!(key in receipt), key);
   });
 
@@ -121,9 +155,31 @@ test("the raw result is unchanged, and a receipt's receipt is the same", () => {
   assert.deepEqual(receiptFor("transcribe", receipt), receipt);
 });
 
+test("find-moments omits empty exportedClips and thumbnails arrays from receipts", () => {
+  const receipt = receiptFor("find-moments", { ...RESULTS["find-moments"], exportedClips: [], thumbnails: [] });
+  assert.ok(!("exportedClips" in receipt));
+  assert.ok(!("thumbnails" in receipt));
+});
+
+test("identify-speakers omits UI hex color from speaker receipts", () => {
+  const withColor = {
+    ...RESULTS["identify-speakers"],
+    speakers: RESULTS["identify-speakers"].speakers.map((s) => ({ ...s, color: "#3b82f6" })),
+  };
+  const receipt = receiptFor("identify-speakers", withColor);
+  for (const s of receipt.speakers) assert.ok(!("color" in s));
+});
+
 test("an unknown tool or an unsaved result is a caller mistake", () => {
   assert.throws(() => receiptFor("toString", RESULTS.speak), TypeError);
   for (const raw of [undefined, null, {}, { ...RESULTS.transcribe, outputPath: null }]) {
     assert.throws(() => receiptFor("transcribe", raw), TypeError);
   }
+});
+
+test("a complete reply leaves out raw bytes and keeps the rest", () => {
+  const result = { path: null, wav: Buffer.from("RIFF"), pcm: new Float32Array(2), raw: new ArrayBuffer(4), done() {}, missing: undefined,
+    segments: [{ text: "Hello.", start: 0 }, new Uint8Array(1)], warning: "", nested: { ok: false, bytes: 4, data: new Uint8Array(1) } };
+  assert.deepEqual(withoutBytes(result),
+    { path: null, segments: [{ text: "Hello.", start: 0 }], warning: "", nested: { ok: false, bytes: 4 } });
 });

@@ -5,7 +5,8 @@ import { openAsBlob } from "node:fs";
 import { VIDEO_MODELS, videoModel } from "./video-assets.mjs";
 
 globalThis.self = globalThis;
-globalThis.postMessage = ({ result, failure }) => {
+globalThis.postMessage = ({ result, failure, message }) => {
+  if (Number.isFinite(message?.fraction)) parentPort.postMessage({ fraction: message.fraction });
   if (result || failure) parentPort.postMessage({ result, failure });
 };
 // The browser bundle selects its WASM backend at import time.

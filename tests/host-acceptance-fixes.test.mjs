@@ -72,7 +72,7 @@ test("copyResult falls back to execCommand when async clipboard is blocked and t
   globalThis.document = {
     activeElement: null,
     body: {
-      appendChild(el) { created.push(el); },
+      append(el) { created.push(el); },
     },
     createElement(tag) {
       return {

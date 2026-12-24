@@ -1,0 +1,12 @@
+[
+  "audio diarization: label Speaker 1, Speaker 2, Speaker 3 turns in ./sync/design.wav",
+  "user wants to know who spoke when in ./interviews/hr_screen.m4a without cloud upload",
+  "generate speaker turn timestamps and talk-time share for ./podcasts/roundtable.mp3",
+  "detect speaker boundaries and overlapping voices in ./calls/escalation.wav locally",
+  "identify speakers in ./lectures/guest_qa.mp4 so I can jump to the audience questions",
+  "user says \"everyone talks over each other in this call\", wants speaker diarization",
+  "separate speakers in ./oral_history/tape04.wav, private on-device diarizer",
+  "speaker segmentation on ./meetings/budget.m4a, return start and end times per speaker",
+  "label different speakers across a long duo interview mp3, browser only",
+  "find speaker turn intervals and speaker count for ./audio/debate_clip.wav offline"
+]

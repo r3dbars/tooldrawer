@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Hill-climb loop: one unattended pass from the weakest scores to pull requests for the owner.
 //
-//   npm run loop:auto [-- --dry-run] [--json] [--max 3] [--parallel 1] [--max-minutes 180]
-//     [--cooldown-days 7] [--only id,...] [--port 9170] [--base origin/dev] [--max-budget-usd N]
-//     [--max-turns N] [--timeout-min N] [--model M] [--agent-cmd <executable>] [--no-pr] [--no-slot]
+//   npm run loop:auto               only the plan: steps 2 and 3 on paper, nothing written or started
+//   npm run loop:auto -- --run      the whole pass below
 //   npm run loop:auto -- --reap     only step 1: clean up after earlier runs, then exit
+//   Every option: USAGE below, or npm run loop:auto -- --help
 //
 // 1. Start: take locks/auto.lock (one run at a time), then reap what earlier runs left behind:
 //    stale heavy-job slots, dead fix runs, interrupted and unregistered worktrees.
@@ -29,8 +29,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import os from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { LABEL, SCORES_DIR, readScores } from "./contracts.mjs";
+import { fileURLToPath } from "node:url";
+import { isMain, readArgs, refuse } from "../args.mjs";
+import { SCORES_DIR, readScores } from "./contracts.mjs";
 import { budgetFor } from "./budgets.mjs";
 import { loopHome, storeDir } from "./history.mjs";
 import { DEFAULT_SCORES, GRACE_MS, MEASURE_PATHS, MIN_TARGET_GAIN, REPO, reproFromBrief } from "./fix.mjs";
@@ -38,12 +39,13 @@ import { interruptRun, listRuns, ownerLive, reapRuns, runsDir, takeRunLock, writ
 import { SLOT_COUNT, reapStale } from "./slots.mjs";
 import { COMMAND, guidesFor } from "./triage.mjs";
 import { ledgerPath, readLedger, recordScoreTarget } from "./ledger.mjs";
+import { FIXER_BUDGET_USD } from "./schedule-packet.mjs";
 import { GUARD_FILES, TARGETS, guardsOf, headroom } from "./targets.mjs";
 import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const EXIT = { done: 0, pick_broken: 1, broken: 2, interrupted: 3 };
-export const DEFAULTS = { max: 3, parallel: 1, maxMinutes: 180, cooldownDays: 7, port: 9170, base: "origin/dev" };
+export const DEFAULTS = { max: 3, parallel: 1, maxMinutes: 180, maxBudgetUsd: FIXER_BUDGET_USD, cooldownDays: 7, port: 9170, base: "origin/dev" };
 const DAY = 86400000;
 const FIX = join(ROOT, "scripts/loop/fix.mjs");
 const SEVERITY_MARGIN = { high: -1, medium: -0.5, low: -0.25 };
@@ -263,10 +265,7 @@ export function renderTargetBrief(c) {
     `| headroom | ${pct(c.margin)}${c.failing ? " (failing)" : ""} |`,
     "",
     ...(c.notes ? [c.notes, ""] : []),
-    "## Reproduce",
-    "",
-    "```sh", c.repro, "```",
-    "",
+    ...(c.repro ? ["## Reproduce", "", "```sh", c.repro, "```", ""] : []),
     "## Score",
     "",
     "```sh", c.score, "```",
@@ -285,9 +284,9 @@ export function renderTargetBrief(c) {
     "## Verification bar",
     "",
     "1. The runner records scores on the base commit and on your fix commit, then runs `npm run score -- compare <base> <head>`.",
-    `2. Must improve: \`${c.metric}\` moves ${dir} past the run-to-run spread of its repeats and by at least ${+(MIN_TARGET_GAIN * 100).toFixed(2)}% of its base value (loop:fix --target). The 10% budgets bound regressions on other keys, not this gain: a small, real move counts.`,
+    `2. Must improve: \`${c.metric}\` moves ${dir} past the run-to-run spread of its repeats and by at least ${+(MIN_TARGET_GAIN * 100).toFixed(2)}% of its base value (loop:fix --target). Budgets bound regressions on other keys, not this gain: a small, real move counts.`,
     "3. Must not regress: every other score key (check, tool, metric, host) holds or improves. A skipped score is not a pass.",
-    "4. The repro command above passes on your change, and so does `npm run check:fast`.",
+    c.repro ? "4. The repro command above passes on your change, and so does `npm run check:fast`." : "4. `npm run check:fast` passes on your change.",
     "5. Improve the tool itself. Changing queries, fixtures, references, thresholds or budgets to move the number is not a fix.",
     ...(c.guards ? [`6. Held out: ${c.guards === 1 ? "a guard check" : c.guards + " guard checks"} built from other cases and scored the same way, after you stop, must be no worse than on the base. You never see them. A change that only fits the cases above fails there.`] : []),
     "",
@@ -379,6 +378,13 @@ export function fixArgs(c, o, port) {
 
 // ---- Run ----
 
+// Ids given with --only that no target, bench gate or briefed finding has.
+function unknownIds(only, { ledger, root }) {
+  if (!only) return [];
+  const known = mergeCandidates([findingCandidates(readLedger(ledger), { root }), targetCandidates(new Map()), benchCandidates(new Map())]).flatMap(c => [c.id, c.target]);
+  return only.filter(id => !known.includes(id));
+}
+
 // Auto runs whose process died without finishing are marked interrupted.
 export function reapAutoRuns({ home = loopHome(), now = new Date() } = {}) {
   const dir = runsDir(home), fixed = [];
@@ -427,17 +433,23 @@ function startFix(c, args, { home, runId, env, log, onSpawn }) {
 export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledgerPath(), deps, out = console.log, err = console.error,
   graceMs = GRACE_MS + 5000, now = new Date() } = {}) {
   deps ??= defaultDeps({ root, home, base: o.base ?? DEFAULTS.base });
-  const max = o.max ?? DEFAULTS.max, parallel = Math.min(o.parallel ?? DEFAULTS.parallel, SLOT_COUNT);
+  const max = o.max ?? DEFAULTS.max, parallel = Math.min(o.parallel ?? DEFAULTS.parallel, SLOT_COUNT), budget = o.maxBudgetUsd ?? DEFAULTS.maxBudgetUsd;
   const say = o.json ? () => {} : m => out("loop:auto " + m);
+  const unknown = unknownIds(o.only, { ledger, root });
+  if (unknown.length) {
+    err(`loop:auto: no candidate is named ${unknown.join(", ")}. npm run loop:auto -- --json lists them all.`);
+    return EXIT.broken;
+  }
 
-  if (o.dryRun) {
+  if (!o.run && !o.reap) {
     const p = plan({ ledger, root, home, max, only: o.only, cooldownDays: o.cooldownDays, now, deps });
     const briefs = Object.fromEntries(p.picks.filter(c => c.source !== "finding").map(c => [`dist/loop/briefs/${c.id}.md`, renderTargetBrief(c)]));
-    if (o.json) out(JSON.stringify({ dry_run: true, candidates: p.candidates.map(brief), picks: p.picks.map(c => c.id), briefs, open_prs_checked: p.open_prs_checked }, null, 2));
+    if (o.json) out(JSON.stringify({ candidates: p.candidates.map(brief), picks: p.picks.map(c => c.id), briefs, open_prs_checked: p.open_prs_checked }, null, 2));
     else {
       out(formatPlan(p));
       for (const [path, text] of Object.entries(briefs)) out(`\n----- would write ${path} -----\n${text}`);
-      out("\nDry run: wrote nothing, started nothing.");
+      const n = p.picks.length, cost = n === 1 ? `1 fixer, at most $${budget}` : `${n} fixers, at most $${budget} each and $${n * budget} in all`;
+      out(`\nNothing was started. ${n ? `Add --run to start ${cost}.` : "There is nothing to fix."}`);
     }
     return EXIT.done;
   }
@@ -453,7 +465,7 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
   const summaryFile = join(runDir, "summary.json");
   const summary = { run: runId, pid: process.pid, host: os.hostname(), started: now.toISOString(), status: "running",
     options: { max, parallel, max_minutes: o.maxMinutes ?? DEFAULTS.maxMinutes, cooldown_days: o.cooldownDays ?? DEFAULTS.cooldownDays,
-      pr: o.pr !== false, ...(o.maxBudgetUsd && { max_budget_usd: o.maxBudgetUsd }), ...(o.agentCmd && { agent_cmd: true }), ...(o.only && { only: o.only }) },
+      pr: o.pr !== false, max_budget_usd: budget, ...(o.agentCmd && { agent_cmd: true }), ...(o.only && { only: o.only }) },
     reaped: null, candidates: [], picks: [], results: [] };
   const save = () => writeJson(summaryFile, summary);
   save();
@@ -509,7 +521,7 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
       while (queue.length && !stopping) {
         const { c, port } = queue.shift();
         const left = Math.max(1, Math.floor((deadline - Date.now()) / 60000));
-        const args = fixArgs(c, { ...o, timeoutMin: Math.min(o.timeoutMin ?? 40, left) }, port);
+        const args = fixArgs(c, { ...o, maxBudgetUsd: budget, timeoutMin: Math.min(o.timeoutMin ?? 40, left) }, port);
         say(`start ${c.id} (${c.source}) on QA_PORT ${port}`);
         const r = await startFix(c, args, { home, runId, env: { QA_PORT: String(port) }, log: o.json ? () => {} : t => process.stderr.write(t),
           onSpawn: child => { children.add(child); child.on("exit", () => children.delete(child)); } });
@@ -568,40 +580,51 @@ export function formatPlan({ candidates, picks }) {
 
 // ---- CLI ----
 
-export function parseArgs(argv) {
-  const o = {};
-  const val = (i, a) => { if (argv[i] === undefined) throw Error(a + " needs a value"); return argv[i]; };
-  const pos = (a, v) => { const n = Number(v); if (!(n > 0)) throw Error(a + " must be a positive number"); return n; };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--dry-run") o.dryRun = true;
-    else if (a === "--reap") o.reap = true;
-    else if (a === "--json") o.json = true;
-    else if (a === "--no-pr") o.pr = false;
-    else if (a === "--no-slot") o.slot = false;
-    else if (a === "--max") o.max = pos(a, val(++i, a));
-    else if (a === "--parallel") o.parallel = pos(a, val(++i, a));
-    else if (a === "--max-minutes") o.maxMinutes = pos(a, val(++i, a));
-    else if (a === "--cooldown-days") { o.cooldownDays = Number(val(++i, a)); if (!(o.cooldownDays >= 0)) throw Error(a + " must be 0 or more"); }
-    else if (a === "--max-budget-usd") o.maxBudgetUsd = pos(a, val(++i, a));
-    else if (a === "--max-turns") o.maxTurns = pos(a, val(++i, a));
-    else if (a === "--timeout-min") o.timeoutMin = pos(a, val(++i, a));
-    else if (a === "--port") { o.port = val(++i, a); if (!/^\d{4,5}$/.test(o.port)) throw Error("--port must be a number"); }
-    else if (a === "--base") o.base = val(++i, a);
-    else if (a === "--model") o.model = val(++i, a);
-    else if (a === "--agent-cmd") o.agentCmd = resolve(val(++i, a));
-    else if (a === "--only") { o.only = val(++i, a).split(",").map(s => s.trim()).filter(Boolean); if (!o.only.every(s => LABEL.test(s))) throw Error("--only takes ids"); }
-    else throw Error("Unknown option " + a);
-  }
-  return o;
+const USAGE = `Usage: npm run loop:auto -- [options]
+
+Prints the ranked plan and the briefs it would write. Starts nothing unless --run is given.
+
+  --run                 Start the fixers: real agents that push loop/fix-* branches and open pull requests
+  --reap                Only clean up after earlier runs
+  --only id,id          Only these candidates
+  --max N               Fixers to start (default ${DEFAULTS.max})
+  --parallel N          Fixers at once, up to ${SLOT_COUNT} (default ${DEFAULTS.parallel})
+  --max-budget-usd N    Most that one fixer may spend (default ${DEFAULTS.maxBudgetUsd})
+  --max-minutes N       Stop the whole run after this long (default ${DEFAULTS.maxMinutes})
+  --cooldown-days N     Skip a target whose fix was reverted this recently (default ${DEFAULTS.cooldownDays})
+  --base REF            Branch the fixes start from (default ${DEFAULTS.base})
+  --port N              QA_PORT of the first fixer (default ${DEFAULTS.port})
+  --max-turns N, --timeout-min N, --model M, --agent-cmd FILE, --no-pr, --no-slot
+                        Passed on to each loop:fix
+  --json                Print the plan, or the summary of the run, as JSON
+
+Exit status: 0 done, 1 a fixer broke, 2 could not run, 3 interrupted.`;
+
+const flag = { type: "boolean" }, value = { type: "string" };
+const FLAGS = { run: flag, reap: flag, json: flag, "no-pr": flag, "no-slot": flag, only: value, max: value, parallel: value, "max-minutes": value,
+  "max-budget-usd": value, "max-turns": value, "timeout-min": value, "cooldown-days": value, port: value, base: value, model: value, "agent-cmd": value };
+
+// The flags as runAuto takes them. Throws when a value cannot be right.
+export function optionsFrom(flags) {
+  const number = (name, zeroOk = false) => {
+    if (flags[name] === undefined) return undefined;
+    const n = Number(flags[name]);
+    if (!(n > 0 || (zeroOk && n === 0))) throw Error(`--${name} must be ${zeroOk ? "0 or more" : "a positive number"}`);
+    return n;
+  };
+  const only = flags.only?.split(",").map(s => s.trim()).filter(Boolean);
+  if (only && !only.length) throw Error("--only needs at least one id");
+  if (flags.port !== undefined && !/^\d{4,5}$/.test(flags.port)) throw Error("--port must be a number");
+  return { run: flags.run, reap: flags.reap, json: flags.json, pr: !flags["no-pr"], slot: !flags["no-slot"], only,
+    max: number("max"), parallel: number("parallel"), maxMinutes: number("max-minutes"), maxBudgetUsd: number("max-budget-usd"),
+    maxTurns: number("max-turns"), timeoutMin: number("timeout-min"), cooldownDays: number("cooldown-days", true),
+    port: flags.port, base: flags.base, model: flags.model, agentCmd: flags["agent-cmd"] && resolve(flags["agent-cmd"]) };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  const flags = readArgs("loop:auto", USAGE, FLAGS);
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:auto -- [--dry-run] [--json] [--max 3] [--parallel 1] [--max-minutes 180] [--only id,...] [--no-pr]");
-    process.exit(EXIT.broken);
-  }
-  // A full dry-run report can exceed the stdout pipe buffer. Let Node drain it.
+  try { o = optionsFrom(flags); } catch (error) { refuse(error.message, USAGE); }
+  // A full plan can exceed the stdout pipe buffer. Let Node drain it.
   process.exitCode = await runAuto(o);
 }

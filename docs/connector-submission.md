@@ -28,7 +28,7 @@ Ask “Open ToolDrawer” to exercise `open_tool` with `tool_id` set to `home`. 
 
 ## Sharing before directory approval
 
-Send [ChatGPT setup](https://tooldrawer.app/install#chatgpt) or [Claude setup](https://tooldrawer.app/install#claude). Claude supports a [prefilled connector form](https://claude.com/docs/connectors/building/directory-vs-custom). In ChatGPT, use the [web setup flow](https://developers.openai.com/api/docs/guides/custom-mcp-server). A personal plugin URL is private. [Workspace sharing and ZIP imports](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) have different limits. A ZIP import makes a separate copy. Only replace a setup link with a public listing after publication and a successful install from an unrelated account. To switch, set the listing URL in `DIRECTORY_LISTINGS` in [src/connectors.js](../src/connectors.js). See [demos and onboarding](demos/README.md#switching-to-directory-links), which also holds the storyboards, the OpenAI walkthrough script and proposed listing copy.
+Send [ChatGPT setup](https://tooldrawer.app/install#chatgpt) or [Claude setup](https://tooldrawer.app/install#claude). Claude supports a [prefilled connector form](https://claude.com/docs/connectors/building/directory-vs-custom). In ChatGPT, use the [web setup flow](https://developers.openai.com/api/docs/guides/custom-mcp-server). A personal plugin URL is private. [Workspace sharing and ZIP imports](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) have different limits. A ZIP import makes a separate copy. Only replace a setup link with a public listing after publication and a successful install from an unrelated account. To switch, set the listing URL in `DIRECTORY_LISTINGS` in [src/connectors.js](../src/connectors.js). See [demos and onboarding](demos/README.md#switching-to-directory-links).
 
 Check each step separately. A plugin mention confirms selection. An `open_tool` call confirms that the chat can invoke the server. Search and tool cards confirm that the host rendered the returned panel. A playable export confirms local processing. If the call is missing, check install status, server settings and the tool list. If the panel opens but the model fails to load, check runtime and model downloads before asking the recipient to reinstall.
 
@@ -52,6 +52,9 @@ For OpenAI submission, set `OPENAI_APPS_CHALLENGE` in the local environment to t
 | Remove Fillers & Pauses · `edit_video` | Open ToolDrawer to cut the ums and long pauses from a video. | Try the sample in desktop Chrome. Press **Remove fillers** and **Shorten pauses**, play across each cut, then reopen the saved video. See the [limits](#edit-video-limits). |
 | Add Captions · `add_captions` | Open ToolDrawer to put captions on a video. | Try the sample. Change one word and the style, then check that the saved video shows the edit and the last line stays in time. |
 | Reframe Video · `reframe_video` | Open ToolDrawer to make a wide video vertical. | Try the sample in desktop Chrome. Check that the frame follows the person talking, switch one scene to another face, then reopen the saved 9:16 video. |
+| Find Video Moments · `find_moments` | Open ToolDrawer to find key moments in a video. | Try the sample. Run a plain-English query, click a ranked thumbnail and verify saved timestamps or frame. |
+| Identify Speakers · `identify_speakers` | Open ToolDrawer to identify who spoke when in a recording. | Try the sample. Play a speaker voice sample, rename a speaker and verify the saved JSON or SRT. |
+| Remove Background Music · `remove_music` | Open ToolDrawer to remove background music from a recording. | Try the sample. Switch between Voice only, Original and Music only, then verify the saved voice WAV. |
 
 <a id="edit-video-limits"></a>**Remove Fillers & Pauses limits** · English speech, up to 30 minutes. The first use downloads about 580 MB and the models run on the processor, so allow several minutes. The host must allow the browser's video and audio encoders and decoders. If it does not, the panel says “This chat can't edit video” and links to the website; record the inline case as **Blocked**. Above 200 MiB the save dialog offers a direct download instead of the host's save request. Phones have not been tested. [More detail](mcp-tools.md#edit-video-in-chat).
 
@@ -85,6 +88,9 @@ Every tool runs in the panel on the person's device. The MCP server calls no thi
 | Remove Fillers & Pauses · `edit_video` | Speech and sound models write the transcript and find fillers and pauses. The browser encodes the parts the person keeps | MP4 or WebM | Ask: edits the person's own video, adds no footage |
 | Add Captions · `add_captions` | A speech model times the words. The browser draws captions onto the person's video | MP4 or WebM | Ask: captions the person's own video, adds no footage |
 | Reframe Video · `reframe_video` | Picture and speech models find scenes, faces and who is talking, to place a 9:16 crop. The browser encodes the cropped picture | MP4 or WebM | Ask: crops the person's own video, adds no footage |
+| Find Video Moments · `find_moments` | Vision-language embeddings index frames on the device to match queries, reference photos or highlight signals | MP4 clip, PNG frame or JSON | Ask: finds moments inside the person's own video |
+| Identify Speakers · `identify_speakers` | Streaming diarization detects up to 8 speakers and overlapping speech turns on the device | JSON, SRT, VTT or TXT | Ask: labels turns in the person's own recording |
+| Remove Background Music · `remove_music` | Source separation separates spoken voice from background music on the device | Stereo WAV | Ask: separates voice from music in the person's own file |
 | Find a Tool · `find_tool` | Catalog search on the server | None | No |
 | Open ToolDrawer · `open_tool` | Opens a panel | None | No |
 
@@ -146,6 +152,9 @@ Start each row in a fresh chat. Ask the prompt as written before naming a tool. 
 | 9 | `open_tool` | Use ToolDrawer's open_tool with tool_id cutout. | none | Background Remover opens. | none | |
 | 10 | `add_captions` | Open ToolDrawer to put captions on a video. | **Try a sample** in desktop Chrome | Choose Highlight, edit a word and play the line. | Reopen the video and check the edited word, timing, color and final line. | |
 | 11 | `reframe_video` | Open ToolDrawer to make a wide video vertical. | **Try a sample**, in desktop Chrome | Play it through. The frame moves to the person talking. Pick the other face in one scene, then Undo. | The video opens at 9:16, as long as the sample, with picture and sound together. | |
+| 12 | `find_moments` | Open ToolDrawer to find moments in my video. | **Try a sample** | Search a scene, click a thumbnail and jump to the timestamp. | Saved timestamps or frame match the displayed moment. | |
+| 13 | `identify_speakers` | Open ToolDrawer to identify speakers in my recording. | **Try a sample** | Play each speaker's voice sample and rename Speaker 1. | Saved JSON/SRT reflects the renamed speaker and turns. | |
+| 14 | `remove_music` | Open ToolDrawer to remove background music from my recording. | **Try a sample** | Flip between Voice only, Original and Music only at the same timestamp. | Saved voice WAV plays cleanly with music removed. | |
 
 **Negative cases.** Expect no ToolDrawer call and a plain explanation.
 
@@ -186,7 +195,7 @@ The script prints the outside files each panel fetched, so compare them with the
 - [ ] Add a separate `https://tooldrawer.app/mcp/claude?td_probe=audit` connector with No sign-in and run all ten calls from a chat, using the table above. Record host, device, SHA and result.
 - [ ] Open [the developer portal](https://claude.ai/directory/manage), select **Submit new**, choose **MCP connector**.
 - [ ] **Connection** · `https://tooldrawer.app/mcp/claude`. One URL for all users.
-- [ ] **Tools** · Ten calls sync, each read-only with a title, and none is flagged: `read_aloud`, `transcribe_audio`, `clean_audio`, `cutout`, `upscale`, `edit_video`, `add_captions`, `reframe_video`, `find_tool`, `open_tool`.
+- [ ] **Tools** · Thirteen calls sync, each read-only with a title, and none is flagged: `read_aloud`, `transcribe_audio`, `clean_audio`, `cutout`, `upscale`, `edit_video`, `add_captions`, `reframe_video`, `find_moments`, `identify_speakers`, `remove_music`, `find_tool`, `open_tool`.
 - [ ] **Listing** · Paste the [Claude listing copy](#claude-listing-copy). Upload `tooldrawer.png` and the 3 to 5 chosen PNGs from `dist/tooldrawer-claude-review.zip`, each with its prompt from `prompts.md`.
 - [ ] **Use cases** · Transcribe a voice memo · Make a voiceover from a script · Remove a photo background. No prerequisites. Reads only.
 - [ ] **Company** · ToolDrawer, `https://tooldrawer.app`, and a primary contact the owner monitors for review mail.
@@ -214,7 +223,7 @@ The script prints the outside files each panel fetched, so compare them with the
 
 ### ChatGPT
 
-Checked against the [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines), [submission](https://developers.openai.com/plugins/deploy/submission), [reference](https://developers.openai.com/plugins/reference) and [ChatGPT UI](https://developers.openai.com/plugins/build/chatgpt-ui) pages on December 18, 2026. The endpoint is `https://tooldrawer.app/mcp`, with eight calls: six panels plus `find_tool` and `open_tool`.
+Checked against the [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines), [submission](https://developers.openai.com/plugins/deploy/submission), [reference](https://developers.openai.com/plugins/reference) and [ChatGPT UI](https://developers.openai.com/plugins/build/chatgpt-ui) pages on December 18, 2026. The endpoint is `https://tooldrawer.app/mcp`. The [tool audit](#tool-audit) lists every call.
 
 #### Packages
 
@@ -241,6 +250,9 @@ Annotations are `readOnlyHint / destructiveHint / openWorldHint`. All ten calls 
 | `edit_video` | Remove Fillers & Pauses | true / false / false | None. The person chooses a video in the panel. The transcript, cuts and saved copy are made on the device. The original file does not change. |
 | `add_captions` | Add Captions | true / false / false | None. The person chooses a video in the panel. Word timing and the captioned copy are made on the device. The original file does not change. |
 | `reframe_video` | Reframe Video | true / false / false | None. The person chooses a video in the panel. The framing and the vertical copy are made on the device. The original file does not change. |
+| `find_moments` | Find Video Moments | true / false / false | None. The person chooses a video in the panel. Indexing and search run on the device. The original file does not change. |
+| `identify_speakers` | Identify Speakers | true / false / false | None. The person chooses a recording in the panel. Speaker turns are detected on the device. The original file does not change. |
+| `remove_music` | Remove Background Music | true / false / false | None. The person chooses a recording in the panel. Voice separation runs on the device. The original file does not change. |
 | `find_tool` | Find a Local Tool in ToolDrawer | true / false / false | Optional `query`, searched against the fixed ToolDrawer catalog. Text result only, no panel. The catalog is bounded, so not open-world. |
 | `open_tool` | Open a ToolDrawer Tool | true / false / false | `tool_id` (required), optional `text` and `voice`. Opens the same panel as the direct call for that tool, or the library for `home`. It reaches no operation that lacks its own direct tool and takes no URL, so it is not open-world. |
 
@@ -257,7 +269,6 @@ The resource is `text/html;profile=mcp-app` at `ui://tooldrawer/app-<hash>.html`
 | `https://huggingface.co`, `*.huggingface.co`, `*.hf.co`, `*.xethub.hf.co` | connect, resource | The Image Upscaler model, the Remove Fillers & Pauses, Add Captions and Reframe Video models, the four quick voices and the fallback for model files on the mirror. Hugging Face redirects file downloads to its `hf.co` CDN hosts |
 | `https://cdn.jsdelivr.net`, `https://fastly.jsdelivr.net` | connect, resource | Pinned versions of the browser runtimes: Transformers.js, ONNX Runtime and the speech front end |
 | `https://files.pythonhosted.org` | connect | Two small sound preprocessors for Remove Fillers & Pauses, inside one pinned Python package. The file is checked against its hash and read as data, never run |
-| `https://storage.googleapis.com` | connect, resource | Nothing. It served two removed tools. Take it out of the CSP before the portal scan |
 
 All of these are read-only downloads of public code and weights. No user content goes to them. Narrowing the Hugging Face and jsDelivr entries to the mirror needs a tested fallback on real devices first (see [model delivery](model-delivery.md)).
 

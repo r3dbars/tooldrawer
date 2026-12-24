@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { voiceLatency } from "../../scripts/analytics/voice-latency.mjs";
 import { VOICE_GRACE_MS } from "../../scripts/analytics/voice-outcomes.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 
 const T0 = Date.parse("2026-12-14T20:00:00Z");
 const MIN = 60_000;

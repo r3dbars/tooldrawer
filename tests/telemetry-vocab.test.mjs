@@ -1,9 +1,13 @@
+import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { QUICK_VOICES } from "../src/tools/quick-voices.js";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { CODES } from "../packages/tooldrawer/src/core/errors.mjs";
+import { CLI_ERROR_CODES } from "../packages/tooldrawer/src/core/reasons.mjs";
 import {
-  ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS,
+  ERROR_NAMES, ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS,
   GPU_VENDORS, VOICE_IDS, MAX_MSG, scrubMessage, isScrubbedMessage, errorName, errorStatus, classifyError,
   errorFields, editShape,
 } from "../src/telemetry/vocab.js";
@@ -39,13 +43,41 @@ test("ERROR_CODES keeps its original order; new codes are only appended", () => 
   assert.deepEqual(ERROR_CODES.slice(0, original.length), original);
 });
 
+test("the guide lists every error stage and code", async () => {
+  const guide = await readFile(new URL("../docs/telemetry-reference.md", import.meta.url), "utf8");
+  const tables = guide.slice(guide.indexOf("## Error vocabulary"));
+  const missing = [...ERROR_STAGES, ...ERROR_CODES].filter(label => !tables.includes("`" + label + "`"));
+  assert.deepEqual(missing, [], "add these to the tables under Error vocabulary in docs/telemetry-reference.md");
+});
+
+test("every error code written in the code is in the vocabulary", () => {
+  // classifyError() and the package's coded() report a code they do not know as "unknown".
+  const web = [...ERROR_CODES, ...ERROR_STAGES, ...FALLBACK_REASONS], unknown = [];
+  let found = 0;
+  for (const [folder, known] of [["src/tools/", web], ["src/ui/", web],
+    ["packages/tooldrawer/src/", [...CLI_ERROR_CODES, ...Object.keys(CODES)]]]) {
+    const url = new URL("../" + folder, import.meta.url);
+    for (const file of readdirSync(url, { recursive: true })) {
+      if (!/\.m?js$/.test(file) || /generated|^(shared|video-runtime)\//.test(file)) continue;
+      readFileSync(new URL(file, url), "utf8").split("\n").forEach((line, i) => {
+        if (!/\b(code|errCode|err_code)(:| =| ===| \?\?) |\b(coded|crashed|failed|fault|plain)\(|^\s*\}\), "/.test(line)) return;
+        for (const [, code] of line.matchAll(/"([a-z]+(?:_[a-z0-9]+)+)"/g)) {
+          if (code === "err_code") continue; // The name of the field.
+          found++;
+          if (!known.includes(code)) unknown.push(`${folder}${file}:${i + 1} ${code}`);
+        }
+      });
+    }
+  }
+  assert.ok(found > 200, "found only " + found);
+  assert.deepEqual(unknown, [], "Reports would call these unknown. Add them to ERROR_CODES in src/telemetry/vocab.js, and a code of the package to CLI_ERROR_CODES in core/reasons.mjs.");
+});
+
 test("voice labels match the voices the speech tools ship", async () => {
   const quick = QUICK_VOICES.map(voice => voice.id);
   assert.ok(quick.length >= 4);
   for (const id of quick) assert.ok(VOICE_IDS.includes(id), id);
-  const worker = await readFile(new URL("../src/worker/index.js", import.meta.url), "utf8");
-  const kokoro = JSON.parse(/const KOKORO_VOICES = (\[[^\]]+\])/.exec(worker)[1]);
-  for (const id of kokoro) assert.ok(VOICE_IDS.includes(id), id);
+  for (const { id } of KOKORO_VOICES) assert.ok(VOICE_IDS.includes(id), id);
   assert.ok(VOICE_IDS.includes("device"));
 });
 
@@ -250,10 +282,9 @@ test("phase 3 additions: names, codes, models, backends, asset and transfer labe
   for (const name of ["FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError"]) assert.ok(ERROR_NAMES.includes(name), name);
   // Appended codes keep their order; later appends follow them.
   const appended = ERROR_CODES.indexOf("webgl_unavailable");
-  assert.deepEqual(ERROR_CODES.slice(appended, appended + 6), ["webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable", "invalid_input"]);
-  for (const id of ["yamnet", "ner", "translate", "diarize", "handwriting", "face", "cohere", "filler", "marblenet_vad", "firered_vad", "ced"]) assert.ok(MODEL_IDS.includes(id), id);
+  assert.deepEqual(ERROR_CODES.slice(appended, appended + 3), ["webgl_unavailable", "webgl_context_lost", "invalid_input"]);
+  for (const id of ["diarize", "cohere", "filler", "marblenet_vad", "firered_vad", "ced"]) assert.ok(MODEL_IDS.includes(id), id);
   assert.equal(MODEL_IDS.at(-1), "other");
-  assert.ok(v.BACKENDS.includes("webgl"));
   for (const [name, list] of Object.entries({ BACKENDS: v.BACKENDS, ASSET_KINDS: v.ASSET_KINDS, TRANSFER_KINDS: v.TRANSFER_KINDS })) {
     assert.equal(new Set(list).size, list.length, name);
     assert.ok(list.includes("other"), name);

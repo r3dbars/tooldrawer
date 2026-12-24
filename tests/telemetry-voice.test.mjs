@@ -4,10 +4,12 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import voiceControls from "../src/telemetry/controls/voice.js";
 import { CONTROL_SET } from "../src/telemetry/controls/index.js";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { ERROR_STAGES, editShape, errorFields } from "../src/telemetry/vocab.js";
 import { voiceFailStage } from "../src/tools/voice.js";
 import { modelError } from "../src/tools/engine.js";
+import { onDiagnostic } from "../src/ui/metrics.js";
+import { createVoiceHarness } from "./voice-harness.mjs";
 
 const source = readFileSync(new URL("../src/tools/voice.js", import.meta.url), "utf8");
 const deviceSource = readFileSync(new URL("../src/tools/device-speech.js", import.meta.url), "utf8");
@@ -76,22 +78,27 @@ test("press() call sites never pass the script, only its length", () => {
   }
 });
 
-test("the original error is reported before modelError() rewrites it", () => {
-  const report = source.indexOf("failed(voiceFailStage(err");
-  const message = source.indexOf("showError(modelError(err");
-  assert.ok(report > 0 && message > report);
-  // No other path words an engine error before reporting it.
-  assert.equal(source.match(/modelError\(\w/g).length, 1);
-  assert.ok(!/Could not download/.test(source));
-});
-
-test("an error reported once is not reported again by the tool", () => {
-  const body = source.slice(source.indexOf("function failed(stage, err, extra)"));
-  const fn = body.slice(0, body.indexOf("\n  }\n") + 4);
-  assert.match(fn, /if \(err\?\.\[REPORTED\]\) return;/);
-  assert.ok(fn.indexOf("[REPORTED]) return") < fn.indexOf("reportError("));
-  assert.ok(fn.indexOf("reportError(") < fn.indexOf("err[REPORTED] = true"));
-  assert.match(source, /const REPORTED = Symbol\.for\("td\.reported"\)/);
+// The engine sees the first failure, only the panel sees the second.
+for (const [what, replies, report, says] of [
+  ["a failed download", [{ error: "Failed to fetch", errorName: "TypeError" }],
+    ["model_fetch", "TypeError", "fetch_failed"], /^Could not download the local model\. /],
+  ["a reply without sound", [{ progress: { phase: "ready", gpu: false } }, { result: {} }],
+    ["model_infer", "TypeError", "unknown"], /^The local model stopped\. /],
+]) test(what + " is reported once, with its real cause, and the person reads a plain sentence", async t => {
+  const reports = [];
+  t.after(onDiagnostic(e => { if (e.event === "error" && e.fields.model_id && !e.fields.fallback) reports.push(e); }));
+  // Equal reports within two seconds count as one. Here each look at the clock takes three.
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock += 3000);
+  const { container, tool } = createVoiceHarness(t, { workerBehavior: worker => {
+    for (const data of replies) worker.onmessage({ data });
+  } });
+  tool.applyInput({ text: "A tiny radio sat on the windowsill." });
+  container.querySelector("#v-playBtn").click();
+  const sentence = () => container.querySelector("#v-err").textContent;
+  await t.waitFor(() => assert.ok(sentence(), "the panel never said that it failed"), { timeout: 10000 });
+  assert.match(sentence(), says);
+  assert.deepEqual(reports.map(e => [e.action, e.fields.err_name, e.fields.err_code]), [report]);
 });
 
 test("voice does not emit the panel mode event (panel-app.js owns it)", () => {
@@ -99,17 +106,11 @@ test("voice does not emit the panel mode event (panel-app.js owns it)", () => {
   assert.ok(!/metric\(\s*"panel"/.test(source));
 });
 
-test("voiceFailStage keeps the real cause behind the generic download message", () => {
+test("voiceFailStage keeps the engine's stage and names the rest by how far the run got", () => {
   const offline = new TypeError("Failed to fetch");
-  assert.equal(voiceFailStage(offline, "load"), "model_fetch");
   assert.match(modelError(offline), /Could not download the local model/);
   assert.equal(errorFields(offline).err_code, "fetch_failed");
 
-  const safari = new TypeError("Load failed");
-  assert.equal(voiceFailStage(safari, "load"), "model_fetch");
-
-  assert.equal(voiceFailStage(Object.assign(new Error("HTTP 503"), { status: 503 }), "load"), "model_fetch");
-  assert.equal(voiceFailStage(new DOMException("quota", "QuotaExceededError"), "load"), "model_cache");
   assert.equal(voiceFailStage(Object.assign(new Error("x"), { stage: "model_verify" }), "load"), "model_verify");
   assert.equal(voiceFailStage(Object.assign(new Error("x"), { stage: "not_a_stage" }), "infer"), "model_infer");
   assert.equal(voiceFailStage(Object.assign(new Error("slow"), { name: "VoiceFrameTimeout" }), "load"), "panel");
@@ -117,7 +118,7 @@ test("voiceFailStage keeps the real cause behind the generic download message", 
   assert.equal(voiceFailStage(new RangeError("bad"), "output"), "output");
   assert.equal(voiceFailStage(new Error("Add some words first."), "run"), "run");
   assert.equal(voiceFailStage(null, "load"), "model_session");
-  for (const err of [offline, safari, null, "text", {}]) {
+  for (const err of [offline, null, "text", {}]) {
     for (const phase of ["load", "infer", "output", "run"]) assert.ok(ERROR_STAGES.includes(voiceFailStage(err, phase)));
   }
 });

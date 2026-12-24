@@ -333,12 +333,24 @@ test("a step that finished gives way to the one around it, not to one beside it"
 });
 
 test("each ONNX tool marks its session and inference steps", async () => {
-  for (const file of ["speak", "cutout", "transcribe", "upscale"]) {
+  for (const file of ["speak", "cutout", "transcribe", "upscale", "find-moments", "identify-speakers", "remove-music"]) {
     const source = await readFile(new URL(`../src/tools/${file}.mjs`, import.meta.url), "utf8");
-    assert.match(source, /stageStep\("model_session", \(\) => (?:Promise\.all\(\[\s*)?ort\.InferenceSession\.create/, file);
+    assert.match(source, /stageStep\("model_session", \(\) =>\s+(?:Promise\.all\(\[\s*)?ort\.InferenceSession\.create/, file);
     assert.match(source, /stageStep\("model_infer"/, file);
-    assert.doesNotMatch(source.replace(/stageStep\("model_session", \(\) => (?:Promise\.all\(\[\s*)?ort\.InferenceSession\.create\([^]*?\)\)/g, ""),
+    assert.doesNotMatch(source.replace(/stageStep\("model_session", \(\) =>\s+(?:Promise\.all\(\[\s*)?ort\.InferenceSession\.create\([^]*?\)\)/g, ""),
       /await ort\.InferenceSession\.create/, file + ": an unmarked session");
+  }
+  const { knownLabels, modelIdentity } = await import("../src/core/model-identity.mjs");
+  const labels = knownLabels();
+  for (const [key, file, variant] of [
+    ["TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX", "onnx/model_quantized.onnx", "q8"],
+    ["Nemotron-3-Diarization-ONNX", "onnx/model_q4.onnx_data", "q4"],
+    ["scnet", "scnet.onnx", "fp32"],
+  ]) {
+    const id = modelIdentity(key, file, "cache");
+    assert.ok(id?.model_rev, `${key} model_rev`);
+    assert.equal(id.model_variant, variant, `${key} model_variant`);
+    assert.ok(labels.model_revs.includes(id.model_rev), `${key} in knownLabels()`);
   }
 });
 

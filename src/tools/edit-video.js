@@ -1,29 +1,30 @@
-// Edit Video. Read the words in a video, cut some of them, save the video
-// without them. This file is the panel. The video itself is handled by
-// edit-video/media.js and the speech models by edit-video/analyze.js, which
-// load once someone has chosen a video.
+// Remove Fillers & Pauses (edit-video). Read the words in a video, cut some of
+// them, save the video without them. This file is the panel. The video itself is
+// handled by edit-video/media.js and the speech models by edit-video/analyze.js,
+// which load once someone has chosen a video.
 import { el, button, line, followWords, outputName, save, scrollSafe } from "./controls.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
 import { formatTenths, formatTime } from "../ui/components/clock.js";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { control, reportError } from "../ui/metrics.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
 import { precisePieces, keptLength } from "./edit-video/cuts.js";
 import { createPlayer } from "./edit-video/player.js";
 import { createEdits } from "./edit-video/edits.js";
 import { createTranscript } from "./edit-video/transcript.js";
+import { MAX_VIDEO_MINUTES } from "./limits.js";
 
-const RATE = 16000, LIMIT = 30 * 60;
+const RATE = 16000, LIMIT = MAX_VIDEO_MINUTES * 60;
 const fail = (message, code) => Object.assign(new Error(message), { code, plain: true });
-const tooLong = () => fail("Choose a video up to 30 minutes long.", "too_large");
-const REPORTED = Symbol.for("td.reported");
+export const tooLong = () => fail(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, "too_large");
 // Reports a failure to read or save the video at its own stage and passes it on.
 // The mark stops the drawer, which shows the message, from reporting it again.
 export const failedAt = (stage, site, signal) => error => {
-  if (!signal.aborted && error && typeof error === "object" && !error[REPORTED]) {
+  if (!signal.aborted && error && typeof error === "object" && !wasReported(error)) {
     const unread = /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(error.name);
     reportError(unread ? "input_read" : stage, error, { tool: "edit-video", ...site });
-    try { Object.defineProperty(error, REPORTED, { value: true }); } catch {}
+    markReported(error);
   }
   throw error;
 };

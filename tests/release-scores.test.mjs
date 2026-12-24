@@ -3,29 +3,28 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
 import { scoreGate, gateRecords, requiredChecks, parseReason } from "../scripts/loop/release-scores.mjs";
 import { parseReleaseArgs, requireScores } from "../scripts/release.mjs";
 import { benchTasks } from "../scripts/loop/seed-scores.mjs";
 import { saveMerged, installHook, HOOK, loadScores, main as historyMain } from "../scripts/loop/history.mjs";
 import { devMerge } from "../scripts/loop/dev-merge.mjs";
-import { stepRunner, writeGateScores } from "../scripts/loop/gate-scores.mjs";
 
 const BASE = "b".repeat(40), HEAD = "c".repeat(40), OTHER = "d".repeat(40);
 const tmp = () => mkdtempSync(join(tmpdir(), "release-scores-"));
-const METRICS = { voice: { tasks: ["voice"] }, clip: { same: "voice" }, extract: { tasks: ["ocr"] } };
+const METRICS = { voice: { tasks: ["voice"] }, transcribe: { tasks: ["transcribe"] } };
 
 const rec = (commit, check, metric, value, extra = {}) => score({ check, metric, value, unit: extra.unit ?? "ratio", better: extra.better ?? "higher",
-  tool: extra.tool ?? null, threshold: extra.threshold, git: { commit, dirty: !!extra.dirty }, at: "2026-12-18T10:00:00.000Z" });
+  tool: extra.tool ?? null, threshold: extra.threshold, git: { commit, dirty: !!extra.dirty }, at: `2026-12-18T10:0${extra.at ?? 0}:00.000Z` });
 // The run totals and one per-tool record of `npm run parity` (scripts/parity/compare.mjs).
 const parityRecs = (commit, mismatched = 0) => [
   rec(commit, "parity", "pairs_matched", 120 - mismatched, { unit: "count", threshold: { op: ">=", value: 120 } }),
   rec(commit, "parity", "pairs_mismatched", mismatched, { unit: "count", better: "lower", threshold: { op: "<=", value: 0 } }),
   rec(commit, "parity", "pairs_failed", 0, { unit: "count", better: "lower", threshold: { op: "<=", value: 0 } }),
-  rec(commit, "parity.redact", "web:directory.match", 1, { unit: "bool", tool: "redact", threshold: { op: "==", value: 1 } }),
+  rec(commit, "parity.cutout", "web:directory.match", 1, { unit: "bool", tool: "cutout", threshold: { op: "==", value: 1 } }),
 ];
 // A full set of required records at one commit, with some values overridden.
 const full = (commit, v = {}) => [
@@ -36,8 +35,8 @@ const full = (commit, v = {}) => [
   rec(commit, "qa-required", "passed", v.browser ?? 10, { unit: "count", threshold: { op: ">=", value: 10 } }),
   ...(v.parity === false ? [] : parityRecs(commit, v.mismatched)),
   rec(commit, "bench.voice", "roundtrip_wer", v.wer ?? 0.02, { better: "lower", tool: "voice" }),
-  rec(commit, "bench.ocr", "cer", 0.01, { better: "lower", tool: "extract" }),
-  rec(commit, "bench.ocr", "completed", 1, { unit: "bool", tool: "extract" }),
+  rec(commit, "bench.transcribe", "wer.clean", 0.01, { better: "lower", tool: "transcribe" }),
+  rec(commit, "bench.transcribe", "completed", 1, { unit: "bool", tool: "transcribe" }),
 ];
 const fakeGit = (tags = { "live-20261218-bbbbbbb": BASE }) => (...args) => {
   if (args[0] === "rev-parse" && args[1] === "HEAD") return HEAD;
@@ -48,10 +47,10 @@ const fakeGit = (tags = { "live-20261218-bbbbbbb": BASE }) => (...args) => {
 };
 const gate = (byCommit, opts = {}) => scoreGate({ head: HEAD, git: fakeGit(), load: c => byCommit[c] ?? [], metrics: METRICS, ...opts });
 
-test("required checks: check, discovery, local-package and bench quality for each tool with its own metric", () => {
-  assert.deepEqual(requiredChecks(METRICS).map(c => c.id), ["check", "discovery", "discovery-holdout", "local-package", "qa-required", "parity", "bench.voice", "bench.ocr"]);
+test("required checks: check, discovery, local-package and bench quality for each tool", () => {
+  assert.deepEqual(requiredChecks(METRICS).map(c => c.id), ["check", "discovery", "discovery-holdout", "local-package", "qa-required", "parity", "bench.voice", "bench.transcribe"]);
   assert.ok(requiredChecks().length > 4, "built from TOOL_METRICS");
-  assert.deepEqual(benchTasks(requiredChecks(METRICS)), ["voice", "ocr"]);
+  assert.deepEqual(benchTasks(requiredChecks(METRICS)), ["voice", "transcribe"]);
 });
 
 test("release refuses when the last release has no stored scores: a missing baseline is never a pass", () => {
@@ -66,14 +65,14 @@ test("release refuses when the last release has no stored scores: a missing base
 });
 
 test("release refuses when the candidate lacks a required check entirely", () => {
-  const head = full(HEAD).filter(r => r.check !== "bench.ocr" && r.check !== "local-package");
+  const head = full(HEAD).filter(r => r.check !== "bench.transcribe" && r.check !== "local-package");
   // completed alone is not a quality score.
-  head.push(rec(HEAD, "bench.ocr", "completed", 1, { unit: "bool", tool: "extract" }));
+  head.push(rec(HEAD, "bench.transcribe", "completed", 1, { unit: "bool", tool: "transcribe" }));
   const r = gate({ [BASE]: full(BASE), [HEAD]: head });
   console.log(r.lines.join("\n"));
   assert.equal(r.refused, "missing-required");
-  assert.deepEqual(r.missingRequired.map(c => c.id), ["local-package", "bench.ocr"]);
-  assert.match(r.lines.join("\n"), /local-package, bench\.ocr\.\n.*\n  npm run score:candidate$/m, "names the one command that fills them in");
+  assert.deepEqual(r.missingRequired.map(c => c.id), ["local-package", "bench.transcribe"]);
+  assert.match(r.lines.join("\n"), /local-package, bench\.transcribe\.\n.*\n  npm run score:candidate$/m, "names the one command that fills them in");
 });
 
 test("release refuses a regression or a missing key and names them; --allow-regression lets it through and is recorded", () => {
@@ -100,6 +99,59 @@ test("release refuses a regression or a missing key and names them; --allow-regr
   assert.ok(!JSON.stringify(a).includes("voice model swap"), "the reason stays out of score records");
 });
 
+test("a rerun of a pass/fail check replaces the run before it at the same commit", () => {
+  const check = (passed, minute) => rec(HEAD, "check", "passed", passed, { unit: "count", threshold: { op: ">=", value: 15 }, at: minute });
+  const browser = (passed, minute) => rec(HEAD, "qa-required", "passed", passed, { unit: "count", threshold: { op: ">=", value: 10 }, at: minute });
+  const others = full(HEAD).filter(r => !["check", "qa-required"].includes(r.check));
+  const verdict = (...runs) => gate({ [BASE]: full(BASE), [HEAD]: [...others, ...runs] });
+  assert.equal(verdict(check(2, 1), check(15, 2), browser(4, 1), browser(10, 2)).ok, true, "failed, then passed");
+  assert.deepEqual(verdict(check(15, 1), check(2, 2), browser(10, 1)).failing.map(x => x.check), ["check"], "passed, then failed");
+  assert.deepEqual(verdict(check(15, 1), browser(10, 1), browser(4, 2)).failing.map(x => x.check), ["qa-required"]);
+});
+
+// One `npm run verify:local-package`. A full run prepares the models, a release's quick one skips them.
+const packageRun = (commit, minute, { passed = 33, failed = 0, skipped, full: prepared = false } = {}) => [
+  rec(commit, "local-package", "checks_passed", passed + (prepared ? 8 : 0), { unit: "count", at: minute }),
+  rec(commit, "local-package", "checks_failed", failed, { unit: "count", better: "lower", threshold: { op: "<=", value: 0 }, at: minute }),
+  rec(commit, "local-package", "checks_skipped", skipped ?? (prepared ? 0 : 13), { unit: "count", better: "lower", at: minute }),
+  rec(commit, "local-package", "cli.help", 90, { unit: "ms", better: "lower", at: minute }),
+  ...(prepared ? [rec(commit, "local-package", "cache.prepare:cutout", 9000, { unit: "ms", better: "lower", at: minute })] : []),
+];
+const withoutPackage = commit => full(commit).filter(r => r.check !== "local-package");
+
+test("a full package run is not compared with the quick one a release makes", () => {
+  const run = packageRun, others = withoutPackage;
+  const base = [...others(BASE), ...run(BASE, 1), ...run(BASE, 2, { full: true }), ...run(BASE, 3, { full: true })];
+  assert.equal(gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1)] }).ok, true, "nothing changed");
+  const worse = gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1, { passed: 32 })] });
+  assert.deepEqual(worse.failing.map(x => x.metric), ["checks_passed"], "one check fewer passes");
+  assert.deepEqual(gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1, { full: true })] }).missingRequired.map(c => c.id), ["local-package"],
+    "a full run alone does not stand in for the quick one");
+  const skips = gate({ [BASE]: base, [HEAD]: [...others(HEAD), ...run(HEAD, 1, { skipped: 14 })] });
+  assert.equal(skips.ok, true, "a new tool adds steps the quick run skips");
+  assert.match(skips.lines.join("\n"), /skips 14 steps, 13 at live-/, "but a step that stopped running looks the same, so it is said");
+});
+
+test("a full package run that failed holds the release until a newer one passes", () => {
+  const base = [...withoutPackage(BASE), ...packageRun(BASE, 1)];
+  const verdict = (...runs) => gate({ [BASE]: base, [HEAD]: [...withoutPackage(HEAD), ...packageRun(HEAD, 5), ...runs.flat()] });
+  const bad = verdict(packageRun(HEAD, 1, { full: true }), packageRun(HEAD, 2, { full: true, failed: 2 }));
+  assert.equal(bad.refused, "regressed");
+  assert.match(bad.lines.join("\n"), /local-package.*checks_failed.* -> 2 .*full package run.*npm run verify:local-package/);
+  assert.equal(verdict(packageRun(HEAD, 1, { full: true, failed: 2 }), packageRun(HEAD, 2, { full: true })).ok, true);
+  // A run that failed while it downloaded a model has no cache.prepare key. Its run_id still says full.
+  const early = [...packageRun(HEAD, 1, { failed: 1 })].map(r => ({ ...r, run_id: "full" }));
+  assert.equal(verdict(early).refused, "regressed", "failed before the first model was ready");
+});
+
+test("a later failed run at the last release does not lower the bar", () => {
+  const head = [...withoutPackage(HEAD), ...packageRun(HEAD, 1, { passed: 33 })];
+  const base = (...runs) => gate({ [BASE]: [...withoutPackage(BASE), ...runs.flat()], [HEAD]: head });
+  assert.deepEqual(base(packageRun(BASE, 1, { passed: 36 }), packageRun(BASE, 2, { passed: 33, failed: 3 })).failing.map(x => x.metric), ["checks_passed"]);
+  assert.equal(base(packageRun(BASE, 1, { passed: 36 }), packageRun(BASE, 2, { passed: 33 })).ok, true, "the newest run that passed counts");
+  assert.equal(base(packageRun(BASE, 2, { passed: 33, failed: 3 })).ok, true, "with no run that passed, the newest counts");
+});
+
 test("parity is required of the candidate; a last release from before parity shows it as new, not missing", () => {
   // The candidate has no parity run: refused, with the command that makes one.
   const none = gate({ [BASE]: full(BASE, { parity: false }), [HEAD]: full(HEAD, { parity: false }) });
@@ -112,7 +164,7 @@ test("parity is required of the candidate; a last release from before parity sho
   assert.equal(first.ok, true, "a baseline without parity records does not hold the release");
   const rows = first.rows.filter(x => x.check === "parity");
   assert.deepEqual(rows.map(x => x.metric + " " + x.status).sort(), ["pairs_failed new", "pairs_matched new", "pairs_mismatched new"]);
-  assert.ok(!first.rows.some(x => x.check === "parity.redact"), "per-tool records stay in history, the totals gate");
+  assert.ok(!first.rows.some(x => x.check === "parity.cutout"), "per-tool records stay in history, the totals gate");
   // A mismatch in the candidate's first parity run still fails, though the baseline has none.
   const bad = gate({ [BASE]: full(BASE, { parity: false }), [HEAD]: full(HEAD, { mismatched: 2 }) });
   assert.equal(bad.refused, "regressed");
@@ -216,11 +268,11 @@ test("post-merge hook: installs once, never replaces another hook", () => {
 
 test("release judges one record a side against the stored noise, as score compare does", () => {
   // A timing on a required check: 1000 ms at the release, 1300 ms now, one record each.
-  const t = (commit, v) => rec(commit, "bench.ocr", "repeat_ms", v, { unit: "ms", better: "lower", tool: "extract" });
+  const t = (commit, v) => rec(commit, "bench.transcribe", "repeat_ms", v, { unit: "ms", better: "lower", tool: "transcribe" });
   const byCommit = { [BASE]: [...full(BASE), t(BASE, 1000)], [HEAD]: [...full(HEAD), t(HEAD, 1300)] };
   const zero = [{ gate: "default", why: "none" }];
-  const key = "bench.ocr|extract|repeat_ms|" + full(HEAD)[0].env.os;
-  const noise = { v: 1, min_repeats: 5, entries: { [key]: { check: "bench.ocr", tool: "extract", metric: "repeat_ms", unit: "ms", n: 5, sigma: 80, rel_sigma: 0.08 } } };
+  const key = "bench.transcribe|transcribe|repeat_ms|" + full(HEAD)[0].env.os;
+  const noise = { v: 1, min_repeats: 5, entries: { [key]: { check: "bench.transcribe", tool: "transcribe", metric: "repeat_ms", unit: "ms", n: 5, sigma: 80, rel_sigma: 0.08 } } };
   // 3 * sqrt(2) * 80 = 339 ms of measured noise covers +300 ms; with no table it is a regression.
   assert.equal(gate(byCommit, { budgets: zero, noise }).ok, true);
   const without = gate(byCommit, { budgets: zero, noise: null });

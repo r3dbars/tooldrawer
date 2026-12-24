@@ -1,15 +1,15 @@
-/* Standalone audio controls. Keep the original key travel and canvas sizing. */
+/* Audio controls on tool pages and in chat. Keep the original key travel and canvas sizing. */
 @media screen {
   .standalone
     :is(.td-keys, .td-review, .tx-screen, .tx-status-deck, [data-panel="voice"] .deck) {
     color-scheme: light dark;
     --key: light-dark(#fff, #262626);
-    --ink: light-dark(#171717, #fafafa);
+    --ink: light-dark(#171717, #f7f7f8);
     --quiet: light-dark(#525252, #a1a1a1);
     --gold: light-dark(#a77a08, #f5cc58);
     --purple: var(--gold);
     --signal: var(--gold);
-    background: light-dark(#f5f5f5, #171717);
+    background: light-dark(#f5f5f5, #0f1014);
     color: var(--ink);
     box-shadow: none;
   }
@@ -37,6 +37,16 @@
   .standalone .td-review .td-listen {
     --face: var(--ink);
     color: var(--key);
+  }
+  /* Only the exposed underside changes. The moving cap keeps its solid face. */
+  .standalone .transport.td-keys button:is([data-key=primary],[data-key=play],[data-key=file]) {
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  @media (forced-colors: none) {
+    .standalone .td-keys button:is([data-key=primary],[data-key=play],[data-key=file]):enabled::before {
+      background: var(--drawer-lip);
+    }
   }
   .standalone .td-review .td-listen { background: var(--face) }
   .standalone .td-keys [data-key=record] i { background: var(--gold) }

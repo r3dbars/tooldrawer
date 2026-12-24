@@ -1,0 +1,19 @@
+// The limits that several files enforce or name. Clean Audio's are in sound.js.
+// Numbers alone and no imports, because the video editor bundled for the CLI
+// reads this too.
+
+// Speech to Text reads and decodes the whole file in memory, so a larger one
+// is refused before reading starts. A microphone take stops itself at the limit.
+export const MAX_FILE_MB = 500;
+export const MAX_RECORDING_MINUTES = 60;
+
+// The npm package, skills, guides and some pages repeat the limits below in words.
+// tests/tool-facts.test.mjs names every line that still states another number.
+
+// The three video tools refuse a longer video before they start work.
+export const MAX_VIDEO_MINUTES = 30;
+
+// Image Upscaler. One limit for two models: 4× on the website, 3× in chat and the CLI.
+export const MAX_UPSCALE_MB = 12;
+export const MAX_UPSCALE_SIDE = 1024;
+export const MAX_UPSCALE_PIXELS = 600000;

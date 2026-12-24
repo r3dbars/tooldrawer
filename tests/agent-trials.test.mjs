@@ -2,20 +2,21 @@
 // transcripts in each agent's format. No agent runs here. See docs/agent-trials.md.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse as parseClaude } from "../scripts/agent-trials/adapters/claude.mjs";
 import { parse as parseCodex } from "../scripts/agent-trials/adapters/codex.mjs";
 import { parse as parseOpencode } from "../scripts/agent-trials/adapters/opencode.mjs";
 import { parse as parseCursor } from "../scripts/agent-trials/adapters/cursor.mjs";
 import { ADAPTERS, parseSetup } from "../scripts/agent-trials/agents.mjs";
-import { cliCommands, claimsDone, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
-import { candidates, lastCueEnd, subtitleCheck, textCheck, videoCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
-import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
+import { cliCommands, claimsDone, exitCode, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
+import { runCheck, candidates, lastCueEnd, phraseCheck, subtitleCheck, videoCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
+import { FACTS, loadSharp } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
-import { hostedMcpOmits } from "../src/edition.js";
 import { LOCAL_TOOLS as LOCAL_CATALOG } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
@@ -25,8 +26,7 @@ import { SETUPS } from "../scripts/agent-trials/agents.mjs";
 const load = f => JSON.parse(readFileSync(new URL("./agent-trials/" + f, import.meta.url), "utf8")).tasks;
 const local = load("tasks-local.json"), hosted = load("tasks-hosted.json"), cannot = load("tasks-cannot.json");
 const LOCAL_TOOLS = LOCAL_CATALOG.map(t => t.mcpName);
-// The hosted endpoint omits some website tools (src/edition.js hostedMcpOmits).
-const HOSTED_CALLS = TOOL_REGISTRY.filter(t => t.mcpToolName && !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName);
+const HOSTED_CALLS = TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => t.mcpToolName);
 const TOOL_IDS = Object.fromEntries(TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => [t.mcpToolName, t.id]));
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
 const GIT = { commit: "abcdef1234567", dirty: false };
@@ -220,6 +220,43 @@ test("can't-do tasks: any action is false use, find_tool is not", () => {
   assert.equal(r([{ server: "other", name: "convert", args: {} }]).false_use, false, "other servers do not count");
 });
 
+test("a run that measured no setup exits 2, not as a pass, and a missed target exits 1", t => {
+  const can = success => ({ kind: "can", expected: ["speak"], success, picked: success, completed: success });
+  const setup = (results, extra) => ({ runs: results.length, summary: summarize(results), ...extra });
+  const none = [setup([], { unavailable: "claude is not installed" }), setup([can(false)], { stopped: "provider: rate limit reached" }), setup([])];
+  for (const s of none) assert.equal(exitCode([s]), 2, JSON.stringify(s));
+  assert.equal(exitCode([...none, setup([can(true)])]), 0);
+  assert.equal(exitCode([setup([can(true)]), setup([can(false)])]), 1);
+  // The command itself. Scoring a saved run again starts no agent.
+  const dir = mkdtempSync(join(tmpdir(), "agent-trials-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "summary.json"), JSON.stringify({ setups: [{ id: "claude-local", label: "claude-local", unavailable: "claude is not installed" }] }));
+  const { status, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/agent-trials/run.mjs", import.meta.url)), "--rescore", dir, "--no-scores"], { encoding: "utf8" });
+  assert.equal(status, 2, stderr);
+  assert.match(stderr, /^No setup was measured.*\n  claude-local: claude is not installed$/m);
+});
+
+test("an agent command that names no setup says what it would start, starts nothing and exits 2", () => {
+  // Node itself refuses child processes and writes here, so no agent could start even if one tried.
+  const run = (file, ...args) => spawnSync(process.execPath, ["--permission", "--allow-fs-read=*",
+    fileURLToPath(new URL("../scripts/agent-trials/" + file, import.meta.url)), ...args], { encoding: "utf8" });
+  const bare = run("run.mjs");
+  assert.match(bare.stderr, new RegExp(`${hosted.length + cannot.length} tasks each for claude-remote, `));
+  assert.match(bare.stderr, new RegExp(`${local.length + cannot.length} tasks each for claude-local, claude-cli, `));
+  const refused = [
+    [bare, /nothing was started/],
+    [run("run.mjs", "--setups", "claude-phone"), /Unknown setup claude-phone/],
+    [run("run.mjs", "--setups", "claude-local", "--only", "no-such-task"), /No task of these setups matches/],
+    [run("isolation.mjs"), /nothing was started/],
+    [run("isolation.mjs", "--setups", "codex-local,codex-phone"), /Unknown setup codex-phone/],
+  ];
+  for (const [r, reason] of refused) {
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, reason);
+    assert.doesNotMatch(r.stderr, /ERR_ACCESS_DENIED/);
+  }
+});
+
 test("summaries become valid score records", () => {
   const results = [
     { kind: "can", expected: ["speak"], picked: true, completed: true, success: true },
@@ -250,11 +287,11 @@ test("text, subtitle and audio checks", () => {
   assert.equal(wer("press one for billing", "press 1 for billing"), 0);
   assert.equal(wer("platform twenty four", "platform 24"), 0);
   assert.ok(wer("close at five", "close at 7") > 0, "a wrong number is still an error");
-  assert.equal(textCheck("Call [redacted] about the lease", { none: ["email", "phone"], all: ["lease"] }).passed, true);
-  assert.equal(textCheck("Call 555-310-7788 about the lease", { none: ["phone"] }).passed, false);
-  assert.equal(textCheck("[00:05] tomato", { noTimestamps: true }).passed, false);
+  assert.equal(phraseCheck("The team meeting is on Thursday.", ["thursday"]).passed, true);
+  assert.deepEqual(phraseCheck("Every second Saturday.", ["saturday", "elm"]), { passed: false, detail: { missing: 1 } });
   const srt = "1\n00:00:00,000 --> 00:00:04,000\nrepotting a snake plant\n\n2\n00:00:04,000 --> 00:00:09,000\ndrainage hole\n";
-  assert.equal(subtitleCheck(srt, { format: "srt", minCues: 2, words: ["snake plant", "drainage"] }).passed, true);
+  assert.equal(subtitleCheck(srt, { format: "srt", minCues: 2, ref: "Repotting a snake plant with a drainage hole" }).passed, true);
+  assert.equal(subtitleCheck(srt, { format: "srt", ref: "Six hours of sunlight a day" }).passed, false, "the words of another recording");
   assert.equal(subtitleCheck(srt, { format: "vtt", minCues: 2 }).passed, false);
   const dir = mkdtempSync(join(tmpdir(), "trial-candidates-"));
   try {
@@ -290,7 +327,10 @@ test("the rubric summary reads full runs at the newest commit and judges the wor
   assert.ok(rows.findIndex(r => r.setup === "claude-cli-0.5.2") === rows.findIndex(r => r.setup === "claude-cli") + 1, "variants sit under their setup");
   assert.equal(rows.find(r => r.setup === "cursor-cli").note, "not run: owner skipped (sign-in)");
   assert.match(rows.find(r => r.setup === "opencode-remote").note, /Free usage limit/);
-  assert.equal(rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 }, commit: "aaa".padEnd(40, "0") }).find(r => r.setup === "claude-local").runs, 1);
+  for (const commit of ["aaa".padEnd(40, "0"), "aaa0000"]) {
+    const { runs, commit: found } = rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 }, commit }).find(r => r.setup === "claude-local");
+    assert.deepEqual([runs, found], [1, "aaa".padEnd(40, "0")], "the full id or the short one from the table");
+  }
   const replay = rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 },
     stopped: new Set(["claude-local/r2", "claude-cli-0.5.2/r5"]), unavailable: { "claude-cli-0.5.2": "provider: rate limit reached" } });
   assert.equal(replay.find(r => r.setup === "claude-local").runs, 1);
@@ -298,4 +338,27 @@ test("the rubric summary reads full runs at the newest commit and judges the wor
   const table = rubricTable(rows);
   assert.match(table, /claude-local\s+bbb0000\s+2\s+92\.0%\s+88\.0%/);
   assert.match(table, /0 of 2 measured setups pass|1 of 2 measured setups pass/);
+});
+
+test("a transparent PNG with a repainted subject fails the photo trial", async () => {
+  const work = mkdtempSync(join(tmpdir(), "photo-trial-"));
+  try {
+    const sharp = loadSharp();
+    const raw = { width: 10, height: 10, channels: 4 };
+    const pixels = Buffer.alloc(400, 255);
+    await sharp(pixels, { raw }).png().toFile(join(work, "source.png"));
+    const task = { check: { type: "cutout", mode: "alpha", file: "result.png", preserve: "source.png" } };
+    const check = async () => {
+      await sharp(pixels, { raw }).png().toFile(join(work, "result.png"));
+      return runCheck(task, { work, fixtures: work });
+    };
+    pixels.fill(0, 0, 200);
+    assert.ok((await check()).passed);
+    pixels[200] = 254;
+    const repainted = await check();
+    assert.equal(repainted.detail.changed, 1);
+    assert.equal(repainted.passed, false);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });

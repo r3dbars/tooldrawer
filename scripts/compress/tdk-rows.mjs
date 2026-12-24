@@ -14,8 +14,11 @@
 // Prints sizes, bits per weight and the weight signal-to-noise ratio.
 import { readFileSync, writeFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
+import { guardArgs, refuse } from "../args.mjs";
 
+guardArgs(null, import.meta);
 const [input, output, bitsArg = "8", minArg = "4096"] = process.argv.slice(2);
+if (!input || !output) refuse("Name the ONNX file to read and the .tdk file to write.", import.meta);
 const BITS = Number(bitsArg), MIN = Number(minArg), LEVELS = 2 ** (BITS - 1) - 1;
 const buf = readFileSync(input);
 

@@ -14,13 +14,19 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
-import { ARCHIVE_PATHS, plan, validateReceipt, playwrightArgs, selection, hostQaRun } from "./plan.mjs";
+import { ARCHIVE_PATHS, plan, suites, validateReceipt, playwrightArgs, selection, hostQaRun } from "./plan.mjs";
+import { guardArgs, refuse } from "../args.mjs";
 import { newQaRun } from "../../src/telemetry/qa-run.js";
 import { fromFleetSummary } from "../loop/collect.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
 
+const USAGE = `Usage: npm run qa:fleet -- [${Object.keys(suites).join("|")}] [local or an SSH host alias]...
+  [--workers 2] [--repeat 1] [--seed N] [--headed] [--fresh] [--dry-run]`;
+guardArgs("qa:fleet", USAGE);
 const args = process.argv.slice(2);
-const { targets, ...options } = plan(args.filter(arg => arg !== "--dry-run"));
+let planned;
+try { planned = plan(args.filter(arg => arg !== "--dry-run")); } catch (error) { refuse(error.message.split(". To specify")[0], USAGE); }
+const { targets, ...options } = planned;
 if (args.includes("--dry-run")) {
   const seeds = Array.from({ length: options.repeat }, (_, i) => (options.seed + i) >>> 0);
   console.log(JSON.stringify({ dryRun: true, targets, seeds, options, playwright: playwrightArgs(options) }, null, 2));

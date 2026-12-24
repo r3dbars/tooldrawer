@@ -3,9 +3,10 @@
 // each tool's real tools/call result as a host would, and measures boot cost.
 import { chromium } from "playwright";
 import { existsSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { loadWorker, rpcRequest, ENV, ENDPOINTS, median } from "./mcp-perf-server.mjs";
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const HOST = "https://host.test/";
 const ART = /^\/art\/(?:(?:grid\/)?[a-z0-9-]+\.webp|flat\/[a-z0-9-]+\.svg)$/;
 const EXAMPLES = /^\/examples\/(?:speech\/v1\/|voices\/(?:names\/)?)?[a-z0-9_-]+\.[a-z0-9]+$/;

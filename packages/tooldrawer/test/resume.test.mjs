@@ -164,6 +164,17 @@ test("a killed download frees its lock within seconds, and says it is waiting", 
   assert.deepEqual(await readdir(dir), []);
 });
 
+test("a lock that cannot be removed never hides how the job ended", {
+  skip: (process.platform === "win32" || process.getuid?.() === 0) && "needs a folder this user cannot write to",
+}, async (t) => {
+  const dir = await sandbox(t);
+  // The cache folder turns read-only while the job runs.
+  const job = (name, work) => withModelLock(dir, name, undefined, async () => { await chmod(dir, 0o500); return work(); });
+  assert.equal(await job("works", () => "saved"), "saved");
+  await chmod(dir, 0o700);
+  await assert.rejects(job("fails", () => { throw Object.assign(new Error("disk is full"), { code: "ENOSPC" }); }), { code: "ENOSPC" });
+});
+
 test("a lock from another computer is left alone until it is 30 seconds old", async (t) => {
   const dir = await sandbox(t);
   const lock = join(dir, ".download-demo.lock");

@@ -1,7 +1,7 @@
 // Local browser sweep only. The signed-in and vendor receipts are separate evidence.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain, readArgs, refuse } from "../args.mjs";
 import { requiredTitles } from "./titles.mjs";
 
 export function percentiles(values) {
@@ -42,16 +42,33 @@ export function verifySuite(data, mode) {
     return true;
   });
   const missing = required.filter(text => !claim(text, new Set()));
-  if (missing.length || data.stats.unexpected || data.stats.flaky || data.stats.skipped)
-    throw Error("Incomplete Voice suite. Missing required passes: " + missing.join(", "));
+  if (missing.length || data.stats.unexpected || data.stats.flaky || data.stats.skipped) {
+    const others = flatten(data).filter(s => s.tests.some(t=>t.status!=="expected")).map(s => s.title);
+    throw Error("Incomplete Voice suite." + (missing.length ? " Missing required passes: " + missing.join(", ") + "." : "") +
+      (others.length ? " Failed, flaky or skipped: " + others.join(", ") + "." : ""));
+  }
   return {passed:data.stats.expected, required:required.length};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const quick = process.argv.includes("--quick"), bench = process.argv.includes("--bench");
-  if (quick && bench) throw Error("Run the benchmark separately from the quick checks");
+if (isMain(import.meta)) {
+  const usage = `Usage: npm run qa:voice -- [--quick | --bench]
+
+Runs the Text to Speech browser tests, several minutes, and writes a receipt to dist/qa/voice-sweep.json.
+Run npm run models -- --cache once first: some tests skip without the saved models, and a skip is no pass.
+
+  --quick    Only the core tests, receipt voice-quick.json
+  --bench    Only the speed benchmark, receipt voice-bench.json
+
+Set QA_PORT to a free port when another browser run is going. Receipts then go to dist/qa-<port>.`;
+  const { quick, bench } = readArgs("qa:voice", usage, { quick: { type: "boolean" }, bench: { type: "boolean" } });
+  if (quick && bench) refuse("Run the benchmark separately from the quick checks.", usage);
   const env = {...process.env, QA_MODEL_CACHE:existsSync("dist/qa-models")?"1":"0", QA_VOICE_LOOP:bench?"1":"0"};
   const mode = quick?"quick":bench?"bench":"sweep";
+  if (mode==="sweep") {
+    const { preflight, preflightError } = await import("../loop/preflight.mjs");
+    const problems = preflight(".",{needs:["models"]});
+    if (problems.length) { console.error(preflightError(problems,"npm run qa:voice").message); process.exit(1); }
+  }
   const git = (...args)=>execFileSync("git",args,{encoding:"utf8"}).trim();
   const commit = git("rev-parse","HEAD");
   const dirty = !!git("status","--porcelain");
@@ -59,7 +76,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     "--workers",quick ? "1" : "2",
     "--grep",quick ? requiredTitles("quick").join("|") :
       "@voice|voice sample helpful feedback|web choice gates reports|/voice ChatGPT shortcut|ChatGPT (direct|routed) results|Duo preserves edits|Clear cache removes local models",
-    "--grep-invert","Grok|Claude|^(?!.*@voice).*@transcribe|Links-only host|restricted Voice|host script survives|host input, context|delayed first host|host WAV|built-in story plays|repeated navigation and click",
+    // The paused Phonon voices skip in most checkouts: their files are placed by hand.
+    "--grep-invert","Phonon 31M|Grok|Claude|^(?!.*@voice).*@transcribe|Links-only host|restricted Voice|host script survives|host input, context|delayed first host|host WAV|built-in story plays|repeated navigation and click",
   ];
   const dir = "dist/qa"+(env.QA_PORT?"-"+env.QA_PORT:"");
   const output = dir+"/voice-"+mode+".json";

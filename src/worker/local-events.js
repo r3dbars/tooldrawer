@@ -1,10 +1,11 @@
 import { auditRun, deliverPostHogRaw } from "./observability.js";
 import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
+import { limited } from "./rate-limit.js";
 
 // Fixed labels a local run row may carry. The diagnostics aggregate reads them too.
 export const LOCAL_EVENT_LABELS = Object.freeze({
-  tool: ["speak","transcribe","upscale","cutout","clean-audio","edit-video","add-captions","reframe-video","batch"],
+  tool: ["speak","transcribe","upscale","cutout","clean-audio","edit-video","add-captions","reframe-video","find-moments","identify-speakers","remove-music","batch"],
   os: ["linux","darwin","win32","other"],
   surface: ["cli","stdio"],
   agent: ["terminal","claude-code","claude","codex","cursor","gemini","vscode","windsurf","openclaw","t3","other"],
@@ -76,9 +77,8 @@ export async function localEvents(request, env, ctx) {
   const length = Number(request.headers.get("content-length"));
   // Packages up to 0.6 send at most 512 bytes; cohort labels add about 120.
   if (!length || length > LOCAL_EVENT_MAX_BYTES || !request.body) return reply(413);
-  const limiter = env.EVENT_LIMIT || env.EVENT_IP_LIMIT;
-  if (limiter && !(await limiter.limit({key:"cli:" + (request.headers.get("CF-Connecting-IP") || "local")})).success)
-    return reply(429);
+  const refused = await limited(env.EVENT_LIMIT || env.EVENT_IP_LIMIT, "cli:" + (request.headers.get("CF-Connecting-IP") || "local"));
+  if (refused) return reply(refused);
   const row = await request.json().catch(() => null);
   if (!validLocalEvent(row)) return reply(400);
   for (const [k, known] of Object.entries(identity)) if (Object.hasOwn(row, k) && !known.includes(row[k])) row[k] = "other";

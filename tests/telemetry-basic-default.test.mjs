@@ -4,7 +4,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { collect, eventSchema, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { collect } from "../src/worker/observability.js";
+import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_EVENTS, BASIC_HOST_ACTIONS, BASIC_LINK, BASIC_LINK_EVENTS,
@@ -41,7 +42,7 @@ test("the basic contract is exactly this list", () => {
   const known = new Set([...Object.keys(eventSchema.options), ...Object.keys(eventSchema.numeric), ...eventSchema.binary,
     "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "load", "app_build", "call_id"]);
   for (const k of BASIC_FIELD_SET) assert.ok(known.has(k), k);
-  assert.equal(LIVE.length, 8, "the live catalog loads");
+  assert.equal(LIVE.length, 11, "the live catalog loads");
 });
 
 const storage = () => {
@@ -55,14 +56,13 @@ const element = tag => ({
 
 let instance = 0;
 // A fake page around a fresh copy of metrics.js. `embedded` makes it a chat card.
-async function page(t, { embedded = false, gpc, dnt, local = storage(), session = storage(), referrer, search = "",
-  pathname = "/", hash = "" } = {}) {
+async function page(t, { embedded = false, origin = embedded ? CARD_ORIGIN : SITE, webdriver = false, gpc, dnt,
+  local = storage(), session = storage(), referrer, search = "", pathname = "/", hash = "" } = {}) {
   const posts = [];
   const window = new EventTarget();
   // The address bar: replaceState rewrites it, as a browser would.
   const addresses = [];
-  const location = { search, pathname, hash, origin: embedded ? CARD_ORIGIN : SITE, hostname: new URL(embedded ? CARD_ORIGIN : SITE).hostname,
-    protocol: "https:" };
+  const location = { search, pathname, hash, origin, hostname: new URL(origin).hostname, protocol: "https:" };
   const history = { state: null, replaceState(state, _title, url) {
     const next = new URL(url, SITE);
     addresses.push(url);
@@ -76,7 +76,7 @@ async function page(t, { embedded = false, gpc, dnt, local = storage(), session 
     sessionStorage: session,
     location,
     history,
-    navigator: { userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true, gpu: {},
+    navigator: { webdriver, userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true, gpu: {},
       ...(gpc !== undefined && { globalPrivacyControl: gpc }), ...(dnt !== undefined && { doNotTrack: dnt }) },
     fetch: async (url, init) => {
       const body = JSON.parse(init.body);
@@ -577,4 +577,22 @@ test("the collector keeps ref_cat and via only as listed labels on a website pag
     assert.equal("ref_cat" in e || "via" in e, false);
     assert.equal(validEvent(e), true, JSON.stringify(extra));
   }
+});
+
+test("production automation marks the first batch without a probe URL", async t => {
+  const p = await page(t, { webdriver: true });
+  const rows = p.events();
+  assert.ok(rows.length);
+  assert.ok(rows.every(e => e.probe === "audit" && !e.qa_run));
+  // Browser tests on a local copy still see what an unmarked visit sends.
+  const local = (await page(t, { webdriver: true, origin: "http://localhost:8787" })).events();
+  assert.ok(local.length);
+  assert.ok(local.every(e => !e.probe));
+});
+
+test("an explicit audit survives unavailable session storage", async t => {
+  const p = await page(t, { search: "?td_probe=audit&td_qa_run=abc1234567", session: null });
+  const rows = p.events();
+  assert.ok(rows.length);
+  assert.ok(rows.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
 });

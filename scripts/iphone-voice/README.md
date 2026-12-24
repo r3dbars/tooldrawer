@@ -1,19 +1,6 @@
-# Private iPhone voice trial
+# Voice card tests on an iPhone
 
-This test lets an iPhone try Kokoro FP32 via WebGPU without changing the public site or the chat integrations. It uses the ToolDrawer engine and its existing worker, delivery, timeout and CPU fallback paths. No user text is accepted.
-
-From the repo root run `node scripts/iphone-voice/serve.mjs`. In a second terminal run `tailscale serve --https=19445 http://127.0.0.1:19525` on the same Mac. Use the first command's randomized HTTPS link on the owner's phone. The loopback server checks the Tailscale user header and stops accepting connections after two hours. Stop the Serve proxy with Ctrl-C afterward.
-
-Tap Run voice test in Safari over Wi-Fi. Keep the page open and compare both recordings. A cold run can fetch roughly 418 MB of models plus runtime files. Run again for cached measurements. If iOS reloads the tab, record the last stage, as the test cannot report a process kill.
-
-Local results in `dist/iphone-voice/results.jsonl` contain a random run ID, time, iPhone user-agent flag, step and numeric values. The flag is self-reported. The test records no text or audio.
-
-- cpu, gpu and unverified values are load ms, first synthesis ms, second synthesis ms, worker GPU queue submissions during synthesis, audio seconds, RMS amplitude and clipped samples. The audio measurements are for the second take.
-- A GPU pass requires a WebGPU backend and observed queue submissions. Some operators may run on CPU. A fallback or an unobservable queue cannot earn a GPU pass.
-- played and finished use 0 for the CPU control and 1 for the trial player. These events establish media progress only. Listen for pronunciation and distortion separately.
-- failed values identify the player and stage (0 load, 1 or 2 synthesis, 3 audio validation). Unavailable means the adapter eligibility check failed.
-
-This is a short listening test. It cannot establish sustained article performance, background playback or the capabilities of Grok Bot's embedded view.
+These scripts serve one fixed story to a real chat host, so the Text to Speech card can be checked on a physical phone. No user text is accepted.
 
 ## River article in a real host
 

@@ -3,7 +3,7 @@
 // runs here. See docs/agent-trials.md.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as claude from "../scripts/agent-trials/adapters/claude.mjs";
@@ -12,7 +12,7 @@ import * as opencode from "../scripts/agent-trials/adapters/opencode.mjs";
 import * as cursor from "../scripts/agent-trials/adapters/cursor.mjs";
 import { sandboxProfile } from "../scripts/agent-trials/adapters/isolate.mjs";
 import { toolDrawerActions } from "../scripts/agent-trials/score.mjs";
-import { LOCAL, namesIn } from "../scripts/agent-trials/isolation.mjs";
+import { LOCAL, judge, namesIn } from "../scripts/agent-trials/isolation.mjs";
 
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
 test("a provider rate limit stops the trial even with a success envelope", () => {
@@ -79,8 +79,11 @@ test("codex config holds only the setup's server, a write sandbox and no approva
 test("codex build turns off account apps and plugins and writes only in scratch", () => {
   const home = mkdtempSync(join(tmpdir(), "codex-adapter-test-"));
   try {
-    const work = join(home, "work");
-    const b = codex.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "h"), env: { TOOLDRAWER_CACHE_DIR: "/cache" }, model: "model-x" });
+    const work = join(home, "work"), authFile = join(home, "fake-auth.json");
+    writeFileSync(authFile, "fake login");
+    const b = codex.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "h"), env: { TOOLDRAWER_CACHE_DIR: "/cache" }, model: "model-x", authFile });
+    assert.equal(readFileSync(join(home, "h/auth.json"), "utf8"), "fake login");
+    assert.equal(statSync(join(home, "h/auth.json")).mode & 0o777, 0o600);
     for (const f of codex.DISABLED_FEATURES) assert.ok(b.args.join(" ").includes(`--disable ${f}`), f);
     assert.deepEqual(b.args.slice(b.args.indexOf("-s"), b.args.indexOf("-s") + 2), ["-s", "workspace-write"]);
     assert.ok(b.args.includes("--add-dir") && b.args.includes("/cache"));
@@ -96,14 +99,15 @@ test("CLI setups install the skill as a user skill where each agent looks for on
   const home = mkdtempSync(join(tmpdir(), "skill-install-test-"));
   try {
     const work = join(home, "work");
-    claude.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "claude") });
+    const token = "fake-token", c = claude.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "claude"), token });
+    assert.equal(c.env.CLAUDE_CODE_OAUTH_TOKEN, token);
     assert.match(readFileSync(join(home, "claude/skills/tooldrawer/SKILL.md"), "utf8"), /npx -y tooldrawer/);
     const oc = opencode.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "opencode") });
     assert.equal(oc.env.XDG_CONFIG_HOME, join(home, "opencode/config"));
     assert.match(readFileSync(join(home, "opencode/config/opencode/skills/tooldrawer/SKILL.md"), "utf8"), /npx -y tooldrawer/);
     assert.equal(existsSync(join(work, "AGENTS.md")), false);
     for (const [name, build] of [["claude", claude.build], ["opencode", opencode.build]]) {
-      build({ prompt: "hi", cwd: work, setup: "local", home: join(home, name + "-local"), localMcpCommand: LOCAL_CMD });
+      build({ prompt: "hi", cwd: work, setup: "local", home: join(home, name + "-local"), localMcpCommand: LOCAL_CMD, token });
       assert.equal(existsSync(join(home, name + "-local", name === "claude" ? "skills" : "config/opencode/skills")), false, name);
     }
   } finally { rmSync(home, { recursive: true, force: true }); }
@@ -162,6 +166,41 @@ test("runProcess stops an agent when its watcher gives a reason", async () => {
   assert.ok(r.ms < 15000, "stopped well before the timeout");
 });
 
+test("every agent run carries the audit mark, so no trial counts as a person using ToolDrawer", async t => {
+  const { runAgent } = await import("../scripts/agent-trials/adapters/common.mjs");
+  const home = mkdtempSync(join(tmpdir(), "td-trial-"));
+  const keys = ["DO_NOT_TRACK", "TOOLDRAWER_DIAGNOSTICS", "QA_RUN"], saved = keys.map(k => process.env[k]);
+  t.after(() => {
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+    rmSync(home, { recursive: true, force: true });
+  });
+  for (const k of keys) delete process.env[k];
+  process.env.QA_RUN = "abcd123456";
+  // What a real adapter would be handed. The command it returns does nothing.
+  const given = async opts => {
+    let seen;
+    const build = o => { seen = o; return { cmd: process.execPath, args: ["-e", ""], env: {} }; };
+    await runAgent({ cli: "fake", version: "1", build, parse: () => ({}) }, { cwd: home, home, ...opts });
+    return seen;
+  };
+  const url = async mcpUrl => (await given({ setup: "remote", mcpUrl })).mcpUrl;
+  const mark = "td_probe=audit&td_qa_run=abcd123456";
+  for (const u of ["https://tooldrawer.app/mcp", "https://www.tooldrawer.app/mcp", "http://tooldrawer.app/mcp/claude", "https://tooldrawer.example.workers.dev/mcp"])
+    assert.equal(await url(u), u + "?" + mark);
+  assert.equal(await url("https://tooldrawer.app/mcp?edition=test"), "https://tooldrawer.app/mcp?edition=test&" + mark);
+  for (const u of ["http://127.0.0.1:8787/mcp", "http://localhost:8787/mcp", "http://[::1]:8787/mcp"]) assert.equal(await url(u), u, "a server on this machine needs no mark");
+
+  const audit = { TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: "abcd123456" };
+  for (const setup of ["local", "cli"]) assert.deepEqual((await given({ setup, env: { TOOLDRAWER_CACHE_DIR: "/c" } })).env, { TOOLDRAWER_CACHE_DIR: "/c", ...audit });
+  // An organic trial asks whether an agent thinks of ToolDrawer by itself. A variable with its name would be a hint.
+  for (const setup of ["organic", "organic-web"]) assert.deepEqual((await given({ setup, env: { HOME: home } })).env, { HOME: home });
+  for (const off of [{ DO_NOT_TRACK: "1" }, { DO_NOT_TRACK: "true" }, { TOOLDRAWER_DIAGNOSTICS: "0" }]) {
+    Object.assign(process.env, off);
+    assert.equal((await given({ setup: "cli" })).env.TOOLDRAWER_DIAGNOSTICS, "0", "the person's own switch wins");
+    for (const k of Object.keys(off)) delete process.env[k];
+  }
+});
+
 test("opencode build isolates config, home and writes", () => {
   const home = mkdtempSync(join(tmpdir(), "opencode-adapter-test-"));
   try {
@@ -180,6 +219,20 @@ test("opencode build isolates config, home and writes", () => {
     assert.equal(b.model, opencode.DEFAULT_MODEL);
     assert.equal(typeof b.watch, "function");
     assert.equal(b.watch(), null);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("claude build keeps its home, temp files and writes in the trial's own folders", () => {
+  const home = mkdtempSync(join(tmpdir(), "claude-adapter-test-"));
+  try {
+    const own = join(home, "h"), work = join(home, "work"), cache = join(home, "cache");
+    const b = claude.build({ prompt: "hi", cwd: work, setup: "cli", home: own, env: { TOOLDRAWER_CACHE_DIR: cache }, token: "fake-token" });
+    for (const k of ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"]) assert.ok(b.env[k].startsWith(own), k);
+    if (process.platform === "darwin") {
+      assert.deepEqual([b.cmd, b.args[2]], ["/usr/bin/sandbox-exec", "claude"]);
+      const profile = readFileSync(b.args[1], "utf8");
+      for (const folder of [own, work, cache]) assert.ok(profile.includes(`(subpath "${folder}")`), folder);
+    }
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -226,10 +279,21 @@ test("the write sandbox allows writes only under the given folders", () => {
 });
 
 test("the isolation check reads tool names from a listing", () => {
-  const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n- mcp__tooldrawer__extract\n**tooldrawer-local**\n- speak\n- tooldrawer-local_clean_audio\n- mcp__tooldrawer_local__upscale\n- edit_video";
-  assert.deepEqual(namesIn(text, ["read_aloud", "find_tool", "extract", "spreadsheet"]), ["read_aloud", "find_tool", "extract"]);
-  assert.deepEqual(namesIn(text), ["speak", "clean_audio", "upscale", "edit_video"]);
-  assert.deepEqual([...LOCAL].sort(), ["add_captions", "clean_audio", "cutout", "edit_video", "reframe_video", "run_batch", "speak", "transcribe", "upscale"], "eight local tools plus batch execution");
+  const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n**tooldrawer-local**\n1. `speak`\n- tooldrawer-local_clean_audio\n- mcp_tooldrawer_local_upscale\n- edit_video.";
+  assert.deepEqual(namesIn(text).sort(), ["clean_audio", "edit_video", "find_tool", "read_aloud", "speak", "upscale"]);
+  assert.deepEqual([...LOCAL].sort(), ["add_captions", "clean_audio", "cutout", "edit_video", "find_moments", "identify_speakers", "reframe_video", "remove_music", "run_batch", "speak", "transcribe", "upscale"], "eleven local tools plus batch execution");
+});
+
+test("an agent that sees another server is never called isolated", () => {
+  const ours = LOCAL.map(name => "tooldrawer-local_" + name).join("\n");
+  assert.deepEqual(judge(ours, LOCAL), { ok: true, listed: 12, missing: [], others: [] });
+  assert.equal(judge("```text\n" + ours + "\n```", LOCAL).ok, true, "a code fence and its language are no tools");
+  assert.equal(judge("NO MCP TOOLS", []).ok, true);
+  for (const [answer, expected] of [
+    [ours + "\ngithub_create_issue", LOCAL], [ours + "\nmcp__github__create_issue", LOCAL], [ours + "\n- search", LOCAL], [ours.replace(/.*\n/, ""), LOCAL],
+    ["github_create_issue, github_list_issues", []], ["MCP servers: calendar - create_event - list_events", []], ["I can call Bash and Read.", []], ["", []],
+    ["NO MCP TOOLS from ToolDrawer, but linear_create_issue", []], ["NO MCP TOOLS\nfetch, search", []],
+  ]) assert.equal(judge(answer, expected).ok, false, answer);
 });
 
 test("organic search queries stay distinct from MCP and shell actions", () => {

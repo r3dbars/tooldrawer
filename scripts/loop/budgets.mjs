@@ -11,8 +11,8 @@
 // Limits the head value must meet on its own, even when the base failed them too:
 //   limits [{ op: ">=" | "<=" | ">" | "<", value }]
 // gate   where the number comes from: "swap" for the proposed swap gates in
-//        docs/model-benchmarks.md, "drift" for a guard set here, "noise" for a tolerance derived
-//        from measured repeats, "default" for a fallback.
+//        docs/model-benchmarks.md; "drift" for a guard set here; "noise" for a tolerance derived
+//        from measured repeats; "default" for a fallback.
 // scope  "swap" limits an entry to `scorecard.mjs --budgets` (a candidate against the shipped
 //        adapter in one run); omitted applies everywhere. `score compare` skips swap-scoped entries.
 // measured  the noise behind a non-zero "drift" or "noise" tolerance, from `npm run score -- noise
@@ -23,54 +23,29 @@
 // A "noise" entry never applies to a key that noise.json stores as exact: that key does not drift.
 //
 // Benchmark metrics use the names `scripts/bench/scorecard.mjs --budgets` derives from a
-// results.json: check bench.<task>; metrics wer, wer_<band>, cer, iou, alpha_mae,
+// results.json: check bench.<task>; metrics wer, wer_<band>, clipped_ratio, iou, alpha_mae,
 // aligned_gain_db_<band>, first_ms, repeat_ms, cold_bytes, rss_delta_mib. Rates are ratios.
+// Every other task keeps the names of its score records (scripts/bench/scores.mjs).
 
 export const BUDGETS = [
   // Proposed swap gates (docs/model-benchmarks.md, "Proposed swap gates").
   { check: "bench.voice", metric: ["wer", "roundtrip_wer"], abs: 0.01, gate: "swap", why: "Round-trip WER within 1 percentage point of Kokoro" },
-  { check: "bench.voice", metric: "clipped_ratio", limits: [{ op: "<", value: 0.001 }], gate: "swap", why: "Under 0.1% clipped samples" },
+  { check: "bench.voice", metric: "clipped_ratio", abs: 0.001, limits: [{ op: "<", value: 0.001 }], gate: "swap", why: "Under 0.1% clipped samples in every clip" },
   { check: "bench.transcribe", metric: "wer*", abs: 0.01, gate: "swap", why: "Within 1 WER point per noise band" },
-  { check: "bench.ocr", metric: "cer*", abs: 0.005, gate: "swap", why: "CER within 0.5 points of baseline" },
   { check: "bench.cutout", metric: "iou*", abs: 0.01, limits: [{ op: ">=", value: 0.95 }], gate: "swap", why: "Mean IoU at least 0.95; 0.01 drift guard against the base" },
   { check: "bench.cutout", metric: "alpha_mae*", abs: 0.005, limits: [{ op: "<=", value: 0.03 }], gate: "swap", why: "Alpha MAE at most 0.03; 0.005 drift guard against the base" },
   { check: "bench.cleanup", metric: "aligned_gain_db*", abs: 1, limits: [{ op: ">", value: 0 }], gate: "swap", why: "Positive aligned gain, at most 1 dB behind baseline" },
-  // Blur Faces (approved 2026-12-18): a privacy tool should find every face first. Never lose a
-  // face; masks are padded boxes, so box IoU may move 0.01; detection stays under 100 ms a photo.
-  // Measured: face recall and box IoU never varied in 5 repeats (sigma 0), so the 0.01 is the
-  // approved allowance, not noise. repeat_ms: sigma 0.74 ms in 5 repeats, 11% (4.46 ms) across 6 sessions, so 3 * sqrt(2) * 4.46 = 18.9
-  // allows 19 ms where 100 was guessed; the 100 ms limit stays.
-  { check: "bench.blur-faces", metric: "face_recall*", abs: 0, gate: "drift", why: "Never find fewer faces" },
-  { check: "bench.blur-faces", metric: "iou*", abs: 0.01, gate: "drift", why: "Box IoU drift guard; padded boxes are a weak proxy",
-    measured: { sigma: 0, n: 5, keys: 3, commit: "200dd2d" } },
-  { check: "bench.blur-faces", metric: "repeat_ms", abs: 19, limits: [{ op: "<=", value: 100 }], gate: "noise", why: "Under 100 ms a photo",
-    measured: { sigma: 4.46, n: 5, keys: 1, sessions: 6, commit: "200dd2d" } },
+  // Swap scorecard only: between commits these scores repeat exactly, so score compare allows no slip.
+  { check: "bench.transcribe-hard", metric: "wer*", abs: 0.01, gate: "swap", scope: "swap", why: "Within 1 WER point per hard clip" },
   // Agent trials (docs/agent-trials.md): real agents vary run to run. Not yet measured: see UNMEASURED.
   { check: "agents-trial", metric: "*false_use_rate", abs: 0.05, limits: [{ op: "<=", value: 0.05 }], gate: "drift", why: "False use at most 5% on can't-do tasks" },
   { check: "agents-trial", abs: 0.05, gate: "drift", why: "Agent runs vary; five points either way is noise" },
-  // Audio tool quality measured in ms (clip edges, sound onsets, chapter joins, cut joins) is
-  // quality, not cost: five runs at one commit gave the same value each time, so any worse move
-  // counts. Each counts a missed item at MISS_MS (tasks/audio-refs.mjs), so finding one more item
-  // can only lower it and a better tool never reads as a regression. Without this entry a timing
-  // allowance below would take them.
-  { check: ["bench.clip", "bench.clip-proof", "bench.find-sound", "bench.edit-audio", "bench.listening-queue"],
-    metric: ["clip_edge_ms.*", "onset_ms.*", "join_error_ms.*", "join_gap_ms.*", "join_gap_max_ms.*"], abs: 0, gate: "drift",
-    why: "Quality in ms with zero spread over five runs, misses counted as the worst value; any worse move counts" },
-  // YouTube caption timing is parsed, not measured: the same input gives the same number, so no
-  // timing allowance below may cover it.
-  { check: "bench.youtube", metric: ["start_mae_ms*", "stamp_error_ms*"], abs: 0, gate: "drift", why: "Parsed caption times are exact; any worse move counts" },
-  // Proposed swap gate for a candidate model against the shipped one in one run (scorecard.mjs
-  // --budgets): no more than 10% regression on the other costs. A policy, not noise; score compare
-  // skips it. Above the noise entries so the scorecard finds it first.
-  { unit: ["ms", "bytes", "mib"], rel: 0.1, gate: "swap", scope: "swap", why: "No more than 10% regression on the other costs or peak memory" },
-  // Image tools' first run, which includes the model download. Two sets of five back-to-back
-  // repeats (npm run score -- noise show 'bench.*|first_ms|*'): relative sigma p90 over the seven
-  // tasks 12.2% at 620e408 (Attention; Product Photos 7.8%) and 6.8% at e11d89e (Whiteboard).
-  // rel = 3 * sqrt(2) * 12.2%, the larger set. Their quality scores never moved. Takes has no
-  // download (first run 0.2 ms), so it stays with the bench-wide entry below.
-  { check: ["bench.erase", "bench.dumpling", "bench.product-photos", "bench.attention", "bench.grab", "bench.whiteboard",
-    "bench.takes-camera"], metric: "first_ms", rel: 0.52, gate: "noise", why: "Image tools' first run with download",
-    measured: { rel_sigma: 0.122, n: 5, keys: 7, commit: "620e408" } },
+  // Proposed swap gates for a candidate model against the shipped one in one run (scorecard.mjs
+  // --budgets): no more than 10% regression on the other costs, and none on any other score. The
+  // costs go by name, because some quality scores are in ms too. A policy, not noise; score compare
+  // skips both. Above the noise entries so the scorecard finds them first.
+  { metric: ["first_ms", "repeat_ms", "cold_bytes", "rss_delta_mib"], rel: 0.1, gate: "swap", scope: "swap", why: "No more than 10% regression on the other costs or peak memory" },
+  { gate: "swap", scope: "swap", why: "No worse than the shipped model on any other score" },
   // Costs between commits, from measured noise (npm run score -- noise budgets, 2026-12-18, shared
   // M5 Max under the usual load of six threads). rel = 3 * sqrt(2) * the 90th percentile relative
   // sigma over the keys each entry judges, the larger of 5 back-to-back repeats and the spread of
@@ -108,8 +83,8 @@ export const BUDGETS = [
 // Budgets with a non-zero tolerance that no measurement backs yet, each with the reason and the
 // command that would measure it. Shrink this list; never grow it without a reason.
 export const UNMEASURED = [
-  { why: "False use at most 5% on can't-do tasks", reason: "Real agent trials cost credits; five repeats need the owner's OK", measure: "npm run agents:trial (5 runs at one commit), then npm run score -- noise build" },
-  { why: "Agent runs vary; five points either way is noise", reason: "Real agent trials cost credits; five repeats need the owner's OK", measure: "npm run agents:trial (5 runs at one commit), then npm run score -- noise build" },
+  { why: "False use at most 5% on can't-do tasks", reason: "Real agent trials cost credits; five repeats need the owner's OK", measure: "npm run agents:trial -- --setups claude-remote,claude-local,claude-cli (5 runs at one commit), then npm run score -- noise build" },
+  { why: "Agent runs vary; five points either way is noise", reason: "Real agent trials cost credits; five repeats need the owner's OK", measure: "npm run agents:trial -- --setups claude-remote,claude-local,claude-cli (5 runs at one commit), then npm run score -- noise build" },
 ];
 
 // A swap candidate must cut median first time, repeat time or cold bytes by at least this much.
@@ -152,6 +127,14 @@ export function budgetFor(r, list = BUDGETS, scope = "compare") {
 export function budgetTolerance(budget, base) {
   if (!budget) return 0;
   return Math.max(budget.abs ?? 0, (budget.rel ?? 0) * Math.abs(base ?? 0));
+}
+
+// How far a value moved, to hold against a tolerance around the base. Timing noise is a ratio, so
+// half the time is as big a move as twice the time. Measured from the base alone, a tolerance of
+// 100% or more could never see a tool get faster.
+export function moveSize(base, head, unit) {
+  const delta = head - base;
+  return unit === "ms" && delta < 0 && head > 0 ? -delta * base / head : Math.abs(delta);
 }
 
 export const meets = (value, { op, value: t }) =>

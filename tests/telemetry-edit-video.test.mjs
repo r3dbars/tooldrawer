@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { basicEvent } from "../src/telemetry/basic.js";
 import controls from "../src/telemetry/controls/edit_video.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";
@@ -61,7 +61,7 @@ test("an edit reports how many pieces changed, never the pieces", () => {
 test("the command can report every code the editor's page gives, and never its words", async () => {
   const { ERROR_CODES } = await import("../src/telemetry/vocab.js");
   const { CLI_ERROR_CODES } = await import("../packages/tooldrawer/src/core/reasons.mjs");
-  const files = ["agent", "failure", "assets", "clarity", "precise"].map(name => `edit-video/${name}.js`);
+  const files = ["agent", "failure", "assets", "clarity", "download", "precise"].map(name => `edit-video/${name}.js`);
   const given = new Set([...files, "cached-model.js"].flatMap(file => [...read(file).matchAll(/"([a-z]+(?:_[a-z0-9]+)+)"/g)].map(m => m[1]))
     .filter(code => ERROR_CODES.includes(code)));
   assert.ok(given.size >= 10, [...given].join(" "));

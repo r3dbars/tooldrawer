@@ -1,6 +1,6 @@
 // Shoots the giant words out of the megaphone. The film decides which word should be standing there. How fast it gets there is decided here,
 // because a word that comes out slowly was never shouted. If another word is still standing there, the new one shoves it out.
-import { back, easeIn, easeOut, mix } from '../../engine/ease.js';
+import { back, easeOut, mix } from '../../engine/ease.js';
 import { NOTHING, WHOLE, makeWipe } from './wipe.js';
 
 const TIME = .24;                          // how long a word is in the air, in seconds

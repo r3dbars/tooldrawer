@@ -1,7 +1,5 @@
 /* Standalone guide: neutral links, steady headings, calm disclosures. */
 :where(body.standalone) #tool-guide a:not(nav a) {
-  color: var(--td-ink);
-  text-decoration-color: var(--td-line);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
@@ -10,9 +8,6 @@
   scroll-margin-top: 16px;
 }
 @media (hover: hover) {
-  :where(body.standalone) #tool-guide a:not(nav a):hover {
-    text-decoration-color: var(--td-gold);
-  }
   :where(body.standalone) #tool-guide details:not([hidden]) > summary:hover::before {
     border-color: var(--td-gold);
   }

@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { nativeSupport } from "../src/core/native-support.mjs";
+import { videoSource, writeExternalAnalysis } from "../src/core/reframe-analysis-cache.mjs";
+
+const run = promisify(execFile);
+const bin = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
+
+test("native reframe switches from left to right in the saved video with Chrome disabled", async t => {
+  if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and canvas");
+  if (!existsSync(new URL("../src/video-runtime/reframe-native.js", import.meta.url))) return t.skip("Build the CLI video runtime first");
+  const dir = await mkdtemp(join(tmpdir(), "native-reframe-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const input = join(dir, "two speakers.mp4"), data = join(dir, "analysis.json"), output = join(dir, "follow.mp4");
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+    "color=red:s=640x360:r=5:d=8,drawbox=x=320:y=0:w=320:h=360:color=blue:t=fill", "-c:v", "libx264", input]);
+  const analysis = {
+    width: 640, height: 360, fps: 5, duration: 8, shots: [{ id: 0, start: 0, end: 8 }],
+    audio: { hop: 0.04, vad: Array(200).fill(0.95) }, speakerChecked: true,
+    tracks: [160, 480].map((x, side) => ({
+      id: "p" + side, shot: 0, kind: "person", score: 0.95,
+      frames: Array.from({ length: 200 }, (_, i) => ({
+        t: i / 25, faceBox: { x: x - 30, y: 80, w: 60, h: 75 },
+        personBox: { x: x - 90, y: 60, w: 180, h: 300 },
+        asdScore: Number(i >= 100) === side ? 0.95 : 0.03,
+      })),
+    })),
+  };
+  await writeExternalAnalysis(data, analysis, await videoSource(input));
+  const { stdout } = await run(process.execPath, [bin, "reframe-video", input, "--offline", "--analysis-in", data,
+    "--json", "--full", "-o", output], { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg", TOOLDRAWER_CHROME_PATH: "/missing" } });
+  const result = JSON.parse(stdout);
+  assert.equal(result.engine, "ffmpeg");
+  assert.equal(result.speakerCuts, 1);
+  const pixel = async t => (await run("ffmpeg", ["-v", "error", "-ss", String(t), "-i", output,
+    "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
+  assert.ok((await pixel(1))[0] > 200);
+  assert.ok((await pixel(7))[2] > 200);
+});
+
+test("fresh native analysis works offline on silent footage and can be reused", async t => {
+  const { reframeCacheStatus } = await import("../src/core/reframe-assets.mjs");
+  if (!(await nativeSupport()).speakerTracking || !(await reframeCacheStatus()).ready)
+    return t.skip("Build the CLI and prepare reframe-video models before the offline test");
+  const dir = await mkdtemp(join(tmpdir(), "silent-reframe-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const input = join(dir, "silent.mp4"), data = join(dir, "saved.json");
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=2", "-c:v", "libx264", input]);
+  const inspect = async flags => JSON.parse((await run(process.execPath, [bin, "reframe-video", input,
+    "--json", "--offline", "--analyze-only", "--no-analysis-cache", ...flags],
+    { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg", TOOLDRAWER_CHROME_PATH: "/missing" } })).stdout);
+  const fresh = await inspect(["--analysis-out", data]);
+  assert.equal(fresh.analysisCached, false);
+  assert.equal(fresh.engine, "ffmpeg");
+  assert.ok(fresh.scenes.length);
+  const saved = await inspect(["--analysis-in", data]);
+  assert.equal(saved.analysisCached, true);
+  assert.deepEqual(saved.scenes, fresh.scenes);
+});

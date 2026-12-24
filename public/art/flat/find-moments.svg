@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Find Video Moments">
+  <rect x="14" y="28" width="120" height="84" rx="20" fill="#5915BD"/>
+  <path d="M48 52v36l30-18Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="14" y="126" width="96" height="14" rx="7" fill="#5915BD" opacity=".3"/>
+  <rect x="42" y="126" width="32" height="14" rx="7" fill="#FF591F"/>
+  <circle cx="118" cy="100" r="36" fill="#FFFFFF"/>
+  <path d="M142 124l18 18" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
+  <path d="M142 124l18 18" stroke="#FF591F" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="118" cy="100" r="28" fill="#FFFFFF" stroke="#FF591F" stroke-width="11"/>
+  <path d="M118 84q3 13 16 16-13 3-16 16-3-13-16-16 13-3 16-16Z" fill="#FF591F"/>
+</svg>

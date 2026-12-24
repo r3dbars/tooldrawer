@@ -15,7 +15,7 @@ const SCROLL = 40; // px. Scroll that far, and the drawer shuts
 
 export default ({ S, sound, still, dissolve, tell }) => {
   const hd = $('hd'), button = $('pull'), drawer = $('drawer'), shade = $('shade'), grab = $('grab');
-  const links = [...drawer.querySelectorAll('a')];
+  const links = [...drawer.querySelectorAll('li a')];
 
   // The drawer, as hands.js sees it.
   const D = { button, drawer, links, sound, open: false, still, size: null, tray: null };

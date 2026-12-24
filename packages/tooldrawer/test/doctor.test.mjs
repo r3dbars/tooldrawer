@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -43,10 +43,17 @@ function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [], 
   };
 }
 const allCached = async (key, file) => ({ path: "/cache/" + key + "/" + file, sha256: "a", source: "cache" });
-// Reframe Video keeps its files in a folder of its own, so it reports them itself.
+// Reframe Video and the HF-origin ONNX tools keep their files in folders of their own.
 const reframeStatus = (cached) => async () => ({ files: Array.from({ length: 6 }, (_, i) => ({ name: "m/" + i, bytes: 5e6, cached })) });
+const originStatus = (count, bytesEach) => (cached) => async () => ({
+  files: Array.from({ length: count }, (_, i) => ({ name: "o/" + i, bytes: bytesEach, cached })),
+});
 const options = (over = {}) => ({
-  version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached, reframeStatus: reframeStatus(true),
+  version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached,
+  reframeStatus: reframeStatus(true),
+  findMomentsStatus: originStatus(2, 45e6)(true),
+  identifySpeakersStatus: originStatus(2, 42e6)(true),
+  removeMusicStatus: originStatus(1, 43e6)(true),
   nodeVersion: "22.3.0", platform: "darwin", arch: "arm64", site: "https://example.com",
   checkVideo: async () => ({ chrome: "ready", error: null }), ...over,
 });
@@ -93,7 +100,7 @@ describe("doctor checks", () => {
     assert.equal(c.cache.writable, true);
     assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
     assert.deepEqual(c.models.tools.map(t => t.tool),
-      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "add-captions", "edit-video", "reframe-video"]);
+      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "add-captions", "edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
     assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
     assert.deepEqual(c.video, { status: "ok", chrome: "ready" });
     assert.match(formatDoctor(report), /\[ok {2}\] edit-video, add-captions and reframe-video: Google Chrome can save an H\.264\/AAC MP4/);
@@ -136,6 +143,7 @@ describe("doctor checks", () => {
     const fs = { ...okFs(), writeFile: async () => { throw Object.assign(Error("denied"), { code: "EACCES" }); } };
     const report = await runDoctor(options({ fs, offline: true }));
     assert.equal(report.exitCode, EXIT_CODES.ERROR);
+    assert.equal(report.error.code, "cache_error");
     assert.equal(report.checks.cache.status, "fail");
     assert.equal(report.checks.cache.writable, false);
   });
@@ -200,11 +208,18 @@ describe("doctor checks", () => {
     assert.doesNotMatch(advice("edit-video"), /cache prepare/);
   });
 
-  it("counts Reframe Video's own files, and a miss there never fails the network check", async () => {
-    const report = await runDoctor(options({ reframeStatus: reframeStatus(false), fetch: fakeFetch({ mirror: "down" }) }));
-    assert.deepEqual(report.checks.models.tools.at(-1),
+  it("counts Reframe Video and HF-origin ONNX files, and a miss there never fails the network check", async () => {
+    const report = await runDoctor(options({
+      reframeStatus: reframeStatus(false),
+      findMomentsStatus: originStatus(2, 45e6)(false),
+      fetch: fakeFetch({ mirror: "down" }),
+    }));
+    assert.deepEqual(report.checks.models.tools.find(t => t.tool === "reframe-video"),
       { tool: "reframe-video", model: null, status: "missing", files: 6, verified: null, found: 0 });
+    assert.deepEqual(report.checks.models.tools.find(t => t.tool === "find-moments"),
+      { tool: "find-moments", model: null, status: "missing", files: 2, verified: null, found: 0 });
     assert.match(formatDoctor(report), /reframe-video: 0 of 6 model files found in the cache\. Run `tooldrawer cache prepare reframe-video` .*about 30 MB/);
+    assert.match(formatDoctor(report), /find-moments: 0 of 2 model files found in the cache\. Run `tooldrawer cache prepare find-moments` .*about 90 MB/);
     assert.equal(report.checks.network.status, "warn", "its files are not on the model host");
     assert.equal(report.exitCode, EXIT_CODES.OK);
   });

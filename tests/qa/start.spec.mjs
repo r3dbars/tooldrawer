@@ -7,7 +7,7 @@ const ready = async (page, url = "/#second") => {
 };
 
 for (const failed of ["no scripts", "tour offline"]) {
-  test(`@site homepage keeps all tool and setup links with ${failed}`, async ({ browser, baseURL }) => {
+  test(`@site homepage keeps featured tools, directory and setup links with ${failed}`, async ({ browser, baseURL }) => {
     const context = await browser.newContext({ javaScriptEnabled: failed !== "no scripts", baseURL });
     try {
       const page = await context.newPage();
@@ -15,7 +15,8 @@ for (const failed of ["no scripts", "tour offline"]) {
       await page.goto("/");
       await expect(page.locator("#gate")).toBeHidden();
       await expect(page.locator("#pull")).toBeHidden();
-      await expect(page.locator("#tools a")).toHaveCount(Object.keys(websiteApps).length);
+      await expect(page.locator("#tools li a")).toHaveCount(8);
+      await expect(page.locator("#tools .catalog")).toHaveAttribute("href", "/tools");
       await expect(page.locator('#setup-links a[href^="/install#"]')).toHaveCount(3);
       await page.locator('#tools a[href="/transcribe"]').click();
       await expect(page).toHaveURL(/\/transcribe$/);
@@ -84,11 +85,15 @@ test("@site first visit can be skipped and the opening can be replayed", async (
 test("@site @keyboard the drawer supports arrows, End and Escape", async ({ page }) => {
   await ready(page);
   await page.locator("#pull").press("Enter");
-  const tools = page.locator("#drawer a");
+  const tools = page.locator("#drawer li a");
   await tools.first().focus();
   await page.keyboard.press("ArrowRight");
   await expect(tools.nth(1)).toBeFocused();
   await page.keyboard.press("End");
+  await expect(tools.last()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#drawer .catalog")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(tools.last()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("#pull")).toBeFocused();
@@ -106,13 +111,22 @@ test("@site image, audio and video demos lead to their tools", async ({ page }) 
   }
 });
 
-test("@site all three directories lead to the same eight tools", async ({ page }) => {
+test("@site animated slots stay ordered and the complete catalog stays reachable", async ({ page }) => {
   await page.setViewportSize({width:1280,height:900});
   await ready(page);
   const paths = sel => page.locator(sel).evaluateAll(nodes => nodes.map(n => n.pathname).sort());
   const expected = Object.keys(websiteApps).map(id => "/" + id).sort();
-  for (const selector of ["#drawer a", "#tools a", "#end-tools a"]) expect(await paths(selector)).toEqual(expected);
-  await page.goto("/tools");
+  const slots = ["/voice", "/transcribe", "/clean-audio", "/cutout", "/upscale", "/edit-video", "/add-captions", "/reframe-video"];
+  for (const selector of ["#drawer li a", "#tools li a", "#end-tools a"]) {
+    expect(await page.locator(selector).evaluateAll(nodes => nodes.map(n => n.pathname))).toEqual(slots);
+  }
+  await expect(page.locator("#tools a.catalog")).toHaveText("View all tools");
+  await expect(page.locator("#tools a.catalog")).toHaveAttribute("href", "/tools");
+  await expect(page.locator("#drawer .catalog")).toHaveText("View all tools");
+  await expect(page.locator("#end .do .catalog")).toHaveAttribute("href", "/tools");
+  await page.locator("#pull").click();
+  await page.locator("#drawer .catalog").click();
+  await expect(page).toHaveURL(/\/tools$/);
   expect(await paths("#tools a.tool")).toEqual(expected);
 });
 
@@ -197,3 +211,38 @@ for (const width of [320, 390, 1280]) {
     }
   });
 }
+
+for (const width of [320, 390, 1280]) {
+  test(`@site keyboard entry to the full catalog at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await ready(page);
+    await page.locator("#pull").press("Enter");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Tab");
+    const link = page.locator("#drawer .catalog");
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport();
+    await expect(link).toHaveText("View all tools");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/tools$/);
+    await expect(page.locator("#tools a.tool")).toHaveCount(Object.keys(websiteApps).length);
+  });
+}
+test("@site saved mute survives the opening and navigation in both encodings", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => localStorage.setItem("td-sound", "0"));
+  await ready(page, "/?visit=muted#first");
+  await expect(page.locator("#snd")).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("td-sound"))).toBe("0");
+  await page.goto("/voice");
+  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "false");
+  await page.locator("#sound").click();
+  await page.goBack();
+  await expect(page.locator("#snd")).toHaveAttribute("aria-pressed", "true");
+  await ready(page, "/?visit=return#second");
+  await page.locator("#snd").click();
+  expect(await page.evaluate(() => localStorage.getItem("td-sound"))).toBe("off");
+  await page.goto("/voice");
+  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#allToolsLink")).toHaveAttribute("href", "/tools");
+});

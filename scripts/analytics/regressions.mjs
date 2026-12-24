@@ -1,5 +1,5 @@
 import { METHODS, TOOL_IDS, DEDUPED_UUIDS } from "./journeys.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { isTestTraffic } from "../posthog-scope.mjs";
 import { COHORT_KEYS, LABEL } from "../loop/contracts.mjs";
 // Offline comparison of two windows of exported PostHog events. Reads no
@@ -8,7 +8,6 @@ import { COHORT_KEYS, LABEL } from "../loop/contracts.mjs";
 
 export const KINDS = ["failed", "blocked", "timeout", "unfinished"];
 const KIND_SET = new Set(KINDS);
-const SURFACES = new Set(["web", "panel", "mcp"]);
 const PROBLEM_SET = new Set(eventSchema.options.problem);
 const BROWSER_SET = new Set(eventSchema.options.browser);
 const DEFAULTS = { minRuns: 30, minGroupIds: 5, minCount: 3, confidence: 0.95, maxShare: 0.5, maxCohorts: 25 };

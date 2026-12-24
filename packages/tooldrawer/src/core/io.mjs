@@ -262,6 +262,9 @@ const isFolder = (path) => {
   }
 };
 
+/** The file type a path ends in, or undefined. "v1.2" and "3 p.m" are names, not file types. */
+export const fileType = (path) => /\.([a-z][a-z0-9]{1,4})$/i.exec(path)?.[1].toLowerCase();
+
 /**
  * Where a tool saves its one file type: the path asked for, or
  * <input name><suffix>.<ext> beside the input. A path without a file type gets
@@ -275,8 +278,7 @@ export function resolveOutputPath(inputPath, outputPath, ext, suffix = "") {
   }
   const target = localPath(asked);
   if (isFolder(target) || /[\\/]$/.test(asked)) throw folderAsFileError(target);
-  // "v1.2" and "3 p.m" are names, not file types.
-  const type = /\.([a-z][a-z0-9]{1,4})$/i.exec(target)?.[1].toLowerCase();
+  const type = fileType(target);
   if (!type) return `${target}.${ext}`;
   if (type === ext) return target;
   throw inputError(

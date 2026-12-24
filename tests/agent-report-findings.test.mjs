@@ -191,9 +191,42 @@ test("the CLI writes the findings file and exits 1 only for regressions at the c
 
     const quiet = spawnSync(process.execPath, ["scripts/agent-report.mjs", base, base, "--fail-on", "low"], { encoding: "utf8" });
     assert.equal(quiet.status, 0, quiet.stderr);
-    const bad = run("--fail-on", "urgent");
-    assert.equal(bad.status, 1);
-    assert.match(bad.stderr, /^Usage:/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bad input exits 2 with its own reason last, and never prints the export back", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agent-report-bad-"));
+  const file = (name, text) => { writeFileSync(join(dir, name), text); return join(dir, name); };
+  const page = "<bakery>"; // short, because a JSON error quotes only the first characters
+  try {
+    const good = file("good.json", JSON.stringify(example())), at = "2026-01-01T00:00:00Z";
+    file("sentry.meta.json", JSON.stringify({ complete: true, window: { from: at, to: at, baseline_from: at, baseline_to: at } }));
+    const data = [
+      [[join(dir, "missing.json")], /^Cannot read .*missing\.json \(ENOENT\)/],
+      [[file("page.json", page)], /page\.json is not valid JSON/],
+      [[good, file("cut.json", JSON.stringify({ results: [], hasMore: true }))], /^Expected a complete, bounded export/],
+      [[file("row.json", JSON.stringify([{ ...example()[0], properties: page }]))], /^Incomplete export row/],
+      [[good, "--sentry", file("sentry.json", page)], /sentry\.json is not valid JSON/],
+    ];
+    const mistakes = [
+      [[], /^Name one export/],
+      [[good, good, good], /^Name one export/],
+      [[good, "--typo"], /^--typo is unknown or out of place/],
+      [[good, "--sentry"], /^--sentry needs a file/],
+      [[good, "--diagnostics"], /^--diagnostics goes last/],
+      [[good, "--fail-on", "urgent"], /^Expected --fail-on high\|medium\|low/],
+      [["--query", "--typo"], /^--query takes only --baseline/],
+    ];
+    // loop:triage keeps only the start of the last lines, so a reason about the data comes without the usage.
+    for (const [cases, usage] of [[data, false], [mistakes, true]]) for (const [args, reason] of cases) {
+      const r = spawnSync(process.execPath, ["scripts/agent-report.mjs", ...args], { encoding: "utf8" });
+      assert.equal(r.status, 2, args.join(" ") + "\n" + r.stderr);
+      assert.match(r.stderr.trimEnd().split("\n").at(-1), reason);
+      assert.equal(r.stderr.startsWith("Usage:"), usage, args.join(" "));
+      assert.doesNotMatch(r.stdout + r.stderr, /bakery/);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

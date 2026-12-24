@@ -3,17 +3,20 @@ import originModels from "./origin-models.json" with { type: "json" };
 import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
 import videoOrigins from "../shared/edit-video-origins.json" with { type: "json" };
 import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" };
+import findMomentsOrigins from "../shared/find-moments-origins.json" with { type: "json" };
+import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
+import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
 
 // Which pinned model file, weight variant and library a command ran, as the
-// same fixed labels the website sends on td_model_load (docs/telemetry.md,
+// same fixed labels the website sends on td_model_load (docs/telemetry-reference.md,
 // "Which model and runtime ran"). Facts about the package, never about input.
 //
 //   model_rev      <manifest key slug>-<first 7 hex of the pinned revision>,
 //                  or of the file's SHA-256 when the entry has no revision
-//   model_variant  q8 for quantized weights and Tesseract's integer file,
-//                  compact for a decoded compact Kokoro download, bundled for
-//                  RNNoise's weights compiled into its package, else fp32.
+//   model_variant  q8 for quantized weights, compact for a decoded compact
+//                  Kokoro download, bundled for RNNoise's weights compiled
+//                  into its package, else fp32.
 //                  Edit Video's transcriber is q4
 //   runtime        <library>-<version> of the pinned inference package, or of
 //                  the browser library in a video tool's page
@@ -45,13 +48,14 @@ export const RUNTIMES = Object.freeze({
 // far its largest, so it names the run. For Reframe Video that is the finder of
 // people. Both pin the same speech detector.
 const videoModels = { ...reframeOrigins, ...videoOrigins, ...clarityOrigin };
+const nativeOriginModels = { ...findMomentsOrigins, ...identifySpeakersOrigins, ...removeMusicOrigins };
 const VIDEO_VARIANTS = { "cohere-transcribe-2.0-nano-ONNX": "q4", "ced-tiny": "q8" };
 const videoLabels = (key) => ({
   model_variant: VIDEO_VARIANTS[key] ?? "fp32",
   runtime: key === "cohere-transcribe-2.0-nano-ONNX" ? RUNTIMES.videoSpeech : RUNTIMES.videoChecks,
 });
 
-const entryFor = (key) => manifest[key] ?? originModels[key] ?? videoModels[key];
+const entryFor = (key) => manifest[key] ?? originModels[key] ?? nativeOriginModels[key] ?? videoModels[key];
 
 export function revLabel(key) {
   const entry = entryFor(key);
@@ -72,7 +76,7 @@ export function modelIdentity(key, fileName, source) {
   if (!file) return undefined;
   if (Object.hasOwn(videoModels, key)) return clean({ model_rev: revLabel(key), ...videoLabels(key), bytes: Number(file.bytes) || 0 });
   const compact = source === "compact" || source === "compact-cache";
-  const model_variant = compact ? "compact" : /quantized/.test(fileName) ? "q8" : "fp32";
+  const model_variant = compact ? "compact" : /quantized/.test(fileName) ? "q8" : /_q4\./.test(fileName) ? "q4" : "fp32";
   const runtime = RUNTIMES.onnx;
   return clean({ model_rev: revLabel(key), model_variant, runtime, bytes: Number(file.bytes) || 0 });
 }
@@ -87,7 +91,7 @@ export function bundledRnnoise() {
 
 // Every label this package can send, for the collector's test.
 export function knownLabels() {
-  const revs = [manifest, originModels, videoModels].flatMap(Object.keys).map(revLabel);
+  const revs = [manifest, originModels, nativeOriginModels, videoModels].flatMap(Object.keys).map(revLabel);
   return { model_revs: [...revs, bundledRnnoise().model_rev].filter(Boolean), runtimes: Object.values(RUNTIMES).filter(Boolean) };
 }
 

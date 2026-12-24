@@ -4,6 +4,8 @@
 const NEEDS = ["VideoDecoder", "VideoEncoder", "OffscreenCanvas"];
 export const canReframeVideo = (scope = globalThis) => NEEDS.every(name => typeof scope[name] === "function");
 export const MAX_REFRAME_MINUTES = 30;
+// As VIDEO_FOLDER in ../edit-video/support.js.
+export const REFRAME_FOLDER = "reframed-videos";
 // A phone or tablet, where memory is short and every model stays on the processor. Some
 // tablets call themselves a Mac or a Linux computer, and only a touch screen tells them
 // apart. Ask on the page: a worker has no maxTouchPoints, so an iPad there looks like a Mac.

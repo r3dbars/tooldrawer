@@ -1,12 +1,12 @@
 // loop:fix with a target's held-out guards: guards run on both sides only after the agent stops,
 // stay out of what the agent sees, and a fix is kept only when every guard held.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { runFix, defaultDeps, parseArgs, fixerSettings, fixerPrompt, prBody, copyMeasurements, sealedTokens, EXIT, DEFAULT_SCORES,
+import { runFix, defaultDeps, parseArgs, fixerSettings, prBody, copyMeasurements, sealedTokens, EXIT, DEFAULT_SCORES,
   GATE_PATHS, MEASURE_PATHS, SEALED_ENV, commandEnv } from "../scripts/loop/fix.mjs";
 import { fixArgs, renderTargetBrief, targetCandidates } from "../scripts/loop/auto.mjs";
 import { TARGETS, guardPaths, protectedPaths } from "../scripts/loop/targets.mjs";
@@ -14,21 +14,22 @@ import { sealPlan, sealedFrom } from "../scripts/check-fast.mjs";
 import { readLedger } from "../scripts/loop/ledger.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
 
-const ID = "target.contacts-messy";
-const TUNE = "node tune-score.mjs";
+const ID = "target.cutout-requests";
+const TUNE = "node tune-score.mjs --set dev-3";
 const GUARD = "node guard-score.mjs";
 const GUARD_FILE = "scripts/bench/guards.mjs";
 // A quality target shaped like the real ones: a tuning score and a guard scored by its own command.
 const TARGET = {
-  id: "contacts-messy", tool: "clean-contacts", kind: "quality", check: "bench.clean-contacts", metric: "pair_f1.messy",
+  id: "cutout-requests", tool: "cutout", kind: "quality", check: "discovery", metric: "dev3_top1_rate",
   better: "higher", goal: 0.9, score: TUNE, heavy: false, minutes: 1, scope: ["model.json"],
-  guard: { check: "guard.bench.clean-contacts", metric: "pair_f1.messy", score: GUARD, paths: [GUARD_FILE] },
-  notes: "Pair F1 of duplicate suggestions on a messy contact list, from the duplicate rule alone.",
+  guard: { check: "guard.bench.cutout-hard", metric: "boundary_f.hair-busy", score: GUARD, paths: [GUARD_FILE] },
+  notes: "Background Remover requests answered by the right tool, from the ranking alone.",
 };
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 function setup({ entry = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-guards-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);
@@ -37,7 +38,7 @@ function setup({ entry = {} } = {}) {
   // model.json stands in for the app code: the tuning score reads tune, the guard reads guard.
   writeFileSync(join(repo, "model.json"), JSON.stringify({ tune: 0.556, guard: 0.571 }) + "\n");
   mkdirSync(join(repo, "scripts/bench"), { recursive: true });
-  writeFileSync(join(repo, GUARD_FILE), "export const GUARD_CONTACTS = [];\n");
+  writeFileSync(join(repo, GUARD_FILE), "export const GUARD_CASES = [];\n");
   writeFileSync(join(repo, ".gitignore"), "dist/\nnode_modules\n");
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "base");
@@ -47,7 +48,7 @@ function setup({ entry = {} } = {}) {
   writeFileSync(join(repo, "dist/loop/briefs", ID + ".md"), "# Fix brief: " + ID + "\n\n## Reproduce\n\nThe runner measures the score.\n");
   const ledger = join(home, "ledger.jsonl");
   mkdirSync(home, { recursive: true });
-  writeFileSync(ledger, JSON.stringify({ v: 1, id: ID, status: "brief_written", metric: "pair_f1.messy", kind: "target", source: "score",
+  writeFileSync(ledger, JSON.stringify({ v: 1, id: ID, status: "brief_written", metric: "dev3_top1_rate", kind: "target", source: "score",
     severity: "medium", first_seen: "2026-12-18T00:00:00.000Z", last_seen: "2026-12-18T00:00:00.000Z", brief: "dist/loop/briefs/" + ID + ".md",
     history: [{ status: "brief_written", at: "2026-12-18T00:00:00.000Z", ref: "brief:" + ID }], ...entry }) + "\n");
   return { dir, origin, repo, home, ledger };
@@ -85,18 +86,18 @@ function fakeDeps({ model, guardWrites = { base: true, head: true } } = {}) {
         return { status: 0 };
       }
       if (command === TUNE) {
-        appendScores([rec({ check: "bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value: m.tune, unit: "ratio", better: "higher" }),
-          rec({ check: "guard.bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.easy", value: 0.97, unit: "ratio", better: "higher" })], { dir });
+        appendScores([rec({ check: "discovery", tool: "cutout", metric: "dev3_top1_rate", value: m.tune, unit: "ratio", better: "higher" }),
+          rec({ check: "guard.bench.cutout-hard", tool: "cutout", metric: "boundary_f.hair", value: 0.97, unit: "ratio", better: "higher" })], { dir });
         mkdirSync(join(cwd, "dist/bench-4621"), { recursive: true });
-        writeFileSync(join(cwd, "dist/bench-4621/results.json"), JSON.stringify({ cases: [{ name: "messy", score: m.tune }] }));
+        writeFileSync(join(cwd, "dist/bench-4621/results.json"), JSON.stringify({ cases: [{ name: "hair", score: m.tune }] }));
         mkdirSync(join(cwd, "dist/guard-4621"), { recursive: true });
-        writeFileSync(join(cwd, "dist/guard-4621/results.json"), JSON.stringify({ cases: [{ name: "messy", score: 0.123456 }] }));
+        writeFileSync(join(cwd, "dist/guard-4621/results.json"), JSON.stringify({ cases: [{ name: "hair", score: 0.123456 }] }));
         return { status: 0 };
       }
       if (command === GUARD) {
         mkdirSync(join(cwd, "dist/guard-4621"), { recursive: true });
-        writeFileSync(join(cwd, "dist/guard-4621/results.json"), JSON.stringify({ cases: [{ name: "messy", score: m.guard }] }));
-        if (guardWrites[side]) appendScores([rec({ check: "guard.bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value: m.guard, unit: "ratio", better: "higher" })], { dir });
+        writeFileSync(join(cwd, "dist/guard-4621/results.json"), JSON.stringify({ cases: [{ name: "hair", score: m.guard }] }));
+        if (guardWrites[side]) appendScores([rec({ check: "guard.bench.cutout-hard", tool: "cutout", metric: "boundary_f.hair-busy", value: m.guard, unit: "ratio", better: "higher" })], { dir });
         return { status: 0 };
       }
       return { status: 127 };
@@ -111,7 +112,7 @@ function listAll(dir) {
 }
 
 const run = (ctx, deps, extra = {}) => runFix({ id: ID, root: ctx.repo, ledger: ctx.ledger, home: ctx.home, port: "4621",
-  now: new Date("2026-12-18T12:00:00Z"), pr: false, extraScores: [TUNE], target: "bench.clean-contacts/pair_f1.messy", repeat: 2,
+  now: new Date("2026-12-18T12:00:00Z"), pr: false, extraScores: [TUNE], target: "discovery/dev3_top1_rate", repeat: 2,
   targets: [TARGET], guard: TARGET.id, ...extra }, deps);
 
 test("a fix that raises the tuning score but lowers a guard is a revert: guard regressed", () => {
@@ -120,19 +121,19 @@ test("a fix that raises the tuning score but lowers a guard is a revert: guard r
   const r = run(ctx, deps);
   assert.equal(r.code, EXIT.revert);
   assert.equal(r.step, "guards");
-  assert.match(r.reason, /^guard regressed: guard\.bench\.clean-contacts pair_f1\.messy 0\.571 to 0\.3$/);
+  assert.match(r.reason, /^guard regressed: guard\.bench\.cutout-hard boundary_f\.hair-busy 0\.571 to 0\.3$/);
   assert.equal(r.compare.verdict, "keep", "the tuning scores alone would keep it");
   assert.deepEqual(r.target.rows.map(x => [x.base, x.head, x.improved]), [[0.556, 0.9, true]]);
   assert.equal(r.guards.held, false);
   assert.deepEqual(r.guards.rows.map(x => [x.check, x.metric, x.base, x.head, x.verdict]),
-    [["guard.bench.clean-contacts", "pair_f1.messy", 0.571, 0.3, "regressed"]]);
+    [["guard.bench.cutout-hard", "boundary_f.hair-busy", 0.571, 0.3, "regressed"]]);
   // The ledger keeps the verdict and the numbers, and the reverted entry waits out its cooldown.
   const e = readLedger(ctx.ledger).get(ID);
   assert.equal(e.status, "reverted");
   assert.equal(e.fix_run.guards_held, false);
   assert.equal(e.fix_run.step, "guards");
   assert.match(e.fix_run.reason, /^guard regressed/);
-  assert.deepEqual(e.fix_run.guards.map(g => [g.metric, g.base, g.head, g.verdict]), [["pair_f1.messy", 0.571, 0.3, "regressed"]]);
+  assert.deepEqual(e.fix_run.guards.map(g => [g.metric, g.base, g.head, g.verdict]), [["boundary_f.hair-busy", 0.571, 0.3, "regressed"]]);
   // Guard outputs are gone from the worktree kept for inspection.
   assert.ok(existsSync(r.worktree));
   assert.ok(!existsSync(join(r.worktree, "dist/guard-4621")));
@@ -147,9 +148,9 @@ test("a fix that raises the tuning score and holds every guard is kept, with the
   assert.equal(r.guards.held, true);
   assert.deepEqual(r.guards.rows.map(x => [x.base, x.head, x.verdict]), [[0.571, 0.65, "held"]]);
   const body = prBody({ ...r, brief: "# Fix brief", repro: null, scores: [...DEFAULT_SCORES, TUNE], repeat: 2 });
-  assert.match(body, /\| Held-out guards of `contacts-messy` \(run after the agent stopped, never shown to it\) \| held: 1 of 1 \|/);
+  assert.match(body, /\| Held-out guards of `cutout-requests` \(run after the agent stopped, never shown to it\) \| held: 1 of 1 \|/);
   assert.match(body, /## Held-out guards\n\n\| Verdict \| Check \| Tool \| Metric \| Base \| Head \| Tolerance \|/);
-  assert.match(body, /\| held \| guard\.bench\.clean-contacts \| clean-contacts \| pair_f1\.messy \| 0\.571 \| 0\.65 \| 0 \|/);
+  assert.match(body, /\| held \| guard\.bench\.cutout-hard \| cutout \| boundary_f\.hair-busy \| 0\.571 \| 0\.65 \| 0 \|/);
   // A guard that only holds flat is held too: the bar is "no worse".
   const flat = run(setup(), fakeDeps({ model: { tune: 0.7, guard: 0.571 } }));
   assert.equal(flat.verdict, "keep", flat.reason);
@@ -159,7 +160,7 @@ test("a guard with no value on either side is a revert", () => {
   const head = run(setup(), fakeDeps({ model: { tune: 0.7, guard: 0.65 }, guardWrites: { base: true, head: false } }));
   assert.equal(head.verdict, "revert");
   assert.equal(head.step, "guards");
-  assert.match(head.reason, /^guard unmeasured: guard\.bench\.clean-contacts pair_f1\.messy 0\.571 to -$/);
+  assert.match(head.reason, /^guard unmeasured: guard\.bench\.cutout-hard boundary_f\.hair-busy 0\.571 to -$/);
   const base = run(setup(), fakeDeps({ model: { tune: 0.7, guard: 0.65 }, guardWrites: { base: false, head: true } }));
   assert.equal(base.verdict, "revert");
   assert.equal(base.guards.rows[0].verdict, "unmeasured");
@@ -189,7 +190,7 @@ test("the agent never sees a guard record, a guard output, the guard command or 
   assert.ok(!deps.calls.seen.base.some(f => /guard/.test(f)), "no guard outputs in the base folder: " + deps.calls.seen.base.join(", "));
   const scoreFile = deps.calls.seen.base.find(f => f.startsWith("scores/") && f.endsWith(".jsonl"));
   const base = readFileSync(join(r.worktree, "dist/loop/base", scoreFile), "utf8");
-  assert.match(base, /"bench\.clean-contacts"/);
+  assert.match(base, /"dev3_top1_rate"/);
   assert.doesNotMatch(base, /guard\./);
   const prompt = deps.calls.agent[0].prompt;
   assert.doesNotMatch(prompt, new RegExp(GUARD.replace(/[.]/g, "\\.")));
@@ -234,7 +235,7 @@ test("the run's settings file seals the guard paths and the gate refuses a fix t
   const deps = fakeDeps();
   deps.agent = opts => {
     deps.calls.agent.push(opts);
-    writeFileSync(join(opts.cwd, GUARD_FILE), "export const GUARD_CONTACTS = [1];\n");
+    writeFileSync(join(opts.cwd, GUARD_FILE), "export const GUARD_CASES = [1];\n");
     return { status: 0, result: { type: "result", subtype: "success", is_error: false, num_turns: 1 } };
   };
   const r = run(ctx, deps);
@@ -248,31 +249,32 @@ test("the run's settings file seals the guard paths and the gate refuses a fix t
 });
 
 test("a score target's ledger entry names its guards by itself; --guard must name a target", () => {
-  const ctx = setup({ entry: { target_id: "contacts-messy" } });
+  const ctx = setup({ entry: { target_id: "cutout-requests" } });
   const r = runFix({ id: ID, root: ctx.repo, ledger: ctx.ledger, home: ctx.home, port: "4621", now: new Date("2026-12-18T12:00:00Z"),
-    pr: false, extraScores: [TUNE], target: "bench.clean-contacts/pair_f1.messy", repeat: 2, targets: [TARGET] },
+    pr: false, extraScores: [TUNE], target: "discovery/dev3_top1_rate", repeat: 2, targets: [TARGET] },
   fakeDeps({ model: { tune: 0.9, guard: 0.3 } }));
-  assert.equal(r.guard_target, "contacts-messy");
+  assert.equal(r.guard_target, "cutout-requests");
   assert.equal(r.step, "guards");
   assert.throws(() => run(setup(), fakeDeps(), { guard: "no-such-target" }), /--guard no-such-target is not a hill-climb target/);
-  assert.equal(parseArgs(["x", "--guard", "contacts-messy-f1"]).guard, "contacts-messy-f1");
+  assert.equal(parseArgs(["x", "--guard", "cutout-discovery"]).guard, "cutout-discovery");
   assert.throws(() => parseArgs(["x", "--guard", "Bad Id"]), /--guard takes a target id/);
 });
 
 test("copyMeasurements drops guard records and guard outputs", () => {
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-guards-copy-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const dist = join(dir, "dist"), dest = join(dir, "out");
   mkdirSync(join(dist, "scores"), { recursive: true });
   mkdirSync(join(dist, "guard-9172"), { recursive: true });
   writeFileSync(join(dist, "guard-9172/results.json"), "{}");
   const rec = f => JSON.stringify(score({ git: { commit: "a".repeat(40), dirty: false }, unit: "ratio", better: "higher", value: 0.5, ...f }));
-  writeFileSync(join(dist, "scores", "a".repeat(40) + ".jsonl"), [rec({ check: "bench.missing-receipts", tool: "missing-receipts", metric: "cell_f1.small" }),
-    rec({ check: "guard.bench.missing-receipts", tool: "missing-receipts", metric: "cell_f1.small" }),
-    rec({ check: "discovery", tool: "youtube", metric: "holdout_v3_top1_rate" })].join("\n") + "\n");
+  writeFileSync(join(dist, "scores", "a".repeat(40) + ".jsonl"), [rec({ check: "bench.cutout-hard", tool: "cutout", metric: "iou.hair" }),
+    rec({ check: "guard.bench.cutout-hard", tool: "cutout", metric: "iou.hair" }),
+    rec({ check: "discovery", tool: "cutout", metric: "holdout_v3_top1_rate" })].join("\n") + "\n");
   copyMeasurements(dist, dest);
   assert.ok(!existsSync(join(dest, "guard-9172")));
   const kept = readFileSync(join(dest, "scores", "a".repeat(40) + ".jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
-  assert.deepEqual(kept.map(r => r.check + "/" + r.metric), ["bench.missing-receipts/cell_f1.small"], "sealed discovery rates are guard records too");
+  assert.deepEqual(kept.map(r => r.check + "/" + r.metric), ["bench.cutout-hard/iou.hair"], "sealed discovery rates are guard records too");
 });
 
 test("loop:auto passes a guarded target through to loop:fix and its brief names no guard value", () => {
@@ -304,7 +306,7 @@ test("check:fast in the agent's sandbox skips the tests and check commands that 
     tests: [{ file: "tests/a.test.mjs", why: "x" }, { file: "tests/b.test.mjs", why: "x" }, { file: "tests/c.test.mjs", why: "x" }],
     checks: [{ id: "discovery", why: "x" }, { id: "metrics-smoke", why: "x" }] };
   const sources = { "tests/a.test.mjs": "import x from '../lib.mjs'", "tests/b.test.mjs": "loadFixtures('holdout-v3')", "tests/c.test.mjs": "ok" };
-  const files = ["tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs", "lib.mjs", GUARD_FILE, "tests/holdout-v3/youtube.json"];
+  const files = ["tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs", "lib.mjs", GUARD_FILE, "tests/holdout-v3/voice.json"];
   const sealed = sealPlan(p, [GUARD_FILE, "tests/holdout-v3/"], { graph: depsGraph({ "tests/a.test.mjs": ["lib.mjs"], "lib.mjs": [GUARD_FILE] }), files,
     source: f => sources[f] ?? "" });
   assert.deepEqual(sealed.tests.map(t => t.file), ["tests/c.test.mjs"]);
@@ -325,13 +327,14 @@ function depsGraph(imports) {
 }
 
 test("gate commands never inherit the runner's own supervision variables", () => {
-  // A Clean Contacts fix reaches tests/loop-auto.test.mjs, whose crash tests start loop:fix: with
-  // LOOP_FIX_WORKER inherited, that loop:fix ran as a bare worker and the tests failed in the gate.
+  // A fix can reach tests/loop-auto.test.mjs, whose crash tests start loop:fix. With LOOP_FIX_WORKER
+  // inherited, that loop:fix would run as a bare worker and the tests would fail in the gate.
   const env = commandEnv({ QA_PORT: "9172" }, { PATH: "/bin", LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "7", LOOP_FIX_PARENT: "8",
     LOOP_AUTO_RUN: "auto-x", TOOLDRAWER_LOOP_HOME: "/h" });
   assert.deepEqual(env, { PATH: "/bin", TOOLDRAWER_LOOP_HOME: "/h", QA_PORT: "9172" });
   const sh = defaultDeps().sh;
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-env-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const saved = process.env.LOOP_FIX_WORKER;
   process.env.LOOP_FIX_WORKER = "1";
   try { sh('echo "worker=${LOOP_FIX_WORKER:-none}"', { cwd: dir, env: {}, timeout: 10000, log: join(dir, "x.log") }); }
@@ -342,20 +345,18 @@ test("gate commands never inherit the runner's own supervision variables", () =>
 test("text targets seal the panel checks and reject output loss before scoring or opening a PR", () => {
   const file = "tests/loop-text-output.test.mjs";
   assert.ok(GATE_PATHS.includes(file));
-  for (const target of ["bench.transcribe-hard/wer_hard", "bench.translate-subtitles/chrf.hard"]) {
-    const deps = fakeDeps({ model: { tune: 1, guard: 1 } });
-    const sh = deps.sh;
-    deps.sh = (cmd, opts) => {
-      if (cmd !== "node --test " + file) return sh(cmd, opts);
-      assert.equal(deps.calls.agent.length, 1);
-      assert.ok(deps.calls.agent[0].env[SEALED_ENV].split(",").includes(file));
-      return { status: 1 };
-    };
-    const r = run(setup(), deps, { target });
-    assert.equal(r.step, "text-output");
-    assert.equal(r.verdict, "revert");
-    assert.equal(r.gates.text_output, "fail");
-    assert.equal(r.pr, null);
-    assert.equal(r.compare, null);
-  }
+  const deps = fakeDeps({ model: { tune: 1, guard: 1 } });
+  const sh = deps.sh;
+  deps.sh = (cmd, opts) => {
+    if (cmd !== "node --test " + file) return sh(cmd, opts);
+    assert.equal(deps.calls.agent.length, 1);
+    assert.ok(deps.calls.agent[0].env[SEALED_ENV].split(",").includes(file));
+    return { status: 1 };
+  };
+  const r = run(setup(), deps, { target: "bench.transcribe-hard/wer_hard" });
+  assert.equal(r.step, "text-output");
+  assert.equal(r.verdict, "revert");
+  assert.equal(r.gates.text_output, "fail");
+  assert.equal(r.pr, null);
+  assert.equal(r.compare, null);
 });

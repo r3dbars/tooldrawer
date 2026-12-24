@@ -22,7 +22,6 @@
 .end.held :is(h2,.do){position:sticky;top:var(--top)}
 .end h2{font-size:var(--big);white-space:nowrap}
 .end .do{align-self:flex-start;height:var(--big);display:flex;align-items:center;gap:24px}
-.end .do .small{white-space:nowrap}
 /* Not there yet. The Tab key and a screen reader can find it, but nobody sees it or presses it by accident. */
 .end .off{opacity:0;pointer-events:none}
 
@@ -74,7 +73,6 @@
 /* On a very large screen the button would look lost next to a headline of this size. */
 @media(min-width:2000px){
   .end .do .btn{min-height:64px;padding:0 30px;border-radius:17px;font-size:20px}
-  .end .do .small{font-size:18px}
 }
 
 /* A phone on its side, or a very low window. There is no height to spare, so everything moves closer together and the whole poster still
@@ -94,7 +92,6 @@
 @media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:950px){.end li br{display:inline}}
 @media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:600px){
   .end .do{gap:12px}
-  .end .do .small{font-size:13px}
   .end .do .btn{padding:0 14px;font-size:15px}
   .end ul{grid-template-columns:repeat(3,1fr) 1.300fr 1fr 1.600fr 1fr 1fr;column-gap:4px}
 }
@@ -149,15 +146,14 @@
   .end li small{font-size:13px}
   .js:not(.flat) .end [data-is=captions] small{left:calc(-100%*102/92 + 8px);right:calc(-100% + 8px);margin-top:8px}
 }
-/* On the lowest phones the small print has been read by the time the drawer opens, so it leaves its place to the tools. */
 @media(max-width:699px) and (max-height:700px) and (max-aspect-ratio:1/1){
-  .end .do .small{transition:opacity .2s}
-  .end .do:has([aria-expanded=true]) .small{opacity:0}
   .end ul{bottom:calc(var(--under) + var(--tall) + 88px);padding-bottom:26px}
 }
 
 /* Without the stage nothing can come out of the drawer. The button becomes a link to the list of tools, and their names stand here as a
    plain list. */
+.end .do .catalog{min-height:44px;justify-content:center;white-space:nowrap}
+:is(.flat,html:not(.js)) .end .catalog,
 html:not(.flat).js .end .plain{display:none}
 :is(.flat,html:not(.js)) .end:has(>.pin){height:auto}
 :is(.flat,html:not(.js)) .end>.pin{min-height:520px}
@@ -176,4 +172,15 @@ html:not(.flat).js .end .plain{display:none}
 @media(prefers-reduced-motion:reduce){
   .end:has(>.pin){height:auto}
   .end .toggle{display:none}
+}
+
+@media(max-width:699px) and (max-aspect-ratio:1/1){
+  .end .do{flex-direction:row-reverse;align-items:center;gap:8px}
+  .end .do .btn{font-size:clamp(13px,3.8vw,15px);padding-inline:8px;min-height:44px}
+  .end .do .catalog{flex:1}
+}
+
+@media(max-width:900px) and (min-aspect-ratio:1/1){
+  .end .do{gap:8px}
+  .end .do .btn{font-size:13px;padding-inline:8px}
 }

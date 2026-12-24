@@ -17,7 +17,9 @@ const searches = [
   ["upscale this blurry photo", "upscale"],
   ["", null],
   ["Tesseract", null],
-  ["remove background music", null],
+  ["remove background music", "remove-music"],
+  ["identify speakers in my podcast", "identify-speakers"],
+  ["find best moments in this video", "find-moments"],
 ];
 
 for (const [name, resolve] of [["module", intentFor], ["serialized", serializedIntentFor]]) {

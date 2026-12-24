@@ -5,7 +5,7 @@ export const CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
 
 // Public directory listings. Leave a value empty until that listing is
 // published and has been installed from an unrelated account. Then paste its
-// public URL here: every Add button, invite and setup step switches from the
+// public URL here: every Add button and setup step switches from the
 // custom connector path to the listing. Claude listing URLs look like
 // https://claude.ai/directory/connectors/<slug>. See docs/demos/README.md.
 export const DIRECTORY_LISTINGS = Object.freeze({
@@ -61,12 +61,6 @@ export const SETUP = {
   },
 };
 
-// A personal ChatGPT plugin page is private. Share our public setup steps
-// instead. Claude supports a URL that prefills its connector form directly.
-export const INVITES = {
-  chatgpt: DIRECTORY_LISTINGS.chatgpt || new URL("/#add-chatgpt", HOSTED_MCP_URL).href,
-  claude: SETUP.claude.href,
-};
 export const LIBRARY_PROMPT = "Open ToolDrawer and show me the tool library. Use open_tool with tool_id home.";
 
 // Server names and the commands that add them. Every client's full setup is in
@@ -115,6 +109,7 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
   "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
   upscale: "npx -y tooldrawer upscale ./photo.png -o enlarged.png --json",
   "edit-video": "npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json",
+  "add-captions": "npx -y tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json",
   "reframe-video": "npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json",
 });
 

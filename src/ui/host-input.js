@@ -1,4 +1,5 @@
 import { metric, connected, bindCall, unlinkCall, acceptPanelTicket, reportError, control, hostClosing } from "./metrics.js";
+import { reportHostError } from "./host-error.js";
 import { remember } from "./recent-tools.js";
 import { resolveTool, toolById, loadTool } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
@@ -8,25 +9,6 @@ const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-
 function callRef(meta) {
   const ref = meta?.["tooldrawer/call"];
   return typeof ref === "string" && CALL_REF.test(ref) ? ref : undefined;
-}
-
-// Report a failed host request with its original error. A host can time out,
-// refuse or not support a method; add that fixed reason while keeping the
-// error's own name and message. Pass no error for a refusal (`isError`
-// result), whose content is never read. Never throws.
-export function reportHostError(err, data) {
-  try {
-    const message = typeof err === "string" ? err : typeof err?.message === "string" ? err.message : "";
-    const code = err == null ? "host_refused"
-      : err.code === -32001 || /timed? ?out/i.test(message) ? "host_timeout"
-      : err.code === -32601 || /method not found|not supported|unsupported/i.test(message) ? "host_unsupported"
-      : undefined;
-    // Copy the fields: DOMException getters reject a derived object.
-    const reported = !code ? err
-      : err && typeof err === "object" ? { name: err.name, message, status: err.status, code }
-      : { name: "Error", message: err == null ? "Host refused the request" : String(err), code };
-    reportError("host", reported, data);
-  } catch {}
 }
 
 export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse }) {
@@ -69,7 +51,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     }
     if (handled || state.drawerOpen || document.querySelector?.("dialog[open]")) return;
     const files = event.dataTransfer?.files;
-    if (files?.length) state.mountedTools.get(state.activeTab)?.acceptFiles?.([...files], false, false, false, "drop");
+    if (files?.length) state.mountedTools.get(state.activeTab)?.acceptFiles?.([...files], { via: "drop" });
   };
   for (const name of ["dragover", "drop"]) window.addEventListener(name, onWindowDrag);
 
@@ -100,7 +82,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     // A new request drops the previous call until its own result is applied.
     // A result without a call ID leaves the next run unlinked for that reason.
     if (source) unlinkCall(source === "result" && !call_id ? "no_meta" : "no_result");
-    if (payload?.isError || payload?.status === "not_found" || payload?.status === "soon") return launchFailed();
+    if (payload?.isError || payload?.status === "not_found") return launchFailed();
     const hint = payload?.tab ?? payload?.tool_id ?? fallback;
     if (hint === "home") {
       if (source) metric("host", source, { tool: "home", call_id });
@@ -192,7 +174,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       });
       return true;
     }
-    lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
+    lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id, revision: state.panelRevision };
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     if (state.activeTab !== id) setActiveTab(id);
     else {
@@ -204,7 +186,6 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       if (!target.applyInput || target.applyInput(input, { host: true }) === false) return true;
       hostNotice(toolById(id).label + " updated");
     }
-    lastPrefill.revision = state.panelRevision;
     lastPrefill.changes = state.mountedTools.get(id)?.changes;
     bind();
     return true;

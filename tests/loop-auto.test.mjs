@@ -1,11 +1,11 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { EXIT, scriptOf, benchCandidates, compareCandidates, findingCandidates, fixArgs, marginOf, mergeCandidates, parseArgs, plan, protectFor,
+import { EXIT, scriptOf, benchCandidates, compareCandidates, findingCandidates, fixArgs, marginOf, mergeCandidates, optionsFrom, plan, protectFor,
   reapAutoRuns, renderTargetBrief, skipReason, targetCandidates, targetId, writeBriefs, latestScores, offBaseHeads } from "../scripts/loop/auto.mjs";
 import { EXIT as FIX_EXIT } from "../scripts/loop/fix.mjs";
 import { interruptRun, listRuns, readLock, reapRuns, takeRunLock, writeJson } from "../scripts/loop/runs.mjs";
@@ -42,19 +42,19 @@ test("candidates rank failing first, then least headroom, then unmeasured; a tar
   const latest = latestOf([
     rec("discovery", null, "top1_rate", 0.98, { op: ">=", value: 0.9 }),
     rec("discovery", null, "holdout_top1_rate", 0.92, { op: ">=", value: 0.9 }),
-    rec("bench.ocr", "extract", "cer", 0.07),
+    rec("bench.add-captions", "add-captions", "transcript_wer.clean", 0.14),
     rec("bench.cutout", "cutout", "iou", 0.99),
   ]);
   const targets = [T("discovery-top1", "top1_rate"), T("holdout", "holdout_top1_rate"),
     T("cutout-iou", "iou", { tool: "cutout", check: "bench.cutout", score: "npm run bench:models -- --run cutout", repro: null })];
-  const metrics = { extract: { thresholds: { ocr: { cer: { op: "<=", value: 0.05 } } } }, cutout: { thresholds: { cutout: { iou: { op: ">=", value: 0.95 } } } },
-    transcribe: { thresholds: { transcribe: { "wer.clean": { op: "<=", value: 0.05 } } } }, clip: { same: "caption" } };
+  const metrics = { "add-captions": { thresholds: { "add-captions": { "transcript_wer.clean": { op: "<=", value: 0.1 } } } }, cutout: { thresholds: { cutout: { iou: { op: ">=", value: 0.95 } } } },
+    transcribe: { thresholds: { transcribe: { "wer.clean": { op: "<=", value: 0.05 } } } } };
   const ranked = mergeCandidates([[], targetCandidates(latest, targets), benchCandidates(latest, metrics)]);
-  assert.deepEqual(ranked.map(c => c.id), ["target.bench.ocr.cer", "target.holdout", "target.cutout-iou", "target.discovery-top1", "target.bench.transcribe.wer.clean"]);
-  const [ocr, , cutout] = ranked;
-  assert.equal(ocr.failing, true);
-  assert.equal(ocr.better, "lower");
-  assert.equal(ocr.repro, "npm run bench:models -- --run ocr");
+  assert.deepEqual(ranked.map(c => c.id), ["target.bench.add-captions.transcript_wer.clean", "target.holdout", "target.cutout-iou", "target.discovery-top1", "target.bench.transcribe.wer.clean"]);
+  const [captions, , cutout] = ranked;
+  assert.equal(captions.failing, true);
+  assert.equal(captions.better, "lower");
+  assert.equal(captions.repro, "npm run bench:models -- --run add-captions");
   // The target had no threshold: it takes the bench gate's. Its evidence is its own score, so it needs no repro.
   assert.deepEqual(cutout.threshold, { op: ">=", value: 0.95 });
   assert.equal(cutout.source, "target");
@@ -66,9 +66,9 @@ test("candidates rank failing first, then least headroom, then unmeasured; a tar
   assert.equal(ranked.at(-1).margin, null);
   for (const p of ["tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/", "tests/holdout-v3/", "tests/adversarial/"]) assert.ok(protectFor("discovery").includes(p), p);
   // A field finding is failing by definition and sorts by severity.
-  assert.equal(ocr.margin.toFixed(2), "-0.40");
-  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -1 }, ocr) < 0);
-  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -0.25 }, ocr) > 0);
+  assert.equal(captions.margin.toFixed(2), "-0.40");
+  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -1 }, captions) < 0);
+  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -0.25 }, captions) > 0);
   assert.equal(targetId("Some Target!"), "target.some-target-");
 });
 
@@ -92,7 +92,7 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
   assert.match(skipReason(c, { ...base, entry: { status: "reverted", fix_runs: [{ verdict: "keep" }, { verdict: "revert", at: new Date(NOW - DAY).toISOString() }] } }), /cooldown/);
   assert.equal(skipReason({ ...c, repro: null }, base), "no runnable repro or score command");
   assert.equal(skipReason(c, { ...base, baseScripts: new Set(["qa"]) }), "repro script bench:discovery is not in the base's package.json");
-  assert.equal(skipReason({ ...c, repro: null, score: "npm run bench:models -- --run --shipped ocr" }, { ...base, baseScripts: new Set(["qa"]) }),
+  assert.equal(skipReason({ ...c, repro: null, score: "npm run bench:models -- --run --shipped cutout" }, { ...base, baseScripts: new Set(["qa"]) }),
     "score script bench:models is not in the base's package.json");
   assert.equal(skipReason(c, { ...base, baseScripts: new Set(["bench:discovery"]) }), null);
   assert.equal(scriptOf("QA_PORT=9 npm run qa -- voice"), "qa");
@@ -133,8 +133,9 @@ test("targets with a goal rank by the room left to it, after failing ones; a tar
   assert.match(renderTargetBrief(far), /\| goal \| 0\.9 \(44\.4% of the way still to go\) \|/);
 });
 
-test("loop:auto --dry-run ranks every hill-climb target in scripts/loop/targets.mjs from the score store", () => {
+test("loop:auto without --run ranks every hill-climb target, starts nothing and says what --run would cost", () => {
   const dir = mkdtempSync(join(tmpdir(), "loop-auto-dry-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const home = join(dir, "home"), store = join(home, "scores");
   mkdirSync(store, { recursive: true });
   // Two stored scores: one target far from its goal, one already at it.
@@ -143,8 +144,9 @@ test("loop:auto --dry-run ranks every hill-climb target in scripts/loop/targets.
     { ...rec("bench.transcribe-hard", "transcribe", "wer_hard", 0.75, null, { better: "lower" }), commit: "b".repeat(40), at },
     { ...rec("mcp-perf", null, "app.app.1x.not_ready", 0, null, { unit: "count", better: "lower" }), commit: "b".repeat(40), at },
   ].map(r => JSON.stringify(r)).join("\n") + "\n");
-  const r = spawnSync(process.execPath, [AUTO, "--dry-run", "--json", "--max", "2"], { encoding: "utf8",
+  const auto = (...args) => spawnSync(process.execPath, [AUTO, ...args], { encoding: "utf8",
     env: { ...process.env, TOOLDRAWER_LOOP_HOME: home, TOOLDRAWER_LOOP_ROOT: dir } });
+  const r = auto("--json", "--max", "2");
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout);
   const targets = out.candidates.filter(c => c.source === "target");
@@ -155,11 +157,21 @@ test("loop:auto --dry-run ranks every hill-climb target in scripts/loop/targets.
   assert.equal(out.candidates.find(c => c.id === "target.chat-panels-ready").skip, "already at its goal (0)");
   assert.equal(out.picks[0], "target.transcribe-hard-wer");
   assert.ok(out.briefs["dist/loop/briefs/target.transcribe-hard-wer.md"].includes("wer_hard"));
-  assert.ok(!existsSync(join(dir, "dist")), "a dry run writes nothing");
+  assert.match(auto("--max", "2").stdout, /\nNothing was started\. Add --run to start 2 fixers, at most \$5 each and \$10 in all\.\n$/);
+  assert.match(auto("--max", "1", "--max-budget-usd", "2").stdout, /Add --run to start 1 fixer, at most \$2\.\n$/);
+  // A mistyped id must not end in "nothing to do", and a mistyped flag must not start anything.
+  for (const [args, reason] of [[["--only", "transcribe-hard-wer,no-such-id"], /no-such-id/], [["--run", "--only", "no-such-id"], /no-such-id/],
+    [["--run", "--only", ""], /--only/], [["--run", "--max", "0"], /--max must be/], [["--run", "--bogus"], /Unknown option '--bogus'/]]) {
+    const refused = auto(...args);
+    assert.equal(refused.status, EXIT.broken, args.join(" "));
+    assert.match(refused.stderr, reason);
+  }
+  assert.ok(!existsSync(join(dir, "dist")) && !existsSync(join(home, "fix-runs")), "nothing was written");
 });
 
 test("field findings come from briefed or reverted ledger entries, with the brief's repro", () => {
   const root = mkdtempSync(join(tmpdir(), "loop-auto-f-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "dist/loop/briefs"), { recursive: true });
   writeFileSync(join(root, "dist/loop/briefs/a.md"), "# Fix brief: a\n\n## Reproduce\n\n```sh\nnpm run qa -- voice-quick\n```\n");
   const ledger = new Map([
@@ -182,17 +194,22 @@ test("a target brief holds labels and numbers, the commands, the bar and the pri
   assert.match(b, /\| headroom \| \+3\.0% \|/);
   assert.match(b, /## Reproduce\n\n```sh\nnpm run bench:discovery -- --check --holdout\n```/);
   assert.match(b, /## Score\n\n```sh\nnode tests\/discovery-bench\.mjs --scores --holdout\n```/);
-  assert.match(b, /Do not edit the measuring stick: `tests\/discovery-bench\.mjs`, `tests\/queries\/`/);
+  assert.match(b, /Do not edit the measuring stick: `tests\/discovery-bench\.mjs`, `tests\/discovery-sets\.mjs`, `tests\/queries\/`/);
   assert.match(b, /## Verification bar/);
   // The bar is loop:fix --target's, not the 10% regression budget: a fixer once gave up thinking it needed a 10% cut.
   assert.match(b, /by at least 0\.2% of its base value/);
   assert.doesNotMatch(b, /noise tolerance/);
   assert.match(b, /## Privacy rules/);
   assert.doesNotMatch(b, /https?:|@|undefined|NaN/);
+  // Most targets have only a score command, so their brief may not point at a repro.
+  const scoreOnly = renderTargetBrief({ ...c, repro: null });
+  assert.doesNotMatch(scoreOnly, /## Reproduce|repro command|null/);
+  assert.match(scoreOnly, /\n4\. `npm run check:fast` passes on your change\.\n/);
 });
 
 test("plan and writeBriefs: ranked picks, briefs on disk, ledger entries with source score that survive a fix run", () => {
   const root = mkdtempSync(join(tmpdir(), "loop-auto-p-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
   const ledger = join(root, "ledger.jsonl");
   const deps = { latest: () => latestOf([rec("discovery", null, "holdout_top1_rate", 0.92, { op: ">=", value: 0.9 }), rec("discovery", null, "top1_rate", 0.97, { op: ">=", value: 0.9 })]),
     openPrs: () => [], newCommits: () => false };
@@ -232,14 +249,13 @@ test("fixArgs: repro, port, the target and its repeats, pass-through flags; defa
     ["target.x", "--json", "--repro", "npm run bench:discovery -- --check", "--port", "9172", "--target", "discovery/holdout_top1_rate", "--repeat", "2",
       "--max-budget-usd", "3", "--agent-cmd", "/a.sh", "--no-pr", "--no-slot"]);
   // A score target without a repro: its score command and its target, three runs a side for a timing.
-  assert.deepEqual(fixArgs({ ...c, kind: "speed", check: "mcp-perf", metric: "m", repro: null, score: "npm run bench:models -- --run ocr" }, {}, 9170),
-    ["target.x", "--json", "--port", "9170", "--score", "npm run bench:models -- --run ocr", "--target", "mcp-perf/m", "--repeat", "3"]);
+  assert.deepEqual(fixArgs({ ...c, kind: "speed", check: "mcp-perf", metric: "m", repro: null, score: "npm run bench:models -- --run cutout" }, {}, 9170),
+    ["target.x", "--json", "--port", "9170", "--score", "npm run bench:models -- --run cutout", "--target", "mcp-perf/m", "--repeat", "3"]);
   // A field finding: its repro only.
   assert.deepEqual(fixArgs({ id: "f", source: "finding", check: "field", metric: "m", repro: "npm run qa -- voice", score: null }, {}, 9170),
     ["f", "--json", "--repro", "npm run qa -- voice", "--port", "9170"]);
-  assert.deepEqual(parseArgs(["--dry-run", "--max", "2", "--only", "a,b", "--no-pr"]), { dryRun: true, max: 2, only: ["a", "b"], pr: false });
-  assert.throws(() => parseArgs(["--max", "0"]), /positive/);
-  assert.throws(() => parseArgs(["--bogus"]), /Unknown option/);
+  const o = optionsFrom({ run: true, max: "2", only: "a, b", "no-pr": true, "cooldown-days": "0" });
+  assert.deepEqual([o.run, o.max, o.only, o.pr, o.slot, o.cooldownDays], [true, 2, ["a", "b"], false, true, 0]);
 });
 
 // ---- Locks and reaping ----
@@ -248,6 +264,7 @@ const deadPid = () => spawnSync(process.execPath, ["-e", "process.stdout.write(S
 
 test("the run lock is exclusive while its holder lives and replaced once it is gone", () => {
   const home = mkdtempSync(join(tmpdir(), "loop-auto-l-"));
+  after(() => rmSync(home, { recursive: true, force: true }));
   const a = takeRunLock("auto", { home, info: { run: "r1" } });
   assert.equal(readLock("auto", { home }).run, "r1");
   assert.throws(() => takeRunLock("auto", { home }), e => e.code === "LOCKED" && e.holder.pid === process.pid);
@@ -267,6 +284,7 @@ test("the run lock is exclusive while its holder lives and replaced once it is g
 // A repo with dev on a local bare origin, a briefed finding in the ledger, all in a temp folder.
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "loop-auto-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);
@@ -373,7 +391,7 @@ test("loop:fix SIGTERM mid-agent: the agent dies, the slot and base worktree go,
 
 // A real hill-climb target from scripts/loop/targets.mjs whose score command is an npm script.
 const KILL_TARGET = "transcribe-hard-wer";
-const autoArgs = ctx => [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.agent, "--no-pr", "--port", "9171"];
+const autoArgs = ctx => [AUTO, "--run", "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.agent, "--no-pr", "--port", "9171"];
 
 test("loop:auto SIGTERM mid-agent: exit 3, no lock, no slot, no base worktree; the next start removes the rest", async () => {
   const ctx = setup();
@@ -444,7 +462,7 @@ test("a second loop:auto exits 2 while the first holds the lock", async () => {
   const ctx = setup();
   const first = spawn(process.execPath, autoArgs(ctx), { env: ctx.env, stdio: "ignore" });
   await waitFor(() => agentPid(ctx), "the agent");
-  const second = spawnSync(process.execPath, [AUTO, "--max", "1"], { env: ctx.env, encoding: "utf8" });
+  const second = spawnSync(process.execPath, [AUTO, "--run", "--max", "1"], { env: ctx.env, encoding: "utf8" });
   assert.equal(second.status, EXIT.broken);
   assert.match(second.stderr, /auto is already running \(pid \d+/);
   first.kill("SIGINT");
@@ -495,7 +513,7 @@ execFileSync(process.execPath, ["score.mjs", (guard ? "guard." : "") + "bench.tr
 
 test("a fake-agent loop:auto pass runs loop:fix on a real target with --target and --repeat, and the ledger records the keep", () => {
   const ctx = e2eRepo();
-  const r = spawnSync(process.execPath, [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.fixAgent, "--no-pr", "--port", "9171", "--json"],
+  const r = spawnSync(process.execPath, [AUTO, "--run", "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.fixAgent, "--no-pr", "--port", "9171", "--json"],
     { env: ctx.env, encoding: "utf8", timeout: 240000 });
   assert.equal(r.status, EXIT.done, r.stderr.slice(-2000));
   const summary = JSON.parse(r.stdout);
@@ -538,7 +556,7 @@ test("a fake-agent loop:auto pass runs loop:fix on a real target with --target a
 
 test("a fake-agent loop:auto pass reverts an overfit: the target rises but its held-out guard drops", () => {
   const ctx = e2eRepo();
-  const r = spawnSync(process.execPath, [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.overfitAgent, "--no-pr", "--port", "9171", "--json"],
+  const r = spawnSync(process.execPath, [AUTO, "--run", "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.overfitAgent, "--no-pr", "--port", "9171", "--json"],
     { env: ctx.env, encoding: "utf8", timeout: 240000 });
   assert.equal(r.status, EXIT.done, r.stderr.slice(-2000));
   const res = JSON.parse(r.stdout).results[0];
@@ -555,6 +573,7 @@ test("a fake-agent loop:auto pass reverts an overfit: the target rises but its h
 // as already at its goal. A fix head counts only once the base contains it.
 test("scores from a fix head that is not on the base never stand in for the base", () => {
   const dir = mkdtempSync(join(tmpdir(), "loop-auto-offbase-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, "repo"), home = join(dir, "home"), store = join(dir, "scores");
   mkdirSync(repo); mkdirSync(store, { recursive: true });
   git(repo, "init", "-q", "-b", "main");
@@ -570,11 +589,11 @@ test("scores from a fix head that is not on the base never stand in for the base
   run("target-x-2", base);
   const skip = offBaseHeads({ root: repo, home, base: "main" });
   assert.deepEqual([...skip], [reverted]);
-  const line = (c, value, at) => JSON.stringify(makeScore({ check: "bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value, unit: "ratio",
+  const line = (c, value, at) => JSON.stringify(makeScore({ check: "bench.cutout", tool: "cutout", metric: "iou.hair-busy", value, unit: "ratio",
     better: "higher", host: "ci-mac", at, git: { commit: c, dirty: false } })) + "\n";
   writeFileSync(join(store, base + ".jsonl"), line(base, 0.5556, "2026-12-18T01:00:00Z"));
   writeFileSync(join(store, reverted + ".jsonl"), line(reverted, 1, "2026-12-18T02:00:00Z"));
-  const key = "bench.clean-contacts|clean-contacts|pair_f1.messy";
+  const key = "bench.cutout|cutout|iou.hair-busy";
   assert.equal(latestScores({ dirs: [store] }).get(key).value, 1, "without the skip the newest record wins");
   assert.equal(latestScores({ dirs: [store], skip }).get(key).value, 0.5556);
 });
@@ -583,12 +602,13 @@ test("a provider usage limit leaves the remaining briefs queued without starting
   const ctx = e2eRepo();
   const stub = join(ctx.dir, "claude");
   writeFileSync(stub, `#!/bin/sh
+echo "$@" > "${join(ctx.dir, "claude-args.txt")}"
 cat >/dev/null
 echo '{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"private detail"}'
 exit 1
 `);
   chmodSync(stub, 0o755);
-  const r = spawnSync(process.execPath, [AUTO, "--max", "2", "--only", KILL_TARGET + ",cutout-discovery", "--no-pr", "--json"],
+  const r = spawnSync(process.execPath, [AUTO, "--run", "--max", "2", "--only", KILL_TARGET + ",cutout-discovery", "--no-pr", "--json"],
     { env: { ...ctx.env, PATH: ctx.dir + ":" + ctx.env.PATH }, encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, EXIT.pick_broken, r.stderr);
   const s = JSON.parse(r.stdout);
@@ -596,6 +616,7 @@ exit 1
   assert.deepEqual(s.deferred, [s.picks[1].id]);
   assert.equal(s.status, "broken");
   assert.equal(s.results[0].reason, "agent usage limit reached");
+  assert.match(readFileSync(join(ctx.dir, "claude-args.txt"), "utf8"), / --max-budget-usd 5\n/, "the cap the plan names is the one the agent gets");
   assert.equal(listRuns({ home: ctx.home }).length, 1);
   assert.doesNotMatch(r.stdout, /private detail/);
   assert.deepEqual(slots(ctx), []);

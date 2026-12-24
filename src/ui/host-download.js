@@ -73,7 +73,8 @@ export function installHostDownloads(app) {
     content.append(message, actions);
     dialog.setAttribute("aria-label", "Save file");
     document.body.append(dialog);
-    const isText = blob.type.startsWith("text/");
+    const mime = blob.type.split(";")[0].trim().toLowerCase();
+    const isText = mime.startsWith("text/") || mime === "application/json" || mime === "application/x-subrip";
     const controller = new AbortController();
     const { signal } = controller;
 

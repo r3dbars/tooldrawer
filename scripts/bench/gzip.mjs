@@ -76,8 +76,7 @@ async function build() {
 
 // Compare decoded, integrity-checked transfers on independent 80 Mbps loopback
 // streams. All files of a model share one stream and are requested serially.
-async function measure(first) {
-  const inference = first ? await import("./gzip-first.mjs") : null;
+async function measure() {
   const { createServer } = await import("node:http");
   const { once } = await import("node:events");
   const { chromium, webkit } = await import("playwright");
@@ -94,14 +93,10 @@ async function measure(first) {
     paths.set("/" + a.digest, a.path);
     paths.set("/" + a.digest + ".gz", a.encoded);
   }
-  // During inference the encoder and decoder may arrive concurrently.
-  // Share one rate limit between them. Transfer-only lanes are independent.
-  let shared = 0;
   const server = createServer((req, res) => {
     serve(req, res).catch((error) => res.destroy(error));
   });
   async function serve(req, res) {
-    if (inference && (await inference.serveModule(req, res))) return;
     if (req.url === "/") return res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
     if (!paths.has(req.url)) return res.writeHead(404).end();
     const body = await readFile(paths.get(req.url));
@@ -113,8 +108,7 @@ async function measure(first) {
     let until = performance.now();
     for (let cursor = 0; cursor < body.length && !res.destroyed; cursor += 65536) {
       const block = body.subarray(cursor, cursor + 65536);
-      if (first) until = shared = Math.max(shared, performance.now()) + block.length / bytesPerMs;
-      else until += block.length / bytesPerMs;
+      until += block.length / bytesPerMs;
       await new Promise((resolve) => setTimeout(resolve, Math.max(1, until - performance.now())));
       res.write(block);
     }
@@ -183,9 +177,8 @@ async function measure(first) {
     }
   }
   try {
-    if (first) await inference.measureFirst(base, report);
-    else await Promise.all([run(chromium, false), run(webkit, true)]);
-    await writeFile(dir + (first ? "/first.json" : "/results.json"), JSON.stringify(report, null, 2));
+    await Promise.all([run(chromium, false), run(webkit, true)]);
+    await writeFile(dir + "/results.json", JSON.stringify(report, null, 2));
   } finally {
     server.close();
   }
@@ -195,14 +188,11 @@ switch (process.argv[2]) {
     await build();
     break;
   case "--measure":
-    await measure(false);
-    break;
-  case "--first":
-    await measure(true);
+    await measure();
     break;
   default:
     if (process.argv[2] && process.argv[2] !== "--help") process.exitCode = 1;
     console.log(
-      "Run node scripts/bench/gzip.mjs --prepare to download and pack public assets, then --measure for transfers or --first for first results.",
+      "Run node scripts/bench/gzip.mjs --prepare to download and pack public assets, then --measure to time the transfers.",
     );
 }

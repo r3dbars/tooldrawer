@@ -19,26 +19,27 @@ npm run qa -- --grep "@clean-audio"
 npm run qa -- --grep "@cutout|@upscale"
 npm run qa -- --grep "@embedded"
 npm run qa -- --grep "@mcp"
-npm run qa -- --grep "@connect"
+npm run qa -- --grep "@connect\b"
 npm run qa -- --grep "switch samples" --headed --debug
 ```
 
-Other tags include `@site`, `@telemetry`, `@coverage`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command builds the UI, runs the unit tests, the discovery and held-out discovery checks, the metrics smoke test and a Wrangler dry run, then checks HTTP, MCP, search and agent contracts against a local Worker ([check.mjs](../scripts/check.mjs)). The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
+Other tags include `@site`, `@telemetry`, `@coverage`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:<line>`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command runs the `STEPS` in [check.mjs](../scripts/check.mjs), the last of them against a local Worker. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
-`npm test` runs `tests/*.test.mjs` and `tests/voice-loop/*.test.mjs` only. The other folders under `tests/` run elsewhere: `tests/qa/` holds the browser specs for `npm run qa`, `tests/queries/` and `tests/holdout/` are discovery phrases read by `tests/discovery-bench.mjs --check` in `npm run check`, `tests/local-package/` holds helpers for `tests/local-package.test.mjs` and `npm run verify:local-package`, which the local-package workflow and `npm run release` run, and `tests/fixtures/` holds data the tests read.
+[tests/AGENTS.md](../tests/AGENTS.md) says what each folder under `tests/` holds and what runs it.
+
 For agents, `npm run qa -- --list --json` lists every flow with its tools, surfaces (`web`, `panel`, `mcp`), simulated hosts, backend, emulated device tags, required env, typical duration and the exact command with a `{port}` placeholder. Tags come from the specs: Playwright tags, `Set X=1` skip reasons and the spec path. Tool tags use registry ids or MCP names, and a host is the one a panel test's title names. A spec that registers tests only behind an env flag needs that flag in `GATES` in [flows.mjs](../scripts/qa/flows.mjs). `tests/qa-flows.test.mjs` fails when a spec file is missing from the listing. Durations come from earlier local reports under `dist/qa*` when present, otherwise from an estimate. To turn a field finding into commands, use `node scripts/loop/repro.mjs` ([agent loops](agent-loop.md#reproduce-a-finding)).
 
 The browser config runs one worker, no retries, and fails on `test.only`. A pass means zero failed tests. Some tests skip unless an env flag or cache is present, for example `QA_MODEL_CACHE=1`, `QA_DESIGN=1`, `QA_WEBGPU=1` or `QA_TEXT_FILE`. A skipped test is not a pass. Report skips with their reason.
 
 ## The required set
 
-Run `npm run qa:required` before a release and after any change to a tool, the panel or the shared kit. It takes a few minutes and runs the tests tagged `@required`: each tool does one real job on the website and one in a simulated chat panel, with its own sample and model, and the test checks the file it saved. The command prints one line per tool and surface and fails when a tool has no run, or one that failed or was skipped. Give it a `QA_PORT` and a heavy-job slot like any other browser run.
+Run `npm run qa:required` before a release and after any change to a tool, the panel or the shared kit. It takes a few minutes and runs the tests tagged `@required`: each tool does one real job on the website and one in a simulated chat panel, with its own sample and model, and the test checks the file it saved. Text to Speech has four more, for what can go wrong while it speaks: a cancel, a new voice, a script that plays while it is still being made and a graphics card that fails. The command prints one line per tool and surface and fails when a tool has no run, or one that failed or was skipped. Give it a `QA_PORT` and a heavy-job slot like any other browser run. It fetches about 2.3 GB of models each time. While you work, run `npm run models -- --cache` once and set `QA_MODEL_CACHE=1` to use saved ones. The run before a release must fetch them, so `npm run score:candidate` ignores the flag.
 
 `npm run release` refuses a commit without these scores, and `npm run score:candidate` makes them ([release gate](agent-loop.md#release-gate)). `npm run check` does not run a browser. A new tool needs a `@required` test on both surfaces; `tests/qa-required.test.mjs` names the one that is missing.
 
 ## Telemetry coverage
 
-Run `npm run qa:coverage` in a heavy-job slot to check that every live tool and every CLI command still sends its full basic event set. It runs each tool's own sample on the website, judges the captured reports with the real collector and writes `dist/telemetry-coverage/<port>/matrix.json` plus score records. Add `--tools voice,cutout` or `--cli-tools speak` for a subset, and `QA_MODEL_CACHE=1` to reuse the pinned weights in `dist/qa-models`. Add `--alone` to run each tool in its own empty browser profile, which catches a tool that passes only on weights an earlier tool cached. The browser half is also `npm run qa -- --grep @coverage` (filter with `TD_COVERAGE_TOOLS=voice,cutout`). A full run downloads every model the first time. See [Coverage run](telemetry-reference.md#coverage-run-every-tool-sends-the-full-set) for the required items.
+Run `npm run qa:coverage` in a [heavy-job slot](agent-loop.md#heavy-job-slots) to check that every live tool and every CLI command still sends its full basic event set. It runs each tool's own sample on the website, judges the captured reports with the real collector and writes `dist/telemetry-coverage/<port>/matrix.json` plus score records. Add `--tools voice,cutout` or `--cli-tools speak` for a subset, and `QA_MODEL_CACHE=1` to reuse the pinned weights in `dist/qa-models`. Add `--alone` to run each tool in its own empty browser profile, which catches a tool that passes only on weights an earlier tool cached. The browser half is also `npm run qa -- --grep @coverage` (filter with `TD_COVERAGE_TOOLS=voice,cutout`). Without `QA_MODEL_CACHE=1` every run downloads the models again, about 0.7 GB for the website half. See [Coverage run](telemetry-reference.md#coverage-run-every-tool-sends-the-full-set) for the required items.
 
 ## Embedded browser regressions
 
@@ -69,7 +70,7 @@ Run `npm run models -- --cache` once to verify the public weights and keep them 
 
 Remove Fillers & Pauses’ 580 MB comes from Hugging Face and PyPI, not our mirror. `npm run models -- --cache` keeps those files too. To fetch only them, run `node scripts/qa/video-models.mjs`. Add `--from <folder>` to copy files you already have. Each one is checked against its pin, and files already cached are not fetched again. Then `QA_MODEL_CACHE=1 npm run qa -- --grep @edit-video` runs the real models from disk. The simulated directory host enforces a content policy, so [its spec](../tests/qa/directory-acceptance.spec.mjs) also allows the local model server while the flag is set. Run it once without the flag to check the declared domains against the real download redirects.
 
-Leave the flag unset to test actual model delivery. The standalone audio benchmark always uses real requests and an isolated browser profile. Its playback measurement begins at the click and ends when the generated recording’s playback clock advances. It excludes the silent unlock clip.
+Leave the flag unset to test actual model delivery.
 
 Run `QA_MODEL_CACHE=1 npm run qa -- embedded.spec.mjs --grep "cached Kokoro converts"` to test the FP32 to Q8 conversion. The test seeds the pinned FP32 model in a disposable Chrome profile, plays and exports speech from three simulated cards, then checks the Q8 digest and compares the WAV files. It exercises a successful patch, direct Q8 reuse and fallback after a corrupt patch. The mock hosts share one storage partition. Separate applications may have isolated storage.
 
@@ -92,7 +93,7 @@ ToolDrawer stores public model files in the current browser storage partition. V
 
 ## Check an interruption or a mobile complaint
 
-Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the same local server and reports as the other browser tests. Add `--grep` and one of the patterns below to narrow a run.
+Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the same local server and reports as the other browser tests. For one report, leave out the folder and use its pattern: `npm run qa -- --grep "<pattern>"`. Some of those tests are in other folders.
 
 | Report | Pattern | What to inspect |
 | --- | --- | --- |
@@ -101,7 +102,7 @@ Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the 
 | Trouble saving or sharing | `"@host-output\|downloadFile\|late handshake"` | Check consent, refused downloads, failed sends and recovery with the edit preserved. |
 | Cropped or unreachable controls | `"Pixel 7\|inset\|@tablet\|@desktop"` | Test safe edges, rotation, keyboard height, large type, focus and hit targets. |
 | Lost file or recording | `"@retry\|@mic\|dropping story"` | Retry interrupted intake, verify the transcript, and release late microphone grants. |
-| Setup or data handling | `"@connect\|@privacy\|@widget"` | Check the provider destination, denied clipboard access, late host input and synthetic markers in requests and browser storage. |
+| Setup or data handling | `"@connect\b\|@privacy\|@widget"` | Check the provider destination, denied clipboard access, late host input and synthetic markers in requests and browser storage. |
 
 The phone and tablet profiles in this suite run in Chrome. For a Safari check on an iPhone or simulator, open Text to Speech, select Draft check, press Play, switch to Pitch while generation is in progress and press Play again. Expect only Pitch to finish. Pause and resume, switch back, and check that the toolbar leaves the controls and footer reachable. Track [signed-in Claude, ChatGPT and Grok Bot checks](host-acceptance.md#signed-in-checks) separately.
 
@@ -109,7 +110,7 @@ The phone and tablet profiles in this suite run in Chrome. For a Safari check on
 
 Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic text and built-in samples. To isolate one case, append a filter such as `--grep "Shorten pauses"`.
 
-- **Search** opens the tool switcher, checks that every search keeps all seven tools listed, and counts how often the expected tool comes first for the 100 requests in `tests/fixtures/search-phrases.json` that name a current tool. Run `npm run qa -- swarm/suggestions`. This is a regression set used during tuning. It measures order, not task completion.
+- **Search** opens the tool switcher, checks that every search keeps every tool listed, and counts how often the expected tool comes first for the 100 requests in `tests/fixtures/search-phrases.json` that name a current tool. Run `npm run qa -- swarm/suggestions`. This is a regression set used during tuning. It measures order, not task completion.
 - **Text to Speech** tries two samples at 320 px, then checks that Undo sample restores the original draft and voice without requesting a model.
 - **Clean Audio** inserts three seconds of silence between two copies of the story sample and checks that Shorten pauses cuts more than a second from the saved WAV.
 - **Cutout** fully reveals the original photo, then compares the white and dark PNGs pixel by pixel with the transparent cutout on each background.
@@ -130,7 +131,7 @@ npm run qa -- demo-links.spec.mjs demo-labels.spec.mjs botanical-example.spec.mj
 
 Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, microphone loss, browser history, private links and export integrity. Use `--grep "15 rapid taps"` to reproduce repeated Play and sample changes. This case checks the number of inference workers, which script generated audio, and which audio actually played. Use `--grep "cache access|reading caches|CacheStorage"` to try restricted environments.
 
-`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and every direct and routed launch of the seven tools. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
+`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and every direct and routed launch of each tool. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
 ## Text to Speech inside a chat
 
@@ -149,13 +150,13 @@ printf '%s\n' 'The price is $3.50. Read this twice.' > /tmp/td-example.txt
 QA_TEXT_FILE=/tmp/td-example.txt QA_WIDTH=390 QA_VOICE=Emma QA_SPEED=1.25 npm run qa -- --grep @repro
 ```
 
-Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Text to Speech tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](architecture.md#why-a-sample-can-play-so-quickly). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
+Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Text to Speech tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](model-benchmarks.md#what-a-person-waits-for-on-the-website). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
 
 ## Audio tools end to end
 
 `npm run qa -- e2e-audio.spec.mjs` runs Text to Speech, Speech to Text and Clean Audio on the website and in a simulated chat card. Each test checks the saved file, presses every control in that tool's catalog and passes each report batch through the real collector in memory. It checks basic reports by default, the first value, start and finish pairs, forced failures, the off switches, GPC and DNT, and that no typed text or filename leaves the page.
 
-To repeat the flows as audit probes against production, run `E2E_PROD=1 E2E_AUDIT_LOG=<file outside the repo> npx playwright test --config=tests/qa/e2e-prod.config.mjs e2e-audio.spec.mjs`. Then look up the logged event IDs in PostHog by `uuid` with `properties.audit_release` set to the deployed commit, or select the whole run with `node scripts/loop/qa-run.mjs --query <qa_run>`. The collector limits each address to 60 batches a minute, so parallel probes from one machine can see 429s that the page retries once. Keep runs small.
+To repeat the flows as audit probes against production, run `E2E_PROD=1 E2E_AUDIT_LOG=<file outside the repo> npx playwright test --config=tests/qa/e2e-prod.config.mjs e2e-audio.spec.mjs`. Then look up the logged event IDs in PostHog by `uuid` with `properties.audit_release` set to the deployed commit, or select the whole run with `node scripts/loop/qa-run.mjs --query <qa_run>`. The collector limits each page and each address ([limits](telemetry-reference.md#validation-and-limits)), so parallel probes from one machine can see 429s that the page retries once. Keep runs small.
 
 ## Review the evidence
 
@@ -175,9 +176,9 @@ For the per-host acceptance matrix, see [ToolDrawer inside Claude and ChatGPT](h
 
 ## Lab checks on a development worker
 
-Run `npm run qa:lab` with the same prerequisites as the full browser suite. The 11 checks cover seven simulated chat layouts, two first results and two speech round trips on the CPU. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
+Run `npm run qa:lab` with the same prerequisites as the full browser suite. It runs every test tagged `@lab`: loading a model before a file is chosen (`early-load.spec.mjs`, by far the most), simulated chat layouts, first results and speech round trips on the CPU. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
 
-For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Linux uses X11 and Vulkan. Allow about 32 MB of download for the accelerated voice model on the first run (326 MB once decoded and cached). Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
+For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Use a Mac or a Windows computer: Text to Speech stays on the CPU on Linux, so its GPU test fails there. Each run downloads about 32 MB for the accelerated voice model (326 MB once decoded). Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
 
 The hardware test records adapter information, rejects software fallback, checks the engine after export, validates non-silent PCM, and transcribes the saved WAV. Inspect the Playwright attachments alongside the commit ID. A GPU pass covers speech generation only.
 
@@ -196,8 +197,8 @@ The packer verifies the original SHA-256 and the decompressed result before writ
 
 Gzip is enabled by the model manifest. The local mirror replays decoded files for assets without a packed fixture. Leave `QA_MODEL_CACHE` unset to exercise public gzip delivery. For the real phone check, follow [device QA](device-qa.md).
 
-## Scheduled five-tool coverage
+## Scheduled coverage
 
-Run `QA_PORT=49731 QA_MODEL_CACHE=1 node scripts/qa/nightly.mjs --list` with a free port. Remove `--list` to run the local browser plan with cached models. The plan includes the five live routes, website results, simulated host results, privacy switches, recovery and connector controls. A successful simulated card does not verify a signed-in client or a phone.
+Run `QA_PORT=49731 QA_MODEL_CACHE=1 node scripts/qa/nightly.mjs --list` with a free port. Remove `--list` to run the local browser plan with cached models. The plan takes its tools from the live catalog and includes website results, simulated host results, privacy switches, recovery and connector controls. A successful simulated card does not verify a signed-in client or a phone.
 
-Compare the planned JSON with the executed report using `fullMatrix` in [qa-matrix.mjs](../scripts/qa-matrix.mjs). Missing tests, missing successful web or card journeys and absent control capture stay blocked. The control inventory keeps shared and current tool labels plus any additional observed controls. Compare missing actions only across labels common to both plans. The dev package reports five stdio tools, including Upscale. Older installed npm packages have a separate catalog.
+Compare the planned JSON with the executed report using `fullMatrix` in [qa-matrix.mjs](../scripts/qa-matrix.mjs). Missing tests, missing successful web or card journeys and absent control capture stay blocked. The control inventory keeps shared and current tool labels plus any additional observed controls. Compare missing actions only across labels common to both plans.

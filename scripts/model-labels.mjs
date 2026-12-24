@@ -14,6 +14,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "./args.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const OUT = path.join(ROOT, "src/telemetry/model-labels.js");
@@ -26,7 +27,6 @@ export const RUNTIME_PACKAGES = {
   "@huggingface/transformers": "transformers",
   "kokoro-js": "kokoro-js",
   "phonon-tts": "phonon",
-  "tesseract.js": "tesseract",
   "@mediapipe/tasks-vision": "mediapipe-vision",
   "@mediapipe/tasks-audio": "mediapipe-audio",
   "@shiguredo/rnnoise-wasm": "rnnoise",
@@ -76,13 +76,15 @@ function sourceFiles(dir) {
   return out;
 }
 
-// Every `<package>@<x.y.z>` (or a prerelease, `x.y.z-next.1`) of a known inference library pinned in src.
+// `<package>@<x.y.z>` (or a prerelease, `x.y.z-next.1`) of a known inference library.
+const names = Object.keys(RUNTIME_PACKAGES).map(n => n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|");
+export const RUNTIME_PIN = new RegExp(`(?<![\\w.-])(?:${names})@\\d+\\.\\d+\\.\\d+(?:-[a-z]+\\.\\d+)?(?![\\w])`, "g");
+
+// Every version of them pinned in src.
 export function pinnedRuntimes(root = ROOT) {
-  const names = Object.keys(RUNTIME_PACKAGES).map(n => n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|");
-  const re = new RegExp(`(?<![\\w.-])(${names})@(\\d+\\.\\d+\\.\\d+(?:-[a-z]+\\.\\d+)?)(?![\\w])`, "g");
   const found = new Set();
   for (const file of sourceFiles(path.join(root, "src")))
-    for (const m of readFileSync(file, "utf8").matchAll(re)) found.add(m[1] + "@" + m[2]);
+    for (const [pin] of readFileSync(file, "utf8").matchAll(RUNTIME_PIN)) found.add(pin);
   return [...found].sort();
 }
 
@@ -101,7 +103,14 @@ export function pinnedRuntimes(root = ROOT) {
 // A key pinned at two revisions is an error: give each its own key.
 const HF_PIN = /(?<![\w.-])([A-Za-z0-9][\w.-]*\/[\w.-]+)\/resolve\/([0-9a-f]{40})\//g;
 const HF_PAIR = /"([A-Za-z0-9][\w.-]*\/[\w.-]+)"\s*[:,]\s*"([0-9a-f]{40})"/g;
-const VIDEO_PINS = ["src/tools/edit-video/origins.json", "src/tools/edit-video/clarity-origin.json", "src/tools/reframe-video/origins.json"];
+const VIDEO_PINS = [
+  "src/tools/edit-video/origins.json",
+  "src/tools/edit-video/clarity-origin.json",
+  "src/tools/reframe-video/origins.json",
+  "src/tools/find-moments/origins.json",
+  "src/tools/identify-speakers/origins.json",
+  "src/tools/remove-music/origins.json",
+];
 const MP_PIN = /storage\.googleapis\.com\/mediapipe-models\/[\w-]+\/([\w-]+)\/[\w-]+\/\d+\/[\w.-]+"\s*,\s*"([0-9a-f]{64})"/g;
 
 export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {
@@ -174,11 +183,12 @@ export const RUNTIME_LABELS = ${obj(libs)};
 `;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta)) {
+  const { check } = readArgs(null, import.meta, { check: { type: "boolean" } });
   const next = render();
   let current = "";
   try { current = readFileSync(OUT, "utf8"); } catch {}
-  if (process.argv.includes("--check")) {
+  if (check) {
     if (current !== next) {
       console.error("src/telemetry/model-labels.js is out of date. Run: node scripts/model-labels.mjs");
       process.exit(1);

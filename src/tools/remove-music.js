@@ -1,0 +1,820 @@
+// Remove Background Music browser panel.
+// Decodes audio or video audio track to 44.1 kHz stereo, separates vocals and
+// background music on-device via SCNet in a dedicated Web Worker, and offers
+// instant zero-glitch 3-way A/B/C playback (Voice only / Original / Music only)
+// plus one-click stereo WAV export.
+import { assetBase } from "./asset-base.js";
+import { button, el, line, outputName, save } from "./controls.js";
+import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
+import { encodeStereoWav, SCNET_SAMPLE_RATE, stereoCompareGain } from "./remove-music/core.js";
+import { transport, waveform } from "./transport.js";
+import { videoWorker } from "./video-worker.js";
+import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
+import { actionKey } from "../ui/components/controls.js";
+import { firstValue, outcome, reportError } from "../ui/metrics.js";
+
+const TOOL_ID = "remove-music";
+const MAX_AUDIO_FILE_BYTES = 200 * 1024 * 1024;
+const MAX_SECONDS_DESKTOP = 900;
+const MAX_SECONDS_SMALL = 300;
+const REPORTED = Symbol.for("td.reported");
+const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
+
+function markReported(err) {
+  try {
+    if (err && typeof err === "object" && !err[REPORTED]) {
+      Object.defineProperty(err, REPORTED, { value: true });
+    }
+  } catch {}
+  return err;
+}
+
+function isSmallDevice() {
+  const nav = globalThis.navigator;
+  const ua = String(nav?.userAgent || "");
+  if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
+  if (nav?.platform === "MacIntel" && (nav?.maxTouchPoints || 0) > 1) return true;
+  if (globalThis.matchMedia?.("(pointer: coarse)").matches) return true;
+  return typeof globalThis.innerWidth === "number" && globalThis.innerWidth > 0 && globalThis.innerWidth < 640;
+}
+
+function bindGroupArrows(group) {
+  group.addEventListener("keydown", (e) => {
+    if (e.target.tagName !== "BUTTON" || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const sibling = e.key === "ArrowRight" ? e.target.nextElementSibling : e.target.previousElementSibling;
+    if (!sibling) return;
+    sibling.focus();
+    sibling.click();
+  });
+}
+
+function stereoWaveformData(left, right) {
+  const n = Math.min(left.length, right.length);
+  const mono = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = left[i];
+    const r = right[i];
+    mono[i] = Math.abs(l) >= Math.abs(r) ? l : r;
+  }
+  return mono;
+}
+
+export function downmixMultichannelToStereo(buffer) {
+  const ch = buffer.numberOfChannels || 1;
+  const ch0 = buffer.getChannelData(0);
+  if (ch <= 1) return { srcL: ch0, srcR: ch0 };
+  if (ch === 2) return { srcL: ch0, srcR: buffer.getChannelData(1) };
+
+  const len = ch0.length;
+  const ch1 = buffer.getChannelData(1);
+  const srcL = new Float32Array(len);
+  const srcR = new Float32Array(len);
+  const SQRT1_2 = Math.SQRT1_2;
+
+  if (ch === 3) {
+    // L, R, C
+    const c = buffer.getChannelData(2);
+    for (let i = 0; i < len; i++) {
+      const cv = SQRT1_2 * c[i];
+      srcL[i] = ch0[i] + cv;
+      srcR[i] = ch1[i] + cv;
+    }
+  } else if (ch === 4) {
+    // Quad: L, R, Ls, Rs
+    const ls = buffer.getChannelData(2);
+    const rs = buffer.getChannelData(3);
+    for (let i = 0; i < len; i++) {
+      srcL[i] = ch0[i] + SQRT1_2 * ls[i];
+      srcR[i] = ch1[i] + SQRT1_2 * rs[i];
+    }
+  } else if (ch === 5) {
+    // 5.0: L, R, C, Ls, Rs
+    const c = buffer.getChannelData(2);
+    const ls = buffer.getChannelData(3);
+    const rs = buffer.getChannelData(4);
+    for (let i = 0; i < len; i++) {
+      const cv = SQRT1_2 * c[i];
+      srcL[i] = ch0[i] + cv + SQRT1_2 * ls[i];
+      srcR[i] = ch1[i] + cv + SQRT1_2 * rs[i];
+    }
+  } else {
+    // ITU-R 5.1 (L, R, C, LFE, Ls, Rs) and 7.1 (+ Bl, Br)
+    const c = buffer.getChannelData(2);
+    const ls = buffer.getChannelData(4);
+    const rs = buffer.getChannelData(5);
+    const bl = ch >= 8 ? buffer.getChannelData(6) : null;
+    const br = ch >= 8 ? buffer.getChannelData(7) : null;
+    for (let i = 0; i < len; i++) {
+      const cv = SQRT1_2 * c[i];
+      srcL[i] = ch0[i] + cv + SQRT1_2 * ls[i] + (bl ? SQRT1_2 * bl[i] : 0);
+      srcR[i] = ch1[i] + cv + SQRT1_2 * rs[i] + (br ? SQRT1_2 * br[i] : 0);
+    }
+  }
+
+  let peak = 0;
+  for (let i = 0; i < len; i++) {
+    const al = Math.abs(srcL[i]);
+    const ar = Math.abs(srcR[i]);
+    if (al > peak) peak = al;
+    if (ar > peak) peak = ar;
+  }
+  if (peak > 1) {
+    const scale = 1 / peak;
+    for (let i = 0; i < len; i++) {
+      srcL[i] *= scale;
+      srcR[i] *= scale;
+    }
+  }
+  return { srcL, srcR };
+}
+
+export async function resampleBufferToStereo(buffer, targetRate) {
+  const targetLen = Math.max(1, Math.round(buffer.duration * targetRate));
+  const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  if (typeof Offline === "function") {
+    const offline = new Offline(2, targetLen, targetRate);
+    const src = offline.createBufferSource();
+    src.buffer = buffer;
+    src.connect(offline.destination);
+    src.start(0);
+    return offline.startRendering();
+  }
+  // Linear + ITU-R downmix fallback when OfflineAudioContext rendering is unavailable.
+  const { srcL, srcR } = downmixMultichannelToStereo(buffer);
+  if (buffer.sampleRate === targetRate) {
+    return {
+      sampleRate: targetRate,
+      numberOfChannels: 2,
+      length: srcL.length,
+      getChannelData: (ch) => (ch === 0 ? srcL : srcR),
+    };
+  }
+  const ratio = buffer.sampleRate / targetRate;
+  const outL = new Float32Array(targetLen);
+  const outR = new Float32Array(targetLen);
+  for (let i = 0; i < targetLen; i++) {
+    const pos = i * ratio;
+    const lo = Math.floor(pos);
+    const hi = Math.min(srcL.length - 1, lo + 1);
+    const frac = pos - lo;
+    outL[i] = srcL[lo] + (srcL[hi] - srcL[lo]) * frac;
+    outR[i] = srcR[lo] + (srcR[hi] - srcR[lo]) * frac;
+  }
+  return {
+    sampleRate: targetRate,
+    numberOfChannels: 2,
+    length: targetLen,
+    getChannelData: (ch) => (ch === 0 ? outL : outR),
+  };
+}
+
+export async function decodeStereoAudio(file, maxSeconds, tooLong, signal) {
+  signal?.throwIfAborted();
+  if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
+    throw Object.assign(new Error("Choose a file under 200 MB to open on this device."), { code: "too_large" });
+  }
+  const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  if (typeof Offline !== "function") {
+    throw Object.assign(new Error("This browser cannot decode audio files."), { code: "not_supported" });
+  }
+  const decoder = new Offline(2, 1, SCNET_SAMPLE_RATE);
+  let buffer;
+  let data;
+  try {
+    data = await file.arrayBuffer();
+    signal?.throwIfAborted();
+    if (incompleteWav(data)) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
+    try {
+      buffer = await decoder.decodeAudioData(data);
+    } catch (decodeError) {
+      signal?.throwIfAborted();
+      // WebKit rejects some iPhone .mov/.mp4 containers in decodeAudioData but
+      // decodes their AAC track as standalone ADTS.
+      const retry = await file.arrayBuffer().catch(() => null);
+      signal?.throwIfAborted();
+      const adts = retry ? audioFallback(retry) : null;
+      if (!adts) throw decodeError;
+      buffer = await new Offline(2, 1, SCNET_SAMPLE_RATE).decodeAudioData(adts);
+    }
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    reportError(data ? "input_decode" : "input_read", error, { tool: TOOL_ID });
+    if (error?.message === INCOMPLETE_WAV || error?.message === NO_AUDIO_TRACK) throw markReported(error);
+    throw markReported(
+      new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"),
+    );
+  }
+  data = null;
+  signal?.throwIfAborted();
+
+  if (buffer.duration > maxSeconds) {
+    throw Object.assign(new Error(tooLong), { code: "too_large" });
+  }
+
+  // Always render through 2-channel OfflineAudioContext when sampleRate differs
+  // OR when multichannel (>2 ch, e.g. 5.1 surround) so Center dialogue & surrounds
+  // are properly downmixed instead of dropping channels 2+.
+  if (buffer.sampleRate !== SCNET_SAMPLE_RATE || buffer.numberOfChannels > 2) {
+    buffer = await resampleBufferToStereo(buffer, SCNET_SAMPLE_RATE);
+    signal?.throwIfAborted();
+  }
+
+  const left = new Float32Array(buffer.getChannelData(0));
+  const right = buffer.numberOfChannels > 1
+    ? new Float32Array(buffer.getChannelData(1))
+    : new Float32Array(left);
+  return { mixL: left, mixR: right, sampleRate: SCNET_SAMPLE_RATE };
+}
+
+// Zero-glitch sample-accurate 3-bus Web Audio engine (Voice only, Original,
+// Music only) wired onto an <audio> element so the shared transport() scrubber,
+// clock, and keyboard controls drive it seamlessly — including inside
+// CSP-restricted chat iframes that block blob: media URLs.
+export function createThreeBusPlayer(ctx, player, {
+  voiceL,
+  voiceR,
+  origL,
+  origR,
+  musicL,
+  musicR,
+  sampleRate = SCNET_SAMPLE_RATE,
+  originalGain = 1,
+}) {
+  const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
+  const duration = voiceL.length / sampleRate;
+  let audioCtx = null;
+  let buffers = null;
+  let gains = null;
+  let sources = [];
+  let mode = "voice";
+  let playing = false;
+  let ended = false;
+  let offset = 0;
+  let startCtxTime = 0;
+  let speed = 1;
+  let gen = 0;
+  let disposed = false;
+
+  // Keep only ONE full-length copy of the 3 stereo stems in memory.
+  // When standalone AudioBuffer construction is supported, pack into AudioBuffers
+  // immediately and release the JS Float32Arrays; otherwise release them as soon
+  // as ensureGraph() copies them into AudioBuffers.
+  let raw = {
+    voice: [voiceL, voiceR],
+    original: [origL, origR],
+    music: [musicL, musicR],
+  };
+
+  const makeAudioBufferDirect = (left, right) => {
+    const buf = new globalThis.AudioBuffer({ numberOfChannels: 2, length: left.length, sampleRate });
+    buf.copyToChannel(left, 0);
+    buf.copyToChannel(right, 1);
+    return buf;
+  };
+
+  if (typeof globalThis.AudioBuffer === "function" && voiceL.length > 0) {
+    try {
+      buffers = {
+        voice: makeAudioBufferDirect(voiceL, voiceR),
+        original: makeAudioBufferDirect(origL, origR),
+        music: makeAudioBufferDirect(musicL, musicR),
+      };
+      raw = null;
+    } catch {
+      buffers = null;
+    }
+  }
+
+  const fire = (type) => {
+    try {
+      if (typeof player.dispatchEvent === "function" && typeof Event === "function") {
+        player.dispatchEvent(new Event(type));
+      } else {
+        player.dispatch?.(type);
+      }
+    } catch {}
+  };
+
+  const currentTime = () => {
+    if (!playing || !audioCtx) return Math.min(duration, Math.max(0, offset));
+    return Math.min(duration, offset + Math.max(0, (audioCtx.currentTime - startCtxTime) * speed));
+  };
+
+  const stopNodes = () => {
+    for (const node of sources) {
+      node.onended = null;
+      try { node.stop(); } catch {}
+      try { node.disconnect(); } catch {}
+    }
+    sources = [];
+  };
+
+  const makeStereoBuffer = (ac, left, right) => {
+    const buf = ac.createBuffer(2, left.length, sampleRate);
+    buf.copyToChannel(left, 0);
+    buf.copyToChannel(right, 1);
+    return buf;
+  };
+
+  const targetGainFor = (key) => (key === mode ? (key === "original" ? originalGain : 1) : 0);
+
+  const ensureGraph = () => {
+    if (audioCtx?.state === "closed") {
+      audioCtx = null;
+      gains = null;
+    }
+    if (!audioCtx) {
+      const Ctx = AudioCtx();
+      audioCtx = new Ctx();
+      gains = {
+        voice: audioCtx.createGain(),
+        original: audioCtx.createGain(),
+        music: audioCtx.createGain(),
+      };
+      for (const [key, node] of Object.entries(gains)) {
+        node.gain.value = targetGainFor(key);
+        node.connect(audioCtx.destination);
+      }
+    }
+    if (!buffers && raw) {
+      buffers = {
+        voice: makeStereoBuffer(audioCtx, raw.voice[0], raw.voice[1]),
+        original: makeStereoBuffer(audioCtx, raw.original[0], raw.original[1]),
+        music: makeStereoBuffer(audioCtx, raw.music[0], raw.music[1]),
+      };
+      if (typeof buffers.voice?.getChannelData === "function") {
+        raw = null;
+      }
+    }
+  };
+
+  const applyGains = (immediate = false) => {
+    if (!gains || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    for (const [key, node] of Object.entries(gains)) {
+      const target = targetGainFor(key);
+      if (immediate || !playing) {
+        node.gain.setValueAtTime(target, now);
+      } else {
+        node.gain.setTargetAtTime(target, now, 0.003);
+      }
+    }
+  };
+
+  const startNodes = (myGen) => {
+    stopNodes();
+    applyGains(true);
+    const startAt = Math.min(Math.max(0, offset), duration);
+    const syncTime = audioCtx.currentTime;
+    startCtxTime = syncTime;
+
+    const keys = ["voice", "original", "music"];
+    for (const key of keys) {
+      const node = audioCtx.createBufferSource();
+      node.buffer = buffers[key];
+      if (node.playbackRate) node.playbackRate.value = speed;
+      node.connect(gains[key]);
+      if (key === "voice") {
+        node.onended = () => {
+          if (myGen !== gen || !playing || disposed) return;
+          stopNodes();
+          playing = false;
+          offset = duration;
+          ended = true;
+          fire("pause");
+          fire("ended");
+          audioCtx?.suspend?.().catch(() => {});
+        };
+      }
+      node.start(syncTime, startAt);
+      sources.push(node);
+    }
+  };
+
+  const play = () => {
+    if (disposed) return Promise.resolve();
+    if (playing) return Promise.resolve();
+    if (typeof AudioCtx() !== "function") {
+      return Promise.reject(Object.assign(new Error("AudioContext unavailable"), { name: "NotSupportedError" }));
+    }
+    if (offset >= duration - 0.01) offset = 0;
+    ended = false;
+    try {
+      ensureGraph();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    const myGen = ++gen;
+    const resuming = audioCtx.state !== "running" && typeof audioCtx.resume === "function"
+      ? Promise.resolve(audioCtx.resume())
+      : Promise.resolve();
+    return resuming.then(() => {
+      if (myGen !== gen || disposed) return;
+      playing = true;
+      startNodes(myGen);
+      fire("play");
+      fire("playing");
+    });
+  };
+
+  const pause = () => {
+    // Always bump generation even when !playing so an in-flight audioCtx.resume()
+    // promise from play() cannot start playback after Pause was clicked.
+    gen++;
+    if (!playing) {
+      if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
+      return;
+    }
+    offset = currentTime();
+    stopNodes();
+    playing = false;
+    fire("pause");
+    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
+  };
+
+  const seek = (t) => {
+    offset = Math.max(0, Math.min(duration, Number.isFinite(t) ? t : 0));
+    ended = false;
+    fire("seeking");
+    if (playing && audioCtx) {
+      const myGen = ++gen;
+      stopNodes();
+      if (offset >= duration) {
+        playing = false;
+        ended = true;
+        fire("seeked");
+        fire("pause");
+        fire("ended");
+        return;
+      }
+      startNodes(myGen);
+    }
+    fire("seeked");
+  };
+
+  player.dataset.stream = "1";
+  player.dataset.source = TOOL_ID;
+  Object.defineProperties(player, {
+    paused: { configurable: true, get: () => !playing },
+    ended: { configurable: true, get: () => ended },
+    currentTime: { configurable: true, get: () => currentTime(), set: (t) => seek(t) },
+    duration: { configurable: true, get: () => duration },
+    playbackRate: {
+      configurable: true,
+      get: () => speed,
+      set: (v) => {
+        const next = Number.isFinite(v) && v > 0 ? v : 1;
+        if (playing && audioCtx) {
+          offset = currentTime();
+          startCtxTime = audioCtx.currentTime;
+        }
+        speed = next;
+        for (const node of sources) {
+          if (node.playbackRate) node.playbackRate.value = next;
+        }
+        fire("ratechange");
+      },
+    },
+    play: { configurable: true, writable: true, value: play },
+    pause: { configurable: true, writable: true, value: pause },
+  });
+
+  ctx.cleanup?.(() => {
+    disposed = true;
+    gen++;
+    stopNodes();
+    playing = false;
+    audioCtx?.close?.().catch?.(() => {});
+    audioCtx = null;
+    buffers = null;
+    gains = null;
+    raw = null;
+  });
+
+  return {
+    select(nextMode) {
+      if (mode === nextMode) return;
+      mode = nextMode;
+      applyGains(false);
+    },
+    resume() {
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume?.().catch(() => {});
+      }
+    },
+    getStemChannels(id) {
+      if (disposed) return null;
+      if (buffers?.[id] && typeof buffers[id].getChannelData === "function") {
+        return {
+          left: buffers[id].getChannelData(0),
+          right: buffers[id].getChannelData(1),
+        };
+      }
+      if (raw?.[id]) {
+        return { left: raw[id][0], right: raw[id][1] };
+      }
+      return null;
+    },
+    ready() {
+      fire("loadedmetadata");
+    },
+  };
+}
+
+function runWorkerSeparation(ctx, { mixL, mixR, sampleRate, small }) {
+  const { signal } = ctx;
+  signal.throwIfAborted();
+  const origin = assetBase || globalThis.location?.origin || "";
+  const entry = origin + "/edit-video-runtime/music-worker.js" + build;
+  const worker = videoWorker(entry);
+  const jobId = 1;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      worker.onmessage = null;
+      worker.onerror = null;
+      try { worker.terminate(); } catch {}
+      fn(value);
+    };
+    const onAbort = () => {
+      try { worker.postMessage({ type: "cancel", id: jobId }); } catch {}
+      finish(reject, signal.reason || Object.assign(new Error("Cancelled"), { name: "AbortError", code: "cancelled" }));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    worker.onerror = (event) => {
+      event.preventDefault?.();
+      const err = Object.assign(new Error(event.message || "Could not run music separation."), {
+        stage: "worker",
+        code: "worker_failed",
+      });
+      finish(reject, err);
+    };
+
+    worker.onmessage = ({ data }) => {
+      if (!data || typeof data !== "object") return;
+      if (data.type === "progress") {
+        if (data.stage === "download") {
+          ctx.status(
+            data.downloading ? "Downloading music separation model…" : "Loading model…",
+            undefined,
+            data.downloading ? { received: data.received, total: data.total } : undefined,
+          );
+        } else if (data.stage === "session") {
+          ctx.status("Preparing separation model…");
+        } else if (data.stage === "separate") {
+          ctx.status("Separating voice from music…", data.fraction);
+        }
+        return;
+      }
+      if (data.id !== jobId) return;
+      if (data.type === "done") {
+        finish(resolve, data.result);
+      } else if (data.type === "error") {
+        const f = data.failure || {};
+        const err = Object.assign(new Error(f.message || "Music separation failed."), {
+          name: f.name || "Error",
+          code: f.code,
+          stage: f.stage,
+          status: f.status,
+        });
+        finish(reject, err);
+      }
+    };
+
+    const sendL = new Float32Array(mixL);
+    const sendR = new Float32Array(mixR);
+    worker.postMessage(
+      {
+        type: "separate",
+        id: jobId,
+        mixL: sendL,
+        mixR: sendR,
+        sampleRate,
+        small,
+      },
+      [sendL.buffer, sendR.buffer],
+    );
+  });
+}
+
+export async function runRemoveMusic(ctx, files) {
+  const file = files[0];
+  const small = isSmallDevice();
+  const maxSeconds = small ? MAX_SECONDS_SMALL : MAX_SECONDS_DESKTOP;
+  const maxMinutes = Math.round(maxSeconds / 60);
+
+  ctx.status("Reading audio…");
+  let decoded = await decodeStereoAudio(
+    file,
+    maxSeconds,
+    `Choose a recording under ${maxMinutes} minutes to separate on this device.`,
+    ctx.signal,
+  );
+  ctx.signal.throwIfAborted();
+  const { sampleRate } = decoded;
+
+  ctx.status("Loading model…");
+  let separated;
+  try {
+    separated = await runWorkerSeparation(ctx, {
+      mixL: decoded.mixL,
+      mixR: decoded.mixR,
+      sampleRate,
+      small,
+    });
+  } catch (error) {
+    if (!ctx.signal.aborted) {
+      reportError(error?.stage || "model_infer", error, { tool: TOOL_ID, model_id: "scnet", backend: "wasm" });
+      markReported(error);
+    }
+    throw error;
+  }
+  ctx.signal.throwIfAborted();
+
+  const { metrics } = separated;
+  const originalGain = stereoCompareGain(separated.voiceL, separated.voiceR, decoded.mixL, decoded.mixR, sampleRate);
+  ctx.measure?.("remove_music_results", 1, metrics.lowVoiceWarning ? 1 : 0);
+  firstValue(ctx.tool?.id || TOOL_ID, "first_preview", { model_id: "scnet", backend: "wasm" });
+
+  const report = outcome("audio_control", TOOL_ID);
+  let gone = false;
+  ctx.cleanup?.(() => { gone = true; });
+
+  // Build compact 120-bar waveform plots before releasing Float32Array references
+  // into the 3-bus AudioBuffer engine.
+  const plots = {
+    voice: waveform(stereoWaveformData(separated.voiceL, separated.voiceR), 120),
+    original: waveform(stereoWaveformData(decoded.mixL, decoded.mixR), 120),
+    music: waveform(stereoWaveformData(separated.musicL, separated.musicR), 120),
+  };
+
+  // 2. Active waveform + shared scrub transport backed by 3-bus Web Audio.
+  const player = el("audio");
+  player.playsInline = true;
+  const display = line(plots.voice);
+  const plot = el("div", "plot");
+  plot.append(display);
+
+  const engine = createThreeBusPlayer(ctx, player, {
+    voiceL: separated.voiceL,
+    voiceR: separated.voiceR,
+    origL: decoded.mixL,
+    origR: decoded.mixR,
+    musicL: separated.musicL,
+    musicR: separated.musicR,
+    sampleRate,
+    originalGain,
+  });
+  // Release top-level Float32Array references so AudioBuffers are the sole copy.
+  separated = null;
+  decoded = null;
+
+  const makeStem = (id, label, suffix) => {
+    const filename = outputName(file?.name, suffix + ".wav");
+    return {
+      id,
+      label,
+      filename,
+      plot: plots[id],
+      blob() {
+        const ch = engine.getStemChannels(id);
+        if (!ch) throw new Error("Audio buffer is no longer available.");
+        const wav = encodeStereoWav(ch.left, ch.right, sampleRate);
+        return new Blob([wav], { type: "audio/wav" });
+      },
+    };
+  };
+
+  const stems = {
+    voice: makeStem("voice", "Save voice WAV", "voice"),
+    original: makeStem("original", "Save original WAV", "original"),
+    music: makeStem("music", "Save music WAV", "music"),
+  };
+
+  let activeTab = "voice";
+
+  // 1. 3-way A/B/C toggle: Voice only (default) | Original | Music only.
+  const tabButtons = {
+    voice: button("Voice only", () => selectTab("voice")),
+    original: button("Original", () => selectTab("original")),
+    music: button("Music only", () => selectTab("music")),
+  };
+  tabButtons.voice.ariaPressed = "true";
+  tabButtons.original.ariaPressed = "false";
+  tabButtons.music.ariaPressed = "false";
+
+  const tabs = el("div", "rm-tabs");
+  tabs.setAttribute("role", "group");
+  tabs.setAttribute("aria-label", "Compare tracks");
+  tabs.append(tabButtons.voice, tabButtons.original, tabButtons.music);
+  bindGroupArrows(tabs);
+
+  const deck = transport(player, plot, {
+    onControl(action) {
+      if (action === "play") engine.resume();
+      report(action);
+    },
+  });
+  deck.querySelector(".round")?.setAttribute("data-focus-result", "");
+
+  // 3. Calm low-voice notice (aria-live="polite"), populated AFTER mounting in DOM
+  // so screen readers reliably announce it.
+  const warningText = metrics.lowVoiceWarning
+    ? "Little or no voice was found. Check Original or Music only before saving."
+    : "";
+  const notice = el("p", "rm-notice");
+  notice.setAttribute("aria-live", "polite");
+  deck.append(notice);
+
+  // 4. Visible 1-click Save voice WAV (primary) + Save music WAV (secondary).
+  const exportStem = (stem, eventName) => {
+    if (gone) return;
+    try {
+      const blob = stem.blob();
+      report(eventName);
+      save(blob, stem.filename);
+    } catch (error) {
+      reportError("output", error, { tool: TOOL_ID });
+      throw markReported(error);
+    }
+  };
+
+  const voiceSaveKey = actionKey(stems.voice.label, { primary: true });
+  voiceSaveKey.title = stems.voice.filename;
+  voiceSaveKey.addEventListener("click", () => exportStem(stems.voice, "save_voice"));
+
+  const musicSaveKey = actionKey(stems.music.label, { primary: false });
+  musicSaveKey.title = stems.music.filename;
+  musicSaveKey.addEventListener("click", () => exportStem(stems.music, "save_music"));
+
+  const keys = el("div", "transport td-keys");
+  keys.append(voiceSaveKey, musicSaveKey);
+
+  // 5. More options: next-step handoff (Transcribe / Identify speakers) + stats.
+  const openNextTool = (targetTool) => {
+    if (gone || typeof ctx.openLocal !== "function") return;
+    const stem = activeTab === "music" ? stems.music : stems.voice;
+    try {
+      const blob = stem.blob();
+      const wavFile = new File([blob], stem.filename, { type: "audio/wav" });
+      report(targetTool.replaceAll("-", "_") + "_" + stem.id);
+      ctx.openLocal(targetTool, wavFile);
+    } catch (error) {
+      reportError("output", error, { tool: TOOL_ID });
+      throw markReported(error);
+    }
+  };
+
+  const statsText = metrics.musicRemovedDb >= 0.5
+    ? `Music reduced by ${metrics.musicRemovedDb} dB · 44.1 kHz stereo`
+    : "Music reduced · 44.1 kHz stereo";
+  const statsLine = el("p", "rm-stats", statsText);
+
+  const moreBody = el("div", "rm-more-body");
+  if (typeof ctx.openLocal === "function") {
+    moreBody.append(
+      line(
+        button("Transcribe", () => openNextTool("transcribe")),
+        button("Identify speakers", () => openNextTool("identify-speakers")),
+      ),
+    );
+  }
+  moreBody.append(statsLine);
+
+  const more = el("details", "more");
+  more.ontoggle = () => { if (more.open) report("more_opened"); };
+  more.append(el("summary", "", "More options"), moreBody);
+
+  function selectTab(next) {
+    if (activeTab === next) return;
+    activeTab = next;
+    report("compare_" + next);
+    tabButtons.voice.ariaPressed = String(next === "voice");
+    tabButtons.original.ariaPressed = String(next === "original");
+    tabButtons.music.ariaPressed = String(next === "music");
+
+    display.replaceChildren(stems[next].plot);
+    voiceSaveKey.dataset.key = next === "music" ? "secondary" : "primary";
+    musicSaveKey.dataset.key = next === "music" ? "primary" : "secondary";
+
+    engine.select(next);
+  }
+
+  ctx.show(tabs, deck, keys, more);
+  engine.ready();
+
+  if (warningText) {
+    const announce = () => {
+      if (!gone) notice.textContent = warningText;
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(announce);
+    else queueMicrotask(announce);
+  }
+}

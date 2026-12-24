@@ -12,9 +12,9 @@
 // debug is typed Boolean in PostHog and can also arrive as text, so compare its text form.
 export const NOT_DEBUG_SQL = "ifNull(toString(properties.debug), '') != 'true'";
 
-// Signed-in ChatGPT QA reached production analytics without an audit marker. Windows
-// come from docs/voice-verification.md and use half-open UTC seconds, like
-// scripts/analytics/voice.mjs. Historical only: do not add windows for new QA runs.
+// Signed-in ChatGPT QA reached production analytics without an audit marker. The windows
+// come from the December 14, 2026 voice audit, kept in Git history, and use half-open UTC
+// seconds, like scripts/analytics/voice.mjs. Historical only: do not add windows for new QA runs.
 // scripts/analytics/voice-dashboard.mjs can still add a one-off window with --qa-window FROM/TO.
 export const QA_WINDOWS = Object.freeze([
   ["2026-12-14T20:13:00Z", "2026-12-14T20:14:30Z", "blocked panel"],
@@ -82,8 +82,7 @@ export function adoptionFilters({ qaWindows = [] } = {}) {
 export const ADOPTION_FILTERS = Object.freeze(adoptionFilters().map(Object.freeze));
 
 // Why a chart is parked (kept in code, off the dashboards; scripts/posthog-publish.mjs).
-// Checked with posthog-publish --check and an event count on 2026-12-18.
-export const PARKED_DETAILED = "Detailed (opt-in) events only, and no opted-in production report arrived in the 30 days to 2026-12-18. Restore when opted-in traffic exists.";
+export const PARKED_DETAILED = "Detailed (opt-in) events only. Restore when posthog-publish --check shows data.";
 export const park = (def, reason) => ({ ...def, parked: reason });
 
 // The same rule for rows already exported, for offline reports that read files.

@@ -1,8 +1,8 @@
 // loop:fix on hill-climb score targets: no repro, repeated noisy scores, a target score judged by
 // noise rather than its regression budget, and measurement files a fix may not touch.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -19,6 +19,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "loop-fix-targets-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);
@@ -64,9 +65,11 @@ function fakeDeps({ panel = "97000", edit, timing = { base: [5], head: [5] }, ti
       if (command.startsWith("npm run check:fast")) return { status: 0 };
       const commit = git(cwd, "rev-parse", "HEAD");
       const rec = fields => score({ git: { commit, dirty: false }, ...fields });
+      // These scores are about the throwaway repo, so appendScores need not ask git about this checkout.
+      const out = { dir: join(cwd, "dist/scores"), guard: records => ({ records, moved: false }) };
       if (DEFAULT_SCORES.includes(command)) {
         appendScores([rec({ check: "discovery", tool: "voice", metric: command.includes("--holdout") ? "holdout_top1_rate" : "top1_rate",
-          value: 0.8, unit: "ratio", better: "higher" })], { dir: join(cwd, "dist/scores") });
+          value: 0.8, unit: "ratio", better: "higher" })], out);
         return { status: 0 };
       }
       if (command === BYTES) {
@@ -75,7 +78,7 @@ function fakeDeps({ panel = "97000", edit, timing = { base: [5], head: [5] }, ti
         appendScores([
           rec({ check: "mcp-perf", tool: null, metric: "server.mcp.resources_read.gzip_bytes", value: Number(readFileSync(join(cwd, "panel.txt"), "utf8")), unit: "bytes", better: "lower" }),
           rec({ check: "mcp-perf", tool: null, metric: "server.mcp.resources_read.cold_ms", value: ms, unit: "ms", better: "lower" }),
-        ], { dir: join(cwd, "dist/scores") });
+        ], out);
         return { status: bytesExit[side] ?? 0 };
       }
       return { status: 127 };
@@ -154,7 +157,7 @@ test("no-op control: a comment-only change on a noisy machine comes out REVERT, 
 });
 
 test("a fix that edits the measurement (queries, references, fixtures, scoring) is refused", () => {
-  for (const p of ["tests/queries/", "tests/discovery-bench.mjs", "scripts/bench/references/", "scripts/bench/tasks/", "scripts/bench/text-quality.mjs", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs"])
+  for (const p of ["tests/queries/", "tests/discovery-bench.mjs", "scripts/bench/references/", "scripts/bench/tasks/", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs"])
     assert.ok(MEASURE_PATHS.includes(p) && GATE_PATHS.includes(p), p);
   assert.ok(GATE_PATHS.includes("scripts/bench/browser.mjs"), "it holds the scoring dispatch");
   assert.ok(!GATE_PATHS.includes("scripts/bench/models.mjs"), "model adapters stay editable");
@@ -183,8 +186,8 @@ test("target and repeat options parse and validate", () => {
   assert.equal(o.target, TARGET);
   assert.equal(o.stepTimeoutMin, 45);
   assert.throws(() => parseArgs(["x", "--repeat", "0"]), /repeat must be a positive number/);
-  assert.deepEqual(splitTarget("bench.spreadsheet/cell_f1.dense"), ["bench.spreadsheet", "cell_f1.dense"]);
-  assert.throws(() => splitTarget("cell_f1.dense"), /--target must be/);
+  assert.deepEqual(splitTarget("bench.cutout-hard/boundary_f.hair"), ["bench.cutout-hard", "boundary_f.hair"]);
+  assert.throws(() => splitTarget("boundary_f.hair"), /--target must be/);
   assert.throws(() => run(setup(), fakeDeps(), { repeat: 12 }), /--repeat must be a whole number from 1 to 9/);
   assert.throws(() => run(setup(), fakeDeps(), { target: "nope" }), /--target must be/);
   // Rows need the target on both sides.
@@ -213,22 +216,22 @@ test("no-op control: timings that drift the better way once a side are not evide
   // Seen on the shared Mac: a comment-only change, one mcp-perf run a side, 96 timings "improved"
   // past their 10% budget and none regressed in one draw. That must not be a KEEP.
   const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
-  // Use a change beyond the measured 96% MCP timing allowance.
-  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10], head: [0.2] } }));
+  // Two and a half times as fast: past the 96% allowance for MCP timings.
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10], head: [4] } }));
   assert.equal(r.compare.counts.improved, 1, "compare sees the drift");
   assert.equal(r.compare.counts.regressed, 0);
   assert.equal(r.verdict, "revert");
   assert.equal(r.step, "improvement");
   assert.match(r.reason, /timings measured once a side do not count/);
   // Repeated, a timing move the better way does count when it clears budget and spread.
-  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [0.2, 0.2, 0.21] } }), { repeat: 3 });
+  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [4, 4, 4.1] } }), { repeat: 3 });
   assert.equal(kept.verdict, "keep", kept.reason);
   assert.deepEqual(kept.evidence, [kept.compare.rows.find(x => x.status === "improved").key]);
 });
 
 test("with --target, only the target's own move is evidence", () => {
   const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
-  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [0.2, 0.2, 0.21] } }), { repeat: 3, target: TARGET });
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [4, 4, 4.1] } }), { repeat: 3, target: TARGET });
   assert.equal(r.compare.counts.improved, 1, "a timing improved");
   assert.equal(r.verdict, "revert", "but it is not the target");
   assert.equal(r.step, "improvement");

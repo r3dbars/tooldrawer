@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { cutoutHoles, fillHoles, secondInput, secondMask } from "../src/tools/cutout-holes.js";
 import { cutoutScript, secondGuard } from "../src/tools/inference.js";
@@ -159,7 +160,7 @@ test("manifest pins IS-Net, its compact copy and the decoded hash", () => {
 
 // The real compact file, when this machine has it (dist/qa-models or KOKORO_COMPACT_DIR).
 const compactFile = lock["IS-Net"].files["onnx/model.onnx"].compact;
-const localPath = [process.env.KOKORO_COMPACT_DIR, new URL("../dist/qa-models", import.meta.url).pathname]
+const localPath = [process.env.KOKORO_COMPACT_DIR, fileURLToPath(new URL("../dist/qa-models", import.meta.url))]
   .filter(Boolean).map(d => d + "/" + compactFile.sha256 + ".bin").find(existsSync);
 test("the IS-Net compact file matches the manifest and decodes to the pinned graph", {
   skip: !localPath && !process.env.REQUIRE_COMPACT && "compact file not on this machine (npm run models -- --cache)",
@@ -395,7 +396,7 @@ test("the row-step encoder writes a compact file the shipped decoder rebuilds", 
   const dir = mkdtempSync(tmpdir() + "/td-tdk-");
   try {
     writeFileSync(dir + "/m.onnx", model);
-    const report = JSON.parse(execFileSync(process.execPath, [new URL("../scripts/compress/tdk-rows.mjs", import.meta.url).pathname, dir + "/m.onnx", dir + "/m.tdk", "8"]));
+    const report = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("../scripts/compress/tdk-rows.mjs", import.meta.url)), dir + "/m.onnx", dir + "/m.tdk", "8"]));
     assert.equal(report.tensors, 1, "only the weight tensor is coded");
     const decoded = Buffer.from(await decodeKokoroCompact(new Uint8Array(readFileSync(dir + "/m.tdk"))));
     assert.equal(decoded.length, model.length);

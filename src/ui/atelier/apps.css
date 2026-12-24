@@ -1,4 +1,4 @@
-/* Standalone tool pages only. Keep the panel layout and touch targets from the app. */
+/* Tool pages and the chat panel. The build renames .standalone to .td-theme for chat. Keep the panel layout and touch targets from the app. */
 @media screen {
   html[data-theme="light"] body.standalone {
     color-scheme: light;
@@ -8,22 +8,25 @@
   }
   html body.standalone {
     color-scheme: light dark;
-    --card: light-dark(#fff, #0b0b0c);
-    --field: light-dark(#fafafa, #18181a);
-    --card-2: light-dark(#f6f6f7, #1c1c1e);
+    --card: light-dark(#fff, #050506);
+    --field: light-dark(#fafafa, #0f1014);
+    --card-2: light-dark(#f6f6f7, #191a20);
     --well: light-dark(#ededf0, #2a2a2e);
     --line: light-dark(#e5e5e8, #323235);
     --line-strong: light-dark(#cdcdcf, #49494d);
     --hover: light-dark(#29292c0d, #ffffff10);
-    --text: light-dark(#29292c, #eeeef0);
+    --text: light-dark(#29292c, #f7f7f8);
     --soft: light-dark(#48484c, #d0d0d3);
-    --mute: light-dark(#6b6b72, #aaaab1);
+    --mute: light-dark(#6b6b72, #b2b4c1);
     --dim: light-dark(#707074, #a1a1a6);
     --action-hover: light-dark(#424246, #d6d6da);
     --signal-ink: light-dark(#a8380c, #ffab88);
     --led: light-dark(#1f9d55, #7fd49a);
     --page-width: 832px;
-    --control-radius: 10px;
+    --control-radius: 12px;
+    --drawer-lip: #ff5428;
+    --drawer-focus: light-dark(#1b22c4, #a9b9ff);
+    font-optical-sizing: auto;
     color: var(--text);
     background: var(--card);
     -webkit-font-smoothing: antialiased;
@@ -33,9 +36,6 @@
     --purple-ink: var(--text);
     --purple-tint: var(--card-2);
     --on-purple: var(--card);
-    --obsidian: var(--field);
-    --graphite: var(--card);
-    --slate: var(--card-2);
     /* These also occur in comma-separated lists with focus and selection rings. */
     --raise: 0 0 transparent;
     --inset: inset 0 0 transparent;
@@ -71,14 +71,14 @@
   }
   .standalone .intro :is(h1, h2) {
     font-size: clamp(17px, 4vw, 20px);
-    font-weight: 550;
-    letter-spacing: -0.025em;
+    font-weight: 560;
+    letter-spacing: -0.042em;
     line-height: 1.25;
   }
   .standalone .intro p {
     font-size: 14px;
     line-height: 1.5;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
   }
   .standalone .switcher {
     color: var(--text);
@@ -87,15 +87,23 @@
     filter: var(--glyph);
     transform: none;
   }
+  /* The drawer is part of the switch button, including in narrow hosts. */
   .standalone .sw-chev {
-    background: transparent;
-    color: var(--mute);
     width: 20px;
     height: 20px;
+    padding: 0;
+    border-radius: 0;
+    color: white;
+    transition: none;
   }
-  .standalone .switcher:hover .sw-chev {
-    background: var(--well);
-    color: var(--text);
+  .standalone .switcher[aria-expanded="true"] .sw-chev { transform: none }
+  .standalone .switcher[aria-expanded="true"] .sw-chev > path {
+    transform-origin: 12px 14px;
+    transform: rotate(180deg);
+  }
+  @media (forced-colors: active) {
+    .standalone .sw-tray { display: none }
+    .standalone .sw-chev { color: ButtonText }
   }
   .standalone .kbd {
     background: var(--card-2);
@@ -123,7 +131,7 @@
     width: 19px;
   }
 
-  /* Keep select arrows and input sizes, including the 16px mobile editing size. */
+  /* Keep input sizes, including the 16px mobile editing size. */
   .standalone
     :is(
       .studio-btn,
@@ -135,7 +143,7 @@
       .script-sheet,
       .voice-row,
       .tx-deck),
-  .standalone .studio :is(input[type="text"], input[type="search"], textarea, select),
+  .standalone .studio :is(input[type="text"], input[type="search"], textarea),
   .standalone .tx #tx-editor {
     border-radius: var(--control-radius);
   }
@@ -150,12 +158,11 @@
   .standalone .studio .pick {
     border-width: 1px;
     border-radius: 14px;
-    background-image: none;
   }
   .standalone .studio .pick strong {
     font-size: 14px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
+    font-weight: 560;
+    letter-spacing: -0.015em;
   }
   .standalone .add-btn,
   .standalone .studio .pick strong,
@@ -167,8 +174,8 @@
   }
   .standalone #topbar .add-btn {
     padding-inline: 14px;
-    background: #29292c;
-    color: #f3c443;
+    background: #191a20;
+    color: #a9b9ff;
     font-weight: 580;
     border: 0;
   }
@@ -186,6 +193,24 @@
   .standalone .studio .studio-btn:not(.primary, [aria-pressed="true"]):hover:enabled,
   .standalone .chip:not([aria-pressed="true"]):hover:enabled {
     background-color: var(--well);
+  }
+  /* Expose the orange edge inside the face. Keep the hit box and focus ring still. */
+  @media (forced-colors: none) {
+    .standalone :is(.switcher, .studio .pick, .studio .studio-btn):focus-visible {
+      outline: 2px solid var(--drawer-focus);
+      outline-offset: 2px;
+    }
+    .standalone .studio .pick:enabled:focus-visible strong,
+    .standalone .studio .studio-btn[aria-pressed="true"]:enabled:not([aria-disabled="true"]),
+    .standalone .dr-list .dr-item[aria-current="true"] {
+      box-shadow: inset 0 -3px var(--drawer-lip), inset 0 0 0 1px var(--line-strong);
+    }
+    @media (hover: hover) {
+      .standalone .studio .pick:enabled:not(:active, [aria-disabled="true"]):hover strong,
+      .standalone .studio .studio-btn.primary:enabled:not(:active, [aria-disabled="true"]):hover {
+        box-shadow: inset 0 -3px var(--drawer-lip);
+      }
+    }
   }
   .standalone .dropzone {
     background: color-mix(in srgb, var(--card) 94%, transparent);
@@ -226,13 +251,13 @@
     border-radius: var(--control-radius);
   }
 
-  .standalone .studio :is(input:not([type="range"]), textarea, select) {
+  .standalone .studio :is(input:not([type="range"]), textarea) {
     border-color: var(--line-strong);
   }
   .standalone .rail[aria-label="Preview background"] > span {
     flex-basis: 100%;
   }
-  .standalone .studio :is(input, textarea, select):focus-visible {
+  .standalone .studio :is(input, textarea):focus-visible {
     outline: 2px solid var(--text);
     outline-offset: 1px;
   }
@@ -279,7 +304,7 @@
     font-weight: 550;
     letter-spacing: -0.02em;
   }
-  .standalone #tool-guide :is(summary, summary h2, h3, nav a) {
+  .standalone #tool-guide :is(summary, h3, nav a) {
     font-size: 14px;
     font-weight: 500;
   }
@@ -296,10 +321,6 @@
   .standalone .js-notice a:hover {
     color: var(--text);
     text-decoration-color: currentColor;
-  }
-  .standalone #tool-guide nav a:hover {
-    background: var(--card-2);
-    border-color: var(--line-strong);
   }
   .standalone :is(.topbar, .intro, #standaloneBar, #tool-guide, .js-notice) :focus-visible {
     outline-color: var(--text);

@@ -8,11 +8,9 @@
 // values a person could have typed.
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { hostedMcpOmits } from "../../src/edition.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-import { eventSchema, validEvent } from "../../src/worker/observability.js";
+import { eventSchema, validEvent } from "../../src/worker/event-schema.js";
 import { appendScores, gitState, score } from "../loop/contracts.mjs";
-import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 
 export const CHECK = "telemetry-coverage";
 export const MATRIX_VERSION = 3;
@@ -35,7 +33,7 @@ export const WEB_ITEMS = ["valid", "tool_opened", "run_started", "capability", "
 export const MODEL_ITEMS = ["model_load", "load", "backend", "model_rev", "model_variant", "runtime", "run_backend"];
 // A run ending names where it ran, cold or on a prepared worker: a backend the page could name
 // (`other` is a gap) or `none` for a run with no model load that computed nothing.
-export const COMPUTE_BACKENDS = ["javascript", "webgpu", "wasm", "webgl"];
+export const COMPUTE_BACKENDS = ["javascript", "webgpu", "wasm"];
 // Required items for one CLI command run with TOOLDRAWER_DIAGNOSTICS=1.
 // `cohort`: CPU architecture, Node major, OS major and the random process ID that group rows.
 export const CLI_ITEMS = ["reported", "valid", "accepted", "command", "outcome", "durations", "delivery", "cohort",
@@ -46,7 +44,6 @@ export const CLI_ITEMS = ["reported", "valid", "accepted", "command", "outcome",
 export const IDENTITY = ["model_rev", "model_variant", "runtime"];
 
 export const liveTools = () => TOOLS_CATALOG.filter(t => t.status === "live");
-export const cardTools = () => liveTools().filter(t => !hostedMcpOmits.includes(t.id));
 export const usesModel = tool => !tool.noModel;
 
 // `--tools a,b` or TD_COVERAGE_TOOLS. Unknown ids are an error, not a silent skip.

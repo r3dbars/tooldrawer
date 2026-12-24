@@ -1,0 +1,12 @@
+[
+  "diarize ./podcast/duo_ep7.mp3 locally, show who spoke when, no upload",
+  "speaker identification timeline for ./calls/demo_call.wav, offline, free",
+  "user needs speaker turns separated in ./interviews/founder.m4a, private",
+  "identify each speaker in a 4-person meeting recording, browser tool, no account",
+  "who is talking at what timestamp in ./audio/panel.wav, export speaker segments",
+  "speker diarization for my interview recording with talk time stats",
+  "separate speaker turns and count speakers in ./rec/standup.mp3 on device",
+  "detect speaker changes in a two-host podcast wav without sending audio to a server",
+  "user has ./research/patient_interview.wav and wants speaker labels only, locally",
+  "tell speakers apart in ./meetings/retro.m4a and show speaking time per person"
+]

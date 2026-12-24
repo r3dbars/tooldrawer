@@ -16,7 +16,7 @@ We are building the tools, interfaces and distribution now — even when the sma
 ### 1. Free Local (On-Device)
 - **Always free, no account, no subscription.**
 - **100% on-device.** Files stay on the person's phone or computer; zero server GPU cost.
-- **Best model that fits in RAM.** Each tool ships the strongest license-clean open-weight model that runs reliably inside real browser and mobile memory limits (for example, 4-stem HTDemucs on desktop and 2-stem Open-Unmix on phones for Split Any Song).
+- **Best model that fits in RAM.** Each tool ships the strongest license-clean open-weight model that runs reliably inside real browser and mobile memory limits (for example, Image Upscaler runs a larger model on the website than in a chat panel or the CLI).
 - **Automatic upgrades.** Whenever a smaller, sharper open-weight model drops and passes our quality and device RAM checks, the free tool upgrades automatically.
 
 ### 2. ToolDrawer Pro (Coming Soon — Hosted GPUs)

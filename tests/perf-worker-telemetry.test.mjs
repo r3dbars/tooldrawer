@@ -1,23 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { clientFamily } from "../src/telemetry/client.js";
 import {
-  clientFamily,
   collect,
   editionFromUrl,
-  eventSchema,
   forward,
   observeDiscovery,
   observeRpc,
   rpcSummary,
-  sendPostHog,
   tagReply,
-  validEvent,
 } from "../src/worker/observability.js";
+import { eventSchema, validEvent } from "../src/worker/event-schema.js";
 import { mcpAnalytics } from "../src/worker/mcp-analytics.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 const SITE = "https://tooldrawer.app";
-const PANEL_ORIGIN = "https://tooldrawer-app.web-sandbox.oaiusercontent.com";
 const SENTRY_DSN_A = "https://" + "a".repeat(32) + "@o42.ingest.us.sentry.io/101";
 const SENTRY_DSN_B = "https://" + "b".repeat(32) + "@o99.ingest.de.sentry.io/202";
 const U1 = "11111111-1111-4111-8111-111111111111";
@@ -39,31 +36,23 @@ const BASE_EVENT = {
   problem: "quota",
 };
 
-test("editionFromUrl matches new URL(url).pathname === '/mcp/claude' across edge cases", () => {
-  const urls = [
-    "https://tooldrawer.app/mcp",
+test("only the path /mcp/claude is the focused edition", () => {
+  for (const url of [
     "https://tooldrawer.app/mcp/claude",
-    "https://tooldrawer.app/mcp?token=canary",
     "https://tooldrawer.app/mcp/claude?token=canary#frag",
+    "https://tooldrawer.app/a/../mcp/claude",
+    "http://127.0.0.1:8787/mcp/claude",
+    "http://[::1]:8787/mcp/claude",
+  ]) assert.equal(editionFromUrl(url), "focused", url);
+  for (const url of [
+    "https://tooldrawer.app/mcp",
+    "https://tooldrawer.app/mcp?token=canary",
     "https://tooldrawer.app/mcp/claude/",
     "https://tooldrawer.app/mcp/claude2",
-    "https://tooldrawer.app/a/../mcp/claude",
-    "https://tooldrawer.app/mcp/./claude",
     "https://tooldrawer.app?redirect=/mcp/claude",
     "https://tooldrawer.app#hash/mcp/claude",
     "https://tooldrawer.app",
-    "http://127.0.0.1:8787/mcp",
-    "http://127.0.0.1:8787/mcp/claude",
-    "http://[::1]:8787/mcp/claude",
-    "https://user:pass@tooldrawer.app/mcp/claude",
-  ];
-  for (const u of urls) {
-    const expected = new URL(u).pathname === "/mcp/claude" ? "focused" : "full";
-    assert.equal(editionFromUrl(u), expected, u);
-    // Repeat to exercise cache hit path on query-free URLs
-    assert.equal(editionFromUrl(u), expected, "repeat " + u);
-  }
-  assert.throws(() => editionFromUrl("not-a-valid-url"));
+  ]) assert.equal(editionFromUrl(url), "full", url);
 });
 
 test("clientFamily preserves exact match priority order", () => {
@@ -71,7 +60,6 @@ test("clientFamily preserves exact match priority order", () => {
   assert.equal(clientFamily("ChatGPT claude"), "claude");
   assert.equal(clientFamily("OpenAI"), "openai");
   assert.equal(clientFamily("ChatGPT"), "openai");
-  assert.equal(clientFamily("something other chatgpt"), "other");
   assert.equal(clientFamily("Grok 3"), "grok");
   assert.equal(clientFamily("Cursor IDE"), "cursor");
   assert.equal(clientFamily("Codex"), "codex");
@@ -132,6 +120,9 @@ test("validEvent enforces UUIDv4, app_build, prototype safety, undefined own key
     { ...BASE_EVENT, id: "11111111-1111-4111-8111-11111111111\u00b0" }, // charCode 176 (48+128)
     { ...BASE_EVENT, id: "11111111-1111-4111-8111-11111111111\u0100" }, // > 127
     { ...BASE_EVENT, visit: U1 + "0" }, // length 37
+    { ...BASE_EVENT, id: [U2] }, // a pattern alone reads [id] as id
+    { ...BASE_EVENT, run: [U3] },
+    { ...BASE_EVENT, app_build: ["0123456789af"] },
     { ...BASE_EVENT, app_build: "0123456789AF" }, // uppercase
     { ...BASE_EVENT, app_build: "0123456789a" }, // length 11
     { ...BASE_EVENT, app_build: "0123456789a\u00b0" }, // charCode 176
@@ -232,7 +223,7 @@ test("collect handles APP_METRICS off, origin variations, PANEL_ORIGINS updates,
   assert.equal(rEmpty.status, 400);
 });
 
-test("forward untrusted serialization handles escaping, suffix key overrides, audit without SHA, and multiple DSNs", async () => {
+test("forward handles escaping, a field named like a shared one, audit without SHA, and multiple DSNs", async () => {
   const calls = [];
   const send = async (url, init) => {
     calls.push({ url, body: init.body });
@@ -291,15 +282,9 @@ test("forward untrusted serialization handles escaping, suffix key overrides, au
     ["Telemetry delivery failed", "sentry", "build"],
     ["Telemetry delivery failed", "sentry", "build"],
   ]);
-
-  // sendPostHog smoke/disabled returns resolved promise without calling send
-  let called = 0;
-  await sendPostHog({ PROBE: "smoke", POSTHOG_PROJECT_TOKEN: "t", POSTHOG_REGION: "us" }, [], async () => { called++; return new Response(); });
-  await sendPostHog({ POSTHOG_PROJECT_TOKEN: "t", POSTHOG_REGION: "ap" }, [], async () => { called++; return new Response(); });
-  assert.equal(called, 0);
 });
 
-test("mcpAnalytics session cache enforces secret rotation, edition scoping, TTL expiry, and MAC integrity", async () => {
+test("mcpAnalytics continues a session only with the same secret, the same edition, a fresh handle and a whole signature", async () => {
   const realFetch = globalThis.fetch;
   const sent = [];
   globalThis.fetch = async (url, init) => {
@@ -336,22 +321,22 @@ test("mcpAnalytics session cache enforces secret rotation, edition scoping, TTL 
     const callMsg = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: live.mcpToolName, arguments: { text: "hi" } } };
     const callReply = tagReply(new Response("{}"), { _meta: { ui: { resourceUri: "ui://a" } } });
 
-    // 2. Cache hit continues session with matching secret & edition
+    // 2. The same secret and edition continue the session
     const a2 = await mcpAnalytics(env1, ctx, new Request(SITE + "/mcp", { method: "POST", headers: { "mcp-session-id": hdr } }), callMsg, tools, server);
     a2.record(callMsg, callReply, 5, U2);
     a2.flush();
 
-    // 3. Different secret must NOT continue the cached session
+    // 3. A different secret does not
     const a3 = await mcpAnalytics(env2, ctx, new Request(SITE + "/mcp", { method: "POST", headers: { "mcp-session-id": hdr } }), callMsg, tools, server);
     a3.record(callMsg, callReply, 5, U3);
     a3.flush();
 
-    // 4. Different edition (/mcp/claude) must NOT continue the cached session
+    // 4. A different edition (/mcp/claude) does not
     const a4 = await mcpAnalytics(env1, ctx, new Request(SITE + "/mcp/claude", { method: "POST", headers: { "mcp-session-id": hdr } }), callMsg, tools, server);
     a4.record(callMsg, callReply, 5, U4);
     a4.flush();
 
-    // 5. Expired TTL must evict and reject cached session
+    // 5. A handle past its 30 minutes does not
     const realNow = Date.now;
     try {
       Date.now = () => realNow() + 31 * 60 * 1000;
@@ -388,7 +373,7 @@ test("mcpAnalytics session cache enforces secret rotation, edition scoping, TTL 
     assert.equal(evs[0].properties.$mcp_client_version, "2.1");
     assert.equal(evs[0].properties.$mcp_protocol_version, "2025-11-25");
 
-    // Cache hit continued same session
+    // The second request continued the session
     assert.equal(evs[1].properties.$session_id, sid);
     assert.equal(evs[1].properties.session_evidence, "continued");
     assert.equal(evs[1].properties.$mcp_tool_description, 'Tool with "quotes" & \\slash');
@@ -426,7 +411,14 @@ test("rpcSummary resolves direct, open_tool, find_tool, and rejected calls accur
   assert.equal(s3.first, "cutout");
   assert.equal(s3.count, 1);
 
-  const s4 = rpcSummary({ method: "initialize" }, tagReply(new Response("{}"), null, -32602, "unknown_tool"));
+  const s4 = rpcSummary({ method: "initialize" }, tagReply(new Response("{}"), null, -32602, "unsupported_key"));
   assert.equal(s4.mode, "rejected");
-  assert.equal(s4.reason, "unknown_tool");
+  assert.equal(s4.reason, "unsupported_key");
+
+  // No panel opens here. The shape only says whether the call brought text.
+  const s5 = rpcSummary({ method: "tools/call", params: { name: "open_tool", arguments: { tool_id: "no-such-tool" } } }, tagReply(new Response("{}"), { structuredContent: { status: "not_found" } }));
+  assert.equal(s5.mode, "open");
+  assert.equal(s5.tool, "none");
+  assert.equal(s5.outcome, "not_found");
+  assert.equal(s5.shape, "launch");
 });

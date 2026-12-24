@@ -1,9 +1,6 @@
-// Reframe Video from a terminal or an agent. The website's own reframer runs in
-// the installed Google Chrome, with no window and an empty temporary profile.
-// The video goes from the disk into that page and back. Nothing else is
-// reachable from the page, so it cannot leave this computer.
+// Prefer local FFmpeg and ONNX. Keep the isolated Chrome runtime as an alternative.
 import { rmSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, stat, readFile, readdir, readlink, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -481,14 +478,67 @@ export async function reframeVideo({
   // The last chance when something else ends this process. Playwright, which starts
   // listening later, stops Chrome in the same moment, so this may leave a little.
   const leave = () => { try { if (home) rmSync(home.dir, REMOVE); } catch { /* The next run sweeps. */ } };
-  const canRender = !parts.chromium && !analyzeOnly && !analysisIn && !analysisOut && !cleanOverrides.length && mode !== "split";
+  const canRender = !parts.chromium && (needsAnalysis || (!analyzeOnly && !analysisIn && !analysisOut && !cleanOverrides.length));
   const render = async () => {
-    const { localVideo } = await import("../core/local-video.mjs");
-    return localVideo({ tool: "reframe-video", size, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
+    const { localVideo, scratchDirectory } = await import("../core/local-video.mjs");
+    const options = { signal: stop.signal, overwrite, offline, tell };
+    if (!needsAnalysis) {
+      const result = await localVideo({ tool: "reframe-video", size, inputPath: absInput, outPath, ...options });
+      delete result.speakerChecked;
+      return result;
+    }
+    const { inspectVideo, trackSpeakers, renderPlan } = await import("../core/native-reframe.mjs");
+    const media = await inspectVideo(absInput, stop.signal);
+    const analysis = cachedAnalysis ?? await trackSpeakers(absInput, media.video, options);
+    if (analysis.width !== media.video.width || analysis.height !== media.video.height ||
+        Math.abs(analysis.duration - media.video.duration) > 0.15) throw inputError("The analysis does not match this video.");
+    if (!cachedAnalysis && useAnalysisCache && validateAnalysisObject(analysis)) {
+      cacheMeta ??= await computeAnalysisKey(absInput, parts.origins);
+      await writeCachedAnalysis(cacheMeta.key, encodeCacheEnvelope(analysis, cacheMeta));
+    }
+    try {
+      planned ??= planForAgent(analysis, { mode, size, autoSplit, overrides: cleanOverrides });
+    } catch (err) {
+      if (err?.code === "invalid_input") throw inputError(err.message, OVERRIDE_HINT);
+      throw err;
+    }
+    const facts = checkReframeFacts({
+      analyzedOnly: analyzeOnly, originalWidth: analysis.width, originalHeight: analysis.height,
+      width: planned.analysis.out.w, height: planned.analysis.out.h, durationSec: analysis.duration,
+      ...planned.summary, scenes: planned.scenes, doubtful: analysis.doubtful,
+      ...(speakerCheckFailed(analysis) && { speakerChecked: false, speakerCheckedTo: analysis.speakerCheckedTo }),
+    }, { analyzeOnly, needsAnalysis, overrides: cleanOverrides });
+    noteFallbacks(facts.fallbacks);
+    const dir = analyzeOnly ? null : await scratchDirectory(outPath);
+    try {
+      let saved, analysisPath;
+      const output = dir && join(dir, "vertical.mp4");
+      if (dir) await renderPlan(absInput, output, media, planned.plan, options);
+      const save = async () => {
+        saved = await saveMp4(output, outPath, { expectedBytes: (await stat(output)).size, overwrite,
+          inputPaths: [absInput], signal: stop.signal });
+      };
+      if (analysisOutPath) analysisPath = await writeExternalAnalysis(analysisOutPath, analysis, source, {
+        overwrite, inputPaths: [absInput, ...(outPath ? [outPath] : [])], signal: stop.signal, beforeCommit: dir ? save : undefined,
+      });
+      else if (dir) await save();
+      tell({ stage: "done", message: analyzeOnly ? "Scene plan ready" : "Vertical video saved", progress: 1 });
+      return { tool: "reframe-video", engine: "ffmpeg", inputPath: absInput, ...facts, ...saved,
+        analysisCached: !!cachedAnalysis, ...(analysisPath && { analysisPath }) };
+    } finally {
+      if (dir) await rm(dir, REMOVE);
+    }
   };
   let opening = true;
   try {
-    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
+    if (canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "chrome") {
+      opening = false;
+      if (process.env.TOOLDRAWER_VIDEO_ENGINE === "ffmpeg") return await render();
+      const { nativeSupport } = await import("../core/native-support.mjs");
+      const { ffprobe, h264, aac, speakerTracking } = await nativeSupport(stop.signal);
+      if (ffprobe && h264 && aac && (!needsAnalysis || speakerTracking)) return await render();
+      opening = true;
+    }
     tell({ stage: "start", message: "Opening Chrome in the background" });
     const chromium = parts.chromium ?? await loadChrome("reframe-video");
     stop.signal.throwIfAborted();
@@ -650,7 +700,7 @@ export async function reframeVideo({
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
-    if (opening && canRender && process.env.TOOLDRAWER_VIDEO_ENGINE !== "ffmpeg") return await render();
+    if (opening && canRender && !process.env.TOOLDRAWER_CHROME_PATH && !process.env.TOOLDRAWER_VIDEO_ENGINE) return await render();
     // Playwright's errors have no code. They name its own methods, which help nobody here.
     throw error instanceof ToolError || error?.code ? error : chromeStopped(error);
   } finally {

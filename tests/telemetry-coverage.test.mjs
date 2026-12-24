@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { validLocalEvent } from "../src/worker/local-events.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
@@ -153,7 +153,7 @@ test("there is no allowlist: a missing identity label is a gap for every model t
 test("Edit Video is judged on the website and in a card, saves included", () => {
   const [tool] = pickTools("edit-video");
   assert.equal(usesModel(tool), true);
-  assert.deepEqual(pickTools("edit-video", coverage.cardTools()), [tool]);
+  assert.deepEqual(pickTools("edit-video", coverage.liveTools()), [tool]);
   const run = randomUUID();
   const save = [ev("run_started", "step", { run }), ev("export", "requested", { run, format: "video", bytes_mb: 2 }),
     ev("run_finished", "step_complete", { run, ms: 2100, backend: "wasm" })];
@@ -176,7 +176,8 @@ test("the CLI half runs every local command, and the video tools must name their
   const source = readFileSync(new URL("../scripts/qa/telemetry-coverage-cli.mjs", import.meta.url), "utf8");
   for (const { cliName } of LOCAL_TOOLS) assert.ok(source.includes(`case "${cliName}": return ["${cliName}", `), cliName);
   for (const [, name] of source.matchAll(/example\("([^"]+)"\)/g)) assert.ok(existsSync(new URL("../public/examples/" + name, import.meta.url)), name);
-  assert.match(source, /MODEL_COMMANDS = new Set\(\[.*"add-captions", "edit-video", "reframe-video"\]\)/);
+  for (const { cliName, model } of LOCAL_TOOLS) assert.ok(model, cliName);
+  assert.match(source, /MODEL_COMMANDS = new Set\(\[.*"add-captions", "edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"\]\)/);
 
   const row = { tool: "edit-video", version: "0.8.0", surface: "cli", agent: "terminal", os: "darwin", hits: 22, attempts: 0, bytes: 0,
     download_ms: 0, ok: true, ms: 41000, return_band: "first", model_rev: "cohere-transcribe-2-0-nano-onnx-772ddbc", model_variant: "q4",
@@ -200,8 +201,8 @@ test("--tools picks live tools and refuses unknown ids", () => {
   assert.equal(pickTools().length, liveTools().length);
   assert.throws(() => pickTools("voice,nope"), /nope/);
   assert.equal(pickTools("clean-audio")[0].id, "clean-audio");
-  assert.throws(() => pickTools("voice,nope", coverage.cardTools()), /nope/);
-  assert.ok(coverage.cardTools().some(t => t.id === "cutout"));
+  assert.throws(() => pickTools("voice,nope", coverage.liveTools()), /nope/);
+  assert.ok(coverage.liveTools().some(t => t.id === "cutout"));
 });
 
 test("a CLI row needs one accepted report with command, outcome, durations, delivery and model labels", () => {

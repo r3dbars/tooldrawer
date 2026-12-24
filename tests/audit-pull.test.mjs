@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AUDIT_COLUMNS, auditRunQuery, auditRunWhere, fromPosthog, toExport } from "../scripts/loop/audit-cohort.mjs";
 import { pull, parseArgs, metaPath, AUDIT_DAYS } from "../scripts/telemetry-pull.mjs";
-import { auditSteps, runTriage, EXIT } from "../scripts/loop/triage.mjs";
+import { auditSteps, EXIT } from "../scripts/loop/triage.mjs";
 import { ADOPTION_SQL, AUDIT_SQL } from "../scripts/posthog-scope.mjs";
 import { report } from "../scripts/agent-report.mjs";
 
@@ -95,7 +95,7 @@ const deps = (fetch, outDir, extra = {}) => ({ fetch, outDir, env: { POSTHOG_PER
 function table() {
   next = 0;
   return [
-    ...mcpRows(RUN, 30, "redact", NOW - 3 * HOUR),
+    ...mcpRows(RUN, 30, "cutout", NOW - 3 * HOUR),
     ...mcpRows(OTHER_RUN, 5, null, NOW - 3 * HOUR),
     ...mcpRows(RUN, 5, null, NOW - 3 * HOUR, { release: FIELD_SHA, audit_release: null }),
     ...mcpRows(RUN, 3, null, NOW - 3 * HOUR, { audit_release: null }),

@@ -14,7 +14,7 @@ export const OTHER_NAMES = {
     "clean up audio", "audio enhancer", "enhance audio", "enhance", "denoise", "noise reduction", "noise removal", "remove noise", "clean",
     "cleanup", "audio cleaner", "rnnoise",
   ],
-  "add-captions": ["video captions", "caption video", "burn in captions"],
+  "add-captions": ["captions", "auto captions", "caption generator", "video captions", "caption video", "burn captions", "burn in captions"],
   "edit-video": [
     "remove fillers", "remove um", "remove ums",
     "remove fillers & pauses", "remove fillers and pauses", "video editor", "video editing", "transcript editor", "edit by transcript", "text based video editing", "filler word remover", "remove filler words",
@@ -22,19 +22,29 @@ export const OTHER_NAMES = {
   "reframe-video": [
     "auto reframe", "video reframer", "vertical video", "vertical video maker", "crop video", "crop to 9:16", "9:16 video", "horizontal to vertical", "landscape to portrait video",
   ],
+  "find-moments": [
+    "find video moments", "video search", "search video", "find scene", "find highlights", "highlight finder", "clip finder", "video moments", "best moments", "tinyclip",
+  ],
+  "identify-speakers": [
+    "identify speakers", "speaker diarization", "diarize", "diarization", "who spoke when", "speaker labels", "label speakers", "separate speakers", "nemotron diarization",
+  ],
+  "remove-music": [
+    "remove background music", "strip music", "remove soundtrack", "vocal isolation", "isolate voice", "separate vocals", "vocal extractor", "remove song", "scnet",
+  ],
   cutout: [
     "background remover", "background removal", "remove background", "remove bg", "bg remover", "bg remove", "no bg",
   ],
   upscale: ["image upscaler", "photo upscaler", "upscaler", "upscale image", "enlarge", "super resolution"],
 };
 
-// Retired tools by id: the name people knew, and the tool that does the nearest job, if any.
+// Retired tools by id: the name people knew, the tool that does the nearest job, if any, and
+// a sentence for another reading of the name.
 const RETIRED = {
   attention: ["Attention Heatmap"],
   audiobook: ["Audiobook", "voice"],
   bleep: ["Bleep Audio"],
   "blur-faces": ["Blur Faces"],
-  caption: ["Caption", "transcribe"],
+  caption: ["Caption", "transcribe", "To show the words on a video, use Add Captions."],
   charts: ["Pull the Charts"],
   "clean-contacts": ["Clean Contacts"],
   "client-check": ["Wrong Client Check"],
@@ -98,6 +108,6 @@ export function retiredTool(name) {
   retired ??= new Map(Object.entries(RETIRED).flatMap(([id, entry]) => [[fold(id), entry], [fold(entry[0]), entry]]));
   const entry = retired.get(fold(name));
   if (!entry) return null;
-  const [title, nearest = null] = entry;
-  return { message: `ToolDrawer no longer has ${title}.${nearest ? " " + NEAREST[nearest] : ""}`, nearest };
+  const [title, nearest = null, other] = entry;
+  return { message: [`ToolDrawer no longer has ${title}.`, other, NEAREST[nearest]].filter(Boolean).join(" "), nearest };
 }

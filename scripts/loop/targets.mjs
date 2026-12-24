@@ -24,22 +24,23 @@
 //   guard    required for quality targets: the held-out check(s) a fix must not make worse, one
 //            { check, metric, tool?, better?, score, tolerance?, paths } or a list. The target's own cases
 //            are the tuning set a fixer may see; a guard is built from other seeds or sentence
-//            templates (scripts/bench/guards.mjs) or is a sealed query set, scored by the same code.
+//            templates (scripts/bench/guards.mjs) or is a query set in SEALED_SETS, scored by the same code.
 //            score runs only after the fixer stops; paths are never shown to it and never editable
 //            (guardPaths, protectedPaths). A guard holds when its value is no worse than the base's
 //            by more than tolerance (default 0, the bench and discovery values repeat exactly).
 //
 // Records hold fixed labels and numbers only, as everywhere in the loop.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { guardArgs, isMain } from "../args.mjs";
 import { BETTER, LABEL, gitState } from "./contracts.mjs";
-import { budgetFor, budgetTolerance, BUDGETS } from "./budgets.mjs";
-import { loadScores, loopHome } from "./history.mjs";
-import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
+import { budgetFor, budgetTolerance, BUDGETS, moveSize } from "./budgets.mjs";
+import { loadScores } from "./history.mjs";
+import { withSlot } from "./slots.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const KINDS = ["speed", "size", "quality", "reliability"];
@@ -54,8 +55,9 @@ const MCP_APP = "npm run build:ui && node scripts/bench/mcp-perf.mjs --only app 
 const bench = task => `npm run bench:models -- --run --shipped ${task}`;
 
 // Guards. A bench guard scores the task's guard set (bench:models --guard) under check
-// guard.bench.<task>, with the metric of the same name as the target's. Discovery guards are the
-// sealed query sets (docs/search-measurement.md): scored, never tuned on, never in the word model.
+// guard.bench.<task>, with the metric of the same name as the target's. Discovery guards are two
+// query sets sealed from the fixer. The shipped word model has trained on both since December 18,
+// 2026 (docs/search-measurement.md), so they catch a drop and do not prove a gain.
 export const GUARD_FILES = ["scripts/bench/guards.mjs"];
 export const SEALED_SETS = ["holdout-v3", "adversarial-v2"];
 const benchGuard = (task, metric, { tolerance = 0, better } = {}) => ({ check: "guard.bench." + task, metric, tolerance,
@@ -84,9 +86,10 @@ export const TARGETS = [
     check: "discovery", metric: "dev3_top1_rate", better: "higher", goal: 1,
     score: discovery("dev-3"), repro: "node tests/discovery-bench.mjs --set dev-3 --verbose", guard: sealedGuards("cutout"),
     heavy: false, minutes: 0.2,
-    scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js", "src/tools/search-model.generated.js"],
-    notes: "Background Remover requests in the dev-3 training set. Improve ranking in general words and keep the word model " +
-      "current (scripts/build-search-model.mjs). The guards are the sealed query sets (holdout-v3 and adversarial-v2).",
+    scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js"],
+    notes: "Background Remover requests in the dev-3 training set. Improve ranking in general words. The guards are the query " +
+      "sets holdout-v3 and adversarial-v2, which you cannot read. The word model trains on them too, so you cannot rebuild it " +
+      "(scripts/build-search-model.mjs). check:fast refuses a change to src/tools/search-terms.js that leaves the model stale.",
   },
   // ---------------------------------------------------------------- size
   {
@@ -211,7 +214,7 @@ export function commandRefs(command) {
 export const BENCH_MEASURE_PATHS = ["scripts/bench/run.mjs", "scripts/bench/browser.mjs", "scripts/bench/fixtures.mjs",
   "scripts/bench/tool-fixtures.mjs", "scripts/bench/references.mjs", "scripts/bench/references/", "scripts/bench/quality.mjs",
   "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs", "scripts/bench/tool-metrics.mjs"];
-export const DISCOVERY_MEASURE_PATHS = ["tests/discovery-bench.mjs", "scripts/loop/collect.mjs"];
+export const DISCOVERY_MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/discovery-sets.mjs", "scripts/loop/collect.mjs"];
 
 // Files that hold a target's guard sets or their generator. A fixer never reads them (deny Read as
 // well as Edit) and its prompt and dist/loop/base/ never include their cases or outputs.
@@ -221,7 +224,7 @@ export function guardPaths(target) {
 
 // Every path a fix for this target may not edit: its guards, the measuring stick of its own check
 // and of each guard's check, and this catalog. For loop:fix's gate paths and loop:auto's --protect.
-// discoverySets: the query set folders (tests/<set>/), from tests/discovery-bench.mjs DISCOVERY_SETS.
+// discoverySets: the query set folders (tests/<set>/), from tests/discovery-sets.mjs DISCOVERY_SETS.
 export function protectedPaths(target, { discoverySets = Object.keys(DISCOVERY_SETS) } = {}) {
   const checks = [target.check, ...guardsOf(target).map(g => g.check)];
   const measure = checks.flatMap(c => /^(guard\.)?bench\./.test(c) ? BENCH_MEASURE_PATHS
@@ -306,7 +309,8 @@ export function targetProgress(target, base, head, { budgets = BUDGETS } = {}) {
   const b = side(base), h = side(head);
   if (b.value == null || h.value == null) return { id: target.id, base: b.value, head: h.value, delta: null, noise: null, verdict: "unmeasured" };
   const delta = h.value - b.value;
-  const gain = target.better === "higher" ? delta : -delta;
+  const size = moveSize(b.value, h.value, b.recs[0]?.unit);
+  const gain = (target.better === "higher") === (delta > 0) ? size : -size;
   const spreads = [b.spread, h.spread].filter(x => x != null);
   const budget = budgetFor(b.recs[0], budgets);
   const tolerance = budgetTolerance(budget, b.value);
@@ -361,36 +365,6 @@ export function formatRanking(rows) {
   return [head, ...body].map(row => row.map((c, i) => c.padEnd(widths[i])).join("  ").trimEnd()).join("\n");
 }
 
-// ---------------------------------------------------------------- heavy-job slots
-
-const SLOTS = [1, 2, 3];
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-// Run fn inside a heavy-job slot. Uses scripts/loop/slots.mjs when the checkout has it, else the
-// same mkdir protocol: a slot is the directory locks/slot-<n>; whoever creates it owns it.
-export async function withHeavySlot(owner, fn, { home = loopHome(), pollMs = 2000, timeoutMs = 3 * 3600e3, log = console.error,
-  shared = true } = {}) {
-  if (shared && existsSync(join(ROOT, "scripts/loop/slots.mjs"))) {
-    const slots = await import(pathToFileURL(join(ROOT, "scripts/loop/slots.mjs")).href);
-    if (typeof slots.withSlot === "function") return slots.withSlot(owner, fn, { pollMs, timeoutMs });
-  }
-  const locks = join(home, "locks");
-  mkdirSync(locks, { recursive: true });
-  const start = Date.now();
-  let told = false;
-  for (;;) {
-    for (const n of SLOTS) {
-      const dir = join(locks, "slot-" + n);
-      try { mkdirSync(dir); } catch { continue; }
-      writeFileSync(join(dir, "owner"), `${owner} pid ${process.pid} host ${hostname()} started ${new Date().toISOString()}\n`);
-      try { return await fn(n); } finally { rmSync(dir, { recursive: true, force: true }); }
-    }
-    if (Date.now() - start > timeoutMs) throw Error("No heavy-job slot came free in time");
-    if (!told) { log(`All heavy-job slots are taken; waiting (${owner}).`); told = true; }
-    await sleep(pollMs);
-  }
-}
-
 // ---------------------------------------------------------------- measuring
 
 function run(command, { env, cwd = ROOT }) {
@@ -404,7 +378,7 @@ function run(command, { env, cwd = ROOT }) {
 // is waited on once. Returns { runs: [{command, status, seconds, heavy}], errors }.
 // guards: also run each target's guard commands, after its own (never where a fixer reads them).
 export async function measureTargets(targets = TARGETS, { repeat = 1, guards = false, owner = "loop-targets", env = process.env,
-  runner = run, slot = withHeavySlot, log = console.error } = {}) {
+  runner = run, slot = withSlot, log = console.error } = {}) {
   const commands = new Map();
   const add = (command, heavy, id) => {
     const c = commands.get(command) ?? { command, heavy: false, ids: [] };
@@ -426,7 +400,7 @@ export async function measureTargets(targets = TARGETS, { repeat = 1, guards = f
   };
   const cheap = all.filter(c => !c.heavy), heavy = all.filter(c => c.heavy);
   for (let i = 0; i < repeat; i++) batch(cheap, i);
-  if (heavy.length) await slot(`${owner} ${heavy.length} heavy score commands`, () => { for (let i = 0; i < repeat; i++) batch(heavy, i); });
+  if (heavy.length) await slot(`${owner} ${heavy.length} heavy score commands`, () => { for (let i = 0; i < repeat; i++) batch(heavy, i); }, { timeoutMs: 3 * 3600e3 });
   return { runs, errors };
 }
 
@@ -447,10 +421,9 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
   try {
     ({ values } = parseArgs({ args: argv, options: {
       measure: { type: "boolean" }, guards: { type: "boolean" }, only: { type: "string" }, cheap: { type: "boolean" }, repeat: { type: "string" },
-      commit: { type: "string" }, base: { type: "string" }, json: { type: "boolean" }, "no-save": { type: "boolean" }, help: { type: "boolean" },
+      commit: { type: "string" }, base: { type: "string" }, json: { type: "boolean" }, "no-save": { type: "boolean" },
     } }));
   } catch (e) { err(e.message + "\n" + USAGE); return 2; }
-  if (values.help) { out(USAGE); return 0; }
   validateTargets();
   let targets = TARGETS;
   if (values.only) {
@@ -504,6 +477,7 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
   return measured && Object.keys(measured.errors).length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("loop:targets", USAGE);
   process.exitCode = await main();
 }

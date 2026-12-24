@@ -2,7 +2,7 @@
 // credentials, use the network or write to a project. Validate each TrendsQuery with
 // query-trends and the SQL insight with the connector's SQL query before saving.
 // scripts/analytics/voice.mjs remains the source for per-run release checks.
-import { pathToFileURL } from "node:url";
+import { isMain } from "../args.mjs";
 import { QA_WINDOWS, qaWindow, adoptionFilters, adoptionSql, park } from "../posthog-scope.mjs";
 
 // The QA windows and test-traffic exclusions live in scripts/posthog-scope.mjs. They are
@@ -115,7 +115,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
         series("artifact", [action("restored")], runs, "Restored take"),
       ],
       ["surface"],
-    ), "No production voice run was cancelled, fell back or was regenerated or restored in the 30 days to 2026-12-18; regenerated and restored are detailed (opt-in) only."),
+    ), "Regenerated and restored takes are detailed (opt-in) events. Restore when posthog-publish --check shows data."),
     trend(
       "Transport controls",
       "control events and distinct runs using each control",
@@ -159,7 +159,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
   try {
     const args = process.argv.slice(2);
     const qaWindows = [];

@@ -5,8 +5,10 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, w
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
 import { BUNDLE_SHA256, bundleWorker, FILES, MAX_ASSET_BYTES, ORT_FILES, OUT, TRANSFORMERS_COMMIT, writeRuntime } from "../scripts/edit-video-runtime.mjs";
+import { uiSources } from "../scripts/ui-sources.mjs";
 import { videoRuntimeType } from "../src/worker/video-runtime.js";
 
 const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8");
@@ -18,8 +20,7 @@ test("the runtime is pinned, built with the UI and kept out of Git", () => {
   assert.match(JSON.parse(read("package.json")).scripts["build:ui"], /node scripts\/edit-video-runtime\.mjs/);
   assert.ok(read(".gitignore").split("\n").includes("public/edit-video-runtime/"));
   // worker.js?v=<build> is cached for good, so its bundler is part of the build id.
-  const digested = /for \(const file of \[\.\.\.sources,([^\]]+)\]/.exec(read("scripts/build-html.mjs"))?.[1] ?? "";
-  assert.ok(digested.includes('"scripts/edit-video-runtime.mjs"'));
+  assert.ok(uiSources(fileURLToPath(new URL("../", import.meta.url))).includes("scripts/edit-video-runtime.mjs"));
 });
 
 test("the Worker route serves every runtime file", () => {

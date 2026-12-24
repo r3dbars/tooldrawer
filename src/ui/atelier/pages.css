@@ -12,23 +12,10 @@
   --highlight: #ffcf3940;
   --page: 700px;
   --pad: 32px;
-  /* Remap the shell's palette so untouched rules fall back to monochrome. */
-  --paper: var(--bg);
-  --surface: var(--bg);
-  --well: var(--panel);
-  --pill: var(--panel);
-  --ink: var(--fg);
-  --soft: var(--fg);
-  --mute: var(--dim);
-  --violet: var(--fg);
-  --violet-hi: var(--fg);
-  --violet-deep: var(--fg);
-  --violet-ink: var(--fg);
-  --signal: var(--gold);
-  --accent: var(--gold);
-  --line-strong: var(--line);
-  --sans: Inter, system-ui, sans-serif;
   --gutter: var(--pad);
+  /* The diagnostics viewer reads the names the tool pages use. */
+  --mute: var(--dim);
+  --sans: Inter, system-ui, sans-serif;
 }
 html {
   background: var(--bg);
@@ -122,20 +109,12 @@ a:hover {
   font-weight: 500;
   text-decoration: none;
 }
-.nav a[aria-current],
-.nav a[aria-current]:hover {
-  color: var(--fg);
-  font-weight: 540;
-  text-decoration: underline 1.5px var(--gold);
-  text-underline-offset: 6px;
-}
 
 /* Content */
 .content {
   padding-block: 28px 0;
 }
 .eyebrow,
-.tag,
 .meta {
   font: 500 13px/1.45 Inter, system-ui, sans-serif;
   letter-spacing: -0.005em;
@@ -268,11 +247,6 @@ code {
   font: 500 12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   letter-spacing: 0;
 }
-.availability {
-  font-size: 12px;
-  font-weight: 450;
-  color: var(--dim);
-}
 .card h3 {
   margin: 10px 0 0;
   font-size: 15px;
@@ -300,8 +274,7 @@ code {
 }
 
 /* Callouts */
-.callout,
-.slogan {
+.callout {
   margin: 26px 0;
   padding: 13px 16px;
   border: 0;
@@ -379,7 +352,6 @@ code {
   }
   .nav a {
     font-size: 14px;
-    min-height: 40px;
   }
 }
 @media (max-width: 639px) {
@@ -414,9 +386,6 @@ code {
   }
 }
 @media (max-width: 420px) {
-  .nav [href="/"] {
-    display: none;
-  }
   .btn {
     flex: 0 1 auto;
     font-size: 14px;
@@ -477,5 +446,4 @@ p code {
   --pv-line: var(--line);
   --pv-panel: var(--panel);
   --pv-hover: var(--hover);
-  --pv-highlight: var(--highlight);
 }

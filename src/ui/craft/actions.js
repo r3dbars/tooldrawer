@@ -4,18 +4,15 @@
 const FIXED = [
   ["#v-playBtn", "Play or pause"],
   ["#tx-play", "Play recording"],
-  ["#play", "Play voiceover"],
   ["#v-editBtn", "Edit text"],
   ["#tx-edit", "Edit text"],
   ["#tx-edit-cancel", "Cancel edit"],
   ["#v-wavBtn", "Save WAV"],
-  ["#tx-readBtn", "Open in Text to Speech"],
   ["#tx-txtBtn", "Save TXT"],
 ];
-const NEXT = { Redact: "Redact transcript", "Sort notes": "Sort notes" };
 // Studio exports that only download a file.
 const SAVE =
-  /^Save ((?:clean|original|shortened) WAV|with selected color|TXT|CSV|GIF|PDF|PNG|SRT|VTT|WAV|transparent PNG|timing TXT|video|all|all as ZIP|full audiobook)$/;
+  /^Save ((?:clean|original|shortened|voice|music) WAV|with (?:white|dark) background|JSON|PNG|SRT|VTT|transparent PNG|TXT|video|clip|frame)$/;
 const BAD = /mic|send|share|delete|remove|clear|reset|undo|upload/i;
 
 function usable(b, root) {
@@ -48,14 +45,9 @@ export function actionsFor(panel) {
     else add(name, button);
   }
   const pick = root.querySelector(".studio .intake button.pick");
-  const draft = root.querySelector(".studio .intake textarea");
-  if (!draft?.value && !root.querySelector(".studio .filename")?.textContent && pick)
+  if (!root.querySelector(".studio .filename")?.textContent && pick)
     add(pick.getAttribute("aria-label") || (pick.dataset?.key ? "Choose file" : "Choose a file"), pick);
   if (root.querySelector("#tx-result")?.hidden) add("Choose file", root.querySelector("#tx-pickBtn"));
-  for (const b of root.querySelectorAll(".tx-next > button")) {
-    const name = NEXT[b.textContent.trim()];
-    if (name) add(name, b);
-  }
   for (const b of root.querySelectorAll("button.studio-btn, .output .td-keys button")) {
     const label = b.textContent.trim();
     if (SAVE.test(label)) add(label, b);

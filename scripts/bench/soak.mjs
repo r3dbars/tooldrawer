@@ -2,21 +2,10 @@
 // jobs in one tab of real desktop Chrome, switches tools (some in the middle of a job), and
 // records after each job: time, heap after a forced collection, process memory for the page and
 // the GPU, and what is still alive (workers, object URLs, canvases, image bitmaps, WASM memory).
+// `--help` lists the options.
 //
-//   npm run dev -- --port 9018            (another terminal)
-//   node scripts/bench/soak.mjs --base http://127.0.0.1:9018 --inputs dist/soak/in --label new
-//   node scripts/bench/soak.mjs --plan cutout:6,leave,switch:10 --off webgpu --memory 8
-//
-// --inputs is a folder of synthetic files, used in name order and then again from the start:
-// photo*.jpg (cutout), up*.png (upscale), noisy*.mp3 (clean-audio), talk*.mp3 (transcribe).
-// --plan runs steps in order: tour (open all five tools, use none), <tool>:<jobs>, over (Start
-// over), leave (open another tool), idle:<seconds>, switch:<count> and vm (what each process
-// holds its memory for).
-// --memory sets navigator.deviceMemory. --off webgpu hides the GPU. --hidden 1 hides the page at
-// each idle step. --hash 1 also hashes each picture. --profile keeps a Chrome profile between
-// runs, so models are not downloaded again.
 // Needs macOS: it reads each process's physical footprint, the number Activity Monitor shows,
-// which counts GPU memory. Results go to dist/soak/<label>.json.
+// which counts GPU memory.
 import { chromium } from "@playwright/test";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -25,6 +14,25 @@ import { join } from "node:path";
 import { TOOLS, median } from "./web-latency.mjs";
 
 const PLAN = "tour,cutout:30,over,leave,upscale:9,over,leave,clean-audio:20,over,leave,transcribe:20,leave,voice:30,leave,switch:40,idle:75";
+const USAGE = `Usage:
+  npm run dev -- --port 9018            (another terminal)
+  node scripts/bench/soak.mjs --base http://127.0.0.1:9018 --inputs dist/soak/in --label new
+  node scripts/bench/soak.mjs --plan cutout:6,leave,switch:10 --off webgpu --memory 8
+
+  --inputs <folder>   synthetic files, used in name order and then again from the start: photo*.jpg
+                      (cutout), up*.png (upscale), noisy*.mp3 (clean-audio), talk*.mp3 (transcribe)
+  --plan <steps>      run in order: tour (open each tool, use none), <tool>:<jobs>, over (Start
+                      over), leave (open another tool), idle:<seconds>, switch:<count> and vm (what
+                      each process holds its memory for)
+  --memory <GB>       set navigator.deviceMemory
+  --off webgpu        hide the GPU
+  --hidden 1          hide the page at each idle step
+  --hash 1            also hash each picture
+  --profile <folder>  keep a Chrome profile between runs, so models are not downloaded again
+  --label <name>      write the results to dist/soak/<name>.json
+
+Without --plan: ${PLAN}`;
+if (process.argv.includes("--help")) { console.log(USAGE); process.exit(); }
 const opts = { base: "http://127.0.0.1:9018", inputs: "dist/soak/in", label: "run", plan: PLAN, off: "", port: "9333" };
 for (let i = 2; i < process.argv.length; i += 2) opts[process.argv[i].slice(2)] = process.argv[i + 1];
 

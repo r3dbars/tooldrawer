@@ -68,8 +68,8 @@ test("submission cases match live tool names and the ToolDrawer support route", 
     assert.ok(example.description.trim() && example.prompt.trim());
   }
   for (const example of positive) {
-    assert.ok(TOOL_REGISTRY.some(t => t.mcpToolName === example.tools_triggered));
-    assert.ok(example.expected_behavior.trim());
+    const tool = TOOL_REGISTRY.find(t => t.mcpToolName === example.tools_triggered);
+    assert.ok(example.expected_behavior.includes(`${tool.title} opens inline`), `a reviewer looks for "${tool.title}"`);
   }
 });
 
@@ -97,7 +97,7 @@ test("private install ZIP stays loadable in Codex and public review declares no 
 });
 
 test("Add buttons use the custom setup until a directory listing URL is set", async () => {
-  const { DIRECTORY_LISTINGS, SETUP, INVITES, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, listed } = await import("../src/connectors.js");
+  const { DIRECTORY_LISTINGS, SETUP, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, listed } = await import("../src/connectors.js");
   const pattern = { claude: /^https:\/\/claude\.ai\/directory\/connectors\/[a-z0-9-]+$/, chatgpt: /^https:\/\/chatgpt\.com\/\S+$/ };
   for (const host of ["claude", "chatgpt"]) {
     const url = DIRECTORY_LISTINGS[host];
@@ -109,8 +109,6 @@ test("Add buttons use the custom setup until a directory listing URL is set", as
     assert.ok(setup.action && setup.phone && setup.limits, host);
     assert.ok(setup.steps.at(-1).includes("ToolDrawer"), host);
   }
-  assert.equal(INVITES.claude, SETUP.claude.href);
-  if (DIRECTORY_LISTINGS.chatgpt) assert.equal(INVITES.chatgpt, DIRECTORY_LISTINGS.chatgpt);
 });
 
 test("the Claude screenshot set covers exactly the tools the directory build opens", async () => {

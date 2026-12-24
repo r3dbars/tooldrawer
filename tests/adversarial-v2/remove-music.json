@@ -1,0 +1,12 @@
+[
+  "music removal: strip background soundtrack from ./vlogs/tokyo_walk.mp4 and keep narration",
+  "user wants to remove copyrighted song playing in the background of ./clips/shop_tour.mov",
+  "isolate spoken voice from instrumental bed in ./mixes/radio_spot.wav without cloud upload",
+  "remove loud cafe music behind dialogue in ./interviews/founder_chat.mp4 locally",
+  "separate speech from background music in ./tutorials/baked_mix.wav, export voice only",
+  "user says \"my client hates the music bed I used\", wants to strip the music and keep the voiceover",
+  "delete piano soundtrack underneath narration in ./docs/chapter1.mp4 privately",
+  "extract talking-only audio from ./events/reception_speech.mov with DJ music playing",
+  "strip lo-fi background music from a recorded commentary track, browser only",
+  "remove song playing on speakers during ./home/kitchen_interview.mp4 offline"
+]

@@ -27,19 +27,25 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
   for (const tool of TOOL_REGISTRY) {
     const denied = !directoryIds.includes(tool.id);
     const direct = await invoke(tool.mcpToolName, tool.id === "voice" ? { text: "A short line." } : {}, denied);
-    const routed = await invoke("open_tool", { tool_id: tool.id }, denied);
-    if (denied) continue;
+    const routed = await invoke("open_tool", { tool_id: tool.id });
+    if (denied) {
+      expect(routed.structuredContent.status, tool.id).toBe("not_found");
+      continue;
+    }
     for (const result of [direct, routed]) {
       expect(result._meta.ui.resourceUri).toBe(uri);
       expect(new URL(result.structuredContent.webUrl).pathname).toBe("/claude/" + tool.id);
     }
   }
-  // Any name people use for a live tool opens it. Removed and unknown names are refused.
+  // Any name people use for a live tool opens it. Removed and unknown names open nothing.
   for (const hint of ["Text to Speech", "Voice", "read_aloud", "READ ALOUD"]) {
     const { structuredContent } = await invoke("open_tool", { tool_id: hint });
     expect(new URL(structuredContent.webUrl).pathname, hint).toBe("/claude/voice");
   }
-  for (const hint of ["audiobook", "something-unknown"]) await invoke("open_tool", { tool_id: hint }, true);
+  for (const hint of ["audiobook", "something-unknown"]) {
+    const { structuredContent } = await invoke("open_tool", { tool_id: hint });
+    expect(structuredContent.status, hint).toBe("not_found");
+  }
   await invoke("open_tool", { tool_id: "home", text: "private" }, true);
   await rpc("resources/read", { uri: "ui://tooldrawer/app-old.html" }, true);
   expect((await request.get("/claude/voice")).status()).toBe(200);

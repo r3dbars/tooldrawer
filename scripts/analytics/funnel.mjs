@@ -3,8 +3,9 @@
 // Aggregates only: the query returns fixed labels and distinct counts, never
 // an ID, and the reader drops any row whose labels are not fixed labels.
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { guardArgs, isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
+import { savedRows } from "./export.mjs";
 
 export const PROJECT_ID = 817129;
 export const COLUMNS = ["stage", "source", "host", "client", "tool", "units"];
@@ -112,39 +113,10 @@ LIMIT ${MAX_ROWS}`;
 
 // ---- Reading a saved response ----
 
-// Accepts the query API shape ({columns, results}), an array of row objects or
-// arrays, or the connector's pipe-separated text with the column header.
-export function funnelRows(input) {
-  let data = input;
-  if (typeof data === "string") {
-    const text = data.trim();
-    if (text.startsWith("{") || text.startsWith("[")) data = JSON.parse(text);
-    else return accept(pipeRows(text));
-  }
-  if (data && !Array.isArray(data)) {
-    if (data.hasMore || data.has_more || data.next) throw Error("The response has another page. Narrow --days.");
-    const cols = data.columns || COLUMNS;
-    data = (data.results || data.rows || []).map(r => (Array.isArray(r) ? Object.fromEntries(cols.map((c, i) => [c, r[i]])) : r));
-  } else if (Array.isArray(data)) {
-    data = data.map(r => (Array.isArray(r) ? Object.fromEntries(COLUMNS.map((c, i) => [c, r[i]])) : r));
-  } else throw Error("Unrecognized response");
-  return accept(data);
-}
-
-function pipeRows(text) {
-  const lines = text.split(/\r?\n/);
-  const header = lines.findIndex(l => /^stage\|source\|host\|client(_key)?\|tool(_key)?\|units$/.test(l.trim()));
-  if (header < 0) throw Error("Missing the column header " + COLUMNS.join("|"));
-  return lines.slice(header + 1).filter(l => l.trim()).map(l => {
-    const cells = l.trim().split("|");
-    if (cells.length !== COLUMNS.length) throw Error("Incomplete row");
-    return Object.fromEntries(COLUMNS.map((c, i) => [c, cells[i]]));
-  });
-}
-
 // Keep a row only when every label is fixed and the count is a whole number.
 // Anything else, such as a stray sentence or link, is dropped and counted.
-function accept(raw) {
+export function funnelRows(input) {
+  const raw = savedRows(input, COLUMNS);
   if (raw.length > MAX_ROWS) throw Error("More than " + MAX_ROWS + " rows. Narrow --days.");
   const rows = [];
   let rejected = 0;
@@ -252,7 +224,6 @@ export function parseArgs(argv) {
     else if (a === "--days") opts.days = days(Number(value()));
     else if (a === "--by") opts.by = value();
     else if (a === "--source") opts.source = value();
-    else if (a === "--help" || a === "-h") opts.help = true;
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else opts.files.push(a);
   }
@@ -263,7 +234,7 @@ export function parseArgs(argv) {
 
 async function main(argv) {
   const opts = parseArgs(argv);
-  if (opts.help || (!opts.query && !opts.demo && !opts.files.length)) return console.log(USAGE);
+  if (!opts.query && !opts.demo && !opts.files.length) return console.log(USAGE);
   if (opts.query) {
     console.log(`-- Run read-only in PostHog project ${PROJECT_ID}. Save the full response in ignored dist/funnel.json.`);
     return console.log(funnelQuery({ days: opts.days }));
@@ -275,7 +246,8 @@ async function main(argv) {
   console.log(render(summary, { by: opts.by, rejected }));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isMain(import.meta)) {
+  guardArgs("report:funnel", USAGE);
   main(process.argv.slice(2)).catch(err => {
     console.error(err.message);
     console.error(USAGE);

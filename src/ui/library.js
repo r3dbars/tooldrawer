@@ -23,6 +23,9 @@ const featured = {
   "add-captions": ["Put word-by-word captions on a video", "MP4 or WebM"],
   "edit-video": ["Cut words, ums and pauses from a video", "MP4 or WebM"],
   "reframe-video": ["Make a wide video vertical", "MP4 or WebM"],
+  "find-moments": ["Search a video for scenes or highlights", "MP4 clips or JSON"],
+  "identify-speakers": ["Label who spoke when in a recording", "JSON, SRT, VTT or TXT"],
+  "remove-music": ["Separate voice from background music", "Stereo WAV"],
 };
 
 export function library(panel, choose, copy, capabilities, clearDownloads, modelReady, chatLimits) {

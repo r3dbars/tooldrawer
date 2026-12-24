@@ -2,7 +2,7 @@
 // synthetic file the way a chosen file arrives, not the tool's built-in sample. Each input is
 // made with a known right answer, so each saved result is scored against it: Speech to Text by
 // WER against the sentence that was spoken, Background Remover by alpha IoU against the
-// subject mask, Audio Enhancer by noise floor and correlation with the clean speech under the
+// subject mask, Clean Up Audio by noise floor and correlation with the clean speech under the
 // noise, Image Upscaler by exact size and PSNR when shrunk back. scripts/qa-iphone-files.mjs
 // makes the inputs, drives the phone and measures; this file judges.
 //
@@ -66,8 +66,8 @@ export const JUDGE = {
   upscale: r => {
     const i = r.image;
     return [
-      check("upscale file: exactly 3x the odd-sized input", i && i.width === i.expected_width && i.height === i.expected_height && i.name_3x,
-        i ? i.expected_width + "x" + i.expected_height + " *3x.png" : "3x", i && i.width + "x" + i.height + (i.name_3x ? "" : " (name)")),
+      check("upscale file: exactly 4x the odd-sized input", i && i.width === i.expected_width && i.height === i.expected_height && i.name_ok,
+        i ? i.expected_width + "x" + i.expected_height + " *-upscaled.png" : "4x", i && i.width + "x" + i.height + (i.name_ok ? "" : " (name)")),
       check("upscale file: shrunk back, matches the input", n(i?.psnr_db) && i.psnr_db >= 30 && i.input_stddev >= 20,
         "PSNR >= 30 dB on a detailed input", i && `${i.psnr_db} dB, input stddev ${i.input_stddev}`),
     ];

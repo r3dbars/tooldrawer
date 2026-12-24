@@ -1,0 +1,48 @@
+Remove Background Music: model and library notices
+
+These files are pinned, and ToolDrawer does not change the weights.
+
+Models
+
+Music and speech separation: SCNet ONNX (MIT)
+https://huggingface.co/rostrumstudios/scnet/tree/03ed13573ff7657544aa54579d497eaea0b592e5
+Upstream source code: https://github.com/starrytong/SCNet
+rostrumstudios exported the SCNet model weights to ONNX.
+SCNet: Sparse Compression Network for Music Source Separation, by Weinan Tong,
+Jiaxu Zhu, Jun Chen, Shiyin Kang, Tao Jiang, Yang Li, Zhiyong Wu and Helen Meng
+(ICASSP 2024): https://arxiv.org/abs/2401.13276
+Copyright (c) 2024 Weinan Tong and contributors
+The MIT terms below apply.
+
+Libraries
+
+ONNX Runtime Web 1.31.1 (MIT)
+https://github.com/microsoft/onnxruntime/tree/v1.31.1
+Copyright (c) Microsoft Corporation
+The MIT terms below apply. Notices for the software inside it are in
+/licenses/onnxruntime-web-third-party.txt
+
+Mediabunny 1.66.8 (MPL-2.0), bundled with no source changes. It decodes audio
+from video files locally in the browser.
+Source code: https://www.npmjs.com/package/mediabunny/v/1.66.8
+License: https://www.mozilla.org/en-US/MPL/2.0/
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

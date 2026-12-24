@@ -58,7 +58,7 @@ test("the report reads the saved fixture, drops rows with free text and breaks o
 
   // Every website tool appears for every website channel, zero when silent.
   assert.deepEqual(WEBSITE_TOOLS, Object.keys(websiteApps));
-  assert.equal(WEBSITE_TOOLS.length, 8);
+  assert.equal(WEBSITE_TOOLS.length, 11);
   const tools = websiteToolRuns(rows);
   for (const channel of web.map(r => r.channel))
     assert.deepEqual(tools.filter(r => r.channel === channel).map(r => r.tool), WEBSITE_TOOLS, channel);
@@ -74,6 +74,7 @@ test("the reader accepts connector text and refuses a paged or cut-off response"
     [{ win: "current", source: "web", via: "hn", ref_cat: "social", client: "all", tool: "voice", stage: "run_finished", units: 4 }]);
   assert.throws(() => channelRows({ columns: COLUMNS, results: [], hasMore: true }), /another page/);
   assert.throws(() => channelRows("no header"), /header/);
+  assert.throws(() => channelRows({ type: "server_error" }), /No rows in this file/);
   // An unknown via or referrer category never becomes a channel.
   for (const bad of [["current", "web", "someone-else", "search", "all", "all", "visit", 1],
     ["current", "web", "none", "www-google-com", "all", "all", "visit", 1], ["later", "web", "none", "search", "all", "all", "visit", 1]])

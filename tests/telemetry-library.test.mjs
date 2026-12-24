@@ -9,7 +9,7 @@ import library from "../src/telemetry/controls/library.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
 
-const OWNED = ["library.js", "browse-tools.js", "recent-tools.js"]
+const OWNED = ["library.js", "recent-tools.js"]
   .map(name => [name, readFileSync(new URL("../src/ui/" + name, import.meta.url), "utf8")]);
 const since = n => diagnosticLog().slice(n);
 const mark = () => diagnosticLog().length;
@@ -36,24 +36,6 @@ test("library code never sends the search text, only its length", () => {
   for (const line of source.split("\n").filter(l => /control\(/.test(l))) {
     assert.doesNotMatch(line.replace(/search\.value\.trim\(\)\.length/g, ""), /search\.value|\bq\b|query/, line);
   }
-});
-
-test("browse opens the unfiltered directory without storing the query", async t => {
-  const saved = globalThis.location;
-  t.after(() => { if (saved === undefined) delete globalThis.location; else globalThis.location = saved; });
-  let assigned;
-  globalThis.location = { assign: url => { assigned = url; } };
-  const { browseTools } = await import("../src/ui/browse-tools.js");
-  const start = mark();
-  let prevented = false;
-  browseTools({ button: 0, preventDefault: () => { prevented = true; } }, "  invoice for Maple Street Bakery  ");
-  assert.equal(assigned, "/tools");
-  assert.ok(prevented);
-  const entries = since(start);
-  assert.deepEqual(entries.map(e => [e.event, e.action]), [["control", "library.browse_tools"]]);
-  assert.deepEqual(entries[0].fields, { chars: "invoice for Maple Street Bakery".length });
-  assert.doesNotMatch(JSON.stringify(entries), /Maple|invoice|Bakery/);
-  assert.doesNotMatch(OWNED.find(([name]) => name === "browse-tools.js")[1], /sessionStorage/);
 });
 
 test("recent tools report storage failures, except the sandbox's expected denial", async t => {

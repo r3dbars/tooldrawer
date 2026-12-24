@@ -1,9 +1,7 @@
 // Audit traffic: realistic synthetic sessions, every one marked audit with one QA run id, under a
 // polite fixed budget. The field side of the loop gets cohort data without waiting for real use.
 //
-//   npm run loop:audit-traffic -- [--sessions 40] [--seed 7] [--mix mcp=34,site=4,browser=2]
-//       [--target local | http://127.0.0.1:<port>] [--fault mcp-error:<tool>[:share]]
-//       [--rps 2] [--max-mb 25] [--max-minutes 10] [--qa-run <id>] [--dry-run] [--json]
+//   npm run loop:audit-traffic      USAGE below lists the options and their defaults
 //
 // The default target is a local Worker this command starts itself (scripts/loop/audit-worker.js)
 // with a loopback telemetry sink, so every event the collector accepts is written to
@@ -13,17 +11,16 @@
 // send() refuses anything without them. Inputs are synthetic: fictional names, example domains.
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, writeFileSync, appendFileSync, rmSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import os from "node:os";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
+import { isMain, guardArgs, refuse } from "../args.mjs";
 import { qaRunHeaders, qaRunUrl } from "./qa-run.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { loopHome } from "./history.mjs";
-import { acquireSlot } from "./slots.mjs";
+import { acquireSlot, waitingFor } from "./slots.mjs";
 
 export const PRODUCTION = "https://tooldrawer.app";
 // Hard caps. A request above one is refused, never clamped, so a typo cannot multiply load.
@@ -35,15 +32,12 @@ export const PORTS = Object.freeze({ worker: 9183, sink: 9173 });
 export const OUT_ROOT = "dist/audit-traffic";
 export const UA = "tooldrawer-audit-traffic/1";
 
-// MCP tools a session calls after find_tool, with synthetic arguments only.
-export const MCP_POOL = Object.freeze([
-  ["read_aloud", { text: "Welcome to the Example Bakery newsletter. Fresh rye bread is back on Friday." }],
-  ["transcribe_audio", {}],
-  ["redact", {}],
-  ["cutout", {}],
-]);
-const QUERIES = ["read this paragraph aloud", "turn a voice memo into text", "hide names in a scanned form",
-  "remove the background from a product photo", "make a subtitle file for a short clip", "clean up a noisy recording"];
+// A session calls find_tool, then every live tool once. A file tool with no arguments opens an empty panel.
+const TOOL_CALLS = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.mcpToolName);
+const CALLS = ["find_tool", ...TOOL_CALLS];
+const ARGS = { read_aloud: { text: "Welcome to the Example Bakery newsletter. Fresh rye bread is back on Friday." } };
+const QUERIES = ["read this paragraph aloud", "turn a voice memo into text", "clean up a noisy recording", "remove the background from a product photo",
+  "make a small photo bigger", "cut the filler words out of a video", "put captions on a short clip", "crop a wide video to vertical"];
 // Client names a host sends in initialize. Fixed labels the Worker maps to families.
 const CLIENTS = ["claude-ai", "claude-code", "openai-mcp", "codex-mcp-client", "vscode"];
 const SITE_EXTRA = ["/", "/tools", "/privacy"];
@@ -128,7 +122,8 @@ export function parseArgs(argv, env = process.env) {
   if (o.qaRun != null && !validQaRun(o.qaRun)) throw new Refused("Invalid QA run id");
   o.targetInfo = resolveTarget(o.target, { ownerOk: o.ownerOk });
   if (o.fault && !o.targetInfo.managed) throw new Refused("--fault plants a fault in the local audit build only (--target local)");
-  if (o.fault && !/^mcp-error:[a-z][a-z0-9_]{1,40}(?::(?:0(?:\.\d+)?|1(?:\.0+)?))?$/.test(o.fault)) throw new Refused("--fault must be mcp-error:<mcp tool>[:share]");
+  if (o.fault && !CALLS.includes(/^mcp-error:([a-z0-9_]+)(?::(?:0(?:\.\d+)?|1(?:\.0+)?))?$/.exec(o.fault)?.[1]))
+    throw new Refused("--fault must be mcp-error:<mcp tool>[:share]. The tools a session calls: " + CALLS.join(", "));
   return o;
 }
 
@@ -229,7 +224,7 @@ export function planSessions({ mix, seed }) {
   const toolPaths = TOOLS_CATALOG.filter(t => t.status === "live" && typeof t.path === "string").map(t => t.path);
   const sessions = [];
   for (let i = 0; i < mix.mcp; i++)
-    sessions.push({ kind: "mcp", client: pick(r, CLIENTS), query: pick(r, QUERIES), calls: shuffle(r, MCP_POOL.map(([name]) => name)),
+    sessions.push({ kind: "mcp", client: pick(r, CLIENTS), query: pick(r, QUERIES), calls: shuffle(r, TOOL_CALLS),
       edition: r() < 0.25 ? "/mcp/claude" : "/mcp" });
   for (let i = 0; i < mix.site; i++)
     sessions.push({ kind: "site", paths: [pick(r, SITE_EXTRA), pick(r, toolPaths), pick(r, toolPaths)] });
@@ -241,9 +236,7 @@ export function planSessions({ mix, seed }) {
 
 // Requests each kind sends, for --dry-run and the owner packet. Browser subrequests are counted
 // separately because the page decides them.
-export const REQUESTS_PER = { mcp: 3 + 1 + MCP_POOL.length, site: 3, browser: 1 };
-
-const ARGS = new Map(MCP_POOL);
+export const REQUESTS_PER = { mcp: 3 + CALLS.length, site: 3, browser: 1 };
 
 async function mcpSession(ctx, s) {
   const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
@@ -266,7 +259,7 @@ async function mcpSession(ctx, s) {
   outcome("find_tool")(await rpc("tools/call", { name: "find_tool", arguments: { query: s.query } }));
   for (const name of s.calls) {
     if (!listed.has(name)) { ctx.tally.skipped_calls++; continue; }
-    outcome(name)(await rpc("tools/call", { name, arguments: ARGS.get(name) }));
+    outcome(name)(await rpc("tools/call", { name, arguments: ARGS[name] ?? {} }));
   }
 }
 
@@ -357,7 +350,7 @@ export function startSink(port, file) {
 // home being $TOOLDRAWER_LOOP_HOME or ~/.local/share/tooldrawer-loop.
 export async function takeSlot(owner, { home = loopHome(), timeoutMs = 60 * 60000, pollMs = 15000, log = () => {} } = {}) {
   try {
-    return await acquireSlot({ owner, home, timeoutMs, pollMs, onWait: () => log("All heavy-job slots are taken; waiting.") });
+    return await acquireSlot({ owner, home, timeoutMs, pollMs, onWait: slots => log(waitingFor(slots)) });
   } catch (e) {
     if (e.code === "SLOT_TIMEOUT") throw Error("No heavy-job slot free");
     throw e;
@@ -378,7 +371,7 @@ export async function startWorker({ port, sink, fault, release }) {
     POSTHOG_PROJECT_TOKEN: "phc_audit_local_sink", MCP_SESSION_KEY: "audit-local-" + "0".repeat(40), RELEASE_SHA: release,
     ...(fault && { AUDIT_FAULT: fault }) };
   const args = ["dev", "scripts/loop/audit-worker.js", "--local", "--ip", "127.0.0.1", "--port", String(port),
-    "--inspector-port", "0", "--persist-to", join(OUT_ROOT, "worker-state"), "--show-interactive-dev-session=false",
+    "--inspector-port", "0", "--local-upstream", "127.0.0.1:" + port, "--persist-to", join(OUT_ROOT, "worker-state"), "--show-interactive-dev-session=false",
     ...Object.entries(vars).flatMap(([k, v]) => ["--var", k + ":" + v])];
   const server = spawn("wrangler", args, { stdio: ["ignore", "ignore", "pipe"], detached: true });
   let err = "";
@@ -464,14 +457,16 @@ export async function run(o, { log = console.error } = {}) {
   return receipt;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const USAGE = `Usage: npm run loop:audit-traffic -- [--sessions ${DEFAULTS.sessions}] [--seed ${DEFAULTS.seed}] [--mix mcp=34,site=4,browser=2]
+  [--target local | http://127.0.0.1:<port>] [--fault mcp-error:<tool>[:share]] [--rps ${DEFAULTS.rps}] [--max-mb ${DEFAULTS.mb}]
+  [--max-minutes ${DEFAULTS.minutes}] [--qa-run <id>] [--slot-held] [--dry-run] [--json]`;
+
+if (isMain(import.meta)) {
+  guardArgs("loop:audit-traffic", USAGE);
   // Stop at once on Ctrl-C or SIGTERM; exit hooks stop the local Worker and free the slot.
-  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { console.error("loop:audit-traffic: stopped by " + sig); process.exit(130); });
+  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { console.error("loop:audit-traffic: stopped by " + sig); process.exit(130); });
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:audit-traffic -- [--sessions N] [--seed S] [--mix mcp=34,site=4,browser=2] [--target local|<loopback url>] [--fault mcp-error:<tool>[:share]] [--rps 2] [--max-mb 25] [--max-minutes 10] [--qa-run ID] [--slot-held] [--dry-run] [--json]");
-    process.exit(2);
-  }
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) { refuse(e.message, USAGE); }
   try {
     const r = await run(o);
     if (o.json) console.log(JSON.stringify(r, null, 2));
@@ -481,7 +476,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (r.captured_events != null) console.log(`Captured ${r.captured_events} events in ${r.events_file}.`);
       console.log(`Receipt: ${join(OUT_ROOT, r.qa_run, "receipt.json")}`);
     }
-    process.exit(r.tally?.session_errors ? 1 : 0);
+    if (r.tally?.skipped_calls) console.error(`Calls not made because the server does not list the tool: ${r.tally.skipped_calls}.`);
+    process.exit(r.tally?.session_errors || r.tally?.skipped_calls ? 1 : 0);
   } catch (e) {
     console.error("loop:audit-traffic: " + e.message);
     process.exit(e instanceof Refused ? 2 : 1);

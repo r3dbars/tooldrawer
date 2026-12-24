@@ -1,5 +1,5 @@
 /* Shared frame for the standalone website tools. */
-body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data-panel="clean-audio"],[data-panel="cutout"],[data-panel="upscale"],[data-panel="edit-video"],[data-panel="add-captions"],[data-panel="reframe-video"]):not([hidden])) {
+body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   --page-width: 648px;
   :is(#allToolsLink, #toolSwitchKbd, .sb-add) {
     display: none;
@@ -279,9 +279,6 @@ body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data
   background: var(--td-paper);
   border: 1px solid var(--td-line);
   border-radius: var(--td-radius);
-}
-:where(body.standalone) #tx-editor[hidden] {
-  display: none;
 }
 :where(body.standalone) :is(#tx-editor, #tx-output, .tx-edit-actions .ghost, .tx-deck-acts .act):focus-visible {
   outline: 2px solid var(--td-ring);

@@ -6,7 +6,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 
 ## Release verification
 
-Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. For this build, each hosted endpoint has ten calls. Eight open panels, and the other two are `find_tool` and `open_tool`. The local CLI lists seven media tools. The local MCP server exposes those seven plus `run_batch`, eight calls in all. Add Captions currently needs a browser or chat panel. Directory approval is a separate check.
+Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. For this build, each hosted endpoint has ten calls. Eight open panels, and the other two are `find_tool` and `open_tool`. The local CLI lists eight media tools. The local MCP server exposes those eight plus `run_batch`, nine calls in all. Directory approval is a separate check.
 
 ### Order for a combined release
 
@@ -133,7 +133,7 @@ Each later release must bump all three versions together, as [the agent CLI guid
 
 ## Additional directories
 
-Checked December 18, 2026. The official registry lists `io.github.r3dbars/tooldrawer` 0.5.2 as latest, with the remote and the npm package. Drafts, install links and owner steps are in [listings](listings/README.md). The [publish packet](listings/publish-packet.md) ranks every channel by reach per hour of Justin's time and has the exact copy and checks for each step. Do not submit, open pull requests or create accounts on these without Justin's request.
+Checked December 18, 2026. The official registry lists `io.github.r3dbars/tooldrawer` 0.5.2 as latest, with the remote and the npm package. Drafts, install links and owner steps are in [listings](listings/README.md). Do not submit, open pull requests or create accounts on these without Justin's request.
 
 Remote means `https://tooldrawer.app/mcp`. Local means `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`.
 
@@ -156,14 +156,14 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y --ignore-scripts 
 
 ## Channel measurement
 
-Every link we place points at the site with a `?via=` label, so `npm run report:channels` can show which listing brings people who run a tool ([telemetry](telemetry-reference.md#channels)). The page reads the label, keeps it only if it is in `VIA_LABELS` ([vocab.js](../src/telemetry/vocab.js)), sends it on the visit's first page view and removes it from the address bar. Canonical addresses never carry it. Visitors without a label are still grouped by referrer category (`search`, `ai_chat`, `mcp_dir`, `github` and so on).
+Every listing link we place points at the site with a `?via=` label, so `npm run report:channels` can show which listing brings people who run a tool ([telemetry](telemetry-reference.md#channels)). The page reads the label, keeps it only if it is in `VIA_LABELS` ([vocab.js](../src/telemetry/vocab.js)), sends it on the visit's first page view and removes it from the address bar. Canonical addresses never carry it. Visitors without a label are still grouped by referrer category (`search`, `ai_chat`, `mcp_dir`, `github` and so on).
 
 Use these website links. Only the website link carries the label; the remote MCP URL and `npx -y tooldrawer` stay unchanged, because MCP and CLI traffic is counted by client, not by listing.
 
 | Where | Website link |
 | --- | --- |
 | Glama | `https://tooldrawer.app/?via=glama` |
-| Official MCP Registry (`websiteUrl`) | `https://tooldrawer.app/?via=mcp_registry` |
+| Official MCP Registry (`websiteUrl`) | `https://tooldrawer.app`, with no label. `tests/server-manifest.test.mjs` pins the plain address |
 | awesome-remote-mcp-servers | `https://tooldrawer.app/?via=awesome_remote` |
 | awesome-mcp-servers | `https://tooldrawer.app/?via=awesome_mcp` |
 | Docker MCP Catalog | `https://tooldrawer.app/?via=docker` |
@@ -174,8 +174,8 @@ Use these website links. Only the website link carries the label; the remote MCP
 | LobeHub | `https://tooldrawer.app/?via=lobehub` |
 | MCP Market | `https://tooldrawer.app/?via=mcp_market` |
 | cursor.directory | `https://tooldrawer.app/?via=cursor_dir` |
-| npm README | `https://tooldrawer.app/?via=npm` |
-| GitHub README and About | `https://tooldrawer.app/?via=github` |
+| npm README | `https://tooldrawer.app`, with no label. The report counts these visits as `ref npm` |
+| GitHub README and About | `https://tooldrawer.app`, with no label. The report counts these visits as `ref github` |
 | Product Hunt | `https://tooldrawer.app/?via=producthunt` |
 | Hacker News | `https://tooldrawer.app/?via=hn` |
 | Reddit | `https://tooldrawer.app/?via=reddit` |

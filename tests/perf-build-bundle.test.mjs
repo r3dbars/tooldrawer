@@ -146,12 +146,9 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
 
   // Self-contained chat documents stay well under host budget with valid compressed CSS and inline JS.
   for (const [name, html] of [["UI_HTML", gen.UI_HTML], ["DIRECTORY_HTML", gen.DIRECTORY_HTML]]) {
-    // 540 KB since the compact Kokoro decoder (about 6 KB inline, ~270 MB less to download).
-    // 565 KB since merging that with the audit fixes: 553,000 bytes, the sum of
-    // both branches' growth over their base (495,088 to 508,587 and to 539,092).
-    // 620 KB since adding 3D Photo Pop (3D perspective mesh) and Split Any Song
-    // (HTDemucs v4 STFT/iSTFT worker).
-    assert.ok(Buffer.byteLength(html) < 620_000, `${name} exceeds 620 KB budget`);
+    // The limit follows the rule at the top of size-budget.test.mjs.
+    assert.ok(Buffer.byteLength(html) < 510_000,
+      `${name} is ${Buffer.byteLength(html)} bytes, over the 510,000 byte budget. Load new code on demand first (docs/mcp-tools.md, "The panel size budget").`);
     assert.ok(!/<script\b[^>]*\ssrc\s*=/i.test(html), `${name} must not have external scripts`);
     const b64 = html.match(/atob\("([^"]+)"\)/)?.[1];
     assert.ok(b64, `${name} missing compressed CSS payload`);
@@ -188,6 +185,7 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   for (const route of ["/voice", "/transcribe"]) {
     const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
     assert.ok(page.includes('<body class="standalone">'));
+    assert.ok(page.includes('<meta name="theme-color" content="#0b0b0c">'), "the browser's bar is as dark as the page");
     assert.ok(page.includes('id="tool-guide"'));
     // The font starts downloading with the page instead of after tools.css.
     const preload = page.indexOf('<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>');

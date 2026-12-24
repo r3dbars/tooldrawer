@@ -1,16 +1,16 @@
 // A square T at every size. In the wordmark its stem matches the weight of
-// the lowercase l. As it docks, the compact version gains a little visual weight.
+// the lowercase l. On a small tile it is a little heavier (compact = 1).
 export const wordWidth = 1336;
-export const initialX = 84;
-export const tileSize = 218;
-// The catalog tiles share a finish. The animated drawer uses distinct colors for each tool.
+const initialX = 84;
+const tileSize = 218;
+// The finishes of the tool icons that scripts/render-tool-icons.mjs draws.
 export const tilePurple = ["#936aff", "#6435f6", "#4918ce"];
 export const tileCream = ["#fffefa", "#fff9ef", "#f3e8dc"];
 export const tileOrange = ["#ff9355", "#ff6028", "#f13c09"];
 // Outer corners match the cut terminals in the letter outlines below.
 // Give the standalone icon a little more rounding so it reads at small sizes.
 export const wordRadius = 7;
-export function drawerPose(compact = 0) {
+function drawerPose(compact = 0) {
   const half = 82 - 11 * compact;
   const r = wordRadius + 3 * compact;
   const edge = half - r;
@@ -21,7 +21,7 @@ export function drawerPose(compact = 0) {
     stroke: 2 + 2 * compact,
   };
 }
-export const handlePath = "M-18 15H18a5 5 0 0 1 0 10H-18a5 5 0 0 1 0-10Z";
+const handlePath = "M-18 15H18a5 5 0 0 1 0 10H-18a5 5 0 0 1 0-10Z";
 export const orange = "#ff5428";
 export const cream = "#fffaf0";
 export const purple = "#5421e2";

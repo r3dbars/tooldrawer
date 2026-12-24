@@ -10,7 +10,9 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { fetchWithAllowedRedirects } from "../src/core/assets.mjs";
+import { compositionFor } from "../src/core/composition.mjs";
 import { ToolError } from "../src/core/errors.mjs";
 import { assertOutputPathAllowed, localPath, resolveOutputPath, writeOutputFile } from "../src/core/io.mjs";
 
@@ -49,6 +51,17 @@ describe("output path safety", () => {
     if (dir) await rm(dir, { recursive: true, force: true });
   });
 
+  it("finishes and saves when whoever reads its output has gone", async () => {
+    const outputPath = path.join(dir, "unread.wav");
+    for (const [args, expected] of [[["clean-audio", clip, "-o", outputPath], 0], [["speak", "--nope"], 2]]) {
+      const child = spawn(process.execPath, [BIN_PATH, ...args], { env: ENV, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+      child.stdout.destroy();
+      child.stderr.destroy();
+      assert.equal(await new Promise((resolve) => child.on("exit", resolve)), expected, args.join(" "));
+    }
+    assert.ok((await readFile(outputPath)).length > 44);
+  });
+
   it("reads ~/ and file:// paths", () => {
     assert.equal(localPath("~/a b.wav"), path.join(os.homedir(), "a b.wav"));
     assert.equal(localPath(pathToFileURL(clip).href), clip);
@@ -68,20 +81,6 @@ describe("output path safety", () => {
       err.code === "invalid_input" && /saves WAV files, not MP3/.test(err.message) && err.hint.includes(path.join(dir, "done.wav")));
     assert.throws(() => resolveOutputPath(clip, dir, "wav"), /is a directory/);
     assert.throws(() => resolveOutputPath(clip, "new-folder/", "wav"), /is a directory/);
-    // Before any work: the model is not there, and that is not what is reported.
-    const env = process.env.TOOLDRAWER_CACHE_DIR;
-    process.env.TOOLDRAWER_CACHE_DIR = path.join(dir, "no-models");
-    try {
-      for (const run of [
-        async () => (await import("../src/tools/speak.mjs")).speak({ text: "Hi.", offline: true, outputPath: "x.mp3" }),
-        async () => (await import("../src/tools/cutout.mjs")).cutout({ inputPath: clip, offline: true, outputPath: "x.jpg" }),
-        async () => (await import("../src/tools/upscale.mjs")).upscale({ inputPath: clip, offline: true, outputPath: "x.jpg" }),
-        async () => (await import("../src/tools/clean-audio.mjs")).cleanAudio({ inputPath: clip, outputPath: "x.mp3" }),
-      ]) await assert.rejects(run, /This tool saves/);
-    } finally {
-      if (env === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
-      else process.env.TOOLDRAWER_CACHE_DIR = env;
-    }
   });
 
   it("transcribe ignores a stray space around the output path", async () => {
@@ -220,6 +219,27 @@ describe("output path safety", () => {
     assert.equal(written.subarray(0, 4).toString("ascii"), "RIFF");
   });
 
+  for (const { cliName } of LOCAL_TOOLS) {
+    it(`${cliName} never replaces an existing file or its own input, or saves another file type`, async () => {
+      const { accepts, produces } = compositionFor(cliName);
+      const folder = await mkdtemp(path.join(dir, `${cliName}-`));
+      const input = path.join(folder, `in${accepts[0]}`), out = path.join(folder, `out${produces[0]}`);
+      await writeFile(input, "no tool can open this");
+      await writeFile(out, "keep me\n");
+      // Match the reason: a tool that checks no path fails here too, because it cannot open the input.
+      for (const [name, reason] of [[out, /already exists/], [`${out}.docx`, /This tool saves .* files, not DOCX\./]]) {
+        const { code, json } = await runCli([cliName, input, "-o", name, "--offline"]);
+        assert.match(json.error?.message ?? "it ran", reason);
+        assert.equal(code, 2);
+      }
+      if (accepts.includes(produces[0])) {
+        const self = await runCli([cliName, out, "-o", out, "--overwrite", "--offline"]);
+        assert.match(self.json.error?.message ?? "it ran", /output path is the input file/i);
+      }
+      assert.equal(await readFile(out, "utf8"), "keep me\n");
+    });
+  }
+
   it("MCP takes overwrite: true and otherwise refuses an existing outputPath", async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -307,7 +327,7 @@ describe("model download redirects", () => {
 
 describe("stdio MCP process lifecycle", () => {
   function startServer() {
-    const child = spawn(process.execPath, [BIN_PATH, "mcp"], { env: ENV, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [BIN_PATH, "mcp"], { env: ENV, stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, killSignal: "SIGKILL" });
     const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
     return { child, exited };
   }
@@ -318,13 +338,22 @@ describe("stdio MCP process lifecycle", () => {
     assert.deepEqual(await exited, { code: 0, signal: null });
   });
 
+  const ping = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`;
+
   it("exits cleanly on SIGTERM", async (t) => {
     if (process.platform === "win32") return t.skip("POSIX signals only");
     const { child, exited } = startServer();
     // Wait until the server answers so its handlers are installed.
-    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
+    child.stdin.write(ping);
     await new Promise((resolve) => child.stdout.once("data", resolve));
     child.kill("SIGTERM");
+    assert.deepEqual(await exited, { code: 0, signal: null });
+  });
+
+  it("exits cleanly when the host no longer reads its replies", async () => {
+    const { child, exited } = startServer();
+    child.stdout.destroy();
+    child.stdin.write(ping);
     assert.deepEqual(await exited, { code: 0, signal: null });
   });
 });

@@ -7,7 +7,7 @@ import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } 
 import { inputError } from "../core/errors.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
-import { subtitles } from "../shared/formats.js";
+import { phrases, subtitles } from "../shared/formats.js";
 import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
 import { captionLines, subtitleCues } from "../shared/subtitle-cues.js";
 
@@ -448,7 +448,7 @@ async function decodeChunk(runtime, chunkSamples, { signal } = {}) {
   return tokenizer.decode(generatedIds);
 }
 
-function renderTranscript(format, { text, segments, durationSec, srt, vtt }) {
+function renderTranscript(format, { text, segments, durationSec, srt, vtt, words }) {
   switch (format) {
     case "text":
       return `${text}\n`;
@@ -457,7 +457,7 @@ function renderTranscript(format, { text, segments, durationSec, srt, vtt }) {
     case "vtt":
       return vtt;
     case "json":
-      return `${JSON.stringify({ text, segments, durationSec }, null, 2)}\n`;
+      return `${JSON.stringify({ text, segments, durationSec, ...(words && { version: 1, language: "en", words }) }, null, 2)}\n`;
     default:
       throw inputError(`Unsupported output format: ${format}`, "Use one of: json, text, srt, vtt.");
   }
@@ -484,6 +484,8 @@ export async function transcribe({
   format,
   chunkSec = DEFAULT_CHUNK_SEC,
   captionScript,
+  wordTimestamps = false,
+  cache = true,
   offline = false,
   overwrite = false,
   signal,
@@ -491,7 +493,7 @@ export async function transcribe({
 } = {}) {
   signal?.throwIfAborted();
 
-  const savedFormat = transcriptFormat(format, typeof outputPath === "string" ? outputPath.trim() : outputPath);
+  const savedFormat = transcriptFormat(format, outputPath);
   const clampedChunkSec = normalizeChunkSec(chunkSec);
 
   const hasOutputPath = outputPath !== undefined && outputPath !== null && outputPath !== "";
@@ -508,7 +510,8 @@ export async function transcribe({
   signal?.throwIfAborted();
 
   onProgress({ stage: "decode", message: "Decoding audio to 16 kHz mono", progress: 0 });
-  const audio = await openAudio(absInput, SAMPLE_RATE, { signal });
+  const videoTiming = wordTimestamps && /\.(mp4|mov|webm)$/i.test(absInput);
+  const audio = videoTiming ? null : await openAudio(absInput, SAMPLE_RATE, { signal });
   let samples = 0;
   const queue = new SampleQueue((async function* () {
     for await (const block of audio.blocks) {
@@ -517,12 +520,34 @@ export async function transcribe({
     }
   })());
 
+  async function timedTranscript() {
+    const { timedSpeech, videoPcm } = await import("../core/local-video.mjs");
+    try {
+      const limit = 1800 * SAMPLE_RATE;
+      let pcm;
+      if (videoTiming) {
+        pcm = await videoPcm(absInput, signal);
+        samples = pcm.length;
+      } else {
+        await queue.fill(limit + 1);
+        if (queue.length > limit) throw inputError("Word timing supports up to 30 minutes of audio.");
+        pcm = queue.take(queue.length);
+      }
+      if (!samples) throw inputError("Choose a recording with speech.");
+      const { words, analysisCached } = await timedSpeech(pcm, samples / SAMPLE_RATE,
+        { offline, signal, onProgress, cache });
+      return { texts: words.map(w => w.text), segments: phrases(words), words, analysisCached };
+    } finally {
+      await queue.close();
+    }
+  }
+
   // A batch can supply the words it just narrated. Only use the whole
   // script if it fits one timing window. Never put script text in the
   // audio recognition cache, where another job could pick it up.
-  const scripted = captionScript && ["srt", "vtt"].includes(savedFormat) &&
+  const scripted = !wordTimestamps && captionScript && ["srt", "vtt"].includes(savedFormat) &&
     !/[<>]/.test(captionScript) && audio.seconds > 0 && audio.seconds < clampedChunkSec;
-  const { texts, segments } = await enqueueInference(async () => {
+  async function chunkTranscript() {
     const texts = [], segments = [];
     let runtime;
     try {
@@ -554,12 +579,14 @@ export async function transcribe({
       await queue.close();
     }
     return { texts, segments };
-  });
+  }
 
+  const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
   const result = {
     durationSec: Number((samples / SAMPLE_RATE).toFixed(3)),
     text: texts.join(" "),
+    ...(words && { version: 1, language: "en", words, analysisCached }),
     segments,
     srt: subtitles(captions, false),
     vtt: subtitles(captions, true),
@@ -584,5 +611,5 @@ export async function transcribe({
     progress: 1,
   });
 
-  return { tool: "transcribe", inputPath: absInput, outputPath: resolvedOut, model: MODEL_KEY, ...result, bytes, sha256: digest };
+  return { tool: "transcribe", inputPath: absInput, outputPath: resolvedOut, model: wordTimestamps ? "cohere-transcribe-2.0-nano-ONNX" : MODEL_KEY, ...result, bytes, sha256: digest };
 }

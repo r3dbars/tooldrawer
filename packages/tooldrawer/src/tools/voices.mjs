@@ -83,6 +83,8 @@ const GENDER_ALIASES = new Map([
   ["masculine", "male"],
 ]);
 
+for (const { id } of VOICES) if (!VOICE_WORDS[id]) throw new Error(`${id} needs an entry in VOICE_WORDS in src/tools/voices.mjs.`);
+
 const KNOWN_TONES = new Set(
   VOICES.flatMap((voice) => [voice.tone, ...VOICE_WORDS[voice.id].primary, ...VOICE_WORDS[voice.id].secondary]),
 );
@@ -132,6 +134,9 @@ const FILLER_TOKENS = new Set([
   "english",
 ]);
 
+// "af heart" is the ID af_heart.
+const SPACED_ID = new RegExp(`\\b([ab][fm])[- ](${VOICES.map((voice) => voice.name.toLowerCase()).join("|")})\\b`, "g");
+
 const VOICE_HINT = "Use a Kokoro voice ID (e.g. af_heart, bf_emma, bm_george), a short name (heart, emma), or a description (warm female, british male).";
 
 function unsupportedVoiceError(raw, detail) {
@@ -160,7 +165,7 @@ function normalizePhrase(raw) {
     .replace(/\benglish\s+accent\b/g, "british accent")
     .replace(/\bsoft[\s-]+spoken\b/g, "soft")
     .replace(/\bwell[\s-]+spoken\b/g, "articulate")
-    .replace(/\b([ab][fm])[- ](heart|bella|nova|sky|michael|adam|emma|george)\b/g, "$1_$2")
+    .replace(SPACED_ID, "$1_$2")
     .replace(/['’]s\b/g, "");
 }
 

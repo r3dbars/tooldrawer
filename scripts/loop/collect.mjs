@@ -17,12 +17,12 @@ import { execFileSync } from "node:child_process";
 import { benchScores } from "../bench/scores.mjs";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { guardArgs, isMain } from "../args.mjs";
 import { score, validateScore, appendScores, envLabels, LABEL, SCORES_DIR } from "./contracts.mjs";
-import { quality } from "../bench/scorecard.mjs";
 import { checkLatency, gate, MODES } from "../voice/gate.mjs";
 import { flowLabel, toolsFor } from "../qa/flows.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const bad = (what, why) => { throw Error(`Malformed ${what}: ${why}`); };
@@ -36,7 +36,6 @@ const slug = (s, fallback) => {
   const v = String(s ?? "").toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
   return LABEL.test(v) ? v : fallback;
 };
-const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
 
 // Shared score builder for one report: fixes commit, time and host, optionally the environment
@@ -56,17 +55,17 @@ function builder({ git, at, host, env, source = "local", run_id }) {
 // ---------------------------------------------------------------- discovery
 
 export const DISCOVERY_THRESHOLDS = { top1: 0.9, top3: 0.95 };
-// Metric prefix per fixture set in tests/. The training set keeps bare names so older records still compare.
-export const DISCOVERY_PREFIX = { queries: "", holdout: "holdout_", "holdout-v2": "holdout_v2_", "adversarial-dev": "adversarial_dev_", "dev-2": "dev2_", "dev-3": "dev3_", "holdout-v3": "holdout_v3_", "adversarial-v2": "adversarial_v2_", adversarial: "adversarial_",
-  "dev-4": "dev4_", "dev-5": "dev5_", "dev-6": "dev6_", "dev-7": "dev7_", "dev-8": "dev8_", "dev-9": "dev9_", "dev-10": "dev10_" };
+// What a metric of this set starts with: dev-10 -> dev10_top1_rate, holdout-v2 -> holdout_v2_top1_rate.
+// The training set keeps bare names. Stored records use these names, so a change here loses their history.
+export const discoveryPrefix = set => set === "queries" ? "" : set.replace(/^dev-/, "dev").replaceAll("-", "_") + "_";
 
 /** Discovery benchmark totals → scores. `result` is what tests/discovery-bench.mjs measures.
  *  `thresholds` overrides the gate for the combined rates; `unsupported` (requests no tool can do) is info. */
 export function fromDiscovery(result, { git, at = new Date().toISOString(), thresholds = DISCOVERY_THRESHOLDS } = {}) {
   if (!isObject(result)) bad("discovery result", "not an object");
-  if (!(result.folder in DISCOVERY_PREFIX)) bad("discovery folder", JSON.stringify(result.folder));
+  if (!Object.hasOwn(DISCOVERY_SETS, result.folder)) bad("discovery folder", JSON.stringify(result.folder));
   if (!Array.isArray(result.tools) || !result.tools.length) bad("discovery tools", "expected a nonempty list");
-  const prefix = DISCOVERY_PREFIX[result.folder];
+  const prefix = discoveryPrefix(result.folder);
   const s = builder({ git, at });
   const counts = (hits) => {
     const total = int(hits.total, "discovery total");
@@ -252,6 +251,7 @@ export function fromLocalPackage(report, { git } = {}) {
   if (!["pass", "fail"].includes(report.result)) bad("local-package report", "unfinished run (no result)");
   const env = report.environment;
   const s = builder({ git, at: time(report.finishedAt ?? report.startedAt, "local-package time"),
+    run_id: report.options?.["skip-models"] ? "quick" : "full",
     env: { os: env.platform, arch: env.arch, node: String(env.node ?? "").replace(/^v/, "") || null } });
   const out = [];
   for (const [i, p] of report.perf.entries()) {
@@ -471,9 +471,8 @@ export function main(argv, { log = console.log, error = console.error, tools } =
   try {
     ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
       all: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" }, dir: { type: "string" },
-      commit: { type: "string" }, help: { type: "boolean", short: "h" } } }));
+      commit: { type: "string" } } }));
   } catch (e) { error(e.message + "\n\n" + USAGE); return 2; }
-  if (values.help) { log(USAGE); return 0; }
   const [kind, ...paths] = positionals;
   if (values.all ? positionals.length : !kind) { error(USAGE); return 2; }
   if (values.commit && !/^[0-9a-f]{7,40}$/.test(values.commit)) { error("--commit needs a git sha"); return 2; }
@@ -505,7 +504,8 @@ export function main(argv, { log = console.log, error = console.error, tools } =
   return errors.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  guardArgs("score:collect", USAGE);
   const argv = process.argv.slice(2);
   // Browser QA scores name tools from the registry; load it only when QA reports are read.
   const tools = argv.includes("qa") || argv.includes("--all")

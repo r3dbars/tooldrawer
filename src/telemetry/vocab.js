@@ -16,7 +16,7 @@ export const ERROR_NAMES = [
   "NotSupportedError", "InvalidStateError", "QuotaExceededError", "SecurityError", "DataError",
   "EncodingError", "OperationError", "UnknownError", "OverconstrainedError", "DataCloneError",
   "InvalidAccessError", "TransactionInactiveError", "ConstraintError", "VersionError", "ReadOnlyError",
-  "InvalidCharacterError", "SyntaxErr",
+  "InvalidCharacterError",
   // WebAssembly
   "CompileError", "LinkError", "RuntimeError",
   // WebGPU
@@ -25,8 +25,8 @@ export const ERROR_NAMES = [
   "VoiceFrameTimeout", "VoiceLoadError", "SdkError", "ProtocolError",
   "FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError",
   // Fallbacks when only the constructor is known (unnamed DOMException, worker
-  // ErrorEvent, media element error) and the Worker's caption lookup error.
-  "DOMException", "ErrorEvent", "MediaError", "CaptionError",
+  // ErrorEvent, media element error).
+  "DOMException", "ErrorEvent", "MediaError",
   "other",
 ];
 
@@ -55,7 +55,7 @@ export const ERROR_CODES = [
   "not_supported", "invalid_state", "unknown",
   // Appended. Keep the order above stable.
   "blocked_by_client", "module_load_failed",
-  "webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable",
+  "webgl_unavailable", "webgl_context_lost",
   // Local package: a command's arguments or input were not usable.
   "invalid_input",
   // A media element failed with no MediaError code; a same-origin script error
@@ -70,7 +70,7 @@ export const ERROR_CODES = [
 export const ERROR_STAGES = [
   "model_fetch", "model_cache", "model_verify", "model_decode", "model_session", "model_infer",
   "input_read", "input_decode", "run", "output", "export", "playback", "record",
-  "host", "panel", "mcp", "worker", "storage", "network", "ui", "script", "promise",
+  "host", "panel", "worker", "storage", "network", "ui", "script", "promise",
 ];
 
 // Where in our own code a caught error was reported (`err_site`), and the code
@@ -99,18 +99,16 @@ export const MODEL_STAGES = [
   "session_created", "first_infer", "ready", "failed", "fallback", "cancelled",
 ];
 
-// Model families and files we ship. Keep in step with src/tools/model-files.json.
+// Model families the live tools report.
 export const MODEL_IDS = [
-  "kokoro", "kokoro_compact", "kitten", "phonon", "moonshine", "whisper", "parakeet", "silero_vad",
-  "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
-  "yamnet", "ner", "translate", "diarize", "handwriting", "face",
-  "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "leanscene", "yunet", "dfine", "lr-asd", "other",
+  "kokoro", "kitten", "phonon", "moonshine", "silero_vad", "denoise", "segment", "ocr", "upscale", "device_speech", "diarize",
+  "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "leanscene", "yunet", "dfine", "lr-asd", "tinyclip", "nemotron_diarize", "scnet", "other",
 ];
 
 // Panel lifecycle. Used as the action of `td_panel`.
 export const PANEL_ACTIONS = [
   "mount", "handshake_start", "handshake_ok", "handshake_failed", "handshake_timeout",
-  "mode", "backend_chosen", "teardown", "resize", "theme", "ticket", "context_limit",
+  "mode", "teardown", "resize", "theme", "ticket",
 ];
 
 export const PANEL_MODES = ["restricted", "full", "standalone"];
@@ -145,45 +143,43 @@ export const VOICE_IDS = [
 ];
 
 // Where a model runs. Anything else the page reports becomes "other".
+// Kokoro's WebGL 2 accelerator is part of the `javascript` engine.
 // `none`: the run finished without computing anything (a cached or recorded
 // take), unlike `other`, a backend the page could not name.
-export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other", "none"];
+export const BACKENDS = ["javascript", "webgpu", "wasm", "other", "none"];
 
 // Which file of a model a load or failure is about, and how it arrived.
 export const ASSET_KINDS = ["weights", "tokenizer", "lexicon", "voice", "runtime", "other"];
 export const TRANSFER_KINDS = ["stream", "native", "gzip", "parts", "cache", "other"];
 // Which Kokoro file served the model (`compact`): the compact file (`used`),
-// browser storage (`cached`), or why the original downloaded. `guard` comes
-// only from older builds.
+// browser storage (`cached`), or why the original downloaded. `guard` is for
+// a page that keeps the original on purpose. None does today.
 export const COMPACT_OUTCOMES = ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory", "patch_stalled"];
 
 // Time to first value: the first useful result after a person's input.
 // `ttfv` event action and `ttfv_stage` field.
-export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "captions_ready", "other"];
+export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "other"];
 // How that input arrived (`input_kind`).
-export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"];
+export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "paste", "other"];
 
 export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm", "imagination", "google", "microsoft", "other", "none"];
 
 // Why a load switched to a backup host, file or backend (`fallback_reason`).
 // Dependency-free and shared with the local package; re-exported unchanged.
-import { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason } from "./fallback.js";
-export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason };
+import { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason } from "./fallback.js";
+export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason };
 // Exactly which model and runtime ran a load (`td_model_load`). `model_rev`
 // names a file pinned in src/tools/model-files.json or pinned in source, and
 // `runtime` an inference library version pinned in src, all generated into
 // model-labels.js. `tooldrawer-js` is the in-repo JavaScript engine (Kokoro,
 // Moonshine), whose version is the app build. `model_variant` is the weight
 // file the session loaded: its dtype, `compact` for a decoded compact
-// download, `mixed` when one session loads files of two precisions (EdgeTAM:
-// FP16 encoder, Q4F16 decoder) and `bundled` when the weights are compiled
-// into the runtime package, so the package version is the only choice.
-// The story shell only tracks navigation. Its embedded panel runs the
-// models in a separate bundle with the complete revision table.
-const REVS = typeof __STORY_SHELL__ !== "undefined" ? {} : Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
+// download and `bundled` when the weights are compiled into the runtime
+// package, so the package version is the only choice.
+const REVS = Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
 export const MODEL_REV_LABELS = [...new Set(Object.values(REVS)), "other"];
 export const RUNTIMES = [...Object.values(RUNTIME_LABELS), "tooldrawer-js", "other"];
-export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "mixed", "bundled", "other"];
+export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "compact", "bundled", "other"];
 // The three labels for one load: a manifest key or a source pin key (see
 // SOURCE_REVS), a variant and a pinned `package@version` (or `tooldrawer-js`).
 // Unknown keys leave a label out.
@@ -198,7 +194,9 @@ export function modelLabels(repo, model_variant, runtime) {
 // Runs that stop without run_finished. The last stage a run reached (action of
 // run_hidden and run_closed, `stage` on run_interrupted), how the page that
 // found an unfinished run was loaded (action of run_interrupted) and a band
-// for how long ago that run started (`elapsed_band`).
+// for how long ago that run started (`elapsed_band`). Such a run never says
+// `read` or `decode`. Only Speech to Text does, when a run ends (`stage` on
+// run_finished).
 export const RUN_MARK_STAGES = ["work", "load", "read", "decode", "infer", "output"];
 export const NAV_TYPES = ["reload", "navigate", "back_forward", "other"];
 export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", "over_30m"];

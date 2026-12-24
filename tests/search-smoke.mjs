@@ -1,7 +1,13 @@
+// What a search engine reads from a running Worker: robots.txt, the sitemap, and each page's
+// title, description, canonical address, heading and structured data.
+//
+//   node tests/search-smoke.mjs [origin]   default TOOLDRAWER_URL, else http://127.0.0.1:8787
 import assert from "node:assert/strict";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { SEARCH_PATHS } from "../src/search-paths.js";
+import { guardArgs } from "../scripts/args.mjs";
 
+guardArgs(null, import.meta);
 const base = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787");
 const live = TOOLS_CATALOG.filter(tool => tool.status === "live");
 assert.ok(live.length, "Expected live catalog tools");
@@ -107,7 +113,7 @@ for (const bot of ["Googlebot", "Bingbot", "OAI-SearchBot", "Claude-SearchBot", 
 const xml = await discovery("/sitemap.xml", "application/xml");
 const urls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
 const tasks = Object.keys(SEARCH_PATHS);
-const toolPages = ["/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video"];
+const toolPages = ["/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video", "/find-moments", "/identify-speakers", "/remove-music"];
 const pages = ["/", ...toolPages, ...tasks, "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
 assert.deepEqual(urls.sort(), pages.map(path => new URL(path, base).href).sort());
 const benchmark = await discovery("/local-model-benchmarks.html", "text/html");

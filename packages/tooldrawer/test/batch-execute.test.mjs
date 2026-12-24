@@ -15,7 +15,11 @@ import { wavHeader } from "../src/shared/encode-wav.js";
 
 delete process.env.TOOLDRAWER_DIAGNOSTICS;
 const MODULE = fileURLToPath(new URL("../src/core/batch-execute.mjs", import.meta.url));
-const EXT = { speak: "wav", transcribe: "srt", cutout: "png", "clean-audio": "wav", upscale: "png", "edit-video": "mp4", "add-captions": "mp4", "reframe-video": "mp4" };
+const EXT = {
+  speak: "wav", transcribe: "srt", cutout: "png", "clean-audio": "wav", upscale: "png",
+  "edit-video": "mp4", "add-captions": "mp4", "reframe-video": "mp4",
+  "find-moments": "json", "identify-speakers": "json", "remove-music": "wav",
+};
 const invalid = (message) => ({ code: "invalid_input", message });
 
 async function folder(t) {
@@ -84,7 +88,7 @@ test("returns counts, not the transcript", async (t) => {
   const extra = { text, srt: text, vtt: text, segments: [{ start: 0, end: 1, text }], durationSec: 9 };
   for (const format of ["text", "srt", "vtt", "json"]) {
     const fake = standIn("transcribe", { extra });
-    const result = await executeStep({ tool: "transcribe", outputPath: join(dir, `${format}.out`), format }, { inputPath: input }, fake.loaders);
+    const result = await executeStep({ tool: "transcribe", outputPath: join(dir, `${format}-out`), format }, { inputPath: input }, fake.loaders);
     assert.equal(fake.calls[0].format, format);
     assert.deepEqual([result.format, result.segments, result.durationSec], [format, 1, 9]);
     assert.doesNotMatch(JSON.stringify(result), /private words/);
@@ -274,4 +278,28 @@ test("a recording still being copied fails, then the same batch finishes it once
   const saved = await readFile(finished.items[1].outputs[0].path);
   assert.equal(saved.length, whole.length, "the whole recording");
   assert.ok(saved.equals(kept), "the same sound as a copy that was never interrupted");
+});
+
+test("batch-execute allows video output for remove-music and format for identify-speakers", async (t) => {
+  const { dir, input } = await folder(t);
+  const rmFake = standIn("remove-music", { extra: { musicRemovedDb: 14.2, lowVoiceWarning: false } });
+  const rmRes = await executeStep(
+    { tool: "remove-music", outputPath: join(dir, "out.mp4") },
+    { inputPath: input },
+    rmFake.loaders,
+  );
+  assert.equal(rmRes.path, join(dir, "out.mp4"));
+  assert.equal(rmRes.musicRemovedDb, 14.2);
+  assert.equal(rmRes.lowVoiceWarning, false);
+
+  const isFake = standIn("identify-speakers", { extra: { speakerCount: 2, turnCount: 6 } });
+  const isRes = await executeStep(
+    { tool: "identify-speakers", outputPath: join(dir, "speakers.txt"), format: "text" },
+    { inputPath: input },
+    isFake.loaders,
+  );
+  assert.equal(isFake.calls[0].format, "txt");
+  assert.equal(isRes.format, "txt");
+  assert.equal(isRes.speakerCount, 2);
+  assert.equal(isRes.turnCount, 6);
 });

@@ -27,13 +27,12 @@ const matrix = surfaceMatrix({ hosted: hosted ?? undefined });
 const git = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false };
 const tmp = () => mkdtempSync(join(tmpdir(), "parity-"));
 
-test("every tool on two or more surfaces has a parity case covering exactly its surfaces", () => {
+test("every tool on two or more surfaces has a parity case that compares each surface or says why not", () => {
   assert.deepEqual(parityGaps(matrix, PARITY_CASES), []);
-  // A second case runs on the same surfaces as its tool's first. One that needs a page says why.
-  for (const [tool, c] of Object.entries(SECOND_CASES))
-    assert.deepEqual(c.surfaces, c.pageOnly ? ["web", "panel", "directory"] : PARITY_CASES[tool].surfaces, tool);
-  assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.pageOnly).map(c => c.id), ["edit-video+second"]);
-  assert.equal(multiSurface(matrix).length, 8, "the matrix reads the whole catalog");
+  assert.deepEqual(parityGaps(matrix.filter(r => SECOND_CASES[r.tool]), SECOND_CASES), []);
+  assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.leftOut).map(c => c.id + " without " + Object.keys(c.leftOut)),
+    ["upscale without web", "edit-video+second without cli,local-mcp"]);
+  assert.equal(multiSurface(matrix).length, 11, "the matrix reads the whole catalog");
 });
 
 test("the matrix comes from the surfaces' own code", () => {
@@ -70,7 +69,7 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.equal(inDirectory.length, 8, "the directory edition's tools");
+  assert.equal(inDirectory.length, 11, "the directory edition's tools");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
 });
 
@@ -78,7 +77,7 @@ test("a tool that leaves the directory edition without its case changing fails",
   const hostedNow = hosted ?? { panel: undefined, directory: undefined };
   const allDir = hostedNow.directory ?? TOOLS_CATALOG.filter(t => directoryIds.includes(t.id)).map(t => t.mcpToolName);
   const left = surfaceMatrix({ hosted: { ...hostedNow, directory: allDir.filter(n => n !== "upscale") } });
-  assert.match(parityGaps(left, PARITY_CASES).join("\n"), /upscale: runs on web, panel, cli, local-mcp but its parity case covers web, panel, directory, cli, local-mcp/);
+  assert.match(parityGaps(left, PARITY_CASES).join("\n"), /upscale: runs on web, panel, cli, local-mcp but its parity case names web, panel, directory, cli, local-mcp/);
 });
 
 test("a tool that gains or loses a surface without a parity case fails", () => {
@@ -87,7 +86,7 @@ test("a tool that gains or loses a surface without a parity case fails", () => {
   // The stdio surface is what the server registers: dropping a registration changes the matrix.
   const source = readFileSync(new URL("../packages/tooldrawer/src/mcp-server.mjs", import.meta.url), "utf8");
   const fewer = surfaceMatrix({ hosted: hosted ?? undefined, mcpNames: localMcpNames(source.replace(/registerTool\(\s*"upscale"/, 'registerTool("upscale_off"')) });
-  assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, directory, cli but its parity case covers web, panel, directory, cli, local-mcp/);
+  assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, directory, cli but its parity case names web, panel, directory, cli, local-mcp/);
 });
 
 test("pairs: same-runtime pairs must be exact, cross-runtime pairs use measured tolerances", () => {
@@ -487,6 +486,8 @@ test("the second cases bring what the short ones cannot show", async () => {
   const video = async options => (await plan({ tools: ["edit-video"], ...options })).cases.map(c => c.id + " " + c.surfaces.join(","));
   assert.deepEqual(await video(), ["edit-video " + SURFACES.join(","), "edit-video+second web,panel,directory"]);
   assert.deepEqual(await video({ surfaces: ["cli", "local-mcp"] }), ["edit-video cli,local-mcp"]);
+  // The website's upscaler makes another size, so there is nothing it could agree with.
+  assert.deepEqual((await plan({ tools: ["upscale"] })).cases.map(c => c.surfaces.join(",")), ["panel,directory,cli,local-mcp"]);
 });
 
 test("a second case scores beside the first: second.<pair>.<field>, with its own limits", async () => {
@@ -519,10 +520,12 @@ test("a failed browser run still reports, and a run of nothing is refused", asyn
   assert.match(failed.said, /cutout +web:panel +FAILED \(no result from web, panel\)/);
   assert.equal(failed.records.find(r => r.metric === "pairs_failed").value, 10);
   assert.ok(failed.records.some(r => r.check === "parity.partial"), "never release evidence");
-  // Cutout has no second case.
-  const none = await run(["--tools", "cutout", "--variants", "second"], () => assert.fail("nothing to run"));
-  assert.equal(none.code, 2);
-  assert.match(none.said, /No cases selected/);
+  // Cutout has no second case, and one surface compares with nothing.
+  for (const args of [["--tools", "cutout", "--variants", "second"], ["--tools", "cutout", "--surfaces", "cli"], ["--tools", "upscale", "--surfaces", "web,cli"]]) {
+    const none = await run(args, () => assert.fail("nothing to run"));
+    assert.equal(none.code, 2);
+    assert.match(none.said, /No case has two surfaces to compare/);
+  }
 });
 
 test("a transcript's words are compared, not the website's start times", async () => {

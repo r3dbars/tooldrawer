@@ -1,10 +1,12 @@
-// The only model this drawer needs is the video editor's timed transcriber.
+// Add Captions (add-captions). The only model this drawer needs is the video
+// editor's timed transcriber.
 import { el, button, line, outputName, save } from "../controls.js";
 import { transport } from "../transport.js";
 import { transcript } from "./caption-editor.js";
 import { finishCaption } from "./caption-text.js";
 import { actionKey, glyph } from "../../ui/components/controls.js";
-import { failedAt, finishedFiles, readSound } from "../edit-video.js";
+import { failedAt, finishedFiles, readSound, tooLong } from "../edit-video.js";
+import { MAX_VIDEO_MINUTES } from "../limits.js";
 import { analyze } from "./analyze.js";
 import * as media from "./media.js";
 import { readWordTimes, phrases, cueAt, paint, styles, colors } from "./caption-paint.js";
@@ -23,20 +25,20 @@ export async function runCaptions(ctx, files) {
   const file = files.find(f => !timingFile(f)), json = files.find(timingFile);
   if (!file || files.length !== (json ? 2 : 1)) throw fail("Choose one video, optionally with its timed words JSON file.");
   ctx.status("Opening your video…", 0);
-  const failedRead = failedAt("input_decode", { tool: "add-captions", err_site: "video_read" }, signal);
+  const unread = failedAt("input_decode", { tool: "add-captions", err_site: "video_read" }, signal);
   let words, length;
   if (json) {
     if (json.size > 4e6) throw fail("The timing file is too large. Choose the video alone to transcribe it.", "too_large");
-    const opened = await media.openVideo(file).catch(failedRead);
+    const opened = await media.openVideo(file).catch(unread);
     length = opened.length;
     opened.input.dispose();
-    if (length > 1800) throw fail("Choose a video up to 30 minutes long.", "too_large");
+    if (length > MAX_VIDEO_MINUTES * 60) return unread(tooLong());
     const raw = await json.text();
     signal.throwIfAborted();
     try { words = readWordTimes(JSON.parse(raw), length); }
     catch (e) { throw e.plain ? e : fail("Could not read timed words. Choose the video alone to transcribe it."); }
   } else {
-    const sound = await readSound(media, file, ctx).catch(failedRead);
+    const sound = await readSound(media, file, ctx).catch(unread);
     length = sound.length;
     ({ words } = await analyze(sound.pcm, data => {
       if (signal.aborted) return;
@@ -262,7 +264,7 @@ function editor(ctx, file, words, length) {
         job.status("Adding captions…", 0);
         result = await media.exportVideo(file, [[0, length]], {
           signal, overlay: draw, onProgress: f => job.status("Adding captions…", f),
-        });
+        }).catch(failedAt("export", { tool: "add-captions", err_site: "video_save" }, signal));
         signal.throwIfAborted();
       });
       if (!disposed && (document.activeElement === play || document.activeElement === document.body))

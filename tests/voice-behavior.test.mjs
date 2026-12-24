@@ -1,0 +1,333 @@
+// What a person would notice if Text to Speech broke: the wrong words or voice, old speech,
+// a file that skips, a button that never comes back. No browser and no model.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setHostSave } from "../src/tools/controls.js";
+// Named here so that `npm run check:fast -- --direct` picks this file for a change in voice.js.
+import { KOKORO_VOICES } from "../src/tools/voice.js";
+import { TakeCache } from "../src/tools/voice-takes.js";
+import { onDiagnostic } from "../src/ui/metrics.js";
+import { createVoiceHarness, flush } from "./voice-harness.mjs";
+
+// The stand-in engine holds one sample value for a whole sentence, and each value names the
+// voice, words and processor it stands for. heard() reads sound back as those names, one
+// second at a time, so a cut in the wrong place shows two names in one second.
+const RATE = 24000;
+const names = [];
+function sampleFor(name) {
+  if (!names.includes(name)) names.push(name);
+  return 1000 + names.indexOf(name);
+}
+const heard = pcm => Array.from({ length: Math.ceil(pcm.length / RATE) }, (_, i) =>
+  [...new Set(pcm.subarray(i * RATE, (i + 1) * RATE))].map(value => names[value - 1000]).join(" + "));
+
+// A busy machine can take a while to load a module or read a file.
+async function until(done) {
+  const end = Date.now() + 10_000;
+  while (!done()) {
+    assert.ok(Date.now() < end, `still waiting after 10 seconds: ${done}`);
+    await flush();
+  }
+  await flush();
+}
+
+// `hold` names the sentences that wait for release(). `fail` gives a sentence an error instead.
+function open(t, { chat = false, accepts, seconds = 1, hold = () => false, fail = () => null } = {}) {
+  const asked = [], held = [], sent = [], wavs = new Set();
+  const page = createVoiceHarness(t, { chat, sent, accepts, workerBehavior(worker, { input, gpu }) {
+    const reply = data => worker.onmessage({ data });
+    if (input.prepare) {
+      reply({ progress: { phase: "ready", gpu } });
+      return reply({ result: {} });
+    }
+    const name = `${input.voice}: ${input.text}${gpu ? " (GPU)" : ""}`;
+    asked.push(name);
+    const speak = () => {
+      const error = fail(name);
+      if (error) return reply({ error });
+      reply({ result: {
+        audio: new Uint8Array(new Int16Array(RATE * seconds).fill(sampleFor(name)).buffer),
+        peaks: new Float32Array(100).fill(0.4), sampling_rate: RATE,
+      } });
+    };
+    if (hold(name)) held.push(speak); else speak();
+  } });
+  const createUrl = URL.createObjectURL;
+  URL.createObjectURL = blob => {
+    const url = createUrl(blob);
+    if (blob.type === "audio/wav") wavs.add(url);
+    return url;
+  };
+  URL.revokeObjectURL = url => wavs.delete(url);
+  const $ = selector => page.container.querySelector(selector);
+  const stopped = () => held.length || !page.tool.modelBusy;
+  return {
+    ...page, $, asked, held, sent, wavs,
+    async play() { $("#v-playBtn").click(); await until(stopped); },
+    async release() { held.shift()(); await until(stopped); },
+    pick(voice) { page.container.querySelectorAll("#v-keys .key").find(key => key.textContent.includes(voice)).click(); },
+    seek(key) { $("#v-wave").dispatchEvent({ type: "keydown", key, preventDefault() {}, stopPropagation() {} }); },
+    word: () => page.container.querySelectorAll("#v-reader .on").at(-1)?.textContent,
+    async saved() {
+      let wav;
+      setHostSave(async blob => { wav = blob; return true; });
+      $("#v-wavBtn").click();
+      await until(() => wav || !$("#v-err").hidden);
+      assert.ok(wav, `no file: ${$("#v-err").textContent}`);
+      return heard(new Int16Array(await wav.slice(44).arrayBuffer()));
+    },
+  };
+}
+
+test("Cancel stops the job without an error, and Play works at once", async t => {
+  let holding = true;
+  const page = open(t, { hold: () => holding });
+  page.tool.applyInput({ text: "The first line. The second line." });
+  await page.play();
+  page.$("#v-cancel").click();
+  await flush();
+  assert.equal(page.$("#v-err").hidden, true, "a cancel is not a failure");
+  assert.equal(page.tool.modelBusy, false);
+  holding = false;
+  const cancelled = page.held.shift();
+  await page.play();
+  assert.equal(page.$("#v-err").textContent, "", "Play does not wait for the cancelled job");
+  cancelled(); // The engine answers after all.
+  assert.deepEqual(await page.saved(), ["af_heart: The first line.", "af_heart: The second line."]);
+});
+
+test("changing one sentence speaks only that sentence, and the file keeps the rest in order", async t => {
+  const page = open(t);
+  page.tool.applyInput({ text: "The first line. The second line. The third line." });
+  await page.play();
+  page.tool.applyInput({ text: "The first line. A new second line. The third line." });
+  await page.play();
+  assert.deepEqual(page.asked.slice(3), ["af_heart: A new second line."]);
+  assert.deepEqual(await page.saved(), ["af_heart: The first line.", "af_heart: A new second line.", "af_heart: The third line."]);
+});
+
+test("sentences reused in another order are cut at their exact ends", async t => {
+  const page = open(t);
+  page.tool.applyInput({ text: "The first line. The second line. The third line." });
+  await page.play();
+  page.tool.applyInput({ text: "The third line. The second line." });
+  assert.deepEqual(await page.saved(), ["af_heart: The third line.", "af_heart: The second line."]);
+  assert.equal(page.asked.length, 3);
+});
+
+test("each voice in the picker speaks every sentence itself", async t => {
+  const page = open(t);
+  page.tool.applyInput({ text: "The first line. The second line." });
+  for (const { id, name } of KOKORO_VOICES) {
+    page.pick(name);
+    assert.deepEqual(await page.saved(), [`${id}: The first line.`, `${id}: The second line.`]);
+  }
+});
+
+test("speech made early in one voice is never used in another", async t => {
+  const page = open(t, { chat: true });
+  page.tool.prepareOnOpen();
+  page.tool.applyInput({ text: "The first line. The second line." }, { host: true });
+  await until(() => page.asked.length);
+  page.pick("George");
+  assert.deepEqual(await page.saved(), ["bm_george: The first line.", "bm_george: The second line."]);
+});
+
+test("speech made early for other words is never used", async t => {
+  const page = open(t, { chat: true, hold: name => name.endsWith(": The first line.") });
+  page.tool.prepareOnOpen();
+  page.tool.applyInput({ text: "The first line. The second line." }, { host: true });
+  await until(() => page.held.length);
+  page.tool.applyInput({ text: "A new first line. The second line." });
+  const saved = page.saved();
+  await page.release();
+  assert.deepEqual(await saved, ["af_heart: A new first line.", "af_heart: The second line."]);
+});
+
+test("Play ends the early render at the sentence it is on", async t => {
+  // Speech this short is never enough to start on, so the early render would carry on.
+  const page = open(t, { chat: true, seconds: 0.4, hold: name => name.endsWith("A new first line.") });
+  page.tool.applyInput({ text: "The first line. The second line. The third line." }, { host: true });
+  await page.play();
+  page.tool.applyInput({ text: "A new first line. The second line. The third line." }, { host: true });
+  await until(() => page.held.length);
+  await page.play();
+  await page.release();
+  assert.deepEqual(page.asked.slice(3), ["af_heart: A new first line."], "the other two are already spoken");
+});
+
+test("a script starts on its first sentence, and each later one joins when it is ready", async t => {
+  // The clocks move only when told to, so the start never depends on how busy this machine is.
+  const queued = [];
+  let clock = 0;
+  t.mock.method(performance, "now", () => 0);
+  globalThis.AudioContext = class {
+    state = "running"; destination = {};
+    get currentTime() { return clock; }
+    createBuffer(_, length) { return { duration: length / RATE, copyToChannel(data) { this.data = data; } }; }
+    createBufferSource() { return { connect() {}, disconnect() {}, stop() {}, start() { queued.push(this.buffer.data); } }; }
+    async close() {}
+  };
+  t.after(() => { delete globalThis.AudioContext; });
+  const playing = () => queued.flatMap(data => [...new Set(heard(Int16Array.from(data, value => value * 32768)))]);
+
+  const page = open(t, { seconds: 4, hold: name => !name.endsWith("The first line.") });
+  page.tool.applyInput({ text: "The first line. The second line. The third line." });
+  await page.play();
+  assert.deepEqual(playing(), ["af_heart: The first line."]);
+  assert.equal(page.$("#v-playBtn").getAttribute("aria-label"), "Pause");
+  await page.release();
+  clock = 6;
+  page.draw();
+  assert.equal(page.word(), "second", "halfway through the second sentence");
+  await page.release();
+  assert.deepEqual(playing(), ["af_heart: The first line.", "af_heart: The second line.", "af_heart: The third line."]);
+});
+
+test("a graphics card failure never leaves two kinds of speech in one file, and the next visit skips the card", async t => {
+  const stored = new Map();
+  globalThis.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+  t.after(() => { delete globalThis.localStorage; });
+  const visit = async () => {
+    const page = open(t, { fail: name => name === "af_heart: The second line. (GPU)" && "Invalid voice output" });
+    navigator.gpu = { requestAdapter: async () => ({ features: new Set(), info: { vendor: "nvidia" } }) };
+    page.tool.applyInput({ text: "The first line. The second line. The third line." });
+    assert.deepEqual(await page.saved(), ["af_heart: The first line.", "af_heart: The second line.", "af_heart: The third line."]);
+    page.cleanup();
+    return page.asked[0];
+  };
+  assert.equal(await visit(), "af_heart: The first line. (GPU)");
+  assert.equal(await visit(), "af_heart: The first line.");
+});
+
+test("the last highlighted word is the one being spoken", async t => {
+  // Twelve words of five letters over twelve seconds are one word a second.
+  const text = "Eight green birds watch three small boats cross every quiet river again.";
+  const page = open(t, { seconds: 12 });
+  page.tool.applyInput({ text });
+  await page.play();
+  const word = key => { page.seek(key); return page.word(); };
+  assert.deepEqual([word("Home"), ...Array.from({ length: 11 }, () => word("ArrowRight"))], text.split(" "));
+});
+
+test("Play after the end starts the speech again, at the speed on the key", async t => {
+  const page = open(t, { seconds: 3 }), started = [];
+  Audio.prototype.play = async function () { this.paused = false; started.push([this.currentTime, this.playbackRate]); };
+  page.tool.applyInput({ text: "The first line." });
+  await page.play();
+  await page.play(); // Pause.
+  page.seek("End");
+  page.$("#v-speed").click();
+  await page.play();
+  assert.deepEqual(started.at(-1), [0, 1.25]);
+});
+
+test("the wave shows the speech once there is some", async t => {
+  const page = open(t), bars = new Set();
+  Path2D.prototype.roundRect = (x, y, width, height) => bars.add(height);
+  page.tool.applyInput({ text: "The first line." });
+  page.draw();
+  assert.ok(bars.size > 10, "before Play it is a sketch of the words");
+  await page.play();
+  bars.clear();
+  page.draw();
+  assert.deepEqual([...bars], [70], "this speech is equally loud from start to end");
+});
+
+test("only the last six takes stay in memory", async t => {
+  const page = open(t);
+  for (let i = 1; i <= 9; i++) {
+    page.tool.applyInput({ text: `Take number ${i} is here.` });
+    await page.play();
+  }
+  assert.equal(page.wavs.size, 6);
+  page.tool.dispose();
+  assert.equal(page.wavs.size, 0, "closing the tool frees the rest");
+});
+
+test("long takes push out the oldest at 32 MB, and one longer than that stays alone", t => {
+  const freed = [], takes = new TakeCache();
+  t.mock.method(URL, "revokeObjectURL", url => freed.push(url));
+  const store = (script, mb) => takes.store(script, { url: "blob:" + script, bytes: mb * 1024 * 1024 });
+  for (const script of ["one", "two", "three"]) store(script, 12);
+  assert.deepEqual([...takes.keys()], ["two", "three"]);
+  store("long", 90);
+  assert.deepEqual([...takes.keys()], ["long"]);
+  store("long", 1);
+  assert.deepEqual(freed, ["blob:one", "blob:two", "blob:three", "blob:long"], "a take made again replaces the old one");
+});
+
+test("leaving the tool stops the speech being made without an error", async t => {
+  const page = open(t, { hold: () => true });
+  page.tool.applyInput({ text: "The first line. The second line." });
+  await page.play();
+  assert.equal(page.tool.modelBusy, true);
+  page.tool.onDeactivate();
+  await flush();
+  assert.equal(page.tool.modelBusy, false);
+  assert.equal(page.$("#v-err").hidden, true, "leaving is not a failure");
+});
+
+test("new text never plays or saves the old speech", async t => {
+  const page = open(t);
+  page.tool.applyInput({ text: "The old line." });
+  await page.play();
+  page.tool.applyInput({ text: "The new line." });
+  await page.play();
+  assert.deepEqual(page.asked, ["af_heart: The old line.", "af_heart: The new line."]);
+  assert.deepEqual(await page.saved(), ["af_heart: The new line."]);
+});
+
+test("a failed sentence says so, and Play tries again", async t => {
+  let failing = true;
+  const page = open(t, { fail: () => failing && "boom" });
+  page.tool.applyInput({ text: "The first line." });
+  await page.play();
+  const error = page.$("#v-err");
+  assert.equal(error.hidden, false);
+  assert.match(error.textContent, /try again/i);
+  failing = false;
+  await page.play();
+  assert.equal(error.hidden, true);
+  assert.deepEqual(await page.saved(), ["af_heart: The first line."]);
+});
+
+test("Undo sample brings back the person's own words and voice", async t => {
+  const page = open(t);
+  page.pick("George");
+  page.$("#v-editBtn").click();
+  page.$("#v-editor").value = "My own draft.";
+  page.$("#v-editor").dispatchEvent({ type: "input" });
+  page.$(".chip[data-sample]").click();
+  page.$("#v-undoSample").click();
+  assert.deepEqual(await page.saved(), ["bm_george: My own draft."]);
+});
+
+test("Send to chat sends the words and the voice, then is ready again", async t => {
+  const page = open(t, { chat: true });
+  page.tool.applyInput({ text: "The first line." });
+  page.pick("George");
+  page.$("#v-sendBtn").click();
+  await flush();
+  assert.deepEqual(page.sent.map(({ structured }) => [structured.voice, structured.text]), [["bm_george", "The first line."]]);
+  assert.equal(page.$("#v-sendBtn").disabled, false);
+});
+
+test("a send the chat refuses says so and can be tried again", async t => {
+  const events = [];
+  t.after(onDiagnostic(event => events.push(event)));
+  const page = open(t, { chat: true, accepts: false });
+  page.tool.applyInput({ text: "The first line." });
+  page.$("#v-sendBtn").click();
+  await flush();
+  assert.match(page.$("#v-err").textContent, /Couldn’t send to chat/);
+  assert.equal(page.$("#v-sendBtn").disabled, false);
+  assert.deepEqual(events.filter(event => event.event === "error"), [], "app.js sends it and reports the real cause");
+});
+
+test("Hear plays a voice as soon as the tool is on the page", t => {
+  const page = open(t), played = [];
+  Audio.prototype.play = async function () { played.push(this.src); };
+  page.$(".hear").click();
+  assert.deepEqual(played, ["/examples/voices/names/heart-name.mp3"]);
+});

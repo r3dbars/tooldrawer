@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Remove Background Music">
+  <g fill="#5915BD">
+    <rect x="20" y="64" width="16" height="52" rx="8"/>
+    <rect x="44" y="40" width="16" height="100" rx="8"/>
+    <rect x="68" y="56" width="16" height="68" rx="8"/>
+  </g>
+  <g fill="#5915BD" opacity=".32">
+    <ellipse cx="106" cy="126" rx="13" ry="9.5" transform="rotate(-18 106 126)"/>
+    <ellipse cx="144" cy="116" rx="13" ry="9.5" transform="rotate(-18 144 116)"/>
+  </g>
+  <path d="M116 122V60l38-10v62M116 76l38-10" fill="none" stroke="#5915BD" opacity=".32" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M98 52L158 136" fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round"/>
+  <path d="M98 52L158 136" fill="none" stroke="#FF591F" stroke-width="12" stroke-linecap="round"/>
+</svg>

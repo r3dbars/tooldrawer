@@ -1,4 +1,4 @@
-// Speech to Text, Background Remover, Audio Enhancer and Image Upscaler on a physical iPhone in
+// Speech to Text, Background Remover, Clean Up Audio and Image Upscaler on a physical iPhone in
 // Safari against production, each given a synthetic file the way a chosen file arrives.
 //
 //   QA_IPHONE_UDID=<paired id> node scripts/qa-iphone-files.mjs > receipt.json
@@ -20,10 +20,11 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain, readArgs } from "./args.mjs";
 import { currentQaRun } from "./loop/qa-run.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
-import { COLD, auditMark, backend, decodePng, keep, ms, openTool, takeSave, tapButton, upscaleStats, wavStats, wer, words } from "./qa-iphone-six.mjs";
+import { COLD, auditMark, backend, decodePng, keep, ms, openTool, takeSave, tapButton, upscaleStats, wavStats, wer, WEB_SCALE, words } from "./qa-iphone-six.mjs";
 import { CLEAN_TEXT, TRANSCRIBE_TEXT, cleanCompare, cutoutPicture, detailPicture, encodePng, encodeWav, maskIou, noisyClip, readPcm } from "./iphone-files-inputs.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -34,10 +35,10 @@ export const TOOLS = ["transcribe", "cutout", "clean-audio", "upscale"];
 export const MUTATIONS = {
   "files-transcribe-dropped-words": { tool: "transcribe", hook: "words", describe: "Speech to Text drops every second word of each result from its model" },
   "files-cutout-shifted-mask": { tool: "cutout", hook: "shift", describe: "Background Remover's cutout is moved 12% to the right inside the same size PNG" },
-  "files-clean-audio-noise-back": { tool: "clean-audio", hook: "noise", describe: "Audio Enhancer mixes white noise at -36 dBFS back into its saved WAV" },
-  "files-clean-audio-muffled": { tool: "clean-audio", hook: "muffle", describe: "Audio Enhancer saves its WAV through a 300 Hz low-pass, muffling the speech" },
-  "files-upscale-offset": { tool: "upscale", hook: "offset", describe: "Image Upscaler draws its enlargement 3 px down and right before saving" },
-  "files-upscale-short-row": { tool: "upscale", hook: "short", describe: "Image Upscaler saves a canvas one row short of 3x" },
+  "files-clean-audio-noise-back": { tool: "clean-audio", hook: "noise", describe: "Clean Up Audio mixes white noise at -36 dBFS back into its saved WAV" },
+  "files-clean-audio-muffled": { tool: "clean-audio", hook: "muffle", describe: "Clean Up Audio saves its WAV through a 300 Hz low-pass, muffling the speech" },
+  "files-upscale-offset": { tool: "upscale", hook: "offset", describe: "Image Upscaler draws its enlargement one input pixel down and right before saving" },
+  "files-upscale-short-row": { tool: "upscale", hook: "short", describe: "Image Upscaler saves a canvas one row short" },
 };
 
 // Wrap every Worker message handler with `transform`, which may return a promise.
@@ -117,7 +118,7 @@ export const HOOKS = {
     let y = 0;
     for (let i = 0; i < pcm.length; i++) { y += k * (pcm[i] - y); pcm[i] = Math.round(y); }
   }`),
-  offset: canvasTransform("(w, h) => [w, h]", "(g, src) => g.drawImage(src, 3, 3)"),
+  offset: canvasTransform("(w, h) => [w, h]", `(g, src) => g.drawImage(src, ${WEB_SCALE}, ${WEB_SCALE})`),
   short: canvasTransform("(w, h) => [w, h - 1]", "(g, src) => g.drawImage(src, 0, 0)"),
 };
 
@@ -263,7 +264,7 @@ const FLOWS = {
     row.step = "measure";
     row.backend = await backend(s);
     row.file = keep(outDir, "upscale", file);
-    row.image = { name_3x: /3x\.png$/.test(file.name), ...upscaleStats(decodePng(file.bytes), input.picture) };
+    row.image = { name_ok: /-upscaled\.png$/.test(file.name), ...upscaleStats(decodePng(file.bytes), input.picture) };
   },
 };
 
@@ -321,7 +322,8 @@ export async function runFiles(env = process.env) {
   return receipt;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   runFiles().then(r => console.log(JSON.stringify(r, null, 2)), e => {
     console.error(String(e?.message || e).split("\n")[0]);
     process.exitCode = 1;

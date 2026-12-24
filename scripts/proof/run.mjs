@@ -1,13 +1,5 @@
 // npm run proof: run every end-to-end proof again from scratch and write a dated report.
-//
-//   npm run proof                       every proof, once
-//   npm run proof -- --only a,b         just these proofs
-//   npm run proof -- --skip iphone-six  all but these
-//   npm run proof -- --mutate           also break each proof's feature and expect the proof to fail
-//   npm run proof -- --mutate-only      only the mutation runs
-//   npm run proof -- --list [--json]    list proofs and their mutations
-//   npm run proof -- --timeout-min 20   per-run time limit (default 60)
-//   npm run proof -- --host m1mac ...   run on another computer over SSH (remote.mjs)
+// Every option: USAGE below, or npm run proof -- --help
 //
 // Each run happens in its own process group (child.mjs), so a timeout kills the proof and anything
 // it started, even when it blocks. A mutation counts as caught only when it makes a check fail
@@ -15,16 +7,21 @@
 // control run in a scratch worktree, others with the clean run.
 //
 // Exit 0 when every proof passed (and, with --mutate, every mutation made its proof fail);
-// 1 when a proof failed or a mutation went unnoticed; 2 for bad arguments or a broken proof file.
+// 1 when a proof failed or a mutation went unnoticed; 2 for bad arguments, a broken proof file or a
+// report folder it cannot write to.
 // Reports go to dist/proof/<stamp>/report.{json,md} and a copy of the JSON to
 // $TOOLDRAWER_LOOP_HOME/proofs/<stamp>.json (default ~/.local/share/tooldrawer-loop), outside Git.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { join, dirname, resolve, extname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { isMain, readArgs } from "../args.mjs";
 import { validateProof, verdict, check } from "./contract.mjs";
+import { loopHome } from "../loop/history.mjs";
+import { acquireSlot, waitingFor } from "../loop/slots.mjs";
 
 const CHILD = join(dirname(fileURLToPath(import.meta.url)), "child.mjs");
 
@@ -32,10 +29,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(here, "../..");
 const PROOF_DIR = join(here, "proofs");
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-
-export function loopHome(env = process.env) {
-  return env.TOOLDRAWER_LOOP_HOME || join(os.homedir(), ".local", "share", "tooldrawer-loop");
-}
 
 export async function loadProofs(dir = PROOF_DIR) {
   if (!existsSync(dir)) return [];
@@ -48,27 +41,6 @@ export async function loadProofs(dir = PROOF_DIR) {
     out.push(p);
   }
   return out;
-}
-
-// ---- Heavy-job slots shared by every thread on this Mac (see the goal rules). ----
-
-export async function takeSlot(label, { dir = process.env.TOOLDRAWER_SLOT_DIR || join(loopHome(), "locks"), waitMs = 45 * 60000, log = console.error } = {}) {
-  mkdirSync(dir, { recursive: true });
-  const end = Date.now() + waitMs;
-  let told = false;
-  for (;;) {
-    for (const n of [1, 2, 3]) {
-      const slot = join(dir, "slot-" + n);
-      try {
-        mkdirSync(slot);
-        writeFileSync(join(slot, "owner"), label + " pid " + process.pid + " " + new Date().toISOString() + "\n");
-        return () => { try { rmSync(slot, { recursive: true, force: true }); } catch {} };
-      } catch {}
-    }
-    if (Date.now() > end) throw Error("No heavy-job slot free after " + Math.round(waitMs / 60000) + " minutes");
-    if (!told) { log("  waiting for a heavy-job slot in " + dir); told = true; }
-    await delay(15000);
-  }
 }
 
 // ---- Mutations run in a scratch worktree at HEAD plus the working tree's changes. ----
@@ -126,13 +98,21 @@ export function dropScratch(dir, root = ROOT) {
 
 // Cleanups for the slot, the child and the scratch worktree, run if the runner itself is stopped.
 const live = new Set();
-function onSignal(sig) {
-  for (const f of [...live].reverse()) { try { f(); } catch {} }
-  process.exit(sig === "SIGINT" ? 130 : 143);
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+let stopping = false;
+async function onSignal(sig) {
+  stopping = true;
+  for (const f of [...live].reverse()) { try { await f(); } catch {} }
+  process.exit(128 + os.constants.signals[sig]);
 }
 
-function killGroup(child, sig) {
-  try { process.kill(-child.pid, sig); } catch {}
+// Ends whatever still runs in the child's process group. SIGINT goes first: on any other signal Playwright ends
+// and leaves its local server running. What is still there after ten seconds is killed.
+async function endGroup(child) {
+  const signal = sig => { try { return process.kill(-child.pid, sig); } catch { return false; } };
+  signal("SIGINT");
+  for (const end = Date.now() + 10000; signal(0) && Date.now() < end;) await delay(100);
+  signal("SIGKILL");
 }
 
 function runChild(p, { root, outDir, mutation, timeoutMs, log }) {
@@ -142,7 +122,9 @@ function runChild(p, { root, outDir, mutation, timeoutMs, log }) {
   return new Promise(done => {
     // detached: the child leads its own process group, so a kill reaches whatever it spawned.
     const child = spawn(process.execPath, [CHILD, job], { cwd: root, env: process.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    const stop = () => { killGroup(child, "SIGTERM"); setTimeout(() => killGroup(child, "SIGKILL"), 3000).unref(); };
+    // Only once: a later SIGINT ends Playwright before it has closed its server.
+    let ended;
+    const stop = () => ended ??= endGroup(child);
     live.add(stop);
     let timedOut = false;
     const forward = buf => { for (const l of String(buf).split("\n")) if (l.trim()) log(l.startsWith("    ") ? l : "    " + l); };
@@ -150,11 +132,12 @@ function runChild(p, { root, outDir, mutation, timeoutMs, log }) {
     child.stderr.on("data", forward);
     const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     child.on("error", e => { clearTimeout(timer); live.delete(stop); done({ error: "could not start the proof: " + e.message }); });
-    child.on("close", code => {
+    child.on("close", async code => {
       clearTimeout(timer);
-      live.delete(stop);
       // Stop anything the proof left running in its group: servers, browsers, sleeping scripts.
-      killGroup(child, "SIGTERM");
+      await stop();
+      if (stopping) return; // onSignal ends this process, and no other proof may start before that.
+      live.delete(stop);
       if (timedOut) return done({ error: "Timed out after " + +(timeoutMs / 60000).toFixed(2) + " min" });
       let out = null;
       try { out = JSON.parse(readFileSync(resultFile, "utf8")); } catch {}
@@ -169,7 +152,9 @@ async function runOne(p, { root, outDir, mutation, timeoutMs, log }) {
   let result = {}, release = () => {};
   try {
     if ((p.needs || []).includes("slot")) {
-      release = await takeSlot("proof:" + p.id + (mutation ? ":" + mutation.id : ""), { log });
+      // On another host a run has its own loop home but shares that host's slots (remote.mjs).
+      ({ release } = await acquireSlot({ owner: "proof:" + p.id + (mutation ? ":" + mutation.id : ""), home: process.env.TOOLDRAWER_SLOT_HOME,
+        timeoutMs: 45 * 60000, onWait: slots => log(waitingFor(slots)) }));
       live.add(release);
     }
     result = await runChild(p, { root, outDir, mutation, timeoutMs, log });
@@ -251,26 +236,30 @@ export function markdown(report) {
   return lines.join("\n") + "\n";
 }
 
+const USAGE = `Usage: npm run proof [-- options]
+
+Runs every end-to-end proof from scratch and writes a dated report. A run of every proof needs a paired
+iPhone and Keychain secrets, so start with --list.
+
+  --list            Only list the proofs, what each one needs and its mutations
+  --only a,b        Just these proofs
+  --skip a,b        All but these
+  --mutate          Also break each proof's feature and expect the proof to fail
+  --mutate-only     Only the mutation runs
+  --timeout-min N   Time limit of each run (default 60)
+  --host a,b        Run on these computers over SSH instead (scripts/proof/remote.mjs)
+  --json            Print the report or the list as JSON
+
+Exit status: 0 every proof passed, 1 a proof failed or a mutation went unnoticed, 2 it could not run.`;
+
+const flag = { type: "boolean" }, value = { type: "string" };
+const FLAGS = { list: flag, only: value, skip: value, mutate: flag, "mutate-only": flag, "timeout-min": value, json: flag };
+
 function parse(argv) {
-  const o = { only: null, skip: [], mutate: false, mutateOnly: false, list: false, json: false, timeoutMin: 60 };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    const ids = () => {
-      const v = argv[++i];
-      if (!v || v.startsWith("--")) throw Error(a + " needs a comma-separated list of proof ids");
-      return v.split(",").filter(Boolean);
-    };
-    if (a === "--only") o.only = ids();
-    else if (a === "--skip") o.skip = ids();
-    else if (a === "--mutate") o.mutate = true;
-    else if (a === "--mutate-only") o.mutate = o.mutateOnly = true;
-    else if (a === "--list") o.list = true;
-    else if (a === "--json") o.json = true;
-    else if (a === "--timeout-min") o.timeoutMin = Number(argv[++i]);
-    else throw Error("Unknown argument " + a);
-  }
-  if (!(o.timeoutMin > 0)) throw Error("--timeout-min needs a positive number");
-  return o;
+  const { values: v } = parseArgs({ args: argv, options: FLAGS });
+  const ids = list => list?.split(",").filter(Boolean), timeoutMin = Number(v["timeout-min"] ?? 60);
+  if (!(timeoutMin > 0)) throw Error("--timeout-min needs a positive number");
+  return { only: ids(v.only), skip: ids(v.skip) ?? [], mutate: v.mutate || v["mutate-only"], mutateOnly: v["mutate-only"], list: v.list, json: v.json, timeoutMin };
 }
 
 // Where this run happens: "local" on this Mac, or the label remote.mjs gives a fleet host.
@@ -280,7 +269,7 @@ export function hostOf(env = process.env) {
 }
 
 export async function main(argv = process.argv.slice(2), { log = console.error, proofDir = PROOF_DIR, outBase = join(ROOT, "dist", "proof"), root = ROOT } = {}) {
-  if (argv.includes("--host")) return (await import("./remote.mjs")).remoteMain(argv, { log, outBase, loadProofs: () => loadProofs(proofDir), loopHome, markdown });
+  if (argv.some(a => a.split("=")[0] === "--host")) return (await import("./remote.mjs")).remoteMain(argv, { log, outBase, loadProofs: () => loadProofs(proofDir), loopHome, markdown });
   let o, proofs;
   try { o = parse(argv); proofs = await loadProofs(proofDir); } catch (e) { log(e.message); return 2; }
   const known = new Set(proofs.map(p => p.id));
@@ -296,24 +285,27 @@ export async function main(argv = process.argv.slice(2), { log = console.error, 
   const stuck = chosen.filter(p => host !== "local" && (p.needs || []).some(n => n === "iphone" || n === "keychain"));
   if (stuck.length) { log("Host " + host + " cannot run " + stuck.map(p => p.id + " (needs " + p.needs.join(", ") + ")").join(", ") + ": only this Mac has the phone and the Keychain."); return 2; }
 
-  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, onSignal);
+  for (const sig of SIGNALS) process.on(sig, onSignal);
   try { return await runAll(o, proofs, chosen, { log, outBase, root }); }
-  finally { for (const sig of ["SIGINT", "SIGTERM"]) process.off(sig, onSignal); }
+  finally { for (const sig of SIGNALS) process.off(sig, onSignal); }
 }
 
 async function runAll(o, proofs, chosen, { log, outBase, root }) {
   // Reserve a stamp no other run holds, here or in the shared history (runs from other threads
   // may start in the same second). The placeholder is not a report until this run replaces it.
   const keep = join(loopHome(), "proofs");
-  mkdirSync(keep, { recursive: true });
-  let stamp, t = Date.now();
-  for (;; t += 1000) {
-    stamp = stampNow(new Date(t));
-    if (existsSync(join(outBase, stamp))) continue;
-    try { writeFileSync(join(keep, stamp + ".json"), '{"v":0,"reserved":true}\n', { flag: "wx" }); break; } catch {}
-  }
-  const outRoot = join(outBase, stamp);
-  mkdirSync(outRoot, { recursive: true });
+  let stamp, outRoot;
+  try {
+    mkdirSync(keep, { recursive: true });
+    for (let t = Date.now(); !outRoot; t += 1000) {
+      stamp = stampNow(new Date(t));
+      if (existsSync(join(outBase, stamp))) continue;
+      try { writeFileSync(join(keep, stamp + ".json"), '{"v":0,"reserved":true}\n', { flag: "wx" }); }
+      catch (e) { if (e.code === "EEXIST") continue; throw e; }
+      outRoot = join(outBase, stamp);
+    }
+    mkdirSync(outRoot, { recursive: true });
+  } catch (e) { log("Could not write the report: " + e.message); return 2; }
   const report = { v: 1, stamp, started_at: new Date().toISOString(), commit: git(root, "rev-parse", "HEAD"),
     dirty: !!git(root, "status", "--porcelain"), host: hostOf(),
     machine: { os: os.platform(), arch: os.arch(), node: process.version, cpus: os.cpus().length },
@@ -393,6 +385,7 @@ async function runAll(o, proofs, chosen, { log, outBase, root }) {
   return report.verdict === "pass" ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta)) {
+  readArgs("proof", USAGE, { ...FLAGS, host: value });
   process.exitCode = await main();
 }

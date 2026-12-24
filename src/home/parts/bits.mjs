@@ -21,7 +21,7 @@ export const icon = {
   copy: line('<rect x="8.500" y="8.500" width="11.500" height="11.500" rx="2.500"/><path d="M15.500 8.500V6A2.500 2.500 0 0 0 13 3.500H6A2.500 2.500 0 0 0 3.500 6v7A2.500 2.500 0 0 0 6 15.500h2.500"/>', 1.9), check: line('<path d="M5 12.500l4.500 4.500L19 7.500"/>', 2.4),
   sound: line('<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/><path class="w1" d="M15.500 9a4.200 4.200 0 0 1 0 6"/><path class="w2" d="M18.200 6.300a8 8 0 0 1 0 11.400"/><path class="off" d="M16 9.500l5 5M21 9.500l-5 5"/>', 1.9),
 };
-// The eight tools: sound, then pictures, then video. `path` is the tool itself. `wide` ones need Chrome on a computer.
+// Homepage descriptions: sound, then pictures, then video. `path` is the tool itself. `wide` ones need Chrome on a computer.
 export const TOOLS = [
   { id: 'voice', path: 'voice', name: 'Text to Speech', does: 'Paste a script, get a voiceover.' },
   { id: 'transcribe', path: 'transcribe', name: 'Speech to Text', does: 'Recordings go in. Words come out.' },
@@ -31,7 +31,14 @@ export const TOOLS = [
   { id: 'fillers', path: 'edit-video', name: 'Remove Fillers & Pauses', wide: true, does: 'Pulls the ums out of a video.' },
   { id: 'captions', path: 'add-captions', name: 'Add Captions', wide: true, does: 'Writes what you say onto your video.' },
   { id: 'reframe', path: 'reframe-video', name: 'Reframe Video', wide: true, does: 'Turns a wide video into a tall one.' },
+  { id: 'moments', path: 'find-moments', name: 'Find Video Moments', does: 'Finds scenes or highlights in a video.' },
+  { id: 'speakers', path: 'identify-speakers', name: 'Identify Speakers', does: 'Labels who spoke when in a recording.' },
+  { id: 'music', path: 'remove-music', name: 'Remove Background Music', does: 'Strips music behind a voice.' },
 ];
+// The sprite rows, physics and end positions share this exact order.
+// New website tools appear in the static catalog without needing animation assets.
+export const featured = ['voice', 'transcribe', 'clean', 'cutout', 'upscale', 'fillers', 'captions', 'reframe']
+  .map(id => TOOLS.find(tool => tool.id === id));
 // A wide drawer: a front with a label, and a tray with whatever is inside. `id` makes it reachable as #id. See .slot in base.css.
 export const slot = ({ id, label, inside, open = false }) => `<div class="slot${open ? ' open' : ''}" id="${id}"><button class="front" aria-expanded="${open}" aria-controls="${id}-in">${label}</button><div class="tray" id="${id}-in"><div><div class="body">${inside}</div></div></div></div>`;
 // One line to copy: a command or an address. `say` names it for people who can't see it.

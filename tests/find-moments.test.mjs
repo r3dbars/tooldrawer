@@ -1,0 +1,396 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  CLIP_BOS_ID,
+  CLIP_EOS_ID,
+  CLIP_MAX_LEN,
+  CLIP_MEAN,
+  CLIP_STD,
+  adaptiveFps,
+  averageEmbeddings,
+  clampFps,
+  cosineSim,
+  createClipTokenizer,
+  formatChapters,
+  formatMomentsCsv,
+  formatTimestamp,
+  l2Normalize,
+  queryPrompts,
+  rankHighlightMoments,
+  rankQueryMoments,
+  rgbToClipTensor,
+} from "../src/tools/find-moments/core.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+
+function makeMiniTokenizer() {
+  return {
+    model: {
+      vocab: {
+        "<|startoftext|>": 49406,
+        "<|endoftext|>": 49407,
+        "r": 10,
+        "e": 11,
+        "d</w>": 12,
+        "re": 13,
+        "red</w>": 14,
+        "s": 20,
+        "h": 21,
+        "o": 22,
+        "e</w>": 23,
+        "sh": 24,
+        "sho": 25,
+        "shoe</w>": 26,
+        "a</w>": 30,
+        "'s</w>": 31,
+        "1</w>": 32,
+      },
+      merges: [
+        "r e",
+        "re d</w>",
+        "s h",
+        "sh o",
+        "sho e</w>",
+      ],
+    },
+  };
+}
+
+test("CLIP BPE tokenizer encodes BOS/EOS, merges, masks, and pads to 77 tokens", () => {
+  const tok = createClipTokenizer(makeMiniTokenizer());
+  const out = tok.encode("  RED   Shoe 1  ");
+
+  assert.equal(out.length, CLIP_MAX_LEN);
+  assert.equal(out.inputIds instanceof BigInt64Array, true);
+  assert.equal(out.attentionMask instanceof BigInt64Array, true);
+  assert.equal(out.inputIds.length, 77);
+  assert.equal(out.attentionMask.length, 77);
+
+  // BOS, "red</w>", "shoe</w>", "1</w>", EOS
+  assert.deepEqual(Array.from(out.inputIds.slice(0, 6)), [49406n, 14n, 26n, 32n, 49407n, 49407n]);
+  assert.deepEqual(Array.from(out.attentionMask.slice(0, 6)), [1n, 1n, 1n, 1n, 1n, 0n]);
+  assert.equal(out.inputIds[0], BigInt(CLIP_BOS_ID));
+  assert.equal(out.inputIds[4], BigInt(CLIP_EOS_ID));
+  assert.equal(out.attentionMask[76], 0n);
+});
+
+test("CLIP BPE tokenizer truncates long prompts cleanly at maxLen with trailing EOS", () => {
+  const tok = createClipTokenizer(makeMiniTokenizer(), { maxLen: 6 });
+  const out = tok.encode("a a a a a a a a a a");
+
+  assert.equal(out.inputIds.length, 6);
+  assert.equal(out.inputIds[0], 49406n);
+  assert.equal(out.inputIds[5], 49407n);
+  assert.deepEqual(Array.from(out.attentionMask), [1n, 1n, 1n, 1n, 1n, 1n]);
+});
+
+test("rgbToClipTensor normalizes RGB and RGBA into planar NCHW float32", () => {
+  const rgb = new Uint8Array([
+    255, 0, 128,
+    0, 255, 64,
+  ]);
+  const rgba = new Uint8Array([
+    255, 0, 128, 255,
+    0, 255, 64, 128,
+  ]);
+  const tRgb = rgbToClipTensor(rgb, 2, 1);
+  const tRgba = rgbToClipTensor(rgba, 2, 1);
+
+  assert.equal(tRgb.length, 6);
+  assert.deepEqual(Array.from(tRgb), Array.from(tRgba));
+
+  const eps = 1e-5;
+  assert.ok(Math.abs(tRgb[0] - (1.0 - CLIP_MEAN[0]) / CLIP_STD[0]) < eps);
+  assert.ok(Math.abs(tRgb[1] - (0.0 - CLIP_MEAN[0]) / CLIP_STD[0]) < eps);
+  assert.ok(Math.abs(tRgb[2] - (0.0 - CLIP_MEAN[1]) / CLIP_STD[1]) < eps);
+  assert.ok(Math.abs(tRgb[3] - (1.0 - CLIP_MEAN[1]) / CLIP_STD[1]) < eps);
+  assert.ok(Math.abs(tRgb[4] - (128 / 255 - CLIP_MEAN[2]) / CLIP_STD[2]) < eps);
+  assert.ok(Math.abs(tRgb[5] - (64 / 255 - CLIP_MEAN[2]) / CLIP_STD[2]) < eps);
+});
+
+test("l2Normalize, cosineSim, averageEmbeddings, and queryPrompts", () => {
+  const a = l2Normalize([3, 4, 0]);
+  assert.ok(Math.abs(a[0] - 0.6) < 1e-6);
+  assert.ok(Math.abs(a[1] - 0.8) < 1e-6);
+  assert.ok(Math.abs(cosineSim(a, a) - 1) < 1e-6);
+  assert.ok(Math.abs(cosineSim(a, [0, 0, 1])) < 1e-6);
+
+  const avg = averageEmbeddings([l2Normalize([1, 0]), l2Normalize([0, 1])]);
+  assert.ok(Math.abs(avg[0] - Math.SQRT1_2) < 1e-6);
+  assert.ok(Math.abs(avg[1] - Math.SQRT1_2) < 1e-6);
+
+  assert.deepEqual(queryPrompts("  red sneaker "), ["red sneaker", "a video frame showing red sneaker"]);
+});
+
+test("adaptiveFps and clampFps follow duration tiers", () => {
+  assert.equal(adaptiveFps(60), 1.0);
+  assert.equal(adaptiveFps(300), 1.0);
+  assert.equal(adaptiveFps(600), 0.5);
+  assert.equal(adaptiveFps(1200), 0.5);
+  assert.equal(adaptiveFps(2400), 0.25);
+  assert.equal(clampFps(0.01), 0.1);
+  assert.equal(clampFps(5), 2.0);
+});
+
+test("rankQueryMoments merges adjacent hits <= 3s, pads, and ranks by peak score", () => {
+  const q = l2Normalize([1, 0, 0, 0]);
+  const frames = [
+    { t: 1, embedding: l2Normalize([0, 1, 0, 0]) },
+    { t: 10, embedding: l2Normalize([0.22, 0.975, 0, 0]) }, // hit cluster A
+    { t: 12, embedding: l2Normalize([0.30, 0.954, 0, 0]) }, // peak of cluster A (gap 2s <= 3s)
+    { t: 14, embedding: l2Normalize([0.20, 0.980, 0, 0]) }, // merged into A (gap 2s <= 3s)
+    { t: 30, embedding: l2Normalize([0.24, 0.970, 0, 0]) }, // cluster B (gap 16s > 3s)
+    { t: 45, embedding: l2Normalize([0.10, 0.995, 0, 0]) }, // below minScore 0.16
+  ];
+
+  const moments = rankQueryMoments(frames, q, { top: 5, padSec: 2, minScore: 0.16, durationSec: 60 });
+  assert.equal(moments.length, 2);
+  assert.equal(moments[0].rank, 1);
+  assert.equal(moments[0].start, 8);
+  assert.equal(moments[0].end, 16);
+  assert.equal(moments[0].peakSec, 12);
+  assert.equal(moments[0].confidence, "high");
+  assert.equal(moments[0].reason, "Strong match");
+
+  assert.equal(moments[1].rank, 2);
+  assert.equal(moments[1].start, 28);
+  assert.equal(moments[1].end, 32);
+  assert.equal(moments[1].confidence, "medium");
+});
+
+test("rankQueryMoments tightens around true peaks when background frames all exceed raw minScore", () => {
+  const q = l2Normalize([1, 0, 0, 0]);
+  // 40 frames where every frame has a baseline similarity ~0.20 (e.g. red studio wall),
+  // with two real close-up peaks at t=10 (0.34) and t=30 (0.31).
+  const frames = [];
+  for (let t = 0; t < 40; t++) {
+    const sim = t === 10 ? 0.34 : t === 30 ? 0.31 : 0.20;
+    frames.push({ t, embedding: l2Normalize([sim, Math.sqrt(1 - sim * sim), 0, 0]) });
+  }
+  const moments = rankQueryMoments(frames, q, { top: 5, padSec: 2, minScore: 0.16, durationSec: 40 });
+  assert.equal(moments.length, 2);
+  assert.equal(moments[0].peakSec, 10);
+  assert.equal(moments[0].end - moments[0].start, 4);
+  assert.equal(moments[1].peakSec, 30);
+  assert.equal(moments[1].end - moments[1].start, 4);
+});
+
+test("rankHighlightMoments surfaces visual reveals & energy peaks while suppressing silent/flat outro", () => {
+  // 100-second video sampled at 1 fps.
+  const base = l2Normalize([1, 0, 0, 0]);
+  const reveal = l2Normalize([0, 1, 0, 0]);
+  const outro = l2Normalize([0, 0, 1, 0]);
+
+  const frames = [];
+  for (let t = 0; t < 100; t++) {
+    let emb = base;
+    let audioRms = 0.08;
+    // Flat silent intro (t=0..3) and flat silent YouTube outro slate (t=96..99)
+    if (t <= 3 || t >= 96) {
+      emb = outro;
+      audioRms = 0.002;
+    } else if (t === 28) {
+      // Visual reveal (product close-up)
+      emb = reveal;
+      audioRms = 0.09;
+    } else if (t === 62) {
+      // High audio energy peak (applause/laugh)
+      emb = l2Normalize([0.92, 0.1, 0.35, 0]);
+      audioRms = 0.45;
+    }
+    frames.push({ t, embedding: emb, audioRms });
+  }
+
+  const highlights = rankHighlightMoments(frames, { top: 4, padSec: 2, durationSec: 100 });
+  assert.ok(highlights.length >= 2);
+
+  // Neither silent/flat intro (<=3s) nor silent/flat outro (>=96s) should be picked.
+  assert.ok(
+    highlights.every((m) => m.peakSec > 3 && m.peakSec < 96),
+    `Expected silent/flat intro & outro gated, got peaks: ${highlights.map((m) => m.peakSec)}`,
+  );
+
+  // Also verify visual-only (no audio) flat outro slate is suppressed.
+  const noAudioFrames = frames.map(({ t, embedding }) => ({ t, embedding, audioRms: null }));
+  const visOnly = rankHighlightMoments(noAudioFrames, { top: 3, padSec: 2, durationSec: 100 });
+  assert.ok(
+    visOnly.every((m) => m.peakSec < 96),
+    `Expected visual-only flat outro gated, got peaks: ${visOnly.map((m) => m.peakSec)}`,
+  );
+
+  // Both t=28 and t=62 should appear in top results.
+  const peaks = highlights.map((m) => m.peakSec);
+  assert.ok(peaks.includes(28), `Expected visual reveal at 28s in ${peaks}`);
+  assert.ok(peaks.includes(62), `Expected high energy at 62s in ${peaks}`);
+
+  const energyMoment = highlights.find((m) => m.peakSec === 62);
+  assert.equal(energyMoment.reason, "High energy");
+
+  // Diversity NMS: every pair >= Math.max(8, 100 * 0.05) = 8s apart.
+  for (let i = 0; i < highlights.length; i++) {
+    for (let j = i + 1; j < highlights.length; j++) {
+      assert.ok(Math.abs(highlights[i].peakSec - highlights[j].peakSec) >= 8);
+    }
+  }
+});
+
+test("formatChapters, formatTimestamp, and formatMomentsCsv", () => {
+  assert.equal(formatTimestamp(12), "0:12");
+  assert.equal(formatTimestamp(75), "1:15");
+  assert.equal(formatTimestamp(3725), "1:02:05");
+
+  const moments = [
+    { rank: 1, start: 47, end: 52, peakSec: 49, score: 0.312, confidence: "high", reason: "Visual reveal" },
+    { rank: 2, start: 12, end: 18, peakSec: 15, score: 0.245, confidence: "medium", reason: "High energy" },
+  ];
+  assert.equal(formatChapters(moments), "0:12 High energy\n0:47 Visual reveal");
+
+  const csv = formatMomentsCsv(moments);
+  const lines = csv.trim().split("\n");
+  assert.equal(lines[0], "rank,start,end,peak_sec,score,confidence,reason");
+  assert.equal(lines[1], "1,47,52,49,0.312,high,Visual reveal");
+  assert.equal(lines[2], "2,12,18,15,0.245,medium,High energy");
+});
+
+test("CLIP BPE tokenizer caps huge inputs at 500 chars and breaks early at maxLen - 1", () => {
+  const tok = createClipTokenizer(makeMiniTokenizer(), { maxLen: 6 });
+  const huge = "red shoe ".repeat(20000);
+  const t0 = performance.now();
+  const out = tok.encode(huge);
+  const elapsed = performance.now() - t0;
+
+  assert.equal(out.inputIds.length, 6);
+  assert.equal(out.inputIds[0], 49406n);
+  assert.equal(out.inputIds[5], 49407n);
+  assert.ok(elapsed < 100, `Expected fast early-exit tokenization, took ${elapsed.toFixed(1)} ms`);
+});
+
+test("rankQueryMoments scales mergeGapSec with fps, merges overlapping post-pad clips, calibrates confidence, and attaches query", () => {
+  const q = l2Normalize([1, 0, 0, 0]);
+  // Slow-sampled VOD at 0.25 fps (4s step -> mergeGap = Math.max(3, 10) = 10s).
+  // Hits at t=10 and t=18 (8s apart <= 10s) merge into one scene.
+  // Touching post-pad hits at t=40 and t=54 with pad=7 -> [33,47] and [47,61] merge into [33,61].
+  // Weak unrelated frame at t=90 (score 0.18) is dropped by relative drop floor (0.31 - 0.11 = 0.20).
+  const frames = [
+    { t: 10, embedding: l2Normalize([0.28, Math.sqrt(1 - 0.28 ** 2), 0, 0]) },
+    { t: 18, embedding: l2Normalize([0.31, Math.sqrt(1 - 0.31 ** 2), 0, 0]) },
+    { t: 40, embedding: l2Normalize([0.21, Math.sqrt(1 - 0.21 ** 2), 0, 0]) },
+    { t: 54, embedding: l2Normalize([0.22, Math.sqrt(1 - 0.22 ** 2), 0, 0]) },
+    { t: 90, embedding: l2Normalize([0.18, Math.sqrt(1 - 0.18 ** 2), 0, 0]) },
+  ];
+
+  const moments = rankQueryMoments(frames, q, {
+    top: 5,
+    padSec: 7,
+    minScore: 0.16,
+    durationSec: 120,
+    fps: 0.25,
+    query: "red basketball shoe",
+  });
+
+  assert.equal(moments.length, 2);
+  assert.equal(moments[0].start, 3);
+  assert.equal(moments[0].end, 25);
+  assert.equal(moments[0].peakSec, 18);
+  assert.equal(moments[0].confidence, "high");
+  assert.equal(moments[0].query, "red basketball shoe");
+
+  assert.equal(moments[1].start, 33);
+  assert.equal(moments[1].end, 61);
+  assert.equal(moments[1].confidence, "medium");
+  assert.equal(moments[1].query, "red basketball shoe");
+
+  // Single-query formatChapters uses the query instead of repeating "Strong match".
+  assert.equal(
+    formatChapters(moments),
+    "0:03 red basketball shoe\n0:33 red basketball shoe",
+  );
+
+  // Score 0.19 without a high peak is labeled "low" ("Possible match"), not "medium" ("Good match").
+  const lowOnly = rankQueryMoments(
+    [{ t: 5, embedding: l2Normalize([0.19, Math.sqrt(1 - 0.19 ** 2), 0, 0]) }],
+    q,
+    { minScore: 0.16, durationSec: 20 },
+  );
+  assert.equal(lowOnly.length, 1);
+  assert.equal(lowOnly[0].confidence, "low");
+  assert.equal(lowOnly[0].reason, "Possible match");
+});
+
+test("createMomentsWorker disposes per-call input/output tensors without disposing reused dummy tensors", async () => {
+  const { createMomentsWorker } = await import("../src/tools/find-moments/worker.js");
+  const created = [];
+  class MockTensor {
+    constructor(type, data, dims) {
+      this.type = type;
+      this.data = data;
+      this.dims = dims;
+      this.disposed = false;
+      created.push(this);
+    }
+    dispose() {
+      this.disposed = true;
+    }
+  }
+  const mockOrt = {
+    Tensor: MockTensor,
+    InferenceSession: {
+      async create() {
+        return {
+          inputNames: ["pixel_values", "input_ids", "attention_mask"],
+          async run(feeds, outputs) {
+            if (outputs.includes("image_embeds")) {
+              const batch = feeds.pixel_values.dims[0];
+              return { image_embeds: new MockTensor("float32", new Float32Array(batch * 4).fill(0.5), [batch, 4]) };
+            }
+            const batch = feeds.input_ids.dims[0];
+            return { text_embeds: new MockTensor("float32", new Float32Array(batch * 4).fill(0.5), [batch, 4]) };
+          },
+        };
+      },
+    },
+  };
+  const miniTokBytes = new TextEncoder().encode(JSON.stringify(makeMiniTokenizer()));
+  const handle = createMomentsWorker({
+    runtime: async () => mockOrt,
+    fetchAsset: async (file) => (file.endsWith("tokenizer.json") ? miniTokBytes : new Uint8Array([1, 2, 3])),
+    post: () => {},
+  });
+
+  await handle({ type: "init", base: "https://example.com/edit-video-runtime/" });
+  const dummyTensors = created.slice();
+  assert.equal(dummyTensors.length, 3);
+
+  await handle({ type: "encodeFrames", frames: new Float32Array(3 * 224 * 224), count: 1 });
+  await handle({ type: "encodeText", queries: ["red shoe"] });
+  await handle({ type: "encodeImage", pixels: new Float32Array(3 * 224 * 224) });
+
+  // All 3 dummy tensors remain alive.
+  assert.ok(dummyTensors.every((t) => !t.disposed), "Dummy tensors must stay alive across calls");
+  // Every per-call input/output tensor was disposed.
+  const perCallTensors = created.slice(3);
+  assert.ok(perCallTensors.length >= 6);
+  assert.ok(perCallTensors.every((t) => t.disposed), "All per-call tensors must be disposed");
+});
+
+test("core.js is byte-for-byte synced with packages/tooldrawer and no default exports exist", () => {
+  const browserCore = readFileSync(path.join(REPO_ROOT, "src/tools/find-moments/core.js"));
+  const cliCore = readFileSync(path.join(REPO_ROOT, "packages/tooldrawer/src/shared/find-moments/core.js"));
+  assert.equal(browserCore.equals(cliCore), true);
+
+  const browserFiles = [
+    "src/tools/find-moments/core.js",
+    "src/tools/find-moments/assets.js",
+    "src/tools/find-moments/worker.js",
+    "src/tools/find-moments/sample.js",
+    "src/tools/find-moments.js",
+  ];
+  for (const rel of browserFiles) {
+    const src = readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.equal(/\bexport\s+default\b/.test(src), false, `${rel} must not contain a default export`);
+  }
+});

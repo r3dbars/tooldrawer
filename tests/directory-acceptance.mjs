@@ -9,15 +9,22 @@
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { directoryIds, hostedMcpOmits } from "../src/edition.js";
+import { directoryIds } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { guardArgs } from "../scripts/args.mjs";
 
+guardArgs("test:directory", import.meta);
 const ORIGIN = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787").origin;
 const UI_MIME = "text/html;profile=mcp-app";
 const UA = { claude: "Claude-directory-QA", chatgpt: "ChatGPT-User/1.0 OpenAI directory-QA", neutral: "directory-QA" };
 const failures = [];
 const warnings = [];
 let checks = 0;
+
+await fetch(ORIGIN + "/health", { headers: { "X-ToolDrawer-Probe": "smoke" } }).catch(() => {
+  console.error(`Nothing answers at ${ORIGIN}. Start npm run dev first, or pass an address.`);
+  process.exit(1);
+});
 
 function check(condition, message) {
   checks++;
@@ -45,19 +52,12 @@ async function rpc(path, method, params, ua) {
 const byId = id => TOOL_REGISTRY.find(t => t.id === id);
 const claudeDomain = path => createHash("sha256").update(ORIGIN + path).digest("hex").slice(0, 32) + ".claudemcpcontent.com";
 
-// Prompts mirror the review table in docs/connector-submission.md. They check
+// The prompts a Claude reviewer types, read from the table that asks for them. They check
 // ToolDrawer's own search, which a host may call when unsure. They do not
 // predict which tool a chat model chooses.
-const CLAUDE_CASES = {
-  voice: { prompt: "Read this paragraph aloud for me.", args: { text: "The red kite sailed over the dunes." } },
-  transcribe: { prompt: "Open ToolDrawer to transcribe a voice memo." },
-  cutout: { prompt: "Remove the background from a product photo." },
-  "clean-audio": { prompt: "Remove background noise from an audio recording." },
-  upscale: { prompt: "Enlarge a blurry small image." },
-  "add-captions": { prompt: "Add word-by-word captions to my video." },
-  "edit-video": { prompt: "Remove the ums and long pauses from my interview video." },
-  "reframe-video": { prompt: "Turn my wide interview video into a vertical one that follows the speaker." },
-};
+const REVIEW_TABLE = readFileSync(new URL("../docs/connector-submission.md", import.meta.url), "utf8")
+  .split("| App and expected call | Prompt |")[1].split("\n\n")[0];
+const REVIEW_PROMPTS = Object.fromEntries([...REVIEW_TABLE.matchAll(/· `(\w+)` \| ([^|]+) \|/g)].map(([, call, prompt]) => [call, prompt]));
 
 function checkAnnotations(tool, label) {
   const a = tool.annotations || {};
@@ -153,16 +153,17 @@ async function claudeEdition() {
   deepStrictEqual(all.readyNow.map(t => t.id).sort(), [...directoryIds].sort(), `${label}: find_tool lists exactly the edition`);
   const rows = [];
   for (const id of directoryIds) {
-    const { prompt, args = {} } = CLAUDE_CASES[id];
     const name = byId(id).mcpToolName;
+    const prompt = REVIEW_PROMPTS[name];
+    const args = id === "voice" ? { text: "The red kite sailed over the dunes." } : {};
+    check(prompt, `docs/connector-submission.md has no review prompt for ${name}`);
     const direct = await rpc(path, "tools/call", { name, arguments: args }, UA.claude);
     checkPanel(direct, `${label} ${name}`, uri, id, path, { text: args.text });
     const routed = await rpc(path, "tools/call", { name: "open_tool", arguments: { tool_id: id, ...(args.text && { text: args.text }) } }, UA.claude);
     checkPanel(routed, `${label} open_tool(${id})`, uri, id, path, { text: args.text });
     const found = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: prompt } }, UA.claude)).structuredContent;
     const rank = found.readyNow.findIndex(t => t.id === id) + 1;
-    check(rank > 0, `${label}: find_tool("${prompt}") must list ${id}`);
-    if (rank !== 1) warnings.push(`${label}: find_tool ranks ${id} at ${rank || "absent"} for the review prompt; top is ${found.readyNow[0]?.id}`);
+    check(rank === 1, `${label}: find_tool("${prompt}") must list ${id} first. It lists: ${found.readyNow.map(t => t.id).join(", ") || "no tool"}`);
     rows.push([name, rank || "-"]);
   }
   const home = await rpc(path, "tools/call", { name: "open_tool", arguments: { tool_id: "home" } }, UA.claude);
@@ -205,16 +206,11 @@ async function chatgptReview() {
     checkPanel(routed, `${label} open_tool(${id})`, uri, id, path, { openai: true, text: args.text });
     const found = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: c.prompt } }, UA.chatgpt)).structuredContent;
     const rank = found.readyNow.findIndex(t => t.id === id) + 1;
-    check(rank > 0, `${label}: find_tool("${c.prompt}") must list ${id}`);
-    if (rank !== 1) warnings.push(`${label}: find_tool ranks ${id} at ${rank} for "${c.prompt}"`);
+    check(rank === 1, `${label}: find_tool("${c.prompt}") must list ${id} first. It lists: ${found.readyNow.map(t => t.id).join(", ") || "no tool"}`);
     console.log(`  case "${c.description}": ${tool.name} panel=${id} find_tool rank=${rank}`);
   }
-  // §3.5: no third-party lookups. YouTube Transcript stays on the website and CLI (hostedMcpOmits).
+  // §3.5: no third-party lookups.
   check(!JSON.stringify(tools).toLowerCase().includes("youtube"), `${label}: tools/list must not mention YouTube`);
-  for (const id of hostedMcpOmits) {
-    await expectRejected(path, byId(id).mcpToolName, {}, "a tool the hosted endpoint omits", UA.chatgpt);
-    await expectRejected(path, "open_tool", { tool_id: id }, "an omitted tool_id", UA.chatgpt);
-  }
   const yt = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: "Get the transcript of this YouTube video." } }, UA.chatgpt)).structuredContent;
   check(yt.readyNow.length === 0 && yt.unsupported === "youtube" && !yt.note.includes("/youtube"),
     `${label}: find_tool must not suggest the retired YouTube link`);

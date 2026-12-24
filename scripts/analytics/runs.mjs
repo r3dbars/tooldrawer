@@ -11,7 +11,7 @@
 //                card, the closest sign of a host app or the system killing it
 // `hidden_stages` splits `hidden` by the stage the run had reached when it went hidden.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema } from "../../src/worker/event-schema.js";
 import { eventTime, qselect, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;

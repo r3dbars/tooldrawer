@@ -31,7 +31,10 @@ const COMPOSITIONS = {
     accepts: RECORDINGS,
     produces: [".wav"],
     purpose: "Reduce background noise in a voice recording of up to 12 hours and save the sound as a WAV.",
-    next: [{ tool: "transcribe", goal: "Make a transcript or subtitles that match the cleaned recording." }],
+    next: [
+      { tool: "transcribe", goal: "Make a transcript or subtitles that match the cleaned recording." },
+      { tool: "identify-speakers", goal: "Detect who speaks and when in the cleaned recording." },
+    ],
   },
   upscale: {
     accepts: IMAGES,
@@ -43,7 +46,10 @@ const COMPOSITIONS = {
     accepts: [".mp4", ".mov", ".webm"],
     produces: [".mp4"],
     purpose: "Cut filler words and long pauses from an English talking-head video of up to 30 minutes and save an edited MP4.",
-    next: [{ tool: "transcribe", goal: "Make subtitles that match the edited video." }],
+    next: [
+      { tool: "transcribe", goal: "Make subtitles that match the edited video." },
+      { tool: "identify-speakers", goal: "Label who speaks and when in the edited video." },
+    ],
   },
   "add-captions": {
     accepts: [".mp4", ".mov", ".webm"],
@@ -57,6 +63,33 @@ const COMPOSITIONS = {
     purpose: "Crop a wide video of up to 30 minutes into a vertical 9:16 MP4 that follows the speaker.",
     next: [{ tool: "add-captions", goal: "Burn word highlights into the vertical video." },
       { tool: "transcribe", goal: "Make subtitles that match the vertical video." }],
+  },
+  "find-moments": {
+    accepts: [".mp4", ".mov", ".mkv", ".webm", ".m4v"],
+    produces: [".json", ".mp4", ".jpg"],
+    purpose: "Search a local video by text query, reference photo or highlights and return ranked timestamps or exported clips.",
+    next: [
+      { tool: "reframe-video", goal: "Crop an exported moment clip into a vertical 9:16 MP4 that follows the speaker." },
+      { tool: "edit-video", goal: "Remove filler words and long pauses from an exported moment clip." },
+      { tool: "add-captions", goal: "Burn word-timed English captions into an exported moment clip." },
+    ],
+  },
+  "identify-speakers": {
+    accepts: RECORDINGS,
+    produces: [".json", ".srt", ".vtt", ".txt"],
+    purpose: "Detect up to 8 speakers and their speaking turns in a local audio or video recording.",
+    next: [{ tool: "speak", goal: "Read a plain TXT speaker transcript aloud in a clear preset voice." }],
+  },
+  "remove-music": {
+    accepts: RECORDINGS,
+    produces: [".wav", ".mp4", ".mov", ".mkv", ".webm"],
+    purpose: "Separate speech from background music locally and save a clean stereo WAV or stream-copied video.",
+    next: [
+      { tool: "transcribe", goal: "Turn the separated voice track into a transcript or timed subtitles." },
+      { tool: "clean-audio", goal: "Reduce residual background noise or shorten long pauses in the separated voice track." },
+      { tool: "identify-speakers", goal: "Detect who speaks and when on the separated voice track." },
+      { tool: "edit-video", goal: "Cut filler words and long pauses from the music-free video." },
+    ],
   },
 };
 

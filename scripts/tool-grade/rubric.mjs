@@ -46,32 +46,15 @@ export function tier(score) {
 // "For a transcript use transcribe_audio." Pairs whose descriptions read alike
 // are added by text similarity (see overlapReport), listed or not.
 export const NEAR_SIBLINGS = [
-  // Hiding private details
-  ["redact", "private_copy"], ["redact", "blur_faces"], ["redact", "support_ticket"], ["redact", "client_check"],
-  ["blur_faces", "erase"],
-  // Speech to text
-  ["transcribe_audio", "caption"], ["transcribe_audio", "speaker_turns"], ["transcribe_audio", "youtube_transcript"],
-  ["caption", "translate_subtitles"], ["caption", "youtube_transcript"],
-  // Finding and cutting audio
-  ["clip", "clip_proof"], ["clip", "edit_audio"], ["clip", "find_sound"], ["clip_proof", "find_sound"], ["clip", "takes"],
-  ["edit_audio", "bleep"], ["edit_audio", "clean_audio"], ["bleep", "clean_audio"],
-  ["edit_video", "clean_audio"], ["add_captions", "edit_video"], ["add_captions", "transcribe_audio"], ["reframe_video", "edit_video"], ["reframe_video", "add_captions"],
-  // Reading documents
-  ["extract", "searchable_pdf"], ["extract", "handwriting"], ["extract", "spreadsheet"], ["extract", "charts"],
-  ["spreadsheet", "missing_receipts"], ["spreadsheet", "charts"],
-  ["find_screenshot", "find_source"], ["find_screenshot", "extract"],
-  // Photos
-  ["cutout", "grab"], ["cutout", "erase"], ["grab", "erase"], ["cutout", "product_photos"],
-  ["trace", "dumpling"],
-  // Speech output
-  ["read_aloud", "audiobook"], ["read_aloud", "listening_queue"], ["audiobook", "listening_queue"],
-  // Text work
-  ["compare", "compare_estimates"], ["cluster", "feedback"], ["cluster", "fit_thread"], ["compare", "client_check"],
+  // Sound, and the video tools that change it or write it out
+  ["edit_video", "clean_audio"], ["add_captions", "transcribe_audio"], ["transcribe", "clean_audio"],
+  ["add_captions", "edit_video"], ["reframe_video", "edit_video"], ["reframe_video", "add_captions"],
+  ["find_moments", "edit_video"], ["find_moments", "reframe_video"], ["find_moments", "transcribe_audio"],
+  ["identify_speakers", "transcribe_audio"], ["identify_speakers", "find_moments"],
+  ["remove_music", "clean_audio"], ["remove_music", "edit_video"],
+  ["transcribe", "identify_speakers"],
   // Library calls
   ["find_tool", "open_tool"], ["read_aloud", "open_tool"],
-  // Local stdio server
-  ["transcribe", "youtube_transcript"], ["transcribe", "clean_audio"], ["ocr", "redact"],
-  ["convert_image", "image_info"], ["convert_image", "upscale"],
 ];
 
 const STOP = new Set((
@@ -388,8 +371,8 @@ export function nearMap(pairs) {
 }
 
 const NAME_VERBS = new Set((
-  "blur bleep caption clean clip cluster compare convert cut edit erase extract fill find fit grab open read redact " +
-  "speak trace transcribe translate upscale"
+  "blur bleep caption clean clip cluster compare convert cut edit erase extract fill find fit grab identify open read redact " +
+  "remove speak trace transcribe translate upscale"
 ).split(" "));
 
 // Server coherence from the tool set. Completeness cannot be judged from text rules;

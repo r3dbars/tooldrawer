@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 
 // sound.js loads RNNoise through the model mirror. Give every import a fresh mock module so
 // a failed download in one test does not stay cached for the next. Its pinned

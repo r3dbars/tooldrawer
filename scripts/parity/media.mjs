@@ -251,4 +251,17 @@ export async function reframedProblems(c, file, inputs, json) {
 }
 
 // The check for each video tool's saved file.
-export const savedVideoProblems = (c, ...rest) => (c.framing ? reframedProblems : editedProblems)(c, ...rest);
+async function captionProblems(c, file, inputs, json) {
+  const original = await readVideo(join(inputs, c.input.file)), made = await readVideo(file);
+  const problems = [];
+  if (made.tracks !== original.tracks || Math.abs(made.duration - original.duration) > 0.1 ||
+      made.times.length !== original.times.length) problems.push("Captioning changed the tracks, duration or frame count");
+  if (!made.samples.length || made.frames.equals(original.frames)) problems.push("Missing sound or unchanged picture");
+  const bytes = await readFile(file);
+  if (!json || !(json.wordCount > 0) || json.bytes !== bytes.length || json.sha256 !== sha256(bytes) ||
+      !Number.isFinite(json.durationSec) || Math.abs(json.durationSec - made.duration) > 0.1) problems.push("Caption receipt does not describe the saved video");
+  return problems;
+}
+
+export const savedVideoProblems = (c, ...rest) =>
+  (c.tool === "add-captions" ? captionProblems : c.framing ? reframedProblems : editedProblems)(c, ...rest);

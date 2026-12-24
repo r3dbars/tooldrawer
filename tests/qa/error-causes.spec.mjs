@@ -8,7 +8,7 @@
 //   npm run qa -- tests/qa/error-causes.spec.mjs      (QA_MODEL_CACHE=1 serves pinned weights)
 import { test, expect } from "@playwright/test";
 import { serveModels, routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
-import { validEvent } from "../../src/worker/observability.js";
+import { validEvent } from "../../src/worker/event-schema.js";
 
 function capture(page) {
   const events = [];

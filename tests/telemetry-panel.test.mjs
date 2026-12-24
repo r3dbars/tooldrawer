@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { watchPanel } from "../src/ui/panel-app.js";
-import { validEvent } from "../src/worker/observability.js";
+import { validEvent } from "../src/worker/event-schema.js";
 import { hostApp } from "../src/telemetry/host-app.js";
 import { PANEL_ACTIONS, PANEL_MODES } from "../src/telemetry/vocab.js";
 

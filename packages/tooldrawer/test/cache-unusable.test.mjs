@@ -71,8 +71,9 @@ test("a cache path that is a file fails the lookup with cache_unavailable", asyn
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw Error("no network in this test"); };
   t.after(() => { globalThis.fetch = realFetch; });
-  const { fetchAsset } = await import("../src/core/assets.mjs");
+  const { clearCache, fetchAsset, listCache } = await import("../src/core/assets.mjs");
   const err = await fetchAsset("Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", { allowFallbackCache: false }).then(() => null, e => e);
   assert.ok(err, "the lookup must fail");
   assert.equal(errorCode(err), "cache_unavailable");
+  for (const use of [listCache, clearCache]) await assert.rejects(use(), { code: "cache_error", hint: /TOOLDRAWER_CACHE_DIR/ });
 });

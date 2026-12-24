@@ -1,5 +1,7 @@
 // Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
-import { pathToFileURL } from "node:url";
+//
+//   node scripts/mcp-dashboard.mjs   prints them as JSON
+import { isMain, readArgs } from "./args.mjs";
 import { ADOPTION_FILTERS, park } from "./posthog-scope.mjs";
 // The native session and tool-quality views remain the source for sequences.
 export const dashboard = {
@@ -35,9 +37,8 @@ export const insights = [
   ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Audio Enhancer"]]
     .map(([id, title]) => trend(title + " calls", "Direct and open_tool requests by initial input. Rejected requests appear as none. Panel starts are measured separately.",
       call, "audio_start", [eq("audio_tool", id)]))
-    // Server events need no opt-in, but no production client called the Audio Enhancer in the 30 days to 2026-12-18.
     .map(def => def.name === "MCP · Audio Enhancer calls"
-      ? park(def, "No production MCP call to the Audio Enhancer in the 30 days to 2026-12-18. Restore when calls arrive.") : def),
+      ? park(def, "Restore when posthog-publish --check shows calls.") : def),
   trend("Tools called", "Calls by registered MCP method, including rejected requests.", call, "$mcp_tool_name"),
   trend(
     "Client families",
@@ -59,7 +60,7 @@ export const insights = [
   trend("First search suggestion", "Top result only. Agents can choose a different tool.", call, "top_match", [
     eq("route", "search"),
   ]),
-  trend("Inputs provided", "Panel launch, text prefill or video link. Values are excluded.", call, "input_kind", [
+  trend("Inputs provided", "Panel launch or text prefill. Values are excluded.", call, "input_kind", [
     eq("route", "^(open|direct)$", "regex"),
   ]),
   trend(
@@ -84,7 +85,7 @@ export const insights = [
     "session_evidence",
   ),
   // $mcp_duration_ms is honest time across awaited I/O, which MCP handlers rarely do, so the
-  // Worker clock reads 0 (docs/telemetry.md#worker-clock). Worker CPU and wall time come from
+  // Worker clock reads 0 (docs/telemetry-reference.md#worker-clock). Worker CPU and wall time come from
   // Cloudflare instead: npm run telemetry:pull -- cf-worker-timing.
   park(trend(
     "Processing time",
@@ -135,5 +136,7 @@ export const insights = [
     panel,
   ),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   console.log(JSON.stringify({ dashboard, insights }, null, 2));
+}

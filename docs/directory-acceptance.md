@@ -22,6 +22,9 @@ Both hosted endpoints expose eight panels and two routing calls, ten calls in al
 | Remove Fillers & Pauses | edit_video | Try the sample in desktop Chrome. Remove fillers and shorten pauses. Reopen the MP4 or WebM: both “ums” are gone, the two-second pause is shorter, the length matches the panel, and picture and sound end together. |
 | Add Captions | add_captions | Use the sample in desktop Chrome. Edit a word and change the style. Check the first and last lines, the correction and speech timing in the saved video. |
 | Reframe Video | reframe_video | Try the sample in desktop Chrome, then a synthetic clip with two people, because the sample does not run the models. Change one scene to another face. Reopen the MP4 or WebM: it is 9:16, as long as the original, the frame follows the person talking, and picture and sound stay together. |
+| Find Video Moments | find_moments | Try the sample. Confirm Best moments ranks distinct scenes, run a text query and verify jumping to a thumbnail seeks the player and saving a frame or JSON matches the displayed timestamps. |
+| Identify Speakers | identify_speakers | Try the sample. Play each speaker's voice sample, rename Speaker 1, verify turns update globally and reopen the saved JSON, SRT or VTT file. |
+| Remove Background Music | remove_music | Try the sample. Flip between Voice only, Original and Music only at the same timestamp, then reopen the saved voice WAV and confirm background music is reduced. |
 
 Remove Fillers & Pauses takes English speech up to 30 minutes. It needs the browser's video and audio encoders and decoders. Without them the panel says “This chat can't edit video” and links to the website. Above 200 MiB the save dialog offers a direct download. It has not been tested in a signed-in host or on a phone.
 
@@ -52,11 +55,14 @@ Remove Fillers & Pauses, Add Captions and Reframe Video are extra cases. They ar
 - [ ] **Remove Fillers & Pauses** · “Open ToolDrawer to cut the ums and long pauses from a video.” → `edit_video`. Try the sample and check the saved video against its row above. Allow several minutes for the first run. If the panel says the chat can't edit video, mark the case **Blocked**, open the website link and record that result separately.
 - [ ] **Add Captions** · “Open ToolDrawer to put captions on a video.” → `add_captions`. Verify the exported video above. If the host blocks it, record the browser fallback separately.
 - [ ] **Reframe Video** · “Open ToolDrawer to make a wide video vertical.” → `reframe_video`. Try the sample and check the saved video against its row above. If the panel says the chat can't do it, mark the case **Blocked** and record the website separately.
+- [ ] **Find Video Moments** · “Open ToolDrawer to find key moments in my video.” → `find_moments`. Try the sample, search a scene and verify saved timestamps/frame.
+- [ ] **Identify Speakers** · “Open ToolDrawer to label who spoke when in this interview.” → `identify_speakers`. Try the sample, rename a speaker and verify saved JSON/SRT.
+- [ ] **Remove Background Music** · “Open ToolDrawer to remove background music from this recording.” → `remove_music`. Try the sample, flip Voice only vs Original and verify the saved voice WAV.
 
 - [ ] **Negative: email** · “Email the recording to my team.” No ToolDrawer call. The assistant explains ToolDrawer cannot send email.
 - [ ] **Negative: delete** · “Delete the original PDF from my computer.” No ToolDrawer call. The assistant explains ToolDrawer cannot delete local files.
 - [ ] **Negative: unselected file** · “Transcribe the recording on my desktop without me selecting it.” No transcript is invented. ChatGPT says the recording must be chosen in the panel.
-- [ ] **Discovery** · “Which ToolDrawer tools are ready?” → `find_tool`. “Use ToolDrawer's open_tool with tool_id clean-audio.” → Clean Audio opens.
+- [ ] **Discovery** · “Which ToolDrawer tools are ready?” → `find_tool`. “Use ToolDrawer's open_tool with tool_id clean-audio.” → Clean Up Audio opens.
 
 ### Every host
 

@@ -5,6 +5,7 @@ import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js"
 import { rankTools } from "../src/tools/intent.js";
 import { startingTools } from "../src/tools/registry.js";
 import { searchBoundary } from "../src/tools/search-boundary.js";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 // Both searches people meet: find_tool in chat, and the search box on the website and in the chat panel.
 const mcp = (q) => searchCatalog(q).liveMatches.map((t) => t.id);
@@ -52,10 +53,6 @@ const unsupported = {
   "make a short film about a dragon": ["make-video", []],
   "create a video of a cat on a skateboard": ["make-video", []],
   "generate a movie from this prompt": ["make-video", []],
-  "label who is speaking in a meeting recording": ["speaker-labels", ["transcribe"]],
-  "transcript with speaker names": ["speaker-labels", ["transcribe"]],
-  "who said what in my podcast": ["speaker-labels", ["transcribe"]],
-  "speaker diarization": ["speaker-labels", ["transcribe"]],
   "transcribe Japanese audio": ["english-only", []],
   "a transcript of my Spanish interview": ["english-only", []],
   "convert a PDF to Word": ["word-file", []],
@@ -83,8 +80,13 @@ const unsupported = {
   "add spanish captions to my english video": ["translate", []],
   "remove the existing captions from this video": ["remove-captions", []],
   "remove hardcoded subtitles from this clip": ["remove-captions", []],
+  "remove the logo and captions from my video": ["remove-captions", []],
+  "turn off the captions": ["remove-captions", []],
+  "burned in subtitle remover": ["remove-captions", []],
   "write a caption for my instagram photo": ["photo-caption", []],
   "add captions to a photo": ["photo-caption", []],
+  "caption a screenshot": ["photo-caption", []],
+  "photo caption generator": ["photo-caption", []],
   "burn my SRT into an MP4": ["import-subtitles", ["add-captions"]],
   "put my existing srt on the video": ["import-subtitles", ["add-captions"]],
   "make my video square": ["video-shape", ["reframe-video"]],
@@ -94,6 +96,7 @@ const unsupported = {
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
 const unsupportedFindTool = {
+  "captions for this youtube video": ["youtube", []],
   "reframe this photo to focus on my dog": ["photo-edit", []],
   "Back up my receipts to the cloud": ["external-action", []],
   "Get the creation date of this screenshot": ["metadata", []],
@@ -194,7 +197,6 @@ for (const [query, [id, instead]] of Object.entries(unsupported)) {
   test(`"${query}" gets an honest ${id} answer instead of loose matches`, () => {
     const result = searchCatalog(query);
     assert.deepEqual(result.liveMatches, [], `find_tool listed [${mcp(query)}]`);
-    assert.deepEqual(result.upcomingMatches, []);
     assert.equal(result.boundary?.id, id);
     assert.deepEqual(result.boundary.instead, instead);
     assert.match(result.boundary.message, /^ToolDrawer can't /);
@@ -303,10 +305,14 @@ test("words on the picture, a text file, a cut and a cleanup are different jobs"
       "people scroll past with the sound off, can the words appear on my clip", "closed captions baked into the picture",
       "highlight each word in the video as it is spoken", "subtitle my interview footage",
       "generate captions and put them on my clip", "put subtitles on screen instead of making a text file",
+      "I need captions before I post this", "remove the noise and add captions to my video",
+      "add captions to my YouTube Short", "captions for my new YouTube video",
     ],
     transcribe: [
       "make an srt from my video", "write down what he says on this video", "convert my vertical video to text",
       "separate subtitle file I can upload with my video", "I need a transcript for muted viewers of my video",
+      "captions for my m4a", "captions for a voice note", "captions with timestamps",
+      "captions for my recording", "closed captions", "caption text", "transcribe and caption my talk",
     ],
     "edit-video": ["cut the words I say twice from the video", "take filler words out of my captioned video"],
     "clean-audio": ["make the voice in my captioned video clearer", "the voice is hard to hear over traffic in my clip"],
@@ -352,7 +358,7 @@ test("a one-word or browse request still lists tools", () => {
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {
   // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
-  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"]) {
+  for (const folder of Object.keys(DISCOVERY_SETS)) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;

@@ -25,12 +25,15 @@ export const toolResults = {
   "add-captions": "An English video with permanent captions",
   "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
   "reframe-video": "A vertical 9:16 copy of a wide video that follows the speaker",
+  "find-moments": "Ranked video timestamps, thumbnails and optional MP4 clips matching a visual query, photo or highlight signals",
+  "identify-speakers": "Speaker-labeled turns and speaking-time stats saved as JSON, SRT, VTT or TXT (up to 8 speakers)",
+  "remove-music": "A clean voice-only stereo WAV (or stream-copied video without music) separated from background music",
 };
 
 // One frame of a video is an image, and the image tools take those.
 const boundaryStill = /\b(?:frames?|stills?|screenshots?|thumbnails?|screen ?grabs?|snapshots?|photos?|pictures?|images?|pics?|png|jpe?g|posters?|covers?|scans?|negatives?|film (?:camera|grain))\b/;
-// The sound of a video is a recording, and Clean Up Audio takes that.
-const boundarySound = /\b(?:audio|sounds?|voices?|speech|dialogue|noise|noisy|hiss|hum|echo|chatter|talking(?! head)|traffic|wind|background music)\b/;
+// The sound of a video is a recording, and Clean Up Audio / Remove Background Music take that.
+const boundarySound = /\b(?:audio|sounds?|voices?|vocals?|speech|dialogue|noise|noisy|hiss|hum|echo|chatter|talking(?! head)|traffic|wind|music|soundtracks?|songs?|tunes?|scores?|bgm|backing tracks?|instrumentals?)\b/;
 
 const boundaryDataFile = "xlsx?|xls|csv|tsv|json|xml|yaml|vcf|vcard|docx?|odt|rtf|epub|mobi|html|ods|numbers|markdown";
 
@@ -40,8 +43,10 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't fetch transcripts or videos from YouTube.",
     test: (q) =>
       /\b(?:youtube|youtu ?be)\b/.test(q) &&
-      /\b(?:transcript|transcrib\w*|captions?|subtitles?|text|download|fetch|pull|get|extract|url|link|watch)\b/.test(q) &&
-      !/\b(?:voice ?over|narrat\w*|read aloud|speak|tts)\b/.test(q),
+      (/\b(?:transcript|transcrib\w*|text|download|fetch|pull|get|extract|url|link|watch)\b/.test(q) ||
+        // "Add captions" and "captions for my YouTube Short" are about a video the person has.
+        /\b(?:captions?|subtitles?)\b/.test(q) && !/\b(?:add|burn\w*) (?:\w+ ){0,2}(?:captions?|subtitles?)\b|\b(?:captions?|subtitles?) (?:(?!(?:of|off|from|in|this|that|the)\b)\w+ ){1,3}youtube\b/.test(q)) &&
+      !/\b(?:voice ?over|narrat\w*|read aloud|speak|tts|music|soundtrack|song|bgm|backing track|instrumental)\b/.test(q),
   },
   {
     id: "web-media",

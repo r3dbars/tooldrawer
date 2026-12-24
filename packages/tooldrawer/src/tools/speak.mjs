@@ -2,6 +2,7 @@ import os from "node:os";
 import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
+import { MAX_SPEECH_CHARS } from "../catalog.mjs";
 import { fetchAsset } from "../core/assets.mjs";
 import { noteFallbacks, noteModel } from "../core/diagnostics.mjs";
 import { modelIdentity } from "../core/model-identity.mjs";
@@ -31,7 +32,6 @@ const STYLE_DIM = 256;
 const PEAK_LIMIT = 0.98;
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
-const MAX_TEXT_LENGTH = 30_000;
 
 // What floatConvolutions() must make of each verified download: SHA-256 in, SHA-256 out.
 export const FLOAT_MODELS = {
@@ -66,11 +66,11 @@ function validateSpeakOptions({ text, voice, speed = 1.0 }) {
       "Provide English text to synthesize.",
     );
   }
-  if (text.length > MAX_TEXT_LENGTH) {
+  if (text.length > MAX_SPEECH_CHARS) {
     throw inputError(
-      `Text exceeds maximum length of ${MAX_TEXT_LENGTH} characters (received ${text.length}).`,
-      `Split the input into chunks of ${MAX_TEXT_LENGTH} characters or fewer.`,
-      { length: text.length, maxLength: MAX_TEXT_LENGTH },
+      `Text exceeds maximum length of ${MAX_SPEECH_CHARS} characters (received ${text.length}).`,
+      `Split the input into chunks of ${MAX_SPEECH_CHARS} characters or fewer.`,
+      { length: text.length, maxLength: MAX_SPEECH_CHARS },
     );
   }
   if (!canRead(text)) throw inputError(ENGLISH_ONLY, "Provide text with English words or numbers.");

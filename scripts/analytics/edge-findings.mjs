@@ -15,6 +15,13 @@ const round = x => Math.round(x * 10000) / 10000 || 0;
 export const toolPath = tool => TOOL_PATH.get(tool) ?? null;
 export const label = v => (typeof v === "string" && LABEL.test(v) ? v : null);
 
+// Fixed reasons only: a JSON error quotes the text it stopped at, and that text is the export.
+export function readJson(file) {
+  let text;
+  try { text = readFileSync(file, "utf8"); } catch (e) { throw Error(`Cannot read ${file} (${e.code}). Pull it with npm run telemetry:pull.`); }
+  try { return JSON.parse(text); } catch { throw Error(file + " is not valid JSON. Pull it again with npm run telemetry:pull."); }
+}
+
 // The data file and its meta record. A reader refuses an incomplete pull, so it never judges a
 // partial window. Rows come back as objects keyed by column.
 export function readPulled(file, { metaFile = file.replace(/\.json$/, "") + ".meta.json" } = {}) {
@@ -24,7 +31,7 @@ export function readPulled(file, { metaFile = file.replace(/\.json$/, "") + ".me
   const w = meta.window || {};
   for (const k of ["from", "to", "baseline_from", "baseline_to"])
     if (typeof w[k] !== "string" || Number.isNaN(Date.parse(w[k]))) throw Error("The meta record has no " + k + " time.");
-  const data = JSON.parse(readFileSync(file, "utf8"));
+  const data = readJson(file);
   if (!Array.isArray(data?.columns) || !Array.isArray(data?.results)) throw Error("Expected {columns, results}.");
   const rows = data.results.filter(r => Array.isArray(r) && r.length === data.columns.length)
     .map(r => Object.fromEntries(data.columns.map((c, i) => [c, r[i]])));

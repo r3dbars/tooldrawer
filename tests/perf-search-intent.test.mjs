@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { intentFor } from "../src/tools/intent.js";
 import { classifyIntent, intentCategories } from "../src/tools/intent-category.js";
@@ -71,7 +70,7 @@ test("intentFor and serializedIntentFor agree on all discovery, holdout, and edg
   assert.equal(intentFor(""), null);
   assert.equal(intentFor("!!!___"), null);
   assert.equal(intentFor("trimmed pauses in my audio"), "clean-audio");
-  assert.equal(intentFor("remove background music"), null);
+  assert.equal(intentFor("remove background music"), "remove-music");
   assert.equal(intentFor("higher resolution photo"), "upscale");
 });
 
@@ -106,7 +105,6 @@ test("searchCatalog and getToolById preserve exact catalog references and edge c
     assert.equal(getToolById(`  ${t.mcpToolName.toUpperCase()}  `), t);
     const direct = searchCatalog(`  ${t.name.toUpperCase()}  `);
     assert.deepEqual(direct.liveMatches, [t]);
-    assert.deepEqual(direct.upcomingMatches, []);
   }
   assert.equal(getToolById(""), null);
   assert.equal(getToolById(null), null);
@@ -116,7 +114,6 @@ test("searchCatalog and getToolById preserve exact catalog references and edge c
   for (const q of ["", "   ", null, "tools", "list all available tools"]) {
     const res = searchCatalog(q);
     assert.equal(res.liveMatches.length, res.totalLive);
-    assert.equal(res.upcomingMatches.length, 0);
   }
 
   // Null-byte query safety in phrase bonus

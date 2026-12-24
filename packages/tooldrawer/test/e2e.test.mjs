@@ -200,26 +200,6 @@ async function createMugPhotoPng(filePath) {
   await sharp(Buffer.from(svg)).png().toFile(filePath);
 }
 
-async function createInvoicePngWithExif(filePath) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="260" viewBox="0 0 900 260">
-    <rect width="900" height="260" fill="#ffffff"/>
-    <text x="40" y="58" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Invoice for Alex</text>
-    <text x="40" y="114" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Email: alex@example.com</text>
-    <text x="40" y="170" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Phone: 555-019-2834</text>
-    <text x="40" y="226" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Code: SecretProject</text>
-  </svg>`;
-  await sharp(Buffer.from(svg))
-    .withMetadata({
-      exif: {
-        IFD0: {
-          ImageDescription: "SyntheticExifShouldBeStripped",
-        },
-      },
-    })
-    .png()
-    .toFile(filePath);
-}
-
 describe("tooldrawer end-to-end verification", () => {
   let tmpDir;
   let kiteWavPath;
