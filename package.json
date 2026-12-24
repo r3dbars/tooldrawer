@@ -33,6 +33,7 @@
     "qa:directory": "npm run qa -- tests/qa/directory-acceptance.spec.mjs",
     "qa:lab": "npm run qa -- --grep @lab",
     "qa:fleet": "node scripts/fleet/run.mjs",
+    "release:status": "node scripts/proof/release-readiness.mjs",
     "proof": "node scripts/proof/run.mjs",
     "proof:page": "node scripts/proof/page.mjs",
     "qa:voice:loop": "node scripts/voice/loop.mjs",

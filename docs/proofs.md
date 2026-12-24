@@ -1,5 +1,7 @@
 # End-to-end proofs
 
+Run `npm run release:status` to see which checks passed, failed, or still need evidence for the current commit. Use `npm run release:status -- --json` for automation. The command only reads saved results. It never publishes a release. For a second check on the actual files, [audit saved outputs](output-audit.md) from a parity run made with `--keep`.
+
 `npm run proof` runs every end-to-end proof again from scratch and writes a dated report. A proof exercises a whole flow and asserts on its real output: a ledger status, a transcript, decoded audio, pixels in an exported PNG. A screenshot or a "done" message never counts.
 
 ```sh
