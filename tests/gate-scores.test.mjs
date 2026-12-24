@@ -158,7 +158,7 @@ const PROOFS = {
   // The runner itself on a saved report: one tool passes on the website and fails in the panel.
   async "qa-required"() {
     const dir = tmp(), results = join(tmp(), "results.json"), log = [];
-    const spec = (file, tags, status) => ({ id: file + tags + status, file, line: 1, title: "t", tags, tests: [{ status, annotations: [], results: [{ duration: 5 }] }] });
+    const spec = (file, tags, status) => ({ id: file + tags + status, file, line: 1, title: "t", tags, tests: [{ status, annotations: [], results: [{ duration: 5, status: status === "expected" ? "passed" : "failed" }] }] });
     const run = () => { writeFileSync(results, JSON.stringify({ suites: [{ title: "a.spec.mjs", specs: [
       spec("a.spec.mjs", ["voice", "required"], "expected"),
       spec("b.spec.mjs", ["voice", "required", "directory-acceptance"], "unexpected"),
