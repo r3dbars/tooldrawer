@@ -688,11 +688,14 @@ async function main() {
     // Read in a process of its own, with the network blocked, so installed code never runs in this one.
     // `folder` is where a tool keeps its files inside the cache. A file both tools use is saved once. `about` is what the tool tells people.
     const videoModels = [];
-    for (const { tool, source: file, list, folder, about } of [
+    for (const { tool, dir = "core", source: file, list, folder, about } of [
       { tool: "edit-video", source: "video-assets.mjs", list: "VIDEO_MODELS", folder: "", about: 580e6 },
       { tool: "reframe-video", source: "reframe-assets.mjs", list: "reframeModels()", folder: "reframe-video/", about: 23e6 },
+      { tool: "find-moments", dir: "tools", source: "find-moments.mjs", list: "findMomentsModels()", folder: "find-moments/", about: 89e6 },
+      { tool: "identify-speakers", dir: "tools", source: "identify-speakers.mjs", list: "identifySpeakersModels()", folder: "identify-speakers/", about: 83e6 },
+      { tool: "remove-music", dir: "tools", source: "remove-music.mjs", list: "removeMusicModels()", folder: "remove-music/", about: 43e6 },
     ]) videoModels.push(...await check("models", `${tool} prepares every file it pins, about ${about / 1e6} MB`, async () => {
-      const source = pathToFileURL(path.join(installedDir, "src/core", file)).href;
+      const source = pathToFileURL(path.join(installedDir, "src", dir, file)).href;
       const script = `console.log(JSON.stringify(await (await import(${JSON.stringify(source)})).${list}))`;
       const result = await run(process.execPath, ["--input-type=module", "-e", script], { cwd: dirs.project, env: envFor("block") });
       if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
