@@ -99,6 +99,8 @@ const scores = outputs.map(img => {
   assert(!raw.equals(truth.raw), "Copied reference PNG bytes");
   assert(!raw.equals(input.raw), "Copied input PNG bytes");
   assert(!raw.equals(off.raw), "Copied baseline PNG bytes");
+  // A swapped rectangle can contain the original scanlines under a new header.
+  assert(!data.equals(input.data) && !data.equals(off.data), "Copied control pixels");
   const result = score(img);
   assert(result.pass && controls.every(c => c.swapped || result.rmse + 2 < c.rmse), "Missed independent reference or control margin " + JSON.stringify(result));
   let max = 0, total = 0, fromTruth = 0;

@@ -15,23 +15,25 @@ export function validateBrief({ original, requirements }) {
 
 export function assess(brief, findings, evidence) {
   validateBrief(brief);
-  const inspected = new Set();
+  const inspected = new Map();
   const rows = brief.requirements.map(r => {
     const results = findings.filter(f => f.instruction === r.instruction);
     const f = results[0];
     let status = "unverified";
     if (results.length === 1 && f.status === "missed") status = "missed";
-    if (results.length === 1 && f.status === "pass" && meaningful(f.observation) && f.observation !== r.check &&
+    if (results.length === 1 && f.status === "pass" && meaningful(f.observation) && f.observation.trim() !== r.check.trim() &&
         Array.isArray(f.files) && f.files.length) {
       for (const { path, sha256 } of f.files) {
         assert.equal(fingerprint(path).sha256, sha256, "Stale observation");
-        inspected.add(path);
+        inspected.set(path, sha256);
       }
       status = "pass";
     }
     return { ...r, status, observation: f?.observation ?? "" };
   });
-  const missing = evidence.filter(({ files }) => !files.slice(2).some(file => inspected.has(file.path)));
-  const complete = !missing.length && rows.every(r => !r.mandatory || r.status === "pass");
+  const missing = evidence.filter(({ files }) => files.length !== 6 ||
+    !files.slice(2).some(file => inspected.has(file.path) && inspected.get(file.path) === file.sha256));
+  const complete = evidence.length === 2 && !missing.length &&
+    evidence[0].files[0].sha256 !== evidence[1].files[0].sha256 && rows.every(r => !r.mandatory || r.status === "pass");
   return { complete, rows, uninspected: missing.map(e => e.files[0].path) };
 }
