@@ -20,16 +20,51 @@ function synth(ctx, sec, fill, floor) {
   return buf;
 }
 
-export function getAudioContext() {
+let connecting = null;
+let useDefaultOutput = false;
+
+async function connectOutput(ctx) {
+  try {
+    await ctx.setSinkId("");
+    // Chrome briefly suspends the context even after setSinkId resolves.
+    await ctx.resume();
+  } catch {
+    useDefaultOutput = true;
+    if (ac === ctx) ac = null;
+    await ctx.close().catch(() => {});
+  }
+}
+
+export function getAudioContext(drawer = false) {
   if (document.documentElement.dataset.sound !== "on") return null;
   if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording")) return null;
   try {
     if (!ac || ac.state === "closed") {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
-      ac = new Ctx();
+      // Opening the physical output can block the click for hundreds of ms.
+      // Create and resume in the gesture, then attach the default output asynchronously.
+      const silent = drawer && !useDefaultOutput && Ctx.prototype.setSinkId &&
+        navigator.userActivation?.isActive;
+      connecting = null;
+      if (silent) {
+        try {
+          ac = new Ctx({ sinkId: { type: "none" } });
+        } catch {
+          useDefaultOutput = true;
+        }
+      }
+      if (!silent || useDefaultOutput) ac = new Ctx();
+      if (ac.sinkId?.type === "none") {
+        const ctx = ac;
+        connecting = connectOutput(ctx).finally(() => {
+          if (ac === ctx) connecting = null;
+        });
+      }
       cache.clear();
     }
+    // Never queue another effect (especially mute confirmation) on a silent sink.
+    if (connecting && !drawer) return null;
     if (ac.state === "suspended") ac.resume().catch(() => {});
     return ac;
   } catch {
@@ -37,9 +72,17 @@ export function getAudioContext() {
   }
 }
 
-export function tick(soft = false) {
-  const a = getAudioContext();
+export function tick(soft = false, stillOpen) {
+  const a = getAudioContext(!!stillOpen);
   if (!a) return;
+  if (stillOpen && connecting) {
+    const start = performance.now();
+    connecting.then(() => {
+      if (ac === a && a.state === "running" && !document.hidden &&
+          performance.now() - start < 200 && stillOpen()) tick(soft);
+    });
+    return;
+  }
   try {
     const t = a.currentTime + 0.002;
     const src = a.createBufferSource();
