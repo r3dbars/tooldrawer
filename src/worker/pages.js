@@ -85,7 +85,7 @@ function getToolRouteMeta(tool) {
     // The same heading and empty panel the app builds, so starting it moves nothing.
     h1Open: `<h1 aria-label="${escName}">`,
     switchAria: `aria-label="Switch tool. ${escName} is open."`,
-    switchIcon: websiteArt(tool.id),
+    switchIcon: websiteArt(tool.id, { lazy: false }),
     switchName: `id="toolSwitchName">${escName}<`,
     pTag: `<p>${escapeHtml(websiteIntros[tool.id] ?? tool.tagline)}</p>`,
     panel: `<main data-panel="${tool.id}"></main>`,

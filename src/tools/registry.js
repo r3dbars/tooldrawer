@@ -1,6 +1,7 @@
 import { websiteApps } from "../website.js";
 import { inEdition } from "../edition.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "./drawers.js";
+import { categoriesFor, toolMatchesCategory } from "./categories.js";
 // Split website builds swap this import for registry-mounts-lazy.js.
 import { mountFor, loadTool } from "./registry-mounts.js";
 
@@ -89,9 +90,10 @@ export function resolveTool(hint) {
 
 /** True when a tool belongs under a category chip (its category or a matching tag). */
 export function toolInCategory(tool, categoryId) {
-  if (!categoryId || categoryId === "all") return true;
-  return tool.category === categoryId || (tool.tags || []).includes(categoryId);
+  return toolMatchesCategory(tool, categoryId);
 }
+
+export { categoriesFor };
 
 /** No-op in single-file chat builds; split website builds lazy-load tool modules. */
 export { loadTool };

@@ -469,7 +469,7 @@ export function syncSwitcher(tabId) {
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = (site ? websiteIntros[tabId] : audioTool ? "" : undefined) ?? def.blurb + ".";
-  switchIconEl.innerHTML = site && websiteApps[tabId] ? websiteArt(tabId) : toolIcon(def.id);
+  switchIconEl.innerHTML = site && websiteApps[tabId] ? websiteArt(tabId, { lazy: false }) : toolIcon(def.id);
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
   const ready = startingTools.length;
   switchBtn.setAttribute(

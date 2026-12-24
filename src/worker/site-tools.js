@@ -14,6 +14,6 @@ export const siteTools = websiteCatalog.map(tool => {
 });
 
 // Both lists use the same decorative illustration next to the tool name.
-export function toolIllustration(id) {
-  return `<img src="/art/tools/${id}.svg" width="88" height="60" alt="" decoding="async">`;
+export function toolIllustration(id, { lazy = false } = {}) {
+  return `<img src="/art/tools/${id}.svg" width="88" height="60" alt=""${lazy ? ' loading="lazy"' : ""} decoding="async">`;
 }
