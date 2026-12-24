@@ -225,7 +225,42 @@ test.describe("@directory-acceptance Claude focused edition at 390px", () => {
 });
 
 // The five positive review cases submitted to OpenAI in plugin/plugin.json.
+async function sampleExport(t, label) {
+  test.setTimeout(360_000);
+  await t.click("Try a sample");
+  await expect(t.panel.getByRole("button", { name: label, exact: true })).toBeEnabled({ timeout: 300_000 });
+  return t.save(label);
+}
+
 const REVIEW = {
+  async find_moments(page, t) {
+    const file = await sampleExport(t, "Save JSON");
+    const data = JSON.parse(file.text ?? file.bytes.toString());
+    expect(data.sampledFrames).toBeGreaterThan(0);
+    expect(data.moments.length).toBeGreaterThan(0);
+    for (const m of data.moments) {
+      expect(m.start).toBeGreaterThanOrEqual(0);
+      expect(m.end).toBeGreaterThan(m.start);
+      expect(m.end).toBeLessThanOrEqual(data.durationSec + 0.01);
+    }
+  },
+  async identify_speakers(page, t) {
+    const file = await sampleExport(t, "Save JSON");
+    const data = JSON.parse(file.text ?? file.bytes.toString());
+    expect(data.speakerCount).toBe(data.speakers.length);
+    expect(data.turns.length).toBeGreaterThan(0);
+    for (const turn of data.turns) {
+      expect(data.speakers.map(s => s.id)).toContain(turn.speakerId);
+      expect(turn.end).toBeGreaterThan(turn.start);
+    }
+  },
+  async remove_music(page, t) {
+    const voice = await sampleExport(t, "Save voice WAV");
+    const music = await t.save("Save music WAV");
+    expect(wav(voice.bytes)).toBeGreaterThan(1);
+    expect(wav(music.bytes)).toBeCloseTo(wav(voice.bytes), 2);
+    expect(voice.bytes.equals(music.bytes)).toBe(false);
+  },
   async read_aloud(page, t, script) {
     await expect(t.panel.locator("#v-reader")).toHaveText(script);
     await t.panel.locator("#v-playBtn").click();
