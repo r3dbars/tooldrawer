@@ -98,7 +98,8 @@ function licenseReport(put, model, revision) {
   const file = put("terms", "synthetic license text");
   return { model, revision, file, licenseSha256: fingerprint(file).sha256,
     card: "https://huggingface.co/" + model + "/tree/" + revision,
-    flags: [], resolutions: [], terms: "Synthetic use only", dependencies: "Synthetic fixture only" };
+    flags: [], resolutions: [], terms: "Synthetic use only", dependencies: "Synthetic fixture only",
+    trainingData: "Synthetic public domain dataset cleared for tests" };
 }
 
 test("scaffold gate rejects unrelated files, open review, stale identity and swapped outputs", t => {
@@ -154,6 +155,94 @@ test("intake checks every label and separates architecture flags from graph side
   assert.equal(report.review.some(s => s.includes("pickle")),false);
 });
 
+test("intake flags missing LICENSE, unknown datasets, and blocks NC training data in card/README", t => {
+  const { put } = setup(t);
+  const runIntake = (meta, extraArgs = []) => {
+    const file = put("meta-" + Math.random().toString(36).slice(2) + ".json", meta);
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./intake.mjs", import.meta.url)),
+      meta.id, "--fixture", file, ...extraArgs], { encoding: "utf8" });
+    return [result.status, JSON.parse(result.stdout)];
+  };
+  const base = {
+    id: "example/doc-model", sha: "c".repeat(40), private: false, gated: false,
+    pipeline_tag: "image-classification", cardData: { license: "apache-2.0" },
+    siblings: [{ rfilename: "README.md", size: 100 }, { rfilename: "inference.onnx", size: 1200 }],
+  };
+
+  // Day 3 gap: Apache-2.0 card with README.md + ONNX but NO standalone LICENSE file -> review, not candidate.
+  const [sNoLic, rNoLic] = runIntake({ ...base, readme: "Apache-2.0 document orientation classifier trained on synthetic office pages." });
+  assert.equal(sNoLic, 0);
+  assert.equal(rNoLic.status, "review");
+  assert.ok(rNoLic.review.some(r => /Missing standalone LICENSE/i.test(r)));
+
+  // Apache-2.0 boilerplate ("commercial and non-commercial use") must NOT falsely block.
+  const [sBoiler, rBoiler] = runIntake({
+    ...base,
+    siblings: [...base.siblings, { rfilename: "LICENSE", size: 500 }],
+    readme: "Permitted for commercial and non-commercial use under Apache-2.0.",
+  });
+  assert.equal(sBoiler, 0);
+  assert.equal(rBoiler.status, "candidate");
+  assert.deepEqual(rBoiler.blocked, []);
+
+  // Day 5a gap: MIT card trained on CubiCasa5K (via tags / model-index / README) -> hard block (exit 2).
+  const readmeNc = put("README-nc.md", "# Floorplan\nTrained on CubiCasa5K (CC BY-NC 4.0 non-commercial research).");
+  const [sNc, rNc] = runIntake({
+    ...base, id: "example/floorplan", cardData: { license: "mit" }, tags: ["cubicasa5k"],
+  }, ["--readme", readmeNc]);
+  assert.equal(sNc, 2);
+  assert.equal(rNc.status, "blocked");
+  assert.ok(rNc.blocked.some(b => /CubiCasa5K/i.test(b)));
+  assert.ok(rNc.blocked.some(b => /noncommercial/i.test(b)));
+
+  // Day 5b gap: Apache-2.0 card with unknown dataset in README -> review flag.
+  const [sUnk, rUnk] = runIntake({
+    ...base, id: "example/barcodes",
+    siblings: [...base.siblings, { rfilename: "LICENSE", size: 500 }],
+    readme: "This model was fine-tuned on an unknown dataset.\n## Training and evaluation data\nMore information needed.",
+  });
+  assert.equal(sUnk, 0);
+  assert.equal(rUnk.status, "review");
+  assert.ok(rUnk.review.some(r => /unknown or undocumented/i.test(r)));
+});
+
+test("clearRights enforces trainingData provenance and separate non-trivial license text", t => {
+  const { put } = setup(t);
+  const model = "example/model", revision = "a".repeat(40), id = "example";
+  const intake = { model, revision, review: [], blocked: [], status: "candidate" };
+  const baseLic = licenseReport(put, model, revision);
+  const input = put("in.txt", "sample");
+  const weights = put("m.onnx", "synthetic weights");
+  const out = put("out.txt", "label");
+  const licPath = put("lic.json", baseLic);
+  const cpuPath = put("cpu.json", {
+    model, revision, id, backend: "cpu", elapsedMs: 5, input, expected: put("exp.txt", "label"),
+    inputSha256: fingerprint(input).sha256, outputSha256: fingerprint(out).sha256,
+    licenseSha256: fingerprint(licPath).sha256, modelFile: weights, modelSha256: fingerprint(weights).sha256,
+  });
+  const checks = {
+    model, revision, id, cpu: "pass", rights: "pass", licenseEvidence: licPath,
+    cpuEvidence: cpuPath, outputEvidence: out, qualityEvidence: put("q.md", "notes"), modelOff: put("off.txt", "other"),
+  };
+  qualify(intake, checks, id);
+
+  // Missing or unresolved trainingData fails.
+  for (const bad of [undefined, "short", "Fine-tuned on unknown dataset", "More information needed"]) {
+    put("lic.json", { ...baseLic, trainingData: bad });
+    put("cpu.json", { ...JSON.parse(readFileSync(cpuPath, "utf8")), licenseSha256: fingerprint(licPath).sha256 });
+    assert.throws(() => qualify(intake, checks, id), /Unresolved review or training data/);
+  }
+  // Tiny dummy license text fails.
+  const tiny = put("tiny.txt", "MIT");
+  put("lic.json", { ...baseLic, file: tiny, licenseSha256: fingerprint(tiny).sha256 });
+  put("cpu.json", { ...JSON.parse(readFileSync(cpuPath, "utf8")), licenseSha256: fingerprint(licPath).sha256 });
+  assert.throws(() => qualify(intake, checks, id), /Missing or empty pinned license text/);
+  // Pointing license.file at license-report.json itself fails.
+  put("lic.json", { ...baseLic, file: licPath, licenseSha256: "0".repeat(64) });
+  put("cpu.json", { ...JSON.parse(readFileSync(cpuPath, "utf8")), licenseSha256: fingerprint(licPath).sha256 });
+  assert.throws(() => qualify(intake, checks, id), /separate from license report/);
+});
+
 test("a blocked intake or later rights stop offers no preview or review session", t => {
   const { put } = setup(t);
   for (const status of ["blocked", "review"]) {
@@ -202,6 +291,115 @@ test("PNG proof scores independent pixels, rejects bypasses and keeps exact mode
   put("breceipt", receipt);
   await png("bstdio", 49);
   assert.throws(() => inspect("example", pair), /Cross-encoder/);
+});
+
+test("rotation and png-rgba-exact prove rectangular lossless transforms without accepting copies", async t => {
+  const { dir, put } = setup(t);
+  const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.json", import.meta.url))("sharp");
+  const makePattern = (w, h, base) => {
+    const buf = Buffer.alloc(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      buf[i] = (base + x * 9) % 256;
+      buf[i + 1] = (base + y * 7) % 256;
+      buf[i + 2] = (base + (x + y) * 5) % 256;
+      buf[i + 3] = 255;
+    }
+    return buf;
+  };
+  const rot90 = (src, w, h) => {
+    const out = Buffer.alloc(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const si = (y * w + x) * 4;
+      const nx = h - 1 - y, ny = x;
+      const di = (ny * h + nx) * 4;
+      out[di] = src[si]; out[di + 1] = src[si + 1]; out[di + 2] = src[si + 2]; out[di + 3] = src[si + 3];
+    }
+    return { buf: out, w: h, h: w };
+  };
+  const savePng = async (name, rgba, w, h, { channels = 4, level = 6 } = {}) => {
+    const file = join(dir, name + ".png");
+    let data = rgba;
+    if (channels === 3) {
+      data = Buffer.alloc(w * h * 3);
+      for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
+        data[j] = rgba[i]; data[j + 1] = rgba[i + 1]; data[j + 2] = rgba[i + 2];
+      }
+    }
+    await sharp(data, { raw: { width: w, height: h, channels } }).png({ compressionLevel: level }).toFile(file);
+    return file;
+  };
+
+  // Portrait 16x24 upright truth (RGB master), landscape 24x16 rotated input & unrotated baseline.
+  const upright = makePattern(16, 24, 15);
+  const rotated = rot90(upright, 16, 24);
+  const truth = await savePng("truth", upright, 16, 24, { channels: 3, level: 9 });
+  const input = await savePng("input-rot90", rotated.buf, 24, 16, { channels: 4, level: 6 });
+  const off = await savePng("off-unrotated", rotated.buf, 24, 16, { channels: 4, level: 3 });
+  const cli = await savePng("cli-upright", upright, 16, 24, { channels: 4, level: 6 });
+  const web = await savePng("web-upright", upright, 16, 24, { channels: 4, level: 1 });
+
+  const c = { scorer: "png-rgba-exact", input, expected: truth, modelOff: off };
+  const scored = imageScore(c, cli, web);
+  assert.equal(scored.mode, "png-rgba-exact");
+  assert.equal(scored.controls[0].swapped, true);
+  assert.equal(scored.scores[0].maxDiff, 0);
+  assert.equal(scored.scores[1].max, 0);
+
+  // Verbatim byte copy of truth MUST fail (even as a distinct file on disk).
+  const copiedTruth = join(dir, "copied-truth.png");
+  writeFileSync(copiedTruth, readFileSync(truth));
+  assert.throws(() => imageScore(c, copiedTruth), /Copied reference PNG bytes/);
+  assert.throws(() => imageScore(c, cli, copiedTruth), /Copied reference PNG bytes/);
+
+  // Unrotated landscape output MUST fail dimension mismatch.
+  const unrotatedOut = await savePng("bad-unrotated-out", rotated.buf, 24, 16, { channels: 4, level: 1 });
+  assert.throws(() => imageScore(c, unrotatedOut), /Dimension mismatch/);
+
+  // Wrong-sized control (neither equal nor 90-swapped) MUST fail.
+  const badSizeIn = await savePng("bad-size-in", makePattern(17, 24, 10), 17, 24);
+  assert.throws(() => imageScore({ ...c, input: badSizeIn }, cli), /Dimension mismatch/);
+
+  // Wrong pixels (shifted by 4) MUST fail png-rgba-exact.
+  const shifted = Buffer.from(upright);
+  for (let i = 0; i < shifted.length; i += 4) shifted[i] = Math.min(255, shifted[i] + 4);
+  const wrongPixels = await savePng("wrong-pixels", shifted, 16, 24, { channels: 4, level: 2 });
+  assert.throws(() => imageScore(c, wrongPixels), /Missed independent reference/);
+
+  // Same-size 180° rotation also works in png-rgba-exact and png-rmse still rejects copies.
+  const rot180 = rot90(rotated.buf, 24, 16);
+  const in180 = await savePng("in-180", rot180.buf, 16, 24, { channels: 4, level: 6 });
+  const off180 = await savePng("off-180", rot180.buf, 16, 24, { channels: 4, level: 2 });
+  assert.equal(imageScore({ scorer: "png-rgba-exact", input: in180, expected: truth, modelOff: off180 }, cli, web).scores[0].maxDiff, 0);
+  // png-rmse allows rectangular swapped input/off too, while STILL rejecting pixel-identical truth copies.
+  const noisy = Buffer.from(upright);
+  for (let i = 0; i < noisy.length; i += 4) {
+    noisy[i] = Math.min(255, noisy[i] + 4);
+    noisy[i + 1] = Math.min(255, noisy[i + 1] + 4);
+    noisy[i + 2] = Math.min(255, noisy[i + 2] + 4);
+  }
+  const noisyOut = await savePng("noisy-out", noisy, 16, 24, { channels: 4, level: 2 });
+  assert.equal(imageScore({ scorer: "png-rmse", input, expected: truth, modelOff: off }, noisyOut).controls[0].swapped, true);
+  assert.throws(() => imageScore({ scorer: "png-rmse", input, expected: truth, modelOff: off }, cli), /Copied or near-identical reference/);
+
+  // Full inspect() with 2 contrasting rectangular png-rgba-exact cases passes.
+  const upright2 = makePattern(20, 12, 90);
+  const rot2 = rot90(upright2, 20, 12);
+  const truth2 = await savePng("t2", upright2, 20, 12, { channels: 3, level: 9 });
+  const in2 = await savePng("in2", rot2.buf, 12, 20);
+  const off2 = await savePng("off2", rot2.buf, 12, 20, { level: 2 });
+  const cli2 = await savePng("cli2", upright2, 20, 12, { level: 6 });
+  const web2 = await savePng("web2", upright2, 20, 12, { level: 1 });
+  const stdio1 = await savePng("stdio1", upright, 16, 24, { level: 5 });
+  const batch1 = await savePng("batch1", upright, 16, 24, { level: 4 });
+  const stdio2 = await savePng("stdio2", upright2, 20, 12, { level: 5 });
+  const batch2 = await savePng("batch2", upright2, 20, 12, { level: 4 });
+  const pair = [
+    { ...c, web, local: put("r1", { id: "example", cli, ...fingerprint(cli), stdio: stdio1, batch: batch1 }) },
+    { scorer: "png-rgba-exact", input: in2, expected: truth2, modelOff: off2, web: web2,
+      local: put("r2", { id: "example", cli: cli2, ...fingerprint(cli2), stdio: stdio2, batch: batch2 }) },
+  ];
+  assert.equal(inspect("example", pair).length, 2);
 });
 
 test("review binds observable requirements to saved files and blocks omissions and stale claims", t => {

@@ -45,8 +45,13 @@ function run(script, args, ok = true) {
 }
 const helper = name => resolve(".agents/skills/new-tool/scripts/" + name + ".mjs");
 const metadata = { id: "example/labels", sha: "a".repeat(40), private: false, gated: false,
-  cardData: { license: "mit" }, pipeline_tag: "text-classification", siblings: [{ rfilename: "model.onnx", size: 1200 }] };
-for (const [status, patch] of [["blocked", { gated: "auto" }], ["review", { siblings: [], cardData: {} }], ["candidate", {}]]) {
+  cardData: { license: "mit" }, pipeline_tag: "text-classification",
+  siblings: [{ rfilename: "model.onnx", size: 1200 }, { rfilename: "LICENSE", size: 120 }] };
+for (const [status, patch] of [
+  ["blocked", { gated: "auto" }],
+  ["review", { siblings: [{ rfilename: "model.onnx", size: 1200 }] }],
+  ["candidate", {}],
+]) {
   write("fixture.json", JSON.stringify({ ...metadata, ...patch }));
   const result = run(helper("intake"), ["https://huggingface.co/example/labels", "--fixture", "fixture.json"], status !== "blocked");
   assert.equal(JSON.parse(result).status, status);
@@ -68,7 +73,7 @@ const digest = name => fingerprint(local(name)).sha256;
 write("terms", "Synthetic license text");
 write("license.json", JSON.stringify({ ...identity, card: "https://huggingface.co/" + metadata.id + "/tree/" + metadata.sha,
   file: local("terms"), licenseSha256: digest("terms"), terms: "Synthetic use only", dependencies: "Synthetic fixture only",
-  flags: [], resolutions: [] }));
+  trainingData: "Synthetic public domain text notes cleared for tests", flags: [], resolutions: [] }));
 write("synthetic-weights", "Synthetic weight bytes");
 write("source", "Synthetic note");
 write("reference", "category");
@@ -106,6 +111,7 @@ const { ownedBuckets, downloadMB } = await import(local("src/tools/model-storage
 assert(ownedBuckets.includes("td-label-note-v1") && downloadMB[id] > 0);
 run("--check", ["src/ui/model-note.js"]);
 run("--check", ["scripts/edit-video-runtime.mjs"]);
+assert(read("src/tools/label-note/worker.js").includes('new URL("./", import.meta.url).href'));
 write("offline.mjs", `import assert from "node:assert/strict";
 import { mkdirSync, copyFileSync } from "node:fs";
 import { loadAssets } from "./packages/tooldrawer/src/tools/label-note.mjs";
@@ -121,6 +127,7 @@ for (const { key, file, pin } of assets) {
 }
 const found = await loadAssets({ offline: true });
 assert.equal(found.size, 2);
+assert(found.has("model.onnx") && found.has("model.onnx.data"));
 assert([...found.values()].every(a => a.cached));
 assert.equal((await prepareCache("label-note", { offline: true })).hashes.length, 2);
 `);

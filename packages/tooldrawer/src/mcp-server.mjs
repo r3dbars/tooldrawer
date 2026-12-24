@@ -211,10 +211,10 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 // The local server runs on the machine with the files. Distinguish jobs by
 // the requested result and keep the limits visible before any call.
 export const LOCAL_INSTRUCTIONS = [
-  "ToolDrawer runs locally. Use only supplied inputs and absolute paths. Relative paths start in the server launch folder. Models download once. For guidance call a single tool with {} for its free browser link.",
-  "Remove spoken ums, uhs and long silent pauses from video with edit_video. It cuts picture and sound together. For vertical clips use reframe_video then add_captions with the returned path. Use find_moments to search video scenes or highlights.",
-  "Use speak for English voiceovers (no voice cloning), transcribe for recordings, identify_speakers for diarization, clean_audio for speech noise, remove_music to strip background music, cutout for backgrounds and upscale for enlargement. Use run_batch for multiple files or saved scripts.",
-  "Saves return a short receipt with path. Check for output after timeouts. Repeat speak, transcribe, find_moments, identify_speakers or remove_music to resume. Video restarts, so use the CLI for long jobs.",
+  "ToolDrawer runs locally. Use supplied inputs and absolute paths (relative paths start in the server folder). Models download once. Call any tool with {} for its free browser link.",
+  "Cut ums and pauses in video with edit_video; reframe_video crops vertical; add_captions burns captions; find_moments searches scenes.",
+  "Tools: speak (English TTS, no voice cloning), transcribe, identify_speakers, clean_audio, remove_music, cutout, upscale. Use run_batch for many files.",
+  "Saves return a short receipt with path. Check output after timeouts; repeat speak, transcribe, find_moments, identify_speakers or remove_music to resume. Use CLI for long video.",
 ].join("\n");
 
 export function createMcpServer({

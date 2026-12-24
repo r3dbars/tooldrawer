@@ -13,6 +13,7 @@ export const DRAWER_ACCEPTS = {
   pdf: ["application/pdf", "Choose a PDF", "PDF"],
   text: ["text/plain,.md", "Choose a text file", "TXT or Markdown"],
   docs: ["text/plain,.md,application/pdf", "Choose a document", "TXT, Markdown or PDF"],
+  any: ["*/*", "Choose a file", "Any file"],
 };
 // Which built-in sample a new tool borrows until it has its own.
 const SAMPLE_FROM = { audio: "clean-audio", video: "edit-video", image: "cutout" };

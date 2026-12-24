@@ -25,12 +25,16 @@ export function clearRights(intake, rights) {
   assert(rights.model === intake.model && rights.revision === intake.revision && rights.rights === "pass");
   const license = report(rights.licenseEvidence, intake);
   assert.equal(license.card, "https://huggingface.co/" + intake.model + "/tree/" + intake.revision);
-  assert.equal(license.licenseSha256, fingerprint(license.file).sha256);
+  const licenseFile = fingerprint(license.file);
+  assert.notEqual(licenseFile.key, fingerprint(rights.licenseEvidence).key, "License text must be separate from license report");
+  assert(licenseFile.bytes >= 20 && readFileSync(licenseFile.path, "utf8").trim().length >= 16, "Missing or empty pinned license text");
+  assert.equal(license.licenseSha256, licenseFile.sha256);
   assert.deepEqual(license.flags, intake.review, "Review flags changed");
   assert(Array.isArray(license.resolutions) && license.resolutions.length === intake.review.length);
   assert(intake.status !== "review" || intake.review.length, "Unresolved review");
-  for (const text of [license.terms, license.dependencies, ...license.resolutions])
-    assert(typeof text === "string" && text.trim().length >= 12 && !/\b(pending|unknown|todo|unresolved)\b/i.test(text), "Unresolved review");
+  const fields = [license.terms, license.dependencies, license.trainingData, ...license.resolutions];
+  for (const text of fields)
+    assert(typeof text === "string" && text.trim().length >= 12 && !/\b(pending|unknown|todo|unresolved)\b|more\s+information\s+needed/i.test(text), "Unresolved review or training data");
   return license;
 }
 

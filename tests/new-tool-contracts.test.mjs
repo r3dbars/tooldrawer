@@ -165,6 +165,24 @@ test("preflight catches examplePrompt hijack, tool-names alias collision and bou
   const disc3 = pf3.checks.find((c) => c.id === "discovery");
   assert.equal(disc3.status, "blocked");
   assert.ok(disc3.details.some((d) => /boundary rule/i.test(d.message)), JSON.stringify(disc3.details));
+
+  // 4) Title-word collision with existing tool query ("Turn Scans Upright" vs "turn text into speech").
+  const dir4 = makeDisposableRepo(t);
+  assert.equal(runNode(dir4, [
+    SCRIPT, "turn-scans",
+    "--title", "Turn Scans Upright",
+    "--does", "Turn sideways scanned pages upright and save a clean PNG.",
+    "--accepts", "image",
+    "--keywords", "turn scans upright rotate sideways",
+    "--example", "Turn my sideways scanned document upright",
+    "--license", "Apache-2.0",
+    "--no-download",
+    "--root", dir4,
+  ]).status, 0);
+  const pf4 = await preflightTool(dir4, "turn-scans");
+  const cat4 = pf4.checks.find((c) => c.id === "catalog");
+  assert.equal(cat4.status, "blocked");
+  assert.ok(cat4.details.some((d) => d.message.includes('Title/keywords collide with "voice"')), JSON.stringify(cat4.details));
 });
 
 test("sequential tool 12, 13 and 14 additions satisfy catalog, art, facts, grade, discovery and snapshot contracts while keeping quality gated", { skip: !HAS_BUILD && "run npm run build:ui first" }, async (t) => {

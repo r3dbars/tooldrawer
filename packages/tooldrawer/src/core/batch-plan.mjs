@@ -35,6 +35,8 @@ const statOrNull = (path) => stat(path).catch(() => null);
 const fileId = (info) => `${info.dev}:${info.ino}`;
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const shortHash = (text) => sha256(text).slice(0, 12);
+const acceptsExt = (accepts, ext) => accepts.includes("*") || accepts.includes(ext);
+const formatAccepts = (accepts) => (accepts.includes("*") ? "any regular file" : accepts.join(", "));
 
 function planChain(steps, format, settings) {
   if (!Array.isArray(steps) || !steps.length) {
@@ -98,12 +100,12 @@ function planChain(steps, format, settings) {
     const produced = new Set([...possible].map((ext) => stepOutputExt(chain[i], ext)));
     if (i + 1 < chain.length) {
       const { accepts } = compositionFor(chain[i + 1].tool);
-      const nextPossible = new Set([...produced].filter((ext) => accepts.includes(ext)));
+      const nextPossible = new Set([...produced].filter((ext) => acceptsExt(accepts, ext)));
       if (!nextPossible.size) {
         const sampleExt = [...produced][0];
         throw inputError(
           `${chain[i + 1].tool} cannot open the ${sampleExt} file from ${chain[i].tool}.`,
-          `${chain[i + 1].tool} opens ${accepts.join(", ")}. Change the order of the steps.`,
+          `${chain[i + 1].tool} opens ${formatAccepts(accepts)}. Change the order of the steps.`,
         );
       }
       possible = nextPossible;
@@ -124,14 +126,15 @@ async function listFolder(folder, accepts, omitted) {
     // Dotfiles include macOS sidecars and unfinished downloads.
     if (entry.name.startsWith(".")) continue;
     if (entry.isDirectory()) { omitted.folders++; continue; }
-    if (!accepts.includes(extname(entry.name).toLowerCase())) { omitted.files++; continue; }
+    if (!acceptsExt(accepts, extname(entry.name).toLowerCase())) { omitted.files++; continue; }
     // Keep a broken link, so its run reports a failure instead of losing the file.
     const info = entry.isSymbolicLink() ? await statOrNull(join(folder, entry.name)) : entry;
     if (!info || info.isFile()) names.push(entry.name);
-    else omitted.folders++;
+    else if (info.isDirectory()) omitted.folders++;
+    else omitted.files++;
   }
   if (!names.length) {
-    throw inputError(`No supported files in this folder: ${folder}`, `The first step opens ${accepts.join(", ")}.`, { path: folder });
+    throw inputError(`No supported files in this folder: ${folder}`, `The first step opens ${formatAccepts(accepts)}.`, { path: folder });
   }
   return names.sort(byName).map((name) => join(folder, name));
 }
@@ -162,8 +165,8 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
       paths = await listFolder(path, accepts, omitted);
     } else if (!info.isFile()) {
       throw inputError(`Path is not a regular file: ${input}`, "Provide a path to a regular file or folder.", { path });
-    } else if (!accepts.includes(extname(path).toLowerCase())) {
-      throw inputError(`The first step cannot open this file: ${input}`, `It opens ${accepts.join(", ")}.`, { path });
+    } else if (!acceptsExt(accepts, extname(path).toLowerCase())) {
+      throw inputError(`The first step cannot open this file: ${input}`, `It opens ${formatAccepts(accepts)}.`, { path });
     }
     // A file named twice, or listed beside its folder, runs once.
     for (const item of paths) {
@@ -177,7 +180,8 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
 // Names depend only on the input's real path and the steps so far. Adding files or
 // retrying one never renames another, and a different recipe never reuses a result.
 function outputName(real, tools, ext) {
-  const stem = Buffer.from(parse(real).name).subarray(0, 80).toString().replace(/\uFFFD+$/, "");
+  const rawStem = parse(real).name.replace(/^\.+/, "") || "file";
+  const stem = Buffer.from(rawStem).subarray(0, 80).toString().replace(/\uFFFD+$/, "");
   const recipe = tools.join(".");
   // Leave room for the temporary suffix that atomic writes add to a file name.
   const label = recipe.length <= 90 ? recipe : `${shortHash(recipe)}.${tools.at(-1)}`;
@@ -201,7 +205,7 @@ export async function planBatch({ inputs, steps, outputDir, format, ...settings 
     let cur = inputExt;
     for (let i = 0; i < chain.length; i += 1) {
       cur = stepOutputExt(chain[i], cur);
-      if (i + 1 < chain.length && !compositionFor(chain[i + 1].tool).accepts.includes(cur)) return false;
+      if (i + 1 < chain.length && !acceptsExt(compositionFor(chain[i + 1].tool).accepts, cur)) return false;
     }
     return true;
   });
