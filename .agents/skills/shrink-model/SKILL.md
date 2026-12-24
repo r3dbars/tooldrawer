@@ -78,3 +78,14 @@ The cutout adapter routes the real CLI downloader to loopback with native HTTP c
 For other tasks build a matching adapter around the actual headless command with isolated caches and real exported fixtures. For browser claims use docs/browser-qa.md and docs/model-benchmarks.md in a heavy-job slot. Capture actual encoded body sizes, verify late-block corruption and retry separately from first-block fallback, and check the saved result. A benchmark that bypasses delivery cannot prove transfer. Repeat cold and warm runs before making speed claims. Test CPU first, then GPU with CPU fallback. Keep phones on CPU until physical proof per docs/device-qa.md. Track website, embedded host, CLI and physical device separately. Audit-tag live tests per AGENTS.md.
 
 Return **blocked** for invalid evidence or failed integrity, **review** for missing gates or quality concerns, **pass** only for the explicitly tested scope. The script conservatively recommends baseline. Promote a candidate in the decision report only with meaningful measured savings, acceptable peak memory and latency, quality review and fallback on every target. No status authorizes uploads, manifest changes or release.
+
+## Judge a lossy cutout trial
+
+Freeze synthetic inputs, masks and split assignments before inspecting outputs. Use separate calibration, tuning and held-out examples. For each held-out image, compare the two reopened RGBA exports to the same independent grayscale truth PNG (8-bit, same dimensions, up to 16 million pixels). Install the package dependencies first.
+
+```sh
+node .agents/skills/shrink-model/scripts/masks.mjs "$TRUTH" "$BASELINE" "$CANDIDATE"
+node --test .agents/skills/shrink-model/scripts/*.test.mjs
+```
+
+Keep the JSON with the input hash, variant pins and delivery evidence. The script thresholds alpha at 128 for IoU and pixel counts. It measures absolute alpha error on a 0–255 scale across the image and on both sides of horizontal and vertical truth transitions. Positive edgeChange means more error. Newly missing foreground and newly included background count regressions even when other pixels improve. Review each worst case on light and dark backgrounds. Check skinny objects and holes by region because an average can conceal their loss. This judge does not evaluate RGB, prove delivery or authorize promotion.
