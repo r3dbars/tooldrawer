@@ -116,7 +116,10 @@ function main([action, directory, ...args]) {
 
   if (action === "start") {
     const [url, outcome, ...options] = args;
-    assert(outcome?.trim() && (!options.length || (options.length === 2 && options[0] === "--fixture")));
+    const validOpts = options.length === 0
+      || (options.length === 2 && ["--fixture", "--readme"].includes(options[0]))
+      || (options.length === 4 && new Set([options[0], options[2]]).size === 2 && ["--fixture", "--readme"].includes(options[0]) && ["--fixture", "--readme"].includes(options[2]));
+    assert(outcome?.trim() && validOpts);
     const intakeState = readJsonState(path("intake.json"));
     if (intakeState.state === "valid") {
       throw Object.assign(new Error("EEXIST: intake.json already exists: " + path("intake.json")), { code: "EEXIST" });

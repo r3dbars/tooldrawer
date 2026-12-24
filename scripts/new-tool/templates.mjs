@@ -31,6 +31,7 @@ export const PANEL_INPUTS = {
   pdf: ["a PDF", "PDF"],
   text: ["a text file", "text file"],
   docs: ["a document", "document"],
+  any: ["a file", "file"],
 };
 
 const IN_PLACE = /\b(mute[sd]?|bleeps?|erase[sd]?|brush(?:es)? away|paint(?:s)? over|delete[sd]?|overwrite[sd]?|replac(?:e|es|ed|ing)|swap(?:s|ped)?|redact(?:s|ed)?|blur(?:s|red)?|mask(?:s|ed)?|cover(?:s|ed)?|trim(?:s|med)?|cut(?:s)?|remov(?:e|es|ed|ing))\b/i;

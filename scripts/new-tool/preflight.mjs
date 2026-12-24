@@ -330,7 +330,7 @@ async function checkCatalog(root, id, o) {
   const taglinePath = join(root, "src/tagline.js");
   if (existsSync(catalogPath) && existsSync(taglinePath)) {
     try {
-      const { searchCatalog, getToolById } = await import(pathToFileURL(catalogPath).href + `?pf=${Date.now()}`);
+      const { searchCatalog, getToolById, TOOLS_CATALOG } = await import(pathToFileURL(catalogPath).href + `?pf=${Date.now()}`);
       const entry = getToolById(id);
       if (!entry) {
         details.push({ severity: "blocked", file: "src/tools/drawers.js", message: `getToolById(${JSON.stringify(id)}) returned null.`, fix: `Ensure ${id} is declared in DRAWERS in src/tools/drawers.js.` });
@@ -353,6 +353,26 @@ async function checkCatalog(root, id, o) {
             message: `examplePrompt (${JSON.stringify(entry.examplePrompt)}) routed to "${winner}" instead of "${id}".`,
             fix: `Refine --example / --keywords so the tool's own prompt does not trigger "${winner}"'s hardcoded outcome or boundary rule.`,
           });
+        }
+        const coreProbes = [
+          ...TOOLS_CATALOG.filter((other) => other.id !== id && other.examplePrompt).map((other) => [other.examplePrompt, other.id]),
+          ["turn text into speech", "voice"],
+          ["remove background noise", "clean-audio"],
+          ["remove the background from a picture", "cutout"],
+          ["enlarge a small photo", "upscale"],
+        ];
+        for (const [probe, expectedId] of coreProbes) {
+          if (expectedId === id) continue;
+          const res = searchCatalog(probe);
+          if (res.liveMatches[0]?.id === id) {
+            details.push({
+              severity: "blocked",
+              file: "src/tools/drawers.js",
+              message: `Title/keywords collide with "${expectedId}": query ${JSON.stringify(probe)} routed to "${id}".`,
+              fix: `Choose a more specific title/keywords so "${id}" does not hijack "${expectedId}" in searchCatalog.`,
+            });
+            break;
+          }
         }
       }
     } catch {}

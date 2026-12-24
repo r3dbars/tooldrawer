@@ -48,7 +48,13 @@ export function originFiles({ id, todo, originsText = null }) {
   const core = `// ${todo}: share preprocessing and decoding between the CPU worker and CLI.\nexport {};\n`;
   const files = {
     [src + "/core.js"]: core,
-    [src + "/worker.js"]: `// ${todo}: implement the CPU worker using assets.js and core.js.\nthrow Error("Model adapter pending.");\n`,
+    [src + "/worker.js"]: `// ${todo}: implement the CPU worker using assets.js and core.js.
+// videoWorker() loads this bundle from a blob wrapper, so resolve sibling runtime files
+// against import.meta.url (never self.location.href, which is a blob: URL in Chromium).
+const RUNTIME_BASE = new URL("./", import.meta.url).href;
+void RUNTIME_BASE;
+throw Error("Model adapter pending.");
+`,
     [src + "/assets.js"]: `import { fetchOriginAsset, listOriginAssets } from "../origin-assets.js";
 import origins from "./origins.json" with { type: "json" };
 
@@ -63,6 +69,24 @@ export const fetchAsset = ({ key, file }, signal, progress, note) =>
     files[shared + "-origins.json"] = originsText;
   }
   return files;
+}
+
+export function originLoader({ id, title }) {
+  return `import origins from "../shared/${id}-origins.json" with { type: "json" };
+import { expandOriginModels, fetchOriginModel } from "../core/origin-assets.mjs";
+
+export async function loadAssets(options) {
+  const assets = new Map();
+  const models = expandOriginModels(origins);
+  const counts = new Map();
+  for (const model of models) counts.set(model.file, (counts.get(model.file) ?? 0) + 1);
+  for (const model of models) {
+    const key = counts.get(model.file) === 1 ? model.file : model.name;
+    assets.set(key, await fetchOriginModel("${id}", "${title}", model, options));
+  }
+  return assets;
+}
+`;
 }
 
 export function registerOrigins({ file, graphs = [], id, camel, title, model, revision, insert, creates, todo, run, cwd = process.cwd() }) {
@@ -96,15 +120,5 @@ export function registerOrigins({ file, graphs = [], id, camel, title, model, re
   for (const edit of originEdits({ id, camel, title, mb })) {
     insert(edit.name, edit.anchor, edit.code, edit.after);
   }
-  return { size: mb + " MB", mb, loader: `import origins from "../shared/${id}-origins.json" with { type: "json" };
-import { expandOriginModels, fetchOriginModel } from "../core/origin-assets.mjs";
-
-export async function loadAssets(options) {
-  const assets = new Map();
-  for (const model of expandOriginModels(origins)) {
-    assets.set(model.name, await fetchOriginModel("${id}", "${title}", model, options));
-  }
-  return assets;
-}
-` };
+  return { size: mb + " MB", mb, loader: originLoader({ id, title }) };
 }

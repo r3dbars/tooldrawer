@@ -129,7 +129,7 @@ test("a new tool of every kind opens on the website, runs its file and offers th
   const before = snapshot(root);
   // Its category, and the tool whose sample it borrows. Text kinds make their own.
   const kinds = { audio: ["Audio", "clean-audio"], video: ["Video", "edit-video"], image: ["Images", "cutout"],
-    pdf: ["Text"], text: ["Text"], docs: ["Text"] };
+    pdf: ["Text"], text: ["Text"], docs: ["Text"], any: ["Text"] };
   assert.deepEqual(Object.keys(kinds).sort(), Object.keys(DRAWER_ACCEPTS).sort());
   for (const kind in kinds) {
     const made = run(root, ["new-" + kind, "--title", "New " + kind, "--does", `Make a ${kind} file better.`, "--accepts", kind]);

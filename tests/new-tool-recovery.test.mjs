@@ -92,6 +92,7 @@ function writeQualificationEvidence(extDir, id, model = "example/demo-model", re
     file: terms, licenseSha256: digest(terms),
     terms: "Permissive MIT use and redistribution verified",
     dependencies: "No external tokenizer or non-MIT weights required",
+    trainingData: "Synthetic public dataset cleared for testing",
     flags: [], resolutions: [],
   });
   const weights = put("model.onnx", "synthetic-onnx-weight-bytes-v1");
@@ -279,6 +280,7 @@ function setupTrialFixture(t, { withScaffoldedTool = false } = {}) {
     file: terms, licenseSha256: digest(terms),
     terms: "MIT license verified on pinned revision",
     dependencies: "No restricted upstream tokenizer or weights",
+    trainingData: "Synthetic public dataset cleared for testing",
     flags: [], resolutions: [],
   });
   const weights = put("model.onnx", "W".repeat(4096));
@@ -564,4 +566,117 @@ test("scaffolded tool batch resume preserves user edits, skips completed items, 
   });
   assert.notEqual(bBad.status, 0);
   assert.equal(readFileSync(join(outBad, "01.txt"), "utf8"), "KEEP-ME");
+});
+
+test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, model.file keys, worker URL and mcp-quality", (t) => {
+  const root = makeRepoCopy(t, "sc-gaps-", { linkPackageDeps: true });
+  const ext = makeExtDir(t, "sc-gaps-ev-");
+  const cacheDir = join(ext, "cache");
+  const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
+  const bin = join(root, "packages/tooldrawer/bin/tooldrawer.mjs");
+  // Copy mcp-quality test + rubric + edit-video-runtime so we can verify real stdio quality & --origins!
+  for (const rel of [
+    "scripts/edit-video-runtime.mjs",
+    "scripts/tool-grade/rubric.mjs",
+    "src/tools/model-storage.js",
+    "packages/tooldrawer/test/mcp-quality.test.mjs",
+  ]) {
+    const dest = join(root, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(join(REPO, rel), dest);
+  }
+
+  // 1) Scaffold wildcard `any` + `*` tool with --origins (checking model.file keys + worker URL + concise MCP).
+  const idAny = "inspect-bytes";
+  const evAny = writeQualificationEvidence(ext, idAny, "example/byte-inspector", "e".repeat(40));
+  const pinsPath = join(ext, "pins.json");
+  const addModel = runNode(join(root, "scripts/add-model.mjs"), [
+    "example/byte-inspector", "--revision", "e".repeat(40), "--files", "model.onnx",
+    "--from", ext, "--manifest", pinsPath, "--out", join(ext, "packed"),
+  ], { cwd: root, env: auditEnv(cacheDir) });
+  assert.equal(addModel.status, 0, addModel.out);
+
+  const scAny = runNode(scaffold, [
+    evAny.intake, idAny, "Inspect Bytes", "Inspect an unknown local file and save JSON metadata.",
+    "any", "*", "json", "--origins", pinsPath, "--apply", "--evidence", evAny.checks,
+  ], { cwd: root, env: auditEnv(cacheDir) });
+  assert.equal(scAny.status, 0, scAny.out);
+
+  // Worker URL template uses import.meta.url, never self.location.href in code.
+  const workerSrc = readFileSync(join(root, `src/tools/${idAny}/worker.js`), "utf8");
+  const workerCode = workerSrc.split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");
+  assert.match(workerCode, /new URL\("\.\/", import\.meta\.url\)\.href/);
+  assert.doesNotMatch(workerCode, /self\.location\.href/);
+
+  // Generated adapter keys loadAssets by model.file (with collision fallback) and has NO extension gate.
+  const anyAdapterPath = join(root, `packages/tooldrawer/src/tools/${idAny}.mjs`);
+  const anyAdapter = readFileSync(anyAdapterPath, "utf8");
+  assert.match(anyAdapter, /counts\.get\(model\.file\) === 1 \? model\.file : model\.name/);
+  assert.doesNotMatch(anyAdapter, /extname\(/);
+  assert.match(readFileSync(join(root, "src/tools/drawers.js"), "utf8"), /accept: "\*\/\*"/);
+  assert.match(readFileSync(join(root, "packages/tooldrawer/src/core/composition.mjs"), "utf8"), /accepts: \["\*"\]/);
+
+  // 2) Scaffold multi-extension image tool alongside it; verify LOCAL_INSTRUCTIONS stays concise (< 1 KB) and mcp-quality passes!
+  const idImg = "level-scan";
+  const evImg = writeQualificationEvidence(ext, idImg, "example/scan-leveler", "f".repeat(40));
+  const scImg = runNode(scaffold, [
+    evImg.intake, idImg, "Level Scan", "Rotate a sideways scan upright and save a PNG copy.",
+    "image", "png,jpg,jpeg,webp", "png", "--apply", "--evidence", evImg.checks,
+  ], { cwd: root, env: auditEnv(cacheDir) });
+  assert.equal(scImg.status, 0, scImg.out);
+  const imgAdapter = readFileSync(join(root, `packages/tooldrawer/src/tools/${idImg}.mjs`), "utf8");
+  assert.match(imgAdapter, /ALLOWED_EXTS = new Set\(\["\.png","\.jpg","\.jpeg","\.webp"\]\)/);
+
+  // Real stdio MCP quality test (LOCAL_INSTRUCTIONS < 1 KB, TDQS >= 4.5, schemas, annotations, empty {} guidance) passes!
+  const mcpQual = runNode("--test", ["packages/tooldrawer/test/mcp-quality.test.mjs"], { cwd: root, env: auditEnv(cacheDir) });
+  assert.equal(mcpQual.status, 0, mcpQual.out);
+
+  // 3) Wire a synthetic adapter for wildcard tool and test safe batching of extensionless, multi-dot, and hidden files.
+  writeFileSync(
+    anyAdapterPath,
+    anyAdapter.replace(
+      'async function infer() {\n  throw new ToolError("Model adapter pending.");',
+      'async function infer(path) {\n  const fs = await import("node:fs");\n  return Buffer.from(JSON.stringify({ size: fs.statSync(path).size }) + "\\n");',
+    ),
+  );
+  const wildIn = join(ext, "wild-in");
+  const wildOut = join(ext, "wild-out");
+  mkdirSync(join(wildIn, "nested"), { recursive: true });
+  writeFileSync(join(wildIn, "recovered_001"), "BEGIN:VCALENDAR\nEND:VCALENDAR\n");
+  writeFileSync(join(wildIn, "archive.tar.weird"), "payload");
+  writeFileSync(join(wildIn, ".DS_Store"), "skip-dotfile");
+  writeFileSync(join(wildIn, "nested/skip.txt"), "skip-subdir");
+
+  // Output folder === input folder must still be refused for wildcard tools!
+  const sameDir = runNode(bin, ["batch", wildIn, "--steps", idAny, "-o", wildIn, "--offline", "--json"], {
+    cwd: root, env: auditEnv(cacheDir),
+  });
+  assert.notEqual(sameDir.status, 0);
+  assert.match(sameDir.out, /also an input folder/);
+
+  // Batch processes extensionless + multi-dot files, omits dotfile and nested folder safely.
+  const wildBatch = runNode(bin, ["batch", wildIn, "--steps", idAny, "-o", wildOut, "--offline", "--json"], {
+    cwd: root, env: auditEnv(cacheDir),
+  });
+  assert.equal(wildBatch.status, 0, wildBatch.out);
+  const wildRes = JSON.parse(wildBatch.stdout);
+  assert.equal(wildRes.succeeded, 2);
+  assert.equal(wildRes.omitted.folders, 1);
+
+  // Explicit dotfile input gets a safe non-hidden output filename in outputDir.
+  const dotOut = join(ext, "dot-out");
+  const dotBatch = runNode(bin, ["batch", join(wildIn, ".DS_Store"), "--steps", idAny, "-o", dotOut, "--offline", "--json"], {
+    cwd: root, env: auditEnv(cacheDir),
+  });
+  assert.equal(dotBatch.status, 0, dotBatch.out);
+  const dotManifest = JSON.parse(readFileSync(join(dotOut, "tooldrawer-batch.json"), "utf8"));
+  const savedName = dotManifest.items[0].outputs[0].path.split("/").pop();
+  assert.ok(!savedName.startsWith("."), "Output filename must not be hidden: " + savedName);
+
+  // 4) Clean --remove of both tools (multi-ext and wildcard --origins) works cleanly.
+  const rmImg = runNode(scaffold, ["--remove", idImg], { cwd: root, env: auditEnv(cacheDir) });
+  assert.equal(rmImg.status, 0, rmImg.out);
+  writeFileSync(anyAdapterPath, anyAdapter);
+  const rmAny = runNode(scaffold, ["--remove", idAny], { cwd: root, env: auditEnv(cacheDir) });
+  assert.equal(rmAny.status, 0, rmAny.out);
 });

@@ -5,19 +5,25 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.json", import.meta.url))("sharp");
 const [mode, ...paths] = process.argv.slice(2);
-assert(["png-rmse", "ruled-page"].includes(mode), "Unknown scorer");
+assert(["png-rmse", "ruled-page", "png-rgba-exact"].includes(mode), "Unknown scorer");
+assert(paths.length >= 4, "Need truth, input, model-off and at least one output");
+const allowSwap = mode === "png-rmse" || mode === "png-rgba-exact";
 const images = [];
 let width, height;
-for (const path of paths) {
-  const image = sharp(readFileSync(path), { limitInputPixels: 16_777_216, failOn: "warning" });
+for (const [index, path] of paths.entries()) {
+  const raw = readFileSync(path);
+  const image = sharp(raw, { limitInputPixels: 16_777_216, failOn: "warning" });
   const info = await image.metadata();
   assert(info.format === "png" && info.depth === "uchar" && !info.isPalette && (info.pages ?? 1) === 1, "Require single 8-bit PNG");
   width ??= info.width;
   height ??= info.height;
-  assert(info.width === width && info.height === height, "Dimension mismatch");
+  const sameSize = info.width === width && info.height === height;
+  const isControl = index === 1 || index === 2;
+  const swapped = allowSwap && isControl && width !== height && info.width === height && info.height === width;
+  assert(sameSize || swapped, "Dimension mismatch");
   const data = await image.toColourspace("srgb").ensureAlpha().raw().toBuffer();
-  assert.equal(data.length, width * height * 4);
-  images.push(data);
+  assert.equal(data.length, info.width * info.height * 4);
+  images.push({ raw, data, width: info.width, height: info.height, swapped });
 }
 const [truth, input, off, ...outputs] = images;
 assert(outputs.length);
@@ -53,15 +59,20 @@ function lines(data) {
     return { y, rms: Math.sqrt(ys.reduce((s,v) => s + (v-y)**2, 0) / ys.length) };
   }).sort((a,b) => a.y-b.y);
 }
-const rules = mode === "ruled-page" && lines(truth);
+const rules = mode === "ruled-page" && lines(truth.data);
 if (rules) assert(rules.length >= 5 && rules.every(r => r.rms < 1), "Need straight ruled truth");
-function score(data) {
-  let sum = 0, alpha = 0;
+function score(img) {
+  if (img.swapped) return { rmse: null, maxDiff: null, meanDiff: null, bow: null, count: null, swapped: true, pass: false };
+  const { data } = img;
+  let sum = 0, alpha = 0, maxDiff = 0, absSum = 0;
   const min = [255,255,255], max = [0,0,0];
   for (let i = 0; i < data.length; i++) {
-    const delta = data[i] - truth[i];
+    const delta = data[i] - truth.data[i];
+    const abs = Math.abs(delta);
     sum += delta ** 2;
-    if (i % 4 === 3) alpha = Math.max(alpha, Math.abs(delta));
+    absSum += abs;
+    if (abs > maxDiff) maxDiff = abs;
+    if (i % 4 === 3) alpha = Math.max(alpha, abs);
     else if (data[i - i%4 + 3] > 16) {
       const channel = i % 4;
       min[channel] = Math.min(min[channel], data[i]);
@@ -69,26 +80,38 @@ function score(data) {
     }
   }
   const rmse = Math.sqrt(sum / data.length);
+  const meanDiff = absSum / data.length;
+  const hasContrast = max.some((value, i) => value - min[i] >= 16);
   const found = rules && lines(data);
   const bow = found?.length ? found.reduce((s,r) => s+r.rms, 0) / found.length : null;
   const aligned = rules && found.length === rules.length && found.every((r,i) => Math.abs(r.y-rules[i].y) < height * .09);
-  const pass = max.some((value,i) => value-min[i] >= 16) && alpha <= 1 && (rules ? aligned && bow < height * .008 && rmse < 70 : rmse <= 12);
-  return { rmse, bow, count: found?.length, pass };
+  const pass = hasContrast && alpha <= 1 && (
+    mode === "png-rgba-exact" ? maxDiff <= 1 && meanDiff <= .25
+      : rules ? aligned && bow < height * .008 && rmse < 70
+      : rmse <= 12
+  );
+  return { rmse, maxDiff, meanDiff, bow, count: found?.length, swapped: false, pass };
 }
 const controls = [input, off].map(score);
 assert(controls.every(c => !c.pass), "Input or model-off also passes");
-const scores = outputs.map(data => {
-  const result = score(data);
-  assert(result.pass && controls.every(c => result.rmse + 2 < c.rmse), "Missed independent reference or control margin " + JSON.stringify(result));
+const scores = outputs.map(img => {
+  const { raw, data } = img;
+  assert(!raw.equals(truth.raw), "Copied reference PNG bytes");
+  assert(!raw.equals(input.raw), "Copied input PNG bytes");
+  assert(!raw.equals(off.raw), "Copied baseline PNG bytes");
+  const result = score(img);
+  assert(result.pass && controls.every(c => c.swapped || result.rmse + 2 < c.rmse), "Missed independent reference or control margin " + JSON.stringify(result));
   let max = 0, total = 0, fromTruth = 0;
   for (let i = 0; i < data.length; i++) {
-    const diff = Math.abs(data[i] - outputs[0][i]);
+    const diff = Math.abs(data[i] - outputs[0].data[i]);
     max = Math.max(max, diff);
     total += diff;
-    fromTruth += Math.abs(data[i] - truth[i]);
+    fromTruth += Math.abs(data[i] - truth.data[i]);
   }
-  assert(fromTruth / data.length > 1, "Copied or near-identical reference: use exact mode");
+  if (mode !== "png-rgba-exact") {
+    assert(fromTruth / data.length > 1, "Copied or near-identical reference: use exact mode");
+  }
   assert(max <= 1 && total / data.length <= .25, "Cross-encoder pixel mismatch");
   return { ...result, max, mean: total / data.length, digest: hash(data) };
 });
-console.log(JSON.stringify({ mode, width, height, controls, scores, input: hash(input), truth: hash(truth) }));
+console.log(JSON.stringify({ mode, width, height, controls, scores, input: hash(input.data), truth: hash(truth.data) }));
