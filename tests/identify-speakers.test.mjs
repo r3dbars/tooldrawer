@@ -38,6 +38,8 @@ import {
   decodeMediaTo16k,
   installPcmFallbackPlayer,
 } from "../src/tools/identify-speakers.js";
+import { decodeWav16k } from "../src/tools/identify-speakers/player.js";
+import { wavHeader } from "../src/tools/encode-wav.js";
 import {
   IDENTIFY_SPEAKERS_ASSETS,
   IDENTIFY_SPEAKERS_GRAPH_FILE,
@@ -61,6 +63,7 @@ test("no default exports in src/tools/identify-speakers/* or src/tools/identify-
     "../src/tools/identify-speakers.js",
     "../src/tools/identify-speakers/core.js",
     "../src/tools/identify-speakers/assets.js",
+    "../src/tools/identify-speakers/player.js",
     "../src/tools/identify-speakers/worker.js",
     "../src/tools/identify-speakers/sample.js",
   ];
@@ -647,6 +650,115 @@ test("decodeMediaTo16k enforces 500 MB file size guard and avoids unconditional 
   } finally {
     if (prevAudioCtx === undefined) delete globalThis.AudioContext;
     else globalThis.AudioContext = prevAudioCtx;
+  }
+});
+
+test("decodeWav16k matches Node WAV scaling exactly and rejects non-16k or truncated WAVs", async () => {
+  // 16 kHz stereo 16-bit PCM WAV with an extra LIST chunk before data.
+  const samples = new Int16Array([32767, -32768, 16384, -16384, 1, 1, 0, -1]);
+  const listBody = new Uint8Array([0x49, 0x4e, 0x46, 0x4f, 0x00]); // odd length (5) to test pad byte
+  const header = new Uint8Array(44 + 8 + listBody.length + 1 + samples.byteLength);
+  const view = new DataView(header.buffer);
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i++) header[off + i] = s.charCodeAt(i);
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, header.byteLength - 8, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 2, true); // stereo
+  view.setUint32(24, SAMPLE_RATE, true);
+  view.setUint32(28, SAMPLE_RATE * 4, true);
+  view.setUint16(32, 4, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "LIST");
+  view.setUint32(40, listBody.length, true);
+  header.set(listBody, 44);
+  const dataOff = 44 + listBody.length + 1;
+  writeStr(dataOff, "data");
+  view.setUint32(dataOff + 4, samples.byteLength, true);
+  header.set(new Uint8Array(samples.buffer), dataOff + 8);
+
+  const mono = await decodeWav16k(header.buffer);
+  assert.ok(mono instanceof Float32Array);
+  assert.equal(mono.length, 4);
+  const expected = new Float32Array([
+    (32767 / 32768 + -32768 / 32768) / 2,
+    (16384 / 32768 + -16384 / 32768) / 2,
+    (1 / 32768 + 1 / 32768) / 2,
+    (0 + -1 / 32768) / 2,
+  ]);
+  assert.deepEqual(mono, expected);
+
+  // Non-16 kHz WAV returns null so Web Audio handles resampling.
+  const wav48k = Buffer.concat([Buffer.from(wavHeader(8, 48000, 1)), Buffer.alloc(8)]);
+  assert.equal(await decodeWav16k(wav48k.buffer.slice(wav48k.byteOffset, wav48k.byteOffset + wav48k.byteLength)), null);
+
+  // Truncated 16 kHz WAV returns null instead of partially decoding.
+  const trunc = Buffer.concat([Buffer.from(wavHeader(32, SAMPLE_RATE, 1)), Buffer.alloc(8)]);
+  assert.equal(await decodeWav16k(trunc.buffer.slice(trunc.byteOffset, trunc.byteOffset + trunc.byteLength)), null);
+});
+
+test("decodeMediaTo16k decodes 16 kHz WAV directly and uses 16 kHz OfflineAudioContext otherwise", async () => {
+  // 1. 16 kHz WAV bypasses Web Audio completely for exact Node parity.
+  const i16 = new Int16Array([0, 1, -1, 16384, -32768, 32767]);
+  const wav = Buffer.concat([Buffer.from(wavHeader(i16.byteLength, SAMPLE_RATE, 1)), Buffer.from(i16.buffer)]);
+  const wavAb = wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength);
+
+  const prevOffline = globalThis.OfflineAudioContext;
+  const prevAudio = globalThis.AudioContext;
+  let audioCtxCalls = 0;
+  let offlineArgs = null;
+  globalThis.AudioContext = class {
+    constructor() {
+      audioCtxCalls++;
+    }
+  };
+  globalThis.OfflineAudioContext = class {
+    constructor(ch, len, rate) {
+      offlineArgs = { ch, len, rate };
+    }
+    async decodeAudioData() {
+      return {
+        sampleRate: offlineArgs.rate,
+        numberOfChannels: 1,
+        length: 3,
+        getChannelData: () => new Float32Array([0.25, -0.25, 0.5]),
+      };
+    }
+  };
+  try {
+    const direct = await decodeMediaTo16k({
+      size: wavAb.byteLength,
+      async arrayBuffer() {
+        return wavAb;
+      },
+    });
+    assert.equal(audioCtxCalls, 0, "16 kHz PCM WAV must not open AudioContext");
+    assert.equal(offlineArgs, null, "16 kHz PCM WAV must not invoke OfflineAudioContext");
+    assert.deepEqual(
+      direct,
+      new Float32Array([0, 1 / 32768, -1 / 32768, 16384 / 32768, -1, 32767 / 32768]),
+    );
+
+    // 2. Non-WAV input decodes via OfflineAudioContext(1, 1, 16000), never device-rate AudioContext.
+    const nonWav = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0]).buffer;
+    const fromOffline = await decodeMediaTo16k({
+      size: nonWav.byteLength,
+      async arrayBuffer() {
+        return nonWav;
+      },
+    });
+    assert.equal(audioCtxCalls, 0, "non-WAV must prefer OfflineAudioContext over device-rate AudioContext");
+    assert.deepEqual(offlineArgs, { ch: 1, len: 1, rate: SAMPLE_RATE });
+    assert.deepEqual(fromOffline, new Float32Array([0.25, -0.25, 0.5]));
+  } finally {
+    if (prevOffline === undefined) delete globalThis.OfflineAudioContext;
+    else globalThis.OfflineAudioContext = prevOffline;
+    if (prevAudio === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = prevAudio;
   }
 });
 

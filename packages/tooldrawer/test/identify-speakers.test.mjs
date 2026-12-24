@@ -54,7 +54,9 @@ test("identifySpeakersModels returns both pinned Nemotron-3 Q4 files", async () 
 test("identifySpeakers validates options and fails fast offline when cache is empty", async () => {
   const dir = await mkdtemp(join(tmpdir(), "td-is-val-"));
   const prevCache = process.env.TOOLDRAWER_CACHE_DIR;
+  const prevQaDir = process.env.QA_MODEL_DIR;
   process.env.TOOLDRAWER_CACHE_DIR = join(dir, "empty-cache");
+  process.env.QA_MODEL_DIR = join(dir, "empty-qa-models");
   try {
     const wavPath = await makeSilentWav(dir);
 
@@ -100,6 +102,8 @@ test("identifySpeakers validates options and fails fast offline when cache is em
   } finally {
     if (prevCache === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
     else process.env.TOOLDRAWER_CACHE_DIR = prevCache;
+    if (prevQaDir === undefined) delete process.env.QA_MODEL_DIR;
+    else process.env.QA_MODEL_DIR = prevQaDir;
     await rm(dir, { recursive: true, force: true });
   }
 });

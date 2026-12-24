@@ -93,9 +93,108 @@ export function buildChatContextPayload(result, maxTurns = CHAT_CONTEXT_MAX_TURN
   };
 }
 
+const WAV_STEP_FRAMES = 1 << 20;
+
+function readWavSample(view, at, bits, isFloat) {
+  if (isFloat) {
+    return bits === 64 ? (view.getFloat64(at, true) || 0) : (view.getFloat32(at, true) || 0);
+  }
+  if (bits === 16) return view.getInt16(at, true) / 32768;
+  if (bits === 8) return (view.getUint8(at) - 128) / 128;
+  if (bits === 24) {
+    let val = view.getUint8(at) | (view.getUint8(at + 1) << 8) | (view.getUint8(at + 2) << 16);
+    if (val & 0x800000) val |= ~0xffffff;
+    return val / 8388608;
+  }
+  return view.getInt32(at, true) / 2147483648;
+}
+
 /**
- * Decode an audio or video File into 16 kHz mono Float32Array PCM in-browser,
- * using Web Audio decodeAudioData with mp4-audio ADTS fallback for MP4/MOV.
+ * Directly decode a complete 16 kHz uncompressed PCM or IEEE-float WAV buffer to
+ * mono Float32Array using the exact same sample scaling and channel averaging as
+ * packages/tooldrawer/src/core/audio.mjs. Returns null for non-WAV, non-16 kHz,
+ * compressed, or incomplete WAV inputs so Web Audio decodeAudioData handles them.
+ */
+export async function decodeWav16k(buffer, signal) {
+  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 44) return null;
+  const view = new DataView(buffer);
+  if (view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645) return null; // RIFF, WAVE
+
+  let fmt = null;
+  let data = null;
+  for (let offset = 12; offset + 8 <= view.byteLength;) {
+    const id = view.getUint32(offset);
+    const length = view.getUint32(offset + 4, true);
+    const start = offset + 8;
+    const available = view.byteLength - start;
+    if (id === 0x666d7420) { // "fmt "
+      if (length < 16 || available < 16) return null;
+      let encoding = view.getUint16(start, true);
+      const channels = view.getUint16(start + 2, true);
+      const sampleRate = view.getUint32(start + 4, true);
+      const blockAlign = view.getUint16(start + 12, true);
+      const bits = view.getUint16(start + 14, true);
+      if (encoding === 0xfffe) {
+        if (length < 40 || available < 40) return null;
+        encoding = view.getUint16(start + 24, true);
+      }
+      fmt = { encoding, channels, sampleRate, blockAlign, bits };
+    } else if (id === 0x64617461) { // "data"
+      if (!length || (length !== 0xffffffff && available < length)) return null;
+      data = { start, bytes: Math.min(length, available) };
+    }
+    if (length === 0xffffffff) break;
+    offset = start + length + (length & 1);
+  }
+
+  if (!fmt || !data || fmt.sampleRate !== SAMPLE_RATE || fmt.channels < 1 || fmt.channels > 32) {
+    return null;
+  }
+  const isPcm = fmt.encoding === 1 && (fmt.bits === 8 || fmt.bits === 16 || fmt.bits === 24 || fmt.bits === 32);
+  const isFloat = fmt.encoding === 3 && (fmt.bits === 32 || fmt.bits === 64);
+  if (!isPcm && !isFloat) return null;
+
+  const sampleBytes = fmt.bits / 8;
+  const frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels, 1);
+  const frames = Math.floor(data.bytes / frameBytes);
+  if (!frames) return null;
+
+  const mono = new Float32Array(frames);
+  const { channels, bits } = fmt;
+  for (let f = 0; f < frames; f++) {
+    if (f && (f & (WAV_STEP_FRAMES - 1)) === 0) {
+      await nextTask();
+      signal?.throwIfAborted();
+    }
+    let sum = 0;
+    const base = data.start + f * frameBytes;
+    for (let c = 0; c < channels; c++) {
+      sum += readWavSample(view, base + c * sampleBytes, bits, isFloat);
+    }
+    mono[f] = Math.max(-1, Math.min(1, sum / channels));
+  }
+  return mono;
+}
+
+function createDecoderContext() {
+  const OfflineCtx = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  if (typeof OfflineCtx === "function") return new OfflineCtx(1, 1, SAMPLE_RATE);
+  const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (typeof AudioCtx !== "function") {
+    throw Object.assign(new Error("This browser cannot decode audio locally."), { code: "not_supported" });
+  }
+  try {
+    return new AudioCtx({ sampleRate: SAMPLE_RATE });
+  } catch {
+    return new AudioCtx();
+  }
+}
+
+/**
+ * Decode an audio or video File into 16 kHz mono Float32Array PCM in-browser.
+ * Reads 16 kHz PCM/float WAVs directly for exact parity with Node, and otherwise
+ * decodes at 16 kHz via OfflineAudioContext (with mp4-audio ADTS fallback for MP4/MOV)
+ * so inputs are never upsampled to the hardware sample rate and resampled back down.
  */
 export async function decodeMediaTo16k(file, signal) {
   signal?.throwIfAborted();
@@ -105,18 +204,18 @@ export async function decodeMediaTo16k(file, signal) {
       { code: "too_large" },
     );
   }
-  const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
-  if (typeof AudioCtx !== "function") {
-    throw Object.assign(new Error("This browser cannot decode audio locally."), { code: "not_supported" });
-  }
   let buffer = await file.arrayBuffer();
   signal?.throwIfAborted();
 
-  const audioCtx = new AudioCtx();
+  const directWav = await decodeWav16k(buffer, signal);
+  if (directWav) return directWav;
+  signal?.throwIfAborted();
+
+  const decoder = createDecoderContext();
   let decoded;
   try {
     try {
-      decoded = await audioCtx.decodeAudioData(buffer);
+      decoded = await decoder.decodeAudioData(buffer);
     } catch (firstErr) {
       signal?.throwIfAborted();
       const retry = await file.arrayBuffer().catch(() => null);
@@ -128,11 +227,16 @@ export async function decodeMediaTo16k(file, signal) {
           { name: "EncodingError", cause: firstErr },
         );
       }
-      decoded = await audioCtx.decodeAudioData(adts);
+      const retryDecoder = createDecoderContext();
+      try {
+        decoded = await retryDecoder.decodeAudioData(adts);
+      } finally {
+        await retryDecoder.close?.().catch(() => {});
+      }
     }
   } finally {
     buffer = null;
-    await audioCtx.close?.().catch(() => {});
+    await decoder.close?.().catch(() => {});
   }
 
   signal?.throwIfAborted();
