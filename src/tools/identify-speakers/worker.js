@@ -217,6 +217,7 @@ export function createSpeakerWorker({
           label: "Finding speakers…",
         });
 
+        let first = true;
         const runModel = async ({ inputFeatures, frames, cachedEmbeds, ctxLen, attentionMask, totalEnc }) => {
           controller.signal.throwIfAborted();
           const feeds = {
@@ -227,6 +228,10 @@ export function createSpeakerWorker({
           let out;
           try {
             out = await sess.run(feeds);
+            if (first) {
+              first = false;
+              post({ id, type: "progress", stage: "first_infer" });
+            }
             return {
               logits: Float32Array.from(out.logits.data),
               chunkEmbeds: Float32Array.from(out.chunk_embeds.data),

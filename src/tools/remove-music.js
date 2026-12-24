@@ -20,6 +20,7 @@ import {
   resampleStereoFloat32Async,
 } from "./remove-music/decode.js";
 import { transport, waveform } from "./transport.js";
+import { workerLoad } from "./worker-load.js";
 import { videoWorker } from "./video-worker.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -613,7 +614,7 @@ export function createThreeBusPlayer(ctx, player, {
   };
 }
 
-function runWorkerSeparation(ctx, { mixL, mixR, sampleRate, small }) {
+function runWorkerSeparation(ctx, load, { mixL, mixR, sampleRate, small }) {
   const { signal } = ctx;
   signal.throwIfAborted();
   const origin = assetBase || globalThis.location?.origin || "";
@@ -650,15 +651,19 @@ function runWorkerSeparation(ctx, { mixL, mixR, sampleRate, small }) {
     worker.onmessage = ({ data }) => {
       if (!data || typeof data !== "object") return;
       if (data.type === "progress") {
+        if (data.stage === "first_infer") return load.firstInfer();
         if (data.stage === "download") {
+          load.fetching(data.downloading);
           ctx.status(
             data.downloading ? "Downloading music separation model…" : "Loading model…",
             undefined,
             data.downloading ? { received: data.received, total: data.total } : undefined,
           );
         } else if (data.stage === "session") {
+          load.fetched();
           ctx.status("Preparing separation model…");
         } else if (data.stage === "separate") {
+          load.ready();
           ctx.status("Separating voice from music…", data.fraction);
         }
         return;
@@ -711,20 +716,23 @@ export async function runRemoveMusic(ctx, files) {
   const { sampleRate } = decoded;
 
   ctx.status("Loading model…");
+  const load = workerLoad(TOOL_ID, ctx.signal);
   let separated;
   try {
-    separated = await runWorkerSeparation(ctx, {
+    separated = await runWorkerSeparation(ctx, load, {
       mixL: decoded.mixL,
       mixR: decoded.mixR,
       sampleRate,
       small,
     });
   } catch (error) {
-    if (!ctx.signal.aborted) {
+    if (!ctx.signal.aborted && !load.fail(error)) {
       reportError(error?.stage || "model_infer", error, { tool: TOOL_ID, model_id: "scnet", backend: "wasm" });
       markReported(error);
     }
     throw error;
+  } finally {
+    load.close();
   }
   ctx.signal.throwIfAborted();
 
