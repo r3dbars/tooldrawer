@@ -22,8 +22,14 @@ export const STEPS = ["build-ui", "unit-tests", "add-model", "sync-cli", "packag
 async function runSteps(steps) {
   // Never blocks this process: a check that does not see Ctrl-C saves the step it cut short as failed.
   const run = async (cmd, ...args) => {
-    const child = spawn(cmd, args, { stdio: "inherit", cwd });
-    const kill = () => child.kill();
+    // npm can exit before forwarding a signal to its shell and grandchildren.
+    const group = process.platform !== "win32";
+    const child = spawn(cmd, args, { stdio: "inherit", cwd, detached: group });
+    const kill = () => {
+      if (!group || !child.pid) return child.kill();
+      try { process.kill(-child.pid, "SIGTERM"); }
+      catch (error) { if (error.code !== "ESRCH") throw error; }
+    };
     process.once("exit", kill);
     const [code] = await once(child, "exit").finally(() => process.off("exit", kill));
     if (code === 0) return;

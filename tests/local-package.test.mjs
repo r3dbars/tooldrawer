@@ -197,6 +197,12 @@ describe("Edit Video on this computer", () => {
     assert.equal(fit.blocker("no_mp4", { canReframeAac: true }), null, "the test clip already has AAC sound");
     assert.ok(cut.blocker("no_mp4", { canReframeAac: true }));
     assert.ok(fit.blocker("no_mp4", {}));
+    const captions = FIXTURES.find(f => f.cliName === "add-captions");
+    for (const chrome of ["missing", "no_mp4"]) {
+      assert.equal(captions.blocker(chrome, { native: { captions: true } }), null);
+      assert.ok(captions.blocker(chrome, { native: { captions: false } }));
+    }
+    assert.throws(() => captions.blocker("failed", { native: { captions: true } }), /Could not determine/);
     assert.equal(videoBlocker("ready"), null);
     assert.throws(() => videoBlocker("failed"), /Could not determine/);
     assert.throws(() => videoBlocker(undefined), /Could not determine/);

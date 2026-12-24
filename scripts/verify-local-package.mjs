@@ -714,6 +714,15 @@ async function main() {
       const origins = JSON.parse(await readFile(path.join(installedDir, "src/core/origin-models.json"), "utf8"));
       const model = origins["super-resolution-10"];
       const pinned = [{ url: `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`, redirects: ".cdn.hf.co" }];
+      // Native tools also fetch directly from the exact revision in each manifest.
+      for (const tool of ["find-moments", "identify-speakers", "remove-music"]) {
+        const pins = JSON.parse(await readFile(path.join(installedDir, "src/shared", tool + "-origins.json"), "utf8"));
+        for (const [key, { repo = "onnx-community/" + key, revision, files }] of Object.entries(pins)) {
+          for (const file of Object.keys(files)) {
+            pinned.push({ url: `https://huggingface.co/${repo}/resolve/${revision}/${file}`, redirects: ".cdn.hf.co" });
+          }
+        }
+      }
       for (const { url } of videoModels) {
         const host = new URL(url).hostname;
         if (!VIDEO_HOSTS.has(host)) throw new Error(`A video tool pins a file on ${host}. Expected ${[...VIDEO_HOSTS.keys()].join(" or ")}.`);

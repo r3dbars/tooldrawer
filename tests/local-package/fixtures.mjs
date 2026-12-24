@@ -444,7 +444,7 @@ export const FIXTURES = Object.freeze([
     cliName: "add-captions",
     mcpName: "add_captions",
     dependsOnModels: true,
-    blocker: videoBlocker,
+    blocker: (chrome, video) => video?.native?.captions && ["missing", "no_mp4"].includes(chrome) ? null : videoBlocker(chrome, video),
     offlineMiss: async ctx => ["add-captions", await updateMp4(ctx), "-o", path.join(ctx.dir, "never-captioned.mp4"), "--offline", "--json"],
     async refusal(ctx, { says, fallback }) {
       if (fallback) return checkOfflineVideoMiss(ctx, this);
