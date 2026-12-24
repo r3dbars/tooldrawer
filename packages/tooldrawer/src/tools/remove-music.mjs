@@ -18,13 +18,15 @@ import {
 } from "../core/origin-assets.mjs";
 import { step as stageStep } from "../core/stage.mjs";
 import {
+  createOverlapAddState,
   finalizeSeparationMetrics,
   istftScnet,
   packScnetInput,
   padForEvenFrames,
-  SCNET_HOP,
-  SCNET_N_FFT,
+  SCNET_DEFAULT_CHUNK_SEC,
+  SCNET_OVERLAP_RATIO,
   SCNET_SAMPLE_RATE,
+  scnetChunkLayout,
   stftScnet,
   unpackScnetVocals,
 } from "../shared/remove-music/core.js";
@@ -42,7 +44,7 @@ const TOOL_ID = "remove-music";
 const TOOL_TITLE = "Remove Background Music";
 const ORIGIN_SHARED_NAME = "remove-music-origins.json";
 const ORIGIN_CHECKOUT_REL = "../../../../src/tools/remove-music/origins.json";
-const DEFAULT_NODE_CHUNK_SEC = 8;
+const DEFAULT_NODE_CHUNK_SEC = SCNET_DEFAULT_CHUNK_SEC;
 const VALID_STEMS = new Set(["voice", "music", "both"]);
 
 let pinsPromise = null;
@@ -189,9 +191,7 @@ export async function removeMusic({
 
   const sampleRate = SCNET_SAMPLE_RATE;
   const primaryUsesMusic = stem === "music";
-  const segSamples = Math.max(SCNET_N_FFT, Math.round(chunkSec * sampleRate));
-  const overlap = Math.min(Math.floor(segSamples * 0.25), segSamples - SCNET_HOP);
-  const stride = Math.max(SCNET_HOP, segSamples - overlap);
+  const { segSamples, overlap, stride } = scnetChunkLayout(chunkSec, SCNET_OVERLAP_RATIO, sampleRate);
 
   const runModelChunk = (specData, dims) =>
     enqueueInference(async () => {
@@ -262,10 +262,7 @@ export async function removeMusic({
       );
     }
 
-    const tailVoiceL = new Float32Array(overlap);
-    const tailVoiceR = new Float32Array(overlap);
-    const tailW = new Float32Array(overlap);
-    let hasTail = false;
+    const blender = createOverlapAddState(overlap);
     let chunkIdx = 0;
 
     const estTotalFrames = audioStream.durationSec
@@ -310,9 +307,8 @@ export async function removeMusic({
       const vL = istftScnet(reL, imL, sL.F, sL.T, padLen);
       const vR = istftScnet(reR, imR, sR.F, sR.T, padLen);
 
-      // Finalize all non-overlapping samples in this chunk (all of actualLen if isLast,
-      // otherwise `stride = segSamples - overlap`, keeping the last `overlap` samples
-      // weighted in tail buffers for the next chunk's linear crossfade).
+      // Finalize all non-overlapping samples in this chunk using the shared
+      // overlap-add blender so chunk seams match the browser worker bit-for-bit.
       const emitLen = isLast ? actualLen : stride;
       const outVoiceL = new Float32Array(emitLen);
       const outVoiceR = new Float32Array(emitLen);
@@ -320,24 +316,11 @@ export async function removeMusic({
       const outMusicL = needMusic ? new Float32Array(emitLen) : null;
       const outMusicR = needMusic ? new Float32Array(emitLen) : null;
 
-      for (let i = 0; i < emitLen; i++) {
-        const sl = Number.isFinite(vL[i]) ? vL[i] : 0;
-        const sr = Number.isFinite(vR[i]) ? vR[i] : 0;
-        let vl;
-        let vr;
-        if (hasTail && i < overlap) {
-          const wIn = overlap > 0 ? i / overlap : 1;
-          const totW = tailW[i] + wIn;
-          const inv = totW > 1e-8 ? 1 / totW : 1;
-          vl = (tailVoiceL[i] + sl * wIn) * inv;
-          vr = (tailVoiceR[i] + sr * wIn) * inv;
-        } else {
-          vl = sl;
-          vr = sr;
-        }
-        outVoiceL[i] = vl;
-        outVoiceR[i] = vr;
+      blender.blend(vL, vR, actualLen, stride, isLast, outVoiceL, outVoiceR);
 
+      for (let i = 0; i < emitLen; i++) {
+        const vl = outVoiceL[i];
+        const vr = outVoiceR[i];
         const ml = Number.isFinite(chunkMixL[i]) ? chunkMixL[i] : 0;
         const mr = Number.isFinite(chunkMixR[i]) ? chunkMixR[i] : 0;
         if (needMusic) {
@@ -361,21 +344,7 @@ export async function removeMusic({
         }
       });
 
-      if (!isLast) {
-        for (let j = 0; j < overlap; j++) {
-          const i = stride + j;
-          const wOut = overlap > 0 ? (overlap - 1 - j) / overlap : 1;
-          const sl = Number.isFinite(vL[i]) ? vL[i] : 0;
-          const sr = Number.isFinite(vR[i]) ? vR[i] : 0;
-          tailVoiceL[j] = sl * wOut;
-          tailVoiceR[j] = sr * wOut;
-          tailW[j] = wOut;
-        }
-        hasTail = true;
-        queue.discard(stride);
-      } else {
-        queue.discard(actualLen);
-      }
+      queue.discard(isLast ? actualLen : stride);
 
       chunkIdx++;
       const fraction = isLast
