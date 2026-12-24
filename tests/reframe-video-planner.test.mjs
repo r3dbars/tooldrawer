@@ -589,3 +589,30 @@ test("30 minutes with 300 shots: flashes and a fade join, and the rest stays put
   assert.deepEqual(picture(edited, 9.7), picture(p, 9.7));
   assert.deepEqual(edited.segments.slice(1), p.segments.slice(1));
 });
+
+test("long listener reactions during one turn leave both handoffs intact", () => {
+  const right = track("R", 0, [0, 40], 1360, [[0, 24], [32, 40]]);
+  const left = track("L", 0, [0, 40], 560, [[3, 14], [16, 21], [24, 32]]);
+  for (const f of right.frames) if (f.t < 24) f.asdScore = 0.99;
+  for (const f of left.frames) if (f.t >= 16 && f.t < 21) f.asdScore = 0.98;
+  const p = plan(video([[0, 40]], [right, left], 40), 40);
+  assert.deepEqual(p.segments.map(s => s.targets), [["R"], ["L"], ["R"]]);
+  assert.ok(Math.abs(p.segments[1].start - 24) < 0.3 && Math.abs(p.segments[2].start - 32) < 0.3);
+});
+
+test("overlap inside a turn survives when the second speaker clearly leads", () => {
+  const n = sec(10), E = [new Float64Array(n).fill(0.89), new Float64Array(n).fill(0.99, sec(3), sec(6))];
+  assert.equal(banter([{ from: 0, to: n, track: 0 }], E, n)[0]?.why, "crosstalk");
+});
+
+test("a seated close-up stays vertical and keeps both cheeks through a lean", () => {
+  for (const [size, travel] of [[540, 58], [460, 130]]) {
+    const person = track("A", 0, [0, 27], t => 960 + travel * Math.sin(t * 1.6), [], { size, fps: 25 });
+    const p = plan(video([[0, 27]], [person], 27), 27);
+    assert.deepEqual(layouts(p), ["single"]);
+    for (const { t, faceBox } of person.frames) {
+      const { x, w } = cameraAt(p, t).views[0].src;
+      assert.ok(x <= faceBox.x && x + w >= faceBox.x + faceBox.w, "face clipped at " + t);
+    }
+  }
+});
