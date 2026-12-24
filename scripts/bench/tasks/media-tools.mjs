@@ -72,9 +72,71 @@ async function imageToClipTensor(url) {
   }
 }
 
+async function extractClipTensors(url, timesSec) {
+  const res = await fetch(url);
+  if (!res.ok) throw Error(`Missing verified local video fixture ${url} (HTTP ${res.status})`);
+  const blobUrl = URL.createObjectURL(await res.blob());
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  const canvas = document.createElement("canvas");
+  canvas.width = CLIP_SIZE;
+  canvas.height = CLIP_SIZE;
+  const g = canvas.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = "high";
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error(`Timed out loading video ${url}`)), 15000);
+      const done = () => { clearTimeout(timer); resolve(); };
+      video.onloadeddata = done;
+      video.onerror = () => { clearTimeout(timer); reject(Error(`Browser could not decode video ${url}`)); };
+      video.src = blobUrl;
+      video.load();
+    });
+    if (!(video.videoWidth > 0 && video.videoHeight > 0 && Number.isFinite(video.duration) && video.duration > 0)) {
+      throw Error(`Invalid video stream in ${url}`);
+    }
+
+    const out = new Map();
+    const sorted = [...new Set(timesSec)].sort((a, b) => a - b);
+    for (const timeSec of sorted) {
+      if (timeSec < 0 || timeSec >= video.duration) {
+        throw Error(`Timestamp ${timeSec}s out of bounds for ${url} (${video.duration.toFixed(2)}s)`);
+      }
+      if (Math.abs(video.currentTime - timeSec) >= 0.01) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(Error(`Timed out seeking ${url} to ${timeSec}s`)), 10000);
+          video.onseeked = () => { clearTimeout(timer); resolve(); };
+          video.onerror = () => { clearTimeout(timer); reject(Error(`Seek error on ${url} at ${timeSec}s`)); };
+          video.currentTime = timeSec;
+        });
+      }
+      g.drawImage(video, 0, 0, CLIP_SIZE, CLIP_SIZE);
+      const { data } = g.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE);
+      let nonZero = false;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] || data[i + 1] || data[i + 2]) { nonZero = true; break; }
+      }
+      if (!nonZero) throw Error(`Decoded blank frame from ${url} at ${timeSec}s`);
+      out.set(timeSec, rgbToClipTensor(data, CLIP_SIZE, CLIP_SIZE));
+    }
+    return out;
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(blobUrl);
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 export async function findMomentsCases() {
   const spec = await (await fetch("/references/find-moments.json")).json();
-  const { runnable, missingFixtures } = splitCases(spec);
+  const localMedia = globalThis.window?.benchLocalMedia ?? null;
+  const { runnable, missingFixtures } = splitCases(spec, { localMedia });
   const tensorCache = new Map();
   const frameLen = 3 * CLIP_SIZE * CLIP_SIZE;
   const out = [];
@@ -82,14 +144,29 @@ export async function findMomentsCases() {
   for (const test of runnable) {
     const plan = planMomentsTimeline(test);
     const frames = new Float32Array(plan.framePlan.length * frameLen);
-    for (let i = 0; i < plan.framePlan.length; i++) {
-      const imgUrl = plan.framePlan[i].image;
-      let tensor = tensorCache.get(imgUrl);
-      if (!tensor) {
-        tensor = await imageToClipTensor(imgUrl);
-        tensorCache.set(imgUrl, tensor);
+    if (plan.framePlan[0]?.clip) {
+      const byClip = new Map();
+      for (let i = 0; i < plan.framePlan.length; i++) {
+        const f = plan.framePlan[i];
+        if (!byClip.has(f.clip)) byClip.set(f.clip, []);
+        byClip.get(f.clip).push({ index: i, clipTimeSec: f.clipTimeSec });
       }
-      frames.set(tensor, i * frameLen);
+      for (const [clip, items] of byClip) {
+        const decoded = await extractClipTensors("/local-bench-media/" + clip, items.map((x) => x.clipTimeSec));
+        for (const { index, clipTimeSec } of items) {
+          frames.set(decoded.get(clipTimeSec), index * frameLen);
+        }
+      }
+    } else {
+      for (let i = 0; i < plan.framePlan.length; i++) {
+        const imgUrl = plan.framePlan[i].image;
+        let tensor = tensorCache.get(imgUrl);
+        if (!tensor) {
+          tensor = await imageToClipTensor(imgUrl);
+          tensorCache.set(imgUrl, tensor);
+        }
+        frames.set(tensor, i * frameLen);
+      }
     }
     out.push({
       name: plan.name,
@@ -113,6 +190,8 @@ export async function findMomentsCases() {
   return out;
 }
 
+const MOMENTS_BATCH_SIZE = 8;
+
 export async function findMomentsAdapter() {
   const base = location.origin + "/edit-video-runtime/";
   const rpc = createRpcWorker(base + "moments-worker.js", (data, pending) => {
@@ -126,19 +205,32 @@ export async function findMomentsAdapter() {
   await rpc.request({ type: "init", base });
 
   return async (input) => {
-    const encodedFrames = await rpc.request({
-      type: "encodeFrames",
-      frames: new Float32Array(input.frames),
-      count: input.count,
-    });
+    const frameLen = 3 * CLIP_SIZE * CLIP_SIZE;
+    let dim = 0;
+    let allEmbeddings = null;
+    for (let offset = 0; offset < input.count; offset += MOMENTS_BATCH_SIZE) {
+      const batchCount = Math.min(MOMENTS_BATCH_SIZE, input.count - offset);
+      const batchFrames = new Float32Array(
+        input.frames.subarray(offset * frameLen, (offset + batchCount) * frameLen),
+      );
+      const encoded = await rpc.request({
+        type: "encodeFrames",
+        frames: batchFrames,
+        count: batchCount,
+      });
+      if (!allEmbeddings) {
+        dim = encoded.dim;
+        allEmbeddings = new Float32Array(input.count * dim);
+      }
+      allEmbeddings.set(encoded.embeddings, offset * dim);
+    }
     const encodedQueries = await rpc.request({
       type: "encodeText",
       queries: input.queries,
     });
-    const dim = encodedFrames.dim;
     const frames = input.timestamps.map((t, i) => ({
       t,
-      embedding: encodedFrames.embeddings.subarray(i * dim, (i + 1) * dim),
+      embedding: allEmbeddings.subarray(i * dim, (i + 1) * dim),
     }));
     const rankings = input.queries.map((query, q) =>
       rankQueryMoments(frames, encodedQueries.embeddings.subarray(q * dim, (q + 1) * dim), {

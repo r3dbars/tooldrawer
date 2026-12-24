@@ -6,7 +6,7 @@ import { rng } from "../quality.mjs";
 
 // ---- Fail-closed missing fixture validation --------------------------------------------------
 
-export function splitCases(spec) {
+export function splitCases(spec, { localMedia = null } = {}) {
   const cases = Array.isArray(spec?.cases) ? spec.cases : [];
   const runnable = [];
   const missingFixtures = [];
@@ -16,6 +16,16 @@ export function splitCases(spec) {
         throw Error(`Case ${c.name || "?"} is marked missing_fixture without a blocker explanation`);
       }
       missingFixtures.push({ name: c.name, seed: c.seed, blocker: c.blocker });
+    } else if (c?.fixtureSource === "external_local") {
+      if (typeof c.blocker !== "string" || !c.blocker.trim()) {
+        throw Error(`External local case ${c.name || "?"} is missing a blocker explanation`);
+      }
+      const state = localMedia?.[c.name];
+      if (state?.ready === true) {
+        runnable.push(c);
+      } else {
+        missingFixtures.push({ name: c.name, seed: c.seed, blocker: state?.error || c.blocker });
+      }
     } else {
       runnable.push(c);
     }
@@ -50,18 +60,41 @@ export function planMomentsTimeline(test) {
   for (let s = 0; s < order.length; s++) {
     const startSec = s * sceneDur;
     const endSec = (s + 1) * sceneDur;
-    for (let k = 0; k < framesPerScene; k++) {
-      framePlan.push({
-        t: startSec + k / fps,
-        sceneIndex: s,
-        image: order[s].image,
+    const scene = order[s];
+    const hasClip = typeof scene.clip === "string" && scene.clip.length > 0;
+    if (hasClip) {
+      const clipStartSec = Number(scene.clipStartSec);
+      if (!Number.isFinite(clipStartSec) || clipStartSec < 0) {
+        throw Error(`Find Video Moments scene ${s} in ${test?.name || "?"} has invalid clipStartSec`);
+      }
+      for (let k = 0; k < framesPerScene; k++) {
+        framePlan.push({
+          t: startSec + k / fps,
+          sceneIndex: s,
+          clip: scene.clip,
+          clipTimeSec: clipStartSec + k / fps,
+        });
+      }
+      queries.push({
+        prompt: scene.prompt,
+        clip: scene.clip,
+        clipStartSec,
+        targetWindowSec: [startSec, endSec],
+      });
+    } else {
+      for (let k = 0; k < framesPerScene; k++) {
+        framePlan.push({
+          t: startSec + k / fps,
+          sceneIndex: s,
+          image: scene.image,
+        });
+      }
+      queries.push({
+        prompt: scene.prompt,
+        image: scene.image,
+        targetWindowSec: [startSec, endSec],
       });
     }
-    queries.push({
-      prompt: order[s].prompt,
-      image: order[s].image,
-      targetWindowSec: [startSec, endSec],
-    });
   }
   return { name: test.name, seed: test.seed, fps, durationSec, framePlan, queries };
 }
@@ -91,6 +124,7 @@ export function scoreMomentsCase(reference, output) {
       targetWindowSec: [t0, t1],
       top1PeakSec: ranked[0]?.peakSec ?? null,
       top1Score: ranked[0]?.score ?? null,
+      top3PeakSecs: ranked.slice(0, 3).map((m) => m?.peakSec ?? null),
       hitAt1: hit1,
       hitAt3: hit3,
     });
