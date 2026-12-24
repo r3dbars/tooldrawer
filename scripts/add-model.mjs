@@ -12,9 +12,9 @@
 // --manifest <file> and --out <dir> point at other files (tests use them). A
 // manifest other than the real one skips the CLI sync.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -40,6 +40,20 @@ const BASE64_SHA256 = /^[A-Za-z0-9+/]{43}=$/;
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
 class UsageError extends Error {}
+
+async function atomicWrite(filePath, data) {
+  const dir = path.dirname(filePath);
+  await mkdir(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`);
+  let renamed = false;
+  try {
+    await writeFile(tmp, data, { flag: "wx" });
+    await rename(tmp, filePath);
+    renamed = true;
+  } finally {
+    if (!renamed) await rm(tmp, { force: true }).catch(() => {});
+  }
+}
 
 // bytes, sha256 (hex) and parts (base64 SHA-256 of each 4 MiB block), as delivery.js checks them.
 export async function hashStream(stream) {
@@ -86,18 +100,28 @@ export async function gzipSize(file, dest) {
 // One manifest file entry, with the existing key order: bytes, parts, sha256, gzip.
 export async function fileEntry(file, { gzipDest = null } = {}) {
   const entry = await hashFile(file);
-  if (/\.(gz|br|zst|zip|xz|bz2)$/i.test(file)) return { entry, gzipFile: null, saved: 0 };
-  const tmp = gzipDest && gzipDest + ".partial";
-  const gz = await gzipSize(file, tmp);
-  if (!gzipWorthIt(entry.bytes, gz)) {
-    if (tmp) await rm(tmp, { force: true });
-    return { entry, gzipFile: null, saved: entry.bytes - gz };
+  if (/\.(gz|br|zst|zip|xz|bz2)$/i.test(file)) {
+    if (gzipDest) await rm(gzipDest, { force: true });
+    return { entry, gzipFile: null, saved: 0 };
   }
-  if (tmp) {
-    // The .gz object must decode to the original bytes.
-    const decoded = await hashStream(createReadStream(tmp).pipe(createGunzip()));
-    if (decoded.sha256 !== entry.sha256) throw new Error("Gzip copy did not decode to the original: " + file);
-    await rename(tmp, gzipDest);
+  const tmp = gzipDest && gzipDest + ".partial";
+  let gz;
+  try {
+    gz = await gzipSize(file, tmp);
+    if (!gzipWorthIt(entry.bytes, gz)) {
+      if (tmp) await rm(tmp, { force: true });
+      if (gzipDest) await rm(gzipDest, { force: true });
+      return { entry, gzipFile: null, saved: entry.bytes - gz };
+    }
+    if (tmp) {
+      // The .gz object must decode to the original bytes.
+      const decoded = await hashStream(createReadStream(tmp).pipe(createGunzip()));
+      if (decoded.sha256 !== entry.sha256) throw new Error("Gzip copy did not decode to the original: " + file);
+      await rename(tmp, gzipDest);
+    }
+  } catch (err) {
+    if (tmp) await rm(tmp, { force: true }).catch(() => {});
+    throw err;
   }
   return { entry: { ...entry, gzip: gz }, gzipFile: gzipDest, saved: entry.bytes - gz };
 }
@@ -106,18 +130,31 @@ export function formatManifest(manifest) {
   return JSON.stringify(manifest, null, 2) + "\n";
 }
 
+function sameSourcePin(old, key, { revision, repo, npm }) {
+  if (!old) return false;
+  if (npm) return old.npm === npm;
+  if (old.npm || old.base) return false;
+  const oldRepo = old.repo ?? "onnx-community/" + key;
+  return old.revision === revision && oldRepo === repo;
+}
+
+function assertUpdateCompleteness(old, key, { revision, repo, npm }, fileNames) {
+  if (!old || sameSourcePin(old, key, { revision, repo, npm })) return;
+  const listed = new Set(fileNames);
+  const left = Object.keys(old.files ?? {}).filter(name => !listed.has(name));
+  if (left.length) {
+    const what = npm || old.npm ? "package pin" : old.revision !== revision ? "revision" : "repo";
+    throw new UsageError(`--update changes the ${what} of "${key}" but these pinned files were not listed: ${left.join(", ")}. List every file so none is left pointing at the old ${what}.`);
+  }
+}
+
 // Add or update one model. Existing keys and files keep their positions.
 export function mergeEntry(manifest, key, { revision, repo, npm, files }, { update = false } = {}) {
   const old = manifest[key];
   if (old && !update) throw new UsageError(`"${key}" is already in the manifest. Pass --update to replace its files.`);
   const merged = {};
-  if (old && (npm ? old.npm === npm : old.revision === revision)) Object.assign(merged, old.files);
-  else if (old) {
-    const left = Object.keys(old.files).filter(name => !(name in files));
-    if (left.length) {
-      throw new UsageError(`--update changes the revision of "${key}" but these pinned files were not listed: ${left.join(", ")}. List every file so none is left pointing at the old revision.`);
-    }
-  }
+  if (old && sameSourcePin(old, key, { revision, repo, npm })) Object.assign(merged, old.files);
+  else assertUpdateCompleteness(old, key, { revision, repo, npm }, Object.keys(files));
   for (const [name, entry] of Object.entries(files)) {
     const before = old?.files[name];
     if (before?.compact) {
@@ -203,8 +240,34 @@ async function fetchFile(url, dest) {
   if (!response.ok || !response.body) throw new Error(`Download failed (${response.status}): ${url}`);
   await mkdir(path.dirname(dest), { recursive: true });
   const tmp = dest + ".partial";
-  await pipeline(Readable.fromWeb(response.body), createWriteStream(tmp));
-  await rename(tmp, dest);
+  let renamed = false;
+  try {
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(tmp));
+    await rename(tmp, dest);
+    renamed = true;
+  } finally {
+    if (!renamed) await rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+async function readDownloadState(statePath, pinId) {
+  try {
+    const parsed = JSON.parse(await readFile(statePath, "utf8"));
+    if (parsed && parsed.pin === pinId && parsed.files && typeof parsed.files === "object") return parsed;
+  } catch {}
+  return { pin: pinId, files: {} };
+}
+
+async function verifiedCachedDownload(local, saved) {
+  if (!saved || !Number.isSafeInteger(saved.bytes) || !HEX64.test(saved.sha256 ?? "")) return false;
+  try {
+    const info = await stat(local);
+    if (!info.isFile() || info.size !== saved.bytes) return false;
+    const actual = await hashFile(local);
+    return actual.bytes === saved.bytes && actual.sha256 === saved.sha256;
+  } catch {
+    return false;
+  }
 }
 
 async function readText(file) {
@@ -241,8 +304,11 @@ async function runAdd(opts, log) {
     }
   }
   if (!opts.files.length) throw new UsageError("--files is required.");
+  const seenFiles = new Set();
   for (const name of opts.files) {
     if (name.startsWith("/") || name.split("/").includes("..")) throw new UsageError(`Bad file path "${name}": use the path inside the repo.`);
+    if (seenFiles.has(name)) throw new UsageError(`Duplicate file in --files: "${name}".`);
+    seenFiles.add(name);
   }
   const key = opts.key ?? opts.repo.split("/")[1];
   const manifestFile = path.resolve(opts.manifest ?? MANIFEST);
@@ -250,9 +316,43 @@ async function runAdd(opts, log) {
     if (error.code === "ENOENT" && manifestFile !== MANIFEST && !opts.update) return null;
     throw error;
   });
-  const manifest = JSON.parse(text ?? "{}");
+  let manifest;
+  try {
+    manifest = JSON.parse(text ?? "{}");
+  } catch (error) {
+    throw new Error(`Existing manifest is not valid JSON (${manifestFile}): ${error.message}`);
+  }
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new Error(`Existing manifest must be a JSON object (${manifestFile}).`);
+  }
+  if (Object.keys(manifest).length) {
+    const existingProblems = checkManifest(manifest);
+    if (existingProblems.length) {
+      throw new Error("The existing manifest fails the manifest check:\n  - " + existingProblems.join("\n  - "));
+    }
+  }
   if (manifest[key] && !opts.update) throw new UsageError(`"${key}" is already in the manifest. Pass --update to replace its files.`);
+  assertUpdateCompleteness(manifest[key], key, { revision: opts.revision, repo: opts.repo, npm: opts.npm }, opts.files);
+  if (opts.from) {
+    for (const name of opts.files) {
+      const local = path.resolve(opts.from, name);
+      if (!existsSync(local)) throw new UsageError(`Missing local file ${local}`);
+    }
+  }
+  const labels = manifestFile === MANIFEST ? await import("./model-labels.mjs") : null;
+  if (labels) {
+    const dummyFiles = Object.fromEntries(opts.files.map(name => [name, {
+      bytes: 1, parts: ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="],
+      sha256: manifest[key]?.files?.[name]?.sha256 ?? "0".repeat(64),
+    }]));
+    const previewPin = opts.npm ? { npm: opts.npm, files: dummyFiles } : { revision: opts.revision, repo: opts.repo, files: dummyFiles };
+    const preview = mergeEntry(manifest, key, previewPin, { update: opts.update });
+    labels.render(preview);
+  }
   const out = path.resolve(opts.out ?? path.join(ROOT, "dist/model-onboard", key));
+  const pinId = opts.npm ? `npm:${opts.npm}` : `hf:${opts.repo}@${opts.revision}`;
+  const statePath = path.join(out, ".add-model-state.json");
+  const downloadState = !opts.from ? await readDownloadState(statePath, pinId) : null;
 
   const files = {};
   const uploads = [];
@@ -260,14 +360,21 @@ async function runAdd(opts, log) {
     let local;
     if (opts.from) {
       local = path.resolve(opts.from, name);
-      if (!existsSync(local)) throw new UsageError(`Missing local file ${local}`);
     } else {
       local = path.join(out, "files", name);
-      const url = opts.npm ? JSDELIVR + opts.npm + "/" + name : `https://huggingface.co/${opts.repo}/resolve/${opts.revision}/${name}`;
-      log.log(`Downloading ${url}`);
-      await fetchFile(url, local);
+      if (await verifiedCachedDownload(local, downloadState.files[name])) {
+        log.log(`Reusing verified download ${local}`);
+      } else {
+        const url = opts.npm ? JSDELIVR + opts.npm + "/" + name : `https://huggingface.co/${opts.repo}/resolve/${opts.revision}/${name}`;
+        log.log(`Downloading ${url}`);
+        await fetchFile(url, local);
+      }
     }
     const { entry, gzipFile, saved } = await fileEntry(local, { gzipDest: opts.dryRun ? null : path.join(out, "gzip", name + ".gz") });
+    if (downloadState && !opts.dryRun) {
+      downloadState.files[name] = { bytes: entry.bytes, sha256: entry.sha256 };
+      await atomicWrite(statePath, JSON.stringify(downloadState, null, 2) + "\n");
+    }
     const note = entry.gzip ? `gzip ${entry.gzip} (saves ${saved})` : `no gzip (saves ${Math.max(saved, 0)} < ${GZIP_MIN_SAVING})`;
     log.log(`  ${name}: ${entry.bytes} bytes, ${entry.parts.length} part${entry.parts.length > 1 ? "s" : ""}, ${note}`);
     files[name] = entry;
@@ -280,28 +387,37 @@ async function runAdd(opts, log) {
   const next = mergeEntry(manifest, key, pin, { update: opts.update });
   const problems = checkManifest(next);
   if (problems.length) throw new Error("The new entry fails the manifest check:\n  - " + problems.join("\n  - "));
+  const nextLabels = labels ? labels.render(next) : null;
   log.log("\n" + JSON.stringify({ [key]: next[key] }, null, 2));
 
   if (opts.dryRun) {
     log.log("\nDry run: the manifest was not changed.");
     return 0;
   }
+  const previousCliCopy = manifestFile === MANIFEST ? await readText(CLI_COPY) : undefined;
   if (text === null) await mkdir(path.dirname(manifestFile), { recursive: true });
-  await writeFile(manifestFile, formatManifest(next), { flag: text === null ? "wx" : "w" });
-  log.log(`\nWrote "${key}" to ${path.relative(process.cwd(), manifestFile) || manifestFile}.`);
-  if (manifestFile === MANIFEST) {
-    const result = await syncSharedFiles();
-    log.log(result.updated.length ? "Synced the CLI copy (packages/tooldrawer/src/shared/model-files.json)." : "CLI copy already in sync.");
-    // The collector accepts only generated model_rev labels.
-    const labels = await import("./model-labels.mjs");
-    const next = labels.render();
-    if (await readFile(labels.OUT, "utf8").catch(() => "") !== next) {
-      await writeFile(labels.OUT, next);
-      log.log("Updated the model telemetry labels (src/telemetry/model-labels.js).");
+  await atomicWrite(manifestFile, formatManifest(next));
+  try {
+    if (manifestFile === MANIFEST) {
+      const result = await syncSharedFiles({ root: ROOT, only: ["src/tools/model-files.json"] });
+      log.log(result.updated.length ? "Synced the CLI copy (packages/tooldrawer/src/shared/model-files.json)." : "CLI copy already in sync.");
+      // The collector accepts only generated model_rev labels.
+      if (await readFile(labels.OUT, "utf8").catch(() => "") !== nextLabels) {
+        await atomicWrite(labels.OUT, nextLabels);
+        log.log("Updated the model telemetry labels (src/telemetry/model-labels.js).");
+      }
+    } else {
+      log.log("Custom --manifest: skipped the CLI sync.");
     }
-  } else {
-    log.log("Custom --manifest: skipped the CLI sync.");
+  } catch (error) {
+    if (text === null) await rm(manifestFile, { force: true }).catch(() => {});
+    else await atomicWrite(manifestFile, text).catch(() => {});
+    if (manifestFile === MANIFEST && previousCliCopy !== undefined) {
+      await atomicWrite(CLI_COPY, previousCliCopy).catch(() => {});
+    }
+    throw error;
   }
+  log.log(`\nWrote "${key}" to ${path.relative(process.cwd(), manifestFile) || manifestFile}.`);
   printNextSteps(key, uploads, log);
   return 0;
 }

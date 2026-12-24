@@ -2,15 +2,52 @@ import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { clearRights, qualify, fingerprint, imageScore, frozenFiles } from "./evidence.mjs";
-import { readFileSync, writeFileSync, realpathSync, mkdtempSync, existsSync } from "node:fs";
-import { join, resolve, sep, extname } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 const helper = name => fileURLToPath(new URL(name + ".mjs", import.meta.url));
 const git = (...args) => execFileSync("git", ["--no-optional-locks", ...args], { encoding: "utf8" }).trim();
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+
+function readJsonState(filePath) {
+  if (!existsSync(filePath)) return { state: "missing" };
+  try {
+    const value = JSON.parse(readFileSync(filePath, "utf8"));
+    if (value && typeof value === "object") return { state: "valid", value };
+    return { state: "corrupt", error: new Error("Expected JSON object in " + filePath) };
+  } catch (error) {
+    return { state: "corrupt", error };
+  }
+}
+
+function atomicWriteJson(filePath, value) {
+  const target = resolve(filePath);
+  const dir = dirname(target);
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`);
+  let renamed = false;
+  try {
+    writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { flag: "wx" });
+    renameSync(tmp, target);
+    renamed = true;
+  } finally {
+    if (!renamed) rmSync(tmp, { force: true });
+  }
+}
+
+function validateBaseline(baseline, clearance, pins) {
+  assert.deepEqual(clearance, baseline.clearance, "Rights or intake changed");
+  assert(Array.isArray(baseline.packing) && baseline.packing.length === pins.length, "Baseline packing mismatch");
+  for (const [i, p] of baseline.packing.entries()) {
+    assert(p.codec === "gzip" && p.sha256 === pins[i].sha256 && p.bytes > 0 && p.bytes === p.decoded && p.packed > 0, "Invalid baseline packing record");
+  }
+}
+
 function candidate(id) {
   assert.equal(git("status", "--porcelain", "--untracked-files=all"), "", "Commit the prototype before proof");
   const scan = spawnSync("git", ["grep", "-lF", "TODO(new-tool " + id + ")", "--", "src", "packages", "tests", "scripts", "public", "art"]);
@@ -49,30 +86,55 @@ export function inspect(id, cases) {
   for (const index of [0, 1]) assert.notEqual(records[0].files[index].sha256, records[1].files[index].sha256, "Need contrasting cases");
   assert.equal(cases[0].scorer, cases[1].scorer);
   if (records[0].score) {
-    const [a,b] = records.map(r => r.score);
+    const [a, b] = records.map(r => r.score);
     assert(a.input !== b.input && a.truth !== b.truth, "Need distinct decoded fixtures");
     assert(!a.scores.some(x => b.scores.some(y => x.digest === y.digest)), "Constant output");
   }
   return records;
 }
 
+function reusableWebExport(webCpPath, caseKey, web, c) {
+  const cpState = readJsonState(webCpPath);
+  if (cpState.state !== "valid") return false;
+  const cp = cpState.value;
+  if (cp.caseKey !== caseKey || cp.web !== web || !existsSync(web)) return false;
+  try {
+    const current = fingerprint(web);
+    assert.deepEqual(current, cp.download);
+    if (c.scorer !== undefined) imageScore(c, web);
+    else assert.equal(current.sha256, fingerprint(c.expected).sha256);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function main([action, directory, ...args]) {
   const root = realpathSync(directory);
   assert(!((root + sep).startsWith(realpathSync(".") + sep)), "Use an external trial directory");
   const path = name => join(root, name);
-  const save = (name, value) => writeFileSync(path(name), JSON.stringify(value, null, 2) + "\n", { flag: "wx" });
+
   if (action === "start") {
     const [url, outcome, ...options] = args;
     assert(outcome?.trim() && (!options.length || (options.length === 2 && options[0] === "--fixture")));
+    const intakeState = readJsonState(path("intake.json"));
+    if (intakeState.state === "valid") {
+      throw Object.assign(new Error("EEXIST: intake.json already exists: " + path("intake.json")), { code: "EEXIST" });
+    }
     const result = spawnSync(process.execPath, [helper("intake"), url, ...options], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     assert([0, 2].includes(result.status), "Intake failed");
     const intake = JSON.parse(result.stdout);
-    save("intake.json", { ...intake, outcome });
+    atomicWriteJson(path("intake.json"), { ...intake, outcome });
     process.exitCode = result.status;
     return;
   }
+
   assert(!args.length && ["pack", "prove", "review"].includes(action));
-  const intake = read(path("intake.json"));
+  const intakeState = readJsonState(path("intake.json"));
+  if (intakeState.state !== "valid") {
+    throw new Error("intake.json is missing or corrupt. Rerun `trial.mjs start` to rebuild it.");
+  }
+  const intake = intakeState.value;
   const { model, revision, status, blocked, source, outcome } = intake;
   assert(["candidate", "review"].includes(status) && !blocked.length && outcome?.trim() && /^[a-f0-9]{40}$/.test(revision));
   const prefix = "https://huggingface.co/api/models/";
@@ -99,17 +161,25 @@ function main([action, directory, ...args]) {
   assert(Array.isArray(cases) && cases.length === 2);
   assert.equal(cases[0].scorer, cases[1].scorer);
   const clearance = frozenFiles(path("intake.json"), path("rights.json"), rights, license);
+
   if (action === "pack") {
-    const packing = rights.pins.map(({ file, sha256 }) => JSON.parse(execFileSync(process.execPath, [helper("pack-check"), file, sha256])));
-    save("baseline.json", { clearance, packing });
+    const baseState = readJsonState(path("baseline.json"));
+    if (baseState.state === "valid") {
+      validateBaseline(baseState.value, clearance, rights.pins);
+      return;
+    }
+    const packing = rights.pins.map(({ file, sha256: digest }) => JSON.parse(execFileSync(process.execPath, [helper("pack-check"), file, digest])));
+    atomicWriteJson(path("baseline.json"), { clearance, packing });
     return;
   }
-  const baseline = read(path("baseline.json"));
-  assert.deepEqual(clearance, baseline.clearance, "Rights or intake changed");
-  assert.equal(baseline.packing.length, rights.pins.length);
-  for (const [i, p] of baseline.packing.entries()) {
-    assert(p.codec === "gzip" && p.sha256 === rights.pins[i].sha256 && p.bytes > 0 && p.bytes === p.decoded && p.packed > 0);
+
+  const baseState = readJsonState(path("baseline.json"));
+  if (baseState.state !== "valid") {
+    throw new Error("baseline.json is missing or corrupt. Rerun `trial.mjs pack` to rebuild it.");
   }
+  const baseline = baseState.value;
+  validateBaseline(baseline, clearance, rights.pins);
+
   const checks = read(path("checks.json"));
   const { id, licenseEvidence, outputEvidence, modelOff, qualityEvidence, gaps } = checks;
   assert(typeof id === "string" && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id));
@@ -126,26 +196,51 @@ function main([action, directory, ...args]) {
   const results = [];
   for (const [i, c] of cases.entries()) {
     const name = "case-" + i + ".json";
-    if (action === "prove" && !existsSync(path(name))) {
-      assert(/^[1-9]\d{3,4}$/.test(process.env.QA_PORT ?? ""), "Set a dedicated QA_PORT");
-      const dir = mkdtempSync(path("run-"));
+    const caseState = readJsonState(path(name));
+    if (action === "prove" && caseState.state !== "valid") {
+      const caseKey = sha256(JSON.stringify({
+        index: i,
+        stamp,
+        input: fingerprint(c.input),
+        expected: fingerprint(c.expected),
+        scorer: c.scorer ?? null,
+        modelOff: c.modelOff ? fingerprint(c.modelOff) : null,
+        companion: c.companion ? { option: c.option, ...fingerprint(c.companion) } : null,
+      }));
+      const dir = path("run-" + i + "-" + caseKey.slice(0, 12));
+      mkdirSync(dir, { recursive: true });
       const web = join(dir, "web" + extname(c.expected));
-      execFileSync("npm", ["run", "qa", "--", "tests/qa/" + id + ".spec.mjs"], {
-        stdio: "inherit", env: { ...process.env, TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "", TD_TRIAL_COMPANION: c.companion || "", TD_TRIAL_INPUT: resolve(c.input), TD_TRIAL_EXPECTED: resolve(c.expected), TD_TRIAL_EXPORT: web },
-      });
-      if (c.scorer !== undefined) imageScore(c, web);
-      else assert.equal(fingerprint(web).sha256, fingerprint(c.expected).sha256);
+      const webCpPath = join(dir, "web-checkpoint.json");
+
+      if (!reusableWebExport(webCpPath, caseKey, web, c)) {
+        assert(/^[1-9]\d{3,4}$/.test(process.env.QA_PORT ?? ""), "Set a dedicated QA_PORT");
+        rmSync(web, { force: true });
+        execFileSync("npm", ["run", "qa", "--", "tests/qa/" + id + ".spec.mjs"], {
+          stdio: "inherit", env: { ...process.env, TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "", TD_TRIAL_COMPANION: c.companion || "", TD_TRIAL_INPUT: resolve(c.input), TD_TRIAL_EXPECTED: resolve(c.expected), TD_TRIAL_EXPORT: web },
+        });
+        if (c.scorer !== undefined) imageScore(c, web);
+        else assert.equal(fingerprint(web).sha256, fingerprint(c.expected).sha256);
+        atomicWriteJson(webCpPath, { caseKey, web, download: fingerprint(web) });
+      }
+
       const output = execFileSync(process.execPath, [helper("prove-local"), id, c.input, c.expected, dir,
-        ...(c.companion ? [c.option, c.companion] : [])], { encoding: "utf8", env: { ...process.env, TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "" } }).trim();
+        ...(c.companion ? [c.option, c.companion] : [])], {
+        encoding: "utf8",
+        env: { ...process.env, TD_TRIAL_COMMIT: stamp.commit, TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "" },
+      }).trim();
       const local = join(output, "proof.json");
       if (c.scorer !== undefined) {
         const receipt = read(local);
         imageScore(c, receipt.cli, web, receipt.stdio, receipt.batch);
       }
       assert.equal(candidate(id), stamp.commit);
-      save(name, { ...stamp, web, local, download: fingerprint(web), proof: fingerprint(local) });
+      atomicWriteJson(path(name), { ...stamp, web, local, download: fingerprint(web), proof: fingerprint(local) });
     }
-    const { web, local, download, proof, ...record } = read(path(name));
+    const finalCase = readJsonState(path(name));
+    if (finalCase.state !== "valid") {
+      throw new Error(`${name} is missing or corrupt. Rerun \`trial.mjs prove\` to rebuild it.`);
+    }
+    const { web, local, download, proof, ...record } = finalCase.value;
     assert.deepEqual(record, stamp, "Stale proof");
     assert.deepEqual(download, fingerprint(web));
     assert.deepEqual(proof, fingerprint(local));
@@ -153,8 +248,15 @@ function main([action, directory, ...args]) {
   }
   for (const item of basis) assert.deepEqual(item, fingerprint(item.path));
   const evidence = inspect(id, results);
-  if (action === "prove" && !existsSync(path("verified.json"))) save("verified.json", { stamp, evidence });
-  assert.deepEqual(read(path("verified.json")), { stamp, evidence });
+  const verState = readJsonState(path("verified.json"));
+  if (action === "prove" && verState.state !== "valid") {
+    atomicWriteJson(path("verified.json"), { stamp, evidence });
+  }
+  const finalVer = readJsonState(path("verified.json"));
+  if (finalVer.state !== "valid") {
+    throw new Error("verified.json is missing or corrupt. Rerun `trial.mjs prove` to rebuild it.");
+  }
+  assert.deepEqual(finalVer.value, { stamp, evidence }, "Stale proof");
   if (action === "review") {
     const findings = existsSync(path("findings.json")) ? read(path("findings.json")) : [];
     const report = assess(brief, findings, evidence);

@@ -103,8 +103,23 @@ export function plan(o) {
   files.push({ file: `tests/qa/${o.id}.spec.mjs`, content: t.drawerSpec(o), why: "starter QA spec" });
 
   if (o.text) {
-    add("src/worker/mcp.js", "after", "const TEXT_CAPABLE_TOOL_IDS = new Set(", `[${q(o.id)}]`, "TEXT_CAPABLE_TOOL_IDS");
-    add("src/worker/mcp.js", "after", "\"Optional text already in chat for ", `${o.title}, `, "open_tool text description");
+    edits.push({
+      file: "src/worker/mcp.js",
+      kind: "set-item",
+      anchor: "const TEXT_CAPABLE_TOOL_IDS = new Set(",
+      value: o.id,
+      text: `[${q(o.id)}]`,
+      why: "TEXT_CAPABLE_TOOL_IDS",
+    });
+    edits.push({
+      file: "src/worker/mcp.js",
+      kind: "text-desc",
+      anchor: "const OPEN_TOOL_TEXT_DESCRIPTION =\n",
+      id: o.id,
+      title: o.title,
+      text: `${o.title}, `,
+      why: "open_tool text description",
+    });
   }
 
   add("src/worker/event-schema.js", "after", "  check: [\n", `    ${q(o.snake + "_results")},\n`, "quality check name");

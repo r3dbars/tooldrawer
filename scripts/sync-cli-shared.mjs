@@ -6,7 +6,8 @@
 //   node scripts/sync-cli-shared.mjs          Copy all shared files into packages/tooldrawer
 //   node scripts/sync-cli-shared.mjs --check  Exit nonzero if any file is missing or drifted
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./args.mjs";
@@ -63,13 +64,29 @@ async function readFileOrNull(filePath) {
 
 const TRANSFORMS = {};
 
-export async function syncSharedFiles({ check = false, root = REPO_ROOT } = {}) {
+async function atomicWrite(filePath, bytes) {
+  const dir = path.dirname(filePath);
+  await mkdir(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`);
+  let renamed = false;
+  try {
+    await writeFile(tmp, bytes, { flag: "wx" });
+    await rename(tmp, filePath);
+    renamed = true;
+  } finally {
+    if (!renamed) await rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+export async function syncSharedFiles({ check = false, root = REPO_ROOT, only = null } = {}) {
+  const onlySet = only ? new Set(only) : null;
+  const pairs = onlySet ? SHARED_FILES.filter(([srcRel, dstRel]) => onlySet.has(srcRel) || onlySet.has(dstRel)) : SHARED_FILES;
   const missingSource = [];
   const drifted = [];
   const updated = [];
   let inSync = 0;
 
-  for (const [srcRel, dstRel] of SHARED_FILES) {
+  for (const [srcRel, dstRel] of pairs) {
     const srcPath = path.resolve(root, srcRel);
     const dstPath = path.resolve(root, dstRel);
     const rawSrcBytes = await readFileOrNull(srcPath);
@@ -94,14 +111,13 @@ export async function syncSharedFiles({ check = false, root = REPO_ROOT } = {}) 
         reason: dstBytes === null ? "missing" : "modified",
       });
     } else {
-      await mkdir(path.dirname(dstPath), { recursive: true });
-      await writeFile(dstPath, srcBytes);
+      await atomicWrite(dstPath, srcBytes);
       updated.push({ src: srcRel, dst: dstRel });
     }
   }
 
   return {
-    total: SHARED_FILES.length,
+    total: pairs.length,
     inSync,
     updated,
     drifted,

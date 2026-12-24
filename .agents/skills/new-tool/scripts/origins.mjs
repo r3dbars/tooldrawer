@@ -1,8 +1,70 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { checkManifest } from "../../../../scripts/add-model.mjs";
 
-export function registerOrigins({ file, graphs = [], id, camel, title, model, revision, insert, updates, todo, run }) {
+export function originEdits({ id, camel, title, mb }) {
+  const src = "src/tools/" + id;
+  const shared = "packages/tooldrawer/src/shared/" + id;
+  const origins = camel + "Origins";
+  const bucket = camel + "Bucket";
+  const folder = id.toUpperCase().replaceAll("-", "_") + "_FOLDER";
+  const edits = [];
+  const add = (name, anchor, code, after = false) => edits.push({ name, anchor, code, after });
+  for (const [from, to] of [["/origins.json", "-origins.json"], ["/core.js", "/core.js"]]) {
+    add("scripts/sync-cli-shared.mjs", "export const SHARED_FILES = Object.freeze([\n",
+      `  ["${src + from}", "${shared + to}"],\n`, true);
+  }
+  add("scripts/model-labels.mjs", '  "src/tools/remove-music/origins.json",', `  "${src}/origins.json",\n`);
+  const runtime = "scripts/edit-video-runtime.mjs";
+  add(runtime, '"music-worker.js",', `"${id}-worker.js", `);
+  add(runtime, "  for (const name of ORT_FILES) files[name]", `  files["${id}-worker.js"] = await bundleWorker(path.join(ROOT, "${src}/worker.js"));\n`);
+  const storage = "src/tools/model-storage.js";
+  add(storage, "export const downloadMB = {\n", `  "${id}": ${mb},\n`, true);
+  add(storage, "const onFirstUse = new Set([", `"${id}", `, true);
+  add(storage, "export const ownedBuckets =", `export const ${bucket} = "td-${id}-v1";\n`);
+  add(storage, "export const ownedBuckets = [", `${bucket}, `, true);
+  const note = "src/ui/model-note.js";
+  add(note, 'import { automatic,', ` ${bucket},`, true);
+  add(note, '      : bucket === musicBucket', `      : bucket === ${bucket} ? import("../tools/${id}/assets.js").then(m => m.assets)\n`);
+  add(note, '  if (model === models["remove-music"])', `  if (model === models["${id}"]) return storedVideo(${bucket}, remove);\n`);
+  for (const module of ["assets", "prepare", "model-identity"])
+    add("core/" + module + ".mjs", "import removeMusicOrigins from", `import ${origins} from "../shared/${id}-origins.json" with { type: "json" };\n`);
+  add("core/model-identity.mjs", "const nativeOriginModels = { ", `...${origins}, `, true);
+  add("core/assets.mjs", "export const REMOVE_MUSIC_FOLDER", `export const ${folder} = "${id}";\n`);
+  add("core/assets.mjs", "const [files, reframe,", ` ${camel}Files,`, true);
+  add("core/assets.mjs", "    filesIn(join(cacheDir, FIND_MOMENTS_FOLDER)", `    filesIn(join(cacheDir, ${folder}), [${origins}], options),\n`);
+  add("core/assets.mjs", "    ...prefix(FIND_MOMENTS_FOLDER,", `    ...prefix(${folder}, ${camel}Files),\n`);
+  add("core/prepare.mjs", "  FIND_MOMENTS_FOLDER,", `  ${folder},\n`);
+  add("core/prepare.mjs", "const ORIGIN_PREPARE_TARGETS = {\n", `  "${id}": [${folder}, "${title}", ${origins}],\n`, true);
+  add("core/prepare.mjs", "const ALL_PREPARE_TOOLS = [\n", `  "${id}",\n`, true);
+  return edits;
+}
+
+export function originFiles({ id, todo, originsText = null }) {
+  const src = "src/tools/" + id;
+  const shared = "packages/tooldrawer/src/shared/" + id;
+  const core = `// ${todo}: share preprocessing and decoding between the CPU worker and CLI.\nexport {};\n`;
+  const files = {
+    [src + "/core.js"]: core,
+    [src + "/worker.js"]: `// ${todo}: implement the CPU worker using assets.js and core.js.\nthrow Error("Model adapter pending.");\n`,
+    [src + "/assets.js"]: `import { fetchOriginAsset, listOriginAssets } from "../origin-assets.js";
+import origins from "./origins.json" with { type: "json" };
+
+export const assets = listOriginAssets(origins);
+export const fetchAsset = ({ key, file }, signal, progress, note) =>
+  fetchOriginAsset(origins, key, file, "td-${id}-v1", signal, progress, note);
+`,
+    [shared + "/core.js"]: core,
+  };
+  if (originsText !== null) {
+    files[src + "/origins.json"] = originsText;
+    files[shared + "-origins.json"] = originsText;
+  }
+  return files;
+}
+
+export function registerOrigins({ file, graphs = [], id, camel, title, model, revision, insert, creates, todo, run, cwd = process.cwd() }) {
   const text = readFileSync(file, "utf8");
   const pins = JSON.parse(text);
   assert.deepEqual(checkManifest(pins, { text }), []);
@@ -24,55 +86,16 @@ export function registerOrigins({ file, graphs = [], id, camel, title, model, re
       assert(asset && (!part.sha256 || asset.sha256 === part.sha256), "Missing or mismatched pin: " + part.file);
     }
   }
-  const mb = Math.max(1, Math.round(assets.reduce((n,a) => n+a.bytes, 0) / 1e6));
-  const src = "src/tools/" + id;
-  const shared = "packages/tooldrawer/src/shared/" + id;
-  const origins = camel + "Origins";
-  const bucket = camel + "Bucket";
-  const folder = id.toUpperCase().replaceAll("-", "_") + "_FOLDER";
-  const create = (name, body) => {
-    if (existsSync(name)) throw Error("Refusing to replace " + name);
-    updates.set(name, body);
-  };
-  create(src + "/origins.json", text);
-  create(src + "/core.js", `// ${todo}: share preprocessing and decoding between the CPU worker and CLI.\nexport {};\n`);
-  create(src + "/worker.js", `// ${todo}: implement the CPU worker using assets.js and core.js.\nthrow Error("Model adapter pending.");\n`);
-  create(src + "/assets.js", `import { fetchOriginAsset, listOriginAssets } from "../origin-assets.js";
-import origins from "./origins.json" with { type: "json" };
-
-export const assets = listOriginAssets(origins);
-export const fetchAsset = ({ key, file }, signal, progress, note) =>
-  fetchOriginAsset(origins, key, file, "td-${id}-v1", signal, progress, note);
-`);
-  for (const [from, to] of [["/origins.json", "-origins.json"], ["/core.js", "/core.js"]]) {
-    if (existsSync(shared + to)) throw Error("Existing shared file " + shared + to);
-    insert("scripts/sync-cli-shared.mjs", "export const SHARED_FILES = Object.freeze([\n",
-      `  ["${src + from}", "${shared + to}"],\n`, true);
+  const mb = Math.max(1, Math.round(assets.reduce((n, a) => n + a.bytes, 0) / 1e6));
+  const files = originFiles({ id, todo, originsText: text });
+  for (const [rel, body] of Object.entries(files)) {
+    if (existsSync(join(cwd, rel))) throw Error("Refusing to replace " + rel);
+    creates.set(rel, body);
   }
-  insert("scripts/model-labels.mjs", '  "src/tools/remove-music/origins.json",', `  "${src}/origins.json",\n`);
-  const runtime = "scripts/edit-video-runtime.mjs";
-  insert(runtime, '"music-worker.js",', `"${id}-worker.js", `);
-  insert(runtime, "  for (const name of ORT_FILES) files[name]", `  files["${id}-worker.js"] = await bundleWorker(path.join(ROOT, "${src}/worker.js"));\n`);
-  const storage = "src/tools/model-storage.js";
-  insert(storage, "export const downloadMB = {\n", `  "${id}": ${mb},\n`, true);
-  insert(storage, "const onFirstUse = new Set([", `"${id}", `, true);
-  insert(storage, "export const ownedBuckets =", `export const ${bucket} = "td-${id}-v1";\n`);
-  insert(storage, "export const ownedBuckets = [", `${bucket}, `, true);
-  const note = "src/ui/model-note.js";
-  insert(note, 'import { automatic,', ` ${bucket},`, true);
-  insert(note, '      : bucket === musicBucket', `      : bucket === ${bucket} ? import("../tools/${id}/assets.js").then(m => m.assets)\n`);
-  insert(note, '  if (model === models["remove-music"])', `  if (model === models["${id}"]) return storedVideo(${bucket}, remove);\n`);
-  for (const module of ["assets", "prepare", "model-identity"])
-    insert("core/" + module + ".mjs", "import removeMusicOrigins from", `import ${origins} from "../shared/${id}-origins.json" with { type: "json" };\n`);
-  insert("core/model-identity.mjs", "const nativeOriginModels = { ", `...${origins}, `, true);
-  insert("core/assets.mjs", "export const REMOVE_MUSIC_FOLDER", `export const ${folder} = "${id}";\n`);
-  insert("core/assets.mjs", "const [files, reframe,", ` ${camel}Files,`, true);
-  insert("core/assets.mjs", "    filesIn(join(cacheDir, FIND_MOMENTS_FOLDER)", `    filesIn(join(cacheDir, ${folder}), [${origins}], options),\n`);
-  insert("core/assets.mjs", "    ...prefix(FIND_MOMENTS_FOLDER,", `    ...prefix(${folder}, ${camel}Files),\n`);
-  insert("core/prepare.mjs", "  FIND_MOMENTS_FOLDER,", `  ${folder},\n`);
-  insert("core/prepare.mjs", "const ORIGIN_PREPARE_TARGETS = {\n", `  "${id}": [${folder}, "${title}", ${origins}],\n`, true);
-  insert("core/prepare.mjs", "const ALL_PREPARE_TOOLS = [\n", `  "${id}",\n`, true);
-  return { size: mb + " MB", loader: `import origins from "../shared/${id}-origins.json" with { type: "json" };
+  for (const edit of originEdits({ id, camel, title, mb })) {
+    insert(edit.name, edit.anchor, edit.code, edit.after);
+  }
+  return { size: mb + " MB", mb, loader: `import origins from "../shared/${id}-origins.json" with { type: "json" };
 import { expandOriginModels, fetchOriginModel } from "../core/origin-assets.mjs";
 
 export async function loadAssets(options) {

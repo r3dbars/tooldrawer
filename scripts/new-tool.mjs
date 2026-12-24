@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Scaffold a new ToolDrawer tool in one step, or undo one. --help lists the options.
 // Every spot the author must finish is marked TODO(new-tool <id>).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { guardArgs, isMain } from "./args.mjs";
@@ -20,9 +21,100 @@ const USAGE = `Usage:
 const RESERVED = new Set(["home", "docs", "privacy", "terms", "mcp", "api", "art", "examples", "health", "claude",
   "tools", "in-chat", "voice-engine", "llms", "components", "assets", "static", "index", "app", "open", "find"]);
 const STOP = new Set("a an and the of to for from in on into with your you my it its or as by at is are be this that than".split(" "));
+const SCAFFOLD_PREFIX = "// scaffold options: ";
 
 class Fail extends Error {}
 const fail = (message) => { throw new Fail(message); };
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Check whether a file contains a standalone reference to the tool id or snake id.
+export function hasToolReference(src, id, snake = id.replaceAll("-", "_")) {
+  const idRe = escRe(id), snakeRe = escRe(snake);
+  return new RegExp(
+    `["'\`](?:${idRe}|${snakeRe}|${snakeRe}_results)["'\`]|(?:^|[\\s,{])${idRe}\\s*:|(?:^|[\\s,{])${snakeRe}\\s*:`,
+    "m",
+  ).test(src);
+}
+
+// Verify parent directory is writable (walking up to the nearest existing ancestor).
+function checkParentWritable(filePath) {
+  let cur = dirname(filePath);
+  while (!existsSync(cur) && dirname(cur) !== cur) cur = dirname(cur);
+  accessSync(cur, constants.W_OK | constants.X_OK);
+}
+
+// Write a file atomically via a same-directory temp file + rename.
+// Refuses to silently bypass read-only permissions on an existing target.
+export function atomicWriteFileSync(filePath, content) {
+  const target = resolve(filePath);
+  const dir = dirname(target);
+  let existingMode = null;
+  if (existsSync(target)) {
+    accessSync(target, constants.W_OK);
+    existingMode = statSync(target).mode & 0o777;
+  }
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`);
+  let renamed = false;
+  try {
+    writeFileSync(tmp, content, existingMode !== null ? { flag: "wx", mode: existingMode } : { flag: "wx" });
+    renameSync(tmp, target);
+    renamed = true;
+  } finally {
+    if (!renamed) rmSync(tmp, { force: true });
+  }
+}
+
+// Apply a batch of file creates, updates and deletes atomically with preflight checks and rollback.
+export function commitTransaction({ creates = new Map(), updates = new Map(), deletes = [] }) {
+  for (const filePath of creates.keys()) checkParentWritable(filePath);
+  for (const filePath of updates.keys()) {
+    accessSync(filePath, constants.W_OK);
+    checkParentWritable(filePath);
+  }
+  for (const filePath of deletes) {
+    if (!existsSync(filePath)) continue;
+    checkParentWritable(filePath);
+  }
+
+  const originals = new Map();
+  for (const filePath of updates.keys()) originals.set(filePath, readFileSync(filePath));
+  const deletedOriginals = new Map();
+  for (const filePath of deletes) {
+    if (existsSync(filePath)) deletedOriginals.set(filePath, readFileSync(filePath));
+  }
+
+  const created = [];
+  const updated = [];
+  const removed = [];
+  try {
+    for (const [filePath, content] of creates) {
+      atomicWriteFileSync(filePath, content);
+      created.push(filePath);
+    }
+    for (const [filePath, content] of updates) {
+      atomicWriteFileSync(filePath, content);
+      updated.push(filePath);
+    }
+    for (const filePath of deletes) {
+      if (!existsSync(filePath)) continue;
+      rmSync(filePath);
+      removed.push(filePath);
+    }
+  } catch (err) {
+    for (const filePath of removed.reverse()) {
+      try { atomicWriteFileSync(filePath, deletedOriginals.get(filePath)); } catch {}
+    }
+    for (const filePath of updated.reverse()) {
+      try { atomicWriteFileSync(filePath, originals.get(filePath)); } catch {}
+    }
+    for (const filePath of created.reverse()) {
+      try { rmSync(filePath, { force: true }); } catch {}
+    }
+    throw err;
+  }
+}
 
 function options(argv) {
   const { values, positionals } = parseArgs({
@@ -46,26 +138,30 @@ function validateId(id) {
 }
 
 // Text checks keep this offline and independent of the app's module graph.
-function assertUnused(root, id) {
-  const o = { id, snake: id.replaceAll("-", "_") };
-  const used = [
-    ["src/tools/drawers.js", `"${o.id}"`],
-    ["src/tools/registry.js", `"${o.id}"`], ["src/tools/registry.js", `"${o.snake}"`],
-    ["src/worker/catalog.js", `"${o.id}"`], ["src/worker/catalog.js", `"${o.snake}"`],
-    ["src/worker/mcp.js", `"${o.snake}"`], ["src/guides.js", `"${o.id}":`], ["src/guides.js", `  ${o.id}: {`],
-  ];
-  for (const [file, needle] of used) {
+function assertUnused(root, id, extraFiles = []) {
+  const snake = id.replaceAll("-", "_");
+  const files = [...new Set([
+    "src/tools/drawers.js",
+    "src/tools/registry.js",
+    "src/worker/catalog.js",
+    "src/worker/mcp.js",
+    "src/guides.js",
+    ...extraFiles,
+  ])];
+  for (const file of files) {
     const path = join(root, file);
-    if (existsSync(path) && readFileSync(path, "utf8").includes(needle)) fail(`The id "${o.id}" is already used in ${file}.`);
+    if (existsSync(path) && hasToolReference(readFileSync(path, "utf8"), id, snake)) {
+      fail(`The id "${id}" is already used in ${file}.`);
+    }
   }
-  if (existsSync(join(root, "public", o.id))) fail(`public/${o.id} exists and would shadow the /${o.id} page.`);
+  if (existsSync(join(root, "public", id))) fail(`public/${id} exists and would shadow the /${id} page.`);
 }
 
 function words(text) {
   return [...new Set(text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)))];
 }
 
-function buildOptions(id, v) {
+export function buildOptions(id, v) {
   const title = v.title?.trim();
   if (!title) fail("--title is required, for example --title \"Note Cleaner\".");
   if (/["\\`]/.test(title)) fail("--title cannot contain quotes, backslashes or backticks.");
@@ -92,8 +188,98 @@ function buildOptions(id, v) {
 const count = (text, needle) => text.split(needle).length - 1;
 const preview = (text) => text.trim().split("\n")[0].slice(0, 100);
 
-// Read each touched file once, apply every edit in memory, then write.
-function applyEdits(root, edits) {
+function parseSetItems(src, e) {
+  const re = new RegExp(`${escRe(e.anchor)}([^)]*)\\);`, "g");
+  const matches = [...src.matchAll(re)];
+  if (matches.length !== 1) {
+    fail(`${e.file}: anchor for ${e.why} ${matches.length ? `occurs ${matches.length} times` : "not found"}: ${JSON.stringify(e.anchor)}. Update scripts/new-tool/plan.mjs.`);
+  }
+  const [full, inner] = matches[0];
+  const trimmed = inner.trim();
+  if (!trimmed) return { full, items: [] };
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    fail(`${e.file}: cannot parse ${e.why} entries (${trimmed}).`);
+  }
+  if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) {
+    fail(`${e.file}: unexpected ${e.why} format (${trimmed}).`);
+  }
+  return { full, items: parsed };
+}
+
+function applySetItem(src, e, { skipIfPresent = false } = {}) {
+  const { full, items } = parseSetItems(src, e);
+  if (items.includes(e.value)) {
+    if (skipIfPresent) return src;
+    fail(`The id "${e.value}" is already used in ${e.file}.`);
+  }
+  const next = [...items, e.value];
+  const replacement = `${e.anchor}[${next.map((v) => JSON.stringify(v)).join(", ")}]);`;
+  return src.replace(full, () => replacement);
+}
+
+function removeSetItem(src, e) {
+  const { full, items } = parseSetItems(src, e);
+  const hits = items.filter((item) => item === e.value).length;
+  if (hits === 0) return { src, found: false };
+  if (hits > 1) fail(`${e.file}: the ${e.why} appears more than once. Remove it by hand.`);
+  const next = items.filter((item) => item !== e.value);
+  const replacement = next.length ? `${e.anchor}[${next.map((v) => JSON.stringify(v)).join(", ")}]);` : `${e.anchor});`;
+  return { src: src.replace(full, () => replacement), found: true };
+}
+
+const OPEN_TOOL_TEXT_PREFIX = "Optional text already in chat for ";
+const OPEN_TOOL_TEXT_SUFFIX = ". Omit for private scripts so the user can paste them in the local panel.";
+const OPEN_TOOL_TEXT_MAX = 240;
+
+function drawerTitleMap(drawersSrc, extra = {}) {
+  const titles = new Map(Object.entries(extra));
+  for (const m of drawersSrc.matchAll(/\bid:\s*("(?:\\.|[^"\\])*")[\s\S]*?\bname:\s*("(?:\\.|[^"\\])*")/g)) {
+    try {
+      titles.set(JSON.parse(m[1]), JSON.parse(m[2]));
+    } catch {}
+  }
+  return titles;
+}
+
+export function formatOpenToolTextDescription(titles) {
+  const clean = titles.filter(Boolean);
+  const full = `${OPEN_TOOL_TEXT_PREFIX}${[...clean, "Text to Speech"].join(", ")}${OPEN_TOOL_TEXT_SUFFIX}`;
+  if (full.length <= OPEN_TOOL_TEXT_MAX) return full;
+  for (let keep = clean.length - 1; keep >= 1; keep--) {
+    const more = clean.length - keep;
+    const candidate = `${OPEN_TOOL_TEXT_PREFIX}${clean.slice(0, keep).join(", ")}, Text to Speech and ${more} more text tool${more === 1 ? "" : "s"}${OPEN_TOOL_TEXT_SUFFIX}`;
+    if (candidate.length <= OPEN_TOOL_TEXT_MAX) return candidate;
+  }
+  return `${OPEN_TOOL_TEXT_PREFIX}Text to Speech and text-capable tools${OPEN_TOOL_TEXT_SUFFIX}`;
+}
+
+function readTextCapableIds(src) {
+  const m = src.match(/const TEXT_CAPABLE_TOOL_IDS = new Set\(([^)]*)\);/);
+  if (!m) return [];
+  const trimmed = m[1].trim();
+  if (!trimmed) return [];
+  const parsed = JSON.parse(trimmed);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+function replaceOpenToolTextDescription(src, e, nextDesc) {
+  const re = /const OPEN_TOOL_TEXT_DESCRIPTION =\n(\s*)("(?:\\.|[^"\\])*");/g;
+  const matches = [...src.matchAll(re)];
+  if (matches.length !== 1) {
+    fail(`${e.file}: anchor for ${e.why} ${matches.length ? `occurs ${matches.length} times` : "not found"}. Update scripts/new-tool/plan.mjs.`);
+  }
+  const [full, indent, raw] = matches[0];
+  return {
+    current: JSON.parse(raw),
+    replace: () => src.replace(full, () => `const OPEN_TOOL_TEXT_DESCRIPTION =\n${indent}${JSON.stringify(nextDesc)};`),
+  };
+}
+
+// Read each touched file once, apply every edit in memory, then return the changed map.
+function applyEdits(root, edits, { skipExisting = false } = {}) {
   const changed = new Map();
   for (const e of edits) {
     const path = join(root, e.file);
@@ -102,6 +288,20 @@ function applyEdits(root, edits) {
       changed.set(path, readFileSync(path, "utf8"));
     }
     const src = changed.get(path);
+    if (e.kind === "set-item") {
+      changed.set(path, applySetItem(src, e, { skipIfPresent: skipExisting }));
+      continue;
+    }
+    if (e.kind === "text-desc") {
+      const drawersPath = join(root, "src/tools/drawers.js");
+      const drawersSrc = changed.get(drawersPath) ?? (existsSync(drawersPath) ? readFileSync(drawersPath, "utf8") : "");
+      const titles = drawerTitleMap(drawersSrc, { [e.id]: e.title });
+      const ids = readTextCapableIds(src);
+      const nextDesc = formatOpenToolTextDescription(ids.map((id) => titles.get(id) ?? id));
+      changed.set(path, replaceOpenToolTextDescription(src, e, nextDesc).replace());
+      continue;
+    }
+    if (skipExisting && src.includes(e.text)) continue;
     const n = count(src, e.anchor);
     if (n !== 1)
       fail(`${e.file}: anchor for ${e.why} ${n ? `occurs ${n} times` : "not found"}: ${JSON.stringify(e.anchor)}. Update scripts/new-tool/plan.mjs.`);
@@ -111,32 +311,179 @@ function applyEdits(root, edits) {
   return changed;
 }
 
-function removeEdits(root, edits, force) {
-  const changed = new Map(), skipped = [];
+function removeEdits(root, edits, o, overrides = new Map()) {
+  const changed = new Map(), absent = [], handEdited = [];
   for (const e of edits) {
     const path = join(root, e.file);
-    if (!existsSync(path)) { skipped.push(`${e.file} (missing)`); continue; }
-    if (!changed.has(path)) changed.set(path, readFileSync(path, "utf8"));
+    if (!existsSync(path)) { absent.push(`${e.file} (missing)`); continue; }
+    if (!changed.has(path)) changed.set(path, overrides.get(path) ?? readFileSync(path, "utf8"));
     const src = changed.get(path);
+    if (e.kind === "set-item") {
+      const res = removeSetItem(src, e);
+      if (res.found) changed.set(path, res.src);
+      else absent.push(`${e.file}: ${e.why} already absent`);
+      continue;
+    }
+    if (e.kind === "text-desc") {
+      const drawersPath = join(root, "src/tools/drawers.js");
+      const drawersSrc = existsSync(drawersPath) ? readFileSync(drawersPath, "utf8") : "";
+      const titles = drawerTitleMap(drawersSrc, { [e.id]: e.title });
+      const remainingIds = readTextCapableIds(src);
+      const nextDesc = formatOpenToolTextDescription(remainingIds.map((id) => titles.get(id) ?? id));
+      const { current, replace } = replaceOpenToolTextDescription(src, e, nextDesc);
+      if (current === nextDesc) {
+        absent.push(`${e.file}: ${e.why} already absent`);
+      } else if (current.startsWith(OPEN_TOOL_TEXT_PREFIX) && current.endsWith(OPEN_TOOL_TEXT_SUFFIX)) {
+        changed.set(path, replace());
+      } else if (current.includes(e.title)) {
+        handEdited.push(`${e.file}: ${e.why} was edited by hand while "${e.title}" still appears there`);
+      } else {
+        absent.push(`${e.file}: ${e.why} already absent`);
+      }
+      continue;
+    }
     // Prefer the exact spot next to its anchor. Fall back to a unique copy elsewhere.
     const joined = e.where === "after" ? e.anchor + e.text : e.text + e.anchor;
-    if (count(src, joined) === 1) changed.set(path, src.replace(joined, e.anchor));
-    else if (count(src, e.text) === 1) changed.set(path, src.replace(e.text, ""));
-    else if (!src.includes(e.text)) skipped.push(`${e.file}: ${e.why} not found (already removed or edited by hand)`);
-    else fail(`${e.file}: the ${e.why} appears more than once. Remove it by hand.`);
+    if (count(src, joined) === 1) changed.set(path, src.replace(joined, () => e.anchor));
+    else if (count(src, e.text) === 1) changed.set(path, src.replace(e.text, () => ""));
+    else if (!src.includes(e.text)) {
+      if (hasToolReference(src, o.id, o.snake)) {
+        handEdited.push(`${e.file}: ${e.why} not found (edited by hand while "${o.id}" still exists there)`);
+      } else {
+        absent.push(`${e.file}: ${e.why} already absent`);
+      }
+    } else {
+      fail(`${e.file}: the ${e.why} appears more than once. Remove it by hand.`);
+    }
   }
-  if (skipped.length && !force)
-    fail("Some generated edits no longer match. Clean these up by hand or rerun with --force to remove the rest:\n  " + skipped.join("\n  "));
-  return { changed, skipped };
+  if (handEdited.length) {
+    fail("Some generated edits were modified by hand and cannot be reverted safely without leaving orphaned entries. Revert or remove these entries first:\n  " + handEdited.join("\n  "));
+  }
+  return { changed, absent };
 }
 
-function readStoredOptions(root, id) {
+// Reconstruct generator options from shared files when src/tools/<id>.js was truncated/corrupt.
+function reconstructOptions(root, id) {
+  const snake = id.replaceAll("-", "_");
+  const titleFromId = id.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+  let title = titleFromId, does = "Placeholder.", accepts = "text", category = "Text";
+  let model = "Placeholder", keywords = id.replaceAll("-", " "), example = does, related = "transcribe", text = false;
+
+  const drawersPath = join(root, "src/tools/drawers.js");
+  if (existsSync(drawersPath)) {
+    const src = readFileSync(drawersPath, "utf8");
+    const m = src.match(new RegExp(`\\.\\.\\.drawer\\(\\{\\s*id:\\s*${escRe(JSON.stringify(id))}[\\s\\S]*?\\}\\),`));
+    if (m) {
+      const readField = (name) => {
+        const fm = m[0].match(new RegExp(`${name}:\\s*("(?:\\\\.|[^"\\\\])*")`));
+        return fm ? JSON.parse(fm[1]) : null;
+      };
+      title = readField("name") ?? title;
+      category = readField("category") ?? category;
+      model = readField("model") ?? model;
+      does = readField("tagline") ?? does;
+      keywords = readField("keywords") ?? keywords;
+      example = readField("examplePrompt") ?? example;
+      const acceptVal = readField("accept");
+      if (acceptVal) {
+        const found = Object.entries(DRAWER_ACCEPTS).find(([, [acc]]) => acc === acceptVal);
+        if (found) accepts = found[0];
+      }
+    }
+  }
+  const guidesPath = join(root, "src/guides.js");
+  if (existsSync(guidesPath)) {
+    const src = readFileSync(guidesPath, "utf8");
+    const m = src.match(new RegExp(`${escRe(JSON.stringify(id))}:\\s*\\{[\\s\\S]*?related:\\s*\\[("(?:\\\\.|[^"\\\\])*")`));
+    if (m) related = JSON.parse(m[1]);
+  }
+  const mcpPath = join(root, "src/worker/mcp.js");
+  if (existsSync(mcpPath)) {
+    const src = readFileSync(mcpPath, "utf8");
+    const m = src.match(/const TEXT_CAPABLE_TOOL_IDS = new Set\(([^)]*)\);/);
+    if (m && m[1].trim()) {
+      try {
+        const items = JSON.parse(m[1].trim());
+        if (Array.isArray(items) && items.includes(id)) text = true;
+      } catch {}
+    }
+  }
+  return { id, snake, title, does, accepts, category, related, keywords, model, example, text };
+}
+
+function readStoredOptions(root, id, force) {
   const path = join(root, "src/tools", id + ".js");
   if (!existsSync(path)) fail(`src/tools/${id}.js is missing, so there is nothing generated to remove for "${id}".`);
-  const lines = readFileSync(path, "utf8").split("\n");
-  if (lines[0] !== HEADER || !lines[1]?.startsWith(OPTIONS_PREFIX))
-    fail(`src/tools/${id}.js has no generator header. It was not made by this script, or the header was removed.`);
-  return { o: JSON.parse(lines[1].slice(OPTIONS_PREFIX.length)), source: lines.join("\n") };
+  const source = readFileSync(path, "utf8");
+  const lines = source.split("\n");
+  if (lines[0] === HEADER && lines[1]?.startsWith(OPTIONS_PREFIX)) {
+    try {
+      const o = JSON.parse(lines[1].slice(OPTIONS_PREFIX.length));
+      if (o && typeof o === "object" && o.id === id) {
+        return { o, source, intactHeader: true, isScaffold: lines.some((l) => l.startsWith(SCAFFOLD_PREFIX)) };
+      }
+    } catch {
+      if (!force) {
+        fail(`src/tools/${id}.js has a truncated or invalid generator header. Restore it or rerun with --remove --force to clean up generated entries.`);
+      }
+      return { o: reconstructOptions(root, id), source, intactHeader: false, isScaffold: false };
+    }
+  }
+  // Empty file or partial header/marker from an interrupted write.
+  const looksPartial = source.length === 0 || source.startsWith(HEADER.slice(0, 12)) || source.includes(OPTIONS_PREFIX) || source.includes(marker(id));
+  if (looksPartial) {
+    if (!force) {
+      fail(`src/tools/${id}.js has no readable generator header (empty or partially written). Rerun with --remove --force to clean up generated entries.`);
+    }
+    return { o: reconstructOptions(root, id), source, intactHeader: false, isScaffold: false };
+  }
+  fail(`src/tools/${id}.js has no generator header. It was not made by this script, or the header was removed.`);
+}
+
+// Detect whether an interrupted generate of the exact same options left partial files/edits behind.
+function canResumeInterruptedGenerate(root, o, p) {
+  const panelPath = join(root, `src/tools/${o.id}.js`);
+  if (!existsSync(panelPath)) return false;
+  const expectedPanel = p.files.find((f) => f.file === `src/tools/${o.id}.js`)?.content;
+  if (!expectedPanel || readFileSync(panelPath, "utf8") !== expectedPanel) return false;
+  let missingAnything = false;
+  for (const f of p.files) {
+    const full = join(root, f.file);
+    if (!existsSync(full)) { missingAnything = true; continue; }
+    if (readFileSync(full, "utf8") !== f.content) return false;
+  }
+  for (const e of p.edits) {
+    const full = join(root, e.file);
+    if (!existsSync(full)) return false;
+    const src = readFileSync(full, "utf8");
+    if (e.kind === "set-item") {
+      try {
+        const { items } = parseSetItems(src, e);
+        if (!items.includes(e.value)) missingAnything = true;
+      } catch {
+        return false;
+      }
+      continue;
+    }
+    if (e.kind === "text-desc") {
+      try {
+        const drawersPath = join(root, "src/tools/drawers.js");
+        const drawersSrc = existsSync(drawersPath) ? readFileSync(drawersPath, "utf8") : "";
+        const titles = drawerTitleMap(drawersSrc, { [e.id]: e.title });
+        const ids = readTextCapableIds(src);
+        const want = formatOpenToolTextDescription(ids.map((id) => titles.get(id) ?? id));
+        if (replaceOpenToolTextDescription(src, e, want).current !== want) missingAnything = true;
+      } catch {
+        return false;
+      }
+      continue;
+    }
+    if (!src.includes(e.text)) {
+      if (hasToolReference(src, o.id, o.snake)) return false;
+      missingAnything = true;
+    }
+  }
+  return missingAnything;
 }
 
 function todoList(root, o, { edits, files }) {
@@ -184,37 +531,81 @@ Next steps
   Undo everything: node scripts/new-tool.mjs ${o.id} --remove`;
 }
 
-function generate(root, o, dry) {
+// Compute the full in-memory plan for generating a tool without writing to disk.
+export function prepareGenerate(root, o) {
+  validateId(o.id);
   const p = plan(o);
-  for (const f of p.files) if (existsSync(join(root, f.file))) fail(`${f.file} already exists.`);
-  const changed = applyEdits(root, p.edits); // validates every anchor before anything is written
-  console.log(`${dry ? "Would create" : "Creating"} "${o.id}" (${o.title})`);
+  const editFiles = p.edits.map((e) => e.file);
+  const resuming = canResumeInterruptedGenerate(root, o, p);
+  if (!resuming) {
+    assertUnused(root, o.id, editFiles);
+    for (const f of p.files) if (existsSync(join(root, f.file))) fail(`${f.file} already exists.`);
+  } else if (existsSync(join(root, "public", o.id))) {
+    fail(`public/${o.id} exists and would shadow the /${o.id} page.`);
+  }
+  const changed = applyEdits(root, p.edits, { skipExisting: resuming }); // validates every anchor before anything is written
+  const creates = new Map();
+  for (const f of p.files) {
+    const full = join(root, f.file);
+    if (!resuming || !existsSync(full)) creates.set(full, f.content);
+  }
+  const updates = new Map();
+  for (const [filePath, text] of changed) {
+    if (readFileSync(filePath, "utf8") !== text) updates.set(filePath, text);
+  }
+  return { p, creates, updates, resuming };
+}
+
+function generate(root, o, dry) {
+  const { p, creates, updates, resuming } = prepareGenerate(root, o);
+  console.log(`${dry ? "Would create" : resuming ? "Resuming" : "Creating"} "${o.id}" (${o.title})`);
   for (const f of p.files) console.log(`  new   ${f.file}  (${f.why})`);
   for (const e of p.edits) console.log(`  edit  ${e.file}  ${e.why}: ${preview(e.text)}`);
   if (dry) return console.log("\nDry run: nothing written.");
-  for (const f of p.files) {
-    mkdirSync(dirname(join(root, f.file)), { recursive: true });
-    writeFileSync(join(root, f.file), f.content);
-  }
-  for (const [path, text] of changed) writeFileSync(path, text);
+  commitTransaction({ creates, updates });
   console.log(`\nFinish these (${marker(o.id)}):\n` + todoList(root, o, p).join("\n"));
   console.log(nextSteps(o));
 }
 
-function remove(root, id, dry, force) {
-  const { o, source } = readStoredOptions(root, id);
-  if (!source.includes(`ctx.measure?.("${o.snake}_results"`) && !force)
-    fail(`src/tools/${id}.js has real code in it now. Rerun with --force to delete it anyway.`);
+// Compute the full in-memory plan for removing a generated tool without writing to disk.
+export function prepareRemove(root, id, { force = false, allowModified = new Set(), overrides = new Map() } = {}) {
+  validateId(id);
+  const { o, isScaffold } = readStoredOptions(root, id, force);
+  if (isScaffold && !force && !allowModified.size) {
+    fail(`src/tools/${id}.js was scaffolded by .agents/skills/new-tool/scripts/scaffold.mjs. Run scaffold.mjs --remove ${id} to undo it cleanly.`);
+  }
   const p = plan(o);
-  const { changed, skipped } = removeEdits(root, p.edits, force);
+  if (!force) {
+    const editedFiles = [];
+    for (const f of p.files) {
+      if (allowModified.has(f.file)) continue;
+      const full = join(root, f.file);
+      if (!existsSync(full)) continue;
+      if (sha256(readFileSync(full)) !== sha256(Buffer.from(f.content, "utf8"))) {
+        editedFiles.push(f.file);
+      }
+    }
+    if (editedFiles.length) {
+      fail(`Refusing to delete edited generated file(s) without --force:\n  ${editedFiles.join("\n  ")}\nRevert them or rerun with --force to delete them anyway.`);
+    }
+  }
+  const { changed, absent } = removeEdits(root, p.edits, o, overrides);
+  const updates = new Map();
+  for (const [filePath, text] of changed) {
+    if (readFileSync(filePath, "utf8") !== text) updates.set(filePath, text);
+  }
   const doomed = [...p.files.map((f) => f.file), ...derivedFiles(id)].filter((f) => existsSync(join(root, f)));
+  return { o, p, updates, doomed, absent };
+}
+
+function remove(root, id, dry, force) {
+  const { p, updates, doomed, absent } = prepareRemove(root, id, { force });
   console.log(`${dry ? "Would remove" : "Removing"} "${id}"`);
   for (const f of doomed) console.log(`  delete  ${f}`);
   for (const e of p.edits) console.log(`  revert  ${e.file}  ${e.why}`);
-  for (const s of skipped) console.log(`  skipped ${s}`);
+  for (const s of absent) console.log(`  absent  ${s}`);
   if (dry) return console.log("\nDry run: nothing changed.");
-  for (const [path, text] of changed) writeFileSync(path, text);
-  for (const f of doomed) rmSync(join(root, f));
+  commitTransaction({ updates, deletes: doomed.map((f) => join(root, f)) });
   console.log(`
 Removed. If you refreshed the MCP snapshot for this tool, restore it:
   git checkout -- tests/fixtures/mcp-responses.json   (or rebuild and rerun UPDATE_MCP_SNAPSHOT=1)
@@ -228,8 +619,8 @@ export function main(argv = process.argv.slice(2)) {
   validateId(id);
   if (positionals.length > 1) fail(`Unexpected argument "${positionals[1]}". Quote --title and --does values.`);
   if (v.remove) return remove(root, id, !!v["dry-run"], !!v.force);
-  assertUnused(root, id);
-  generate(root, buildOptions(id, v), !!v["dry-run"]);
+  const o = buildOptions(id, v);
+  generate(root, o, !!v["dry-run"]);
 }
 
 if (isMain(import.meta)) {

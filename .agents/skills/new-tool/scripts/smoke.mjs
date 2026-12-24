@@ -2,8 +2,8 @@
 // Exercise the real generator and package with an offline stand-in, never weights.
 import { fingerprint } from "./evidence.mjs";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve, join, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -13,7 +13,20 @@ const { StdioClientTransport } = sdk("@modelcontextprotocol/sdk/client/stdio.js"
 
 const dir = process.argv[2];
 if (!dir || dir === "--help") { console.log("node smoke.mjs <external directory>"); process.exit(dir ? 0 : 1); }
-if (resolve(dir).startsWith(process.cwd())) throw Error("Use a folder outside the checkout");
+const insideDir = (a, b) => a === b || a.startsWith(b + sep);
+const canonicalPath = (p) => {
+  const tail = [];
+  let cur = resolve(p);
+  while (!existsSync(cur) && dirname(cur) !== cur) {
+    tail.unshift(basename(cur));
+    cur = dirname(cur);
+  }
+  const base = existsSync(cur) ? realpathSync(cur) : cur;
+  return tail.length ? join(base, ...tail) : base;
+};
+if (insideDir(resolve(dir), resolve(process.cwd())) || insideDir(canonicalPath(dir), canonicalPath(process.cwd()))) {
+  throw Error("Use a folder outside the checkout");
+}
 mkdirSync(dir, { recursive: true });
 const cwd = mkdtempSync(join(resolve(dir), "smoke-"));
 console.log(cwd);
@@ -21,7 +34,7 @@ const local = name => join(cwd, name);
 const read = name => readFileSync(local(name), "utf8");
 const write = (name, content) => writeFileSync(local(name), content);
 for (const name of ["LICENSE", "AGENTS.md", "src", "tests", "scripts/check-fast.mjs", "scripts/edit-video-runtime.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs", "scripts/args.mjs", "scripts/bench/tool-metrics.mjs", "packages/tooldrawer/bin",
-  "packages/tooldrawer/src", "packages/tooldrawer/test/options.test.mjs", "packages/tooldrawer/package.json", "package.json"]) cpSync(name, local(name), { recursive: true });
+  "packages/tooldrawer/src", "packages/tooldrawer/test/options.test.mjs", "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE", "package.json"]) cpSync(name, local(name), { recursive: true });
 symlinkSync(resolve("packages/tooldrawer/node_modules"), local("packages/tooldrawer/node_modules"), "dir");
 const audit = () => ({ ...process.env, TOOLDRAWER_CACHE_DIR: local("cache"), TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID().replaceAll("-", "").slice(0,10) });
 function run(script, args, ok = true) {

@@ -7,7 +7,13 @@ import { spawnSync } from "node:child_process";
 const [file, id, ...extra] = process.argv.slice(2);
 if (file === "--help") { console.log("node review.mjs intake.json id [--blocked]"); process.exit(0); }
 if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id ?? "") || extra.length > 1 || (extra.length && extra[0] !== "--blocked")) throw Error("Expected intake.json and tool id");
-const { model, revision, status, blocked, review, source } = JSON.parse(readFileSync(file, "utf8"));
+let intake;
+try {
+  intake = JSON.parse(readFileSync(file, "utf8"));
+} catch {
+  throw Error("Corrupt or unreadable intake file: " + file);
+}
+const { model, revision, status, blocked, review, source } = intake;
 if (status === "blocked" || blocked.length || extra[0] === "--blocked") {
   console.log([`# ${id} intake blocked`, `${model}@${revision} (${source})`, ...blocked, ...review,
     "Record the stopping point, evidence, steps not run and what would unblock the trial.",
@@ -17,10 +23,15 @@ if (status === "blocked" || blocked.length || extra[0] === "--blocked") {
 const shrink = join(dirname(file), "shrink.json");
 let compression = "pending";
 if (existsSync(shrink)) {
-  const report = JSON.parse(readFileSync(shrink, "utf8"));
-  const verdict = report.status ?? report.verdict;
-  compression = (report.repo ?? report.model) !== model || report.revision !== revision ? "blocked (identity mismatch)"
-    : ["pass", "review", "blocked"].includes(verdict) ? verdict + " (verify evidence in " + shrink + ")" : "unknown verdict";
+  let report = null;
+  try { report = JSON.parse(readFileSync(shrink, "utf8")); } catch {}
+  if (!report || typeof report !== "object" || Array.isArray(report)) {
+    compression = "incomplete (corrupt or truncated " + shrink + "; rerun shrink-model)";
+  } else {
+    const verdict = report.status ?? report.verdict;
+    compression = (report.repo ?? report.model) !== model || report.revision !== revision ? "blocked (identity mismatch)"
+      : ["pass", "review", "blocked"].includes(verdict) ? verdict + " (verify evidence in " + shrink + ")" : "unknown verdict";
+  }
 }
 const scan = spawnSync("git", ["grep", "--untracked", "-lF", "TODO(new-tool " + id + ")", "--",
   "packages/tooldrawer/src", "tests", "src", "scripts", "art", "public"], { encoding: "utf8" });
