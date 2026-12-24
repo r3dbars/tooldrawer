@@ -18,7 +18,7 @@ const HAS_BUILD = existsSync(join(REPO, "src/worker/html.generated.js"));
 
 function makeDisposableRepo(t) {
   const dir = mkdtempSync(join(tmpdir(), "td-gen-contracts-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   // Copy the live working tree (tracked files + current edits, excluding heavy/ignored folders).
   const tracked = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO, encoding: "utf8" })
     .split("\n")
