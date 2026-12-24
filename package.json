@@ -35,6 +35,7 @@
     "qa:fleet": "node scripts/fleet/run.mjs",
     "release:status": "node scripts/proof/release-readiness.mjs",
     "proof": "node scripts/proof/run.mjs",
+    "proof:iphone": "node scripts/proof-iphone.mjs",
     "proof:page": "node scripts/proof/page.mjs",
     "qa:voice:loop": "node scripts/voice/loop.mjs",
     "qa:voice:gate": "node scripts/voice/gate.mjs",
