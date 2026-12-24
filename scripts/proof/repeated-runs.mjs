@@ -6,7 +6,10 @@
 //   node scripts/proof/repeated-runs.mjs [--flows cutout,clean-audio]
 //                                        [--runs 3] [--out <dir>] [--port 57623]
 //                                        [--base http://127.0.0.1:57623] [--off-webgpu]
-//                                        [--headed] [--json]
+//                                        [--headed] [--json] [--sound-off]
+//
+// Use --sound-off to measure the first drawer click without UI sound effects.
+// Pending browser saves add one 61-second recheck after the final flow.
 //
 // Measures per flow in a single tab (Run 1 cold, Runs 2..N warm, plus post-leave settle):
 //   - Cold vs warm job time and export time
@@ -93,6 +96,7 @@ export function parseOptions(values) {
     base,
     out,
     offWebgpu: Boolean(values["off-webgpu"]),
+    soundOff: Boolean(values["sound-off"]),
     headed: Boolean(values.headed),
     json: Boolean(values.json),
   };
@@ -486,6 +490,7 @@ function pageProbe(hideGpu) {
     canvases: [],
     bitmaps: [],
     urls: new Map(),
+    downloads: new Map(),
     workersCreated: 0,
     workersTerminated: 0,
     audioCreated: 0,
@@ -524,7 +529,15 @@ function pageProbe(hideGpu) {
     },
   });
   wrap(URL, "createObjectURL", (url, [blob]) => s.urls.set(url, blob?.size || 0));
-  wrap(URL, "revokeObjectURL", (_, [url]) => s.urls.delete(url));
+  wrap(URL, "revokeObjectURL", (_, [url]) => {
+    s.urls.delete(url);
+    const download = s.downloads.get(url);
+    if (download) download.revoked_ms = Math.round(performance.now() - download.started);
+  });
+  document.addEventListener("click", event => {
+    const link = event.target.closest?.("a[download]");
+    if (link && s.urls.has(link.href)) s.downloads.set(link.href, { started: performance.now() });
+  }, true);
   const trackBitmap = p => Promise.resolve(p).then(b => { if (b) s.bitmaps.push(new WeakRef(b)); }, () => {});
   wrap(self, "createImageBitmap", trackBitmap);
   if (self.OffscreenCanvas) {
@@ -738,6 +751,10 @@ async function captureDownload(page, trigger) {
   const file = await pending;
   const exportMs = performance.now() - t0;
   const exportUi = await page.evaluate(f => self.__perf.stopFrameWatch(f), from);
+  await page.evaluate(url => {
+    const download = self.__perf.downloads.get(url);
+    if (download) download.confirmed = true;
+  }, file.url());
   const bytes = await readFile(await file.path());
   return { filename: file.suggestedFilename(), bytes, exportMs, exportUi };
 }
@@ -788,7 +805,7 @@ export async function runDiagnostic(opts) {
   const profile = mkdtempSync(path.join(tmpdir(), "td-repeated-runs-"));
   const footprint = startFootprintSampler();
 
-  let context, cdp;
+  let context, cdp, cleanup;
   const flowResults = [];
   try {
     context = await chromium.launchPersistentContext(profile, {
@@ -808,6 +825,7 @@ export async function runDiagnostic(opts) {
 
     const page = context.pages()[0] ?? await context.newPage();
     page.on("pageerror", e => pageErrors.push(e.message));
+    if (opts.soundOff) await page.addInitScript(() => localStorage.setItem("td-sound", "off"));
     await page.addInitScript(pageProbe, opts.offWebgpu);
 
     cdp = await connectDevTools(cdpPort);
@@ -925,6 +943,19 @@ export async function runDiagnostic(opts) {
         after_leave: afterLeave,
       });
     }
+    // Keep the same document alive through the browser save grace period.
+    cleanup = await page.evaluate(async () => {
+      const { urls, downloads } = self.__perf;
+      const exports = [...downloads].filter(([, d]) => d.confirmed);
+      const pending = exports.filter(([url]) => urls.has(url));
+      const before = urls.size;
+      if (pending.length) await new Promise(resolve => setTimeout(resolve, 61_000));
+      return {
+        before, after: urls.size, matched: exports.length, pending: pending.length,
+        remaining: exports.filter(([url]) => urls.has(url)).length,
+        revocation_ms: exports.map(([, d]) => d.revoked_ms ?? null),
+      };
+    });
   } finally {
     cdp?.close();
     footprint.stop();
@@ -939,12 +970,14 @@ export async function runDiagnostic(opts) {
   const allOutputsValid = summary.length === opts.flows.length && summary.every(s => s.all_outputs_valid);
   const report = {
     timestamp: new Date().toISOString(),
+    download_cleanup: cleanup,
     qa_run: qaRun,
     options: {
       flows: opts.flows,
       runs: opts.runs,
       port: opts.port,
       offWebgpu: opts.offWebgpu,
+      soundOff: opts.soundOff,
       headed: opts.headed,
     },
     integrity: {
@@ -975,6 +1008,7 @@ if (isMain(import.meta)) {
     port: { type: "string" },
     base: { type: "string" },
     "off-webgpu": { type: "boolean" },
+    "sound-off": { type: "boolean" },
     headed: { type: "boolean" },
     json: { type: "boolean" },
   });

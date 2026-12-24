@@ -23,6 +23,8 @@ function makePng(width, height) {
 
 test("parseOptions enforces loopback-only base, valid flows, and >= 2 runs", () => {
   const defaults = parseOptions({});
+  assert.equal(defaults.soundOff, false);
+  assert.equal(parseOptions({ "sound-off": true }).soundOff, true);
   assert.deepEqual(defaults.flows, DEFAULT_FLOWS);
   assert.equal(defaults.runs, 3);
   assert.equal(isLoopbackUrl("http://127.0.0.1:57623"), true);
@@ -92,7 +94,10 @@ test("summarizeFlow and detectBottlenecks rank measured UI blocking, cold start,
     summary,
     bottlenecks,
     flows: [flowA, flowB],
+    download_cleanup: { matched: 2, pending: 2, remaining: 1, before: 3, after: 2, revocation_ms: [60001, null] },
   });
   assert.match(md, /Repeated-Runs One-Tab Performance Diagnostic/);
   assert.match(md, /Measured Bottlenecks/);
+  assert.match(md, /Matched 2\/6 downloads.*2 pending at final exit, 1 still live/);
+  assert.match(md, /3 at final exit, 2 at recheck.*60001, unobserved/);
 });
