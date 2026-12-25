@@ -345,22 +345,63 @@ test("rights cannot pass on a report that repeats its flags or admits a restrict
     resolutions: [good[0], "The CC BY-NC row belongs only to an older version. The pinned one is MIT."] });
 });
 
-test("a shipped copyleft license waits for a recorded human review", t => {
+test("a reciprocal license from any source stays on human hold, whatever the report says", t => {
   const { put } = setup(t);
   const model = "example/model", revision = "a".repeat(40);
-  const clear = changes => clearRights({ model, revision, status: "candidate", blocked: [], review: [] }, {
-    model, revision, rights: "pass", licenseEvidence: put("lic.json", { ...licenseReport(put, model, revision), flags: [], resolutions: [], ...changes }) });
-  const dependencies = "Links a decoder licensed under AGPL-3.0 inside the shipped bundle.";
-  assert.throws(() => clear({ dependencies }), /Needs human review: AGPL-3.0/);
-  const copyleftReview = { decision: "approved", reviewer: "Project owner", basis: "Decoder ships as a separate module with its source linked from the licenses page." };
-  clear({ dependencies, copyleftReview });
-  for (const change of [{ decision: "pending" }, { reviewer: "" }, { basis: "Fine." }, { basis: copyleftReview.basis + " Notice text is pending." }]) {
-    assert.throws(() => clear({ dependencies, copyleftReview: { ...copyleftReview, ...change } }), /Needs human review/);
+  const mit = "MIT License\nPermission is hereby granted, free of charge.";
+  const clear = (changes = {}, { intake = {}, licenseText = mit, rights = {} } = {}) => {
+    const file = put("LICENSE", licenseText);
+    return clearRights({ model, revision, status: "candidate", blocked: [], review: [], ...intake }, {
+      model, revision, rights: "pass", ...rights,
+      licenseEvidence: put("lic.json", { ...licenseReport(put, model, revision), file, licenseSha256: fingerprint(file).sha256,
+        terms: "The pinned license allows use, modification and redistribution with attribution.",
+        dependencies: "Tokenizer and runtime are MIT licensed.", trainingData: "Synthetic pages made by the authors.",
+        flags: intake.review ?? [], resolutions: [], ...changes }) });
+  };
+  clear();
+  const read = "Read the pinned LICENSE text at the listed revision, one file.";
+  for (const [label, ...args] of [
+    ["license file", {}, { licenseText: "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007" }],
+    ["lesser license file", {}, { licenseText: "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1" }],
+    ["card label", {}, { intake: { license: "gpl-3.0" } }],
+    ["card label list", {}, { intake: { license: ["mit", "agpl-3.0"] } }],
+    ["custom license name", {}, { intake: { terms: { license_name: "cc-by-sa-4.0" } } }],
+    ["intake flag", { resolutions: [read] }, { intake: { status: "review", review: ["Inspect terms and obligations for gpl-3.0"] } }],
+    ["resolution", { resolutions: ["Card metadata says GPL-3.0 and the pinned file matches."] }, { intake: { status: "review", review: ["Missing, multiple or nonstandard licenses"] } }],
+    ["dependency", { dependencies: "Links an AGPL-3.0 decoder." }],
+    ["training data", { trainingData: "Encyclopedia text under CC BY-SA 4.0." }],
+  ]) assert.throws(() => clear(...args), /Human hold: 1 rights decision open/, label);
+  // One entry per component and license.
+  assert.throws(() => clear({ dependencies: "Links an AGPL-3.0 decoder and a GPL-2.0 resampler." }, { intake: { license: "lgpl-3.0" } }),
+    error => /3 rights decisions/.test(error.message) && ["AGPL-3.0", "GPL-2.0", "lgpl-3.0"].every(name => error.message.includes(name)));
+  // Nothing an agent can write closes it.
+  const approval = { decision: "approved", reviewer: "Project owner", basis: "Ships as a separate module with source linked from the licenses page." };
+  for (const extra of [{ copyleftReview: approval }, { approved: true }, { humanReview: approval }]) {
+    assert.throws(() => clear({ dependencies: "Links an AGPL-3.0 decoder.", ...extra }, { rights: extra }), /Human hold/);
   }
-  // A review never excuses a noncommercial term.
-  assert.throws(() => clear({ dependencies: dependencies + " Fonts are CC BY-NC.", copyleftReview }), /noncommercial/);
-  for (const text of ["Runtime is MIT, with no GPL code.", "The GPL-3.0 demo package was removed and is not shipped."]) assert.deepEqual(findCopyleft(text), [], text);
-  for (const text of ["Decoder is LGPLv2.1.", "Icons are CC BY-SA 4.0.", "GNU General Public License applies to the codec."]) assert.equal(findCopyleft(text).length, 1, text);
+  assert.throws(() => clear({}, { licenseText: "Creative Commons Attribution-NonCommercial 4.0 International" }), /Human hold/);
+
+  // The review sheet lists them even when rights.json says pass.
+  const intake = put("intake.json", { model, revision, source: "fixture", status: "candidate", blocked: [], review: [], license: "gpl-3.0" });
+  put("rights.json", { model, revision, rights: "pass", licenseEvidence: put("lic2.json", { dependencies: "Links an AGPL-3.0 decoder." }) });
+  const sheet = spawnSync(process.execPath, [fileURLToPath(new URL("./review.mjs", import.meta.url)), intake, "label-note"], { encoding: "utf8" });
+  assert.equal(sheet.status, 2);
+  assert.match(sheet.stdout, /OPEN \[Model\] gpl-3.0, from card metadata/);
+  assert.match(sheet.stdout, /OPEN \[Dependency\] AGPL-3.0, from dependencies: "Links an AGPL-3.0 decoder."/);
+  assert.doesNotMatch(sheet.stdout, /\?td_probe=audit/);
+});
+
+test("reciprocal licenses are found by component, not by mention", () => {
+  for (const text of ["Voice data is Creative Commons Attribution-ShareAlike 4.0.", "Decoder uses the GNU Lesser General Public License.", "Codec is GPLv3+.",
+    "Phonemizer is GPL-3.0-or-later.", "Codec is under the Affero General Public License.", "Bundled codec carries EUPL-1.2.", "Bundled codec is SSPL.",
+    "Icons are CC BY-SA 4.0.", "The GPL-3.0 license was removed from the bundle notices; the codec ships.", "GPL-3.0 license was removed from the notices but the codec still ships.",
+    "GPL-3.0 was removed from the notices.", "No MIT version exists, GPL-3.0 or later applies.", "The app does not modify GPL-3.0 code that it bundles.",
+    "The older version is GPL-3.0 and we ship it.", "The GPL-3.0 demo package was removed and is not shipped. The app downloads it on first use.",
+    "Replaced the GPL decoder with an MIT wrapper."]) assert(findCopyleft(text).length, text);
+  for (const text of ["Runtime is MIT, with no GPL code.", "The GPL-3.0 demo package was removed and is not shipped.", "Apache-2.0 is GPLv3 compatible.",
+    "MIT is compatible with the GPL.", "The dependency tree has no GPL, LGPL or AGPL packages.", "None of the dependencies use GPL or AGPL.", "GPL: none.",
+    "We checked for GPL code and found none.", "Older version was GPL-3.0; the pinned one is MIT.", "Dependencies are all MIT rather than GPL.",
+    "Replaced the GPL decoder with an MIT one.", "CC BY 4.0, credit the authors.", "The sample implementation is public."]) assert.deepEqual(findCopyleft(text), [], text);
 });
 
 test("restriction wording is judged clause by clause", () => {
@@ -391,6 +432,19 @@ test("restriction wording is judged clause by clause", () => {
     "The non-commercial demo dependency was removed and is not shipped. It was added back for video.",
     "The non-commercial model weights were removed and are not shipped."]) {
     assert(findAdmittedRestrictions(text).length, text);
+  }
+  for (const text of ["Commercial licensing is sold separately.", "Commercial users must buy a license.", "You must obtain a paid license for commercial use.",
+    "Free for hobbyists; companies pay.", "Weights are for non-profit use.", "The CC BY-NC license was removed from the README but the weights are unchanged.",
+    "No warranty, noncommercial or academic use.", "The older version is a CC BY-NC release and we ship it.",
+    "The proprietary codec plugin was removed and is not included. Desktop builds download it on first run.", "The license terms are disputed.",
+    "It is ambiguous which license covers the weights.", "We could not confirm the license of the decoder.", "Commercial use is allowed only with attribution and a paid license."]) {
+    assert(findAdmittedRestrictions(text).length, text);
+  }
+  for (const text of ["Nothing prohibits commercial use.", "Commercial use requires no license fee.", "Commercial use is permitted, only with attribution.",
+    "Commercial use is allowed only if the notice is kept.", "Replaced the proprietary tokenizer with an MIT one.",
+    "The non-commercial demo dependency isn't shipped because it was removed.", "No CC BY-NC images were found and duplicates were removed.",
+    "There are no conflicting terms.", "CC BY 4.0, credit the authors."]) {
+    assert.deepEqual(findAdmittedRestrictions(text), [], text);
   }
   // Another version's terms do not excuse the data behind this one.
   assert(findAdmittedRestrictions("Other versions use a CC BY-NC corpus.", { trainingData: true }).length);

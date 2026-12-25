@@ -1,3 +1,4 @@
+import { describeHold, rightsHolds } from "./evidence.mjs";
 import { founder } from "./founder.mjs";
 import { checkWorkflowProvenance, inspectCandidateCode, inspectCpuEvidence } from "./model-proof.mjs";
 import { hasBadFindingProvenance, isEditRequirement } from "./requirements.mjs";
@@ -110,17 +111,26 @@ const uniqueBlockers = [...new Set(screeningBlockers)];
 const rightsPassed = Boolean(
   rights && !Array.isArray(rights) && rights.rights === "pass" && rights.model === model && rights.revision === revision,
 );
-const rightsUnpassed = existsSync(holdPath) || (existsSync(join(trialDir, "rights.json")) && !rightsPassed) || (status === "review" && !rightsPassed);
+// Read again here, because "rights": "pass" is written by the agent under review.
+const licenseReport = typeof rights?.licenseEvidence === "string" ? readJsonOptional(rights.licenseEvidence) : null;
+const licenseText = typeof licenseReport?.file === "string" && existsSync(licenseReport.file) ? readFileSync(licenseReport.file, "utf8") : undefined;
+const holds = rightsHolds(intake, licenseReport, licenseText);
+const holdLines = holds.length ? ["Rights decisions for a person (component, license, evidence):",
+  ...holds.map((hold) => `- OPEN ${describeHold(hold)}`),
+  "Check each one outside this workflow. An approval written in the trial files does not count."] : [];
+const rightsUnpassed = holds.length > 0 || existsSync(holdPath) || (existsSync(join(trialDir, "rights.json")) && !rightsPassed) || (status === "review" && !rightsPassed);
 if (rightsUnpassed) {
   const holdReason = typeof rightsHold?.reason === "string" && rightsHold.reason.trim()
     ? `Rights hold — ${rightsHold.reason.trim()}`
     : existsSync(holdPath)
       ? "Rights hold file present in trial directory"
+      : holds.length ? "Rights hold — a person has to decide on the licenses below"
       : "Rights clearance not passed or mismatched (missing, unpassed, or wrong-model rights.json)";
   console.log([
     `# ${id} review blocked`,
     `${model}@${revision} (${source})`,
     holdReason,
+    ...holdLines,
     ...detailLines,
     ...(uniqueBlockers.length ? [`Static screening blockers — ${uniqueBlockers.join("; ")}`] : []),
     "Record the stopping point, evidence, steps not run and what would unblock the trial.",

@@ -78,7 +78,7 @@ export const matchNcDatasets = (text, { allowComparativeStrip = false } = {}) =>
 // Rights clearance reads a reviewer's own sentences, which often name a restriction
 // to rule it out ("carries no noncommercial terms"). Each hit is therefore checked
 // for a denial in the same clause before it counts.
-const LIMITED_USE = "(?:research|academic|scholarly|university|evaluation|internal|educational|personal|hobby|non[\\s_-]?production)";
+const LIMITED_USE = "(?:research|academic|scholarly|university|evaluation|internal|educational|personal|hobby|non[\\s_-]?production|non[\\s_-]?profit|not[\\s-]for[\\s-]profit)";
 const LICENSE_WORD = "(?:licen[cs](?:e|es|ing)|agreement|contract|subscription|permission|approval)";
 const COMMERCIAL_USE = "commercial\\s+(?:use|usage|deployment|distribution|redistribution|exploitation)";
 const PAID = "(?:(?:signed|separate|prior|written|paid|commercial|enterprise|explicit)\\s+){1,3}";
@@ -102,20 +102,31 @@ const EVIDENCE_PATTERNS = [
     + `|(?:\\b(?:not|never|cannot)|n't)\\s+(?:[\\w-]+\\s+){0,2}?(?:permit|allow|grant|include|cover|authori[sz]e|licen[cs]e)(?:s|d|ed|ted)?\\s+(?:[\\w-]+\\s+){0,3}?${COMMERCIAL_USE}\\b`
     + `|\\b(?:forbid|prohibit|disallow|bar|ban|exclude|restrict)s?\\s+(?:[\\w-]+\\s+){0,3}?${COMMERCIAL_USE}\\b`, "i") },
   { label: "separate commercial permission", re: new RegExp(
-    `\\b${COMMERCIAL_USE}\\b[^.;]{0,40}\\b(?:only\\s+(?:with|under|after|by|if)|(?:requires?|needs?|costs?)\\s+(?:an?\\s+)?(?:[\\w-]+\\s+)?(?:fee|payment|royalt(?:y|ies)|${LICENSE_WORD}))\\b`, "i") },
+    `\\b${COMMERCIAL_USE}\\b[^.;]{0,40}\\b(?:only\\s+(?:with|under|after|by|if)\\b(?![^.;]{0,40}\\b(?:attribution|notices?|credit)\\b(?![^.;]*\\b(?:fee|paid|payment|permission|agreement)\\b))|(?:requires?|needs?|costs?)\\s+(?!no\\b|nothing\\b)(?:an?\\s+)?(?:[\\w-]+\\s+)?(?:fee|payment|royalt(?:y|ies)|${LICENSE_WORD}))\\b`, "i") },
+  { label: "separate commercial permission", re: new RegExp(
+    `\\bcommercial\\s+licen[cs](?:es?|ing)\\s+(?:is|are)\\s+(?:sold|available|offered|negotiated)\\s+separately\\b`
+    + `|\\b(?:commercial\\s+users?|compan(?:y|ies)|business(?:es)?|enterprises?)\\s+(?:(?:must|should|(?:need|have|has)s?\\s+to)\\s+(?:buy|pay|purchase|obtain|acquire|get|contact|ask)|pays?)\\b`
+    + `|\\b(?:obtain|buy|purchase|acquire|get)\\s+(?:an?\\s+|the\\s+)?${PAID}${LICENSE_WORD}\\b`
+    + `|\\bfree\\s+(?:only\\s+)?for\\s+(?:hobby(?:ists?)?|personal|students?|individuals?|academics?|research(?:ers)?)\\b`, "i") },
   { label: "noncommercial terms", re: NC_TEXT_RE },
+  // Nobody can clear terms that the report itself calls unsettled.
+  { label: "disputed or unclear terms", re: /\b(?:disputed|contested|ambiguous|unclear|undetermined|unconfirmed|unverified|contradictory|conflicting|inconsistent)\b|\b(?:could\s+not|cannot|couldn't|can't)\s+(?:be\s+)?(?:confirm|verify|determine|establish)(?:ed|d)?\b|\b(?:nobody|no\s+one)\s+(?:has\s+)?(?:checked|confirmed|verified|reviewed)\b|\b(?:did|does)\s+not\s+agree\b/i },
   ...USE_RESTRICTION_PATTERNS,
 ];
-const DENIAL_RE = /\b(?:no|not|never|none|neither|nor|without|zero|lacks?|free\s+(?:of|from)|excludes?|excluding|\w+n't|cannot)\b((?:\s+[\w'/.-]+){0,6})\s*$/i;
+const DENIAL_RE = /\b(?:no|not|never|none|nothing|nobody|neither|nor|without|zero|lacks?|rather\s+than|free\s+(?:of|from)|excludes?|excluding|\w+n't|cannot)\b((?:\s+[\w'/.-]+){0,6})\s*$/i;
 // A denial does not reach past these words ("not permitted beyond noncommercial use"),
 // and a second negative or a failed removal turns it around ("cannot run without the SDK").
-const DENIAL_BREAK_RE = /(?<!-)\b(?:beyond|except|unless|outside|than|only|just|merely|that|which|because|since|so|it|they|hide|omit|mention|without|avoid|remove|exclude|drop|filter|strip|waive|lift|replace|eliminate|separate)\b/i;
-const DENIAL_UNDONE_RE = /^[^.;]{0,60}\b(?:waived|lifted|removed|dropped|excluded|resolved|filtered)\b/i;
+const DENIAL_BREAK_RE = /(?<!-)\b(?:beyond|except|unless|outside|than|only|just|merely|that|which|because|since|so|it|they|hide|omit|mention|without|avoid|remove|exclude|drop|filter|strip|waive|lift|replace|eliminate|separate|modify|alter|change|edit|patch|rewrite|affect|disclose|mean|matter)\b/i;
+const DENIAL_UNDONE_RE = /^(?:\s+(?:terms?|clauses?|restrictions?|conditions?|limits?|images?|data|files?|weights?|code|packages?))?\s+(?:(?:was|were|is|are|has\s+been|have\s+been|could\s+be)\s+)?(?:waived|lifted|removed|dropped|excluded|resolved|filtered)\b/i;
 // "no research-only, noncommercial or field-of-use clauses" denies the whole list.
 const DENIED_LIST_RE = /\b(?:no|without|zero|free\s+(?:of|from)|excludes?|excluding|neither)((?:[\s,]+[\w'/.-]+){0,10}[\s,]*)$/i;
-const LIST_BREAK_RE = /\b(?:is|are|was|were|has|have|had|but|with|under|uses?|carry|carries)\b/i;
-const LIST_CONTINUES_RE = /^[\w\s-]{0,40}(?:,|\s(?:or|nor)\b)/i;
-const DENIED_AFTER_RE = /^\s*(?:(?:terms?|clauses?|restrictions?|conditions?|limits?|limitations?|licen[cs]es?|data(?:sets?)?|sources?|images?|recordings?|samples?)\s*)?(?::\s*none\b|(?:was|were|is|are|do|does|did)\s*(?:not|n't)\s+(?:apply|found|present|detected|used|exist)\b|(?:was|were)\s+(?:excluded|removed|dropped)\b)/i;
+const LIST_BREAK_RE = /\b(?:exists?|appl(?:y|ies)|is|are|was|were|has|have|had|but|with|under|uses?|carry|carries)\b/i;
+const LIST_CONTINUES_RE = /^(?!\s*(?:v?\d[\d.]*\s*)?or\s+(?:later|newer|any\s+later)\b)[\w\s-]{0,40}(?:,|\s(?:or|nor)\b)/i;
+// "No warranty, noncommercial or academic use" lists what is granted, not what is denied.
+const LIST_GRANTS_RE = /^[\w\s,-]{0,60}?(?<![\w-])(?:use|only)(?![\w-])/i;
+const DENIED_AFTER_RE = /^\s*(?:(?:terms?|clauses?|restrictions?|conditions?|limits?|limitations?|licen[cs]es?|code|packages?|data(?:sets?)?|sources?|images?|recordings?|samples?)\s*)?(?::\s*none\b|(?:was|were|is|are|do|does|did)\s*(?:not|n't)\s+(?:apply|found|present|detected|used|exist)\b|and\s+found\s+none\b)/i;
+// Data that was taken out is gone. A license or notice that was taken out changes nothing.
+const DATA_REMOVED_RE = /^\s*(?:data(?:sets?)?|sources?|images?|recordings?|samples?|photos?|clips?|files?|rows?)\s+(?:was|were)\s+(?:excluded|removed|dropped)\b(?!.*\b(?:but|although|though|however|still|unchanged|later)\b)/i;
 const ALSO_COMMERCIAL_RE = new RegExp(`^(?:\\s*(?:,|and|or|/)\\s*${LIMITED_USE})*(?:\\s+(?:use|purposes?))?\\s*(?:,\\s*(?:and\\s+|or\\s+)?|and\\s+|or\\s+|as\\s+well\\s+as\\s+)(?:for\\s+)?commercial\\b`, "i");
 const OTHER_VARIANT = "(?:other|another|different|sibling|unused|older|earlier)\\s+(?:[\\w-]+\\s+)?(?:variants?|models?|versions?|checkpoints?|rows?|releases?|repos(?:itories)?|baselines?)";
 const OTHER_SUBJECT_RE = new RegExp(`^(?!.*\\b(?:unlike|this|these|our|selected|pinned|chosen)\\b).*\\b${OTHER_VARIANT}\\b`, "i");
@@ -131,24 +142,44 @@ const REMOVED_AFTER_RE = new RegExp(
 const REMOVED_BEFORE_RE = /^\s*(?:we\s+)?(?:removed|deleted|dropped|uninstalled)\s+(?:(?:the|an?|all|every)\s+)?(?:(?!weights?\b|models?\b|data)[\w.-]+\s+){0,2}$/i;
 const REMOVED_THEN_RE = new RegExp(
   `^(?:\\s+(?!weights?\\b|models?\\b|data)[\\w.-]+){0,2}?\\s+${COMPONENT}${PLACE}(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${NOT_SHIPPED}`, "i");
+const BECAUSE_REMOVED_RE = new RegExp(
+  `^(?:\\s+(?!weights?\\b|models?\\b|data)[\\w.-]+){0,2}?\\s+${COMPONENT}\\s+(?:(?:is|are)\\s+not|isn't|aren't)\\s+(?:shipped|bundled|distributed|included)${PLACE}\\s+because\\s+(?:it|they)\\s+(?:was|were)\\s+(?:removed|deleted|dropped)\\s*[.;!]?\\s*$`, "i");
 const REMOVAL_DOUBT_RE = /\b(?:if|whether|unless|until|once|when|should|must|may|might|could|will|would|claims?|says?|unclear|unsure|assum(?:e|es|ed|ing)|not|never|nobody|plan(?:s|ned)?|supposedly|reportedly)\b/i;
-const REMOVAL_UNDONE_RE = /\bstill\b|\b(?:re-?(?:added|installed|introduced|instated)|restored|added\s+back)\b/i;
+const REMOVAL_UNDONE_RE = /\bstill\b|\b(?:download|fetch|install|load|pull)(?:s|es|ed)?\s+(?:it|them)\b|\b(?:download|fetch|install|load|pull)\w*\b[^.;]{0,40}\b(?:first|demand|runtime|startup|launch|separately|later)\b|\b(?:re-?(?:added|installed|introduced|instated)|restored|added\s+back)\b/i;
 
 function isRemoved(before, clause, after, whole) {
   if (REMOVAL_UNDONE_RE.test(whole)) return false;
-  return (REMOVED_AFTER_RE.test(after) && !REMOVAL_DOUBT_RE.test(before))
+  return ((REMOVED_AFTER_RE.test(after) || BECAUSE_REMOVED_RE.test(after)) && !REMOVAL_DOUBT_RE.test(before))
     || (REMOVED_BEFORE_RE.test(clause) && REMOVED_THEN_RE.test(after) && !REMOVAL_DOUBT_RE.test(before));
 }
 
 const clauseBefore = text => text.split(/[,:;()\u2013\u2014]|\s-\s|\b(?:but|and|however|yet|while|although)\b/i).at(-1) ?? "";
 
+// "Apache-2.0 is GPLv3 compatible" describes another license, not this component.
+const COMPATIBLE_AFTER_RE = /^[\s-]*(?:compatib|friendly)/i;
+const COMPATIBLE_BEFORE_RE = /\bcompatib(?:le|ility)\s+with\s+(?:(?:the|both|all)\s+)?(?:gnu\s+)?$/i;
+const SHIPS_IT_RE = /\b(?:we|our|app|tool|bundle|package|release|build|product|default|still|both|also)\b[^.;]{0,40}\b(?:ship|bundl|includ|distribut|us(?:e|es|ing)\b|load|embed|deploy)/i;
+const SHIPS_THAT_RE = /\b(?:ship|bundle|include|distribute|use|load|embed|deploy)(?:s|d)?\s+(?:it|them|that\s+(?:one|version|model))\b/i;
+const REPLACED_BEFORE_RE = /^\s*(?:we\s+)?(?:replaced|swapped(?:\s+out)?)\s+(?:(?:the|an?|all|our)\s+)?(?:[\w-]+\s+)?$/i;
+const REPLACED_AFTER_RE = /^(?:\s+[\w-]+){1,2}\s+(?:with|for|by)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+)?(?:mit|apache(?:-2\.0)?|bsd(?:-\d-clause)?|isc|cc0(?:-1\.0)?)(?:[\s-]+licen[cs]ed)?(?:\s+(?!wrapper|shim|binding|interface|front)[\w-]+){0,2}\s*[.;!]?\s*$/i;
+
 function isDenied(before, clause, after) {
+  if (DENIED_AFTER_RE.test(after) || DATA_REMOVED_RE.test(after)) return true;
   const denial = DENIAL_RE.exec(clause);
   if (denial) return !DENIAL_BREAK_RE.test(denial[1]) && !DENIAL_UNDONE_RE.test(after);
   const list = DENIED_LIST_RE.exec(before);
-  if (list && !LIST_BREAK_RE.test(list[1]) && !DENIAL_BREAK_RE.test(list[1]) && (/\b(?:or|nor)\b/i.test(list[1]) || LIST_CONTINUES_RE.test(after)))
-    return !DENIAL_UNDONE_RE.test(after);
-  return DENIED_AFTER_RE.test(after);
+  return Boolean(list) && !LIST_BREAK_RE.test(list[1]) && !DENIAL_BREAK_RE.test(list[1]) && !LIST_GRANTS_RE.test(after)
+    && (/\b(?:or|nor)\b/i.test(list[1]) || LIST_CONTINUES_RE.test(after)) && !DENIAL_UNDONE_RE.test(after);
+}
+
+// Another version's terms, as long as nothing says that version ships here.
+function isOtherVersion(sentence, clause, after, whole) {
+  return (OTHER_SUBJECT_RE.test(clause) || APPLIES_TO_OTHER_RE.test(after))
+    && !SHIPS_IT_RE.test(sentence) && !SHIPS_THAT_RE.test(whole);
+}
+
+function isReplaced(clause, after, whole) {
+  return REPLACED_BEFORE_RE.test(clause) && REPLACED_AFTER_RE.test(after) && !REMOVAL_UNDONE_RE.test(whole);
 }
 
 /**
@@ -171,10 +202,10 @@ export function findAdmittedRestrictions(text, { trainingData = false } = {}) {
         const clause = clauseBefore(before);
         if (isDenied(before, clause, after)) continue;
         // Training data stays in the weights, so removing a package never excuses it.
-        if (!trainingData && isRemoved(before, clause, after, String(text))) continue;
+        if (!trainingData && (isRemoved(before, clause, after, String(text)) || isReplaced(clause, after, String(text)))) continue;
         if (label === "limited-use terms" && ALSO_COMMERCIAL_RE.test(after)) continue;
         // Another variant's license never excuses the data this model was trained on.
-        if (!trainingData && (OTHER_SUBJECT_RE.test(clause) || APPLIES_TO_OTHER_RE.test(after))) continue;
+        if (!trainingData && isOtherVersion(sentence, clause, after, String(text))) continue;
         found.push({ label, text: raw.trim().slice(0, 160) });
         break;
       }
@@ -183,23 +214,29 @@ export function findAdmittedRestrictions(text, { trainingData = false } = {}) {
   return found;
 }
 
-// The same family model discovery sends to review (discover-models/scripts/evaluate.mjs).
-const COPYLEFT_RE = /\b(?:[al]?gpl(?:[\s-]*v?\d(?:\.\d)?)?|gnu\s+(?:affero\s+|lesser\s+|library\s+)?general\s+public\s+licen[cs]e|cc[\s_-]?by[\s_-]?sa)\b/gi;
+// Licenses with reciprocal or share-alike terms. Model discovery sends this family to
+// review (discover-models/scripts/evaluate.mjs). Naming one is not a legal finding.
+const VERSION = "(?:[\\s_-]*v?\\d+(?:\\.\\d+)*\\+?)?(?:-(?:only|or-later)\\b)?";
+const COPYLEFT_RE = new RegExp(
+  `(?<![a-z])(?:gnu\\s+)?[al]?gpl${VERSION}(?![a-z])`
+  + `|\\b(?:gnu\\s+)?(?:(?:affero|lesser|library)\\s+)?general\\s+public\\s+licen[cs]e${VERSION}`
+  + `|\\bcc[\\s_-]?by[\\s_-]?(?:nc[\\s_-]?)?sa\\b${VERSION}|\\bshare[\\s_-]?alike\\b${VERSION}`
+  + `|\\b(?:eupl|sspl|mpl|osl|cddl|epl|odbl)\\b${VERSION}|\\bserver\\s+side\\s+public\\s+licen[cs]e\\b|\\bmozilla\\s+public\\s+licen[cs]e\\b|\\bcopyleft\\b`, "gi");
 
-/**
- * Sentences that name a copyleft license for something not ruled out or removed. This is
- * not a finding that the license is unusable. It says a person has to decide.
- */
-export function findCopyleft(text) {
+/** Each reciprocal license a text names for something not ruled out, removed or replaced. */
+export function findCopyleft(text, { trainingData = false } = {}) {
   const found = [];
-  for (const sentence of String(text ?? "").split(/(?<=[.;!?])\s+|\n+/)) {
+  const whole = String(text ?? "");
+  for (const sentence of whole.split(/(?<=[.;!?])\s+|\n+/)) {
     for (const match of sentence.matchAll(COPYLEFT_RE)) {
       const before = sentence.slice(0, match.index);
       const after = sentence.slice(match.index + match[0].length);
       const clause = clauseBefore(before);
-      if (isDenied(before, clause, after) || isRemoved(before, clause, after, String(text))) continue;
-      found.push({ license: match[0], text: sentence.trim().slice(0, 160) });
-      break;
+      if (COMPATIBLE_AFTER_RE.test(after) || COMPATIBLE_BEFORE_RE.test(before) || isDenied(before, clause, after)) continue;
+      if (!trainingData && (isRemoved(before, clause, after, whole) || isReplaced(clause, after, whole) || isOtherVersion(sentence, clause, after, whole))) continue;
+      const license = match[0].replace(/\s+/g, " ").trim();
+      if (!found.some(item => item.license.toLowerCase() === license.toLowerCase() && item.text === sentence.trim().slice(0, 160)))
+        found.push({ license, text: sentence.trim().slice(0, 160) });
     }
   }
   return found;

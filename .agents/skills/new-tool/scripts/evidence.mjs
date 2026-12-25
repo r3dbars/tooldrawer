@@ -5,7 +5,7 @@ import { openSync, readSync, closeSync, readFileSync, statSync, realpathSync } f
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isAbsolute } from "node:path";
-import { findAdmittedRestrictions, findCopyleft, repeatsFlag, resolutionKey } from "./rights-text.mjs";
+import { findAdmittedRestrictions, findCopyleft, hasNcText, matchUseRestrictions, repeatsFlag, resolutionKey } from "./rights-text.mjs";
 
 export function fingerprint(path) {
   assert(isAbsolute(path), "Use absolute evidence paths");
@@ -20,6 +20,38 @@ function report(path, intake) {
   const data = JSON.parse(readFileSync(file.path, "utf8"));
   assert(data.model === intake.model && data.revision === intake.revision, "Evidence identity mismatch");
   return data;
+}
+
+export const describeHold = ({ component, license, source, text }) => `[${component}] ${license}, from ${source}: "${text}".`;
+
+/**
+ * License questions only a person outside this workflow can settle, one per component and
+ * license. Every source is read, so leaving a license out of the written report does not
+ * hide it. Nothing in the report can close a hold: an agent writes the report, and no
+ * trusted record of a person's approval exists yet.
+ */
+export function rightsHolds(intake, license, licenseText) {
+  const holds = [];
+  const add = (component, source, text, options) => {
+    for (const hit of findCopyleft(text, options)) {
+      const key = [component, hit.license.toLowerCase().replace(/[^a-z0-9]+/g, "")].join(" ");
+      if (!holds.some(hold => hold.key === key)) holds.push({ key, component, source, ...hit });
+    }
+  };
+  for (const value of [intake?.license, intake?.terms?.license_name, intake?.terms?.license_link].flat()) add("Model", "card metadata", value);
+  for (const flag of Array.isArray(intake?.review) ? intake.review : []) add("Model", "intake review", flag);
+  if (typeof licenseText === "string") {
+    add("Model", "pinned license file", licenseText);
+    for (const label of [...(hasNcText(licenseText) ? ["noncommercial terms"] : []), ...matchUseRestrictions(licenseText)])
+      holds.push({ key: "Model " + label, component: "Model", source: "pinned license file", license: label, text: licenseText.trim().split("\n")[0].slice(0, 160) });
+  }
+  if (license && typeof license === "object") {
+    add("Model", "terms", license.terms);
+    add("Dependency", "dependencies", license.dependencies);
+    add("Training data", "trainingData", license.trainingData, { trainingData: true });
+    for (const [i, text] of (Array.isArray(license.resolutions) ? license.resolutions : []).entries()) add("Review finding", `resolution ${i + 1}`, text);
+  }
+  return holds.map(({ key, ...hold }) => hold);
 }
 
 export function clearRights(intake, rights) {
@@ -49,13 +81,8 @@ export function clearRights(intake, rights) {
     const [hit] = findAdmittedRestrictions(text, { trainingData: name === "trainingData" });
     assert(!hit, hit && `Rights cannot pass: ${name} records ${hit.label} ("${hit.text}")`);
   }
-  const [copyleft] = [license.terms, license.dependencies].flatMap(findCopyleft);
-  if (copyleft) {
-    const review = license.copyleftReview;
-    assert(review?.decision === "approved" && [review.reviewer, review.basis].every(text => typeof text === "string" && text.trim())
-      && review.basis.trim().length >= 40 && !/\b(pending|unknown|todo|unresolved)\b/i.test(review.reviewer + " " + review.basis),
-    `Needs human review: ${copyleft.license} ("${copyleft.text}"). A person must check distribution compatibility and record copyleftReview`);
-  }
+  const holds = rightsHolds(intake, license, readFileSync(licenseFile.path, "utf8"));
+  assert(!holds.length, `Human hold: ${holds.length} rights ${holds.length === 1 ? "decision" : "decisions"} open. ${holds.map(describeHold).join(" ")}`);
   return license;
 }
 
