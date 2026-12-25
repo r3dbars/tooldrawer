@@ -110,7 +110,7 @@ const EVIDENCE_PATTERNS = [
     + `|\\bfree\\s+(?:only\\s+)?for\\s+(?:hobby(?:ists?)?|personal|students?|individuals?|academics?|research(?:ers)?)\\b`, "i") },
   { label: "noncommercial terms", re: NC_TEXT_RE },
   // Nobody can clear terms that the report itself calls unsettled.
-  { label: "disputed or unclear terms", re: /\b(?:disputed|contested|ambiguous|unclear|undetermined|unconfirmed|unverified|contradictory|conflicting|inconsistent)\b|\b(?:could\s+not|cannot|couldn't|can't)\s+(?:be\s+)?(?:confirm|verify|determine|establish)(?:ed|d)?\b|\b(?:nobody|no\s+one)\s+(?:has\s+)?(?:checked|confirmed|verified|reviewed)\b|\b(?:did|does)\s+not\s+agree\b/i },
+  { label: "disputed or unclear terms", re: /\b(?:disputed|contested|ambiguous|unclear|undetermined|unconfirmed|unverified|contradictory|conflicting|inconsistent)\b|\b(?:could\s+not|cannot|couldn't|can't)\s+(?:be\s+)?(?:confirm|verify|determine|establish)(?:ed|d)?\b|\b(?:nobody|no\s+one)\s+(?:has\s+)?(?:checked|confirmed|verified|reviewed)\b|\b(?:did|do|does)\s+not\s+agree\b|\blicen[cs]es?(?:\s+(?:files?|texts?|terms))?\s+(?:disagree|conflict|contradict)|\b(?:has|have|with|carr(?:y|ies))\s+no\s+(?:stated\s+|declared\s+)?licen[cs]e\s*(?:[.;,]|$|file\b|text\b)|\bno\s+licen[cs]e\s+(?:(?:file|text)\s+)?(?:was|is|could\s+be)\s+(?:found|given|stated|listed|declared)|\blicen[cs]e\s+(?:is|was)\s+(?:not\s+(?:stated|given|listed|declared|known|found)|missing|unstated)|\ball\s+rights\s+reserved\b/i },
   ...USE_RESTRICTION_PATTERNS,
 ];
 const DENIAL_RE = /\b(?:no|not|never|none|nothing|nobody|neither|nor|without|zero|lacks?|rather\s+than|free\s+(?:of|from)|excludes?|excluding|\w+n't|cannot)\b((?:\s+[\w'/.-]+){0,6})\s*$/i;
@@ -145,7 +145,7 @@ const REMOVED_THEN_RE = new RegExp(
 const BECAUSE_REMOVED_RE = new RegExp(
   `^(?:\\s+(?!weights?\\b|models?\\b|data)[\\w.-]+){0,2}?\\s+${COMPONENT}\\s+(?:(?:is|are)\\s+not|isn't|aren't)\\s+(?:shipped|bundled|distributed|included)${PLACE}\\s+because\\s+(?:it|they)\\s+(?:was|were)\\s+(?:removed|deleted|dropped)\\s*[.;!]?\\s*$`, "i");
 const REMOVAL_DOUBT_RE = /\b(?:if|whether|unless|until|once|when|should|must|may|might|could|will|would|claims?|says?|unclear|unsure|assum(?:e|es|ed|ing)|not|never|nobody|plan(?:s|ned)?|supposedly|reportedly)\b/i;
-const REMOVAL_UNDONE_RE = /\b(?:still|remains?|kept|retain(?:s|ed)?|stays?)\b|\b(?:download|fetch|install|load|pull)(?:s|es|ed)?\s+(?:it|them)\b|\b(?:download|fetch|install|load|pull)\w*\b[^.;]{0,40}\b(?:first|demand|runtime|startup|launch|separately|later)\b|\b(?:re-?(?:added|installed|introduced|instated)|restored|added\s+back)\b/i;
+const REMOVAL_UNDONE_RE = /\b(?:still|remains?|kept|retain(?:s|ed)?|stays?)\b|\b(?:download|fetch|install|load|pull)(?:s|es|ed)?\s+(?:it|them)\b|\b(?:download|fetch|install|load|pull)\w*\b[^.;]{0,40}\b(?:first|demand|runtime|startup|launch|separately|later)\b|\b(?:it|its|they|their|that|this)\b[^.;]{0,40}\b(?:fetched|downloaded|loaded|installed|pulled|streamed|compiled|linked|embedded|built|ported)\b|\b(?:re-?(?:added|installed|introduced|instated)|restored|added\s+back)\b/i;
 
 function isRemoved(before, clause, after, whole) {
   if (REMOVAL_UNDONE_RE.test(whole)) return false;
@@ -224,7 +224,9 @@ const COPYLEFT_RE = new RegExp(
   + `|\\bgfdl\\b${VERSION}|\\bfree\\s+documentation\\s+licen[cs]e\\b`
   + `|\\bcc[\\s_-]?(?:by[\\s_-]?)?(?:nc[\\s_-]?)?(?:sa|nd)\\b${VERSION}|\\bshare[\\s_-]?alike\\b${VERSION}|\\bno[\\s_-]?derivatives\\b`
   + `|\\b(?:eupl|sspl|mpl|osl|cddl|epl|odbl|cecill|busl|ms-rl|cdla-sharing)\\b${VERSION}|\\bserver\\s+side\\s+public\\s+licen[cs]e\\b|\\bmozilla\\s+public\\s+licen[cs]e\\b`
-  + `|\\b(?:business\\s+source|elastic|responsible\\s+ai)\\s+licen[cs]e\\b${VERSION}|\\b(?:[\\w-]+-)?openrail(?:[+-]*\\w+)*`
+  + `|\\b(?:business\\s+source|elastic|responsible\\s+ai)\\s+licen[cs]e\\b${VERSION}|\\b(?:[\\w-]{1,30}-)?open\\s?rail(?:[+-]*\\w+)*`
+  + `|\\b(?:eclipse|open\\s+software|european\\s+union|common\\s+development\\s+and\\s+distribution)\\s+(?:public\\s+)?licen[cs]e\\b${VERSION}|\\bopen\\s+(?:database|data\\s+commons\\s+open\\s+database)\\s+licen[cs]e\\b`
+  + `|\\bsil\\s+open\\s+font\\s+licen[cs]e\\b${VERSION}|\\bofl(?:-\\d\\.\\d)?\\b`
   + `|\\b(?:llama|gemma)[\\s-]*[\\d.]*\\s+(?:community\\s+)?(?:licen[cs]e|terms)\\b`
   + `|\\bcopyleft\\b|\\bviral(?=[^.;]{0,20}licen)|\\breciprocal(?=\\s*(?:,|-?licen|(?:or|and|terms)\\b))`, "gi");
 
@@ -237,9 +239,9 @@ const END = "\\s*(?:[.;:,)!]|$)";
 const PLAIN_END_RE = new RegExp(`^${LICENSED_THING}(?:\\s+(?:(?:is|are|was|were)\\s+)?(?:found|present|detected|used|shipped|bundled|included|listed)|\\s+ships?|\\s+(?:apply|applies|exists?))?${PLACE_IN}${END}`, "i");
 const PART = "(?:dependenc(?:y|ies)|packages?|librar(?:y|ies)|components?|modules?|files?|parts?|assets?|licen[cs]es)";
 const NONE_BEFORE_RE = new RegExp(
-  "(?:\\b(?:no|zero|not(?:\\s+an?)?)\\s+|\\bnon-)$"
-  + `|\\b(?:(?:no|zero)\\s+(?:[\\w-]+\\s+)?${PART}|none(?:\\s+of\\s+(?:(?:the|our|its|these|those)\\s+)?(?:(?:[\\w-]+\\s+)?${PART}|them))?|nothing)\\s+(?:is|are|uses?|carry|carries|has|have|contains?|depends?\\s+on|falls?\\s+under)\\s+(?:licen[cs]ed\\s+)?(?:under\\s+)?(?:(?:any|an?)\\s+)?$`
-  + "|\\b(?:is|are|do|does|did)(?:\\s+not|n't)\\s+(?:(?:contain|include|use|carry|have|bundle|ship|link|depend\\s+on|licen[cs]ed\\s+under|under)\\s+)?(?:(?:any|an?)\\s+)?$", "i");
+  "(?:\\b(?:no|zero|neither|not(?:\\s+an?)?)\\s+|\\bnon-)$"
+  + `|\\b(?:(?:no|zero)\\s+(?:[\\w-]+\\s+)?${PART}|none(?:\\s+of\\s+(?:(?:the|our|its|these|those)\\s+)?(?:(?:[\\w-]+\\s+)?${PART}|them))?|nothing${PLACE_IN})\\s+(?:is|are|uses?|carry|carries|has|have|contains?|depends?\\s+on|falls?\\s+under)\\s+(?:licen[cs]ed\\s+)?(?:under\\s+)?(?:(?:any|an?)\\s+)?$`
+  + "|\\b(?:is|are|do|does|did)(?:\\s+not|n't)\\s+(?:(?:contain|find|include|use|carry|have|bundle|ship|link|depend\\s+on|licen[cs]ed\\s+under|under)\\s+)?(?:(?:any|an?)\\s+)?$", "i");
 const WITHOUT_BEFORE_RE = /^(?!.*(?:\b(?:not|never|cannot|no|nothing|none)\b|n't\b)).*\b(?:without|free\s+(?:of|from)|rather\s+than)\s+(?:(?:any|an?)\s+)?$/i;
 const NONE_AFTER_RE = new RegExp(`^${LICENSED_THING}(?:\\s*:\\s*(?:none|0|zero|no)(?:\\s+(?:matches|hits|found|packages|files))?|,?\\s+(?:and|but)\\s+(?:we\\s+)?found\\s+none|\\s+(?:is|are|was|were)(?:\\s+not|n't)\\s+(?:found|present|detected))${PLACE_IN}${END}`, "i");
 const UNSURE_RE = /\b(?:if|whether|unless|until|unclear|unsure|assum\w+|claims?|might|may|should|could|cannot|probably|likely|supposedly|but|except|besides|although|though|however|yet|still|only|apart|does|do)\b|\bnot\s+(?:sure|clear|certain|true)\b/i;
@@ -278,7 +280,7 @@ export function findCopyleft(text, { trainingData = false } = {}) {
     if (!names.length || names.length > 200) { if (names.length) found.push({ license: names[0].trim(), text: sentence.trim().slice(0, 160) }); continue; }
     let next = 0;
     // "GPL, LGPL or AGPL" is judged as one list.
-    for (const list of marked.matchAll(new RegExp(`${LICENSES}(?:\\s*(?:,\\s*(?:and|or|nor)|,|/|and|or|nor)\\s*${LICENSES})*`, "gi"))) {
+    for (const list of marked.matchAll(new RegExp(`${LICENSES}(?:\\s*(?:,\\s*(?:and|or|nor)|,|/|and|or|nor)\\s*(?:(?:any\\s+)?other\\s+)?${LICENSES})*`, "gi"))) {
       const count = list[0].split(LICENSES).length - 1;
       const group = names.slice(next, next += count);
       const before = marked.slice(0, list.index);
