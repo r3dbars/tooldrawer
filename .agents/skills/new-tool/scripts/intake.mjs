@@ -720,13 +720,34 @@ const asset = f => {
   return { file, bytes: conflict || duplicateNames.has(file) ? null : f.size ?? f.lfs?.size ?? null,
     ...(f.lfs?.sha256 && { sha256: f.lfs.sha256 }) };
 };
-const external = siblings.filter(f => SIDECAR.test(f.rfilename)).map(asset);
 const attachedExternal = new Set();
 // A bare sidecar name is relative to its graph. If several graphs have the same
 // name, use a path in the same sentence or leave all plausible matches for review.
+const graphDir = graph => graph.slice(0, graph.lastIndexOf("/") + 1);
+// Only a direct requirement can override the filename convention. A comparison
+// or a nearby graph name does not establish that it loads the other file.
+const requiredBy = new Map();
+function recordTensorRequirement(sentence) {
+  const line = sentence.trim().replace(/[\x60*]/g, "").replace(/\.$/, "");
+  const match = /^for\s+(\S+\.onnx),?\s+the required external tensor file is\s+(\S+)$/i.exec(line)
+    ?? /^(\S+\.onnx)\s+requires (?:the )?external tensor file\s+(\S+)$/i.exec(line);
+  if (!match) return false;
+  const named = match[1].replace(/^\.\//, "");
+  const name = match[2].replace(/^\.\//, "");
+  const targets = seenNames.has(named) ? [named] : named.includes("/") ? [] : siblingNames.filter(file => file.endsWith("/" + named));
+  if (!targets.length) return true; // A declaration for an absent graph cannot name a dependency of this one.
+  if (targets.length > 1) return false; // Keep the usual ambiguous-basename review.
+  const [graph] = targets;
+  if (!/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[\w-]+$/.test(name) || /\.onnx$/i.test(name)) return false;
+  const file = name.includes("/") ? name : graphDir(graph) + name;
+  if (!requiredBy.has(file)) requiredBy.set(file, new Set());
+  requiredBy.get(file).add(graph);
+  return true;
+}
 const mentioned = new Set();
 const unscoped = new Set();
 for (const sentence of (readmeText ?? "").split(/(?<=[.!?;])\s+|\n+/)) {
+  if (recordTensorRequirement(sentence)) continue;
   const paths = (sentence.match(/[\w./-]+/g) ?? []).map(name => name.replace(/^\.\//, "").replace(/\.+$/, ""));
   const graphs = paths.filter(name => /\.onnx$/i.test(name) && seenNames.has(name));
   for (const name of paths.filter(name => SIDECAR.test(name))) {
@@ -736,13 +757,14 @@ for (const sentence of (readmeText ?? "").split(/(?<=[.!?;])\s+|\n+/)) {
     }
     const matches = graphs.filter(graph => graph.split("/").at(-1).replace(/\.onnx$/i, ".onnx") === tensorGraph(name));
     if (!matches.length) unscoped.add(name);
-    for (const graph of matches) mentioned.add(graph.slice(0, graph.lastIndexOf("/") + 1) + name);
+    for (const graph of matches) mentioned.add(graphDir(graph) + name);
   }
 }
+const external = siblings.filter(f => SIDECAR.test(f.rfilename) || requiredBy.has(f.rfilename)).map(asset);
 function incompleteShards(tensors) {
   const sets = new Map();
   for (const { file } of tensors) {
-    const [, index, count] = SIDECAR.exec(file);
+    const [, index, count] = SIDECAR.exec(file) ?? [];
     if (!count) continue;
     const prefix = file.replace(/\d+-of-\d+$/i, "");
     if (!sets.has(prefix)) sets.set(prefix, { count: Number(count), indexes: new Set() });
@@ -755,11 +777,10 @@ function incompleteShards(tensors) {
 const graphs = siblings.filter(f => /\.onnx$/i.test(f.rfilename)).map(f => {
   const graph = asset(f);
   const graphName = graph.file.replace(/\.onnx$/i, ".onnx");
-  const matchesGraph = name => tensorGraph(name) === graphName;
+  const matchesGraph = name => requiredBy.get(name)?.has(graph.file) ?? (tensorGraph(name) === graphName);
   const tensors = external.filter(t => matchesGraph(t.file));
   for (const t of tensors) attachedExternal.add(t.file);
-  const dir = graph.file.slice(0, graph.file.lastIndexOf("/") + 1);
-  const references = new Set([...mentioned, ...[...unscoped].map(name => dir + name)]);
+  const references = new Set([...requiredBy.keys(), ...mentioned, ...[...unscoped].map(name => graphDir(graph.file) + name)]);
   const missing = [...references].filter(name => matchesGraph(name) && !seenNames.has(name));
   if (missing.length) record("missingFiles", "review", "missing_referenced_tensor",
     "Verify external files named in the README but absent from the inventory: " + missing.join(", "), { source: "README.md" });

@@ -1093,3 +1093,34 @@ test("README sidecars resolve next to the graph, including plain .data and ambig
   const other = scan(graphs, "Use v1/model.onnx_data.");
   assert.deepEqual(other.graphs.map(g => g.graphBytes), [null, 128]);
 });
+
+test("an explicit external tensor declaration binds a custom filename only to the selected graph", t => {
+  const { runIntake, codes } = setup(t);
+  const scan = (names, line) => runIntake({ ...leaf, readme: leaf.readme + " " + line,
+    siblings: ["LICENSE", ...names].map(rfilename => ({ rfilename, size: 128 })) })[1];
+  const required = "For model.onnx the required external tensor file is other.onnx_data.";
+  for (const [line, selected, tensor] of [
+    [required, "model.onnx", "other.onnx_data"],
+    ["For `onnx/model.onnx`, the required external tensor file is `other.data`.", "onnx/model.onnx", "onnx/other.data"],
+    ["onnx/model.onnx requires external tensor file ./shared/planes.weights.", "onnx/model.onnx", "shared/planes.weights"],
+  ]) {
+    const graphs = [selected, "other.onnx", "v2/model.onnx"];
+    const missing = scan(graphs, line);
+    assert.equal(missing.status, "review", line);
+    assert.deepEqual(missing.graphs.map(g => g.graphBytes), [null, 128, 128]);
+    const finding = missing.findings.missingFiles.find(f => f.code === "missing_referenced_tensor");
+    assert.ok(finding?.message.includes(tensor), line);
+    const present = scan([...graphs, tensor], line + " " + line);
+    assert.deepEqual(present.graphs.map(g => g.graphBytes), [256, 128, 128]);
+    assert.deepEqual(present.graphs[0].tensors, [{ file: tensor, bytes: 128 }]);
+    assert.deepEqual(codes(present, "missingFiles"), []);
+  }
+  for (const line of ["For model.onnx the optional external tensor file is other.onnx_data.",
+    "For model.onnx the required external tensor file is not other.onnx_data.",
+    "Compare model.onnx with other.onnx_data.", "For legacy.onnx the required external tensor file is other.onnx_data.",
+    "For legacy.onnx the required external tensor file is model.onnx_data."]) {
+    const out = scan(["model.onnx"], line);
+    assert.equal(out.status, "candidate", line);
+    assert.equal(out.graphs[0].graphBytes, 128);
+  }
+});
