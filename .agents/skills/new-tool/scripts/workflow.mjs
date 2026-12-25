@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { isTextScorer } from "./text-score.mjs";
 import { contentKey, fingerprint } from "./evidence.mjs";
 import {
   checkAuditProvenance,
@@ -63,7 +64,8 @@ function pngScorerMode(evidence) {
     "Missing verified two-case evidence",
   );
   const [a, b] = evidence.map((e) => e?.score?.mode);
-  if (a === undefined && b === undefined) return null;
+  // Text and CSV can miss the reference, but repeat downloads must be byte-identical.
+  if (a === b && (a === undefined || isTextScorer(a))) return null;
   assert(a && a === b && PNG_SCORERS.has(a), "Unsupported or mismatched PNG scorer mode");
   return a;
 }
