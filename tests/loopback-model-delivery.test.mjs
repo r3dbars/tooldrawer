@@ -41,7 +41,7 @@ import { buildTargetPlan, manifestWireBytes, wireBytesOf } from "../src/tools/de
 import { DOWNLOAD_SIZE } from "../src/tools/drawers.js";
 import { downloadMB } from "../src/tools/model-storage.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { registerOrigins } from "../.agents/skills/new-tool/scripts/origins.mjs";
+import { readOrigins, registerOrigins } from "../.agents/skills/new-tool/scripts/origins.mjs";
 import cliManifest from "../packages/tooldrawer/src/shared/model-files.json" with { type: "json" };
 import { clearCache, fetchAsset, fetchWithAllowedRedirects, listCache } from "../packages/tooldrawer/src/core/assets.mjs";
 import { expandOriginModels, fetchOriginModel } from "../packages/tooldrawer/src/core/origin-assets.mjs";
@@ -815,7 +815,7 @@ describe("Group E: Generated-tool defaults proof & manifest policy invariants", 
     const inserts = [];
     const creates = new Map();
     const result = registerOrigins({
-      file: manifestPath,
+      origins: readOrigins(manifestPath),
       id: "demo-synth",
       camel: "demoSynth",
       title: "Demo Synth",
