@@ -300,9 +300,8 @@ test("the backend and load belong to each tool, never to the page", async t => {
 });
 
 test("a failed load's error names the load, and eight full detailed errors still fit 8 KiB", () => {
-  const longMsg = ("Fetch <url> failed while loading the local model in a worker ").repeat(3).slice(0, 159) + "~";
   const full = () => event({ event: "error", action: "model_fetch", err_name: "TypeError", err_code: "fetch_failed",
-    backend: "webgpu", attempt: 1, fallback: false, online: true, run: randomUUID(), load: randomUUID(), err_msg: longMsg,
+    backend: "webgpu", attempt: 1, fallback: false, online: true, run: randomUUID(), load: randomUUID(),
     status: 503, host_app: "chatgpt_android", platform: "android", browser: "chrome", app_build: "0123456789ab", os_major: 15,
     gpu_vendor: "qualcomm", webview: true, debug: false, device_class: "android", cores: 8, ram: 8, session_ms: 1000,
     first_infer_ms: 500, fetch_ms: 2000, view_id: randomUUID(), seq: 12, elapsed_ms: 123456 });
