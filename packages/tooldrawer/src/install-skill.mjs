@@ -4,28 +4,41 @@ import { createHash } from "node:crypto";
 import { constants, copyFile, lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { LOCAL_TOOLS } from "./catalog.mjs";
 import { atomicWriteFile, writeOutputFile } from "./core/io.mjs";
 
-const body = `---
+const intro = `---
 name: tooldrawer
-description: Local offline media CLI. Use tooldrawer edit-video to cut filler words and pauses in video. Also vertical video, captions, transcription, voiceovers, speakers, denoising, music removal, video moments, photo background removal to transparent PNG and upscaling.
+description: Local offline media CLI. Use tooldrawer edit-video for filler words and pauses in video. Vertical video, captions, transcription, voiceovers, speakers, denoising, music removal, video moments, photo background removal to transparent PNG and upscaling.
 ---
-Add --offline for cached models, --json for receipts. Verify output.
+--offline uses cached models. --json returns receipts. Verify output.
+Run \`tooldrawer schema <command>\` for options.
 
-    tooldrawer speak "Hello" -o out.wav
-    tooldrawer transcribe in.wav -o in.txt
-    tooldrawer clean-audio in.wav -o clean.wav
+    tooldrawer speak "Hello" -o a.wav
+    tooldrawer reframe-video a.mp4 --size 720 -o tall.mp4
+    tooldrawer add-captions tall.mp4 -o out.mp4
+`;
+// The new-tool scaffold adds one example here per command.
+const examples = `    tooldrawer transcribe a.wav -o a.txt
+    tooldrawer clean-audio a.wav -o clean.wav
     tooldrawer identify-speakers a.wav -o s.json
     tooldrawer remove-music a.mp4 -o v.mp4
     tooldrawer cutout a.jpg -o c.png
     tooldrawer upscale a.jpg -o u.png
     tooldrawer find-moments a.mp4 -q "scene"
     tooldrawer edit-video a.mp4 -o e.mp4
-    tooldrawer reframe-video a.mp4 --size 720 -o tall.mp4
-    tooldrawer add-captions tall.mp4 -o out.mp4
 `;
 const managed = text => text + "<!-- tooldrawer-install " + createHash("sha256").update(text).digest("hex") + " -->\n";
-const content = managed(body);
+
+// Keep the worked handoff and every command name when examples no longer fit.
+// Measure the complete installed file, including the ownership marker.
+export function renderSkill(tools = LOCAL_TOOLS) {
+  const full = managed(intro + examples);
+  const names = tools.map(tool => tool.cliName).filter(name => !intro.includes("    tooldrawer " + name + " "));
+  if (Buffer.byteLength(full) < 1000 && names.every(name => examples.includes("    tooldrawer " + name + " "))) return full;
+  return managed(intro + "\nOther commands\n" + names.join(" ") + "\n");
+}
+const content = renderSkill();
 
 function skillRoot(id) {
   const env = process.env;

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
-import { compositionFor } from "./core/composition.mjs";
+import { aboutTool } from "./cli-list.mjs";
 import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
@@ -599,9 +599,10 @@ const COMMAND_HELP = {
   ].join("\n"),
 
   list: [
-    "Usage: tooldrawer list [--json]",
+    "Usage: tooldrawer list [--query <task> [--limit <n>]] [--json]",
     "",
-    "List all local commands/MCP tools with model, size, and example invocation.",
+    "List local commands and MCP tools with model, size and example invocation.",
+    "Use --query to find matching tools. Run tooldrawer schema <command> for details.",
   ].join("\n"),
 
   schema: [
@@ -654,12 +655,6 @@ const COMMAND_HELP = {
   ].join("\n"),
 };
 
-// What `list` says about a tool. `schema` says the same, then prints its input and output schemas.
-const aboutTool = ({ jsonSchema, ...tool }) => ({
-  ...tool,
-  help: `tooldrawer ${tool.cliName} --help`,
-  composition: compositionFor(tool.cliName) ?? undefined,
-});
 const toolContract = (tool) => ({ ...aboutTool(tool), ...tool.jsonSchema });
 
 function formatHumanList() {
