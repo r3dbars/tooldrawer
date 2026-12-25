@@ -22,7 +22,8 @@ import { step } from "./stage.mjs";
 // v2: the packed form, and nothing whose speaker check failed. v3: times count from the
 // first picture or sound, and nothing seen while the graphics were failing. The version
 // is part of the key, so older entries are never read again and age out.
-export const ANALYZER_VERSION = "reframe-analysis-v3";
+// v4: native speaker matching keeps silence before a delayed audio stream.
+export const ANALYZER_VERSION = "reframe-analysis-v4";
 export const DEFAULT_MAX_ENTRY_BYTES = 16 * 2 ** 20;
 export const DEFAULT_MAX_ENTRIES = 20;
 export const DEFAULT_MAX_TOTAL_BYTES = 64 * 2 ** 20;
