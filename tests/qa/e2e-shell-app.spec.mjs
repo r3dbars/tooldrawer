@@ -77,6 +77,7 @@ test("@e2e @mcp detached resource: Add to AI opens the site's setup section", as
 test("@e2e website: a search with no match keeps every tool listed and ready to open", async ({ page }) => {
   const events = await website(page, "/voice");
   await page.locator("#toolSwitch").click();
+  await expect(page.locator(".dr-item").first()).toBeVisible();
   const listed = await page.locator(".dr-item").count();
   await page.locator("#drawerSearch").fill("qzxvkj plover");
   await expect(page.locator("#drawerList h3")).toHaveText("No clear match for this request.");
