@@ -1,4 +1,5 @@
 // Run from the repo root. Dry by default. See --help.
+import { assertNoRightsHold } from "./rights-hold.mjs";
 import { originEdits, originFiles, originLoader, readOrigins, registerOrigins } from "./origins.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -554,6 +555,7 @@ if (positionals.length !== 7 || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.
     || !Object.hasOwn(TYPES, output) || !["image", "text", "docs", "pdf", "video", "audio", "any"].includes(accepts)
     || !/^[\w .&-]+$/.test(title) || /[\r\n<>$|]/.test(sentence)) throw Error(usage);
 
+assertNoRightsHold(file);
 const intake = JSON.parse(readFileSync(file, "utf8"));
 const { model, status, revision, blocked } = intake;
 if (!["candidate", "review"].includes(status) || blocked.length || !/^[\w.-]+\/[\w.-]+$/.test(model)

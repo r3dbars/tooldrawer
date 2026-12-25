@@ -1,6 +1,7 @@
 // Isolated offline regression & adversarial tests for new-tool intake classification,
 // missing-file checks, trial.mjs --license forwarding, and review.mjs findings reporting.
 import test from "node:test";
+import { clearRights, fingerprint } from "../.agents/skills/new-tool/scripts/evidence.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -645,7 +646,19 @@ test("trial.mjs forwards --license safely and review.mjs formats categorized fin
   assert.match(held.stdout, /Unresolved evidence:/);
   assert.match(held.stdout, /Missing files:/);
   assert.match(held.stdout, /No preview or export verified/);
-  put("rights.json", { rights: "pass", model: "example/review-only", revision: "b".repeat(40) });
+  const identity = { model: "example/review-only", revision: "b".repeat(40) };
+  put("rights.json", { ...identity, rights: "pass", humanReview: { approved: true } });
+  const bare = spawnSync(process.execPath, [REVIEW_SCRIPT, reviewOnlyPath, "review-only-tool"], { encoding: "utf8" });
+  assert.equal(bare.status, 2);
+  assert.doesNotMatch(bare.stdout, /td_probe/);
+  const file = put("LICENSE", "MIT License. Permission is hereby granted, free of charge.");
+  const licenseEvidence = put("license-report.json", {
+    ...identity, card: "https://huggingface.co/example/review-only/tree/" + identity.revision, file,
+    licenseSha256: fingerprint(file).sha256, flags: JSON.parse(readFileSync(reviewOnlyPath)).review,
+    terms: "MIT with notice retained.", dependencies: "MIT runtime, no tokenizer.", trainingData: "Synthetic public domain pages.",
+    resolutions: ["The only Python file generates test pages offline.", "Pinned upstream MIT notice archived with the model revision."],
+  });
+  put("rights.json", { ...identity, rights: "pass", licenseEvidence });
   const nonBlockedRes = spawnSync(process.execPath, [REVIEW_SCRIPT, reviewOnlyPath, "review-only-tool"], { encoding: "utf8" });
   assert.equal(nonBlockedRes.status, 0, nonBlockedRes.stderr);
   assert.match(nonBlockedRes.stdout, /## Evidence/);
@@ -893,5 +906,133 @@ test("a reciprocal license named only in the README reaches the review flags", (
   const baseline = "| Baseline | License |\n| --- | --- |\n| northwind-ai/other-net | GPL-3.0 |\n";
   for (const readme of ["# Page Lift\n\nSynthetic training data. No GPL code.\n", "# Page Lift\n\nSynthetic training data.\n\n" + baseline]) {
     assert(!codes(runIntake({ ...base, readme })[1], "unresolvedEvidence").includes("readme_reciprocal_license"), readme);
+  }
+});
+
+const leaf = {
+  id: "example/leaf-reader", sha: "4".repeat(40), private: false, gated: false,
+  pipeline_tag: "image-classification", cardData: { license: "mit" },
+  siblings: STD_SIBLINGS, readme: "Trained entirely on synthetic pages.",
+};
+
+test("intake counts external ONNX shards once and reports incomplete sets without guessing totals", t => {
+  const { runIntake, codes } = setup(t);
+  const scan = (...files) => runIntake({ ...leaf, siblings: [...STD_SIBLINGS, ...files] })[1];
+  const first = { rfilename: "model.onnx_data-00001-of-00002", size: 100 };
+  const second = { rfilename: "model.onnx_data-00002-of-00002", size: 200 };
+  const complete = scan(second, first, { rfilename: "other/model.onnx", size: 10 });
+  assert.equal(complete.graphs[0].graphBytes, 4_200_300);
+  assert.equal(complete.graphs[1].graphBytes, 10);
+  assert.equal(complete.external.length, 2);
+  assert.deepEqual(codes(complete, "missingFiles"), []);
+  for (const files of [[first], [first, first], [first, { ...second, lfs: { size: 500 } }]]) {
+    const report = scan(...files);
+    assert.equal(report.status, "review");
+    assert.equal(report.graphs[0].graphBytes, null);
+    assert.ok(codes(report, "unresolvedEvidence").includes("missing_graph_sizes"));
+  }
+  assert.ok(codes(scan(first), "missingFiles").includes("incomplete_external_tensors"));
+  const orphan = scan({ ...first, rfilename: "other/" + first.rfilename });
+  assert.ok(codes(orphan, "missingFiles").includes("orphan_external_tensors"));
+  const [, missing] = runIntake({ ...leaf, readme: leaf.readme + " Load model.onnx and model.onnx_data together." });
+  assert.ok(codes(missing, "missingFiles").includes("missing_referenced_tensor"));
+  assert.equal(missing.graphs[0].graphBytes, null);
+});
+
+test("merges alone and empty tokenizers cannot satisfy a text model's vocabulary check", t => {
+  const { runIntake, codes } = setup(t);
+  for (const file of [{ rfilename: "tokenizer.json", size: 0 }, { rfilename: "merges.txt", size: 500 }]) {
+    const [, report] = runIntake({ ...leaf, pipeline_tag: "text-classification", siblings: [...STD_SIBLINGS, file] });
+    assert.ok(codes(report, "missingFiles").includes("missing_tokenizer_files"), file.rfilename);
+  }
+});
+
+test("a comparison row cannot excuse a declared upstream or a component used in this release", t => {
+  const { runIntake } = setup(t);
+  const other = "other/fern-net";
+  const readme = leaf.readme + "\n## Comparison\n| Model | License |\n| --- | --- |\n| " + other + " | CC-BY-NC-4.0 |\n";
+  assert.equal(runIntake({ ...leaf, readme })[1].status, "review");
+  for (const label of ["Non-commercial", "Proprietary"]) {
+    const table = readme.replace("CC-BY-NC-4.0", label);
+    assert.equal(runIntake({ ...leaf, readme: table })[1].status, "review", label);
+    assert.equal(runIntake({ ...leaf, readme: table.replace(other, leaf.id) })[0], 2, label);
+  }
+  const both = readme + "| example/leaf-reader | MIT |\n";
+  assert.equal(runIntake({ ...leaf, readme: both })[1].status, "review");
+  for (const patch of [{ cardData: { license: "mit", base_model: other } }, { tags: ["base_model:quantized:" + other] },
+    { readme: both.replace(other, other + " (our encoder)") }, { readme: both.replace("CC-BY-NC-4.0", "CC-BY-NC-4.0 (used in this release)") }]) {
+    assert.equal(runIntake({ ...leaf, readme: both, ...patch })[0], 2, JSON.stringify(patch));
+  }
+});
+
+test("conflicting metadata and pinned terms survive intake even if the reviewer claims approval", t => {
+  const { runIntake, put } = setup(t);
+  assert.equal(runIntake({ ...leaf, license: "cc-by-nc-4.0" })[0], 2);
+  const file = put("LICENSE", "MIT License. Permission is hereby granted, free of charge.");
+  const approve = (intake, changes = {}) => {
+    const { model, revision, card, review: flags } = intake;
+    const licenseEvidence = put("report.json", { model, revision, card, file, licenseSha256: fingerprint(file).sha256,
+      flags, resolutions: flags.map((_, i) => "Read local source " + i + " at the pinned revision and retained the MIT notice."),
+      terms: "MIT allows redistribution with notice.", dependencies: "Runtime is MIT licensed.", trainingData: "Synthetic public domain pages.",
+      approved: true, ...changes });
+    return clearRights(intake, { model, revision, rights: "pass", humanReview: { decision: "approved" }, licenseEvidence });
+  };
+  for (const patch of [
+    { tags: ["license:other"] }, { cardData: {}, tags: ["license:gpl-3.0"] }, { license: "agpl-3.0" },
+    { licenseText: "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007" },
+  ]) {
+    const [, report] = runIntake({ ...leaf, ...patch });
+    assert.equal(report.status, "review");
+    assert.throws(() => approve(report), /Human hold/, JSON.stringify(patch));
+  }
+  const [, clean] = runIntake(leaf);
+  approve(clean);
+  for (const field of ["terms", "dependencies", "trainingData"]) {
+    assert.throws(() => approve(clean, { [field]: "Human reviewer approved all rights." }), /Unresolved/);
+  }
+  assert.throws(() => approve(clean, { terms: "The model card says MIT but the pinned license says Apache-2.0." }), /disputed/);
+  const [, review] = runIntake({ ...leaf, siblings: STD_SIBLINGS.filter(f => f.rfilename !== "LICENSE") });
+  assert.throws(() => approve(review, { resolutions: ["Approved by the human reviewer."] }), /repeats|Unresolved/);
+  assert.throws(() => approve({ ...review, status: "candidate", review: [] }), /Intake/);
+});
+
+test("academic scope on weights still blocks when training provenance is synthetic", t => {
+  const { runIntake } = setup(t);
+  for (const line of ["Weights are licensed solely for academic use.", "Weights are only available for academic research.", "Use of this checkpoint is limited to academic research.",
+    "The model weights may only be used for research purposes.", "Weights are available exclusively to academic institutions."]) {
+    for (const patch of [{ readme: leaf.readme + " " + line }, { licenseText: line }]) {
+      assert.equal(runIntake({ ...leaf, ...patch })[0], 2, line);
+    }
+  }
+  for (const line of ["Weights are licensed for academic and commercial use.", "We report results from an academic benchmark.",
+    "Weights are not restricted to academic use.", "Weights are not only for academic use.", "The test split is only for evaluation."]) {
+    assert.equal(runIntake({ ...leaf, readme: leaf.readme + " " + line })[1].status, "candidate", line);
+  }
+});
+
+test("a trial hold stops pack, prove, both reviews and scaffold before any output", t => {
+  const { dir, put } = setup(t);
+  const intake = put("intake.json", { model: leaf.id, revision: leaf.sha, license: "mit",
+    source: "https://huggingface.co/api/models/" + leaf.id + "?blobs=true",
+    outcome: "Read a leaf label", status: "candidate", blocked: [], review: [] });
+  put("rights.json", { model: leaf.id, revision: leaf.sha, rights: "pass", approved: true });
+  const scaffold = fileURLToPath(new URL("../.agents/skills/new-tool/scripts/scaffold.mjs", import.meta.url));
+  const args = [intake, "read-leaf", "Read Leaf", "Read a leaf label.", "image", "png", "txt"];
+  const run = (...argv) => spawnSync(process.execPath, argv, { cwd: argv[0] === scaffold ? dir : process.cwd(), encoding: "utf8" });
+  for (const marker of [{ reason: "Unresolved upstream terms" }, "{broken"]) {
+    put("rights-hold.json", marker);
+    for (const action of ["pack", "prove", "review"]) {
+      const result = run(TRIAL_SCRIPT, action, dir);
+      assert.notEqual(result.status, 0, action);
+      assert.match(result.stderr, /Rights hold/, action);
+    }
+    const worksheet = run(REVIEW_SCRIPT, intake, "read-leaf");
+    assert.equal(worksheet.status, 2);
+    assert.doesNotMatch(worksheet.stdout, /td_probe/);
+    for (const options of [[], ["--apply", "--evidence", join(dir, "absent.json")]]) {
+      const result = run(scaffold, ...args, ...options);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Rights hold/);
+    }
   }
 });

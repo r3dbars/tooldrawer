@@ -1,3 +1,4 @@
+import { assertNoRightsHold } from "./rights-hold.mjs";
 import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
 import { verifyLocal } from "./local-evidence.mjs";
@@ -173,6 +174,7 @@ function main([action, directory, ...args]) {
   assert(typeof source === "string" && source.startsWith(prefix), "Fixture or missing live metadata");
   const [repo, ref] = source.slice(prefix.length).split("?")[0].split("/revision/");
   assert(repo.toLowerCase() === model.toLowerCase() && source === prefix + repo + (ref ? "/revision/" + ref : "") + "?blobs=true");
+  assertNoRightsHold(path("intake.json"));
   const rights = read(path("rights.json"));
   const license = clearRights(intake, rights);
   assert(Array.isArray(rights.pins) && rights.pins.length);

@@ -139,6 +139,9 @@ test("lossless pack binds reviewed pins and fails on digest mismatch", t => {
   assert.match(run("pack").stderr, /failed verification/);
   rights.pins[0].sha256 = fingerprint(file).sha256;
   put("rights.json", rights);
+  const hold = put("rights-hold.json", { reason: "Tokenizer rights unresolved" });
+  assert.match(run("pack").stderr, /Rights hold/);
+  rmSync(hold);
   assert.equal(run("pack").status, 0);
   put("weights", "changed after packing");
   assert.match(run("pack").stderr, /Stale pin/);
