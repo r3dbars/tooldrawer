@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { fingerprint } from "./evidence.mjs";
 import {
   hasCorrectionAsModelProofText,
+  hasMadeUpResultText,
   hasScriptedCorrectionText,
   hasStubInferenceText,
   normalizeText,
@@ -21,7 +22,13 @@ const EDIT_REQUIREMENT_RE =
   /\b(?:manual(?:ly)?\s+(?:edit|correct|rotat|adjust|override|fix|revis|crop|trim|merge|rename)|(?:user|human)\s+(?:edit|correct|adjust|override|fix|revis|reject|rename|merge)|override\b|undo\b|redo\b|re-?save\b|before\s+saving\b|in\s+(?:the\s+)?(?:ui|editor|panel)\b|edit(?:ed|ing)?\s+(?:a\s+|the\s+)?(?:typo|mistake|text|caption|label|speaker|output|export|result)|reject(?:ed|ing)?\s+(?:a\s+|the\s+)?(?:bad|wrong|imperfect|mistake|suggestion|output)|denied\s+save|blocked\s+save|retry\s+save|review\s+exercise|save\s+updated\s+(?:png|jpg|webp|wav|mp4|txt|json|csv|srt|vtt|file|export|output))\b/i;
 
 const FINDING_BAD_VALUE_RE =
-  /\b(?:script(?:ed)?|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|hardcoded|fabricated|playwright|puppeteer)\b/i;
+  /\b(?:script(?:ed)?|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|hard[-_ ]?coded|fabricated|playwright|puppeteer)\b/i;
+
+// Rewording only the small words does not make a second observation. Digits and order count.
+const observationKey = (s) =>
+  (normalize(s).match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter((word) => !/^(?:an?|the|both|two|each|all|every|in|on|of|and|has|have|had|is|are|was|were|there|that|this|these|those)$/.test(word))
+    .join(" ");
 
 function canonPath(p) {
   if (typeof p !== "string" || !p) return p;
@@ -74,6 +81,7 @@ export function hasBadFindingProvenance(f, { isEditReq = false, usesRawExport = 
   const obs = f?.observation;
   return (
     hasStubInferenceText(obs) ||
+    ((!isEditReq || usesRawExport) && hasMadeUpResultText(obs)) ||
     hasScriptedCorrectionText(obs) ||
     hasCorrectionAsModelProofText(obs)
   );
@@ -106,7 +114,8 @@ export function assess(brief, findings, evidence, options = {}) {
     if (results.length === 1 && f.status === "pass") {
       const normObs = meaningful(f.observation) ? normalize(f.observation) : "";
       const isEditReq = isEditRequirement(r);
-      const isDuplicateObs = Boolean(normObs) && seenObservations.has(normObs);
+      const obsKey = observationKey(normObs) || normObs;
+      const isDuplicateObs = Boolean(normObs) && seenObservations.has(obsKey);
       const repeatsPrompt = Boolean(normObs) && [r.check, r.instruction].some((s) => normalize(s) === normObs);
       const validFiles =
         Array.isArray(f.files) &&
@@ -141,7 +150,7 @@ export function assess(brief, findings, evidence, options = {}) {
             inspected.set(file.path, file.sha256);
           }
         }
-        seenObservations.add(normObs);
+        seenObservations.add(obsKey);
         status = "pass";
       }
     }

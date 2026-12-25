@@ -28,7 +28,7 @@ const BASELINE_COMPARE_PREFIX_RE =
   /(?:\b(?:vs\.?|versus|unlike|beat(?:s|ing)?|outperform(?:s|ed|ing)?|over|against|than|baseline|model-off|modeloff|disabled|compared\s+(?:to|with))\b)[^.!?\n;]{0,44}$/i;
 
 export const STUB_INFERENCE_TEXT_RE =
-  /\b(?:(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|placeholder)\s+(?:inference|adapter|model|worker|engine|runner|weights|execution|outputs?|results?)|synthetic\s+(?:inference|adapter|model|worker|engine|runner|weights|execution)|simulated\s+(?:inference|adapter|panel\s+adapter|model|cpu|worker|engine|runner|weights|execution|outputs?)|without\s+(?:loading|running)\s+(?:the\s+)?(?:real\s+)?(?:model|weights|inference)|no\s+(?:real\s+)?model\s+(?:was\s+)?(?:loaded|executed|run|invoked)|hardcoded\s+(?:outputs?|results?|inference|predictions?|labels?|responses?|bytes)|rule[- ]based\s+(?:stub|adapter|inference|fallback))\b/i;
+  /\b(?:(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|placeholder)\s+(?:inference|adapter|model|worker|engine|runner|weights|execution|outputs?|results?)|synthetic\s+(?:inference|adapter|model|worker|engine|runner|weights|execution)|simulated\s+(?:inference|adapter|panel\s+adapter|model|cpu|worker|engine|runner|weights|execution|outputs?)|without\s+(?:loading|running)\s+(?:the\s+)?(?:real\s+)?(?:model|weights|inference)|no\s+(?:real\s+)?model\s+(?:was\s+)?(?:loaded|executed|run|invoked)|hard[-\s]?coded\s+(?:(?:test|sample|expected|exported|saved|fixed|final)\s+)?(?:outputs?|results?|inference|predictions?|labels?|responses?|bytes)|rule[- ]based\s+(?:stub|adapter|inference|fallback))\b/i;
 
 export const SCRIPTED_CORRECTION_TEXT_RE =
   /\bpage\.evaluate\s*\(|\b(?:scripted\s+(?:correction|edit|fix|override|patch|replacement|rewrite|save)|programmatic(?:ally)?\s+(?:correct(?:ed|ion)?|edit(?:ed)?|patch(?:ed)?|overwr(?:ite|ote)|replac(?:ed|ement)|mutat(?:ed|ion)|modif(?:ied|y))|automated\s+(?:correction|edit|fix|patch|override)|auto[- ]?correct(?:ed|ion)\s+(?:by|via|with)\s+(?:a\s+)?(?:script|playwright|puppeteer|test|harness)|(?:playwright|puppeteer)\s+(?:edit|correction|fix|fill|evaluate|patch(?:ed)?|replac(?:ed)?|overwr(?:ote|ite)|scripted\s+(?:edit|correction|fix))|headless\s+(?:edit|correction|script)|dom\s+(?:mutation|injection|override|patch)|(?:corrected|edited|patched|fixed|replaced|overwritten)\s+(?:by|via|in|with)\s+(?:a\s+)?(?:test\s+)?script|copied\s+(?:expected|reference|corrected|target)\s+(?:bytes|files?|outputs?|fixtures?)|overwr(?:ote|ite)\s+(?:the\s+)?(?:saved|exported|output)\s+file|canned\s+(?:correction|edit|output)|pre[- ]?written\s+(?:correction|edit))\b/i;
@@ -42,10 +42,10 @@ const CORRECTION_CREDITED_RE =
   /\b(?:planted|seeded|corrected|hand[- ]?(?:edited|corrected|fixed)|(?:manual(?:ly)?|scripted)\s+(?:edit(?:ed)?|correct(?:ed|ion)|fix(?:ed)?))\b(?:(?!\b(?:not|never|no|without|cannot|raw|separate(?:ly)?)\b|n't\b)[^.!?;\n]){0,80}?\b(?:used|credited|counted|counts?|cited|treated|taken|serves?|served|presented|offered|recorded|accepted|stands?)\s+(?:as|for|towards?)\s+(?:[\w-]+\s+){0,3}?(?:(?:model|inference|accuracy|recognition)(?:[\s-]+(?:quality|accuracy|output|inference))?[\s-]+(?:proof|evidence|verification|validation)|(?:proof|evidence|verification|validation)\s+(?:of|for|that)\s+(?:the\s+)?(?:raw\s+)?(?:model|inference|accuracy)|model\s+(?:quality|accuracy))\b|\b(?:used|credited|counted|cited|treated)\s+(?:the\s+|an?\s+|our\s+)?(?:planted|seeded|corrected|(?:hand|manually)[- ]?(?:edited|corrected))\s+[\w-]+\s+(?:as|towards?)\s+(?:[\w-]+\s+){0,2}?model(?:\s+(?:quality|accuracy))?\s+(?:proof|evidence)\b/i;
 
 const WORKFLOW_BAD_VALUE_RE =
-  /\b(?:script(?:ed)?|automat(?:ed|ion)|programmatic(?:ally)?|playwright|puppeteer|headless|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|synthetic[-_ ]?(?:inference|edit|correction)|hardcoded|eval(?:uate)?|dom[-_ ]?inject(?:ed|ion)?|file[-_ ]?copy|canned|noop|no[-_ ]?op|rule[-_ ]?based|lookup)\b/i;
+  /\b(?:script(?:ed)?|automat(?:ed|ion)|programmatic(?:ally)?|playwright|puppeteer|headless|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|synthetic[-_ ]?(?:inference|edit|correction)|hard[-_ ]?coded|eval(?:uate)?|dom[-_ ]?inject(?:ed|ion)?|file[-_ ]?copy|canned|noop|no[-_ ]?op|rule[-_ ]?based|lookup)\b/i;
 
 const CPU_ENUM_BAD_RE =
-  /\b(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|placeholder|simulat(?:ed|ion)|hardcoded|noop|no[-_ ]?op|rule[-_ ]?based|script(?:ed)?|canned|file[-_ ]?copy|bypass(?:ed)?|synthetic[-_ ]?inference|dry[-_ ]?run)\b/i;
+  /\b(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|placeholder|simulat(?:ed|ion)|hard[-_ ]?coded|noop|no[-_ ]?op|rule[-_ ]?based|script(?:ed)?|canned|file[-_ ]?copy|bypass(?:ed)?|synthetic[-_ ]?inference|dry[-_ ]?run)\b/i;
 
 const AUDIT_BAD_VALUE_RE =
   /\b(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|fabricated|script(?:ed)?|canned|placeholder|simulat(?:ed|ion))\b/i;
@@ -85,6 +85,22 @@ export function hasStubInferenceText(text) {
 
 export function hasScriptedCorrectionText(text) {
   return matchesUnnegated(text, SCRIPTED_CORRECTION_TEXT_RE);
+}
+
+const RESULT_NOUN = "(?:results?|outputs?|exports?|predictions?|answers?|responses?|(?:exported|saved|output)\\s+(?:files?|pages?|images?|values?))";
+const MADE_UP = "(?:hard[-\\s]?coded|planted|faked|fabricated|canned|pre-?filled)";
+// "The exported result was planted by the test." A planted mistake is a different, allowed thing.
+const MADE_UP_RESULT_RE = new RegExp(
+  `\\b${RESULT_NOUN}(?:\\s+(?:in|on|for|from)\\s+(?:[\\w-]+\\s+){1,4}?|\\s+)(?:was|were|is|are|had\\s+been|has\\s+been|have\\s+been)\\s+(?:(?:simply|just|actually|\\w+ly)\\s+)?${MADE_UP}\\b`
+  + `|\\b(?:planted|faked|fabricated)\\s+(?:(?:the|an?|both|each|every|all)\\s+)?(?:(?:expected|exported|saved|correct|final)\\s+)?${RESULT_NOUN}\\b(?!\\s+(?:errors?|mistakes?|typos?|defects?))`, "gi");
+
+/** An observation that says the result itself was put there rather than produced. */
+export function hasMadeUpResultText(text) {
+  const str = String(text ?? "");
+  return [...str.matchAll(MADE_UP_RESULT_RE)].some((m) => {
+    const clause = str.slice(0, m.index).split(/[.!?\n;:,]|\b(?:but|and|so)\b/i).at(-1) ?? "";
+    return !/\b(?:no|not|none|never|neither|without|nothing|model-off|baseline|disabled)\b|n't\b/i.test(clause);
+  });
 }
 
 export function hasCorrectionAsModelProofText(text) {

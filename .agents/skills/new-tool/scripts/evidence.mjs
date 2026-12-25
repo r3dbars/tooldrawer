@@ -5,7 +5,7 @@ import { openSync, readSync, closeSync, readFileSync, statSync, realpathSync } f
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isAbsolute } from "node:path";
-import { findAdmittedRestrictions, repeatsFlag, resolutionKey } from "./rights-text.mjs";
+import { findAdmittedRestrictions, findCopyleft, repeatsFlag, resolutionKey } from "./rights-text.mjs";
 
 export function fingerprint(path) {
   assert(isAbsolute(path), "Use absolute evidence paths");
@@ -48,6 +48,13 @@ export function clearRights(intake, rights) {
     ["trainingData", license.trainingData], ...license.resolutions.map((text, i) => [`resolution ${i + 1}`, text])]) {
     const [hit] = findAdmittedRestrictions(text, { trainingData: name === "trainingData" });
     assert(!hit, hit && `Rights cannot pass: ${name} records ${hit.label} ("${hit.text}")`);
+  }
+  const [copyleft] = [license.terms, license.dependencies].flatMap(findCopyleft);
+  if (copyleft) {
+    const review = license.copyleftReview;
+    assert(review?.decision === "approved" && [review.reviewer, review.basis].every(text => typeof text === "string" && text.trim())
+      && review.basis.trim().length >= 40 && !/\b(pending|unknown|todo|unresolved)\b/i.test(review.reviewer + " " + review.basis),
+    `Needs human review: ${copyleft.license} ("${copyleft.text}"). A person must check distribution compatibility and record copyleftReview`);
   }
   return license;
 }

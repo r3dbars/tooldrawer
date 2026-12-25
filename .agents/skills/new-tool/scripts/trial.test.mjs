@@ -10,7 +10,7 @@ import { workflowReview } from "./workflow.mjs";
 import { assess } from "./requirements.mjs";
 import { clearRights, contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
 import { batchExport, localRequest, verifyLocal } from "./local-evidence.mjs";
-import { findAdmittedRestrictions } from "./rights-text.mjs";
+import { findAdmittedRestrictions, findCopyleft } from "./rights-text.mjs";
 import { inspect } from "./trial.mjs";
 
 function setup(t) {
@@ -345,6 +345,24 @@ test("rights cannot pass on a report that repeats its flags or admits a restrict
     resolutions: [good[0], "The CC BY-NC row belongs only to an older version. The pinned one is MIT."] });
 });
 
+test("a shipped copyleft license waits for a recorded human review", t => {
+  const { put } = setup(t);
+  const model = "example/model", revision = "a".repeat(40);
+  const clear = changes => clearRights({ model, revision, status: "candidate", blocked: [], review: [] }, {
+    model, revision, rights: "pass", licenseEvidence: put("lic.json", { ...licenseReport(put, model, revision), flags: [], resolutions: [], ...changes }) });
+  const dependencies = "Links a decoder licensed under AGPL-3.0 inside the shipped bundle.";
+  assert.throws(() => clear({ dependencies }), /Needs human review: AGPL-3.0/);
+  const copyleftReview = { decision: "approved", reviewer: "Project owner", basis: "Decoder ships as a separate module with its source linked from the licenses page." };
+  clear({ dependencies, copyleftReview });
+  for (const change of [{ decision: "pending" }, { reviewer: "" }, { basis: "Fine." }, { basis: copyleftReview.basis + " Notice text is pending." }]) {
+    assert.throws(() => clear({ dependencies, copyleftReview: { ...copyleftReview, ...change } }), /Needs human review/);
+  }
+  // A review never excuses a noncommercial term.
+  assert.throws(() => clear({ dependencies: dependencies + " Fonts are CC BY-NC.", copyleftReview }), /noncommercial/);
+  for (const text of ["Runtime is MIT, with no GPL code.", "The GPL-3.0 demo package was removed and is not shipped."]) assert.deepEqual(findCopyleft(text), [], text);
+  for (const text of ["Decoder is LGPLv2.1.", "Icons are CC BY-SA 4.0.", "GNU General Public License applies to the codec."]) assert.equal(findCopyleft(text).length, 1, text);
+});
+
 test("restriction wording is judged clause by clause", () => {
   for (const text of ["Not permitted beyond noncommercial research.", "Code is not restricted, but the weights are research only.",
     "Unlike other models, this one is CC BY-NC.", "Commercial use and resale are not permitted.",
@@ -361,6 +379,18 @@ test("restriction wording is judged clause by clause", () => {
     "MIT license, so noncommercial limits do not apply.", "Licensed for personal, educational and commercial use.",
     "The license does not forbid commercial use."]) {
     assert.deepEqual(findAdmittedRestrictions(text), [], text);
+  }
+  for (const text of ["The non-commercial demo dependency was removed and is not shipped.",
+    "We removed the noncommercial example package, and it is not bundled with the app.", "The proprietary demo SDK was removed from the build and is no longer included."]) {
+    assert.deepEqual(findAdmittedRestrictions(text), [], text);
+    assert(findAdmittedRestrictions(text, { trainingData: true }).length, "training data: " + text);
+  }
+  for (const text of ["The non-commercial demo dependency was removed.", "The non-commercial demo dependency is not shipped yet.",
+    "The non-commercial demo dependency will be removed and is not shipped.", "It is unclear whether the non-commercial demo dependency was removed and is not shipped.",
+    "The non-commercial demo dependency was removed and is not shipped, except on desktop.", "The non-commercial decoder is shipped in the bundle.",
+    "The non-commercial demo dependency was removed and is not shipped. It was added back for video.",
+    "The non-commercial model weights were removed and are not shipped."]) {
+    assert(findAdmittedRestrictions(text).length, text);
   }
   // Another version's terms do not excuse the data behind this one.
   assert(findAdmittedRestrictions("Other versions use a CC BY-NC corpus.", { trainingData: true }).length);

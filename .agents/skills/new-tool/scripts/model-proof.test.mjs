@@ -17,6 +17,7 @@ import { inspect } from "./trial.mjs";
 import { workflowReview } from "./workflow.mjs";
 import {
   hasCorrectionAsModelProofText,
+  hasMadeUpResultText,
   comparePngPixels,
   decodePngRgba,
   hasScriptedCorrectionText,
@@ -831,4 +832,23 @@ test("a planted or corrected example cannot be credited as model proof in the pa
   for (const text of ["Planted typo, not counted as model quality proof.", "Corrected export used for the save test. Raw output was scored as model evidence.",
     "Corrected export is used for the save test, and the raw file is recorded as model evidence.",
     "Hand-corrected transcript serves as the accuracy benchmark reference.", "Used the model-off file as a baseline."]) assert(!hasCorrectionAsModelProofText(text), text);
+});
+
+test("a result that was hard-coded or planted is not an observation of the tool", () => {
+  for (const spelling of ["hardcoded", "hard-coded", "hard coded"]) assert(hasStubInferenceText(`Both exports use a ${spelling} result.`), spelling);
+  for (const text of ["The exported result was planted by the test, so 0 dark pixels were present.", "Results on page 3 were hard-coded.",
+    "The test planted the expected output before the export."]) assert(hasMadeUpResultText(text), text);
+  for (const text of ["The exported result was not planted.", "None of the exported results were planted.", "Found the planted typo in the output.",
+    "A planted output error was rejected.", "The baseline output was hard-coded to blank, and the export differs.", "The video has hard-coded subtitles.",
+    "Plants in the output were green.", "The adapter has no hard-coded result."]) assert(!hasMadeUpResultText(text) && !hasStubInferenceText(text), text);
+});
+
+test("an observation reworded with small words is still a copy", (t) => {
+  const { put } = makeWork(t, "observations-");
+  const files = ["a.txt", "b.txt"].map((name) => fingerprint(put(name, name)));
+  const names = ["Blank pages stay blank", "Order is kept"];
+  const brief = { original: "Clean my scans.", requirements: names.map((instruction) => ({ instruction, check: `Reopen for ${instruction}`, mandatory: true })) };
+  const statuses = (...texts) => assess(brief, texts.map((observation, i) => ({ instruction: names[i], status: "pass", observation, files })), []).rows.map((r) => r.status);
+  assert.deepEqual(statuses("Both saved pages show 0 dark pixels.", "The two saved pages show 0 dark pixels."), ["pass", "unverified"]);
+  assert.deepEqual(statuses("Page 3 matches the scan.", "Page 4 matches the scan."), ["pass", "pass"]);
 });

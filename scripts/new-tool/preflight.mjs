@@ -628,6 +628,39 @@ function balanced(code, open) {
   return null;
 }
 
+// Bodies of functions and methods, not of if, for or catch blocks.
+function functionBodies(code) {
+  const bodies = [];
+  for (const m of code.matchAll(/(\)|=>)\s*\{/g)) {
+    if (m[1] === ")") {
+      let at = m.index, depth = 0;
+      for (; at >= 0; at--) {
+        if (code[at] === ")") depth++;
+        else if (code[at] === "(" && --depth === 0) break;
+      }
+      if (/\b(?:if|for|while|switch|catch|with|await)\s*$/.test(code.slice(Math.max(0, at - 12), at))) continue;
+    }
+    const body = balanced(code, m.index + m[0].length - 1);
+    if (body !== null) bodies.push(body.trim());
+  }
+  return bodies;
+}
+
+const UNFINISHED_RE = /\b(?:not\s+(?:yet\s+)?(?:been\s+)?(?:implemented|finished|wired(?:\s+up)?)|unimplemented|implementation\s+pending|adapter\s+pending|to\s+be\s+implemented|coming\s+soon|todo)\b/i;
+// The error a body always ends in, or null when it can return or finish.
+function onlyThrows(body) {
+  const last = /(?:^|[;}])\s*throw\b([^;]*);?\s*$/.exec(body);
+  return last !== null && !/\breturn\b/.test(body) ? last[1] : null;
+}
+
+function neverImplemented(code) {
+  if (functionBodies(code).some((body) => UNFINISHED_RE.test(onlyThrows(body) ?? ""))) return true;
+  // Whatever the message says, a file whose every exported function starts by throwing does nothing.
+  const exported = [...code.matchAll(/\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\b[^(]*|const\s+[\w$]+\s*=\s*(?:async\s*)?(?:function\b[^(]*)?)(?=\()/g)]
+    .map((m) => functionBodies(code.slice(m.index))[0]);
+  return exported.length > 0 && exported.every((body) => body !== undefined && /^throw\b/.test(body));
+}
+
 // Worker entry files in the tool's folder, plus the modules there that they import.
 function workerModules(root, id) {
   const folder = join(root, "src/tools", id);
@@ -728,12 +761,12 @@ function checkImplementation(root, id) {
     ...workers,
     ...(adapterRaw === null ? [] : [{ file: adapterRel, code: stripJsComments(adapterRaw) }]),
   ];
-  const pending = live.filter(({ code }) => /Model adapter pending/.test(code)).map(({ file }) => file);
+  const pending = live.filter(({ code }) => /Model adapter pending/.test(code) || neverImplemented(code)).map(({ file }) => file);
   if (pending.length) {
     details.push({
       severity: "blocked",
       file: pending.join(", "),
-      message: 'Still throws "Model adapter pending", so it cannot produce a result.',
+      message: "Only throws an unfinished-adapter error, so it cannot produce a result.",
       fix: "Run the pinned model there and return its real output.",
     });
   }

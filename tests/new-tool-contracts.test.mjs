@@ -227,6 +227,19 @@ test("preflight reads the code: pending adapters, blob locations, name keys and 
     assert.equal(res.status, "blocked");
     assert.equal(res.details[0].file, file);
   }
+  for (const code of [
+    'export async function run() { throw new Error("Not implemented yet"); }', 'export const run = async ({ a } = {}) => { throw new Error("Nope"); };',
+    'async function infer() {\n  throw new ToolError("Inference is not implemented");\n}\nexport async function run(x) { return infer(x); }',
+    'export async function run(x) { await open(x); throw Error("TODO"); }',
+  ]) assert.equal((await check({ [adapterRel]: code })).status, "blocked", code);
+  for (const code of [
+    '// throw new Error("Not implemented yet")\nexport async function run() { return 1; }',
+    'export async function run(x) { if (x.stereo) { throw new Error("Stereo is not implemented"); } return 1; }',
+    'export async function run(x) { if (!x) throw new Error("Not implemented"); await save(x); }',
+    'export async function run(x) { await save(x); if (!x.ok) throw new Error("Not implemented"); }',
+    'export function fail(message) { throw new Error(message); }\nexport async function run() { return 1; }',
+    'const HELP = "Not implemented yet";\nexport async function run() { return HELP; }',
+  ]) assert.equal((await check({ [adapterRel]: code })).status, "pass", code);
   assert.equal((await check({ [adapterRel]: "// Replaced: Model adapter pending.\nexport async function sortNotes() {}\n" })).status, "pass");
   assert.equal((await check({ [adapterRel]: `// TODO(new-tool ${id}): finish\n` })).status, "action_required");
 

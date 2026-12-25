@@ -121,6 +121,25 @@ const OTHER_VARIANT = "(?:other|another|different|sibling|unused|older|earlier)\
 const OTHER_SUBJECT_RE = new RegExp(`^(?!.*\\b(?:unlike|this|these|our|selected|pinned|chosen)\\b).*\\b${OTHER_VARIANT}\\b`, "i");
 const APPLIES_TO_OTHER_RE = new RegExp(`\\b(?:appl(?:y|ies)|refers?|belongs?)\\s+only\\s+to\\s+(?:an?\\s+|the\\s+)?${OTHER_VARIANT}\\b`, "i");
 
+// A restricted component that was taken out and does not ship. Both halves must be stated
+// as fact in one sentence, and nothing may follow that qualifies them.
+const COMPONENT = "(?:dependenc(?:y|ies)|packages?|librar(?:y|ies)|plugins?|modules?|scripts?|demos?|examples?|codecs?|decoders?|encoders?|sdks?)";
+const PLACE = "(?:\\s+(?:in|with|from|to)\\s+(?:(?:the|our|any|this)\\s+)?(?:[\\w-]+\\s+)?(?:app|bundle|package|build|release|tool|product|users?))?";
+const NOT_SHIPPED = `(?:(?:it|they)\\s+)?(?:(?:is|are|was|were)\\s+)?(?:not|never|no\\s+longer|isn't|aren't|wasn't|weren't)\\s+(?:shipped|bundled|distributed|included)${PLACE}\\s*[.;!]?\\s*$`;
+const REMOVED_AFTER_RE = new RegExp(
+  `^(?:\\s+(?!weights?\\b|models?\\b|data)[\\w.-]+){0,2}?\\s+${COMPONENT}\\s+(?:was|were|is|are|has\\s+been|have\\s+been)\\s+(?:(?:fully|completely|entirely)\\s+)?(?:removed|deleted|dropped|uninstalled)${PLACE}(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${NOT_SHIPPED}`, "i");
+const REMOVED_BEFORE_RE = /^\s*(?:we\s+)?(?:removed|deleted|dropped|uninstalled)\s+(?:(?:the|an?|all|every)\s+)?(?:(?!weights?\b|models?\b|data)[\w.-]+\s+){0,2}$/i;
+const REMOVED_THEN_RE = new RegExp(
+  `^(?:\\s+(?!weights?\\b|models?\\b|data)[\\w.-]+){0,2}?\\s+${COMPONENT}${PLACE}(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${NOT_SHIPPED}`, "i");
+const REMOVAL_DOUBT_RE = /\b(?:if|whether|unless|until|once|when|should|must|may|might|could|will|would|claims?|says?|unclear|unsure|assum(?:e|es|ed|ing)|not|never|nobody|plan(?:s|ned)?|supposedly|reportedly)\b/i;
+const REMOVAL_UNDONE_RE = /\bstill\b|\b(?:re-?(?:added|installed|introduced|instated)|restored|added\s+back)\b/i;
+
+function isRemoved(before, clause, after, whole) {
+  if (REMOVAL_UNDONE_RE.test(whole)) return false;
+  return (REMOVED_AFTER_RE.test(after) && !REMOVAL_DOUBT_RE.test(before))
+    || (REMOVED_BEFORE_RE.test(clause) && REMOVED_THEN_RE.test(after) && !REMOVAL_DOUBT_RE.test(before));
+}
+
 const clauseBefore = text => text.split(/[,:;()\u2013\u2014]|\s-\s|\b(?:but|and|however|yet|while|although)\b/i).at(-1) ?? "";
 
 function isDenied(before, clause, after) {
@@ -151,12 +170,36 @@ export function findAdmittedRestrictions(text, { trainingData = false } = {}) {
         const after = sentence.slice(match.index + match[0].length);
         const clause = clauseBefore(before);
         if (isDenied(before, clause, after)) continue;
+        // Training data stays in the weights, so removing a package never excuses it.
+        if (!trainingData && isRemoved(before, clause, after, String(text))) continue;
         if (label === "limited-use terms" && ALSO_COMMERCIAL_RE.test(after)) continue;
         // Another variant's license never excuses the data this model was trained on.
         if (!trainingData && (OTHER_SUBJECT_RE.test(clause) || APPLIES_TO_OTHER_RE.test(after))) continue;
         found.push({ label, text: raw.trim().slice(0, 160) });
         break;
       }
+    }
+  }
+  return found;
+}
+
+// The same family model discovery sends to review (discover-models/scripts/evaluate.mjs).
+const COPYLEFT_RE = /\b(?:[al]?gpl(?:[\s-]*v?\d(?:\.\d)?)?|gnu\s+(?:affero\s+|lesser\s+|library\s+)?general\s+public\s+licen[cs]e|cc[\s_-]?by[\s_-]?sa)\b/gi;
+
+/**
+ * Sentences that name a copyleft license for something not ruled out or removed. This is
+ * not a finding that the license is unusable. It says a person has to decide.
+ */
+export function findCopyleft(text) {
+  const found = [];
+  for (const sentence of String(text ?? "").split(/(?<=[.;!?])\s+|\n+/)) {
+    for (const match of sentence.matchAll(COPYLEFT_RE)) {
+      const before = sentence.slice(0, match.index);
+      const after = sentence.slice(match.index + match[0].length);
+      const clause = clauseBefore(before);
+      if (isDenied(before, clause, after) || isRemoved(before, clause, after, String(text))) continue;
+      found.push({ license: match[0], text: sentence.trim().slice(0, 160) });
+      break;
     }
   }
   return found;
