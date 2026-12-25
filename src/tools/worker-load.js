@@ -2,6 +2,7 @@
 // first value and model stages share the same load ID in both builds.
 import { modelTimer } from "../ui/metrics.js";
 import { markReported } from "../telemetry/reported.js";
+import { classifyError } from "../telemetry/vocab.js";
 import { FIND_MOMENTS_MODEL_LABELS } from "./find-moments/assets.js";
 import { IDENTIFY_SPEAKERS_MODEL_LABELS } from "./identify-speakers/assets.js";
 import { REMOVE_MUSIC_MODEL_LABELS } from "./remove-music/assets.js";
@@ -53,8 +54,10 @@ export function workerLoad(tool, signal) {
     },
     fail(error) {
       if (closed || ready) return false;
-      // Even detailed reports must never include a worker's raw message.
-      const { name, code, status, stage } = error ?? {};
+      // A disconnected fetch may carry only the browser's message. Classify it
+      // locally before stripping that message, even for detailed reports.
+      const { name, status, stage } = error ?? {};
+      const code = stage === "model_fetch" ? classifyError(error) : error?.code;
       timer.fail({ name, code, status }, stages.includes(stage) ? stage : "worker", { tool });
       markReported(error);
       close();

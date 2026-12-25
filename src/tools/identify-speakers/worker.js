@@ -57,8 +57,9 @@ async function startRuntime(base, small = false) {
 
 export function describeSpeakerFailure(error) {
   const err = error && typeof error === "object" ? error : new Error(String(error));
-  const code = err.code || (err.name === "AbortError" ? "aborted" : "inference_failed");
   const stage = err.stage || "run";
+  const fallback = stage === "model_fetch" ? undefined : "inference_failed";
+  const code = err.code || (err.name === "AbortError" ? "aborted" : fallback);
   let message = err.message || "Could not identify speakers in this recording.";
   if (code === "hash_mismatch" || code === "size_mismatch" || code === "truncated") {
     message = "The speaker model download was interrupted or damaged. Choose Retry to try again.";
