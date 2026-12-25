@@ -77,3 +77,11 @@ for (const count of [11, 13, 14, 25]) test(`local discovery with ${count} tools`
     assert.equal(searchLocalTools(tool.mcpName, tools).matches[0].id, tool.id);
   }
 });
+
+test("compact guide keeps long command names and the video handoff", () => {
+  const names = Array.from({ length: 14 }, (_, i) => "restore-video-v" + (12 + i));
+  const guide = renderSkill([...LOCAL_TOOLS.filter(t => original.includes(t.cliName)), ...names.map(cliName => ({ cliName }))]);
+  assert.ok(Buffer.byteLength(guide) < 1000);
+  for (const name of [...original, ...names]) assert.ok(guide.split(/\s+/).includes(name), name);
+  assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
+});

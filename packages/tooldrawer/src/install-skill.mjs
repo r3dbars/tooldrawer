@@ -12,10 +12,10 @@ name: tooldrawer
 description: Local offline media CLI. Use tooldrawer edit-video for filler words and pauses in video. Vertical video, captions, transcription, voiceovers, speakers, denoising, music removal, video moments, photo background removal to transparent PNG and upscaling.
 ---
 --offline uses cached models. --json returns receipts. Verify output.
-Run \`tooldrawer schema <command>\` for options.
+See \`tooldrawer schema <command>\`.
 
     tooldrawer speak "Hello" -o a.wav
-    tooldrawer reframe-video a.mp4 --size 720 -o tall.mp4
+    tooldrawer reframe-video a.mp4 -o tall.mp4
     tooldrawer add-captions tall.mp4 -o out.mp4
 `;
 // The new-tool scaffold adds one example here per command.
