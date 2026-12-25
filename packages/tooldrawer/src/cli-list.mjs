@@ -32,12 +32,12 @@ const descriptions = {
   },
   "edit-video": {
     summary: "Cut fillers and shorten pauses.",
-    inputSummary: "English video. Chrome, or FFmpeg for MP4s up to 5 min.",
+    inputSummary: "English video. Chrome, or FFmpeg with ffprobe up to 5 min and 4,096 px per side.",
     outputSummary: "H.264/AAC MP4 and cut counts.",
   },
   "add-captions": {
     summary: "Burn in timed captions.",
-    inputSummary: "English video up to 30 minutes. FFmpeg or Chrome.",
+    inputSummary: "English video up to 30 minutes. Chrome by default, FFmpeg for previews.",
     outputSummary: "Captioned MP4 and word count.",
   },
   "reframe-video": {
