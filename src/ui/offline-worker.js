@@ -15,6 +15,7 @@
 // The build before stays too, for tabs still open on it and for a release that is
 // taken back. Libraries sit in one bucket for all builds, by versioned address.
 import { isOfflineCode, RUNTIME } from "../tools/offline-code.js";
+import { stillSaved } from "./offline.js";
 
 // scripts/build-html.mjs fills this in: { id, build, libraries, script, pages, files }.
 const BUILD = __OFFLINE_BUILD__;
@@ -88,14 +89,14 @@ async function shells() {
   const found = [];
   for (const name of await caches.keys()) {
     if (!name.startsWith(SHELLS)) continue;
-    const mark = await (await (await caches.open(name)).match(DONE))?.json().catch(() => null);
+    const mark = await (await caches.match(DONE, { cacheName: name }))?.json().catch(() => null);
     if (mark) found.push({ name, ...mark });
   }
   return found.sort((a, b) => b.at - a.at);
 }
 
-async function saveShell() {
-  const cache = await caches.open(SHELL), others = [], pages = new Set(BUILD.pages);
+async function saveShell(cache, code) {
+  const others = [], pages = new Set(BUILD.pages);
   for (const { name } of await shells()) if (name !== SHELL) others.push(await caches.open(name));
   // Task pages somebody opened, such as /lecture-notes, come along to the new build.
   for (const old of others) for (const { url } of await old.keys()) if (PAGE.test(new URL(url).pathname) && !url.endsWith(DONE)) pages.add(new URL(url).pathname);
@@ -112,7 +113,7 @@ async function saveShell() {
     await savePage(cache, path).catch(error => { if (!error.missing || BUILD.pages.includes(path)) throw error; });
   });
   // A video tool's worker changes with the build. Bring the ones in use up to date.
-  const code = await caches.open(CODE), runtime = new Set();
+  const runtime = new Set();
   for (const { url } of await code.keys()) {
     const { pathname } = new URL(url);
     if (new URL(url).origin === origin && RUNTIME.test(pathname)) runtime.add(pathname + "?v=" + (/worker\.js$/.test(pathname) ? BUILD.build : BUILD.libraries));
@@ -141,10 +142,20 @@ async function tidy(installing = false) {
   }
 }
 
-async function keep({ keep: list, page }) {
-  await saveShell();
-  if (typeof page === "string" && PAGE.test(page)) await savePage(await caches.open(SHELL), page).catch(() => {});
-  const code = await caches.open(CODE);
+async function keep({ keep: list, page, model }) {
+  // A late keep after Clear cache must not start a shell. Chrome can reuse
+  // this worker without another install when a tab saves a model again.
+  if (!await caches.match(DONE, { cacheName: SHELL }) && !await stillSaved(model)) return;
+  // Keep both handles across slow fetches. Reopening by name could recreate
+  // a bucket deleted while the network was busy.
+  const [cache, code] = await Promise.all([caches.open(SHELL), caches.open(CODE)]);
+  const restoring = !await cache.match(DONE);
+  if (restoring && !await stillSaved(model)) return;
+  await saveShell(cache, code);
+  // Reusing the registration skips activate too. A tab opened while it was
+  // unregistered still needs a controller before it can go offline.
+  if (restoring) await self.clients.claim();
+  if (typeof page === "string" && PAGE.test(page)) await savePage(cache, page).catch(() => {});
   await each((Array.isArray(list) ? list : []).filter(address => typeof address === "string" && isOfflineCode(address, origin)).slice(0, 200), async address => {
     // Transformers.js keeps its own copy of the runtime and reads that one.
     if (await caches.match(address, { cacheName: "transformers-cache" })) return;
@@ -182,10 +193,18 @@ async function answerFile(request) {
   try { response = await fetch(request); } catch (error) { failed = error; }
   // After a release the site answers an older build's address with 404, or with
   // today's file marked no-store (no-cache for the video runtime).
-  if (response?.ok && !/no-store/i.test(response.headers.get("cache-control") ?? "") && !staleRuntime(request.url, response)) return response;
+  const noStore = response?.ok && /no-store/i.test(response.headers.get("cache-control") ?? "");
+  const stale = response?.ok && staleRuntime(request.url, response);
+  if (response?.ok && !noStore && !stale) return response;
   const copy = await saved(request.url).catch(() => null);
   if (copy) return copy;
   if (failed) throw failed;
+  // A successful response here can still be a different release's executable.
+  // Without the requested version, let the caller handle a missing file.
+  const url = new URL(request.url);
+  if (stale || (noStore && url.origin === origin && FILE.test(url.pathname) && url.searchParams.has("v"))) {
+    return new Response(null, { status: 404 });
+  }
   return response;
 }
 
@@ -193,9 +212,26 @@ async function answerFile(request) {
 let turn = Promise.resolve();
 const inTurn = work => (turn = turn.catch(() => {}).then(work));
 
+// register() exposes the installer only after the script downloads. A page
+// that cleared its model or closed in the meantime cannot start a new copy.
+let confirmInstall;
+const requestedModel = new Promise(resolve => { confirmInstall = resolve; });
+
 self.addEventListener("install", event => event.waitUntil(inTurn(async () => {
+  if (!self.registration.active && self.location.search === "?auto") {
+    const timer = setTimeout(() => confirmInstall(null), 3000);
+    const model = await requestedModel;
+    clearTimeout(timer);
+    if (!await stillSaved(model)) throw Error("Offline save cancelled");
+  }
   await tidy(true);
-  await saveShell();
+  // A legacy tab can revive its registration after Clear cache. Automatic
+  // updates may carry forward a complete shell, never a cleared or partial
+  // one. A fresh registration can still explicitly install without a model.
+  if (!self.registration.active || (await shells()).length) {
+    const [cache, code] = await Promise.all([caches.open(SHELL), caches.open(CODE)]);
+    await saveShell(cache, code);
+  }
   await self.skipWaiting();
 })));
 self.addEventListener("activate", event => event.waitUntil((async () => {
@@ -206,6 +242,7 @@ self.addEventListener("activate", event => event.waitUntil((async () => {
 })()));
 self.addEventListener("message", event => {
   const { data, ports } = event;
+  if (data?.installModel !== undefined) confirmInstall(data.installModel);
   if (data?.keep) event.waitUntil(inTurn(() => keep(data)).catch(() => {}));
   if (data?.forget) event.waitUntil(inTurn(forget).catch(() => {}).then(() => ports[0]?.postMessage(true)));
 });
