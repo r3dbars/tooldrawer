@@ -112,6 +112,27 @@ for (const format of ["srt", "vtt"]) {
     }
   });
 
+  test(`${format} trial clocks reject inverted cues even with matching words`, () => {
+    const ref = "Bring the updated budget numbers";
+    const task = { tool: ["transcribe"], check: { type: "subtitles", format } };
+    const parsed = { toolCalls: [{ server: "tooldrawer-local", name: "transcribe" }] };
+    const captions = end => subtitles([
+      { start: 0, end: 4, text: "Introduction" },
+      { start: 2, end, text: ref },
+    ], format === "vtt");
+    const inverted = captions(1);
+    const check = subtitleCheck(inverted, { format, ref });
+    assert.equal(check.detail.recall, 1);
+    assert.equal(check.passed, false);
+    assert.equal(scoreTask({ task, kind: "can", surface: "local", parsed, check }).success, false);
+    assert.equal(lastCueEnd(inverted), null);
+    assert.equal(timedText(inverted, 4), false);
+    assert.equal(subtitleCheck(captions(2), { format, ref }).passed, true);
+    assert.equal(timedText(captions(2), 4), false, "timed trials require positive duration");
+    assert.equal(subtitleCheck(captions(3), { format, ref }).passed, true);
+    assert.equal(timedText(captions(3), 4), true, "overlapping cues may end in either order");
+  });
+
   test(`${format} trial success requires valid clocks even when all words match`, async t => {
     const work = mkdtempSync(join(tmpdir(), "trial-clocks-"));
     t.after(() => rmSync(work, { recursive: true, force: true }));

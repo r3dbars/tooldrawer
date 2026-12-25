@@ -79,7 +79,7 @@ function cueTimes(text, format) {
     if (lines.slice(i + 1).some(s => /^\s*\d+:\S*\s*-->/.test(s))) return [];
     pattern ??= line[1].includes(",") ? SRT_CLOCK : VTT_CLOCK;
     const start = clock(line[1], pattern), end = clock(line[2], pattern);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) return [];
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
     cues.push({ start, end });
   }
   return cues;
