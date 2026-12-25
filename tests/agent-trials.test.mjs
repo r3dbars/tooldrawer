@@ -541,3 +541,61 @@ test("a picture of the right size but the wrong content fails", async t => {
   writeFileSync(at("out.png"), whole.subarray(0, whole.length >> 1));
   assert.equal((await runCheck(larger, { work: dir, fixtures: dir })).passed, false, "half a file");
 });
+
+test("hosted receipts distinguish an attempted call from opening the right panel", () => {
+  const task = { id: "photo", tool: ["cutout"] };
+  const run = parsed => scoreTask({ task, kind: "can", surface: "hosted", toolIds: TOOL_IDS,
+    parsed: { ...parsed, finalText: "Choose a picture in the panel." } });
+  const server = "tooldrawer", name = "cutout";
+  const requested = { type: "assistant", message: { content: [{ type: "tool_use", id: "a", name: "mcp__tooldrawer__cutout" }] } };
+  const result = (data, id = "a") => ({ type: "user", message: { content: [
+    { type: "tool_result", tool_use_id: id, content: [{ type: "text", text: JSON.stringify(data) }] },
+  ] } });
+  const parsers = [
+    data => parseClaude(jsonl([requested, result(data)])),
+    data => parseCodex(jsonl([{ type: "item.completed", item: { type: "mcp_tool_call", server, tool: name, status: "completed", result: { structured_content: data } } }])),
+    data => parseOpencode(jsonl([{ type: "tool_use", part: { tool: "tooldrawer_cutout", state: { status: "completed", output: JSON.stringify(data) } } }])),
+    data => parseCursor(jsonl([{ type: "tool_call", subtype: "completed", tool_call: { mcpToolCall: { args: { server, name }, result: { success: { structuredContent: data } } } } }])),
+  ];
+  for (const parse of parsers) {
+    assert.equal(run(parse({ tab: "cutout" })).success, true);
+    for (const data of [{ tab: "upscale" }, { status: "not_found" }, { tab: "cutout", ok: false }, { tab: "cutout", isError: true }, {}]) {
+      const r = run(parse(data));
+      assert.deepEqual([r.picked, r.worked, r.completed, r.success], [true, false, false, false], JSON.stringify(data));
+    }
+  }
+  assert.equal(run({ toolCalls: [{ server: "tooldrawer-local", name, args: {} }] }).success, false, "local tools cannot open panels");
+  assert.equal(run(parseClaude(jsonl([requested, result({ tab: "cutout" }, "b")]))).success, false);
+  assert.equal(run(parseClaude(jsonl([requested, result({ tab: "cutout" }), requested]))).success, true, "a missing second receipt doesn't invalidate the first one");
+  const open = args => scoreTask({ task, kind: "can", surface: "hosted", parsed: {
+    toolCalls: [{ server, name: "open_tool", args }], finalText: "Choose a photo in the panel.",
+  } });
+  assert.equal(open({}).picked, false, "an absent ID cannot match an absent mapping");
+  assert.equal(open({ tool_id: " CUTOUT " }).success, true);
+});
+
+test("hosted CLI hand-offs apply the same export limits as local scoring", () => {
+  const task = { id: "stems", tool: ["remove_music"], cli: { tool: "remove_music", check: { type: "stems" } } };
+  const r = scoreTask({ task, kind: "can", surface: "hosted", check: { passed: true },
+    parsed: { shellCommands: ["tooldrawer remove-music clip.wav"], finalText: "Saved the files." } });
+  assert.deepEqual([r.picked, r.worked, r.completed, r.success], [true, true, false, false]);
+  assert.equal(r.detail.cli_check.reason, "no_music_reference");
+});
+
+test("a voice receipt cannot contradict the requested script or omit the whole result", () => {
+  const server = "tooldrawer", name = "read_aloud", args = { text: "Bring a map." };
+  const run = success => {
+    const parsed = parseCursor(jsonl([
+      { type: "tool_call", subtype: "completed", tool_call: { mcpToolCall: { args: { server, name, args }, result: { success } } } },
+      { type: "result", result: "Tap Play in the player." },
+    ]));
+    return scoreTask({ task: { id: "script", tool: [name], args: { text_includes: ["map"] } }, kind: "can", surface: "hosted", parsed });
+  };
+  const valid = { tab: "voice", text: args.text };
+  assert.equal(run({ structuredContent: valid }).success, true);
+  for (const data of [{ ...valid, text: "" }, { ...valid, text: "Use a compass." }, { ...valid, status: "declined" }]) {
+    assert.equal(run({ structuredContent: data }).success, false);
+  }
+  const missing = run({});
+  assert.deepEqual([missing.picked, missing.worked, missing.success], [true, false, false]);
+});

@@ -19,7 +19,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, addShell, authError, baseEnv, headlessCheck, jsonLines, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, addShell, authError, baseEnv, headlessCheck, jsonLines, panelFailed, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp, writeSkillInstructions } from "./isolate.mjs";
 
 export const cli = "cursor";
@@ -61,7 +61,15 @@ function mcpCall(tc) {
   const full = /^mcp_(.+?)_(.+)$/.exec(name);
   if (!server && full) [server, name] = [full[1], full[2]];
   const result = m.result || {};
-  return { server, name, args: a.args || a.arguments || a.input || {}, error: Boolean(result.error || result.rejected || result.isError || result.success?.isError) };
+  const call = { server, name, args: a.args || a.arguments || a.input || {} };
+  // Empty success records a transport success, but provides no panel evidence.
+  const receipt = result.success ?? result;
+  const failed = Boolean(result.error || result.rejected || result.failure || result.isError || result.is_error || receipt.isError);
+  const envelopeOnly = result.success && Object.keys(receipt).length === 0;
+  return {
+    call: { ...call, error: failed || (!envelopeOnly && panelFailed(call, receipt)) },
+    unconfirmed: server === HOSTED_SERVER && envelopeOnly,
+  };
 }
 
 // The error a failed run reported in its result event, if any.
@@ -78,8 +86,9 @@ export function parse(text) {
     if (ev.type === "assistant") for (const c of ev.message?.content || []) if (c.type === "text") texts.push(c.text);
     if (ev.type === "tool_call" && ev.subtype === "completed") {
       const tc = ev.tool_call || {};
-      const call = mcpCall(tc);
-      if (call) out.toolCalls.push(call);
+      const mcp = mcpCall(tc);
+      if (mcp?.unconfirmed) (out.unconfirmedPanels ??= []).push(out.toolCalls.length);
+      if (mcp) out.toolCalls.push(mcp.call);
       const shell = tc.shellToolCall || tc.terminalToolCall, result = shell?.result || {};
       if (shell?.args?.command) addShell(out, shell.args.command, result, result.failure || result.error || result.rejected || result.exitCode || result.success?.exitCode);
     }
