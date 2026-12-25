@@ -141,8 +141,10 @@ export function toEdited(kept, time) {
 export function toSource(kept, time) {
   let before = 0;
   for (const [a, b] of kept) {
-    if (time < before + (b - a)) return a + Math.max(0, time - before);
-    before += b - a;
+    const end = before + (b - a);
+    // Scaling the slider by the total can round a join just below its time.
+    if (end - time > Number.EPSILON * end) return a + Math.max(0, time - before);
+    before = end;
   }
   return kept.at(-1)?.[1] ?? 0;
 }
