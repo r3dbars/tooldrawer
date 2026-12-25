@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { loopTemp } from "./loop-temp.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
 import { loadScores, saveScores, saveFromDist, resolveBaseline, checkBaseline, trend, formatTrend, storeDir,
   canonical, storedCommits, main } from "../scripts/loop/history.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), D = "d".repeat(40);
-const dirs = () => { const root = mkdtempSync(join(tmpdir(), "loop-history-")); return { dist: join(root, "dist"), store: join(root, "store"), root }; };
+const dirs = () => { const root = loopTemp("loop-history-"); return { dist: join(root, "dist"), store: join(root, "store"), root }; };
 const rec = (commit, value, extra = {}) => score({ check: "discovery", metric: "top1_rate", value, unit: "ratio", better: "higher",
   threshold: { op: ">=", value: 0.9 }, at: extra.at || "2026-12-18T10:00:00.000Z", git: { commit, dirty: !!extra.dirty },
   tool: extra.tool ?? null, host: extra.host });
