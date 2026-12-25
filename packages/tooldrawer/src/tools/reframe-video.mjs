@@ -34,6 +34,7 @@ const SCENE_SIDES = ["left", "right", "middle"];
 const START_MS = 60_000;
 // A half-hour video on a slow computer, after a slow first download, still fits.
 const LIMIT_MS = 4 * 60 * 60_000;
+const PLAN_TOLERANCE_SEC = 0.15;
 // The download only copies a finished file from one place on this disk to another.
 const COPY_MS = 10 * 60_000;
 const CLOSE_MS = 5000;
@@ -411,11 +412,15 @@ export async function reframeVideo({
   }
 
   // A matching source hash doesn't tell us whether an older analyzer
-  // counted speech before the picture. Check before planning or copying.
+  // measured the playback span correctly. Check before planning or copying.
   if (cachedAnalysis) {
-    const { missesOpeningAudio } = await import("../video-runtime/reframe-native.js");
+    const { analysisTimingIssue } = await import("../video-runtime/reframe-native.js");
     const duration = cachedAnalysis.duration ?? cachedAnalysis.length ?? cachedAnalysis.shots.at(-1).end;
-    let stale = await missesOpeningAudio(await openAsBlob(absInput), duration);
+    const issue = await analysisTimingIssue(await openAsBlob(absInput), duration,
+      analysisSource === "external" ? PLAN_TOLERANCE_SEC : null);
+    signal?.throwIfAborted();
+    if (issue === "long") throw inputError("The analysis does not match this video.");
+    let stale = issue === "short";
     if (stale) {
       // FFmpeg can round a fractional movie tick to zero or exclude Opus
       // pre-roll. Require a match on its own clock, never a wider tolerance.
@@ -523,7 +528,7 @@ export async function reframeVideo({
     const media = await inspectVideo(absInput, stop.signal);
     const analysis = cachedAnalysis ?? await trackSpeakers(absInput, media.video, options);
     if (analysis.width !== media.video.width || analysis.height !== media.video.height ||
-        Math.abs(analysis.duration - media.video.duration) > 0.15) throw inputError("The analysis does not match this video.");
+        Math.abs(analysis.duration - media.video.duration) > PLAN_TOLERANCE_SEC) throw inputError("The analysis does not match this video.");
     if (!cachedAnalysis && useAnalysisCache && validateAnalysisObject(analysis)) {
       cacheMeta ??= await computeAnalysisKey(absInput, parts.origins);
       await writeCachedAnalysis(cacheMeta.key, encodeCacheEnvelope(analysis, cacheMeta));
