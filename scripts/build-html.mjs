@@ -329,7 +329,7 @@ parentPort.on("message", async (jobs) => {
         : job.options;
       let code = (await minify(job.code, opts)).code;
       if (job.keepSmaller && code.length >= job.code.length) code = job.code;
-      if (job.compact) code = compactChat(code);
+      if (job.compact) code = compactChat(code, job.compact);
       results.push({ id: job.id, code });
     }
     parentPort.postMessage({ ok: true, results });
@@ -726,8 +726,7 @@ async function runBuild({ force = false } = {}) {
     ]);
     const guideRaw = patch(compactMarkup(guideClientRaw), "src/guides-client.js", "__GUIDE_DATA_BASE__", `/static/${guideDataVersion}/guides/`);
 
-    // A final compression pass keeps both self-contained chat resources under
-    // the host payload budget. The website and chat share the same interaction code.
+    // Single quotes in the inline chat code avoid an escape per quote in resources/read.
     // Only shorten private implementation fields of the bundled MCP client.
     // Keep transport events, JSON-RPC fields (especially _meta) and public APIs intact.
     const sdkFields = /^_(?:request[A-Z]|notification[A-Z]|responseHandlers|progressHandlers|timeoutInfo|pendingDebounced|negotiated|instrumentation|supportedProtocol|shouldDrop|outbound|envelopeOutbound|resolve[A-Z]|getRequest|withMiddleware|setupTimeout|resetTimeout|cleanupTimeout|startInbound|startOutbound|sendNotification|isAccepted|operationSession|wrapHandler|middlewareFor|eventSlots|ensureEventSlot|appCapabilities|hostCapabilities|hostContext|registered|initializedSent|assert[A-Z]|everHadListener|toolHandlers|acceptedResult|extensionMiddleware|customSchema|transport$|methods$|appInfo$|hostInfo$|options$|on(?:error|close|cancel|progress|response|request|notification|teardown|calltool|listtools)$)/;
@@ -735,8 +734,9 @@ async function runBuild({ force = false } = {}) {
     const modOpts = { module: true, ecma: 2022, compress: { passes: 2 } };
     const topOpts = { ecma: 2022, toplevel: true, compress: { passes: 2 } };
 
+    const chatOpts = { ...topOpts, format: { quote_style: 1 } };
     const secondaryJobs = [
-      ...(dirChatRaw ? [{ id: "dirChat", code: compactMarkup(dirChatRaw), options: topOpts, sdkRegex, compact: true, weight: dirChatRaw.length * 1.4 }] : []),
+      ...(dirChatRaw ? [{ id: "dirChat", code: compactMarkup(dirChatRaw), options: chatOpts, sdkRegex, compact: { singleQuote: true }, weight: dirChatRaw.length * 1.4 }] : []),
       { id: "tools", code: compactMarkup(entryRaw), options: modOpts, weight: entryRaw.length },
       { id: "guide", code: guideRaw, options: modOpts, keepSmaller: true, weight: guideRaw.length },
       { id: "engine", code: compactMarkup(engineRaw), options: modOpts, keepSmaller: true, weight: engineRaw.length },
@@ -785,7 +785,7 @@ async function runBuild({ force = false } = {}) {
           : job.options;
         let code = (await minify(job.code, opts)).code;
         if (job.keepSmaller && code.length >= job.code.length) code = job.code;
-        if (job.compact) code = compactChat(code);
+        if (job.compact) code = compactChat(code, job.compact);
         outMap.set(job.id, code);
       }
     }
@@ -793,8 +793,8 @@ async function runBuild({ force = false } = {}) {
     // Run critical-path UI_HTML minification + constant interning on the main thread
     // concurrently with all worker batches.
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
-      ...topOpts, mangle: { properties: { regex: sdkFields } },
-    })).code, { minSavings: 1, dataKeys: true });
+      ...chatOpts, mangle: { properties: { regex: sdkFields } },
+    })).code, { minSavings: 1, dataKeys: true, singleQuote: true });
 
     await Promise.all(workerPromises);
 

@@ -1,6 +1,6 @@
 // Intern repeated string constants and dot-access member names in the final
 // inline script: `a.name` becomes `a[$k]` with `$k = "name"`, which reads and
-// calls the same property with the same receiver. Optional chains, private
+// calls the same property with the same receiver. Private
 // fields and serialized worker functions keep their source text. No eval,
 // external scripts or changes to the MCP wire vocabulary.
 import { parse } from "acorn";
@@ -9,6 +9,14 @@ import { Script } from "node:vm";
 const ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_";
 const ID_ALPHA = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const WORD_CHAR = /[\w$]/;
+
+// JSON already escapes controls, lone surrogates and backslashes. Consume each
+// escape as a pair so a backslash before a quote keeps its original meaning.
+function jsLiteral(value, singleQuote) {
+  const json = JSON.stringify(value).replace(/<(?=\/|!--)/g, "\\u003c");
+  if (!singleQuote) return json;
+  return "'" + json.slice(1, -1).replace(/\\.|'/g, m => m === "'" ? "\\'" : m === '\\"' ? '"' : m) + "'";
+}
 
 export function compactChat(source, options = {}) {
   const { minSavings = 6 } = options;
@@ -48,22 +56,26 @@ export function compactChat(source, options = {}) {
       return;
     } else if (options.dataKeys && type === "Property" && parent.type === "ObjectExpression" &&
         node.kind === "init" && !node.method && !node.shorthand && !node.computed &&
-        node.key.type === "Identifier" && node.key.name !== "__proto__" && node.key.name.length > 4) {
+        (node.key.type === "Identifier" || typeof node.key.value === "string")) {
       // Only plain data keys. Methods, destructuring and the special prototype
       // setter keep their original semantics and spelling.
-      const value = node.key.name;
-      let spans = candidates.get(value);
-      if (!spans) candidates.set(value, spans = []);
-      members.add(node.key.start);
-      spans.push(node.key.start, node.key.end);
-    } else if (type === "MemberExpression" && !node.optional && !node.computed &&
+      const value = node.key.name ?? node.key.value;
+      if (value.length > 4 && value !== "__proto__") {
+        let spans = candidates.get(value);
+        if (!spans) candidates.set(value, spans = []);
+        members.add(node.key.start);
+        spans.push(node.key.start, node.key.end);
+      }
+    } else if (type === "MemberExpression" && (!node.optional || options.dataKeys) && !node.computed &&
         node.property.type === "Identifier" &&
         source[node.property.start - 1] === ".") {
       const value = node.property.name;
       let spans = candidates.get(value);
       if (!spans) candidates.set(value, spans = []);
-      members.add(node.property.start - 1);
-      spans.push(node.property.start - 1, node.end);
+      // Leave ?. intact: obj?.name becomes obj?.[key], including calls.
+      const start = node.optional ? node.property.start : node.property.start - 1;
+      members.add(start);
+      spans.push(start, node.end);
     } else if (type === "Literal") {
       if (typeof node.value === "string" &&
           parent.key !== node && parent.source !== node && !parent.directive && parent.type !== "ImportExpression") {
@@ -91,6 +103,20 @@ export function compactChat(source, options = {}) {
   }
   visit(ast, null);
 
+  // Short labels can repeat a complete sentence without its final period.
+  // Share the exact prefix and restore the punctuation at the longer use.
+  const periods = new Set();
+  if (options.singleQuote) {
+    for (const [value, spans] of candidates) {
+      if (value.length < 20 || !value.endsWith(".") || spans.length !== 2 || members.has(spans[0])) continue;
+      const prefix = candidates.get(value.slice(0, -1));
+      if (!prefix) continue;
+      prefix.push(...spans);
+      periods.add(spans[0]);
+      candidates.delete(value);
+    }
+  }
+
   // Rank candidates by net bytes saved descending so shortest IDs go to the
   // highest-impact strings. Count exact token-separator spaces needed on edit.
   const ranked = [];
@@ -98,14 +124,14 @@ export function compactChat(source, options = {}) {
   for (const [value, spans] of candidates) {
     const count = spans.length >> 1;
     if (count < 2) continue;
-    const literal = JSON.stringify(value).replace(/<(?=\/|!--)/g, "\\u003c");
+    const literal = jsLiteral(value, options.singleQuote);
     let rawSaved = 0;
     for (let i = 0; i < spans.length; i += 2) {
       const start = spans[i];
       const end = spans[i + 1];
       const pad = members.has(start) ? 2 : (start > 0 && WORD_CHAR.test(source[start - 1]) ? 1 : 0) +
                   (end < sourceLen && WORD_CHAR.test(source[end]) ? 1 : 0);
-      rawSaved += (end - start) - pad;
+      rawSaved += (end - start) - pad - (periods.has(start) ? 6 : 0);
     }
     const estNet = rawSaved - count * 2 - (literal.length + 4);
     if (estNet >= minSavings) ranked.push({ value, literal, spans, count, rawSaved, estNet });
@@ -163,7 +189,8 @@ export function compactChat(source, options = {}) {
       parts.push("[", id, "]");
     } else {
       if (start > 0 && WORD_CHAR.test(source[start - 1])) parts.push(" ");
-      parts.push(id);
+      if (periods.has(start)) parts.push("(", id, "+'.')");
+      else parts.push(id);
     }
     if (end < sourceLen && WORD_CHAR.test(source[end])) parts.push(" ");
     offset = end;

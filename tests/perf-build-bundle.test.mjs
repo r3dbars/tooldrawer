@@ -15,7 +15,7 @@ import { renderToolsPage } from "../src/worker/tools-page.js";
 import { directoryIds } from "../src/edition.js";
 import { guides, pageData, renderGuide } from "../src/guides.js";
 import { DRAWERS } from "../src/tools/drawers.js";
-import { extractStudioNeeds } from "../scripts/drawer-tools-asset.mjs";
+import { compactChatNeeds, extractStudioNeeds } from "../scripts/drawer-tools-asset.mjs";
 import { withBuildFiles } from "./build-output.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -110,6 +110,50 @@ test("compactChat prioritizes highest-savings strings, protects workers and esca
   const parsed = JSON.parse(runInNewContext(packed));
   assert.equal(runInNewContext("(" + parsed.w1 + ")()"), "very-frequent-shared-token");
   assert.equal(runInNewContext("(" + parsed.w2 + ")()"), "very-frequent-shared-token");
+});
+
+test("single-quoted chat constants survive inline HTML and JSON transport", () => {
+  const pieces = ["'", '"', "\\", "\\\\", "\0", "\r\n", "\u2028", "\u2029", "\ud800", "🧰", "</ScRiPt>", "<!--"];
+  const values = pieces.flatMap(a => pieces.flatMap(b => pieces.map(c => "repeat-this-string-" + a + b + c)));
+  const source = "JSON.stringify(" + JSON.stringify([values, values, values]) + ")";
+  const packed = compactChat(source, { singleQuote: true });
+  assert.match(packed, /^const [\w$]+='repeat-this-string-/);
+  assert.doesNotMatch(packed, /<\/script|<!--/i);
+  assert.equal(runInNewContext(JSON.parse(JSON.stringify(packed))), runInNewContext(source));
+});
+
+test("chat pooling preserves quoted data keys, punctuated text and serialized workers", () => {
+  const label = "Read a short note out loud";
+  const source = [
+    'function worker() { return {"read-a-note": "Read a short note out loud."}; }',
+    'const items = [' + Array(6).fill('{"read-a-note":1, "__proto__":null}').join(",") + '];',
+    'const {"read-a-note": n} = items[0];',
+    'const obj = {n, readValue() { return this.n; }};',
+    'const calls = [' + Array(8).fill('obj?.readValue(), null?.readValue()').join(",") + '];',
+    'JSON.stringify([n, calls, Object.getPrototypeOf(items[0]), worker.toString(),',
+    JSON.stringify(label) + ', ' + JSON.stringify(label + ".") + '.toUpperCase()]);',
+  ].join("\n");
+  const packed = compactChat(source, { dataKeys: true, singleQuote: true });
+  assert.equal(runInNewContext(packed), runInNewContext(source));
+  assert.match(packed, /obj\?\.\[[\w$]+\]\(\)/);
+  assert.equal(packed.split(label).length - 1, 2, "one shared label plus the worker's own copy");
+  assert.equal(packed.split("read-a-note").length - 1, 3, "one key plus worker and destructuring");
+});
+
+test("chat forwards generated drawer calls through their pinned loader and leaves custom handlers alone", async () => {
+  const assets = new Map([["src/tools/demo.js", { b64: "demo-pin", ways: ["run"] }]]);
+  const open = 'async (ctx, files) => (await import("./demo.js")).run(ctx, files)';
+  const custom = 'async (ctx, files) => (await import("./demo.js")).run(ctx, files.slice(1))';
+  const source = 'const needs = { demo: { open: ' + open + ', supported: true }, other: { open: ' + custom + ' } };';
+  assert.equal(compactChatNeeds(source, new Map()), source);
+  const packed = compactChatNeeds(source, assets);
+  assert.ok(packed.includes(custom));
+  const stub = 'const call = (hash, name) => async (...args) => [hash, name, ...args];';
+  const module = packed.replace('"drawer-tools-loader"', JSON.stringify("data:text/javascript,export " + encodeURIComponent(stub)));
+  const { needs } = await import("data:text/javascript," + encodeURIComponent(module + "\nexport { needs };"));
+  const ctx = {}, files = ["example.txt"];
+  assert.equal(needs.demo.supported, true);
+  assert.deepEqual(await needs.demo.open(ctx, files), ["demo-pin", "run", ctx, files]);
 });
 
 test("compactChat handles string literal at offset 0 without undefined boundary bug", () => {
