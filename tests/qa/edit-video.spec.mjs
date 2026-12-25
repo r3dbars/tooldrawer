@@ -404,3 +404,53 @@ test("@edit-video @error a cancelled save keeps the cuts and can be saved again"
   const bytes = await download(page, button("Save video"), SAVED_NAME);
   expect(Math.abs((await inspect(page, bytes, [])).duration - 10.4)).toBeLessThan(0.1);
 });
+
+test("@edit-video @mobile short-screen progress leaves the picker clear and Cancel steady", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  // Hold each real meter state until the page has measured it, even on a slow machine.
+  await page.context().route(RUNTIME, script(`
+    self.onmessage = () => {
+      const steps = new BroadcastChannel("speech-progress");
+      steps.onmessage = ({ data }) => self.postMessage({ message: { type: "progress", ...data } });
+      self.postMessage({ message: { type: "progress", label: "Loading the speech model in your browser", fraction: 0.01 } });
+    };`));
+  await page.goto("/edit-video");
+  const panel = page.locator('[data-panel="edit-video"]');
+  const sample = panel.getByRole("button", { name: "Try a sample" });
+  const cancel = panel.getByRole("button", { name: "Cancel", exact: true });
+  await expect(sample).toBeInViewport({ ratio: 1 });
+  await sample.tap();
+  const meter = panel.locator(".td-meter");
+  await expect(meter).toContainText("Loading the speech model", { timeout: 60_000 });
+  const boxes = [];
+  async function measure() {
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    boxes.push(await cancel.boundingBox());
+    const card = await panel.locator(".activity").boundingBox();
+    const pick = await panel.locator(".pick").boundingBox();
+    expect(pick.y + pick.height).toBeLessThanOrEqual(card.y);
+    expect.soft(await panel.locator(".example").isVisible(), "sample under progress").toBe(false);
+  }
+  await measure();
+  for (const step of [
+    { transfer: { received: 120_000_000, total: 580_000_000 } },
+    { label: "Reading the words", fraction: 0.5 },
+    { label: "Checking for laughter and overlapping voices", fraction: 0.9 },
+  ]) {
+    await page.evaluate(message => {
+      const channel = new BroadcastChannel("speech-progress");
+      channel.postMessage(message);
+      channel.close();
+    }, step);
+    await expect(meter).toContainText(step.label ?? "Downloading model");
+    await measure();
+  }
+  for (const edge of ["x", "y", "width", "height"]) {
+    const values = boxes.map(box => box[edge]);
+    expect.soft(Math.max(...values) - Math.min(...values), edge).toBeLessThanOrEqual(0.5);
+  }
+  await cancel.tap();
+  await expect(cancel).toBeHidden();
+  await expect(sample).toBeVisible();
+  await sample.tap({ trial: true });
+});
