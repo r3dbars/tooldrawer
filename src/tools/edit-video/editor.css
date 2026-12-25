@@ -1,4 +1,23 @@
 /* Edit Video. Only what the shared drawer styles do not already cover. */
+/* The longest speech check wraps to four lines here. Keep the same space
+   above the track and the same Cancel target during the download. */
+@media (max-width: 380px) {
+  .standalone [data-panel="edit-video"] .activity .td-meter {
+    min-height: calc(4lh + 15px);
+    align-content: space-between;
+  }
+  .standalone [data-panel="edit-video"] .activity:has(.model-progress) button {
+    padding: 0 11px;
+    font: 500 13px var(--sans);
+    border-radius: 10px;
+    background: transparent;
+  }
+}
+/* On short screens the sticky card uses the inactive sample's space. */
+@media (max-width: 380px) and (max-height: 640px) {
+  .standalone [data-panel="edit-video"] .intake[inert] .example { visibility: hidden }
+}
+
 .studio .ev {
   --mark: light-dark(#f6d77b, #6e5712);
   --stage: min(calc(var(--panel-height) * .36), 340px);
