@@ -60,8 +60,10 @@ export function mountCards(root, mascot, sound) {
     const c = cell(), box = frame.getBoundingClientRect();
     const top = ((drawn ? 78 : asked.offsetTop + asked.offsetHeight) + 14) / c, end = (cards[drawn].offsetTop - 18) / c, side = paper.w * (innerWidth < 850 ? .04 : .12) || 0; floor = floor ? damp(floor, end, 9, dt) : end;
     paper.size(Math.round(box.width / c), Math.round(box.height / c));
-    drawScene(paper, drawn, { s: states[drawn], t, dt, p: clamp(f - drawn), hit, at, held, tap, say: (name, o) => sound.ui(name, o), area: [side, top, paper.w - 2 * side, Math.max(20, floor - top)] });
-    const h = him.getBoundingClientRect(); paper.fade(top * .8, floor, paper.h * (drawn === 2 ? .02 : .1)); paper.clearing((h.left - box.left + h.width * .46) / c, (h.top - box.top + h.height * .36) / c, h.width * .36 / c); paper.show(smooth(level));
+    // On a wide window the devices and the pages stay to the left of him, so his hair never covers one.
+    const h = him.getBoundingClientRect(), right = innerWidth >= 850 && (drawn === 1 || drawn === 3) ? (h.left - box.left) / c : paper.w - side, left = right < paper.w - side ? side / 2 : side;
+    drawScene(paper, drawn, { s: states[drawn], t, dt, p: clamp(f - drawn), hit, at, held, tap, say: (name, o) => sound.ui(name, o), area: [left, top, right - left, Math.max(20, floor - top)] });
+    paper.fade(top * .8, floor, paper.h * (drawn === 2 ? .02 : .1)); paper.clearing((h.left - box.left + h.width * .46) / c, (h.top - box.top + h.height * .36) / c, h.width * .36 / c); paper.show(smooth(level));
     const b = drawn === now && paper.button; go.classList.toggle('off', !b || level < .9); if (b) label(go, b, c);
     const over = !held && at && under(at); frame.style.cursor = held?.id >= 0 && paper.drags ? 'grabbing' : over ? paper.drags ? 'grab' : 'pointer' : '';
     // He looks at the pointer, or else up at the picture.
