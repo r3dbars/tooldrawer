@@ -16,6 +16,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LOCAL_TOOLS } from "../../../packages/tooldrawer/src/catalog.mjs";
 import { TOOLS_CATALOG } from "../../../src/worker/catalog.js";
 import { currentQaRun, qaRunUrl } from "../../loop/qa-run.mjs";
@@ -108,9 +109,10 @@ export function negativeOutcome(r) {
 // directory. Some commands add an extension to an extensionless destination.
 function differentPath(request, actual, output = false) {
   if (typeof request !== "string" || typeof actual !== "string") return false;
-  const asked = request.trim();
-  if (!isAbsolute(asked) || !isAbsolute(actual) || (output && !extname(asked))) return false;
-  return normalize(asked) !== normalize(actual);
+  if (!isAbsolute(request.trim()) || !isAbsolute(actual)) return false;
+  const asked = normalize(request.trim()), path = normalize(actual);
+  if (output && !extname(asked) && path === asked + extname(path)) return false;
+  return asked !== path;
 }
 
 function wrongFile({ name, args }, data) {
@@ -118,45 +120,71 @@ function wrongFile({ name, args }, data) {
   return (data.tool != null && data.tool !== tool && data.tool !== name) ||
     differentPath(args?.inputPath, data.inputPath) ||
     differentPath(args?.outputPath, data.path, true) || differentPath(args?.outputPath, data.outputPath, true) ||
+    (name === "remove_music" && differentPath(args?.musicOutputPath, data.musicPath, true)) ||
     (name === "find_moments" && typeof args?.query === "string" && data.query != null && data.query !== args.query.trim());
 }
 
-// Hosted voice names accept display names and legacy prefixes. No explicit
-// choice or no echo in an older receipt gives us nothing to contradict.
+// toolReply links the primary export. Find Moments also links extra MP4
+// clips. Decode only identifiable local file labels, never read their targets.
+function primaryLinks(name, result) {
+  const content = result?.content ?? result;
+  if (!Array.isArray(content)) return [];
+  const links = [];
+  for (const block of content) {
+    if (block?.type !== "resource_link" || typeof block.uri !== "string" || !/^file:\/\//i.test(block.uri)) continue;
+    let path;
+    try { path = fileURLToPath(block.uri); } catch { continue; }
+    if (name === "find_moments" && block.mimeType !== "application/json" && extname(path).toLowerCase() !== ".json") continue;
+    links.push({ path, bytes: typeof block.size === "number" ? block.size : undefined });
+  }
+  return links;
+}
+
+const disagree = values => new Set(values.filter(value => value != null)).size > 1;
+const absolute = values => values.filter(value => typeof value === "string" && isAbsolute(value)).map(value => normalize(value));
+
+function conflictingFiles(call, copies) {
+  if (copies.some(data => wrongFile(call, data))) return true;
+  const paths = copies.flatMap(data => [data.path, data.outputPath]);
+  const values = key => copies.map(data => data[key]);
+  if (disagree(absolute(paths)) || disagree(absolute(values("inputPath"))) ||
+      disagree(values("bytes")) || disagree(values("sha256"))) return true;
+  return call.name === "remove_music" && (
+    disagree([call.args?.stem, ...values("stem")]) || disagree(absolute(values("musicPath"))) ||
+    disagree(values("musicBytes")) || disagree(values("musicSha256")));
+}
+
+// Hosted voice names accept display names and legacy prefixes.
 const voiceName = value => value.trim().toLowerCase().replace(/^[ab][fm]_/, "");
 
 // Keep the existing panel evidence requirement. An additional copy can
 // disprove a result, but cannot rescue missing evidence or prove an export.
 export function mcpFailed(call, result, ...envelopes) {
+  return panelFailed(call, result) || contradictsReceipt(call, result, ...envelopes);
+}
+
+export function contradictsReceipt(call, result, ...envelopes) {
   const hosted = call.server === HOSTED_SERVER;
   if (!hosted && call.server !== LOCAL_SERVER && call.server !== "tooldrawer_local") return false;
-  if (panelFailed(call, result) || [result, ...envelopes].some(negativeOutcome)) return true;
+  if ([result, ...envelopes].some(negativeOutcome)) return true;
   // A partial run_batch can report ok:false alongside successful files.
   // Only a single-tool receipt describes one outcome.
   if (!hosted && !LOCAL_NAMES.has(call.name)) return false;
-  const copies = receipts(result);
-  for (const envelope of envelopes) {
-    if (envelope?.structuredContent || envelope?.structured_content || (envelope?.content && envelope.content !== result)) {
-      copies.push(...receipts(envelope));
-    }
-  }
+  const sources = [result, ...envelopes.filter(e =>
+    e?.structuredContent || e?.structured_content || (e?.content && e.content !== result))];
+  const copies = sources.flatMap(receipts);
   if (copies.some(negativeOutcome)) return true;
   if (!hosted) {
-    if (copies.some(data => wrongFile(call, data))) return true;
-    // Echoes of a single saved file cannot disagree about its identity.
-    const paths = copies.flatMap(data => [data.path, data.outputPath]);
-    const inputs = copies.map(data => data.inputPath);
-    const disagree = values => new Set(values.filter(value => value != null)).size > 1;
-    const absolute = values => values.filter(value => typeof value === "string" && isAbsolute(value)).map(value => normalize(value));
-    return disagree(absolute(paths)) || disagree(absolute(inputs)) ||
-      disagree(copies.map(data => data.bytes)) || disagree(copies.map(data => data.sha256));
+    const links = sources.flatMap(source => primaryLinks(call.name, source));
+    return conflictingFiles(call, [...copies, ...links]);
   }
   const expected = expectedPanel(call);
   if (!expected) return false;
-  return copies.some(data => (Object.hasOwn(data, "tab") && data.tab !== expected) ||
-    wrongScript(expected, call.args, data) ||
-    (expected === "voice" && typeof call.args?.voice === "string" && typeof data.voice === "string" &&
-      voiceName(data.voice) !== voiceName(call.args.voice)));
+  if (expected === "voice") {
+    const voices = [call.args?.voice, ...copies.map(data => data.voice)];
+    if (disagree(voices.filter(value => typeof value === "string").map(voiceName))) return true;
+  }
+  return copies.some(data => (Object.hasOwn(data, "tab") && data.tab !== expected) || wrongScript(expected, call.args, data));
 }
 
 // What a shell command's output says about failure: null when nothing does, else { exit, receipts }.
