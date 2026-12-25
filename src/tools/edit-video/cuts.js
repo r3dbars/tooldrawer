@@ -58,7 +58,10 @@ export function precisePieces(events, length, pcm) {
     };
     const boundary = !next ? length : locked(piece) ? piece.end : locked(next) ? next.start : between();
     // Every word keeps a little time of its own, so deleting it always does something.
-    const end = Math.min(length, Math.max(start + 0.01, boundary));
+    let end = Math.min(length, Math.max(start + 0.01, boundary));
+    // A frame can swallow a whole short word, even the last one. Fall back
+    // to its supplied onset when that still leaves room for both pieces.
+    if (next && start < next.start && next.start < end && end >= Math.min(next.end, length)) end = next.start;
     const out = { ...piece, start, end, spokenAt: piece.start };
     if (locked(piece)) {
       out.cutStart = piece.start;
@@ -72,6 +75,10 @@ export function precisePieces(events, length, pcm) {
     return out;
   }).filter(piece => piece.end > piece.start);
 }
+
+// Subtracting two timestamps can round a gap just below its exact length.
+// Allow one rounding error at the scale of the later timestamp.
+const lasts = (from, to, seconds) => to - from + Number.EPSILON * to >= seconds;
 
 // Only subtract explicit deletions. In particular, removing an opening "uh"
 // must not remove the introduction, or a quiet beat between two adjacent cuts.
@@ -95,12 +102,12 @@ export function keptRanges(pieces, length) {
     // actions keep their beat, and long untranscribed stretches survive.
     const selectedMargin = last && last.cut === piece.cut && (last.pause || piece.pause);
     const least = selectedMargin ? 0.55 + 1e-6 : last && (last.spoken || piece.spoken) ? BREATH + 1e-6 : SLIVER;
-    if (from - at >= least || spared && from > at) kept.push([at, from]);
+    if (lasts(at, from, least) || spared && from > at) kept.push([at, from]);
     at = Math.max(at, to);
     spared = false;
     last = piece;
   }
-  if (length - at >= SLIVER || spared && at < length) kept.push([at, length]);
+  if (lasts(at, length, SLIVER) || spared && at < length) kept.push([at, length]);
   return kept;
 }
 
@@ -108,7 +115,7 @@ export function keptRanges(pieces, length) {
 // never overlapping and never empty.
 export function tidyRanges(kept, length) {
   const tidy = [];
-  const real = kept.map(([from, to]) => [Math.max(0, from), Math.min(length, to)]).filter(([from, to]) => to - from >= 0.001);
+  const real = kept.map(([from, to]) => [Math.max(0, from), Math.min(length, to)]).filter(([from, to]) => lasts(from, to, 0.001));
   for (const [from, to] of real.sort((a, b) => a[0] - b[0])) {
     const last = tidy.at(-1);
     if (last && from <= last[1]) last[1] = Math.max(last[1], to);
@@ -117,14 +124,16 @@ export function tidyRanges(kept, length) {
   return tidy;
 }
 
-export const keptLength = kept => kept.reduce((sum, [a, b]) => sum + b - a, 0);
+// Add durations in the same order in all three functions so a join maps
+// exactly to the beginning of the next range in both directions.
+export const keptLength = kept => kept.reduce((sum, [a, b]) => sum + (b - a), 0);
 
 // Source seconds to seconds in the finished video, and back.
 export function toEdited(kept, time) {
   let before = 0;
   for (const [a, b] of kept) {
     if (time < a) break;
-    if (time < b) return before + time - a;
+    if (time < b) return before + (time - a);
     before += b - a;
   }
   return before;
@@ -132,7 +141,7 @@ export function toEdited(kept, time) {
 export function toSource(kept, time) {
   let before = 0;
   for (const [a, b] of kept) {
-    if (time < before + b - a) return a + Math.max(0, time - before);
+    if (time < before + (b - a)) return a + Math.max(0, time - before);
     before += b - a;
   }
   return kept.at(-1)?.[1] ?? 0;
