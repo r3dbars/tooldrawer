@@ -221,6 +221,42 @@ test("scaffold.mjs preflights writability and rolls back atomically on read-only
   assert.equal(existsSync(join(root2, "src/tools/clean-fail.js")), false);
 });
 
+test("--remove takes out only the exact npx row an older scaffold wrote", (t) => {
+  const root = makeRepoCopy(t, "sc-npx-");
+  const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
+  const id = "tag-note";
+  const files = ["src/connectors.js", "packages/tooldrawer/src/shared/connectors.js"].map((file) => join(root, file));
+  const read = () => files.map((file) => readFileSync(file, "utf8"));
+  const clean = read();
+  const { intake, checks } = writeQualificationEvidence(makeExtDir(t, "sc-npx-ev-"), id);
+  const applied = runNode(scaffold, [intake, id, "Tag Note", "Tag a note and save JSON labels.", "text", "txt", "json", "--apply", "--evidence", checks], { cwd: root });
+  assert.equal(applied.status, 0, applied.out);
+  const scaffolded = readFileSync(files[0], "utf8");
+  const put = (row) => { for (const file of files) writeFileSync(file, scaffolded.replace('  upscale: "npx', () => row + '  upscale: "npx')); };
+  const input = "./" + /tooldrawer tag-note (\S+) -o/.exec(readFileSync(join(root, "packages/tooldrawer/src/catalog.mjs"), "utf8"))[1];
+  const generated = `  "tag-note": "npx -y tooldrawer tag-note ${input} -o result.json --json",\n`;
+
+  for (const row of [
+    generated.replace(" --json", " --json --quiet"),
+    generated.replace("result.json", "labels.json"),
+    generated.replace("\n", " // checked by hand\n"),
+    '  "tag-note": \'npx -y tooldrawer tag-note ./mine.txt -o mine.json\',\n',
+    generated + generated.replace(input, "./other.txt"),
+  ]) {
+    put(row);
+    const edited = read();
+    const refused = runNode(scaffold, ["--remove", id], { cwd: root });
+    assert.notEqual(refused.status, 0, row);
+    assert.match(refused.out, /npx command for "tag-note" was added or edited by hand/);
+    assert.deepEqual(read(), edited);
+    assert.ok(existsSync(join(root, "packages/tooldrawer/src/tools/tag-note.mjs")), "nothing else was removed");
+  }
+  put(generated);
+  const removed = runNode(scaffold, ["--remove", id], { cwd: root });
+  assert.equal(removed.status, 0, removed.out);
+  assert.deepEqual(read(), clean);
+});
+
 test("two scaffolded tools come off in either order and leave every file as it was", (t) => {
   const root = makeRepoCopy(t, "sc-two-");
   for (const rel of ["scripts/edit-video-runtime.mjs", "src/tools/model-storage.js"]) cpSync(join(REPO, rel), join(root, rel));

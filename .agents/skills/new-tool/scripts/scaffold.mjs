@@ -434,10 +434,14 @@ function removeScaffold(cwd, id, { dry, force }) {
     ...phaseBEdits({ id, snake, camel, title: meta.title, sentence: meta.sentence, accepts: meta.accepts, inputSpec, output: meta.output, model: meta.model, todo, originsSize: meta.originsSize }),
     ...(meta.originsMb !== null && meta.originsMb !== undefined ? originEdits({ id, camel, title: meta.title, mb: meta.originsMb }) : []),
   ];
-  // Older scaffolds offered the command through npx before npm had it.
+  // Older scaffolds offered the command through npx before npm had it. Take out only the exact
+  // row they wrote. Any other npx row for this tool is someone's work, so stop and leave it.
   const connectors = readMut("src/connectors.js");
-  edited.set(join(cwd, "src/connectors.js"), connectors.split("\n")
-    .filter((line) => !line.startsWith(`  "${id}": "npx -y tooldrawer ${id} ./`)).join("\n"));
+  const npxRow = `  ${q(id)}: "npx -y tooldrawer ${id} ./${inputSpec.sampleFile} -o result.${meta.output} --json",\n`;
+  const withoutNpx = count(connectors, "\n" + npxRow) === 1 ? connectors.replace("\n" + npxRow, () => "\n") : connectors;
+  const examples = withoutNpx.split("export const LOCAL_CLI_EXAMPLES")[1]?.split("\n});")[0] ?? "";
+  if (hasToolReference(examples, id, snake)) handEdited.push(`src/connectors.js (an npx command for "${id}" was added or edited by hand)`);
+  edited.set(join(cwd, "src/connectors.js"), withoutNpx);
   for (const e of [...bEdits].reverse()) revertEdit(e);
   if (handEdited.length) {
     throw Error("Some scaffold edits were modified by hand and cannot be reverted safely:\n  " + handEdited.join("\n  "));
