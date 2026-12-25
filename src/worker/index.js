@@ -71,9 +71,10 @@ function isNativeAssetsBinding(assets) {
 
 // Isolate cached asset bytes by deployment release in Cloudflare Workers (where
 // env.ASSETS is a native Fetcher binding that may be wrapped per request) and by
-// both binding identity and release in local/test environments. Unhashed assets
-// (such as /install.html) stay uncached in local `wrangler dev` so disk edits
-// show up immediately without restarting the dev server.
+// both binding identity and release in local/test environments. Workers-runtime
+// unit tests should use plain object mocks ({ fetch }) or unique RELEASE_SHA
+// values. Unhashed assets (such as /install.html) stay uncached in local
+// `wrangler dev` so disk edits show up immediately without restarting the server.
 function getAssetCacheBucket(env, assets, prodMap, testWeakMap, { create = false, unhashed = false } = {}) {
   if (!assets || typeof assets.fetch !== "function") return null;
   const release = assetReleaseKey(env);
@@ -91,6 +92,15 @@ function getAssetCacheBucket(env, assets, prodMap, testWeakMap, { create = false
     testWeakMap.set(assets, map);
   }
   return { map, prefix: (release || "local") + "\0" };
+}
+
+// Overwriting an existing key at capacity must not evict an unrelated live entry.
+function cacheSet(map, key, value, max = MAX_ORIGINS) {
+  if (map.has(key)) {
+    map.set(key, value);
+    return value;
+  }
+  return boundedSet(map, key, value, max);
 }
 
 function discardBody(response) {
@@ -335,36 +345,54 @@ for (const [assetPath, { version, file, type }] of Object.entries(STATIC_ASSETS 
   });
 }
 
-async function readCachedStaticAsset(env, assets, path, url, isHead) {
+async function readCachedStaticAsset(env, assets, path, url, isHead, optional = false) {
   const bucket = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache);
   const cached = bucket ? bucket.map.get(bucket.prefix + path) : undefined;
   if (cached instanceof Uint8Array) return cached;
   if (isHead) {
-    const headRes = await assets.fetch(new Request(new URL(path, url), { method: "HEAD" }));
-    if (!headRes?.ok) {
-      discardBody(headRes);
-      return null;
+    let headRes;
+    try {
+      headRes = await assets.fetch(new Request(new URL(path, url), { method: "HEAD" }));
+    } catch (err) {
+      if (optional) return null;
+      throw err;
     }
     discardBody(headRes);
-    return headRes;
+    return headRes?.status === 200 ? headRes : null;
   }
-  const res = await assets.fetch(new Request(new URL(path, url), { method: "GET" }));
-  if (!res?.ok) {
+  let res;
+  try {
+    res = await assets.fetch(new Request(new URL(path, url), { method: "GET" }));
+  } catch (err) {
+    if (optional) return null;
+    throw err;
+  }
+  // Internal asset fetches are unconditional and non-Range: refuse partial/empty
+  // 2xx statuses (such as 204/206) so truncated bodies can never be sent as 200
+  // with immutable/public Cache-Control headers.
+  if (res?.status !== 200) {
     discardBody(res);
     return null;
   }
-  if (cached === STATIC_ASSET_TOO_LARGE || res.status !== 200) return res;
+  if (cached === STATIC_ASSET_TOO_LARGE) return res;
   const rawLen = res.headers.get("content-length");
   const len = rawLen !== null && rawLen.trim() !== "" ? Number(rawLen) : NaN;
   if (Number.isFinite(len) && len > STATIC_BYTE_CACHE_MAX) {
     const target = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache, { create: true });
-    if (target) boundedSet(target.map, target.prefix + path, STATIC_ASSET_TOO_LARGE, 32);
+    if (target) cacheSet(target.map, target.prefix + path, STATIC_ASSET_TOO_LARGE, 32);
     return res;
   }
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  let bytes;
+  try {
+    bytes = new Uint8Array(await res.arrayBuffer());
+  } catch (err) {
+    discardBody(res);
+    if (optional) return null;
+    throw err;
+  }
   const target = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache, { create: true });
   if (target) {
-    boundedSet(
+    cacheSet(
       target.map,
       target.prefix + path,
       bytes.byteLength <= STATIC_BYTE_CACHE_MAX ? bytes : STATIC_ASSET_TOO_LARGE,
@@ -382,16 +410,16 @@ async function staticAssetResponse(asset, url, request, env, isHead) {
     return new Response(null, { status: 304, headers: init.plain.headers });
   }
   const assets = env?.ASSETS;
-  if (!assets || typeof assets.fetch !== "function") return new Response("Not Found", CORS_404_INIT);
+  if (!assets || typeof assets.fetch !== "function") return new Response(isHead ? null : "Not Found", CORS_404_INIT);
   // Cloudflare rewrites accept-encoding and keeps the browser's own in cf.
   if (acceptsBrotli(request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"))) {
-    const packed = await readCachedStaticAsset(env, assets, asset.file + ".br", url, isHead);
+    const packed = await readCachedStaticAsset(env, assets, asset.file + ".br", url, isHead, true);
     if (packed instanceof Uint8Array) return new Response(isHead ? null : packed, init.brotli);
-    if (packed?.ok) return new Response(isHead ? null : packed.body, init.brotli);
+    if (packed?.status === 200) return new Response(isHead ? null : packed.body, init.brotli);
   }
-  const file = await readCachedStaticAsset(env, assets, asset.file, url, isHead);
+  const file = await readCachedStaticAsset(env, assets, asset.file, url, isHead, false);
   if (file instanceof Uint8Array) return new Response(isHead ? null : file, init.plain);
-  if (!file?.ok) return new Response("Not Found", CORS_404_INIT);
+  if (file?.status !== 200) return new Response(isHead ? null : "Not Found", CORS_404_INIT);
   return new Response(isHead ? null : file.body, init.plain);
 }
 
@@ -798,7 +826,7 @@ async function route(request, env, ctx, asked) {
             const page = assets && typeof assets.fetch === "function"
               ? await timeUpstream(env, "page", "assets", () => assets.fetch(new Request(new URL("/install.html", request.url)))).catch(() => null)
               : null;
-            if (!page?.ok) {
+            if (page?.status !== 200) {
               discardBody(page);
               return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
             }
@@ -806,13 +834,12 @@ async function route(request, env, ctx, asked) {
             try {
               text = await page.text();
             } catch {
+              discardBody(page);
               return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
             }
             bytes = UTF8_ENCODER.encode(text.replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
-            if (page.status === 200) {
-              const target = getAssetCacheBucket(env, assets, installHtmlProdCache, installHtmlTestCache, { create: true, unhashed: true });
-              if (target) boundedSet(target.map, target.prefix + site, bytes);
-            }
+            const target = getAssetCacheBucket(env, assets, installHtmlProdCache, installHtmlTestCache, { create: true, unhashed: true });
+            if (target) cacheSet(target.map, target.prefix + site, bytes);
           }
           return cachedPage(request, isHead, bytes, await bytesEtag(bytes), INSTALL_HTML_INIT);
         }

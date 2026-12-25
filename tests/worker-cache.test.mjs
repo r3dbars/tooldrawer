@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import { SITE_HTML_SECURITY_HEADERS } from "../src/worker/security-headers.js";
-import { flushUpstreamTiming, noteUpstream, upstreamWaitsPending } from "../src/worker/observability.js";
+import { flushPipelineCounts, flushUpstreamTiming, forward, noteUpstream, pipelineCountsPending, upstreamWaitsPending } from "../src/worker/observability.js";
 
 const workerDir = new URL("../src/worker/", import.meta.url);
 const generatedUrl = new URL("html.generated.js", workerDir);
@@ -97,6 +97,7 @@ function withWorkersRuntime(t, userAgent = "Cloudflare-Workers") {
   });
   t.after(() => {
     if (origDesc) Object.defineProperty(proto, "userAgent", origDesc);
+    else delete proto.userAgent;
   });
 }
 
@@ -219,6 +220,23 @@ test("/install caches HTML per origin, honors ETag/304, Markdown negotiation, se
   }
   const workersDev = await worker.fetch(new Request("https://preview.workers.dev/install"), { ASSETS: assets }, ctx());
   assert.ok((await workersDev.text()).includes('href="https://tooldrawer.app/install"'));
+
+  // Cold HEAD /install fetches once, returns empty body with ETag, and warms the cache for subsequent GET.
+  let coldHeadCalls = 0;
+  const coldHeadAssets = {
+    async fetch() {
+      coldHeadCalls++;
+      return new Response(sampleHtml, { status: 200 });
+    },
+  };
+  const coldInstallHead = await worker.fetch(new Request(ORIGIN + "/install", { method: "HEAD" }), { ASSETS: coldHeadAssets }, ctx());
+  assert.equal(coldInstallHead.status, 200);
+  assert.equal(coldInstallHead.headers.get("etag"), tag);
+  assert.equal(await coldInstallHead.text(), "");
+  const warmAfterHead = await worker.fetch(new Request(ORIGIN + "/install"), { ASSETS: coldHeadAssets }, ctx());
+  assert.equal(warmAfterHead.status, 200);
+  assert.equal(await warmAfterHead.text(), sampleHtml);
+  assert.equal(coldHeadCalls, 1, "cold HEAD warms /install cache");
 });
 
 test("/install failures, non-200 replies, and stream errors never poison cache and cancel unread bodies", async () => {
@@ -238,7 +256,11 @@ test("/install failures, non-200 replies, and stream errors never poison cache a
           },
         }), { status: 200 });
       }
-      if (mode === "206") return new Response("partial", { status: 206 });
+      if (mode === "206") {
+        tracked = makeResponseWithCancelTracker("partial", 206);
+        return tracked.response;
+      }
+      if (mode === "204") return new Response(null, { status: 204 });
       return new Response('<link rel="canonical" href="https://tooldrawer.app/install">ok', { status: 200 });
     },
   };
@@ -250,6 +272,11 @@ test("/install failures, non-200 replies, and stream errors never poison cache a
   assert.equal(r500.headers.get("cache-control"), "no-store");
   assert.equal(tracked.cancelled, true, "500 body stream is cancelled");
 
+  const r500Head = await worker.fetch(new Request(ORIGIN + "/install", { method: "HEAD" }), env, ctx());
+  assert.equal(r500Head.status, 503);
+  assert.equal(r500Head.headers.get("cache-control"), "no-store");
+  assert.equal(await r500Head.text(), "");
+
   mode = "throw";
   const rThrow = await worker.fetch(new Request(ORIGIN + "/install"), env, ctx());
   assert.equal(rThrow.status, 503);
@@ -258,18 +285,24 @@ test("/install failures, non-200 replies, and stream errors never poison cache a
   const rStream = await worker.fetch(new Request(ORIGIN + "/install"), env, ctx());
   assert.equal(rStream.status, 503);
 
-  // A 206 partial response must not be cached as the full page.
+  // Non-200 2xx replies (206 partial / 204 empty) must NOT be returned as cacheable 200 HTML.
   mode = "206";
   const r206 = await worker.fetch(new Request(ORIGIN + "/install"), env, ctx());
-  assert.equal(r206.status, 200);
-  assert.equal(await r206.text(), "partial");
+  assert.equal(r206.status, 503);
+  assert.equal(r206.headers.get("cache-control"), "no-store");
+  assert.equal(tracked.cancelled, true, "206 body stream is cancelled");
+
+  mode = "204";
+  const r204 = await worker.fetch(new Request(ORIGIN + "/install"), env, ctx());
+  assert.equal(r204.status, 503);
+  assert.equal(r204.headers.get("cache-control"), "no-store");
 
   // Once healthy 200 returns, it succeeds and caches.
   mode = "200";
   const rOk = await worker.fetch(new Request(ORIGIN + "/install"), env, ctx());
   assert.equal(rOk.status, 200);
   assert.match(await rOk.text(), /ok$/);
-  assert.equal(points.filter((p) => p.blobs[0] === "server_error").length, 3);
+  assert.equal(points.filter((p) => p.blobs[0] === "server_error").length, 6);
 });
 
 test("static asset cache respects encodings, cf.clientAcceptEncoding, HEAD, large streaming, query variants, and errors", async () => {
@@ -277,20 +310,16 @@ test("static asset cache respects encodings, cf.clientAcceptEncoding, HEAD, larg
   const jsAsset = STATIC_ASSETS[jsRoute];
   const cssRoute = "/tools.css";
   const cssAsset = STATIC_ASSETS[cssRoute];
-  const tourRoute = STATIC_ASSETS["/tour.js"] ? "/tour.js" : cssRoute;
-  const tourAsset = STATIC_ASSETS[tourRoute];
 
   const plainJs = "console.log('tools-plain');";
   const brJs = brotliCompressSync(Buffer.from(plainJs));
   const plainCss = "body{color:black}";
   const brCss = brotliCompressSync(Buffer.from(plainCss));
   const largePlain = "x".repeat(80_000);
-  const largeBr = brotliCompressSync(Buffer.from(largePlain + Math.random().toString().repeat(30000)));
   assert.ok(largePlain.length > 65536);
 
   const calls = [];
   let brAvailable = true;
-  let omitLength = false;
   let cancelledCount = 0;
 
   const assets = {
@@ -300,7 +329,6 @@ test("static asset cache respects encodings, cf.clientAcceptEncoding, HEAD, larg
       if (p === jsAsset.file + ".br") {
         if (!brAvailable) {
           const t = makeResponseWithCancelTracker("no br", 404);
-          t.response.body; // ensure readable
           const origCancel = t.response.body.cancel.bind(t.response.body);
           t.response.body.cancel = () => { cancelledCount++; return origCancel(); };
           return t.response;
@@ -314,12 +342,10 @@ test("static asset cache respects encodings, cf.clientAcceptEncoding, HEAD, larg
         return new Response(brCss, { status: 200, headers: { "content-length": String(brCss.byteLength) } });
       }
       if (p === cssAsset.file) {
-        const headers = omitLength ? {} : { "content-length": String(largePlain.length) };
-        return new Response(req.method === "HEAD" ? null : largePlain, { status: 200, headers });
-      }
-      if (p === tourAsset.file + ".br") {
-        const headers = omitLength ? {} : { "content-length": String(largeBr.byteLength) };
-        return new Response(req.method === "HEAD" ? null : largeBr, { status: 200, headers });
+        return new Response(req.method === "HEAD" ? null : largePlain, {
+          status: 200,
+          headers: { "content-length": String(largePlain.length) },
+        });
       }
       return new Response("Not Found", { status: 404 });
     },
@@ -370,28 +396,37 @@ test("static asset cache respects encodings, cf.clientAcceptEncoding, HEAD, larg
   assert.equal(bare.headers.get("etag"), `"${jsAsset.version}"`);
   assert.equal(brotliDecompressSync(await bare.arrayBuffer()).toString(), plainJs);
 
-  const stale = await worker.fetch(
-    new Request(`${ORIGIN}${jsRoute}?v=old`, { headers: { "accept-encoding": "br", "if-none-match": `"${jsAsset.version}"` } }),
-    env,
-    ctx()
-  );
-  assert.equal(stale.status, 200, "stale query never returns 304");
-  assert.equal(stale.headers.get("cache-control"), "no-store, no-transform");
-  assert.equal(stale.headers.get("etag"), null);
-  assert.equal(brotliDecompressSync(await stale.arrayBuffer()).toString(), plainJs);
+  for (const staleQuery of [`${ORIGIN}${jsRoute}?v=old`, `${ORIGIN}${jsRoute}?v=`]) {
+    const stale = await worker.fetch(
+      new Request(staleQuery, { headers: { "accept-encoding": "br", "if-none-match": `"${jsAsset.version}"` } }),
+      env,
+      ctx()
+    );
+    assert.equal(stale.status, 200, `stale query never returns 304: ${staleQuery}`);
+    assert.equal(stale.headers.get("cache-control"), "no-store, no-transform");
+    assert.equal(stale.headers.get("etag"), null);
+    assert.equal(brotliDecompressSync(await stale.arrayBuffer()).toString(), plainJs);
+  }
 
-  const cond304 = await worker.fetch(
-    new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`, { headers: { "accept-encoding": "br", "if-none-match": `W/"${jsAsset.version}"` } }),
-    env,
-    ctx()
-  );
-  assert.equal(cond304.status, 304);
-  assert.equal(cond304.headers.get("vary"), "Accept-Encoding");
-  assert.equal(cond304.headers.get("etag"), `"${jsAsset.version}"`);
-  assert.equal(await cond304.text(), "");
+  for (const method of ["GET", "HEAD"]) {
+    const cond304 = await worker.fetch(
+      new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`, {
+        method,
+        headers: { "accept-encoding": "br", "if-none-match": `W/"${jsAsset.version}"` },
+      }),
+      env,
+      ctx()
+    );
+    assert.equal(cond304.status, 304, `${method} 304`);
+    assert.equal(cond304.headers.get("vary"), "Accept-Encoding");
+    assert.equal(cond304.headers.get("etag"), `"${jsAsset.version}"`);
+    assert.equal(await cond304.text(), "");
+  }
   assert.equal(calls.length, 2, "query variants and 304 needed zero extra fetches");
 
-  // 4. Large assets (> 64 KB) stay uncached both with and without Content-Length, and HEAD uses HEAD.
+  // 4. Large assets (> 64 KB) stay uncached both with and without Content-Length, HEAD uses HEAD
+  //    (both cold and already marked TOO_LARGE) and cancels any stray body stream, and subsequent
+  //    requests without Content-Length stream without pre-buffering.
   calls.length = 0;
   for (let i = 0; i < 3; i++) {
     const big = await worker.fetch(new Request(`${ORIGIN}${cssRoute}?v=${cssAsset.version}`), env, ctx());
@@ -399,21 +434,201 @@ test("static asset cache respects encodings, cf.clientAcceptEncoding, HEAD, larg
     assert.equal((await big.text()).length, largePlain.length);
   }
   assert.equal(calls.length, 3, "large plain asset with Content-Length is never cached");
-  const bigHead = await worker.fetch(new Request(`${ORIGIN}${cssRoute}?v=${cssAsset.version}`, { method: "HEAD" }), env, ctx());
+  const markedTooLargeHead = await worker.fetch(new Request(`${ORIGIN}${cssRoute}?v=${cssAsset.version}`, { method: "HEAD" }), env, ctx());
+  assert.equal(markedTooLargeHead.status, 200);
+  assert.equal(await markedTooLargeHead.text(), "");
+  assert.equal(calls.at(-1).method, "HEAD", "HEAD on asset marked TOO_LARGE sends HEAD");
+  let headStrayCancelled = false;
+  const headBigEnv = {
+    ASSETS: {
+      async fetch(req) {
+        calls.push({ method: req.method, pathname: new URL(req.url).pathname });
+        const tracked = makeResponseWithCancelTracker("stray-head-body", 200);
+        const origCancel = tracked.response.body.cancel.bind(tracked.response.body);
+        tracked.response.body.cancel = () => { headStrayCancelled = true; return origCancel(); };
+        return tracked.response;
+      },
+    },
+  };
+  const bigHead = await worker.fetch(new Request(`${ORIGIN}${cssRoute}?v=${cssAsset.version}`, { method: "HEAD" }), headBigEnv, ctx());
   assert.equal(bigHead.status, 200);
   assert.equal(await bigHead.text(), "");
-  assert.equal(calls.at(-1).method, "HEAD", "HEAD on large asset sends HEAD");
+  assert.equal(calls.at(-1).method, "HEAD", "HEAD on cold large asset sends HEAD");
+  assert.equal(headStrayCancelled, true, "stray body on HEAD response is cancelled");
 
-  // Large asset WITHOUT Content-Length on a fresh ASSETS mock also stays uncached (marks TOO_LARGE sentinel).
+  // Exact STATIC_BYTE_CACHE_MAX boundary: 65536 bytes caches; 65537 bytes stays uncached.
+  const exact64k = "a".repeat(65536);
+  const over64k = "b".repeat(65537);
+  let boundaryCalls = 0;
+  const boundaryAssets = {
+    async fetch(req) {
+      boundaryCalls++;
+      const p = new URL(req.url).pathname;
+      const body = p === jsAsset.file ? exact64k : over64k;
+      return new Response(body, { status: 200 });
+    },
+  };
+  assert.equal((await (await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: boundaryAssets }, ctx())).text()).length, 65536);
+  assert.equal((await (await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: boundaryAssets }, ctx())).text()).length, 65536);
+  assert.equal(boundaryCalls, 1, "65536 bytes is cached");
+  assert.equal((await (await worker.fetch(new Request(`${ORIGIN}${cssRoute}?v=${cssAsset.version}`), { ASSETS: boundaryAssets }, ctx())).text()).length, 65537);
+  assert.equal((await (await worker.fetch(new Request(`${ORIGIN}${cssRoute}?v=${cssAsset.version}`), { ASSETS: boundaryAssets }, ctx())).text()).length, 65537);
+  assert.equal(boundaryCalls, 3, "65537 bytes is not cached");
+
+  // Large asset WITHOUT Content-Length on a fresh ASSETS mock: request 1 marks TOO_LARGE,
+  // and requests 2+ stream directly without buffering the body before worker.fetch resolves.
   const noLenCalls = [];
-  omitLength = true;
-  const noLenEnv = { ASSETS: { fetch: (req) => { noLenCalls.push(req.method); return assets.fetch(req); } } };
+  const noLenPulledBeforeReturn = [];
+  const noLenEnv = {
+    ASSETS: {
+      async fetch(req) {
+        noLenCalls.push(req.method);
+        let pulled = false;
+        const stream = new ReadableStream({
+          pull(controller) {
+            pulled = true;
+            controller.enqueue(new TextEncoder().encode(largePlain));
+            controller.close();
+          },
+        }, { highWaterMark: 0 });
+        const res = new Response(stream, { status: 200 });
+        noLenPulledBeforeReturn.push(() => pulled);
+        return res;
+      },
+    },
+  };
   for (let i = 0; i < 3; i++) {
     const big = await worker.fetch(new Request(`${ORIGIN}${cssRoute}?v=${cssAsset.version}`), noLenEnv, ctx());
+    const pulledAtResolve = noLenPulledBeforeReturn[i]();
+    if (i >= 1) assert.equal(pulledAtResolve, false, `request ${i + 1} streams without pre-buffering`);
     assert.equal(big.status, 200);
     assert.equal((await big.text()).length, largePlain.length);
   }
   assert.equal(noLenCalls.length, 3, "large asset without Content-Length is never cached");
+
+  // Missing static asset on HEAD (both absent ASSETS and upstream 404) returns 404 with empty body.
+  const missingHead = await worker.fetch(new Request(`${ORIGIN}${jsRoute}`, { method: "HEAD" }), {}, ctx());
+  assert.equal(missingHead.status, 404);
+  assert.equal(await missingHead.text(), "");
+  let head404Cancelled = false;
+  const head404Env = {
+    ASSETS: {
+      async fetch() {
+        const tracked = makeResponseWithCancelTracker("missing", 404);
+        const origCancel = tracked.response.body.cancel.bind(tracked.response.body);
+        tracked.response.body.cancel = () => { head404Cancelled = true; return origCancel(); };
+        return tracked.response;
+      },
+    },
+  };
+  const upstream404Head = await worker.fetch(new Request(`${ORIGIN}${jsRoute}`, { method: "HEAD" }), head404Env, ctx());
+  assert.equal(upstream404Head.status, 404);
+  assert.equal(await upstream404Head.text(), "");
+  assert.equal(head404Cancelled, true, "upstream 404 body on HEAD is cancelled");
+
+  // Non-200 2xx replies (206 partial / 204 empty) must NOT be served as 200 immutable/public:
+  // on .br they fall back to plain; on plain they return 404 and never poison cache.
+  let partialStep = 0;
+  let partialCancelled = false;
+  const partialAssets = {
+    async fetch(req) {
+      const p = new URL(req.url).pathname;
+      if (p.endsWith(".br")) {
+        const tracked = makeResponseWithCancelTracker("part-br", 206);
+        const origCancel = tracked.response.body.cancel.bind(tracked.response.body);
+        tracked.response.body.cancel = () => { partialCancelled = true; return origCancel(); };
+        return tracked.response;
+      }
+      partialStep++;
+      if (partialStep === 1) return new Response("part", { status: 206 });
+      if (partialStep === 2) return new Response(null, { status: 204 });
+      return new Response("full", { status: 200 });
+    },
+  };
+  assert.equal((await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`, { headers: { "accept-encoding": "br" } }), { ASSETS: partialAssets }, ctx())).status, 404);
+  assert.equal(partialCancelled, true, "206 .br body stream is cancelled");
+  assert.equal((await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: partialAssets }, ctx())).status, 404);
+  const afterPartial = await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`, { headers: { "accept-encoding": "br" } }), { ASSETS: partialAssets }, ctx());
+  assert.equal(afterPartial.status, 200);
+  assert.equal(afterPartial.headers.get("content-encoding"), null, "206 .br falls back to plain 200");
+  assert.equal(await afterPartial.text(), "full");
+  assert.equal(await (await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: partialAssets }, ctx())).text(), "full");
+  assert.equal(partialStep, 3, "206 and 204 are refused and uncached; subsequent 200 caches");
+
+  // Broken .br stream and thrown .br fetch both degrade cleanly to plain without 500;
+  // broken plain stream / thrown plain fetch still reject and never poison cache.
+  for (const brFailure of ["stream_err", "throw"]) {
+    const brErrAssets = {
+      async fetch(req) {
+        if (new URL(req.url).pathname.endsWith(".br")) {
+          if (brFailure === "throw") throw new Error("br fetch failed");
+          return new Response(new ReadableStream({ start(c) { c.error(new Error("br stream broken")); } }), { status: 200 });
+        }
+        return new Response(plainJs, { status: 200 });
+      },
+    };
+    const degraded = await worker.fetch(
+      new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`, { headers: { "accept-encoding": "br" } }),
+      { ASSETS: brErrAssets },
+      ctx()
+    );
+    assert.equal(degraded.status, 200, `br ${brFailure} falls back to plain`);
+    assert.equal(degraded.headers.get("content-encoding"), null);
+    assert.equal(await degraded.text(), plainJs);
+  }
+  let plainFail = true;
+  const plainErrAssets = {
+    async fetch() {
+      if (plainFail) {
+        return new Response(new ReadableStream({ start(c) { c.error(new Error("plain stream broken")); } }), { status: 200 });
+      }
+      return new Response(plainJs, { status: 200 });
+    },
+  };
+  await assert.rejects(worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: plainErrAssets }, ctx()), /plain stream broken/);
+  plainFail = false;
+  assert.equal(await (await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: plainErrAssets }, ctx())).text(), plainJs);
+
+  // 32-entry cap and concurrent cold-miss overwrite at capacity never evict unrelated live entries.
+  const capFetches = [];
+  const capAssets = {
+    async fetch(req) {
+      const p = new URL(req.url).pathname;
+      capFetches.push(p);
+      return new Response(`body-${capFetches.length}`, { status: 200 });
+    },
+  };
+  // Fill 32 distinct release keys in the same ASSETS WeakMap bucket.
+  for (let i = 0; i < 32; i++) {
+    await (await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: capAssets, RELEASE_SHA: `cap-${i}` }, ctx())).text();
+  }
+  assert.equal(capFetches.length, 32);
+  // Concurrent cold misses for key 31 already present shouldn't evict key 0:
+  // re-reading cap-0 stays cached (0 new fetches); adding cap-32 evicts cap-0 (1 new fetch for cap-32, then 1 for cap-0).
+  await (await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: capAssets, RELEASE_SHA: "cap-0" }, ctx())).text();
+  assert.equal(capFetches.length, 32, "cap-0 stays cached at full 32-entry capacity");
+  // Trigger concurrent cold misses at capacity using a fresh 32nd key that resolves twice.
+  let releaseBarrier;
+  const barrier = new Promise((resolve) => { releaseBarrier = resolve; });
+  let slowCount = 0;
+  const raceAssets = {
+    async fetch() {
+      slowCount++;
+      if (slowCount >= 32) await barrier;
+      return new Response("ok", { status: 200 });
+    },
+  };
+  for (let i = 0; i < 31; i++) {
+    await (await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: raceAssets, RELEASE_SHA: `r-${i}` }, ctx())).text();
+  }
+  const p1 = worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: raceAssets, RELEASE_SHA: "r-31" }, ctx());
+  const p2 = worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: raceAssets, RELEASE_SHA: "r-31" }, ctx());
+  releaseBarrier();
+  await Promise.all([p1.then((r) => r.text()), p2.then((r) => r.text())]);
+  const beforeCheck = slowCount;
+  // r-0 must still be cached despite two concurrent writes to r-31 filling slot 32.
+  await (await worker.fetch(new Request(`${ORIGIN}${jsRoute}?v=${jsAsset.version}`), { ASSETS: raceAssets, RELEASE_SHA: "r-0" }, ctx())).text();
+  assert.equal(slowCount, beforeCheck, "concurrent overwrite of r-31 at capacity must not evict r-0");
 
   // 5. Missing .br falls back to plain, cancels 404 body, and does NOT negative-cache .br 404.
   brAvailable = false;
@@ -553,29 +768,63 @@ test("/health and static HTML pages emit weak ETags, return 304 cleanly, preserv
   assert.notEqual(hOtherOrigin.headers.get("etag"), hTag1);
   assert.equal((await hOtherOrigin.json()).mcpUrl, "https://staging.example/mcp");
 
-  // Even a 304 /health request still flushes pending upstream timing on ordinary requests (not smoke).
+  // Even a 304 /health request still flushes pending upstream timing AND pipeline delivery counts
+  // on ordinary requests (not smoke).
   let now = 9_000_000_000;
   t.mock.method(Date, "now", () => now);
+  t.mock.method(console, "warn", () => {});
   now += 60_000;
   flushUpstreamTiming({ MCP_METRICS: "off" });
+  flushPipelineCounts({}, null);
   noteUpstream("background", "posthog", "2xx", 42);
+  await forward(
+    { POSTHOG_PROJECT_TOKEN: "synthetic", POSTHOG_REGION: "us", RELEASE_SHA: "rel-alpha" },
+    [{ event: "error", action: "model_fetch", tool: "voice", surface: "web", edition: "full",
+      visit: "11111111-1111-4111-8111-111111111111", id: "22222222-2222-4222-8222-222222222222", err_code: "http_503" }],
+    async () => new Response("", { status: 503 })
+  );
   assert.equal(upstreamWaitsPending(), true);
+  assert.equal(pipelineCountsPending(), true);
   now += 60_000;
   const aePoints = [];
+  const phSent = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    phSent.push({ url: String(url), body: init.body });
+    return new Response("{}");
+  });
+  const pendingJobs = [];
+  const trackCtx = { waitUntil: (p) => pendingJobs.push(p), passThroughOnException() {} };
+  const flushEnv = {
+    RELEASE_SHA: "rel-alpha",
+    APP_METRICS: "on",
+    MCP_METRICS: "on",
+    POSTHOG_PROJECT_TOKEN: "synthetic",
+    POSTHOG_REGION: "us",
+    MCP_USAGE: { writeDataPoint: (p) => aePoints.push(p) },
+  };
   const smoke304 = await worker.fetch(
     new Request(ORIGIN + "/health", { headers: { "if-none-match": hTag1, "X-ToolDrawer-Probe": "smoke" } }),
-    { RELEASE_SHA: "rel-alpha", MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (p) => aePoints.push(p) } },
-    ctx()
+    flushEnv,
+    trackCtx
   );
+  await Promise.all(pendingJobs.splice(0));
   assert.equal(smoke304.status, 304);
-  assert.equal(aePoints.length, 0, "smoke 304 does not flush");
+  assert.equal(aePoints.length, 0, "smoke 304 does not flush upstream timing");
+  assert.equal(phSent.length, 0, "smoke 304 does not flush pipeline counts");
   const real304 = await worker.fetch(
     new Request(ORIGIN + "/health", { headers: { "if-none-match": hTag1 } }),
-    { RELEASE_SHA: "rel-alpha", MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (p) => aePoints.push(p) } },
-    ctx()
+    flushEnv,
+    trackCtx
   );
+  await Promise.all(pendingJobs.splice(0));
   assert.equal(real304.status, 304);
-  assert.equal(aePoints.length, 1, "ordinary 304 still flushes pending upstream waits");
+  assert.deepEqual(
+    aePoints.map((p) => p.blobs.slice(1, 4).join("|")).sort(),
+    ["background|posthog|2xx", "background|posthog|5xx"],
+    "ordinary 304 still flushes pending upstream waits"
+  );
+  assert.equal(phSent.length, 1, "ordinary 304 still flushes pending pipeline counts");
+  assert.ok(phSent[0].body.includes("td_delivery_failures"));
 
   // 2. /tools, /docs, /pro, /privacy, /terms: ETag, 304, HEAD, noindex, security headers, origin isolation.
   for (const p of ["/tools", "/docs", "/pro", "/privacy", "/terms"]) {
