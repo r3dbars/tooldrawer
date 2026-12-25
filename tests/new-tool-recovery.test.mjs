@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { DISCOVERY_SETS, HELD_OUT_SETS } from "./discovery-sets.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
@@ -117,6 +118,34 @@ function writeQualificationEvidence(extDir, id, model = "example/demo-model", re
   });
   return { intake, checks };
 }
+
+test("untouched skill scaffold reserves independent requests, blocks discovery and undoes exactly", (t) => {
+  const root = makeRepoCopy(t, "sc-fresh-");
+  const id = "tag-note";
+  const { intake, checks } = writeQualificationEvidence(makeExtDir(t, "sc-fresh-ev-"), id);
+  const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
+  const contents = () => Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter(e => e.isFile()).map(e => [join(e.parentPath, e.name), sha(readFileSync(join(e.parentPath, e.name)))]));
+  const before = contents();
+  const r = runNode(scaffold, [intake, id, "Tag Note", "Tag a note and save JSON labels.",
+    "text", "txt", "json", "--apply", "--evidence", checks], { cwd: root });
+  assert.equal(r.status, 0, r.out);
+  for (const set of Object.keys(DISCOVERY_SETS)) {
+    const rows = JSON.parse(readFileSync(join(root, "tests", set, id + ".json"), "utf8"));
+    if (set === "queries") assert.equal(rows.length, 10);
+    else assert.deepEqual(rows, [], set);
+  }
+  const fresh = contents();
+  const check = runNode(join(REPO, "scripts/new-tool.mjs"), [id, "--preflight", "--json", "--root", root], { cwd: root });
+  assert.equal(check.status, 1, check.out);
+  const discovery = JSON.parse(check.stdout).checks.find(c => c.id === "discovery");
+  assert.equal(discovery.status, "blocked");
+  for (const set of HELD_OUT_SETS) assert.ok(discovery.details.some(d => d.file.includes(set) && /held-out/.test(d.message)));
+  assert.deepEqual(contents(), fresh);
+  const undo = runNode(scaffold, ["--remove", id], { cwd: root });
+  assert.equal(undo.status, 0, undo.out);
+  assert.deepEqual(contents(), before);
+});
 
 test("scaffold.mjs preserves undo headers, syncs connectors.js scoped, refuses rerun, and cleanly --removes", (t) => {
   const root = makeRepoCopy(t, "sc-undo-");

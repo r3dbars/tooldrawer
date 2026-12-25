@@ -1,5 +1,7 @@
 // Whole files and reusable fragments the generator writes for a new tool.
 // Every spot the author must finish carries the marker from marker(id), so one search finds them all.
+import { TRAINING_SETS } from "../../tests/discovery-sets.mjs";
+export { HELD_OUT_SETS } from "../../tests/discovery-sets.mjs";
 import { flatIcon as buildFlatIcon, glyph as buildGlyph, starterWebp as buildStarterWebp, toolArt as buildToolArt } from "./art.mjs";
 
 export const marker = (id) => `TODO(new-tool ${id})`;
@@ -160,15 +162,10 @@ export const flatIcon = (o) => buildFlatIcon(o, marker(o.id));
 export const toolArt = (o) => buildToolArt(o, marker(o.id));
 export const starterWebp = (o) => buildStarterWebp(o);
 
-// Search sets the loop's fixer cannot read. tests/new-tool.test.mjs keeps this the same as SEALED_SETS in scripts/loop/targets.mjs.
-export const HELD_OUT_SETS = ["holdout-v3", "adversarial-v2"];
-
-// Ten unique starter phrases per discovery folder. The held-out sets start empty, because
-// phrases made here would repeat the ones in the tuning sets. Starters are grounded in the tool's title,
-// action, input noun and keywords. Replace with real user phrasings before shipping.
-export function phrases(o, setOrHoldout) {
-  if (HELD_OUT_SETS.includes(setOrHoldout)) return "[]\n";
-  const holdout = typeof setOrHoldout === "boolean" ? setOrHoldout : setOrHoldout !== "queries";
+// Seed one training file. Older generator headers need their original
+// repeated training placeholders for byte-exact undo. Never seed guards.
+export function phrases(o, set) {
+  if (!TRAINING_SETS.includes(set) || (o.singleSeed && set !== "queries")) return "[]\n";
   const t = o.title;
   const low = o.title.toLowerCase();
   const does = o.does.replace(/[.!?]+$/, "");
@@ -177,7 +174,7 @@ export function phrases(o, setOrHoldout) {
   const kw = String(o.keywords || "").split(/\s+/).filter((w) => w.length > 2).slice(0, 4).join(" ");
   const topic = kw || low;
 
-  const candidates = holdout
+  const candidates = set !== "queries"
     ? [
       `Use ${t} on my ${inputNoun}`,
       `Run ${low} locally on this ${inputNoun}`,

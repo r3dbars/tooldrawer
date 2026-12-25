@@ -5,28 +5,24 @@
 //   node scripts/build-search-model.mjs          write the model
 //   node scripts/build-search-model.mjs --check  fail if the committed model is stale
 //
-// Every discovery set feeds the model, so a good score on one does not prove that new requests work.
-// holdout-v3 and adversarial-v2 joined on December 18, 2026, after one scored run. The loop's fixer
-// still cannot read those two (scripts/loop/targets.mjs), so it cannot run this script.
-// docs/search-measurement.md says how each set was used.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+// Only approved training sets reach feature extraction. The overlap audit
+// needs read access to the guards, so a sealed fixer cannot run this command.
+import { fileURLToPath } from "node:url";
+import { readFileSync, writeFileSync } from "node:fs";
 import { isMain, readArgs } from "./args.mjs";
 import { requestFeatures } from "../src/tools/search-terms.js";
+import { TRAINING_SETS, trainingInputs } from "../tests/discovery-sets.mjs";
+export { TRAINING_SETS };
 
-export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"];
 const OUT = new URL("../src/tools/search-model.generated.js", import.meta.url);
 
 export function buildModel(sets = TRAINING_SETS) {
   const counts = new Map();
-  for (const set of sets) {
-    const dir = new URL(`../tests/${set}/`, import.meta.url);
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
-      const id = file.slice(0, -5);
-      if (!counts.has(id)) counts.set(id, new Map());
-      const bag = counts.get(id);
-      for (const query of JSON.parse(readFileSync(new URL(file, dir), "utf8"))) {
-        for (const f of requestFeatures(query)) bag.set(f, (bag.get(f) ?? 0) + 1);
-      }
+  for (const { id, queries } of trainingInputs(fileURLToPath(new URL("../", import.meta.url)), sets)) {
+    if (!counts.has(id)) counts.set(id, new Map());
+    const bag = counts.get(id);
+    for (const query of queries) {
+      for (const f of requestFeatures(query)) bag.set(f, (bag.get(f) ?? 0) + 1);
     }
   }
   // A word pair seen once says nothing its words don't, and a bare number names no job.

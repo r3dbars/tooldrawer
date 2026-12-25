@@ -7,7 +7,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripJsComments } from "../../.agents/skills/new-tool/scripts/model-proof.mjs";
 import { MAX_DIRECT_LIST_TOOLS } from "../../src/edition.js";
-import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
+import { DISCOVERY_SETS, discoverySealed, phraseKey, trainingInputs } from "../../tests/discovery-sets.mjs";
 import { HELD_OUT_SETS, marker, phrases } from "./templates.mjs";
 
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -483,32 +483,51 @@ async function checkMcpGrade(root, id) {
 
 async function checkDiscovery(root, id, o) {
   const details = [];
+  if (discoverySealed()) {
+    return { id: "discovery", status: "blocked", summary: "Cannot audit sealed discovery inputs.",
+      gates: [], details: [{ severity: "blocked", file: "tests/", message: "Discovery guards are sealed.", fix: "Run preflight outside the fixer." }] };
+  }
   const sets = Object.keys(DISCOVERY_SETS);
   let missingSets = 0;
   let badSets = 0;
   let starterSets = 0;
   let emptyHeldOut = 0;
-  let starterQueries = null;
-  let starterHoldout = null;
+  const starters = new Set();
   if (o.title && o.does) {
-    starterQueries = phrases(o, "queries");
-    starterHoldout = phrases(o, "holdout");
+    for (const set of ["queries", "holdout"]) {
+      for (const q of JSON.parse(phrases({ ...o, singleSeed: false }, set))) starters.add(phraseKey(q));
+    }
   }
-
+  const seen = new Set();
   for (const set of sets) {
     const rel = `tests/${set}/${id}.json`;
     const raw = readText(join(root, rel));
     if (!raw) { missingSets++; continue; }
-    if (HELD_OUT_SETS.includes(set) && raw === phrases(o, set)) { emptyHeldOut++; continue; }
-    if ((set === "queries" && raw === starterQueries) || (set !== "queries" && raw === starterHoldout)) {
-      starterSets++;
-    }
     try {
       const arr = JSON.parse(raw);
-      const unique = new Set(Array.isArray(arr) ? arr.map((s) => String(s).trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean) : []);
-      if (!Array.isArray(arr) || arr.length !== 10 || unique.size !== 10) badSets++;
+      if (!Array.isArray(arr) || arr.some(q => typeof q !== "string" || !phraseKey(q))) { badSets++; continue; }
+      if (HELD_OUT_SETS.includes(set) && !arr.length) { emptyHeldOut++; continue; }
+      const keys = arr.map(phraseKey);
+      if (keys.length !== 10 || new Set(keys).size !== 10) badSets++;
+      if (keys.some(key => starters.has(key))) starterSets++;
+      if (keys.some(key => seen.has(key))) {
+        details.push({ severity: "blocked", file: rel, message: "Duplicate discovery phrase across sets.", fix: "Replace copied training requests. Keep frozen data intact." });
+      }
+      for (const key of keys) seen.add(key);
     } catch {
       badSets++;
+    }
+  }
+
+  // Include all other tools and unsupported requests in the same check as
+  // the builder. Avoid probing or printing potentially contaminated queries.
+  let audited = false;
+  if (!missingSets) {
+    try {
+      trainingInputs(root);
+      audited = true;
+    } catch (error) {
+      details.push({ severity: "blocked", file: "tests/", message: error.message, fix: "Resolve discovery overlap or invalid data without changing frozen requests." });
     }
   }
 
@@ -523,7 +542,7 @@ async function checkDiscovery(root, id, o) {
   }
   if (starterSets > 0) {
     details.push({
-      severity: "action_required",
+      severity: "blocked",
       file: `tests/<set>/${id}.json`,
       message: `${starterSets} of ${sets.length} discovery sets still hold generator starter phrases.`,
       fix: `Replace starter phrases with realistic user requests, then run node scripts/build-search-model.mjs.`,
@@ -552,17 +571,17 @@ async function checkDiscovery(root, id, o) {
         import(pathToFileURL(morePath).href + `?pf=${Date.now()}`),
       ]);
       const queriesRaw = readText(join(root, `tests/queries/${id}.json`));
-      const probes = [o.example, ...(queriesRaw ? JSON.parse(queriesRaw) : [])].filter(Boolean);
-      const blockedBy = new Map();
+      const probes = [o.example, ...(audited && queriesRaw ? JSON.parse(queriesRaw) : [])].filter(Boolean);
+      const blockedBy = new Set();
       for (const q of probes) {
         const hit = searchBoundary(String(q).toLowerCase(), moreBoundaryRules);
-        if (hit) blockedBy.set(hit.id, q);
+        if (hit) blockedBy.add(hit.id);
       }
-      for (const [ruleId, sample] of blockedBy) {
+      for (const ruleId of blockedBy) {
         details.push({
           severity: "blocked",
           file: "src/tools/search-boundary.js",
-          message: `Stale negative boundary rule "${ruleId}" intercepts ${JSON.stringify(sample)}.`,
+          message: `Stale negative boundary rule "${ruleId}" intercepts a discovery request.`,
           fix: `Retire or narrow boundary rule "${ruleId}" in src/tools/search-boundary.js / search-boundary-more.js now that "${id}" exists.`,
         });
       }
@@ -573,7 +592,7 @@ async function checkDiscovery(root, id, o) {
   return {
     id: "discovery",
     status,
-    summary: status === "pass" ? "Discovery sets, search model and boundary checks pass." : status === "action_required" ? "Discovery structure valid; replace starter phrases with real user queries." : "Discovery model or boundary check fails.",
+    summary: status === "pass" ? "Discovery sets, search model and boundary checks pass." : "Check the discovery phrases, model and boundary rules.",
     gates: ["scripts/build-search-model.mjs --check", "tests/discovery-bench.mjs --check --set queries"],
     details,
   };

@@ -356,14 +356,14 @@ test("a one-word or browse request still lists tools", () => {
   for (const query of ["photo", "audio tools", "video"]) assert.ok(mcp(query).length, query);
 });
 
-test("no supported request in the tuned discovery sets is treated as unsupported", () => {
-  // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
+test("no supported request in the discovery sets is treated as unsupported", () => {
+  // Keep guard failures aggregate. Never print a held-out request.
   for (const folder of Object.keys(DISCOVERY_SETS)) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;
       for (const query of JSON.parse(fs.readFileSync(new URL(file, dir), "utf8"))) {
-        assert.equal(searchBoundary(query)?.id ?? null, null, `${folder}/${file}: ${query}`);
+        assert.equal(searchBoundary(query)?.id ?? null, null, `${folder}/${file}: unexpected boundary`);
       }
     }
   }

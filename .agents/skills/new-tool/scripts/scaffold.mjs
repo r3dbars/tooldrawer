@@ -4,11 +4,11 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
-import { clearRights, frozenFiles, qualify } from "./evidence.mjs";
+import * as evidence from "./evidence.mjs";
 import { existsSync, readdirSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { atomicWriteFileSync, buildOptions, commitTransaction, hasToolReference, prepareGenerate, prepareRemove } from "../../../../scripts/new-tool.mjs";
-import { HEADER, OPTIONS_PREFIX } from "../../../../scripts/new-tool/templates.mjs";
+import { HELD_OUT_SETS, HEADER, OPTIONS_PREFIX } from "../../../../scripts/new-tool/templates.mjs";
 
 const TYPES = {
   webp: "image/webp", md: "text/markdown", srt: "application/x-subrip", vtt: "text/vtt", webm: "video/webm",
@@ -363,6 +363,7 @@ function removeScaffold(cwd, id, { dry, force }) {
   const camel = id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
   const todo = "TODO(new-tool " + id + ")";
   const newToolOpts = generatorOptions(meta);
+  if (!meta.singleSeed) delete newToolOpts.singleSeed;
   const inputSpec = parseInputSpec(meta.input);
   if (!inputSpec) throw Error(`${panelRel} has an invalid scaffold input specification: ${meta.input}`);
   const loader = meta.originsMb !== null && meta.originsMb !== undefined ? originLoader({ id, title: meta.title }) : "";
@@ -563,15 +564,20 @@ let run;
 if (values.apply) {
   if (!values.evidence) throw Error("Provide --evidence checks.json after rights review and CPU trial");
   const checks = JSON.parse(readFileSync(values.evidence, "utf8"));
-  run = qualify(intake, checks, id);
+  run = evidence.qualify(intake, checks, id);
   if (checks.scorer !== undefined) {
-    assert.equal(output, "png");
     const pathOf = name => join(dirname(resolve(file)), name);
     const rights = JSON.parse(readFileSync(pathOf("rights.json"), "utf8"));
     const baseline = JSON.parse(readFileSync(pathOf("baseline.json"), "utf8"));
-    assert.deepEqual(baseline.clearance, frozenFiles(resolve(file), pathOf("rights.json"), rights, clearRights(intake, rights)));
+    assert.deepEqual(baseline.clearance, evidence.frozenFiles(resolve(file), pathOf("rights.json"), rights, evidence.clearRights(intake, rights)));
     assert.equal(rights.cases.length, 2);
     assert(rights.cases.every(c => c.scorer === checks.scorer));
+    // Older evidence helpers only score PNGs. The scorer owns the export
+    // format because a reference can be JSON even when the result is CSV.
+    for (const c of rights.cases) {
+      const extension = evidence.exportExtension ? evidence.exportExtension(c) : ".png";
+      assert.equal("." + output, extension, "Output format must match the frozen scorer");
+    }
     const hard = rights.cases[1];
     assert(hard.input === run.input && hard.expected === run.expected && hard.modelOff === checks.modelOff);
     assert(rights.licenseEvidence === checks.licenseEvidence && rights.pins.some(p => p.sha256 === run.modelSha256));
@@ -637,6 +643,7 @@ localCreates.set(adapterRel, adapterContent({ id, camel, inputSpec, output, mode
 // Step 3: Apply Phase C transforms in memory (keep HEADER + OPTIONS_PREFIX + SCAFFOLD_PREFIX for undo!).
 const scaffoldMeta = {
   id, title, sentence, accepts, input: inputSpec.raw, output, model, revision,
+  singleSeed: true,
   originsSize: direct?.size ?? null,
   originsMb: direct?.mb ?? null,
   ...(license ? { license } : {}),
@@ -660,6 +667,7 @@ if (updates.has(srcConnFull) && existsSync(pkgConnFull)) {
 }
 
 console.log("Model trial: replace the generated placeholder panel and sample spec with a guarded adapter and export comparison.");
+console.log(`Discovery: replace the queries starter, fill training sets and rebuild search. Reserve ${HELD_OUT_SETS.join(" and ")} for an independent writer. Never train or tune on them.`);
 for (const rel of [...localTouched, ...localCreates.keys()]) console.log("Local:", rel);
 if (!license) console.log(`License: add ${q(id)} to LICENSES in src/guides.js by hand. The card does not settle on one standard license.`);
 if (!values.apply) {
