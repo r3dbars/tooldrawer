@@ -6,10 +6,12 @@ import { readFileSync } from "node:fs";
 export const isTextScorer = mode => mode === "punctuation" || mode === "row-labels";
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-function read(file) {
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file.path)).replace(/\r\n?/g, "\n");
-  assert(text.trim() && !/[\p{Cf}\p{Cc}]/u.test(text.replace(/[\n\t]/g, "")), "Empty or unsafe text");
-  return text;
+const normalizeLines = text => text.replace(/\r\n?/g, "\n");
+
+function read(file, mode) {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file.path));
+  assert(text.trim() && !/[\p{Cf}\p{Cc}]/u.test(text.replace(/[\r\n\t]/g, "")), "Empty or unsafe text");
+  return mode === "row-labels" ? text : normalizeLines(text);
 }
 
 // Score the precise mark at each word boundary. Proper names in the independent
@@ -66,18 +68,22 @@ function punctuation(source, reference) {
 function csv(text) {
   const rows = [];
   let row = [], cell = "", quoted = false, closed = false;
-  if (!text.endsWith("\n")) text += "\n";
+  if (!/[\r\n]$/.test(text)) text += "\n";
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quoted) {
       if (c !== '"') cell += c;
       else if (text[i + 1] === '"') { cell += '"'; i++; }
       else { quoted = false; closed = true; }
-    } else if (c === "," || c === "\n") {
+    } else if (c === "," || c === "\n" || c === "\r") {
       row.push(cell);
       cell = "";
       closed = false;
-      if (c === "\n") { rows.push(row); row = []; }
+      if (c !== ",") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        rows.push(row);
+        row = [];
+      }
     } else {
       assert(!closed && (c !== '"' || !cell), "Malformed CSV quote");
       if (c === '"') quoted = true;
@@ -135,17 +141,19 @@ function rowLabels(source, reference) {
     const accuracy = right / wanted.size;
     return { blanks: wanted.size, right, accuracy, sure, sureRight, pass: accuracy >= 0.8 && (!sure || sureRight / sure >= 0.9) };
   }
-  return { input: digest([header, rows]), truth: digest([...wanted].sort(([a], [b]) => a - b)), score, metric: "accuracy" };
+  // Keep historical fixture keys stable without normalizing cells used for scoring.
+  const input = digest([header.map(normalizeLines), rows.map(row => row.map(normalizeLines))]);
+  return { input, truth: digest([...wanted].sort(([a], [b]) => a - b)), score, metric: "accuracy" };
 }
 
 export function textScore(mode, [expected, source, off, ...outputs]) {
   assert(isTextScorer(mode) && outputs.length, "Unknown text scorer or missing output");
   const adapter = mode === "punctuation" ? punctuation : rowLabels;
-  const { input, truth, score, metric } = adapter(read(source), read(expected));
-  const control = score(read(off));
+  const { input, truth, score, metric } = adapter(read(source, mode), read(expected));
+  const control = score(read(off, mode));
   assert(!control.pass, "Model-off result also passes");
   const scores = outputs.map(file => {
-    const result = score(read(file));
+    const result = score(read(file, mode));
     assert(result.pass && result[metric] > control[metric], "Missed independent reference or baseline " + JSON.stringify(result));
     assert.equal(file.sha256, outputs[0].sha256, "Cross-surface export mismatch");
     return { ...result, digest: file.sha256 };

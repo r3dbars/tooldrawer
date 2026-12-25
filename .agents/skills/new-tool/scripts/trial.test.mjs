@@ -259,6 +259,37 @@ test("row labels score only complete aligned CSV suggestions against independent
   assert.throws(() => scoreEvidence(c, good, put("other", valid.replace("79%", "70%"))), /Cross-surface/);
 });
 
+test("row labels preserve quoted line endings independently of CSV record separators", t => {
+  const { put } = setup(t);
+  const fields = ['"a, ""b""\r\nc"', '"a, ""b""\nc"', '"a, ""b""\rc"'];
+  const input = items => ["Item,Class", "x,A", "y,B", ...items.map(item => item + ",")];
+  const output = (items, label = "B") => ["Item,Class,Suggested Class,Confidence",
+    "x,A,,", "y,B,,", ...items.map(item => item + ",," + label + ",90%")];
+  const c = { scorer: "row-labels", input: put("in.csv", input(fields).join("\r\n")),
+    expected: put("answers.json", [[2, "B"], [3, "B"], [4, "B"]]),
+    modelOff: put("off.csv", output(fields, "A").join("\r")) };
+  const good = put("out.csv", output(fields).join("\n"));
+  const result = scoreEvidence(c, good);
+  assert.equal(result.scores[0].right, 3);
+  for (const separator of ["\r", "\n", "\r\n"]) {
+    const exported = put("terminated.csv", output(fields).join(separator) + separator);
+    assert.equal(scoreEvidence(c, exported).scores[0].right, 3);
+  }
+  // Fixture keys historically ignore newline style, even inside quoted cells.
+  const lf = fields.map(() => fields[1]);
+  const normalized = { ...c, input: put("lf.csv", input(lf).join("\n")),
+    modelOff: put("lf-off.csv", output(lf, "A").join("\n")) };
+  assert.equal(scoreEvidence(normalized, put("lf-out.csv", output(lf).join("\n"))).input, result.input);
+  for (const [i, field] of fields.entries()) {
+    for (const replacement of fields) {
+      if (replacement === field) continue;
+      const bad = put("duplicate.csv", output(fields.with(i, replacement)).join("\n"));
+      assert.throws(() => scoreEvidence(c, bad), /Source row changed/);
+    }
+  }
+  assert.throws(() => scoreEvidence({ ...c, modelOff: normalized.modelOff }, good), /Source row changed/);
+});
+
 test("two-case review reopens every scored export and rejects renamed or divergent results", t => {
   const { put } = setup(t);
   const make = topic => {
