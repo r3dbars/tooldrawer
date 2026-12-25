@@ -1,18 +1,19 @@
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { once } from "node:events";
+import { openAsBlob } from "node:fs";
 import { createCanvas, ImageData } from "@napi-rs/canvas";
 import { source, videoPcm } from "./local-video.mjs";
 import { inputError, ToolError, unsupportedError } from "./errors.mjs";
 import { reframeModels, reframeModel } from "./reframe-assets.mjs";
 import { cameraAt } from "../shared/reframe-video/planner.js";
-import { createAnalysis, loadLrAsd, SOURCES, boxReader, putScores, paintFrame, createScratch, drawRegion, TALKSET_CROP, settle } from "../video-runtime/reframe-native.js";
+import { createAnalysis, loadLrAsd, SOURCES, boxReader, putScores, paintFrame, createScratch, drawRegion, TALKSET_CROP, settle, pictureSpan } from "../video-runtime/reframe-native.js";
 
 const failure = () => new ToolError("FFmpeg could not read or save the video.", { hint: "Check the input and available disk space." });
 
 export async function inspectVideo(path, signal) {
   const { stdout } = await promisify(execFile)("ffprobe", ["-v", "error", "-show_entries",
-    "stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate,start_time,duration:stream_side_data=rotation:format=start_time,duration", "-of", "json", ...source(path)], { signal })
+    "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,sample_rate,start_time,duration:stream_side_data=rotation:format=format_name,start_time,duration", "-of", "json", ...source(path)], { signal })
     .catch(error => {
       if (error.code === "ENOENT") throw unsupportedError("Install FFmpeg with ffprobe to reframe this video locally.");
       throw error;
@@ -20,11 +21,20 @@ export async function inspectVideo(path, signal) {
   const { streams, format } = JSON.parse(stdout);
   const video = streams.find(s => s.codec_type === "video"), audio = streams.find(s => s.codec_type === "audio");
   let { width, height } = video ?? {};
-  // FFmpeg measures time from the start of the file. The video stream's
-  // duration excludes any speech before its first picture.
+  // FFmpeg measures time from the start of the file.
   const pictureStart = Number(video?.start_time) > Number(audio?.start_time)
     ? Math.max(0, Number(video.start_time) - Number(format.start_time ?? audio.start_time)) : 0;
-  const duration = Number(video?.duration) ? pictureStart + Number(video.duration) : Number(format.duration);
+  let span = Number(video?.duration);
+  if (pictureStart && span && video.avg_frame_rate !== video.r_frame_rate) {
+    // Only remove overlap with the lead. Keep the stream clock when
+    // packet times run longer or the container has no usable index.
+    const pictures = await pictureSpan(await openAsBlob(path)).catch(() => null);
+    signal?.throwIfAborted();
+    if (pictures > 0 && pictures + pictureStart + 0.000002 >= span && pictures < span - 0.000002) span = pictures;
+  }
+  // Matroska reports the absolute end of the segment, including its origin.
+  const origin = format.format_name?.includes("matroska") ? Math.max(0, Number(format.start_time ?? 0)) : 0;
+  const duration = span ? pictureStart + span : Number(format.duration) - origin;
   if (!(width && height && duration > pictureStart && duration <= 1800 && Math.max(width, height) <= 4096))
     throw inputError("For FFmpeg, choose a video up to 30 minutes and 4096 pixels per side.");
   if (Math.abs(video.side_data_list?.find(s => s.rotation)?.rotation) % 180 === 90) [width, height] = [height, width];

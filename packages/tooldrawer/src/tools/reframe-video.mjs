@@ -415,7 +415,14 @@ export async function reframeVideo({
   if (cachedAnalysis) {
     const { missesOpeningAudio } = await import("../video-runtime/reframe-native.js");
     const duration = cachedAnalysis.duration ?? cachedAnalysis.length ?? cachedAnalysis.shots.at(-1).end;
-    const stale = await missesOpeningAudio(await openAsBlob(absInput), duration);
+    let stale = await missesOpeningAudio(await openAsBlob(absInput), duration);
+    if (stale) {
+      // FFmpeg can round a fractional movie tick to zero or exclude Opus
+      // pre-roll. Require a match on its own clock, never a wider tolerance.
+      const native = await import("../core/native-reframe.mjs")
+        .then(({ inspectVideo }) => inspectVideo(absInput, signal)).catch(() => null);
+      if (native && Math.abs(duration - native.video.duration) <= 0.000002) stale = false;
+    }
     signal?.throwIfAborted();
     if (stale) {
       if (analysisSource === "external") throw inputError("The analysis misses speech before the first picture.",
