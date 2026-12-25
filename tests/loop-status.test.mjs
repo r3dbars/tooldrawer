@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, utimesSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { loopTemp } from "./loop-temp.mjs";
 import { collectStatus, renderHtml, renderText, parseOwner, readLedger, checksOf, appendRun, readRuns, parseArgs, ago, plain }
   from "../scripts/loop/status.mjs";
 import { TASKS, packetMarkdown, scheduleTaskArgs, FIXER_BUDGET_USD, MAX_FIXES } from "../scripts/loop/schedule-packet.mjs";
@@ -18,7 +18,7 @@ const noGh = () => ({ ok: true, prs: [] });
 const deadPid = 999999;
 const alive = pid => pid !== deadPid;
 
-function home() { return mkdtempSync(join(tmpdir(), "loop-status-")); }
+function home() { return loopTemp("loop-status-"); }
 const write = (file, data) => { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, typeof data === "string" ? data : JSON.stringify(data, null, 2)); };
 const ledgerLines = (h, records) => write(join(h, "ledger.jsonl"), records.map(r => JSON.stringify({ v: 1, ...r })).join("\n") + "\n");
 const touch = (path, min) => utimesSync(path, ago_(min), ago_(min));
@@ -81,6 +81,17 @@ const ghPrs = () => ({ ok: true, prs: [
   { number: 42, title: "loop:fix other", url: REPO + "/pull/42", headRefName: "loop/fix-other", createdAt: iso(10), isDraft: false,
     statusCheckRollup: [{ status: "IN_PROGRESS", conclusion: "" }] },
 ] });
+
+test("a loop fixture expires with its test and leaves other homes alone", async t => {
+  const outer = home();
+  let inner;
+  await t.test("create a nested fixture", () => {
+    inner = home();
+    write(join(inner, "runs", "sample.json"), {});
+  });
+  assert.equal(existsSync(inner), false);
+  assert.ok(existsSync(outer));
+});
 
 test("an empty loop home says plainly that nothing is waiting", () => {
   const h = home();
