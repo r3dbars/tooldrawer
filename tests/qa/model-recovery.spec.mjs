@@ -1,6 +1,9 @@
 // Model and code downloads that fail, and saved models that are damaged. Each tool
 // recovers by itself when it can, says what to do when it cannot, and saves a real file.
-import { test, expect, rpc, localMedia } from "./fixture.mjs";
+import { test, expect, rpc, localMedia, download } from "./fixture.mjs";
+import { capture } from "./capture-metrics.mjs";
+import { validEvent } from "../../src/worker/event-schema.js";
+import { models } from "../../src/tools/model-manifest.js";
 import { wavFile } from "./helpers/audio.mjs";
 import { webUpscaler } from "../../src/tools/real-upscale.js";
 import { readFile } from "node:fs/promises";
@@ -99,23 +102,116 @@ test("@cutout @error a damaged saved model is replaced without the person notici
 });
 
 const RUNTIME = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.wasm";
-// The library also saves the runtime it runs on, and never checks that copy either.
-for (const [name, url] of [
-  ["model", LIBRARY + "moonshine-tiny-ONNX/resolve/main/onnx/encoder_model_quantized.onnx"],
-  ["runtime", RUNTIME],
-]) test(`@transcribe @error a damaged saved ${name} is dropped, so trying again works`, async ({ page }) => {
-  const bucket = "transformers-cache";
-  await page.goto("/health");
-  await damage(page, bucket, url);
+const encoder = "onnx/encoder_model_quantized.onnx";
+const ENCODER = LIBRARY + "moonshine-tiny-ONNX/resolve/main/" + encoder;
+const pin = models["moonshine-tiny-ONNX"].files[encoder];
+
+async function savedSpeech(page) {
+  const output = page.locator("#tx-output");
+  await expect(output.or(page.locator("#tx-err")).filter({ visible: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("#tx-err")).toBeHidden();
+  await expect(output).toContainText(/ask not what your country can do for you/i);
+  const txt = await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/);
+  expect(txt.toString()).toBe(await output.innerText() + "\n");
+}
+
+function speechRequests(page) {
+  const requests = [];
+  page.context().on("request", request => {
+    const address = request.url();
+    if (MODELS.test(address) || address.includes("/onnxruntime-web@")) requests.push(address);
+  });
+  return requests;
+}
+
+// Start with every file saved. Data Saver makes the job itself meet the damage
+// instead of a quiet warm-up finding and deleting it before the file is chosen.
+async function damagedSpeech(page, url) {
   await page.goto("/transcribe");
-  const speech = { name: "sample.wav", mimeType: "audio/wav", buffer: await readFile("public/examples/jfk.wav") };
-  await page.locator("#tx-file").setInputFiles(speech);
-  await expect(page.locator("#tx-err")).toHaveText("The model download was damaged. Try again. (Code: hash_mismatch)", { timeout: 60_000 });
-  // Only the damaged file went. The real runtime matches its pin and stays.
-  expect(await savedBytes(page, bucket, url)).toBeUndefined();
-  if (url !== RUNTIME) expect(await savedBytes(page, bucket, RUNTIME)).toBeGreaterThan(1e6);
-  await page.locator("#tx-file").setInputFiles(speech);
-  await expect(page.locator("#tx-output")).toContainText(/ask not what your country can do for you/i, { timeout: 90_000 });
+  await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
+  await expect(page.locator("#tx-output")).toContainText(/my fellow americans/i, { timeout: 90_000 });
+  const bucket = "transformers-cache";
+  const bytes = await savedBytes(page, bucket, url);
+  expect(bytes).toBeGreaterThan(1e6);
+  await damage(page, bucket, url);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "connection", { value: { saveData: true } });
+    localStorage.setItem("td-metrics-v1", "on");
+  });
+  const requests = speechRequests(page), events = await capture(page);
+  await page.reload();
+  return { requests, bytes, events };
+}
+
+for (const [name, url] of [["model", ENCODER], ["runtime", RUNTIME]]) {
+  test(`@transcribe @error a damaged saved ${name} in a partial cache recovers during preload`, async ({ page }) => {
+    await page.goto("/health");
+    await damage(page, "transformers-cache", url);
+    const requests = speechRequests(page);
+    await page.goto("/transcribe");
+    await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
+    await savedSpeech(page);
+    expect(await savedBytes(page, "transformers-cache", url)).toBeGreaterThan(1e6);
+    expect(requests).toContain(RUNTIME);
+    expect(requests).toEqual([...new Set(requests)]);
+  });
+
+  test(`@transcribe @error a damaged saved ${name} is replaced once in the same job`, async ({ page }) => {
+    const { requests, bytes, events } = await damagedSpeech(page, url);
+    await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
+    await savedSpeech(page);
+    expect(await savedBytes(page, "transformers-cache", url)).toBe(bytes);
+    expect(requests).toEqual([url === RUNTIME ? RUNTIME : expect.stringContaining(pin.sha256)]);
+    await expect.poll(() => events.some(e => e.event === "run_finished")).toBe(true);
+    const repair = events.filter(e => e.action === "model_verify" && e.err_code === "hash_mismatch");
+    expect(repair).toHaveLength(1);
+    expect(repair[0]).toMatchObject({ model_id: "moonshine", fallback: true });
+    expect(validEvent(structuredClone(repair[0]))).toBe(true);
+    expect(events.filter(e => e.event === "model_load" && /^(start|fallback|ready|failed)$/.test(e.action))
+      .map(e => e.action)).toEqual(["start", "fallback", "ready"]);
+
+    requests.length = 0;
+    await page.reload();
+    await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
+    await savedSpeech(page);
+    expect(requests).toEqual([]);
+  });
+}
+
+test("@transcribe @error a damaged saved model offline needs a connection and Retry keeps the recording", async ({ page, context }) => {
+  const { requests } = await damagedSpeech(page, ENCODER);
+  // Disconnect once the worker has its code, before it opens the saved model.
+  await context.route("**/npm/@huggingface/transformers@4.3.2", async route => {
+    const response = await route.fetch();
+    await context.setOffline(true);
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
+  await expect(page.locator("#tx-err")).toHaveText("The saved model was damaged. Reconnect and try again. (Code: hash_mismatch)", { timeout: 30_000 });
+  expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+  expect(requests).toEqual([]);
+  expect(await savedBytes(page, "transformers-cache", ENCODER)).toBeUndefined();
+  await context.setOffline(false);
+  await page.locator("#tx-retry").click();
+  await savedSpeech(page);
+  expect(requests).toEqual([expect.stringContaining(pin.sha256)]);
+});
+
+test("@transcribe @error cancelling replacement of a damaged saved model leaves the next file usable", async ({ page, context }) => {
+  const { requests } = await damagedSpeech(page, ENCODER);
+  let held;
+  await context.route("**/" + pin.sha256 + ".bin*", route => { held = route; }, { times: 1 });
+  await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
+  await expect.poll(() => !!held, { timeout: 30_000 }).toBe(true);
+  await page.locator("#tx-cancel").click();
+  await held.abort();
+  await expect(page.locator("#tx-err")).toBeHidden();
+  await expect(page.locator("#tx-result")).toBeHidden();
+  await page.locator("#tx-file").setInputFiles("public/examples/story.mp4");
+  await expect(page.locator("#tx-output")).toContainText(/red kite flew across the sky/i, { timeout: 60_000 });
+  const txt = await download(page, page.locator("#tx-txtBtn"), /^story-transcript\.txt$/);
+  expect(txt.toString()).toBe(await page.locator("#tx-output").innerText() + "\n");
+  expect(requests).toEqual([expect.stringContaining(pin.sha256), expect.stringContaining(pin.sha256)]);
 });
 
 test("@transcribe @error a tap-length recording is no speech, not a crash, and needs no model", async ({ page }) => {

@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as gen from "../src/worker/html.generated.js";
 import worker from "../src/worker/index.js";
+import { videoRuntime } from "../src/worker/video-runtime.js";
 import { CODE_PACKAGES, codeReport, isOfflineCode } from "../src/tools/offline-code.js";
 import { websiteCatalog } from "../src/worker/site-tools.js";
 import { publicAssets, withBuildFiles } from "./build-output.mjs";
@@ -203,6 +204,70 @@ test("an update replaces the build, a broken one leaves it, and the one before s
   await d.start(other()).install();
   d.online = false;
   assert.equal((await d.start(other()).ask("/lecture-notes", page)).status, 200);
+});
+
+test("a shell that lost its completion marker cannot shadow the last complete page", async () => {
+  const d = device();
+  await d.start().install();
+  const sw = d.start(other());
+  d.network = path => path === "/voice" ? new Response(`<script src="/tools.js?v=${gen.JS_VERSION}"></script>partial`) : get(path);
+  await sw.install();
+  await d.stores.get("td-offline-shell-ffffffffffff").delete("/td-offline-complete");
+  d.online = false;
+  assert.equal(sha(await (await sw.ask("/voice", page)).text()), sha(await (await get("/voice")).text()));
+});
+
+test("failed releases leave only one resumable shell alongside the complete builds", async () => {
+  const d = device();
+  await d.start().install();
+  await d.start(other()).install();
+  const complete = d.shells();
+  d.network = path => path === "/voice" ? new Response("unavailable", { status: 503 }) : get(path);
+  for (const id of ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"]) {
+    await assert.rejects(d.start(code.replace(/id:"[0-9a-f]{12}"/, `id:"${id}"`)).install(), /503/);
+    assert.deepEqual(d.shells(), complete);
+    assert.deepEqual([...d.stores.keys()].filter(n => n.startsWith("td-offline-shell-")), [...complete, "td-offline-shell-" + id]);
+  }
+});
+
+// A stale video URL still returns 200, with the deployed build's bytes and no-cache.
+const runtimeSite = build => path => path.startsWith("/edit-video-runtime/")
+  ? videoRuntime(new URL(path, SITE), new Request(SITE + path), build, gen.VIDEO_LIBRARIES, () => new Response("worker " + build))
+  : get(path);
+const moments = build => SITE + "/edit-video-runtime/moments-worker.js?v=" + build;
+
+test("a tab asking for its saved video worker after a deploy gets the exact version", async () => {
+  const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start(), url = moments(gen.APP_BUILD);
+  await sw.install();
+  await sw.send({ keep: [url] });
+  d.network = runtimeSite("aaaaaaaaaaaa");
+  assert.equal(await (await sw.ask(url)).text(), "worker " + gen.APP_BUILD);
+});
+
+test("a release change during a save cannot store another build's video worker under an old URL", async () => {
+  const d = device(runtimeSite("aaaaaaaaaaaa")), sw = d.start(), url = moments(gen.APP_BUILD);
+  await sw.install();
+  await sw.send({ keep: [url] });
+  assert.equal(d.stores.get("td-offline-code-v1").has(url), false);
+  d.network = runtimeSite(gen.APP_BUILD);
+  await sw.send({ keep: [url] });
+  d.online = false;
+  assert.equal(await (await sw.ask(url)).text(), "worker " + gen.APP_BUILD);
+});
+
+test("a mixed video update cannot replace the working shell, even after earlier failed installs", async () => {
+  const d = device(runtimeSite(gen.APP_BUILD)), first = d.start(), url = moments(gen.APP_BUILD);
+  await first.install();
+  await first.send({ keep: [url] });
+  const complete = d.shells(), saved = d.stores.get("td-offline-code-v1");
+  // A version that reached the shared code cache before an earlier install stopped.
+  await saved.put(moments("bbbbbbbbbbbb"), await saved.match(url));
+  const next = "aaaaaaaaaaaa", update = d.start(other().replace(`build:"${gen.APP_BUILD}"`, `build:"${next}"`));
+  await assert.rejects(update.install(), /another build/);
+  assert.deepEqual(d.shells(), complete);
+  assert.deepEqual((await saved.keys()).map(r => r.url), [url]);
+  d.online = false;
+  assert.equal(await (await first.ask(url)).text(), "worker " + gen.APP_BUILD);
 });
 
 test("a video tool's worker follows the build", async () => {

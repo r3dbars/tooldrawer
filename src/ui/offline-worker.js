@@ -28,12 +28,20 @@ async function digest(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
 }
 
+// video-runtime.js serves today's bytes even for another build's URL. Only that
+// route uses no-cache to signal a mismatch. Older workers may have saved one.
+function staleRuntime(address, response) {
+  if (!/\bno-(?:cache|store)\b/i.test(response.headers.get("cache-control") ?? "")) return false;
+  const url = new URL(address, origin);
+  return url.origin === origin && RUNTIME.test(url.pathname);
+}
+
 // A saved file, checked against the hash it was saved with. A damaged one is deleted.
 async function read(cache, address, wanted) {
   const hit = await cache.match(address, { ignoreVary: true });
   if (!hit) return;
   const bytes = await hit.arrayBuffer().catch(() => null), hash = hit.headers.get(HASH);
-  if (bytes && hash && (!wanted || wanted === hash) && await digest(bytes) === hash) return new Response(bytes, { headers: hit.headers });
+  if (bytes && hash && !staleRuntime(address, hit) && (!wanted || wanted === hash) && await digest(bytes) === hash) return new Response(bytes, { headers: hit.headers });
   await cache.delete(address, { ignoreVary: true });
 }
 
@@ -53,6 +61,7 @@ async function save(cache, address, wanted) {
   for (const mode of ["default", "reload"]) {
     const response = await fetch(address, { cache: mode, credentials: "omit" });
     if (response.status !== 200 || response.redirected) throw missing(response.status);
+    if (staleRuntime(address, response)) throw Error("Video runtime is from another build");
     const bytes = await response.arrayBuffer(), hash = await digest(bytes);
     if (!wanted || wanted === hash) return write(cache, address, bytes, response.headers, hash);
   }
@@ -114,8 +123,11 @@ async function saveShell() {
   await cache.put(DONE, Response.json({ at: Date.now(), build: BUILD.build, libraries: BUILD.libraries }));
 }
 
-async function tidy() {
-  const kept = (await shells()).filter(s => s.name !== SHELL).slice(0, 1);
+// Before installing, discard abandoned attempts but keep every working build
+// and this attempt's progress. Retire older builds only after activation.
+async function tidy(installing = false) {
+  const others = (await shells()).filter(s => s.name !== SHELL);
+  const kept = installing ? others : others.slice(0, 1);
   const names = new Set([SHELL, ...kept.map(s => s.name)]);
   for (const name of await caches.keys()) if (name.startsWith(SHELLS) && !names.has(name)) await caches.delete(name);
   const versions = new Set([BUILD, ...kept].flatMap(s => ["?v=" + s.build, "?v=" + s.libraries]));
@@ -124,7 +136,8 @@ async function tidy() {
   const code = await caches.open(CODE);
   for (const request of await code.keys()) {
     const url = new URL(request.url);
-    if (!isOfflineCode(request.url, origin) || (url.origin === origin && RUNTIME.test(url.pathname) && !versions.has(url.search))) await code.delete(request);
+    const obsolete = url.origin === origin && RUNTIME.test(url.pathname) && !versions.has(url.search);
+    if (obsolete || (!installing && !isOfflineCode(request.url, origin))) await code.delete(request);
   }
 }
 
@@ -144,7 +157,11 @@ async function forget() {
 }
 
 async function saved(address) {
-  for (const name of [SHELL, CODE, ...(await shells()).map(s => s.name)]) {
+  // Prefer the controlling build only if it is complete.
+  const complete = (await shells()).map(s => s.name);
+  const names = complete.filter(name => name !== SHELL);
+  if (complete.includes(SHELL)) names.unshift(SHELL);
+  for (const name of [...names, CODE]) {
     if (!await caches.has(name)) continue;
     const hit = await read(await caches.open(name), address);
     if (hit) return hit;
@@ -164,8 +181,8 @@ async function answerFile(request) {
   let response, failed;
   try { response = await fetch(request); } catch (error) { failed = error; }
   // After a release the site answers an older build's address with 404, or with
-  // today's file marked no-store.
-  if (response?.ok && !/no-store/.test(response.headers.get("cache-control") ?? "")) return response;
+  // today's file marked no-store (no-cache for the video runtime).
+  if (response?.ok && !/no-store/i.test(response.headers.get("cache-control") ?? "") && !staleRuntime(request.url, response)) return response;
   const copy = await saved(request.url).catch(() => null);
   if (copy) return copy;
   if (failed) throw failed;
@@ -176,7 +193,11 @@ async function answerFile(request) {
 let turn = Promise.resolve();
 const inTurn = work => (turn = turn.catch(() => {}).then(work));
 
-self.addEventListener("install", event => event.waitUntil(inTurn(saveShell).then(() => self.skipWaiting())));
+self.addEventListener("install", event => event.waitUntil(inTurn(async () => {
+  await tidy(true);
+  await saveShell();
+  await self.skipWaiting();
+})));
 self.addEventListener("activate", event => event.waitUntil((async () => {
   // Online, the page is asked for while this worker is still starting.
   await self.registration.navigationPreload?.enable().catch(() => {});

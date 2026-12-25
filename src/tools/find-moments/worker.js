@@ -41,11 +41,12 @@ async function startRuntime(base) {
   return ort;
 }
 
-function serializeFailure(error, stage = "inference") {
+export function serializeFailure(error, defaultStage) {
+  const stage = error?.stage || defaultStage;
   return {
     message: error?.message ? String(error.message) : String(error),
-    code: error?.code || "inference_failed",
-    stage: error?.stage || stage,
+    code: error?.code || (stage === "model_fetch" ? undefined : "inference_failed"),
+    stage,
     ...(error?.status ? { status: error.status } : {}),
   };
 }

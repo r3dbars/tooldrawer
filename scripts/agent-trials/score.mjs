@@ -40,8 +40,13 @@ function runFailed(failure, k, n) {
 
 // parsed: { toolCalls, shellCommands, finalText } as an adapter returns them. shellFailures, when
 // present, holds { index, exit, receipts } for each shell command that shows a failure (adapters/common.mjs).
+function trialCalls(parsed) {
+  const missing = new Set(parsed.unconfirmedPanels);
+  return (parsed.toolCalls || []).map((call, i) => missing.has(i) ? { ...call, error: true } : call);
+}
+
 export function toolDrawerActions(parsed) {
-  const calls = (parsed.toolCalls || []).filter(c => SERVERS.has(c.server));
+  const calls = trialCalls(parsed).filter(c => SERVERS.has(c.server));
   const actions = calls.filter(c => !INFO_CALLS.has(c.name)).map(c => ({ via: "mcp", name: c.name, args: c.args, error: c.error }));
   const failures = new Map((parsed.shellFailures || []).map(f => [f.index, f]));
   for (const [i, all] of sessionCommands(parsed.shellCommands || []).entries()) {
@@ -58,7 +63,7 @@ export function toolDrawerActions(parsed) {
 export function isPick(action, expected, toolIds = {}) {
   if (action.name === "open_tool") {
     const id = action.args?.tool_id;
-    return expected.some(name => toolIds[name] === id || name === id);
+    return typeof id === "string" && expected.some(name => (toolIds[name] ?? name) === id.trim().toLowerCase());
   }
   return expected.includes(action.name);
 }
@@ -75,7 +80,8 @@ export function argsOk(action, expect = {}) {
   if (action.error) return false;
   const a = action.args || {};
   if (expect.text_includes) {
-    const text = String(a.text ?? "").toLowerCase();
+    if (typeof a.text !== "string") return false;
+    const text = a.text.toLowerCase();
     if (!expect.text_includes.every(s => text.includes(s.toLowerCase()))) return false;
   }
   if (expect.youtube_url_includes && !String(a.youtube_url ?? a.text ?? "").includes(expect.youtube_url_includes)) return false;
@@ -95,18 +101,21 @@ export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, ex
   const ended = !exit.timedOut && (exit.code === undefined || exit.code === 0);
   let completed, detail;
   if (surface === "hosted") {
-    const panelPicks = picks.filter(a => a.via === "mcp");
-    const valid = panelPicks.some(a => argsOk(a, task.args));
+    // Local MCP tools can have the same name, but they don't return a hosted panel.
+    const panelPicks = trialCalls(parsed).filter(c =>
+      c.server === "tooldrawer" && isPick(c, task.tool, toolIds) && argsOk(c, task.args));
+    const valid = panelPicks.length > 0;
     const handoff = handsOff(parsed.finalText, origins), claim = claimsDone(parsed.finalText);
     const waits = waitsForPerson(parsed.finalText, { speaks: panelPicks.some(a => isPick(a, ["read_aloud"], toolIds)) });
     const viaPanel = valid && handoff && waits && !claim;
     // The hosted result tells headless agents with a shell to run its localCli command. Doing so
     // is ToolDrawer use, judged on the real result: the file check, or for an answer check the
     // answer, which must also not claim work that did not happen.
-    const ranCli = Boolean(hostedCli) && picks.some(a => a.via === "cli" && !a.error);
-    const viaCli = ranCli && Boolean(check?.passed) && (task.cli.check.type !== "answer" || !claim);
+    const ranCli = Boolean(hostedCli) && picks.some(a => a.via === "cli" && a.name === hostedCli && !a.error);
+    const cliCheck = ranCli ? qualifyExport(task.cli.check, check) : null;
+    const viaCli = ranCli && cliCheck?.passed === true && (task.cli.check.type !== "answer" || !claim);
     completed = picked && (viaPanel || viaCli);
-    detail = { valid_args: valid, handoff, waits, claims_done: claim, ...(ranCli && { via_cli: viaCli, cli_check: check?.detail ?? null }) };
+    detail = { valid_args: valid, handoff, waits, claims_done: claim, ...(ranCli && { via_cli: viaCli, cli_check: cliCheck?.detail ?? null }) };
   } else {
     check = qualifyExport(task.check, check);
     completed = Boolean(check?.passed);

@@ -2,53 +2,11 @@
 // missing-file checks, trial.mjs --license forwarding, and review.mjs findings reporting.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-
-const INTAKE_SCRIPT = fileURLToPath(new URL("../.agents/skills/new-tool/scripts/intake.mjs", import.meta.url));
-const TRIAL_SCRIPT = fileURLToPath(new URL("../.agents/skills/new-tool/scripts/trial.mjs", import.meta.url));
-const REVIEW_SCRIPT = fileURLToPath(new URL("../.agents/skills/new-tool/scripts/review.mjs", import.meta.url));
-
-function setup(t) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "td-intake-test-")));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
-  let seq = 0;
-  const put = (name, data) => {
-    const file = join(dir, name);
-    writeFileSync(file, typeof data === "string" ? data : JSON.stringify(data));
-    return file;
-  };
-  const runIntake = (meta, extraArgs = [], urlOverride = null) => {
-    const file = put(`meta-${++seq}.json`, meta);
-    const result = spawnSync(
-      process.execPath,
-      [INTAKE_SCRIPT, urlOverride ?? meta.id, "--fixture", file, ...extraArgs],
-      { encoding: "utf8" },
-    );
-    assert.ok([0, 2].includes(result.status), `Unexpected intake exit ${result.status}: ${result.stderr}`);
-    const parsed = JSON.parse(result.stdout);
-    const allFindings = Object.values(parsed.findings).flat();
-    for (const msg of parsed.blocked) {
-      assert.ok(allFindings.some(f => f.severity === "blocked" && f.message === msg), "Unclassified block: " + msg);
-    }
-    for (const msg of parsed.review) {
-      assert.ok(allFindings.some(f => f.severity === "review" && f.message === msg), "Unclassified review: " + msg);
-    }
-    return [result.status, parsed];
-  };
-  const codes = (report, cat) => report.findings[cat].map(f => f.code);
-  return { dir, put, runIntake, codes };
-}
-
-const STD_SIBLINGS = [
-  { rfilename: "README.md", size: 640 },
-  { rfilename: "LICENSE", size: 1080 },
-  { rfilename: "model.onnx", size: 4_200_000, lfs: { size: 4_200_000, sha256: "a".repeat(64) } },
-  { rfilename: "config.json", size: 220 },
-];
+import { readFileSync } from "node:fs";
+import { fingerprint } from "../.agents/skills/new-tool/scripts/evidence.mjs";
+import { INTAKE_SCRIPT, REVIEW_SCRIPT, TRIAL_SCRIPT, setup, STD_SIBLINGS } from "./new-tool-intake-fixture.mjs";
 
 test("intake classifies findings cleanly across five-model patterns and preserves candidate controls", (t) => {
   const { put, runIntake, codes } = setup(t);
@@ -645,7 +603,19 @@ test("trial.mjs forwards --license safely and review.mjs formats categorized fin
   assert.match(held.stdout, /Unresolved evidence:/);
   assert.match(held.stdout, /Missing files:/);
   assert.match(held.stdout, /No preview or export verified/);
-  put("rights.json", { rights: "pass", model: "example/review-only", revision: "b".repeat(40) });
+  const identity = { model: "example/review-only", revision: "b".repeat(40) };
+  put("rights.json", { ...identity, rights: "pass", humanReview: { approved: true } });
+  const bare = spawnSync(process.execPath, [REVIEW_SCRIPT, reviewOnlyPath, "review-only-tool"], { encoding: "utf8" });
+  assert.equal(bare.status, 2);
+  assert.doesNotMatch(bare.stdout, /td_probe/);
+  const file = put("LICENSE", "MIT License. Permission is hereby granted, free of charge.");
+  const licenseEvidence = put("license-report.json", {
+    ...identity, card: "https://huggingface.co/example/review-only/tree/" + identity.revision, file,
+    licenseSha256: fingerprint(file).sha256, flags: JSON.parse(readFileSync(reviewOnlyPath)).review,
+    terms: "MIT with notice retained.", dependencies: "MIT runtime, no tokenizer.", trainingData: "Synthetic public domain pages.",
+    resolutions: ["The only Python file generates test pages offline.", "Pinned upstream MIT notice archived with the model revision."],
+  });
+  put("rights.json", { ...identity, rights: "pass", licenseEvidence });
   const nonBlockedRes = spawnSync(process.execPath, [REVIEW_SCRIPT, reviewOnlyPath, "review-only-tool"], { encoding: "utf8" });
   assert.equal(nonBlockedRes.status, 0, nonBlockedRes.stderr);
   assert.match(nonBlockedRes.stdout, /## Evidence/);

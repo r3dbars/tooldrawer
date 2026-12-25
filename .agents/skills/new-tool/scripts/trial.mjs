@@ -1,12 +1,14 @@
+import { assertNoRightsHold } from "./rights-hold.mjs";
 import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
+import { isTextScorer } from "./text-score.mjs";
 import { verifyLocal } from "./local-evidence.mjs";
 import { workflowReview } from "./workflow.mjs";
 import { stripJsComments, verifyModelProof } from "./model-proof.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { clearRights, qualify, fingerprint, imageScore, frozenFiles, contentKey, weightDigest } from "./evidence.mjs";
+import { clearRights, qualify, fingerprint, exportExtension, scoreEvidence, frozenFiles, contentKey, weightDigest } from "./evidence.mjs";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,16 +91,23 @@ export function inspect(id, cases) {
     const receipt = read(local);
     assert.equal(receipt.id, id);
     const files = [input, expected, web, receipt.cli, receipt.stdio, receipt.batch].map(fingerprint);
-    for (const { key } of files) {
+    const scoredText = isTextScorer(c.scorer);
+    for (const { key } of scoredText ? [...files, fingerprint(c.modelOff)] : files) {
       assert(!seen.has(key), "Reused file");
       seen.add(key);
     }
     const [source, reference, ...outputs] = files;
     assert.notEqual(source.sha256, reference.sha256, "Pass-through");
+    if (scoredText) {
+      for (const output of outputs) {
+        assert.equal(extname(output.path), exportExtension(c), "Wrong export extension");
+        assert(!sources.has(contentKey(output)), "Copied input or companion");
+      }
+    }
     if (c.scorer !== undefined) {
       assert.equal(receipt.sha256, outputs[1].sha256);
       assert.equal(receipt.bytes, outputs[1].bytes);
-      const score = imageScore(c, receipt.cli, web, receipt.stdio, receipt.batch);
+      const score = scoreEvidence(c, receipt.cli, web, receipt.stdio, receipt.batch);
       return { files, receipt: fingerprint(local), score };
     }
     assert(!sources.has(contentKey(reference)), "Copied input or companion");
@@ -125,7 +134,7 @@ function reusableWebExport(webCpPath, caseKey, web, c) {
   try {
     const current = fingerprint(web);
     assert.deepEqual(current, cp.download);
-    if (c.scorer !== undefined) imageScore(c, web);
+    if (c.scorer !== undefined) scoreEvidence(c, web);
     else assert.equal(current.sha256, fingerprint(c.expected).sha256);
     return true;
   } catch {
@@ -173,6 +182,7 @@ function main([action, directory, ...args]) {
   assert(typeof source === "string" && source.startsWith(prefix), "Fixture or missing live metadata");
   const [repo, ref] = source.slice(prefix.length).split("?")[0].split("/revision/");
   assert(repo.toLowerCase() === model.toLowerCase() && source === prefix + repo + (ref ? "/revision/" + ref : "") + "?blobs=true");
+  assertNoRightsHold(path("intake.json"));
   const rights = read(path("rights.json"));
   const license = clearRights(intake, rights);
   assert(Array.isArray(rights.pins) && rights.pins.length);
@@ -192,6 +202,7 @@ function main([action, directory, ...args]) {
   validateBrief(brief);
   assert(Array.isArray(cases) && cases.length === 2);
   assert.equal(cases[0].scorer, cases[1].scorer);
+  if (cases[0].scorer !== undefined) exportExtension(cases[0]);
   const clearance = frozenFiles(path("intake.json"), path("rights.json"), rights, license);
 
   if (action === "pack") {
@@ -231,7 +242,7 @@ function main([action, directory, ...args]) {
     const caseState = readJsonState(path(name));
     const caseKey = sha256(JSON.stringify({ index: i, stamp }));
     const dir = path("run-" + i + "-" + caseKey.slice(0, 12));
-    const web = join(dir, "web" + extname(c.expected));
+    const web = join(dir, "web" + exportExtension(c));
     const webCpPath = join(dir, "web-checkpoint.json");
     if (action === "prove" && (caseState.state !== "valid" || isStale(caseState.value, stamp))) {
       if (caseState.state === "valid") console.error(`${name} is from an earlier commit or evidence set. Proving it again.`);
@@ -245,7 +256,7 @@ function main([action, directory, ...args]) {
         execFileSync("npm", ["run", "qa", "--", "tests/qa/" + id + ".spec.mjs"], {
           stdio: "inherit", env: { ...process.env, TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "", TD_TRIAL_COMPANION: c.companion || "", TD_TRIAL_INPUT: resolve(c.input), TD_TRIAL_EXPECTED: resolve(c.expected), TD_TRIAL_EXPORT: web },
         });
-        if (c.scorer !== undefined) imageScore(c, web);
+        if (c.scorer !== undefined) scoreEvidence(c, web);
         else assert.equal(fingerprint(web).sha256, fingerprint(c.expected).sha256);
         atomicWriteJson(webCpPath, { caseKey, web, download: fingerprint(web) });
       }
@@ -258,7 +269,7 @@ function main([action, directory, ...args]) {
       const local = join(output, "proof.json");
       if (c.scorer !== undefined) {
         const receipt = read(local);
-        imageScore(c, receipt.cli, web, receipt.stdio, receipt.batch);
+        scoreEvidence(c, receipt.cli, web, receipt.stdio, receipt.batch);
       }
       assert.equal(candidate(id), stamp.commit);
       atomicWriteJson(path(name), { ...stamp, web, local, download: fingerprint(web), proof: fingerprint(local) });
@@ -290,6 +301,12 @@ function main([action, directory, ...args]) {
     throw new Error("verified.json is missing or corrupt. Rerun `trial.mjs prove` to rebuild it.");
   }
   assert.deepEqual(finalVer.value, { stamp, evidence }, "Stale proof");
+  if (isTextScorer(checks.scorer)) {
+    for (const [i, { score }] of evidence.entries()) {
+      const { digest, ...metrics } = score.scores[0];
+      console.log("Case " + (i + 1), JSON.stringify({ scorer: score.mode, metrics, modelOff: score.controls[0], exportSha256: digest }));
+    }
+  }
   if (action === "review") {
     const findings = existsSync(path("findings.json")) ? read(path("findings.json")) : [];
     const flow = existsSync(path("workflow.json")) ? read(path("workflow.json")) : null;

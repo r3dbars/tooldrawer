@@ -28,10 +28,13 @@ export function deliveryCells(arrived) {
     if (e.event === "td_run_finished" && SUCCESS.includes(e.action)) cell.run = true;
     if (e.event === "td_run_finished" && FAILURE.includes(e.action)) cell.failure = true;
     if (e.event === "td_export" && SAVED.includes(e.action)) cell.export = true;
-    if (e.event !== "td_run_started") continue;
-    const before = failed.filter(f => f.tool === e.tool && f.surface === e.surface);
+    if (e.event !== "td_run_started" || !e.view || !e.run || !Number.isInteger(e.seq)) continue;
+    // A matching ID alone cannot establish order. Use the browser sequence
+    // within one view, independent of batch or PostHog arrival order.
+    const before = failed.filter(f => f.tool === e.tool && f.surface === e.surface &&
+      f.view === e.view && f.run && f.run !== e.run && Number.isInteger(f.seq) && f.seq < e.seq);
     if (e.retry_of && before.some(f => f.run === e.retry_of)) cell.retry = "linked";
-    else if (e.view && before.some(f => f.run !== e.run && f.view === e.view && f.seq < e.seq)) cell.retry ||= "after_failure";
+    else if (before.length) cell.retry ||= "after_failure";
   }
   return out;
 }

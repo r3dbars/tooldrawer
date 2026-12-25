@@ -46,7 +46,7 @@ const examples = {
   ] })),
 };
 
-const SHIPPED = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers"];
+const SHIPPED = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"];
 const hasExample = id => SHIPPED.includes(id);
 
 // These in-memory answers never go through the signed-in receipt writer.
@@ -55,19 +55,19 @@ async function fixture(client = "claude", surface = "web", copied = sample) {
   for (const { id } of live) {
     replies.push("inline", "yes");
     if (id === "transcribe") replies.push(copied, "yes");
-    replies.push("host", "yes", hasExample(id) ? "private example " + tasks[id][0] : "", "yes");
+    replies.push("host", "yes", hasExample(id) ? "private example " + id : "", "yes");
     if (id === "transcribe") replies.push("yes");
   }
-  const r = await interview(client, surface, answers(...replies), async path => examples[path.split(" ").at(-1)]);
+  const r = await interview(client, surface, answers(...replies), async path => {
+    const id = path.split(" ").at(-1);
+    return id === "remove-music" ? stereoFromJfk() : examples[tasks[id][0]];
+  });
   assert.equal(outcome(r), copied === sample ? "partial" : "failed");
   // A new tool's export has no example here, and inspectExport may not read its type yet.
   for (const { id } of live) if (!hasExample(id)) {
     r.tools[id].file = { id, format: tasks[id][0], seconds: 1, bytes: 1024, sha256: "a".repeat(64) };
     r.tools[id].fileCheck = "valid";
   }
-  // No stereo sample in the checkout. Exercise receipt validation without making audio.
-  r.tools["remove-music"].file = { id: "remove-music", format: "WAV", seconds: 1, bytes: 176444, sha256: "a".repeat(64) };
-  r.tools["remove-music"].fileCheck = "valid";
   // Stand in for distinct outputs where the fixture reuses the same example bytes.
   for (const [index, row] of Object.values(r.tools).entries()) {
     assert.equal(row.fileCheck, "valid");
@@ -85,6 +85,7 @@ test("each target requires the whole live catalog and discards paths and copied 
     const r = await fixture(client, surface);
     assert.equal(outcome(r), "passed");
     assert.equal(r.tools.voice.file.seconds, 11);
+    assert.equal(r.tools["remove-music"].file.seconds, 0.5);
     assert.doesNotMatch(JSON.stringify(r), /private example|americans/i);
     assert.equal(outcome({ ...r, version: "unknown" }), "partial");
     assert.equal(outcome({ ...r, private: "no" }), "failed");
@@ -620,6 +621,32 @@ test("inspectExport accepts legitimate MP4/MOV/WebM exports and rejects shallow,
       assert.equal(inspectExport(id, bad), undefined, `${id}: ${label}`);
     }
   }
+});
+
+test("a host WAV must describe the samples before its data chunk", () => {
+  const stereo = stereoFromJfk();
+  const dataFirst = Buffer.concat([stereo.subarray(0, 12), stereo.subarray(36), stereo.subarray(12, 36)]);
+  assert.ok(inspectExport("remove-music", stereo));
+  assert.equal(inspectExport("remove-music", dataFirst), undefined);
+});
+
+test("speaker exports keep turn identities, labels, shares and voice samples consistent", () => {
+  const turns = [
+    { id: "t1", speakerId: "A", speaker: "Speaker 1", start: 0, end: 1 },
+    { id: "t2", speakerId: "B", speaker: "Speaker 2", start: 1, end: 3 },
+    { id: "t3", speakerId: "A", speaker: "Speaker 1", start: 4, end: 7 },
+  ];
+  const speakers = [
+    { id: "A", share: 0.6667, speakingSec: 4, sampleStartSec: 4, sampleEndSec: 7 },
+    { id: "B", share: 0.3333, speakingSec: 2, sampleStartSec: 1, sampleEndSec: 3 },
+  ];
+  const check = data => inspectExport("identify-speakers", Buffer.from(JSON.stringify({ speakerCount: 2, ...data })));
+  assert.ok(check({ turns, speakers }));
+  assert.ok(check({ turns }));
+  assert.equal(check({ turns: [...turns.slice(0, 2), { ...turns[2], id: "t1" }] }), undefined);
+  assert.equal(check({ turns: [...turns.slice(0, 2), { ...turns[2], speaker: "Speaker 2" }] }), undefined);
+  assert.equal(check({ turns, speakers: speakers.map(s => ({ ...s, share: 0.5 })) }), undefined);
+  assert.equal(check({ turns, speakers: [{ ...speakers[0], sampleStartSec: 1, sampleEndSec: 3 }, speakers[1]] }), undefined);
 });
 
 test("inspectExport hardens WAV (mono & stereo), TXT, JSON and unknown inputs", () => {

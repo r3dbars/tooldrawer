@@ -42,6 +42,10 @@ const USE_RESTRICTION_PATTERNS = [
     re: /\b(?:apache|mit|bsd)\b[^.?!]{0,120}\bwith\s+(?:the\s+)?following\s+additional\s+(?:conditions|restrictions|terms)\b/i,
   },
   {
+    label: "limited-use terms",
+    re: /\b(?:(?<!\bnot\s)(?:only|solely|strictly|exclusively)\s+(?:be\s+)?(?:(?:used|provided|available|licensed|released)\s+)?(?:for|by|to|in)|(?:restricted|limited|confined)\s+to)\s+(?:academic|research|educational|personal|internal|university)\b|\b(?:weights?|checkpoints?|models?)\s+(?:(?:are|is)\s+)?(?:(?:provided|available|licen[cs]ed|released)\s+)?for\s+(?:academic|research|educational|personal)\s+(?:use|purposes?|research)\b(?!\s*(?:,|and|or)\s*(?:for\s+)?commercial\b)/i,
+  },
+  {
     label: "research/evaluation-only restriction",
     re: /\b(?:research|academic|evaluation|educational|personal)(?:[\s/-]+(?:and|or)[\s/-]+(?:research|academic|evaluation|educational|personal)|[\s-]+(?:research|academic|evaluation|educational|personal))*[\s-]+(?:use[\s-]+|purposes?[\s-]+)?only\b/i,
   },
@@ -59,6 +63,23 @@ export const sanitizeForRestrictionScan = text => String(text ?? "")
   .replace(BENCHMARK_EVAL_ONLY_RE, "benchmark split")
   .replace(NEGATED_RESTRICTION_RE, "unrestricted")
   .replace(COMPARATIVE_PROPRIETARY_RE, "closed");
+// An exclusion at pretraining says nothing about data put back during tuning.
+export function restrictedDataReintroduced(text) {
+  const restricted = /\b(?:non[\s_-]?commercial|cc[\s_-]?by[\s_-]?nc|research[- ]only)\s+(?:training\s+)?(?:corpus|corpora|data(?:sets?)?|images?|samples?)\b/i;
+  const reference = "(?:it|them|(?:that|those|this|these|the) (?:same |excluded )?(?:corpus|corpora|data(?:sets?)?|images?|samples?))";
+  const returned = new RegExp("\\b(?:(?:included|used|added|reintroduced|reused|trained on|fine[- ]?tuned on) " + reference
+    + "|" + reference + " (?:was |were |is |are )?(?:later )?(?:included|used|added back|reintroduced|reused))\\b", "i");
+  const normalized = String(text).replace(/\s+/g, " ");
+  if (!/\b(?:excluded|removed|omitted|dropped|filtered|left out|held out|kept out|without)\b/i.test(normalized)) return false;
+  const first = restricted.exec(normalized);
+  if (!first) return false;
+  for (const clause of normalized.slice(first.index + first[0].length).split(/[.;!?]|\b(?:but|however)\b/i)) {
+    const match = returned.exec(clause);
+    if (match && !/\b(?:not|never|without)\b/i.test(clause.slice(0, match.index))) return true;
+  }
+  return false;
+}
+
 export const hasNcText = text => NC_TEXT_RE.test(sanitizeForRestrictionScan(text));
 export const matchUseRestrictions = text => {
   const clean = sanitizeForRestrictionScan(text);
@@ -109,6 +130,7 @@ const EVIDENCE_PATTERNS = [
     + `|\\b(?:obtain|buy|purchase|acquire|get)\\s+(?:an?\\s+|the\\s+)?${PAID}${LICENSE_WORD}\\b`
     + `|\\bfree\\s+(?:only\\s+)?for\\s+(?:hobby(?:ists?)?|personal|students?|individuals?|academics?|research(?:ers)?)\\b`, "i") },
   { label: "noncommercial terms", re: NC_TEXT_RE },
+  { label: "disputed or unclear terms", re: /\b(?:card|readme|metadata|licen[cs]e)\s+(?:says?|lists?|states?|declares?)\s+([\w.-]+)\s+(?:but|while|whereas)\s+(?:the\s+)?(?:pinned\s+)?(?:licen[cs]e|card|readme|metadata)\s+(?:says?|lists?|states?|declares?)\s+(?!\1\b)[\w-]+/i },
   // Nobody can clear terms that the report itself calls unsettled.
   { label: "disputed or unclear terms", re: /\b(?:disputed|contested|ambiguous|unclear|undetermined|unconfirmed|unverified|contradictory|conflicting|inconsistent)\b|\b(?:could\s+not|cannot|couldn't|can't)\s+(?:be\s+)?(?:confirm|verify|determine|establish)(?:ed|d)?\b|\b(?:nobody|no\s+one)\s+(?:has\s+)?(?:checked|confirmed|verified|reviewed)\b|\b(?:did|do|does)\s+not\s+agree\b|\blicen[cs]es?(?:\s+(?:files?|texts?|terms))?\s+(?:disagree|conflict|contradict)|\b(?:has|have|with|carr(?:y|ies))\s+no\s+(?:stated\s+|declared\s+)?licen[cs]e\s*(?:[.;,]|$|file\b|text\b)|\bno\s+licen[cs]e\s+(?:(?:file|text)\s+)?(?:was|is|could\s+be)\s+(?:found|given|stated|listed|declared)|\blicen[cs]e\s+(?:is|was)\s+(?:not\s+(?:stated|given|listed|declared|known|found)|missing|unstated)|\bthere\s+is\s+no\s+licen[cs]e\s+(?:file|text)?\s*for\b|\b(?:does|do|did)(?:\s+not|n\x27t)\s+(?:include|have|state|name|carry)\s+(?:an?\s+|any\s+|its\s+)?licen[cs]e\b|\bunlicen[cs]ed\b|\blicen[cs]e\b[^.;]{0,60}\b(?:do|does)\s+not\s+match\b|\ball\s+rights\s+reserved\b/i },
   ...USE_RESTRICTION_PATTERNS,
@@ -208,6 +230,7 @@ export function findAdmittedRestrictions(text, { trainingData = false } = {}) {
     ...(trainingData ? DECLARED_NC_DATASET_PATTERNS : TRAINED_NC_DATASET_PATTERNS),
   ];
   const found = [];
+  if (trainingData && restrictedDataReintroduced(text)) found.push({ label: "possible reuse of restricted training data", text: text.slice(0, 160) });
   // A permissive notice quoted in full ends its copyright line this way.
   const notice = /\b((?:mit|bsd(?:-\d-clause)?|apache(?:[\s-]2\.0)?|isc|zlib)\b[^\n]{0,80}?)\bcopyright\b[^.;]{0,80}[.;,]?\s*all\s+rights\s+reserved\b/gi;
   for (const raw of String(text ?? "").replace(notice, "$1").split(/(?<=[.;!?])\s+|\n+/)) {
@@ -328,6 +351,10 @@ const FILLER = new Set([
   ..."accept acceptable accepted accordingly acknowledged action addressed all already appropriate approved carefully check checked clean cleared closed complete completed concern concerns confirmed correct done everything fine finding flag flagged fully good issue item legit legitimate look looked looks me my manually needed no nothing noted now ok okay passed please problem problems properly resolved resolution result reviewed review satisfactory satisfied seem seems seen step successfully thoroughly verified verify yes".split(" "),
 ].map(stem));
 const LICENSE_ID_RE = /\b(?:mit|apache|bsd|cc0|cc[\s-]by|openmdw|isc|mpl|unlicense)\b|https?:\/\/|\b(?=[a-f\d]*\d)[a-f\d]{7,64}\b/i;
+
+// Approval alone describes a decision, not the evidence behind it.
+const APPROVAL_WORDS = new Set("i by human reviewer owner agent project authorized attest attested attestation approval approve rights legal team sign signed off pass training data dependencies terms license permission permissions required necessary approvals authorizations".split(" ").map(stem));
+export const approvalOnly = text => words(text).every(word => FILLER.has(stem(word)) || APPROVAL_WORDS.has(stem(word)));
 
 export const resolutionKey = text => words(text).map(stem).filter(word => !FILLER.has(word)).join(" ");
 

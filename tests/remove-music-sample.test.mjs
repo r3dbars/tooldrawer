@@ -4,12 +4,16 @@ import { SCNET_SAMPLE_RATE } from "../src/tools/remove-music/core.js";
 import { removeMusicSample } from "../src/tools/remove-music/sample.js";
 
 test("removeMusicSample mixes decoded data when available and falls back cleanly offline", async (t) => {
-  // Identical empty buffers isolate the decoded contribution without running either synthesizer.
-  const emptyStereo = (rate, seconds) => ({
-    mixL: new Float32Array(rate * seconds),
-    mixR: new Float32Array(rate * seconds),
-  });
-  const sources = { musicBed: t.mock.fn(emptyStereo), fallback: t.mock.fn(emptyStereo) };
+  // Both paths start with the same stereo marker before speech. Neither runs a synthesizer.
+  const leadFrame = Math.round(0.1 * SCNET_SAMPLE_RATE);
+  const markedStereo = (rate, seconds) => {
+    const mixL = new Float32Array(rate * seconds);
+    const mixR = new Float32Array(rate * seconds);
+    mixL[leadFrame] = 0.25;
+    mixR[leadFrame] = -0.25;
+    return { mixL, mixR };
+  };
+  const sources = { musicBed: t.mock.fn(markedStereo), fallback: t.mock.fn(markedStereo) };
   const file = await removeMusicSample(undefined, sources);
   assert.equal(sources.fallback.mock.callCount(), 1);
   assert.equal(sources.musicBed.mock.callCount(), 0);
@@ -59,7 +63,10 @@ test("removeMusicSample mixes decoded data when available and falls back cleanly
     assert.ok(!Buffer.from(speechBytes).equals(Buffer.from(bytes)), "decoded mix must differ from fallback");
     const marker = 44 + Math.round(1.6 * SCNET_SAMPLE_RATE) * 4;
     const mixed = new DataView(speechBytes.buffer);
-    assert.ok(mixed.getInt16(marker, true) > 0);
+    const lead = 44 + leadFrame * 4;
+    assert.equal(mixed.getInt16(lead, true), 8192);
+    assert.equal(mixed.getInt16(lead + 2, true), -8192);
+    assert.ok(Math.abs(mixed.getInt16(marker, true) / 32768 - 0.62) < 0.01, "speech peak should be near 0.62");
     assert.equal(mixed.getInt16(marker + 2, true), mixed.getInt16(marker, true));
   } finally {
     globalThis.fetch = prevFetch;
