@@ -11,7 +11,9 @@ import {
   save,
 } from "./controls.js";
 import { playFailed, transport, waveform } from "./transport.js";
-import { control } from "../ui/metrics.js";
+import { control, reportError } from "../ui/metrics.js";
+import { markReported, wasReported } from "../telemetry/reported.js";
+import { classifyError, errorStatus } from "../telemetry/vocab.js";
 import {
   SAMPLE_RATE,
   applySpeakerEdits,
@@ -44,13 +46,25 @@ export {
 } from "./identify-speakers/player.js";
 
 const UNDO_STACK_LIMIT = 30;
+const WORKER_ERROR_STAGES = new Set([
+  "model_fetch",
+  "model_cache",
+  "model_verify",
+  "model_decode",
+  "model_session",
+  "model_infer",
+  "worker",
+]);
 
 function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscript }) {
   const root = el("div", "is-root");
   const edits = { renames: {}, merges: {}, turnOverrides: {} };
   const undoStack = [];
   let transcriptSegments = initialTranscript || null;
-  let dirty = false;
+  let nextRevision = 0;
+  let stateRevision = 0;
+  let savedRevision = 0;
+  let mutationCount = 0;
   let disposed = false;
   let activeSample = null; // { speakerId, endSec }
   let activeTurnId = null;
@@ -58,7 +72,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   let transcriptLoadGen = 0;
   let usingPcmFallback = false;
 
-  ctx.guard(() => dirty);
+  ctx.guard(() => stateRevision !== savedRevision);
 
   const computeCurrent = () => {
     const withTranscript = transcriptSegments
@@ -72,7 +86,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   const pushUndo = (actionLabel) => {
     undoStack.push({
       action: actionLabel,
-      dirty,
+      rev: stateRevision,
       renames: { ...edits.renames },
       merges: { ...edits.merges },
       turnOverrides: { ...edits.turnOverrides },
@@ -95,9 +109,13 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   };
 
   // Attach before transport() so a blocked blob: URL switches to Web Audio PCM cleanly.
-  media.addEventListener("error", () => {
-    if (!usingPcmFallback && !disposed && media.error && media.getAttribute("src")) {
-      activatePcmFallback();
+  media.addEventListener("error", (event) => {
+    if (usingPcmFallback) {
+      event?.stopImmediatePropagation?.();
+      return;
+    }
+    if (!disposed && media.error && media.getAttribute("src") && activatePcmFallback()) {
+      event?.stopImmediatePropagation?.();
     }
   });
 
@@ -261,7 +279,8 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     edits.renames = snap.renames;
     edits.merges = snap.merges;
     edits.turnOverrides = snap.turnOverrides;
-    dirty = snap.dirty;
+    stateRevision = snap.rev;
+    mutationCount++;
     showInlineNote("");
     rerender();
   });
@@ -285,19 +304,34 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   const attachTranscriptFile = async (picked) => {
     if (!picked || disposed) return;
     const myGen = ++transcriptLoadGen;
+    let text;
     try {
-      const text = await picked.text();
+      text = await picked.text();
+    } catch (err) {
       if (disposed || myGen !== transcriptLoadGen) return;
+      reportError("input_read", err, { tool: ctx.tool?.id });
+      showInlineNote("Could not read that transcript file. Use JSON, SRT, or VTT.");
+      return;
+    }
+    if (disposed || myGen !== transcriptLoadGen) return;
+    try {
       const parsed = parseTranscript(text, picked.name);
       if (disposed || myGen !== transcriptLoadGen) return;
       transcriptSegments = parsed;
       edits.turnOverrides = {};
       undoStack.length = 0;
+      stateRevision = ++nextRevision;
+      mutationCount++;
       attachBtn.textContent = "Replace transcript";
       showInlineNote("");
       rerender();
     } catch (err) {
       if (disposed || myGen !== transcriptLoadGen) return;
+      reportError(
+        "input_decode",
+        Object.assign(new Error("Could not parse transcript"), { name: err?.name || "Error", code: "bad_format" }),
+        { tool: ctx.tool?.id },
+      );
       showInlineNote(err?.message || "Could not read that transcript file. Use JSON, SRT, or VTT.");
     }
   };
@@ -363,8 +397,9 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     const text = formatSpeakersTxt(current);
     if (!text) return;
     try {
-      await copyResult(text, "speakers");
+      await copyResult(text, "result");
       if (attempt !== copyAttempt || disposed) return;
+      showInlineNote("");
       copyBtn.textContent = "Copied";
     } catch {
       if (attempt !== copyAttempt || disposed) return;
@@ -373,10 +408,69 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     copyTimer = setTimeout(resetCopy, 1800);
   });
 
+  let nextSaveSeq = 0;
+  let completedSaveSeq = 0;
+
+  const isStaleSave = (saveRevision, saveMutation, saveActivation) =>
+    disposed ||
+    ctx.signal?.aborted ||
+    ctx.activation !== saveActivation ||
+    mutationCount !== saveMutation ||
+    stateRevision !== saveRevision;
+
+  const finishSave = (result, saveSeq, saveRevision, saveMutation, saveActivation) => {
+    if (isStaleSave(saveRevision, saveMutation, saveActivation)) return false;
+    if (result === true) {
+      completedSaveSeq = Math.max(completedSaveSeq, saveSeq);
+      savedRevision = saveRevision;
+      showInlineNote("");
+      return true;
+    }
+    return false;
+  };
+
+  const failSave = (saveSeq, saveRevision, saveMutation, saveActivation) => {
+    if (!isStaleSave(saveRevision, saveMutation, saveActivation) && completedSaveSeq < saveSeq) {
+      showInlineNote("Could not save that file. Try again or use Copy.");
+    }
+    return false;
+  };
+
   const doSave = (ext, mime, formatter) => {
-    const content = formatter(current);
-    save(new Blob([content], { type: mime }), outputName(mediaFile.name, `speakers.${ext}`));
-    dirty = false;
+    if (disposed || ctx.signal?.aborted || !current.turns.length) return false;
+    const saveSeq = ++nextSaveSeq;
+    const saveRevision = stateRevision;
+    const saveMutation = mutationCount;
+    const saveActivation = ctx.activation;
+    let blob, filename;
+    try {
+      const content = formatter(current);
+      blob = new Blob([content], { type: mime });
+      filename = outputName(mediaFile.name, `speakers.${ext}`);
+    } catch (err) {
+      reportError(
+        "output",
+        Object.assign(new Error("Could not format speaker export"), {
+          name: err?.name || "Error",
+          code: "encode_failed",
+        }),
+        { tool: ctx.tool?.id },
+      );
+      return failSave(saveSeq, saveRevision, saveMutation, saveActivation);
+    }
+    let result;
+    try {
+      result = save(blob, filename);
+    } catch {
+      return failSave(saveSeq, saveRevision, saveMutation, saveActivation);
+    }
+    if (result && typeof result.then === "function") {
+      return result.then(
+        (ok) => finishSave(ok, saveSeq, saveRevision, saveMutation, saveActivation),
+        () => failSave(saveSeq, saveRevision, saveMutation, saveActivation),
+      );
+    }
+    return finishSave(result, saveSeq, saveRevision, saveMutation, saveActivation);
   };
 
   const saveJsonBtn = button("Save JSON", () => doSave("json", "application/json", formatSpeakersJson), true);
@@ -394,10 +488,15 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     sendBtn.ariaBusy = "true";
     sendBtn.textContent = "Sending…";
     const snapshot = current;
-    const ok = await ctx.onSendToHost(buildChatContextPayload(snapshot, CHAT_CONTEXT_MAX_TURNS));
-    if (disposed) return;
-    sendBtn.ariaBusy = "false";
-    if (snapshot !== current) return;
+    let ok = false;
+    try {
+      ok = Boolean(await ctx.onSendToHost?.(buildChatContextPayload(snapshot, CHAT_CONTEXT_MAX_TURNS)));
+    } catch {
+      ok = false;
+    } finally {
+      if (!disposed) sendBtn.ariaBusy = "false";
+    }
+    if (disposed || snapshot !== current) return;
     sendBtn.textContent = ok ? "Sent" : "Use Copy";
   });
   if (!ctx.isStandalone?.()) {
@@ -608,7 +707,8 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
         }
         if (next !== curLabel) {
           edits.renames[spk.id] = next;
-          dirty = true;
+          stateRevision = ++nextRevision;
+          mutationCount++;
           updateSpeakerLabelInPlace(spk.id, next);
         }
       };
@@ -655,7 +755,8 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
           if (!targetId) return;
           pushUndo("merge");
           edits.merges[spk.id] = targetId;
-          dirty = true;
+          stateRevision = ++nextRevision;
+          mutationCount++;
           rerender(targetId);
         };
         meta.append(mergeSel);
@@ -708,7 +809,8 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
           if (!nextId || nextId === turn.speakerId) return;
           pushUndo("reassignment");
           edits.turnOverrides[turn.id] = nextId;
-          dirty = true;
+          stateRevision = ++nextRevision;
+          mutationCount++;
           rerender();
         };
 
@@ -775,9 +877,26 @@ export async function runIdentifySpeakers(ctx, files) {
   let initialTranscript = null;
   if (transcriptFile) {
     ctx.status("Reading transcript…");
-    const text = await transcriptFile.text();
+    let text;
+    try {
+      text = await transcriptFile.text();
+    } catch (err) {
+      signal.throwIfAborted();
+      reportError("input_read", err, { tool: ctx.tool?.id });
+      throw markReported(err);
+    }
     signal.throwIfAborted();
-    initialTranscript = parseTranscript(text, transcriptFile.name);
+    try {
+      initialTranscript = parseTranscript(text, transcriptFile.name);
+    } catch (err) {
+      signal.throwIfAborted();
+      reportError(
+        "input_decode",
+        Object.assign(new Error("Could not parse transcript"), { name: err?.name || "Error", code: "bad_format" }),
+        { tool: ctx.tool?.id },
+      );
+      throw markReported(err);
+    }
   }
 
   ctx.status("Decoding audio…");
@@ -785,7 +904,18 @@ export async function runIdentifySpeakers(ctx, files) {
   signal.throwIfAborted();
 
   ctx.status("Loading speaker model…", 0.02);
-  const rawResult = await runDiarizationInWorker(pcm16k, ctx);
+  let rawResult;
+  try {
+    rawResult = await runDiarizationInWorker(pcm16k, ctx);
+  } catch (err) {
+    if (!signal.aborted && !wasReported(err)) {
+      const stage = WORKER_ERROR_STAGES.has(err?.stage) ? err.stage : "run";
+      const safeErr = { name: err?.name, code: classifyError(err), status: errorStatus(err) };
+      reportError(stage, safeErr, { tool: ctx.tool?.id, model_id: "nemotron_diarize", backend: "wasm" });
+      markReported(err);
+    }
+    throw err;
+  }
   signal.throwIfAborted();
 
   const view = buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscript });
