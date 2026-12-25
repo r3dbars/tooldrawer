@@ -9,7 +9,7 @@
 //
 // Reaping removes a slot only when its owner is certainly gone, verified against OS process start
 // time and UID so a recycled PID or PGID neither wedges a dead slot nor causes an unrelated process
-// to be signaled. Every slot mutation (release, reap, recordGroup) serializes through a short-lived
+// to be signaled. Every slot mutation (acquire, release, reap, recordGroup) serializes through a short-lived
 // lock under locks/.gone/ and removes slot directories via atomic rename after verifying inode and
 // ownership, preventing concurrent reap/acquire races. A process-group-tracked JSON slot whose owner
 // pid and child process group are both dead (or reused) on this host is freed immediately while a
@@ -19,7 +19,7 @@
 // empty dirs), counted from the first reap that saw it dead in locks/.gone/.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
 import { parseArgs } from "node:util";
@@ -33,8 +33,7 @@ const MIN = 60000;
 const START_TIME_TOLERANCE_MS = 2000; // absorbs 1s lstart resolution and Linux btime rounding
 const LEGACY_START_SLACK_MS = 10000; // for older JSON slots without pidStartMs/pgidStartMs
 const EMPTY_SLOT_GRACE_MS = 5000; // protects in-flight tryAcquire() between mkdir and owner rename
-const LOCK_STALE_MS = 2000; // lock critical section is <1 ms of pure fs ops; >2 s means crashed holder
-const LOCK_WAIT_MS = 3500; // strictly > LOCK_STALE_MS so single-shot callers can always recover a stale lock
+const LOCK_WAIT_MS = 3500;
 const CLEAN_EXIT_GRACE_MS = 200;
 const SIGKILL_DRAIN_MS = 2000;
 const PS_POLL_MS = 200;
@@ -50,8 +49,6 @@ const isValidPgid = pgid => Number.isInteger(pgid) && pgid > 1;
 const randHex = (bytes = 6) => randomBytes(bytes).toString("hex");
 const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const cleanupGoneDir = home => { try { rmdirSync(goneDir(home)); } catch { /* non-empty or absent */ } };
-const sameInode = (a, b) => a && b && a.ino === b.ino && a.dev === b.dev;
-
 const groupOptsOf = (s, extra = {}) => ({
   pgidStartMs: s.pgidStartMs,
   startedMs: typeof s.started === "string" ? Date.parse(s.started) : NaN,
@@ -284,74 +281,70 @@ function writeFileAtomicInGone(home, destPath, content) {
   throw lastErr;
 }
 
-// Short-lived per-slot mutex in locks/.gone/.lock-slot-<n> serializing removals and owner updates.
-function withSlotLock(home, n, fn) {
-  if (!existsSync(locksDir(home))) return { locked: false, value: null };
-  // Resolve self identity BEFORE taking the lock so no ps fork ever runs inside the critical section.
+// A published lock is always nonempty. Only unlink the specific generation we
+// observed. If another process has already published its lock, rmdir fails safely.
+function dropHolder(dir, name) {
+  try { unlinkSync(join(dir, name)); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  try { rmdirSync(dir); } catch { /* absent or a successor already owns it */ }
+}
+
+function recoverLock(dir) {
+  try {
+    const entries = readdirSync(dir);
+    if (!entries.length) { rmdirSync(dir); return true; }
+    if (entries.length !== 1 || !/^holder(?:-[0-9a-f]{32})?$/.test(entries[0])) return false;
+    const holder = JSON.parse(readFileSync(join(dir, entries[0]), "utf8"));
+    const state = ownerProcessState({ ...holder, format: "json" });
+    if (state !== "dead" && state !== "reused") return false;
+    dropHolder(dir, entries[0]);
+    return true;
+  } catch (e) { return e.code === "ENOENT"; }
+}
+
+// Publish the holder and directory together. POSIX rename can replace an empty
+// directory, but never one containing another holder, even after a long pause.
+function withSlotLock(home, n, fn, wait = true) {
+  const busy = { locked: false, value: null };
+  if (!existsSync(locksDir(home))) return busy;
   const self = selfProcessInfo();
-  const lockDir = slotLockDir(home, n);
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  while (Date.now() <= deadline) {
+  const dir = slotLockDir(home, n);
+  const name = "holder-" + randHex(16);
+  const stage = join(goneDir(home), "." + name);
+  // A peer can remove an empty .gone between mkdir calls (ENOENT or Darwin EINVAL).
+  for (let attempt = 0; ; attempt++) {
     try {
       mkdirSync(goneDir(home), { recursive: true });
-      mkdirSync(lockDir);
+      mkdirSync(stage);
+      break;
     } catch (e) {
-      if (e.code === "ENOENT") {
-        if (!existsSync(locksDir(home))) return { locked: false, value: null };
-        continue;
-      }
-      if (e.code !== "EEXIST") throw e;
-      let stale = false, observed = null;
-      try {
-        observed = statSync(lockDir);
-        if (Date.now() - observed.mtimeMs > LOCK_STALE_MS) stale = true;
-        else {
-          try {
-            const h = JSON.parse(readFileSync(join(lockDir, "holder"), "utf8"));
-            if (h && typeof h === "object" && Number.isInteger(h.pid)) {
-              const hs = ownerProcessState({ format: "json", ...h });
-              if (hs === "dead" || hs === "reused") stale = true;
-            }
-          } catch { /* holder file not written yet */ }
-        }
-      } catch { /* lock vanished */ }
-      if (stale && observed) {
-        try {
-          if (sameInode(statSync(lockDir), observed)) {
-            const aside = join(goneDir(home), `.stale-lock-${n}-${process.pid}-${randHex()}`);
-            renameSync(lockDir, aside);
-            rmSync(aside, { recursive: true, force: true });
-          }
-        } catch { /* another broke or released it */ }
-        continue;
-      }
-      sleepSync(5);
-      continue;
-    }
-    let lockSt = null;
-    try { lockSt = statSync(lockDir); } catch { /* vanished */ }
-    try {
-      try {
-        writeFileSync(join(lockDir, "holder"), JSON.stringify({
-          pid: process.pid, host: os.hostname(),
-          ...(self.uid != null && { uid: self.uid }),
-          ...(self.startMs != null && { pidStartMs: self.startMs }),
-        }) + "\n");
-      } catch { /* mtime fallback still protects against stale locks */ }
-      return { locked: true, value: fn(lockDir) };
-    } finally {
-      // Only remove lockDir if it is still the exact inode we created.
-      try {
-        if (lockSt && sameInode(statSync(lockDir), lockSt)) {
-          const aside = join(goneDir(home), `.unlock-${n}-${process.pid}-${randHex()}`);
-          try { renameSync(lockDir, aside); rmSync(aside, { recursive: true, force: true }); }
-          catch { rmSync(lockDir, { recursive: true, force: true }); }
-        }
-      } catch { /* already gone */ }
-      cleanupGoneDir(home);
+      if (attempt >= 7 || !(e.code === "ENOENT" || (process.platform === "darwin" && e.code === "EINVAL"))) throw e;
     }
   }
-  return { locked: false, value: null };
+  let published = false;
+  try {
+    writeFileSync(join(stage, name), JSON.stringify({
+      pid: process.pid, host: os.hostname(), uid: self.uid, pidStartMs: self.startMs,
+    }), { flag: "wx" });
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    do {
+      try {
+        renameSync(stage, dir);
+        published = true;
+        break;
+      } catch (e) {
+        const windowsBusy = process.platform === "win32" && ["EPERM", "EACCES"].includes(e.code) && existsSync(dir);
+        if (!windowsBusy && !["EEXIST", "ENOTEMPTY"].includes(e.code)) throw e;
+        if (recoverLock(dir)) continue;
+        if (!wait) return busy;
+        sleepSync(40);
+      }
+    } while (Date.now() <= deadline);
+    if (!published) return busy;
+    return { locked: true, value: fn() };
+  } finally {
+    dropHolder(published ? dir : stage, name);
+    cleanupGoneDir(home);
+  }
 }
 
 // The pid a hand-written owner line names: "pid 123", or a lone trailing number ("goal-3 check 99174").
@@ -403,17 +396,17 @@ function slotMatches(cur, expected) {
 }
 
 function removeSlotIfMatches(home, expected, { clearGone = false } = {}) {
-  const { locked, value } = withSlotLock(home, expected.slot, lockDir => {
+  const { locked, value } = withSlotLock(home, expected.slot, () => {
     const cur = inspectSlot(expected.slot, { home });
     if (!slotMatches(cur, expected)) return false;
+    const removed = join(goneDir(home), ".removed-" + randHex(16));
     try {
-      renameSync(cur.dir, join(lockDir, "removing"));
+      renameSync(cur.dir, removed);
     } catch (e) {
       if (e.code === "ENOENT") return false;
-      if (process.platform === "win32" && (e.code === "EPERM" || e.code === "EBUSY")) {
-        rmSync(cur.dir, { recursive: true, force: true });
-      } else throw e;
+      throw e;
     }
+    rmSync(removed, { recursive: true, force: true });
     if (clearGone) rmSync(goneFile(home, expected.slot), { force: true });
     return true;
   });
@@ -471,23 +464,24 @@ export function tryAcquire({ owner, home = loopHome(), pid = process.pid, now = 
   }
   for (let n = 1; n <= SLOT_COUNT; n++) {
     const dir = slotDir(home, n);
-    try { mkdirSync(dir); } catch (e) { if (e.code === "EEXIST") continue; throw e; }
-    const st = statSync(dir);
-    const mine = {
-      owner: String(owner).slice(0, 120), pid, host: os.hostname(), started: now.toISOString(), token: randHex(8),
-      ...(uid !== null && { uid }), ...(pidStartMs !== null && { pidStartMs }),
-    };
-    try {
-      writeFileAtomicInGone(home, join(dir, "owner"), JSON.stringify(mine) + "\n");
-    } catch (e) {
-      if (!removeSlotIfMatches(home, { slot: n, format: "none", ino: st.ino, dev: st.dev, since: st.mtimeMs })) {
-        try { rmdirSync(dir); } catch { /* ignore */ }
+    if (existsSync(dir)) continue;
+    const { value } = withSlotLock(home, n, () => {
+      try { mkdirSync(dir); } catch (e) { if (e.code === "EEXIST") return null; throw e; }
+      const st = statSync(dir);
+      const mine = {
+        owner: String(owner).slice(0, 120), pid, host: os.hostname(), started: now.toISOString(), token: randHex(8),
+        ...(uid !== null && { uid }), ...(pidStartMs !== null && { pidStartMs }),
+      };
+      try {
+        writeFileAtomicInGone(home, join(dir, "owner"), JSON.stringify(mine) + "\n");
+      } catch (e) {
+        try { rmdirSync(dir); } catch { /* only roll back an empty slot */ }
+        throw e;
       }
-      throw e;
-    }
-    rmSync(goneFile(home, n), { force: true });
-    cleanupGoneDir(home);
-    return handle(n, home, mine, st.ino, st.dev);
+      rmSync(goneFile(home, n), { force: true });
+      return handle(n, home, mine, st.ino, st.dev);
+    }, false);
+    if (value) return value;
   }
   return null;
 }

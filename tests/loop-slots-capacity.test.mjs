@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -181,14 +183,18 @@ test("concurrent multi-process acquireSlot preserves strict mutual exclusion on 
         spawn(process.execPath, ["--input-type=module", "-e", workerCode, String(i)], { stdio: ["ignore", "pipe", "pipe"] })
       );
       try {
-        await waitFor(() => readdirSync(readyDir).length === contenders, 4000, 10);
-        writeFileSync(goFile, "1");
-        const outs = await Promise.all(procs.map(p => new Promise(res => {
-          let out = "";
+        const results = procs.map(p => new Promise(resolve => {
+          let out = "", error = "";
           p.stdout.on("data", d => { out += d; });
-          p.on("exit", () => res(out.trim()));
-        })));
-        const winners = outs.map(o => { try { return JSON.parse(o); } catch { return {}; } }).filter(r => r.acquired);
+          p.stderr.on("data", d => { error += d; });
+          p.on("close", code => resolve({ code, out, error }));
+        }));
+        assert.ok(await waitFor(() => readdirSync(readyDir).length === contenders, 4000, 10));
+        writeFileSync(goFile, "1");
+        const winners = (await Promise.all(results)).map(({ code, out, error }) => {
+          assert.equal(code, 0, error);
+          return JSON.parse(out);
+        }).filter(r => r.acquired);
         if (winners.length === 0) zeroWinner++;
         if (hasOverlappingHolds(winners)) overlapRounds++;
         if (winners.some(w => !w.dirExists || w.ownerPidAfter !== w.pid)) vanished++;
@@ -223,7 +229,7 @@ test("reapStale keeps freshly created empty dirs at maxGoneMin=0, recovers stale
     assert.equal(s2.release(), true, "release recovers dead-holder per-slot lock");
     assert.equal(readSlot(2, { home: h }).taken, false);
 
-    // Plant a holder-less aged .lock-slot-2 (> LOCK_STALE_MS) and verify release() recovers via mtime fallback.
+    // An empty lock left by a crash can be replaced atomically.
     const s2New = tryAcquire({ owner: "second", home: h });
     assert.equal(s2New.slot, 2);
     assert.equal(s2.recordGroup(process.pid + 100), false, "stale handle cannot update retaken slot");
@@ -724,5 +730,59 @@ test("edge cases: empty/missing command, unwritable recordGroup, cancelled exit-
     assert.deepEqual(readdirSync(locksDir(h)), []);
   } finally {
     rmSync(h, { recursive: true, force: true });
+  }
+});
+
+test("an old lock with a live holder survives until the holder releases it", () => {
+  const home = makeHome("paused-holder");
+  try {
+    const s = tryAcquire({ home, owner: "paused" });
+    const lock = join(locksDir(home), ".gone", ".lock-slot-1");
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(join(lock, "holder"), JSON.stringify({ pid: process.pid, host: hostname() }));
+    const old = new Date(Date.now() - 60000);
+    utimesSync(lock, old, old);
+    assert.equal(s.release(), false);
+    assert.equal(readSlot(1, { home }).owner, "paused");
+    assert.deepEqual(readdirSync(lock), ["holder"]);
+    rmSync(lock, { recursive: true });
+    assert.equal(s.release(), true);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("delayed stale cleanup and unlock cannot remove a successor's lock", () => {
+  for (const stale of [true, false]) {
+    const home = makeHome("successor");
+    const lock = join(locksDir(home), ".gone", ".lock-slot-1");
+    const successor = "holder-" + "a".repeat(32);
+    const original = fs.unlinkSync;
+    let swapped = false;
+    try {
+      const s = stale ? null : tryAcquire({ home, owner: "first" });
+      if (stale) {
+        mkdirSync(lock, { recursive: true });
+        writeFileSync(join(lock, "holder-" + "b".repeat(32)), JSON.stringify({ pid: deadPid(), host: hostname() }));
+      }
+      // Simulate another reaper finishing and a new holder publishing between
+      // stale inspection and unlink, or between our unlink and empty rmdir.
+      fs.unlinkSync = path => {
+        if (swapped || !path.startsWith(join(lock, "holder-"))) return original(path);
+        swapped = true;
+        original(path);
+        fs.rmdirSync(lock);
+        mkdirSync(lock);
+        writeFileSync(join(lock, successor), JSON.stringify({ pid: process.pid, host: hostname() }));
+        if (stale) original(path);
+      };
+      syncBuiltinESMExports();
+      if (stale) assert.equal(tryAcquire({ home, owner: "contender" }).slot, 2);
+      else assert.equal(s.release(), true);
+      assert.ok(swapped);
+      assert.deepEqual(readdirSync(lock), [successor]);
+    } finally {
+      fs.unlinkSync = original;
+      syncBuiltinESMExports();
+      rmSync(home, { recursive: true, force: true });
+    }
   }
 });
