@@ -350,7 +350,12 @@ test("unrelated process safety: pgid<=1, own pid/pgid, Seatbelt EPERM, negative 
   // ownedGroupMembers: pure read-only returns own group, zombie reused leader proves reuse, broken ps is "unknown".
   const ownPgid = selfInfo.proc.pgid;
   if (ownPgid > 1) {
-    const pureRes = ownedGroupMembers(ownPgid, { pgidStartMs: selfInfo.proc.startMs, uid: selfInfo.proc.uid });
+    // Under a full suite the group leader can predate this test by minutes.
+    // A group can also outlive its leader, leaving no start time to compare.
+    const leader = readProcessInfo(ownPgid);
+    assert.ok(leader.ok);
+    const pureRes = ownedGroupMembers(ownPgid, { pgidStartMs: leader.proc?.startMs, uid: selfInfo.proc.uid });
+    assert.ok(pureRes.members.some(member => member.pid === process.pid));
     assert.equal(pureRes.state, "alive", "pure ownedGroupMembers does not hide caller's own live pgid");
   }
   const zombieLeaderInspect = {
