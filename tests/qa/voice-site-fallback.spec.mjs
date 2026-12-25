@@ -102,6 +102,77 @@ for (const action of ["retry", "switch", "dispose", "reject"]) {
   });
 }
 
+// Load the actual framed page and its styles. Locator clicks would follow
+// Try again if the delayed preview moved it out from under the user's finger.
+for (const width of [320, 390, 800]) for (const reject of [false, true]) {
+  test(`@voice framed site keeps Retry in place at ${width} when preview ${reject ? "fails" : "loads"}`, async ({ page, baseURL }, info) => {
+    await page.setViewportSize({ width: width + 40, height: 1050 });
+    await page.addInitScript(() => {
+      if (self === top) return;
+      localStorage.setItem("td-sound", "off");
+      Object.defineProperty(navigator, "connection", { value: { saveData: true } });
+      WebAssembly.Module = class { constructor() { throw new WebAssembly.CompileError(); } };
+      window.attempts = window.spoken = 0;
+      document.addEventListener("securitypolicyviolation", e => { if (e.effectiveDirective === "frame-src") window.attempts++; });
+      const synth = new EventTarget();
+      synth.getVoices = () => [{ name: "Local", localService: true, lang: "en" }];
+      synth.speak = u => { window.spoken++; u.onstart(); };
+      synth.cancel = () => {};
+      Object.defineProperty(window, "speechSynthesis", { value: synth });
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    });
+    await page.route("https://**", route => route.abort());
+    await page.route("**/voice?*", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": "frame-ancestors 'self'; frame-src 'none'" } });
+    });
+    const pending = page.waitForRequest("**" + preview);
+    const release = Promise.withResolvers();
+    await page.route("**" + preview, async route => {
+      await release.promise;
+      if (reject) await route.abort();
+      else await route.continue();
+    });
+    await page.goto("/health");
+    await page.evaluate(({ width, src }) => {
+      const frame = document.createElement("iframe");
+      frame.width = width;
+      frame.height = 1000;
+      frame.src = src;
+      document.body.append(frame);
+    }, { width, src: qaRunUrl(new URL("/voice#text=A%20red%20kite.", baseURL)) });
+    const frame = page.frameLocator("iframe"), alt = frame.locator("#v-alternate");
+    const retry = alt.locator(".retry"), listen = alt.locator(".preview");
+    await expect(frame.locator("#v-reader")).toHaveText("A red kite.");
+    await frame.locator("#v-playBtn").click();
+    await pending;
+    await expect(retry).toBeFocused();
+    await retry.evaluate(el => document.fonts.ready.then(() => el.scrollIntoView({ block: "center" })));
+    const before = await retry.boundingBox();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => retry.evaluate(() => window.attempts)).toBe(2);
+    await expect(retry).toBeFocused();
+    // Compare the resting position after the key's press animation.
+    await expect(retry).not.toHaveAttribute("data-down");
+    await expect.poll(() => retry.boundingBox()).toEqual(before);
+    const done = page.waitForEvent(reject ? "requestfailed" : "requestfinished", req => req.url().endsWith(preview));
+    release.resolve();
+    await done;
+    if (reject) await expect(listen).toBeHidden();
+    else await expect(listen).toBeVisible();
+    await expect(retry).toBeFocused();
+    const after = await retry.boundingBox();
+    await page.touchscreen.tap(before.x + before.width / 2, before.y + before.height / 2);
+    const spoken = await retry.evaluate(() => window.spoken);
+    await info.attach("retry-target", { body: JSON.stringify({ width, reject, before, after, spoken }), contentType: "application/json" });
+    expect(spoken).toBe(0);
+    expect(after).toEqual(before);
+    await expect.poll(() => retry.evaluate(() => window.attempts)).toBe(3);
+    await expect(retry).toBeFocused();
+    await expect.poll(() => retry.boundingBox()).toEqual(before);
+  });
+}
+
 test("@voice site device preview reopens from the offline build", async ({ baseURL, channel, launchOptions }) => {
   test.setTimeout(90000);
   const profile = mkdtempSync(join(tmpdir(), "td-voice-site-"));

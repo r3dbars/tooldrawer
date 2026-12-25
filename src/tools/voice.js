@@ -548,6 +548,11 @@ export function createVoiceTool({
     const token = ++previewRevision;
     import("./device-speech.js").then(({ localPreview }) => {
       if (token !== previewRevision || alternate.hidden) return;
+      // A late voice must never take a tap meant for Try again. Let it
+      // appear on its own line after the existing buttons in tab order.
+      const listen = alternate.querySelector(".preview");
+      listen.style.flexBasis = "100%";
+      listen.parentElement.append(listen);
       device = localPreview(alternate, () => curText, null, null, splitSentences, trackDevice);
       device.reset();
     }, error => {
