@@ -137,7 +137,7 @@ export async function tryDecodeAudioRms(file, timestamps, stepSec, signal) {
   }
 }
 
-export async function scanFrames(file, video, timestamps, stepSec, { signal, encode, thumbnail, onBatch, onFrame }) {
+export async function scanFrames(file, video, timestamps, stepSec, { signal, ready, encode, thumbnail, onBatch, onFrame }) {
   const clipCanvas = document.createElement("canvas");
   clipCanvas.width = CLIP_SIZE;
   clipCanvas.height = CLIP_SIZE;
@@ -146,7 +146,10 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, enc
   clipCtx.imageSmoothingQuality = "high";
 
   const frames = [];
-  const audio = tryDecodeAudioRms(file, timestamps, stepSec, signal);
+  // Keep the full file read and audio decode out of session startup. Only
+  // the browser panel may supply a pending init. CLI callers are ready.
+  const decode = () => signal?.aborted ? null : tryDecodeAudioRms(file, timestamps, stepSec, signal);
+  const audio = ready ? ready.then(decode, () => null) : decode();
   const stride = 3 * CLIP_SIZE * CLIP_SIZE;
   try {
     for (let start = 0; start < timestamps.length; start += BATCH_SIZE) {
@@ -161,6 +164,10 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, enc
         pixels.set(rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE), i * stride);
         frames.push({ t, thumb: thumbnail?.(), audioRms: null });
         if (i + 1 < count) await onFrame?.(frames.length / timestamps.length);
+      }
+      if (start === 0 && ready) {
+        await ready;
+        signal?.throwIfAborted();
       }
       const { embeddings, dim } = await encode(pixels, count);
       signal?.throwIfAborted();
