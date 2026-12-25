@@ -435,7 +435,7 @@ test("Clear cache removes everything it saved", async () => {
 // The page's side, in a stand-in browser. `ready` never settles, as after an install that failed.
 test("Clear cache does not wait for a worker that cannot install, and waits for one that can still save", async t => {
   const { keepOffline, forgetOffline } = await import("../src/ui/offline.js?clear"), log = [];
-  const buckets = new Set(["td-offline-shell-half", "somebody-else"]);
+  const buckets = new Set([compactBucket, "td-offline-shell-half", "somebody-else"]);
   let registration;
   const window = new EventTarget();
   window.self = window.top = window;
@@ -452,6 +452,7 @@ test("Clear cache does not wait for a worker that cannot install, and waits for 
 
   keepOffline(true);
   while (!log.includes("register")) await new Promise(resolve => setTimeout(resolve, 50));
+  buckets.delete(compactBucket); // The app clears models before asking the worker to forget.
   const began = performance.now();
   await forgetOffline();
   assert.ok(performance.now() - began < 1000, "it finished at once");

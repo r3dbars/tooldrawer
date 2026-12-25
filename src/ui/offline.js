@@ -2,6 +2,7 @@
 // Nothing is kept for somebody who only looks around: the service worker starts once
 // a tool's model is on the device, then saves this site's own pages and code.
 import { CODE_CHANNEL, isOfflineCode } from "../tools/offline-code.js";
+import { ownedBuckets, sampleBucket } from "../tools/model-storage.js";
 
 const code = new Set();
 let ready = false, cleared = false, timer, listening = false, sending;
@@ -22,6 +23,14 @@ function later() {
 async function send() {
   if (!ready || !navigator.onLine) return;
   try {
+    // Another tab may have cleared every model while this one was offline.
+    // Registering again would undo the unregister, even without a keep message.
+    const names = await caches.keys();
+    if (!names.some(name => name !== sampleBucket && ownedBuckets.includes(name))) {
+      ready = false;
+      return;
+    }
+    if (!ready) return;
     const workers = navigator.serviceWorker;
     if (!listening) {
       listening = true;
