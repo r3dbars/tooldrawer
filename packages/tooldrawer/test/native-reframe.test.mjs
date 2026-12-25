@@ -39,10 +39,38 @@ test("native reframe switches from left to right in the saved video with Chrome 
   const result = JSON.parse(stdout);
   assert.equal(result.engine, "ffmpeg");
   assert.equal(result.speakerCuts, 1);
-  const pixel = async t => (await run("ffmpeg", ["-v", "error", "-ss", String(t), "-i", output,
+  const pixel = async (t, path = output) => (await run("ffmpeg", ["-v", "error", "-ss", String(t), "-i", path,
     "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
   assert.ok((await pixel(1))[0] > 200);
   assert.ok((await pixel(7))[2] > 200);
+
+  await t.test("speech before the first picture preserves audio, frame times and the speaker switch", async () => {
+    // Reuse the interview with an offset between frame ticks. The camera
+    // must still switch four seconds after the audio starts.
+    const speech = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+    const delayed = join(dir, "delayed.mp4"), saved = join(dir, "delayed-follow.mp4");
+    await run("ffmpeg", ["-v", "error", "-itsoffset", "0.917", "-i", input, "-i", speech,
+      "-map", "0:v", "-map", "1:a", "-c", "copy", delayed]);
+    const probe = async path => JSON.parse((await run("ffprobe", ["-v", "error", "-show_entries",
+      "stream=start_time,nb_frames:format=duration", "-of", "json", path])).stdout);
+    const original = await probe(delayed);
+    const duration = Number(original.format.duration);
+    assert.ok(Number(original.streams[0].start_time) > 0.9);
+    await writeExternalAnalysis(data, { ...analysis, duration, shots: [{ id: 0, start: 0, end: duration }] },
+      await videoSource(delayed), { overwrite: true });
+    await run(process.execPath, [bin, "reframe-video", delayed, "--offline", "--analysis-in", data,
+      "--json", "-o", saved], { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } });
+    const resultVideo = await probe(saved);
+    assert.equal(resultVideo.streams[1].start_time, original.streams[1].start_time);
+    assert.equal(resultVideo.streams[0].nb_frames, original.streams[0].nb_frames);
+    assert.ok(Math.abs(Number(resultVideo.streams[0].start_time) - Number(original.streams[0].start_time)) < 0.001);
+    assert.ok(Math.abs(Number(resultVideo.format.duration) - duration) < 0.001);
+    const pcm = async path => (await run("ffmpeg", ["-v", "error", "-i", path, "-vn", "-ac", "1",
+      "-ar", "16000", "-f", "f32le", "-"], { encoding: "buffer" })).stdout;
+    assert.ok((await pcm(saved)).equals(await pcm(delayed)));
+    assert.ok((await pixel(3.6, saved))[0] > 200);
+    assert.ok((await pixel(4.4, saved))[2] > 200);
+  });
 });
 
 test("fresh native analysis works offline on silent footage and can be reused", async t => {
