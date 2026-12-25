@@ -322,12 +322,12 @@ export function createVoiceTool({
 
     <section class="studio" id="v-alternate" hidden>
       <p class="note reason" role="status"></p>
-      <p class="note instructions"></p>
       <div class="rail">
-        <button type="button" class="studio-btn primary preview" hidden></button>
         <button type="button" class="studio-btn retry">Try again</button>
         <span class="browser"></span>
+        <button type="button" class="studio-btn primary preview" style="flex-basis:100%" hidden></button>
       </div>
+      <p class="note instructions"></p>
     </section>
     <div class="err" role="alert" id="v-err" hidden></div>
   `;
@@ -581,9 +581,9 @@ export function createVoiceTool({
       altReason.textContent = message;
       if (firstPhoneOffer) {
         $(".stage").before(alternate);
-        const listen = alternate.querySelector(".preview");
-        listen.classList.remove("primary");
-        alternate.prepend(alternate.querySelector(".browser"), listen);
+        // Keep the changing preview label and instructions below Retry during a tap.
+        alternate.querySelector(".preview").classList.remove("primary");
+        alternate.prepend(alternate.querySelector(".browser"));
         altRetry.textContent = "Try selected voice";
       }
       resetDevice();

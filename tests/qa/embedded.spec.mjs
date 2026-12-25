@@ -1714,8 +1714,8 @@ test("@e2e @voice @mcp simulated Links-only host recovers when the speech frame 
 
 // A locator click would follow Retry if Listen replaced it under a finger.
 // Count real blocked player starts and intercept every device utterance.
-async function delayedVoice(page, request, phone = false) {
-  await page.addInitScript(phone => {
+async function voiceRetryPanel(page, request, { phone = false, immediate = false } = {}) {
+  await page.addInitScript(({ phone, immediate }) => {
     if (phone) {
       Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)" });
       Object.defineProperty(navigator, "gpu", { value: undefined });
@@ -1724,15 +1724,17 @@ async function delayedVoice(page, request, phone = false) {
     window.spoken = window.stops = window.attempts = 0;
     if (!phone) document.addEventListener("securitypolicyviolation", e => { if (e.effectiveDirective === "frame-src") window.attempts++; });
     synth.getVoices = () => [];
-    synth.speak = u => { window.spoken++; u.onstart(); };
+    synth.speak = u => { window.spoken++; window.utterance = u; u.onstart(); };
     synth.cancel = () => window.stops++;
     Object.defineProperty(window, "speechSynthesis", { value: synth });
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-    window.addVoice = () => {
-      synth.getVoices = () => [{ name: "Local", localService: true, lang: "en-US" }];
+    window.addVoice = (name = "Local") => {
+      const voices = synth.getVoices().map(voice => ({ ...voice, default: false }));
+      synth.getVoices = () => [...voices, { name, default: true, localService: true, lang: "en-US" }];
       synth.dispatchEvent(new Event("voiceschanged"));
     };
-  }, phone);
+    if (immediate) window.addVoice();
+  }, { phone, immediate });
   const frame = await restrictedVoice(page, request, false, false, phone ? "Grok Bot" : "Restricted");
   await frame.locator("#v-playBtn").click();
   const alt = frame.locator("#v-alternate"), retry = alt.locator(".retry"), listen = alt.locator(".preview");
@@ -1747,7 +1749,8 @@ async function delayedVoice(page, request, phone = false) {
     });
   }
   await expect(retry).toBeFocused();
-  await expect(listen).toBeHidden();
+  if (immediate) await expect(listen).toContainText("Listen with Local");
+  else await expect(listen).toBeHidden();
   return { alt, retry, listen };
 }
 
@@ -1755,7 +1758,7 @@ for (const mode of ["tap", "held", "Grok iPhone"]) for (const width of [320, 390
   test(`@voice @mcp restricted Voice keeps Retry during delayed voices at ${width} (${mode})`, async ({ page, request }, info) => {
     const phone = mode === "Grok iPhone";
     await page.setViewportSize({ width, height: 980 });
-    const { alt, retry, listen } = await delayedVoice(page, request, phone);
+    const { alt, retry, listen } = await voiceRetryPanel(page, request, { phone });
     await retry.evaluate(el => document.fonts.ready.then(() => el.scrollIntoView({ block: "center" })));
     const before = await retry.boundingBox(), x = before.x + before.width / 2, y = before.y + before.height / 2;
     const touch = mode === "held" && await page.context().newCDPSession(page);
@@ -1782,8 +1785,64 @@ for (const mode of ["tap", "held", "Grok iPhone"]) for (const width of [320, 390
   });
 }
 
+// Chrome can send pointerup to Retry but synthesize the click on a control
+// that has moved into its place. Exercise the whole gesture with a real touch.
+for (const change of ["playback ends", "default voice changes", "playback fails"]) for (const width of [320, 390, 800]) {
+  test(`@voice @mcp restricted Voice keeps Retry when ${change} at ${width}`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height: 980 });
+    const { alt, retry, listen } = await voiceRetryPanel(page, request, { immediate: true });
+    const playing = change !== "default voice changes";
+    if (playing) {
+      await listen.click();
+      await expect(listen).toHaveText("Stop preview");
+    }
+    const state = () => alt.evaluate(() => ({ spoken: window.spoken, attempts: window.attempts }));
+    const spoken = playing ? 1 : 0;
+    await expect.poll(state).toEqual({ spoken, attempts: 1 });
+    await retry.evaluate(async el => {
+      await document.fonts.ready;
+      el.scrollIntoView({ block: "center" });
+      window.retryEvents = [];
+      for (const type of ["pointerdown", "pointerup", "click"]) {
+        document.addEventListener(type, e => {
+          if (e.isTrusted && e.target.closest("button") === el) window.retryEvents.push(type);
+        }, true);
+      }
+    });
+    const before = await retry.boundingBox();
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [
+      { x: before.x + before.width / 2, y: before.y + before.height / 2 },
+    ] });
+    if (change === "playback fails") {
+      await alt.evaluate(() => window.utterance.onerror({ error: "audio-busy" }));
+      await expect(listen).toHaveText("Continue listening");
+      await expect(alt.locator(".instructions")).toContainText("Playback stopped");
+    } else if (playing) {
+      await alt.evaluate(() => window.utterance.onend());
+      await expect(listen).toContainText("Listen with Local");
+    } else {
+      await alt.evaluate(() => window.addVoice("English (United States)"));
+      await expect(listen).toContainText("Listen with English (United States)");
+    }
+    const after = await retry.boundingBox();
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const events = await alt.evaluate(() => window.retryEvents);
+    const result = await state();
+    await info.attach("retry-gesture", { body: JSON.stringify({ width, change, before, after, events, result }), contentType: "application/json" });
+    expect(result.spoken).toBe(spoken);
+    expect(events).toEqual(["pointerdown", "pointerup", "click"]);
+    // Only the button's normal 3 px press animation can move its top edge.
+    expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(3.01);
+    expect(after.x).toBeCloseTo(before.x);
+    await expect.poll(state).toEqual({ spoken, attempts: 2 });
+    await expect(retry).toBeFocused();
+    await expect.poll(() => retry.boundingBox()).toEqual(before);
+  });
+}
+
 test("@voice @mcp restricted Voice ignores retained controls after teardown", async ({ page, request }) => {
-  const { alt, retry, listen } = await delayedVoice(page, request);
+  const { alt, retry, listen } = await voiceRetryPanel(page, request);
   const state = () => alt.evaluate(() => [window.attempts, window.spoken, window.stops]);
   await alt.evaluate(() => window.addVoice());
   await listen.click();

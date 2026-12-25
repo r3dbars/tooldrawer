@@ -103,13 +103,6 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
     if (panel.hidden || current) return;
     const voice = localVoice();
     preview.hidden = !voice || !window.SpeechSynthesisUtterance;
-    // The website imports this player late. Chat can also get its first
-    // local voice after Retry is on screen. Keep a late Listen on a new
-    // line after the existing controls, including on a second voice change.
-    if ((typeof __SITE_BUILD__ !== "undefined" || preview.hidden) && preview.nextElementSibling) {
-      preview.style.flexBasis = "100%";
-      preview.parentElement.append(preview);
-    }
     preview.disabled = !draft().trim();
     if (interrupted && interrupted.text !== draft()) interrupted = null;
     if (!preview.hidden) preview.textContent = interrupted ? "Continue listening" : finished
