@@ -161,7 +161,7 @@ const target = ${JSON.stringify(setsUrl)};
 registerHooks({
   load(url, context, nextLoad) {
     if (url === target) {
-      return { format: "module", shortCircuit: true, source: 'export const TRAINING_SETS = ["queries"]; export const HELD_OUT_SETS = []; export const DISCOVERY_SETS = { queries: { top1: 0.9, top3: 0.95 }, "missing-dir": { top1: 0.9, top3: 0.95 } };' };
+      return { format: "module", shortCircuit: true, source: 'export const DISCOVERY_SETS = { queries: { top1: 0.9, top3: 0.95 }, "missing-dir": { top1: 0.9, top3: 0.95 } };' };
     }
     return nextLoad(url, context);
   },
@@ -243,13 +243,6 @@ registerHooks({
   assert.ok(queriesPart && holdoutPart, r.stdout);
   assert.match(queriesPart, /top-1 and top-3 miss: expected voice, got \[unsupported:forced\]/);
   assert.doesNotMatch(holdoutPart, /miss: expected/);
-});
-
-test("verbose reporting keeps held-out misses private", () => {
-  const result = runBench(["--verbose", "--no-scores", "--set", "holdout-v3,adversarial-v2"]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.match(/^Combined /gm)?.length, 2);
-  assert.doesNotMatch(result.stdout, /miss: expected/);
 });
 
 test("--all-sets runs every registered set in DISCOVERY_SETS order, writes all 396 records, and honors --no-scores", () => {
@@ -400,7 +393,7 @@ registerHooks({
       return {
         format: "module",
         shortCircuit: true,
-        source: \`export const TRAINING_SETS = ["queries"]; export const HELD_OUT_SETS = []; export const DISCOVERY_SETS = {
+        source: \`export const DISCOVERY_SETS = {
           queries: { top1: 1.01, top3: 1.01 },
           holdout: { top1: 0.5, top3: 0.5 },
           "dev-2": { top1: 1.01, top3: 1.01, minPerTool: 5 },

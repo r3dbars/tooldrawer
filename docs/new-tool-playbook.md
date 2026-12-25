@@ -89,7 +89,7 @@ Read the [component guide](component-guide.md) and [design philosophy](app-desig
 npm run new-tool -- demo-tool --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
 ```
 
-Replace the example with your tool and remove `--dry-run` when ready. Review the diff. Replace the `queries` starters and fill the remaining training files with distinct requests. Reserve the empty held-out files for independent writers. Follow [the discovery checks](search-measurement.md#the-rule-for-honest-numbers) before scoring.
+Replace the example with your tool and remove `--dry-run` when ready. Review the diff. Fill in the placeholders and replace the generated search phrases with realistic requests.
 
 Trace [the declaration](../src/tools/drawers.js), [shared panel](../src/tools/studio.js), [samples](../src/tools/examples.js) and [guide](../src/guides.js). Give people one obvious way to start, a way to check the result and a file or text to keep. Preserve the result if saving fails.
 

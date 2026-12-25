@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { guardArgs, isMain } from "./args.mjs";
 import { DRAWER_ACCEPTS, derivedFiles, plan } from "./new-tool/plan.mjs";
 import { formatPreflight, preflightTool } from "./new-tool/preflight.mjs";
-import { HELD_OUT_SETS, HEADER, OPTIONS_PREFIX, marker } from "./new-tool/templates.mjs";
+import { HEADER, OPTIONS_PREFIX, marker } from "./new-tool/templates.mjs";
 
 const CATEGORIES = ["Audio", "Images", "Video", "Text"];
 const USAGE = `Usage:
@@ -211,7 +211,6 @@ export function buildOptions(id, v) {
     model: v.model?.trim() || "Placeholder",
     example: (v.example || does).trim(),
     text: !!v.text,
-    singleSeed: true,
     ...(license ? { license } : {}),
     ...(downloadMb ? { downloadMb } : {}),
     ...(noDownload ? { noDownload: true } : {}),
@@ -580,8 +579,7 @@ function todoList(root, o, { edits, files }) {
   const chip = `{ id: "${o.category.toLowerCase()}", label: "${o.category}" }`;
   if (!readFileSync(join(root, "src/tools/registry.js"), "utf8").includes(chip))
     spots.push(`  src/tools/registry.js  add ${chip} to TOOL_CATEGORIES, or the tool shows only under All`);
-  spots.push(`  tests/<training set>/${o.id}.json  replace the queries starter and fill the remaining training sets, then run node scripts/build-search-model.mjs`);
-  spots.push(`  tests/<${HELD_OUT_SETS.join("|")}>/${o.id}.json  have an independent writer supply requests. Never train or tune on these.`);
+  spots.push(`  tests/<every discovery set>/${o.id}.json  replace the placeholder phrases with real requests, then run node scripts/build-search-model.mjs`);
   return spots;
 }
 

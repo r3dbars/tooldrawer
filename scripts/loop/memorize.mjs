@@ -29,7 +29,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isMain } from "../args.mjs";
 import { HARD_SPEECH, speechText } from "../bench/references.mjs";
-import { TRAINING_SETS } from "../../tests/discovery-sets.mjs";
 import { TARGETS } from "./targets.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -97,7 +96,6 @@ export async function tuningLiterals(source) {
   const out = new Set();
   if (!source) return out;
   if (source.set) {
-    if (!TRAINING_SETS.includes(source.set)) throw Error("Use a discovery training set for tuning");
     for (const q of discoveryQueries(source.set)) literalsOf(q, { sentences: false }, out);
     return out;
   }

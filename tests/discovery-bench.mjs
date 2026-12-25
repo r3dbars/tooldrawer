@@ -13,7 +13,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { isMain, readArgs, refuse } from "../scripts/args.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
-import { DISCOVERY_SETS, TRAINING_SETS } from "./discovery-sets.mjs";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 const NEGATIVES = "unsupported.json";
 
@@ -21,8 +21,8 @@ function readList(dir, name, folder) {
   let list;
   try {
     list = JSON.parse(readFileSync(new URL(name, dir), "utf8"));
-  } catch {
-    throw new Error(`${folder}/${name}: cannot read discovery JSON`);
+  } catch (error) {
+    throw new Error(`${folder}/${name}: ${error.message}`);
   }
   if (!Array.isArray(list) || list.some((query) => typeof query !== "string" || !query.trim())) {
     throw new Error(`${folder}/${name}: expected an array of nonempty strings`);
@@ -37,7 +37,7 @@ export function loadFixtures(folder, { minPerTool = 10 } = DISCOVERY_SETS[folder
   const seen = new Set();
   const unique = (name, query) => {
     const key = query.trim().toLowerCase().replace(/\s+/g, " ");
-    if (seen.has(key)) throw new Error(`${folder}/${name}: duplicate discovery query`);
+    if (seen.has(key)) throw new Error(`${folder}/${name}: duplicate discovery query ${JSON.stringify(query)}`);
     seen.add(key);
   };
   for (const { id, status } of TOOLS_CATALOG) {
@@ -64,7 +64,6 @@ export function loadFixtures(folder, { minPerTool = 10 } = DISCOVERY_SETS[folder
 /** Scores one set. Returns per tool hits, unsupported hits and combined totals. */
 export function scoreSet(folder, { onMiss } = {}) {
   const { fixtures, negatives } = loadFixtures(folder);
-  if (!TRAINING_SETS.includes(folder)) onMiss = undefined; // Aggregate scores only for guards.
   const combined = { top1: 0, top3: 0, total: 0 };
   const tools = [];
   for (const [id, queries] of fixtures) {

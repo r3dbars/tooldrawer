@@ -40,7 +40,7 @@ import { BETTER, LABEL, gitState } from "./contracts.mjs";
 import { budgetFor, budgetTolerance, BUDGETS, moveSize } from "./budgets.mjs";
 import { loadScores } from "./history.mjs";
 import { withSlot } from "./slots.mjs";
-import { DISCOVERY_SETS, HELD_OUT_SETS } from "../../tests/discovery-sets.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const KINDS = ["speed", "size", "quality", "reliability"];
@@ -56,10 +56,10 @@ const bench = task => `npm run bench:models -- --run --shipped ${task}`;
 
 // Guards. A bench guard scores the task's guard set (bench:models --guard) under check
 // guard.bench.<task>, with the metric of the same name as the target's. Discovery guards are two
-// query sets sealed from the fixer. Previous models trained on both, so their
-// historical scores are regression checks (docs/search-measurement.md).
+// query sets sealed from the fixer. The shipped word model has trained on both since December 18,
+// 2026 (docs/search-measurement.md), so they catch a drop and do not prove a gain.
 export const GUARD_FILES = ["scripts/bench/guards.mjs"];
-export const SEALED_SETS = HELD_OUT_SETS;
+export const SEALED_SETS = ["holdout-v3", "adversarial-v2"];
 const benchGuard = (task, metric, { tolerance = 0, better } = {}) => ({ check: "guard.bench." + task, metric, tolerance,
   ...(better && { better }), score: `npm run bench:models -- --run --guard ${task}`, paths: GUARD_FILES });
 const SEALED_SCORE = SEALED_SETS.map(discovery).join(" && ");
@@ -88,7 +88,7 @@ export const TARGETS = [
     heavy: false, minutes: 0.2,
     scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js"],
     notes: "Background Remover requests in the dev-3 training set. Improve ranking in general words. The guards are the query " +
-      "sets holdout-v3 and adversarial-v2, which you cannot read. The overlap check needs both sets, so you cannot rebuild the model " +
+      "sets holdout-v3 and adversarial-v2, which you cannot read. The word model trains on them too, so you cannot rebuild it " +
       "(scripts/build-search-model.mjs). check:fast refuses a change to src/tools/search-terms.js that leaves the model stale.",
   },
   // ---------------------------------------------------------------- size

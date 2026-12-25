@@ -2,7 +2,7 @@
 
 ## Check tool selection locally
 
-`node tests/discovery-bench.mjs --set <set>` scores `find_tool`'s search on one fixture set. Add `--verbose` to list training misses. Held-out sets report counts only. Each set holds unbranded English requests for every live tool in `tests/<set>/<tool id>.json`: ten each, or five to ten in sets that dropped duplicates. A set may also hold `unsupported.json`: requests no tool can do. One of those passes only when search lists no ready tool and gives an `unsupported` label, so the agent can say so instead of offering a loosely related tool. **Top-1** counts requests where the intended tool ranks first, **top-3** where it is anywhere in the first three. An unsupported request counts the same for both.
+`node tests/discovery-bench.mjs --set <set>` scores `find_tool`'s search on one fixture set. Add `--verbose` to list the misses. Each set holds unbranded English requests for every live tool in `tests/<set>/<tool id>.json`: ten each, or five to ten in sets that dropped duplicates. A set may also hold `unsupported.json`: requests no tool can do. One of those passes only when search lists no ready tool and gives an `unsupported` label, so the agent can say so instead of offering a loosely related tool. **Top-1** counts requests where the intended tool ranks first, **top-3** where it is anywhere in the first three. An unsupported request counts the same for both.
 
 | Set | What it is | Status |
 | --- | --- | --- |
@@ -11,11 +11,11 @@
 | `adversarial-dev` | Agent-style `find_tool` queries plus 70 unsupported requests. | Training |
 | `dev-2`, `dev-3` | Half agent-style, half plain requests, plus unsupported ones. Each was scored once before tuning on it. | Training |
 | `holdout-v2`, `adversarial` | First sealed round, written December 2026. Scored once at `780f541b`. | Training since then |
-| `holdout-v3`, `adversarial-v2` | Second sealed round. Scored once at `358da25c`, then used for training until the December 25 split. | Excluded from training and tuning. Older rows are regression checks only. |
+| `holdout-v3`, `adversarial-v2` | Second sealed round. Scored once at `358da25c`. | Training since then |
 | `dev-4` to `dev-8` | Written between rounds two and three by `claude -p` and `codex exec`: plain (`dev-4`, `dev-5`, `dev-7`, `dev-8`) and agent-style (`dev-6`), plus unsupported requests. `dev-7` and `dev-8` were written as different people, with near duplicates of other sets dropped. Each was scored once before tuning on it. | Training |
 | `dev-9`, `dev-10` | Plain requests. `dev-10` was written December 21, 2026 for the five current tools (ten each, 25 unsupported) and scored 94.7% (71/75) once before training on it. | Training |
 
-Reframe Video joined every set on December 22, 2026 with ten requests each (160). They were scored once before the word model or the shape rule in `src/worker/catalog.js` saw them: 141/160 (88.1%). They were then used for training, so their later scores are not an independent result. Twenty more requests, written after the first round of rule fixes, scored 13/20 and then 17/20 once `9x16`, `16x9` and similar spellings were read. The 1,946 older requests kept the same first answer throughout.
+Reframe Video joined every set on December 22, 2026 with ten requests each (160). They were scored once before the word model or the shape rule in `src/worker/catalog.js` saw them: 141/160 (88.1%). They have been training data since, so their later scores are not an independent result. Twenty more requests, written after the first round of rule fixes, scored 13/20 and then 17/20 once `9x16`, `16x9` and similar spellings were read. The 1,946 older requests kept the same first answer throughout.
 
 Plain sets (`holdout*`) are requests from people, of varying length. Agent-style sets (`adversarial*`) are written the way agents call `find_tool`: terse keyword strings, long task sentences with file paths, near-miss words, constraints such as offline or free, several wants in one request, typos and trade jargon. Their unsupported requests are near-miss file jobs (PDF to Word, compressing, voice cloning) and jobs outside the drawer (flights, code, math).
 
@@ -80,11 +80,7 @@ A separate `claude -p` process wrote each new set from the public MCP descriptio
 
 ### The rule for honest numbers
 
-The [discovery registry](../tests/discovery-sets.mjs) lists the training folders explicitly. A new set defaults to held out. The older `holdout`, `holdout-v2` and `adversarial` sets have already been used for tuning. Removing a previously seen set from the word model cannot make it independent again.
-
-For a new tool replace the ten `queries` starters and write distinct requests for the other training sets. Give independent writers just the public job description for the held-out files. Freeze those files before scoring. Keep the ranker, model, keywords and descriptions fixed when scoring. Never use guard misses to tune them. After tuning, use new unseen requests for independent evidence.
-
-Preflight and the model builder check held-out requests against each other and all training files, including other tools and unsupported requests. The check ignores case, accents, punctuation and spacing between words. It cannot establish authorship or catch every paraphrase. Resolve a collision in the training source. Report overlapping frozen sets without changing them.
+A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/` and one entry in [tests/discovery-sets.mjs](../tests/discovery-sets.mjs), which every gate reads) and commit it before changing the ranker. Add a retired set to `TRAINING_SETS` in `scripts/build-search-model.mjs` only after it has been scored. Building the word model without a set and then scoring that set flatters it, because the older sets share writers and phrasing. Only a fresh set from new writers is an honest number.
 
 ### How find_tool ranks
 

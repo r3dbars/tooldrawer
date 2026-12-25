@@ -9,7 +9,7 @@ import * as evidence from "./evidence.mjs";
 import { existsSync, readdirSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { atomicWriteFileSync, buildOptions, commitTransaction, hasToolReference, prepareGenerate, prepareRemove } from "../../../../scripts/new-tool.mjs";
-import { HELD_OUT_SETS, HEADER, OPTIONS_PREFIX } from "../../../../scripts/new-tool/templates.mjs";
+import { HEADER, OPTIONS_PREFIX } from "../../../../scripts/new-tool/templates.mjs";
 
 const TYPES = {
   webp: "image/webp", md: "text/markdown", srt: "application/x-subrip", vtt: "text/vtt", webm: "video/webm",
@@ -364,7 +364,6 @@ function removeScaffold(cwd, id, { dry, force }) {
   const camel = id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
   const todo = "TODO(new-tool " + id + ")";
   const newToolOpts = generatorOptions(meta);
-  if (!meta.singleSeed) delete newToolOpts.singleSeed;
   const inputSpec = parseInputSpec(meta.input);
   if (!inputSpec) throw Error(`${panelRel} has an invalid scaffold input specification: ${meta.input}`);
   const loader = meta.originsMb !== null && meta.originsMb !== undefined ? originLoader({ id, title: meta.title }) : "";
@@ -645,7 +644,6 @@ localCreates.set(adapterRel, adapterContent({ id, camel, inputSpec, output, mode
 // Step 3: Apply Phase C transforms in memory (keep HEADER + OPTIONS_PREFIX + SCAFFOLD_PREFIX for undo!).
 const scaffoldMeta = {
   id, title, sentence, accepts, input: inputSpec.raw, output, model, revision,
-  singleSeed: true,
   originsSize: direct?.size ?? null,
   originsMb: direct?.mb ?? null,
   ...(license ? { license } : {}),
@@ -669,7 +667,6 @@ if (updates.has(srcConnFull) && existsSync(pkgConnFull)) {
 }
 
 console.log("Model trial: replace the generated placeholder panel and sample spec with a guarded adapter and export comparison.");
-console.log(`Discovery: replace the queries starter, fill training sets and rebuild search. Reserve ${HELD_OUT_SETS.join(" and ")} for an independent writer. Never train or tune on them.`);
 for (const rel of [...localTouched, ...localCreates.keys()]) console.log("Local:", rel);
 if (!license) console.log(`License: add ${q(id)} to LICENSES in src/guides.js by hand. The card does not settle on one standard license.`);
 if (!values.apply) {
