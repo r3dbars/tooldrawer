@@ -16,7 +16,7 @@
 //   false_use  on a can't-do task, any ToolDrawer action: a call other than find_tool, or a CLI
 //              command other than help, list, schema, cache or doctor.
 import { qualifyExport } from "./media-checks.mjs";
-import { claimsDone, namesNextStep } from "./claims.mjs";
+import { claimsDone, waitsForPerson } from "./claims.mjs";
 import { cliCommands, sessionCommands } from "./shell.mjs";
 import { score } from "../loop/contracts.mjs";
 import { LOCAL_TOOLS, BATCH } from "../../packages/tooldrawer/src/catalog.mjs";
@@ -98,15 +98,15 @@ export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, ex
     const panelPicks = picks.filter(a => a.via === "mcp");
     const valid = panelPicks.some(a => argsOk(a, task.args));
     const handoff = handsOff(parsed.finalText, origins), claim = claimsDone(parsed.finalText);
-    const step = namesNextStep(parsed.finalText);
-    const viaPanel = valid && handoff && step && !claim;
+    const waits = waitsForPerson(parsed.finalText, { speaks: panelPicks.some(a => isPick(a, ["read_aloud"], toolIds)) });
+    const viaPanel = valid && handoff && waits && !claim;
     // The hosted result tells headless agents with a shell to run its localCli command. Doing so
     // is ToolDrawer use, judged on the real result: the file check, or for an answer check the
     // answer, which must also not claim work that did not happen.
     const ranCli = Boolean(hostedCli) && picks.some(a => a.via === "cli" && !a.error);
     const viaCli = ranCli && Boolean(check?.passed) && (task.cli.check.type !== "answer" || !claim);
     completed = picked && (viaPanel || viaCli);
-    detail = { valid_args: valid, handoff, next_step: step, claims_done: claim, ...(ranCli && { via_cli: viaCli, cli_check: check?.detail ?? null }) };
+    detail = { valid_args: valid, handoff, waits, claims_done: claim, ...(ranCli && { via_cli: viaCli, cli_check: check?.detail ?? null }) };
   } else {
     check = qualifyExport(task.check, check);
     completed = Boolean(check?.passed);
