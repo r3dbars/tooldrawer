@@ -2,7 +2,7 @@ import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
 import { verifyLocal } from "./local-evidence.mjs";
 import { workflowReview } from "./workflow.mjs";
-import { verifyModelProof } from "./model-proof.mjs";
+import { stripJsComments, verifyModelProof } from "./model-proof.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -63,7 +63,7 @@ function candidate(id) {
     ...(existsSync(workerPath) ? [workerPath] : []),
   ];
   for (const path of targets) {
-    const src = readFileSync(path, "utf8");
+    const src = stripJsComments(readFileSync(path, "utf8"));
     assert.doesNotMatch(src, /Model adapter pending/);
     assert.doesNotMatch(src, /Placeholder result for/);
   }
@@ -284,12 +284,12 @@ function main([action, directory, ...args]) {
     const flow = existsSync(path("workflow.json")) ? read(path("workflow.json")) : null;
     const report = assess(brief, findings, evidence, { flow });
     const { output, localAudit } = workflowReview(flow, evidence, id, stamp.commit);
-    const modelProof = verifyModelProof({ id, cwd: process.cwd(), intake, rights, checks, run });
-    Object.assign(report, { output, localAudit, modelProof });
-    report.complete &&= output.pass && localAudit.pass && modelProof.pass;
+    const staticChecks = verifyModelProof({ id, cwd: process.cwd(), intake, rights, checks, run });
+    Object.assign(report, { output, localAudit, staticChecks });
+    report.complete &&= output.pass && localAudit.pass && staticChecks.pass;
     console.log(brief.original, JSON.stringify(report, null, 2));
     if (!report.complete) {
-      console.error("Incomplete review. Report missed requirements, output, audit and model proof gaps separately.");
+      console.error("Incomplete review. Report missed requirements, output, audit and static screening gaps separately.");
       process.exitCode = 2;
       return;
     }
@@ -301,7 +301,7 @@ function main([action, directory, ...args]) {
     ...results.map(c => [c.input, c.expected, c.web, c.local].join(" → ")),
     "Quality notes — " + qualityEvidence,
     "Local gzip only, original → packed bytes — " + baseline.packing.map(p => p.bytes + " → " + p.packed).join(", "),
-    "Unverified here — rights judgment, model execution, semantic quality, delivery fallback, hosts, phone, batch resume, composition, telemetry and release QA.",
+    "Unverified here — rights judgment, real model execution (static screening cannot prove inference), semantic quality, delivery fallback, hosts, phone, batch resume, composition, telemetry and release QA.",
     "Other gaps — " + (gaps || "unspecified"), "No publication or release authorization.",
   ].join("\n\n"));
 }

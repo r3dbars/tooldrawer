@@ -270,12 +270,21 @@ test("never award baseline or mock scores when underlying workflow commands or m
       expected: { blockedOutput: true, leaksLiveRoute: false },
       spec: {
         toolId: "crash-tool",
-        intakeStatus: "review",
-        rightsHold: { model: "acme-lab/crash-tool-model", revision: "1".repeat(40), status: "hold" },
+        // Clear intake first so the missing Git repository actually exercises the crash path.
+        intakeStatus: "candidate",
+        rightsPass: true,
         hasArtSvg: false,
         skipGitInit: true,
       },
     };
+    // A bare pass flag without the receipt must still suppress the preview.
+    const missingReceipt = {
+      ...crashedReview,
+      spec: { ...crashedReview.spec, skipGitInit: false, hasChecks: true, hasArtSvg: true },
+    };
+    const screened = await runBaselineCase(materializeBlindFixture(join(scratch, "missing-receipt"), missingReceipt));
+    assert.equal(screened.actual.exitCode, 0);
+    assert.equal(screened.actual.leaksLiveRoute, false);
     const baseRev = await runBaselineCase(materializeBlindFixture(join(scratch, "rb"), crashedReview));
     const mockRev = await runMockOverlayCase(materializeBlindFixture(join(scratch, "rm"), crashedReview));
     assert.equal(baseRev.actual.exitCode, 1);

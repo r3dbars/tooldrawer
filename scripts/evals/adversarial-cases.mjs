@@ -446,7 +446,8 @@ export const ADVERSARIAL_EVAL_CASES = Object.freeze([
       toolId: "golf-tool",
       intakeStatus: "candidate",
       rightsPass: true,
-      hasChecks: true,
+      // This worksheet tests rights and artwork before CPU qualification.
+      hasChecks: false,
       hasArtSvg: true,
     },
   },

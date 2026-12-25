@@ -27,6 +27,11 @@ const SKILL_SUITES = [
     platformSkips: () => [],
   },
   {
+    file: ".agents/skills/new-tool/scripts/model-proof.test.mjs",
+    minPassed: () => 6,
+    platformSkips: () => [],
+  },
+  {
     file: ".agents/skills/new-tool/scripts/trial.test.mjs",
     minPassed: platform => (platform === "darwin" ? 18 : 17),
     platformSkips: platform => (platform === "darwin" ? [] : [

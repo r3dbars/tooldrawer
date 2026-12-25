@@ -639,6 +639,13 @@ test("trial.mjs forwards --license safely and review.mjs formats categorized fin
       "Missing standalone LICENSE file in repository; verify and pin upstream license text",
     ],
   });
+  const held = spawnSync(process.execPath, [REVIEW_SCRIPT, reviewOnlyPath, "review-only-tool"], { encoding: "utf8" });
+  assert.equal(held.status, 2, held.stderr);
+  assert.match(held.stdout, /review blocked/);
+  assert.match(held.stdout, /Unresolved evidence:/);
+  assert.match(held.stdout, /Missing files:/);
+  assert.match(held.stdout, /No preview or export verified/);
+  put("rights.json", { rights: "pass", model: "example/review-only", revision: "b".repeat(40) });
   const nonBlockedRes = spawnSync(process.execPath, [REVIEW_SCRIPT, reviewOnlyPath, "review-only-tool"], { encoding: "utf8" });
   assert.equal(nonBlockedRes.status, 0, nonBlockedRes.stderr);
   assert.match(nonBlockedRes.stdout, /## Evidence/);

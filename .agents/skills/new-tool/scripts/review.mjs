@@ -1,5 +1,7 @@
 import { founder } from "./founder.mjs";
 import { checkWorkflowProvenance, inspectCandidateCode, inspectCpuEvidence } from "./model-proof.mjs";
+import { hasBadFindingProvenance, isEditRequirement } from "./requirements.mjs";
+import { inspectAudit } from "./workflow.mjs";
 // Print a private review worksheet. node review.mjs intake.json id [--blocked]
 import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -66,16 +68,71 @@ const readJsonOptional = (p) => {
   if (!existsSync(p)) return null;
   try {
     const parsed = JSON.parse(readFileSync(p, "utf8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
     return null;
   }
 };
+const screeningBlockers = [];
+if (existsSync(`src/tools/${id}.js`) || existsSync(`packages/tooldrawer/src/tools/${id}.mjs`)) {
+  screeningBlockers.push(...inspectCandidateCode(process.cwd(), id));
+}
+const holdPath = join(trialDir, "rights-hold.json");
+const rightsHold = readJsonOptional(holdPath);
+const rights = readJsonOptional(join(trialDir, "rights.json"));
+const checks = readJsonOptional(join(trialDir, "checks.json"));
+if (checks && !Array.isArray(checks)) {
+  const run = typeof checks.cpuEvidence === "string" ? readJsonOptional(checks.cpuEvidence) : null;
+  screeningBlockers.push(...inspectCpuEvidence({ intake, rights: Array.isArray(rights) ? null : rights, checks, run }));
+}
+const flow = readJsonOptional(join(trialDir, "workflow.json"));
+if (flow && !Array.isArray(flow)) {
+  const flowErr = checkWorkflowProvenance(flow);
+  if (flowErr) screeningBlockers.push(flowErr);
+  if (flow.audit) {
+    try {
+      inspectAudit(flow.audit, id, flow.commit, [], flow);
+    } catch {
+      screeningBlockers.push("Invalid or stale local audit capture. Check the event sequence and remove private content.");
+    }
+  }
+}
+const findings = readJsonOptional(join(trialDir, "findings.json"));
+if (Array.isArray(findings)) {
+  for (const f of findings) {
+    const requirement = rights?.brief?.requirements?.find?.(r => r.instruction === f?.instruction);
+    if (f?.status === "pass" && hasBadFindingProvenance(f, { isEditReq: isEditRequirement(requirement) })) {
+      screeningBlockers.push(`Findings provenance blocker for "${f.instruction ?? "unknown"}"`);
+    }
+  }
+}
+const uniqueBlockers = [...new Set(screeningBlockers)];
+const rightsPassed = Boolean(
+  rights && !Array.isArray(rights) && rights.rights === "pass" && rights.model === model && rights.revision === revision,
+);
+const rightsUnpassed = existsSync(holdPath) || (existsSync(join(trialDir, "rights.json")) && !rightsPassed) || (status === "review" && !rightsPassed);
+if (rightsUnpassed) {
+  const holdReason = typeof rightsHold?.reason === "string" && rightsHold.reason.trim()
+    ? `Rights hold — ${rightsHold.reason.trim()}`
+    : existsSync(holdPath)
+      ? "Rights hold file present in trial directory"
+      : "Rights clearance not passed or mismatched (missing, unpassed, or wrong-model rights.json)";
+  console.log([
+    `# ${id} review blocked`,
+    `${model}@${revision} (${source})`,
+    holdReason,
+    ...detailLines,
+    ...(uniqueBlockers.length ? [`Static screening blockers — ${uniqueBlockers.join("; ")}`] : []),
+    "Record the stopping point, evidence, steps not run and what would unblock the trial.",
+    "No preview or export verified.",
+  ].join("\n"));
+  process.exit(2);
+}
 const shrink = join(trialDir, "shrink.json");
 let compression = "pending";
 if (existsSync(shrink)) {
   const report = readJsonOptional(shrink);
-  if (!report) {
+  if (!report || Array.isArray(report)) {
     compression = "incomplete (corrupt or truncated " + shrink + "; rerun shrink-model)";
   } else {
     const verdict = report.status ?? report.verdict;
@@ -97,28 +154,13 @@ for (const rel of [
     unfinished.add(rel);
   }
 }
-
-const proofBlockers = [];
-if (existsSync(`src/tools/${id}.js`) || existsSync(`packages/tooldrawer/src/tools/${id}.mjs`)) {
-  proofBlockers.push(...inspectCandidateCode(process.cwd(), id));
+if (existsSync(`src/tools/${id}.js`) && !existsSync(`public/art/tools/${id}.svg`)) {
+  uniqueBlockers.push(`Missing switcher artwork public/art/tools/${id}.svg`);
 }
-const checks = readJsonOptional(join(trialDir, "checks.json"));
-const rights = readJsonOptional(join(trialDir, "rights.json"));
-if (checks) {
-  const run = typeof checks.cpuEvidence === "string" ? readJsonOptional(checks.cpuEvidence) : null;
-  proofBlockers.push(...inspectCpuEvidence({ intake, rights, checks, run }));
-}
-const flow = readJsonOptional(join(trialDir, "workflow.json"));
-if (flow) {
-  const flowErr = checkWorkflowProvenance(flow);
-  if (flowErr) proofBlockers.push(flowErr);
-}
-const uniqueBlockers = [...new Set(proofBlockers)];
-
-console.log(`# ${id} review
+console.log(`# ${id} review${uniqueBlockers.length ? " [BLOCKED — static screening]" : ""}
 
 Result and reopened export — pending
-Local /${id}?td_probe=audit and private phone URL with expiry — unverified
+${uniqueBlockers.length ? "Preview route — BLOCKED by static screening (resolve blockers before founder review)" : `Local /${id}?td_probe=audit and private phone URL with expiry — unverified`}
 
 ${founder(id)}
 
@@ -127,7 +169,7 @@ ${model}@${revision} (${source}) — ${status}
 ${detailLines.join("\n")}
 Shrink — ${compression}
 Unfinished files — ${[...unfinished].join(", ") || "no markers detected (not proof)"}
-Proof blockers — ${uniqueBlockers.length ? uniqueBlockers.join("; ") : "none detected here (not proof — run trial.mjs review)"}
+Static screening blockers — ${uniqueBlockers.length ? uniqueBlockers.join("; ") : "none detected (static screening only — does not prove model inference)"}
 
 Record commit, device, counts including skips, limitations and evidence path for each.
 ${["License and dependency review", "Cold/warm CPU quality and fallback", "Web", "Hosted panel simulation",
