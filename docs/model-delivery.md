@@ -129,17 +129,25 @@ Other limits: the engine stops after 60 s without progress and each inference st
 
 ## Without a connection
 
-Working in an open tab and opening the site again are different cases.
-
 **A tab that is already open and warm works with no connection at all:**
 
 - A tool that finished one file can do another, and save it.
 - A tool whose download stopped halfway says so. Verified small files stay saved. A large file that stopped starts over on the next try.
 - A damaged saved model needs a connection once, to replace it.
 
-**Opening or reloading a page with no connection does not work, for any tool.** The website has no service worker, so the browser shows its own error even when the model is saved. This is true after a reload and after the browser closes.
+**A website tool page also opens with no connection, after a reload or after the browser was closed,** once that tool has been ready on the device. The website's service worker, [`offline-worker.js`](../src/ui/offline-worker.js), answers when the network cannot. [`offline.js`](../src/ui/offline.js) decides when to keep something, and `scripts/build-offline-worker.mjs` lists what a build needs.
 
-**Opening it again when only the model and code hosts are blocked works.** The site itself must answer. The saved model is then used without a download.
+- Nothing is kept until the open tool's model is saved. Then the worker keeps the website's own code (2.6 MB, about 0.8 MB to download), every tool's page, and the libraries the tool really loaded (up to about 24 MB). It never downloads a model.
+- The network always comes first. A saved copy answers only when the request fails, or when the site no longer has the file an older open page asks for.
+- Each build has a store of its own, which counts only when it is complete. An interrupted update leaves the last complete one in use. The store before it stays for tabs still open.
+- Every saved file has its SHA-256 and is checked when it is used. A damaged one is deleted and fetched again on the next visit with a connection. Our own files are checked against the build's hashes. For a library from a public host the hash is the one it had when it was saved.
+- Pages are saved by path alone, without the query or the hash. Files, text, results and usage events are never in these stores. **Clear cache** removes them with the models.
+- A new version of a library needs one visit with a connection. So does a video tool whose first job has not finished.
+- If a release is taken back to one without `/sw.js`, browsers keep the worker they have. Online visits still get the older site.
+- The homepage and the task pages do not open without a connection. Chat cards have no service worker.
+- Code a worker loads must match the list in [`offline-code.js`](../src/tools/offline-code.js), or it is not kept. After you add or update a library, run the test below.
+
+`tests/offline.test.mjs` runs the built worker against a stand-in network. `tests/qa/offline-restart.spec.mjs` closes a real browser and opens it again with no connection.
 
 ## What not to do
 

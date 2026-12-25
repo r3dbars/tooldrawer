@@ -60,6 +60,10 @@ Run `npm run qa -- --grep 'auto-sized chat|vertical swipes'`.
 - The chat test resizes a simulated host after a long paste. It counts resize messages to catch a panel that keeps changing its own height.
 - The Text to Speech test plays real speech, pauses and swipes up from the waveform. Only a tap or sideways drag should change the playback position.
 
+## Without a connection
+
+Run `QA_MODEL_CACHE=1 npm run qa -- tests/qa/offline-restart.spec.mjs tests/qa/offline-second-file.spec.mjs` after changing the service worker, a worker's libraries or how a model is saved. The first closes a real browser and opens it again with no connection. It also checks an ordinary online visit with the worker on: the site's own files, the usage reports and a release that has no `/sw.js`. Every other browser test blocks the service worker, because `page.route()` does not see requests made through one. See [what works without a connection](model-delivery.md#without-a-connection).
+
 ## Photo Upscaler
 
 Run `npm run qa -- --grep '@upscale|@embedded'` for real local models and the simulated host. Add `QA_DESIGN=1` to capture sample editors at phone and desktop widths. The 320 px file tests check both tile boundaries, transparency and the actual exported pixels. The host tests verify that neither a download nor an updated chat context is sent before the user chooses it.

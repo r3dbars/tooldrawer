@@ -4,6 +4,7 @@ import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
 import { automatic, deferModel, downloadMB, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket, momentsBucket, speakersBucket, musicBucket } from "../tools/model-storage.js";
 import { slowConnection } from "../tools/device.js";
+import { forgetOffline, keepOffline } from "./offline.js";
 
 // What the line under a tool names, and what its Delete button removes: everything
 // saved from `repo` and `voices`. `files` are what the model needs to start.
@@ -148,6 +149,8 @@ let failed = false;
 export function loadModel() {
   load?.(true);
 }
+export { forgetOffline };
+
 export function stopModelDownloads() {
   cancelOpen?.();
   for (const key of Object.keys(downloadMB)) deferModel(key);
@@ -323,6 +326,7 @@ export function showModelNote(id, bar, instance) {
     if (revision !== request) return;
     saved = !!files.ready;
     const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || (saved && !failed);
+    if (!deleting) keepOffline(saved);
     remove.hidden = (!!running && !saved) || (!ready && !files.any);
     status.classList.toggle("ready", ready);
     const text = ready ? "Ready on this device" : saved ? "Saved on this device" : initial;

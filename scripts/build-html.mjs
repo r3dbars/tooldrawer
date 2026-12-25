@@ -16,6 +16,7 @@ import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMain, readArgs } from "./args.mjs";
 import { libraryVersion } from "./edit-video-runtime.mjs";
+import { buildOfflineWorker } from "./build-offline-worker.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -525,7 +526,7 @@ async function runBuild({ force = false } = {}) {
     const chatPrune = {
       name: "chat-site-prune",
       setup(build) {
-        swapImport(build, "src/ui/app.js", "./model-note.js", [], ["loadModel", "showModelNote", "refreshModelNote", "stopModelDownloads"]);
+        swapImport(build, "src/ui/app.js", "./model-note.js", [], ["loadModel", "showModelNote", "refreshModelNote", "stopModelDownloads", "forgetOffline"]);
         swapImport(build, "src/tools/studio.js", "./model-storage.js", [], ["allowDownload", "downloadMB"]);
         build.onResolve({ filter: /^\.\.\/website\.js$/ }, ({ importer }) => {
           if (importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) {
@@ -906,6 +907,12 @@ async function runBuild({ force = false } = {}) {
     const preWrite = computeBuildState(root);
     if (preWrite.key !== key || preWrite.statKey !== statKey) { removeBuildManifest(root); return { changedDuringBuild: true }; }
     removeBuildManifest(root);
+    const offline = await buildOfflineWorker({
+      root, page: standalone, build: appBuild, script: "/tools.js?v=" + jsVersion, pages: Object.keys(websiteApps).map(id => "/" + id),
+      files: Object.fromEntries([
+        ["/tools.js?v=" + jsVersion, js], ["/tools.css?v=" + version, siteCss], ["/guides.js?v=" + guideVersion, guideJs],
+        ...[...siteChunks.map(chunk => "/" + path.basename(chunk.path)), editVideo.path, mediaTools.path].map(name => [name, chunks[name]]),
+        ...Object.entries(guidePayloads).map(([id, payload]) => [`/static/${guideDataVersion}/guides/${id}.json`, payload])]) });
     // Phase 1: publish chunks and versioned static assets additively before swapping html.generated.js,
     // then prune superseded files in Phase 3 after html.generated.js is atomically live.
     const extraStatic = {};
@@ -917,6 +924,7 @@ async function runBuild({ force = false } = {}) {
         "/tools.js": { version: jsVersion, data: js, type: "js" },
         "/tools.css": { version: version, data: siteCss, type: "css" },
         "/guides.js": { version: guideVersion, data: guideJs, type: "js" },
+        "/sw.js": { ...offline, type: "js" },
       },
     }, path.join(root, "public"), { trustedBrotli, stagingParent: path.join(root, "dist"), deferPrune: true });
 

@@ -1,4 +1,5 @@
 import { boot } from "./boot.js";
+import { watchCode } from "./offline.js";
 // Help and keyboard actions share a deferred bundle, separate from model code.
 const enhancements = import("./craft/commands.js").catch(() => null);
 let active;
@@ -75,6 +76,8 @@ function installAddDialog(options) {
   return { close: () => dialog?.close(), resize: () => dialog?.resize() };
 }
 
+// Listen before the first tool opens and starts a worker.
+watchCode();
 boot(null, { syncPage, installAddDialog,
 });
 
