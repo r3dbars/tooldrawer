@@ -55,11 +55,20 @@ test("plugin starters and CLI examples match the submission and setup guides", a
   }
 });
 
+test("the directory description and release notes name every hosted tool", async () => {
+  const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
+  const { release_notes } = plugin.extensions["com.openai"].publication;
+  const titles = TOOL_REGISTRY.map(tool => tool.title);
+  for (const [field, copy] of Object.entries({ release_notes, longDescription: ui.longDescription })) {
+    assert.deepEqual(titles.filter(title => !copy.includes(title)), [], `Missing tools in ${field}`);
+  }
+  assert.match(release_notes, new RegExp(`\\b${titles.length} on-device tools\\b`));
+});
+
 test("submission cases match live tool names and the ToolDrawer support route", async () => {
   const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
-  const { review, publication } = plugin.extensions["com.openai"];
+  const { review } = plugin.extensions["com.openai"];
   assert.equal(ui.supportURL, plugin.homepage + "/support");
-  assert.ok(publication.release_notes.trim());
   const { positive, negative } = review.test_cases;
   assert.equal(positive.length, 5);
   assert.equal(negative.length, 3);
