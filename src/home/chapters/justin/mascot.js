@@ -10,7 +10,9 @@ export function mountMascot(root, sound) {
   const stage = root.querySelector('#mascot'),
     canvas = stage.querySelector('canvas'),
     img = stage.querySelector('img');
-  const ctx = canvas.getContext('2d', { alpha: false }),
+  // Drawing goes to the page's canvas, except for his face. See draw().
+  let ctx = canvas.getContext('2d', { alpha: false });
+  const page = ctx,
     reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const colors = ['#050506', '#1b22c4', '#3f55ff', '#a9b9ff', '#fff'];
 
@@ -19,7 +21,10 @@ export function mountMascot(root, sound) {
   const sprite = document.createElement('canvas');
   sprite.width = sprite.height = 208;
   const original = sprite.getContext('2d');
-  if (!ctx || !original) return;
+  const head = document.createElement('canvas');
+  head.width = head.height = 208;
+  const face = head.getContext('2d');
+  if (!ctx || !original || !face) return;
   original.imageSmoothingEnabled = false;
   const bg = colors[0],
     round = Math.round;
@@ -232,17 +237,22 @@ export function mountMascot(root, sound) {
         }
       arm(wave, phase);
     }
-    ctx.save();
-    ctx.translate(103, 109);
-    ctx.rotate(tilt);
-    ctx.translate(-103, -109);
-    ctx.clip(headPath);
+    // Draw the face upright, then tilt it whole. Safari greys single pixels drawn at an angle.
+    ctx = face;
+    ctx.clearRect(0, 0, 208, 208);
     ctx.drawImage(sprite, 0, 0);
     if (blink || eyeX || eyeY) {
       eyes(83, 71, blink);
       eyes(115, 65, blink);
     }
     grin(Math.max(wave, ease((t - smile) / 0.19) * (1 - ease((t - smile - 0.68) / 0.25))));
+    ctx = page;
+    ctx.save();
+    ctx.translate(103, 109);
+    ctx.rotate(tilt);
+    ctx.translate(-103, -109);
+    ctx.clip(headPath);
+    ctx.drawImage(head, 0, 0);
     ctx.restore();
     if (!still) {
       fan(85.5, 168.5, angle);
@@ -277,13 +287,9 @@ export function mountMascot(root, sound) {
     nextFrame = 0;
     frame(performance.now());
   }
-  const hint = root.querySelector('.hint'),
-    status = root.querySelector('.response');
-  let reset;
+  const status = root.querySelector('.response');
   function reply(text) {
-    status.textContent = hint.textContent = text;
-    clearTimeout(reset);
-    reset = setTimeout(() => (hint.textContent = 'Tap me or the fans'), 2600);
+    status.textContent = text;
   }
   function wave(manual = true) {
     const t = now();
@@ -320,16 +326,6 @@ export function mountMascot(root, sound) {
     lastTap = t;
   };
   gpu.onclick = boost;
-  root.querySelector('.question').addEventListener('click', () => setTimeout(() => wave(false), 440));
-  stage.addEventListener('pointermove', (e) => {
-    if (e.pointerType === 'touch') return;
-    const r = stage.getBoundingClientRect();
-    lookX = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width - 0.48) * 3));
-    lookY = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height - 0.37) * 3));
-  });
-  stage.addEventListener('pointerleave', () => {
-    lookX = lookY = 0;
-  });
   document.addEventListener('visibilitychange', resume);
   reduced.addEventListener?.('change', resume);
   function ready() {
@@ -353,6 +349,20 @@ export function mountMascot(root, sound) {
       { threshold: [0, 0.61] },
     ).observe(stage);
   }
-  if (img.complete && img.naturalWidth) ready();
-  else img.addEventListener('load', ready, { once: true });
+  // Safari can report the picture loaded before it can be drawn, which leaves him blank.
+  img.decode().then(ready, () => {
+    if (img.complete && img.naturalWidth) ready();
+    else img.addEventListener('load', ready, { once: true });
+  });
+  // What the cards ask of him. See cards.js.
+  return {
+    smile: () => (smile = now()),
+    fans: () => (spin = smile = now()),
+    wave: () => wave(false),
+    heart: () => (heart = smile = now()),
+    look(x, y) {
+      lookX = clamp(x, -1, 1);
+      lookY = clamp(y, -1, 1);
+    },
+  };
 }
