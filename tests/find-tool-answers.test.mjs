@@ -26,6 +26,45 @@ async function call(name, args, path = "/mcp") {
 const find = (query, path) => call("find_tool", { query }, path);
 const open = (tool_id, path) => call("open_tool", { tool_id }, path);
 
+test("an explicit action or export can rule out a keyword match on either surface", async () => {
+  for (const [id, supported, unsupported] of [
+    ["transcribe", "Save an MP3 file as text", "Save an MP3 file as PDF"],
+    ["transcribe", "Transcribe and save an MP3 file as text", "Transcribe and save an MP3 file as a PDF file"],
+    ["cutout", "Save a JPEG file as a transparent PNG", "Save a JPEG file as a transparent WebP"],
+    ["cutout", "Remove the background and save a JPEG file as a transparent PNG", "Remove the background and save a JPEG file as a WebP file"],
+    ["voice", "Read my welcome script aloud and export a WAV", "Read my welcome script aloud and export an MP3"],
+    ["transcribe", "Transcribe an MP3 interview and save as TXT", "Transcribe an MP3 interview and save as PDF"],
+    ["clean-audio", "Remove background noise from the lecture recording", "Add background noise to the lecture recording"],
+    ["cutout", "Remove the background from this JPG and save a PNG", "Remove the background from this JPG and save a WebP"],
+    ["upscale", "Upscale my WebP logo and export as PNG", "Upscale my WebP logo and export as JPEG"],
+    ["edit-video", "Cut long pauses from the video and save an MP4", "Insert long pauses into the video and save an MP4"],
+    ["add-captions", "Add captions to my video and export as MP4", "Add captions to my video and export as MOV"],
+    ["reframe-video", "Make this wide clip vertical and save as MP4", "Make this wide clip vertical and save as AVI"],
+    ["find-moments", "Find highlights in the video and save clips as MP4", "Find highlights in the video and save clips as GIF"],
+    ["identify-speakers", "Label each speaker in this interview and export JSON", "Label each speaker in this interview and export CSV"],
+    ["remove-music", "Remove a soundtrack from the interview", "Add a soundtrack to the interview"],
+    ["remove-music", "Remove the background music and export voice as WAV", "Remove the background music and export voice as FLAC"],
+    ["clean-audio", "Clean up a noisy MP3 and save it as WAV", "Clean up a noisy MP3 and save it as OGG"],
+    ["add-captions", "Add captions and remove music from this video", "Add captions and add music to this video"],
+    ["transcribe", "Transcribe this call and label each speaker", "Transcribe this call and label each speaker then export to XLSX"],
+  ]) {
+    const good = rankTools(supported, startingTools);
+    assert.equal(good.message, "", supported);
+    assert.equal(good.tools[0].id, id, supported);
+    const bad = rankTools(unsupported, startingTools);
+    assert.equal(bad.matched, 0, unsupported);
+    assert.deepEqual(bad.tools, startingTools, unsupported);
+    assert.match(bad.message, /^ToolDrawer can't /, unsupported);
+    for (const path of ["/mcp", "/mcp/claude"]) {
+      assert.equal((await find(supported, path)).readyNow[0]?.id, id, supported);
+      const reply = await find(unsupported, path);
+      assert.deepEqual(reply.readyNow, [], unsupported);
+      assert.ok(reply.unsupported, unsupported);
+      assert.ok(reply.note.startsWith(bad.message), unsupported);
+    }
+  }
+});
+
 test("the Claude speech fallback explains that its browser link starts empty", async () => {
   const args = { text: "The kite is on the hill.", voice: "bf_emma" };
   const result = await call("read_aloud", args, "/mcp/claude");
@@ -159,8 +198,9 @@ test("a video job no tool does is not sent to Edit Video", async () => {
     const { readyNow, unsupported } = await find(query);
     assert.deepEqual([readyNow, unsupported], [[], id], query);
   }
+  assert.match(rankTools("add music to my vlog", startingTools).message, /^ToolDrawer can't add music/);
   // The site search has fewer rules. It must not call an input match a clear one.
-  for (const query of ["stabilize my footage", "add music to my vlog", "make my video black and white", "rotate my mp4"]) {
+  for (const query of ["stabilize my footage", "make my video black and white", "rotate my mp4"]) {
     assert.match(rankTools(query, startingTools).message, /^No clear match/, query);
   }
 });
