@@ -119,8 +119,11 @@ const saveButton = (root, id) => id === "transcribe" ? root.locator("#tx-txtBtn"
 
 for (const { id } of liveTools) for (const surface of ["website", "card"]) {
   const saves = !(id === "voice" && surface === "card");
-  test(`@${id} ${surface}: a failed run${saves ? ", its retry and a save are all" : " and its retry are both"} reported`, { tag: "@delivery" }, async ({ page, request }) => {
+  test(`@${id} ${surface}: a failed run${saves ? ", its retry and a save are all" : " and its retry are both"} reported`, { tag: "@delivery" }, async ({ page, request, modelOrigin }) => {
     test.setTimeout(EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000);
+    // QA_MODEL_CACHE=1 redirects model files to this computer. Chrome refuses that to a public page
+    // without this permission, and the video models have no second address to fall back to.
+    if (modelOrigin) await page.context().grantPermissions(["local-network-access"], { origin: SITE });
     const reports = await relay(page), network = await blockable(page);
     const { root, confirm } = surface === "website" ? await website(page, id) : await card(page, request, id);
     await expect(root).toBeVisible({ timeout: 30_000 });
@@ -153,7 +156,9 @@ for (const { id } of liveTools) for (const surface of ["website", "card"]) {
         network.blocked = false;
         await root.locator("#v-playBtn").click();
       }
-      await expect.poll(() => ended(SUCCESS), { message: "the retry finished", timeout: wait }).toBeGreaterThan(0);
+      const failures = ended(FAILURE);
+      await expect.poll(() => ended(SUCCESS) + ended(FAILURE) - failures, { message: "the retry ended", timeout: wait }).toBeGreaterThan(0);
+      expect(ended(FAILURE), "the unblocked retry did not fail").toBe(failures);
 
       if (id === "edit-video") await press(root, "Remove fillers").click();
       const save = saveButton(root, id);
