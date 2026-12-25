@@ -26,6 +26,8 @@ import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
 const BATCH_STEPS = LOCAL_TOOLS.map((tool) => tool.cliName);
+// Trimming a path can select a different file or folder.
+const INPUT_PATH = z.string().min(1).refine(value => /\S/.test(value), "Provide a nonblank input path.");
 
 // Process-wide queue so concurrent heavy ONNX/WASM calls never OOM or corrupt shared sessions.
 // A failed or cancelled job can never poison the queue.
@@ -596,11 +598,7 @@ export function createMcpServer({
         "Downloads nothing and uses no network. WAV works directly; other formats need ffmpeg. " +
         "Writes a 48 kHz mono WAV to <name>-clean.wav or outputPath (only replaces if overwrite is true) and returns path, durations and pause cuts.",
       inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        inputPath: INPUT_PATH.optional()
           .describe("Absolute path to a local voice recording to clean, up to 12 hours long, e.g. memo.wav (other formats need ffmpeg)."),
         outputPath: z
           .string()
@@ -838,7 +836,7 @@ export function createMcpServer({
         "Returns counts and manifestPath. Read the linked resource for output paths. Skips count as successes. Check omitted for excluded entries and firstFailure before retrying.",
       inputSchema: z.strictObject({
         inputs: z
-          .array(z.string().trim().min(1))
+          .array(INPUT_PATH)
           .min(1)
           .describe('Absolute file or folder paths the user supplied, e.g. ["/recordings"]. A folder adds only the supported files directly inside it.'),
         steps: z

@@ -618,6 +618,56 @@ describe("tooldrawer stdio MCP server", () => {
     assert.ok(rgba[(260 * 512 + 256) * 4 + 3] > 200, "Center subject should be opaque");
   });
 
+  it("rejects blank input paths for both single files and batches", async () => {
+    const blank = " \t\n";
+    const outputDir = path.join(tmpDir, "blank-batch");
+    for (const [name, args] of [
+      ["clean_audio", { inputPath: blank }],
+      ["run_batch", { inputs: [blank], steps: ["clean-audio"], outputDir }],
+    ]) {
+      const reply = await client.callTool({ name, arguments: { ...args, offline: true } });
+      assert.equal(reply.isError, true, name);
+      assert.equal(reply.structuredContent.error.code, "invalid_input", name);
+    }
+  });
+
+  it("clean_audio reads the literal filename even when a shorter sibling exists", {
+    skip: process.platform === "win32" && "Windows strips trailing spaces from file names",
+  }, async () => {
+    const shorter = path.join(tmpDir, "sibling.wav");
+    const inputPath = shorter + " ";
+    await writeFile(shorter, writeMonoWav16(new Float32Array(4800), 48000));
+    await writeFile(inputPath, writeMonoWav16(new Float32Array(14400), 48000));
+    const outputPath = path.join(tmpDir, "literal.wav");
+    const { data } = await callToolOk(client, "clean_audio", { inputPath, outputPath, offline: true });
+    assert.equal(data.inputPath, inputPath);
+    assert.equal(data.path, outputPath);
+    assert.equal(assertValidWav(await readFile(data.path), 48000).samples.length, 14400);
+  });
+
+  it("run_batch reads the literal folder even when a shorter sibling exists", {
+    skip: process.platform === "win32" && "Windows strips trailing spaces from folder names",
+  }, async () => {
+    const shorter = path.join(tmpDir, "recordings");
+    const folder = shorter + " ";
+    const inputPath = path.join(folder, "wanted.wav");
+    await mkdir(shorter);
+    await mkdir(folder);
+    await writeFile(path.join(shorter, "other.wav"), writeMonoWav16(new Float32Array(4800), 48000));
+    await writeFile(inputPath, writeMonoWav16(new Float32Array(14400), 48000));
+    const outputDir = path.join(tmpDir, "literal-batch");
+    const { data } = await callToolOk(client, "run_batch", {
+      inputs: [folder], steps: ["clean-audio"], outputDir, offline: true,
+    });
+    assert.equal(data.succeeded, 1);
+    const { items } = JSON.parse(await readFile(data.manifestPath, "utf8"));
+    assert.deepEqual(items.map(item => item.inputPath), [inputPath]);
+    const [output] = items[0].outputs;
+    assert.equal(path.dirname(output.path), outputDir);
+    assert.match(path.basename(output.path), /^wanted-.*\.wav$/);
+    assert.equal(assertValidWav(await readFile(output.path), 48000).samples.length, 14400);
+  });
+
   it("preserves an extensionless input and links to the exact WAV in a dotted folder", async () => {
     const folder = path.join(tmpDir, "takes.v1");
     await mkdir(folder);
