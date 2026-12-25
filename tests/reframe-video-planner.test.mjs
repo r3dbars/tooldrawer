@@ -821,7 +821,10 @@ test("non-finite path samples preserve the integration window and pan classifica
 
 test("missing scores, signed zero and iterable slope inputs preserve the original values", () => {
   const turns = resolveTurns({ S: [[-0, undefined]], vad: [1, 1], body: [[0, 0]], rank: [0], n: 2 });
-  assert.deepEqual(turns[0].E[0], new Float64Array([0, NaN]));
+  // Typed arrays compare their raw bytes, and Node 26 stores a NaN with other bits. Plain arrays compare the
+  // values with Object.is, which still tells -0 from 0 and NaN from a number.
+  assert.ok(turns[0].E[0] instanceof Float64Array);
+  assert.deepEqual(Array.from(turns[0].E[0]), [0, NaN]);
   assert.deepEqual(slopeLimit(new Set([0, 10]), 1), new Float64Array([0, 10]));
   assert.deepEqual(solveAxis([NaN, NaN, 2, 1, 1, NaN, NaN]).knots, [[0, NaN], [0.24, NaN]]);
 });
