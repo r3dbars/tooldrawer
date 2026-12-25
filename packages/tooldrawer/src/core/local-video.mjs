@@ -224,8 +224,13 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         }
         await drawCaptions(dir, words, { ...captions, scenes }, video, duration, signal, tell);
         tell({ stage: "encode", message: "Saving captioned MP4", progress: 0.81 });
+        // The 25 Hz caption strip can round its end down before the last
+        // picture. Hold its final state through the bounded silent preview.
+        const strip = silentTail ? "[1:v]tpad=stop=1:stop_mode=clone[strip];" : "";
+        const overlay = silentTail ? "[strip]" : "[1:v]";
         args.push("-f", "concat", "-safe", "1", "-i", "frames.txt", "-filter_complex",
-          captionBackground(leadUs, tailStartUs) + "[1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-preset", "veryfast", "-crf", "18");
+          strip + captionBackground(leadUs, tailStartUs) + overlay + "overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]",
+          "-map", "[v]", "-preset", "veryfast", "-crf", "18");
         if (!silentTail) args.push("-map", "0:a:0?");
         if (leadUs || silentTail) {
           // Keep the filter's microsecond clock. Reordering B frames across

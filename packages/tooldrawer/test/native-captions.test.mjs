@@ -310,14 +310,21 @@ test("native caption previews keep the picture and subtitles after sound ends", 
   };
   const path = await preview(1.75, 0.6);
   assert.deepEqual(await pictureTimes(path), { times: [0, 0.25], end: 0.6 });
-  const { stdout: frames } = await run("ffmpeg", ["-v", "error", "-i", path,
-    "-fps_mode", "passthrough", "-pix_fmt", "gray", "-f", "rawvideo", "-"], { encoding: "buffer" });
+  const decode = async clip => (await run("ffmpeg", ["-v", "error", "-i", clip,
+    "-fps_mode", "passthrough", "-pix_fmt", "gray", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
+  const frames = await decode(path);
   const size = 320 * 180;
   assert.equal(frames.length, 2 * size);
   assert.ok(frames.subarray(0, size).every(v => v < 40), "hold the picture visible at 1.75 s");
   assert.ok(frames[size] > 100 && frames.subarray(size).some(v => v > 200), "subtitle over gray at 2 s");
   assert.deepEqual(await pictureTimes(await preview(2.8, 1)), { times: [0], end: 0.2 });
   assert.deepEqual(await pictureTimes(await preview(1, 0.1)), { times: [0], end: 0.1 });
+  // Both pictures fall in the last cue's 160 ms hold, within one caption tick.
+  const brief = await decode(await preview(2.494, 0.012));
+  assert.equal(brief.length, 2 * size);
+  for (const frame of [brief.subarray(0, size), brief.subarray(size)]) {
+    assert.ok(frame.some(v => v > 200), "keep the final cue through the last picture");
+  }
 
   // Matroska often has no stream duration. Keep sound when the cut straddles
   // its end, and allow a silent clip only when the sound is over.
