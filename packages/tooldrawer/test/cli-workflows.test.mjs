@@ -134,7 +134,7 @@ describe("saved results", () => {
 describe("list and schema", () => {
   it("describe a tool the same way and print each schema once", async () => {
     const list = await json(["list", "--json"]);
-    assert.ok(list.stdout.length < 15_000, `list --json is ${list.stdout.length} characters`);
+    assert.ok(Buffer.byteLength(list.stdout) < 15_000, `list --json is ${Buffer.byteLength(list.stdout)} bytes`);
     assert.ok(LOCAL_TOOLS.length >= 11);
     assert.equal(list.body.tools.length, LOCAL_TOOLS.length);
     const listed = [...list.body.tools, list.body.batch];
@@ -144,6 +144,16 @@ describe("list and schema", () => {
     assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, list.body.tools.map((t) => t.cliName));
 
     for (const [i, tool] of listed.entries()) {
+      // Only the descriptive prose can change. Preserve identifiers, examples,
+      // download information, empty-call hints and legacy media summary keys.
+      for (const [key, value] of Object.entries(catalog[i])) {
+        if (key === "jsonSchema") continue;
+        if (["summary", "inputSummary", "outputSummary", "input", "output"].includes(key)) {
+          assert.match(tool[key], /\S/);
+        } else {
+          assert.deepEqual(tool[key], value, tool.cliName + "." + key);
+        }
+      }
       assert.deepEqual(tool.composition ?? null, compositionFor(tool.cliName));
       for (const name of [tool.cliName, tool.mcpName]) {
         const { stdout, body } = await json(["schema", name]);
