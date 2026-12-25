@@ -102,3 +102,12 @@ test("@craft @cutout @error a warm-up that cannot load its library stays quiet a
   expect(library.length, "the job requests the library again").toBeGreaterThan(2);
   expect(weights).toEqual([]);
 });
+
+test("@craft @cutout @error an example that cannot be fetched is not blamed on the tool", async ({ page, context }) => {
+  await context.route(/\/art\/drawer\.webp/, route => route.abort("internetdisconnected"));
+  await page.goto("/cutout");
+  const studio = page.locator('main[data-panel="cutout"] .studio');
+  await studio.locator(".intake .example").click();
+  await expect(studio.getByRole("status")).toHaveText("Could not open the example. Check your connection, then choose Retry.");
+  await expect(studio.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+});

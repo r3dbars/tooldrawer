@@ -9,6 +9,7 @@ import {
   IDENTIFY_SPEAKERS_WEIGHTS_FILE,
   fetchIdentifySpeakersAsset,
 } from "./assets.js";
+import { libraryName } from "../video-libraries.js";
 import { HIDDEN_DIM, N_MELS, diarizePcm } from "./core.js";
 
 const GRAPH_BYTES =
@@ -32,10 +33,10 @@ export function speakerThreadCount(
 }
 
 async function startRuntime(base, small = false) {
-  const ort = await import(base + "ort.wasm.min.mjs");
+  const ort = await import(base + libraryName("ort.wasm.min.mjs"));
   const numThreads = speakerThreadCount(small);
   const stem = base + "ort-wasm-simd-threaded";
-  let mjs = stem + ".mjs";
+  let mjs = libraryName(stem + ".mjs");
   if (numThreads > 1) {
     const response = await fetch(mjs);
     if (!response.ok) {
@@ -49,7 +50,7 @@ async function startRuntime(base, small = false) {
   }
   Object.assign(ort.env.wasm, {
     numThreads,
-    wasmPaths: { mjs, wasm: stem + ".wasm" },
+    wasmPaths: { mjs, wasm: libraryName(stem + ".wasm") },
   });
   return ort;
 }

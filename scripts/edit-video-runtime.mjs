@@ -25,7 +25,7 @@ const ORT = path.join(ROOT, "node_modules/onnxruntime-web/dist");
 export const OUT = path.join(ROOT, "public/edit-video-runtime");
 
 export const TRANSFORMERS_COMMIT = "6ba6832863ce831e0b0fd357ff93e8f92232efc8";
-export const BUNDLE_SHA256 = "c899359a67d5054f9bc4b6430ee5cd9e867f10b2a69c66c385e7bf73787372ea";
+export const BUNDLE_SHA256 = "c0bb5c7d2426d5f128ebf860871a9a189c498821678966ebf60480d5c068a60d";
 const SOURCE = "https://codeload.github.com/huggingface/transformers.js/tar.gz/" + TRANSFORMERS_COMMIT;
 
 // The processor-only build, for both tools. Then the JSPI build, which Reframe Video
@@ -46,7 +46,9 @@ const sha256 = data => createHash("sha256").update(data).digest("hex");
 // Load it with import(). In a worker, Firefox checks a file's static imports
 // against worker-src, which a chat may limit to blob:. These three names are
 // all that Transformers.js uses.
-const RUNTIME = `const ort = await import("./ort.wasm.min.mjs");
+// The question mark part of its own address goes along, so both this library and the
+// worker open the one kept copy (src/tools/video-libraries.js).
+const RUNTIME = `const ort = await import(new URL("./ort.wasm.min.mjs" + new URL(import.meta.url).search, import.meta.url).href);
 ort.env.wasm.wasmPaths ??= new URL("./", import.meta.url).href;
 export const { InferenceSession, Tensor, env } = ort;`;
 
@@ -106,12 +108,24 @@ async function transformers() {
   }
 }
 
+// Changes only when a library does. Part of each library's address on the website.
+let libraries;
+export function libraryVersion() {
+  if (!libraries) {
+    const hash = createHash("sha256").update(BUNDLE_SHA256);
+    for (const name of ORT_FILES) hash.update(name).update(readFileSync(path.join(ORT, name)));
+    libraries = hash.digest("hex").slice(0, 12);
+  }
+  return libraries;
+}
+
 // Each worker finds its libraries at run time from its own address, so the
 // bundler never sees them. Reframe Video uses only ONNX Runtime.
 export async function bundleWorker(entry = path.join(ROOT, "src/tools/edit-video/worker.js")) {
   const result = await build({
     absWorkingDir: ROOT, entryPoints: [entry],
     bundle: true, minify: true, write: false, platform: "browser", format: "esm", target: "es2022", logLevel: "error",
+    define: { __VIDEO_LIBRARIES__: JSON.stringify(libraryVersion()) },
   });
   return Buffer.from(result.outputFiles[0].contents);
 }

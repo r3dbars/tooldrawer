@@ -91,10 +91,20 @@ test("every file tool with a model has a line that says its size", async t => {
 });
 
 test("each missing file keeps the model from reading as ready, and what is saved can be deleted", async t => {
-  for (const missing of files.keys()) {
+  const optional = VIDEO_ASSETS.filter(file => file.optional).map(file => file.url);
+  for (const missing of [...files.keys()].filter(url => !optional.includes(url))) {
     const { note, remove } = page(t, [...files.keys()].filter(url => url !== missing));
     await until(() => !remove.hidden);
     assert.doesNotMatch(note.textContent, /Ready/, missing);
+  }
+});
+
+test("a model saved by a job reads as ready without the two files the job never asks for", async t => {
+  const asked = VIDEO_ASSETS.filter(file => !/special_tokens_map|chat_template/.test(file.path)).map(file => file.url);
+  assert.equal(asked.length, VIDEO_ASSETS.length - 2);
+  for (const id of ["edit-video", "add-captions"]) {
+    const { note } = page(t, asked, {}, id);
+    await until(() => /Ready on this device/.test(note.textContent));
   }
 });
 

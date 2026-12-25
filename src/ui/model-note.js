@@ -90,7 +90,7 @@ async function storedVideo(bucket, remove, speechOnly = false) {
     await Promise.all(required.map(f => cache.delete(f.url)));
     return { ready: false, any: false };
   }
-  return { ready: !!required?.length && required.every(f => saved.has(f.url)),
+  return { ready: !!required?.length && required.every(f => f.optional || saved.has(f.url)),
     any: !speechOnly || !!required?.some(f => saved.has(f.url)) };
 }
 

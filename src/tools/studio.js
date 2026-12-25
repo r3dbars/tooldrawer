@@ -492,8 +492,9 @@ export function mountDrawer(tool, options) {
           return false;
         });
         if (signal.aborted || job !== local) return;
+        const lost = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message);
         const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
-          (videoTool && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message));
+          (videoTool && lost);
         const beforeResult = opening && !committed;
         try {
           // The tool may have reported it already, at a more specific stage.
@@ -524,8 +525,8 @@ export function mountDrawer(tool, options) {
           retry.onclick = null;
         } else if (beforeResult && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
-        else if (failedImport)
-          notice.textContent = "Could not load this tool. Check your connection, then choose Retry.";
+        else if (failedImport || lost)
+          notice.textContent = (e.sample && !failedImport ? "Could not open the example." : "Could not load this tool.") + " Check your connection, then choose Retry.";
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
     } finally {
@@ -585,7 +586,8 @@ export function mountDrawer(tool, options) {
     run(async (ctx) => {
       if (sample) {
         ctx.status("Opening example…");
-        files = await (await import("./examples.js")).examples(tool.id, ctx);
+        files = await import("./examples.js").then(m => m.examples(tool.id, ctx))
+          .catch(e => { throw Object.assign(e, { sample: true }); });
         ctx.signal.throwIfAborted();
         fileName.textContent = files[0].name;
       }

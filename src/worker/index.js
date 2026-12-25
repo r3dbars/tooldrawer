@@ -8,7 +8,7 @@ import { videoRuntime, VIDEO_RUNTIME_PATH } from "./video-runtime.js";
 import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, timeUpstream } from "./observability.js";
 import { directoryIds } from "../edition.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
-import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, STANDALONE_HTML, STATIC_ASSETS } from "./html.generated.js";
+import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, STANDALONE_HTML, STATIC_ASSETS, VIDEO_LIBRARIES } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderSearchPage,
@@ -719,7 +719,7 @@ async function route(request, env, ctx, asked) {
       if (asset !== undefined) return staticAssetResponse(asset, url, request, env, isHead);
 
       if (pathname.startsWith(VIDEO_RUNTIME_PATH))
-        return videoRuntime(url, request, APP_BUILD, req => env?.ASSETS && timeUpstream(env, "asset", "assets", () => env.ASSETS.fetch(req)));
+        return videoRuntime(url, request, APP_BUILD, VIDEO_LIBRARIES, req => env?.ASSETS && timeUpstream(env, "asset", "assets", () => env.ASSETS.fetch(req)));
 
       const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
 

@@ -101,6 +101,8 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 | The manifest and its CLI copy must be byte-identical. | `node scripts/sync-cli-shared.mjs --check`, run by `npm run check` |
 | `cachedModel` stores only complete, size-checked bytes and rechecks the SHA-256 on every cache read. | `cached-model.js`; `tests/cached-model.test.mjs` |
 | The model libraries read their own saved files without checking them. When a CPU model fails to start, `dropDamaged` deletes each saved file that does not match its pin. Background Remover then downloads it and finishes the same job. The speech tools ask the person to try again. | `cached-model.js`, `inference.js`, `engine-runtime.js`; `tests/perf-tool-warm.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| Transformers.js also saves the ONNX Runtime files it runs on the processor. `dropDamaged` checks those against hashes in `cached-model.js`. Update the version and both hashes there with the library. | `tests/cached-model.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| A video worker opened by its versioned address asks for its libraries by their own version, so the browser keeps them and the next file works without a connection. The version changes only with a library. | `video-libraries.js`, `src/worker/video-runtime.js`; `tests/mcp-video.test.mjs`, `tests/edit-video-runtime.test.mjs`, `tests/qa/offline-second-file.spec.mjs` |
 | After a failed session, the next load in that worker imports a fresh copy of the library, because Transformers.js keeps the failed one. | `load` in `inference.js` and `engine-runtime.js`; `tests/perf-tool-warm.test.mjs` |
 
 ## Failure and fallback
@@ -124,6 +126,20 @@ The count resets after a successful load, a page reload or an interrupted attemp
 `stats.dropped` holds the reason for an interruption. The page passes that reason back in `stats.backup` when it changes the order. Only the existing `stats.mirror_fallback` and `stats.fallback_reason` go on the worker's `ready` mark. The reason for the first switch comes from the status, code and error name alone. See [Fallback reasons](telemetry-reference.md#fallback-reasons) for the fixed labels.
 
 Other limits: the engine stops after 60 s without progress and each inference step has 90 s (`createEngine` in [`engine.js`](../src/tools/engine.js)). `cachedModel` waits at most 30 s for another tab's download lock, then loads on its own. `npm run models` runs three downloads at once. Its metadata HEADs time out after 10 s and retry up to 3 times. Full downloads time out after 300 s and never retry. A failed hash is never retried.
+
+## Without a connection
+
+Working in an open tab and opening the site again are different cases.
+
+**A tab that is already open and warm works with no connection at all:**
+
+- A tool that finished one file can do another, and save it.
+- A tool whose download stopped halfway says so. Verified small files stay saved. A large file that stopped starts over on the next try.
+- A damaged saved model needs a connection once, to replace it.
+
+**Opening or reloading a page with no connection does not work, for any tool.** The website has no service worker, so the browser shows its own error even when the model is saved. This is true after a reload and after the browser closes.
+
+**Opening it again when only the model and code hosts are blocked works.** The site itself must answer. The saved model is then used without a download.
 
 ## What not to do
 
