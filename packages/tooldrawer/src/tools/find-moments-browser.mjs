@@ -8,7 +8,7 @@ const CHUNK = 4 * 1024 * 1024;
 const ORIGIN = "http://127.0.0.1";
 const FILES = new Set(["moments-worker.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]);
 
-// Isolate the page like the website, so the worker can use as many threads as it does there.
+// Isolate the page like the website, so the model can use as many threads as it does there.
 const HEADERS = {
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-embedder-policy": "require-corp",
@@ -34,7 +34,7 @@ export async function browserIndex(input, { timestamps, stepSec, assets, signal,
       const url = new URL(route.request().url());
       if (url.origin !== ORIGIN) return route.abort();
       const name = url.pathname.slice(1);
-      if (!name) return route.fulfill({ headers: HEADERS, contentType: "text/html", body: '<input type="file"><input type="file" multiple>' });
+      if (!name) return route.fulfill({ headers: HEADERS, contentType: "text/html", body: '<input type="file">' });
       if (FILES.has(name)) return route.fulfill({
         path: fileURLToPath(new URL("../video-runtime/" + name, import.meta.url)),
         contentType: name.endsWith(".wasm") ? "application/wasm" : "text/javascript",
@@ -47,15 +47,11 @@ export async function browserIndex(input, { timestamps, stepSec, assets, signal,
     });
     const page = await context.newPage();
     await page.goto(ORIGIN);
-    await page.locator("input").first().setInputFiles(input);
-    // Chrome opens the saved models itself, like the video. One that could not be
-    // saved exists only in memory, so it goes over DevTools in chunks.
-    const saved = Array.from(assets).filter(([, asset]) => asset.path);
-    await page.locator("input").last().setInputFiles(saved.map(([, asset]) => asset.path));
+    await page.locator("input").setInputFiles(input);
     await page.exposeFunction("indexProgress", onProgress);
-    const rows = await page.evaluate(async ({ timestamps, stepSec, lengths, chunk, saved }) => {
+    const rows = await page.evaluate(async ({ timestamps, stepSec, lengths, chunk }) => {
       const { createMomentsWorker, loadVideoMetadata, scanFrames } = await import("/moments-worker.js");
-      const [file, models] = Array.from(document.querySelectorAll("input"), (input, i) => i ? input.files : input.files[0]);
+      const file = document.querySelector("input").files[0];
       const video = document.createElement("video");
       video.muted = video.playsInline = true;
       video.preload = "auto";
@@ -67,12 +63,6 @@ export async function browserIndex(input, { timestamps, stepSec, assets, signal,
       const handle = createMomentsWorker({
         post() {},
         async fetchAsset(name) {
-          const local = models[saved.indexOf(name)];
-          if (local) {
-            const bytes = new Uint8Array(await local.arrayBuffer());
-            if (bytes.length !== lengths[name]) throw Error("Incomplete local model.");
-            return bytes;
-          }
           const bytes = new Uint8Array(lengths[name]);
           for (let offset = 0; offset < bytes.length; offset += chunk) {
             const response = await fetch("/" + name + "?offset=" + offset);
@@ -89,7 +79,7 @@ export async function browserIndex(input, { timestamps, stepSec, assets, signal,
         onFrame: fraction => window.indexProgress(fraction),
       });
       return frames.map(({ t, audioRms, embedding }) => ({ t, audioRms, embedding: Array.from(embedding) }));
-    }, { timestamps, stepSec, chunk: CHUNK, saved: saved.map(([name]) => name), lengths: Object.fromEntries(
+    }, { timestamps, stepSec, chunk: CHUNK, lengths: Object.fromEntries(
       Array.from(assets, ([name, asset]) => [name, asset.bytes.length]),
     ) });
     return rows?.map(row => ({ ...row, embedding: Float32Array.from(row.embedding) })) ?? null;

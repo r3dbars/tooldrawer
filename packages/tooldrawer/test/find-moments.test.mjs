@@ -25,16 +25,6 @@ function hasFfmpeg() {
   }
 }
 
-async function savedModels() {
-  const pins = await findMomentsModels();
-  const models = new Map();
-  for (const pin of pins) {
-    const path = join(getCacheDir(), "find-moments", pin.sha256 + ".bin");
-    models.set(pin.file, { path, bytes: await readFile(path) });
-  }
-  return models;
-}
-
 test("findMomentsModels exposes pinned TinyCLIP model and tokenizer", async () => {
   const models = await findMomentsModels();
   assert.equal(models.length, 2);
@@ -248,7 +238,7 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
   }
 });
 
-test("the local index page is isolated, and models read from disk or memory give the same frames", async (t) => {
+test("the local index page is isolated and works after its saved models are removed", async (t) => {
   if (!(await findMomentsCacheStatus()).ready) return t.skip("Requires the cached TinyCLIP model");
   const { chromium } = await import("playwright-core");
   const launch = chromium.launchPersistentContext;
@@ -262,15 +252,17 @@ test("the local index page is isolated, and models read from disk or memory give
     }));
     return context;
   });
-  const models = await savedModels();
+  // A running server keeps verified models in memory, so their files may already be gone.
+  const models = new Map();
+  for (const pin of await findMomentsModels()) {
+    const bytes = await readFile(join(getCacheDir(), "find-moments", pin.sha256 + ".bin"));
+    models.set(pin.file, { path: "/nonexistent/" + pin.sha256, bytes });
+  }
   const input = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
-  const run = (assets) => browserIndex(input, { timestamps: [0.5, 1.5, 2.5], stepSec: 1, assets, onProgress() {} });
-  const fromDisk = await run(models);
+  const frames = await browserIndex(input, { timestamps: [0.5, 1.5, 2.5], stepSec: 1, assets: models, onProgress() {} });
   if (!launched) return t.skip("Google Chrome is not available");
-  const fromMemory = await run(new Map(Array.from(models, ([name, { bytes }]) => [name, { path: null, bytes }])));
-  assert.equal(fromDisk.length, 3);
-  assert.deepEqual(fromDisk, fromMemory);
-  assert.deepEqual(await Promise.all(isolated), [true, true]);
+  assert.equal(frames.length, 3);
+  assert.deepEqual(await Promise.all(isolated), [true]);
 });
 
 test("findMoments integration: query, index cache reuse, highlights, clip & thumbnail export", async (t) => {

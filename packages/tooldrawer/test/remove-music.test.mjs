@@ -4,6 +4,7 @@ import { getCacheDir } from "../src/core/cache-dir.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { constants, copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,6 +14,7 @@ import {
   removeMusic,
   removeMusicCacheStatus,
   removeMusicModels,
+  startableThreads,
 } from "../src/tools/remove-music.mjs";
 import {
   createStreamingWavWriter,
@@ -197,6 +199,19 @@ test("music separation uses as many threads as the website's worker on the same 
   }
 });
 
+test("music separation uses one thread when worker threads cannot start", async () => {
+  assert.equal(await startableThreads(1), 1);
+  assert.equal(await startableThreads(3), 3);
+  // Node's permission model throws from the constructor. A process limit reports an error event.
+  class Denied { constructor() { throw new Error("ERR_ACCESS_DENIED"); } }
+  class Failing extends EventEmitter {
+    constructor() { super(); setImmediate(() => this.emit("error", new Error("ERR_WORKER_INIT_FAILED"))); }
+    async terminate() {}
+  }
+  assert.equal(await startableThreads(4, Denied), 1);
+  assert.equal(await startableThreads(4, Failing), 1);
+});
+
 test("streamed SCNet stems match browser WASM samples across chunk boundaries", async (t) => {
   const [model] = await removeMusicModels();
   const cached = join(getCacheDir(), "remove-music", model.sha256 + ".bin");
@@ -204,30 +219,44 @@ test("streamed SCNet stems match browser WASM samples across chunk boundaries", 
 
   const dir = await mkdtemp(join(tmpdir(), "td-scnet-parity-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  // The runtime fixes its thread count when it starts, so the command needs its own process. It
-  // runs in an empty folder: the threaded runtime must not look for its files there.
-  const cli = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
-  const { stdout } = await execFileAsync(process.execPath, [
-    cli, "remove-music", recording, "--stem", "both", "-o", join(dir, "voice.wav"),
-    "--music-output", join(dir, "music.wav"), "--offline", "--json", "--full",
-  ], { cwd: dir });
-  const result = JSON.parse(stdout);
-
-  // Run the browser's in-memory path here on one thread, independently of the streaming package.
-  const ort = await import("../src/video-runtime/ort.wasm.min.mjs");
-  ort.env.wasm.numThreads = 1;
-  const session = await ort.InferenceSession.create(await readFile(cached), { executionProviders: ["wasm"] });
-  t.after(() => session.release());
   const input = await readFile(recording);
   const { mixL, mixR } = decodePcmWavToStereo44k(input, parsePcmWavBuffer(input));
-  const stems = await separateTracks(mixL, mixR, async (data, dims) => {
-    const spec = new ort.Tensor("float32", data, dims);
-    const { y } = await session.run({ spec });
-    return y.data;
+  // In a clip this short, the last bit of some samples depends on the thread count (3 or more),
+  // so this also fails if the command quietly drops to one thread.
+  const short = join(dir, "short.wav");
+  const end = Math.round(0.9 * SCNET_SAMPLE_RATE);
+  await writeFile(short, Buffer.from(encodeStereoWav(mixL.slice(0, end), mixR.slice(0, end))));
+
+  // Run the browser's in-memory path here on the website's thread count, independently of the
+  // streaming package. The tests after this one share this threaded runtime.
+  const ort = await import("../src/video-runtime/ort.wasm.min.mjs");
+  Object.assign(ort.env.wasm, {
+    numThreads: musicThreads(),
+    wasmPaths: "./",
+    wasmBinary: await readFile(new URL("../src/video-runtime/ort-wasm-simd-threaded.wasm", import.meta.url)),
   });
-  for (const [stem, path] of [["voice", result.path], ["music", result.musicPath]]) {
-    const expected = encodeStereoWav(stems[stem + "L"], stems[stem + "R"]);
-    assert.ok((await readFile(path)).equals(Buffer.from(expected)), stem + " WAV differs from browser");
+  const session = await ort.InferenceSession.create(await readFile(cached), { executionProviders: ["wasm"] });
+  t.after(() => session.release());
+
+  const cli = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
+  for (const [name, path] of [["full", recording], ["short", short]]) {
+    // The command runs in its own process and an empty folder: the threaded runtime must not
+    // look for its files there.
+    const { stdout } = await execFileAsync(process.execPath, [
+      cli, "remove-music", path, "--stem", "both", "-o", join(dir, name + "-voice.wav"),
+      "--music-output", join(dir, name + "-music.wav"), "--offline", "--json", "--full",
+    ], { cwd: dir });
+    const result = JSON.parse(stdout);
+    const wav = await readFile(path);
+    const mix = decodePcmWavToStereo44k(wav, parsePcmWavBuffer(wav));
+    const stems = await separateTracks(mix.mixL, mix.mixR, async (data, dims) => {
+      const { y } = await session.run({ spec: new ort.Tensor("float32", data, dims) });
+      return y.data;
+    });
+    for (const [stem, output] of [["voice", result.path], ["music", result.musicPath]]) {
+      const expected = encodeStereoWav(stems[stem + "L"], stems[stem + "R"]);
+      assert.ok((await readFile(output)).equals(Buffer.from(expected)), `${name} ${stem} WAV differs from browser`);
+    }
   }
 });
 

@@ -6,6 +6,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { extname, join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { inputError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, hashFile } from "../core/io.mjs";
 import {
@@ -87,6 +88,24 @@ export function musicThreads(cores = availableParallelism()) {
   return Math.min(4, Math.max(1, cores));
 }
 
+// Node's permission model or a process limit can refuse worker threads. The runtime cannot
+// recover once it fails to start, so try the extra threads first and use one if any is refused.
+export async function startableThreads(count, WorkerClass = Worker) {
+  const trials = [];
+  try {
+    await Promise.all(Array.from({ length: count - 1 }, () => new Promise((resolve, reject) => {
+      const worker = new WorkerClass("setInterval(() => {}, 1000)", { eval: true });
+      trials.push(worker);
+      worker.once("online", resolve).on("error", reject);
+    })));
+    return count;
+  } catch {
+    return 1;
+  } finally {
+    await Promise.allSettled(trials.map((worker) => worker.terminate()));
+  }
+}
+
 async function loadScnetSession({ offline = false, signal, onProgress } = {}) {
   const models = await removeMusicModels();
   const scnetModel = models.find((m) => m.file === "scnet.onnx") || models[0];
@@ -123,7 +142,7 @@ async function loadScnetSession({ offline = false, signal, onProgress } = {}) {
     // cannot import. A relative prefix makes it import the file beside it instead, and
     // then the WASM has to be handed over, because Node would look for it in the cwd.
     Object.assign(ort.env.wasm, {
-      numThreads: musicThreads(),
+      numThreads: await startableThreads(musicThreads()),
       wasmPaths: "./",
       wasmBinary: await readFile(new URL("../video-runtime/ort-wasm-simd-threaded.wasm", import.meta.url)),
     });
