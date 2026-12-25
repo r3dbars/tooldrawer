@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -428,6 +428,25 @@ describe("tooldrawer CLI contract", () => {
         assert.notEqual(res.stdout, "", line.join(" "));
       }
     }
+  });
+
+  it("treats an extensionless name after -- as a literal input in a dotted folder", async () => {
+    const cwd = await realpath(await mkdtemp(path.join(tmpDir, "takes.v1-")));
+    const name = process.platform === "win32" ? "--雪 'take one'" : `--雪 'take "one"'`;
+    const input = path.join(cwd, name);
+    const samples = new Float32Array(4800);
+    await writeMonoWav(input, [samples], samples.length, 48000);
+    const original = await readFile(input);
+
+    const res = await runCli(["clean-audio", "--offline", "--json", "--", name], { cwd });
+    assert.equal(res.code, 0, res.stdout + res.stderr);
+    const receipt = parseCleanJsonStdout(res.stdout, "clean-audio");
+    assert.equal(receipt.inputPath, input);
+    assert.equal(receipt.path, input + "-clean.wav");
+    const saved = await readFile(receipt.path);
+    assert.equal(saved.length, original.length);
+    assert.equal(receipt.sha256, createHash("sha256").update(saved).digest("hex"));
+    assert.deepEqual(await readFile(input), original);
   });
 
   it("answers a saved file with a short receipt, and adds nothing but fields with --full", async () => {
