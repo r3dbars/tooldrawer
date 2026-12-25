@@ -188,3 +188,36 @@ test("video subtitles, cached words and vertical exports keep late sound on the 
     assert.equal(await visible(1.3), !!delay);
   }
 });
+
+test("native captions show speech that starts before the first picture", async t => {
+  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  const dir = await scratch(t);
+  const source = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const input = join(dir, "speech-first.mp4"), transcript = join(dir, "words.json");
+  // Keep the original speech at zero. An empty video edit delays the picture alone.
+  await run("ffmpeg", ["-v", "error", "-itsoffset", "1.25", "-i", source, "-i", source,
+    "-map", "0:v", "-map", "1:a", "-c", "copy", "-t", "3", "-use_editlist", "1", input]);
+  await writeFile(transcript, JSON.stringify([
+    { text: "red", start: 0.38, end: 0.64 },
+    { text: "sky", start: 1.6, end: 2.07 },
+  ]));
+  const { stdout } = await run(process.execPath, [bin, "add-captions", input, "--offline", "--json",
+    "--transcript", transcript, "--highlight-color", "#00ff00", "-o", join(dir, "saved.mp4")],
+    { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } });
+  const saved = JSON.parse(stdout);
+  assert.equal(saved.wordCount, 2);
+  const highlighted = async at => {
+    // Bound the actual frame PTS. Seeking alone can return the first later picture.
+    const { stdout: rgb } = await run("ffmpeg", ["-v", "error", "-i", saved.path,
+      "-vf", "select='between(t," + at + "," + (at + 0.1) + ")',scale=400:-2",
+      "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    let green = 0;
+    for (let i = 0; i < rgb.length; i += 3) {
+      if (rgb[i] < 90 && rgb[i + 1] > 160 && rgb[i + 2] < 90) green++;
+    }
+    return green > 20;
+  };
+  assert.ok(await highlighted(1.8), "sky should appear after the picture starts");
+  assert.equal(await highlighted(1.35), false, "no highlight between words");
+  assert.ok(await highlighted(0.5), "red should appear during the audio lead-in");
+});
