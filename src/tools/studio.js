@@ -187,10 +187,12 @@ export function mountDrawer(tool, options) {
     }),
     retry = button("Retry", null),
     clear = button("Start over", clean ? () => {
+      if (clear.disabled) return;
       outcome("audio_control", tool.id)("start_over");
       reset();
       hero.focus();
     } : () => {
+      if (clear.disabled) return;
       ctl("studio.start_over");
       ifDiscarded("Start over", () => {
         reset();
@@ -242,7 +244,7 @@ export function mountDrawer(tool, options) {
   container.append(studio);
   let activation = 0;
   // unsaved: set by a result that holds edits, through ctx.guard.
-  let job, unsaved, tidied = false,
+  let job, replacingJob = null, resultController = null, unsaved, tidied = false, resultEpoch = 0,
     urls = [],
     disposers = [],
     brief;
@@ -250,6 +252,7 @@ export function mountDrawer(tool, options) {
     const busy = !!job;
     if (!busy) brief = clearTimeout(brief);
     retry.hidden = busy || !retry.onclick;
+    clear.disabled = busy;
     head.hidden = !face.hidden && retry.hidden;
     progress.hidden = cancel.hidden = !busy;
     face.inert = busy;
@@ -291,11 +294,21 @@ export function mountDrawer(tool, options) {
   const ask = editGuard(tool.id);
   function ifDiscarded(action, go) {
     if (!unsaved?.()) return go();
-    ask(action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.", go);
+    const epoch = resultEpoch;
+    ask(action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.", () => {
+      if (resultEpoch !== epoch) return;
+      go();
+    });
   }
   const resultFocus = () => body.querySelector(clean ? ".round" : "[data-focus-result]");
   function disposeResult() {
+    resultEpoch++;
     unsaved = null;
+    const prevController = resultController;
+    resultController = null;
+    prevController?.abort();
+    for (const d of globalThis.document?.body?.querySelectorAll?.("dialog") ?? [])
+      if (d.open && d.getAttribute?.("aria-describedby") === tool.id + "-unsaved") d.close?.();
     for (const f of disposers.splice(0)) f();
     for (const url of urls.splice(0)) URL.revokeObjectURL(url);
     body.querySelectorAll("video,audio").forEach((m) => {
@@ -307,7 +320,7 @@ export function mountDrawer(tool, options) {
   function reset() {
     container.querySelector(".td-feedback")?.remove();
     job?.abort();
-    job = retry.onclick = null;
+    job = replacingJob = retry.onclick = null;
     disposeResult();
     face.hidden = false;
     body.replaceChildren();
@@ -324,23 +337,26 @@ export function mountDrawer(tool, options) {
       quality = outcome("quality", tool.id);
     const local = (job = new AbortController()),
       signal = local.signal;
-    // Keep a completed result and its resources intact until a replacement commits.
-    let committed = !replacing,
-      urlStart = urls.length,
-      disposerStart = disposers.length,
+    if (replacing) replacingJob = local;
+    // Stage each run's resources locally until it commits (or succeeds for a step),
+    // keeping any completed result and its resources intact across failed replacements.
+    let committed = false,
+      ownerEpoch = resultEpoch,
       stagedUnsaved;
     const stagedUrls = [], stagedDisposers = [];
+    const stale = () => signal.aborted || (committed && ownerEpoch !== resultEpoch);
     const disposeStaged = () => {
       for (const f of stagedDisposers.splice(0)) f();
       for (const url of stagedUrls.splice(0)) URL.revokeObjectURL(url);
       stagedUnsaved = undefined;
     };
-    const commitReplacement = () => {
+    const commitResult = () => {
       if (committed) return;
       committed = true;
       disposeResult();
-      urlStart = urls.length;
-      disposerStart = disposers.length;
+      ownerEpoch = resultEpoch;
+      resultController = local;
+      if (replacingJob === local) replacingJob = null;
       urls.push(...stagedUrls.splice(0));
       disposers.push(...stagedDisposers.splice(0));
       unsaved = stagedUnsaved ?? null;
@@ -352,16 +368,16 @@ export function mountDrawer(tool, options) {
     const meter = typeof __SITE_BUILD__ !== "undefined" ? processingMeter(notice, tool.id) : null;
     let done = false, presentResult;
     signal.onabort = () => {
+      brief = clearTimeout(brief);
       meter?.reset();
       finish("cancelled");
+      if (replacingJob === local) replacingJob = null;
       if (!committed) {
         disposeStaged();
-        fileName.textContent = previousFileName;
+        if (replacing) fileName.textContent = previousFileName;
         return;
       }
       if (opening) unsaved = null;
-      for (const f of disposers.splice(disposerStart)) f();
-      for (const url of urls.splice(urlStart)) URL.revokeObjectURL(url);
     };
     const ctx = {
       ...options,
@@ -379,17 +395,19 @@ export function mountDrawer(tool, options) {
       // `check` says whether the result holds edits that Start over or
       // another file would lose.
       guard(check) {
-        if (signal.aborted) return;
+        if (stale() || !opening) return;
         if (committed) unsaved = check;
         else stagedUnsaved = check;
       },
       cleanup(f) {
-        if (signal.aborted) f();
+        if (stale()) f();
         else if (committed) disposers.push(f);
         else stagedDisposers.push(f);
       },
       url(blob) {
         signal.throwIfAborted();
+        if (committed && ownerEpoch !== resultEpoch)
+          throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
         const url = URL.createObjectURL(blob);
         (committed ? urls : stagedUrls).push(url);
         return url;
@@ -409,13 +427,13 @@ export function mountDrawer(tool, options) {
       show(...nodes) {
         signal.throwIfAborted();
         const present = () => {
-          commitReplacement();
+          if (opening) commitResult();
           face.hidden = true;
           body.replaceChildren(...nodes);
           valueShown(ctx);
         };
         // Keep the intake (or previous result during replacement) in place until ready.
-        if (meter || replacing) presentResult = present;
+        if (meter || opening) presentResult = present;
         else present();
       },
     };
@@ -424,6 +442,7 @@ export function mountDrawer(tool, options) {
     // On the website a GPU can finish a photo in a tenth of a second. Progress
     // that comes and goes that fast only flashes and moves the page twice, so
     // give a job a moment first. A message or a download already on screen stays.
+    brief = clearTimeout(brief);
     if (meter && activity.hidden && !preparation) brief = setTimeout(() => {
       brief = 0;
       view();
@@ -432,12 +451,30 @@ export function mountDrawer(tool, options) {
     try {
       await work(ctx);
       signal.throwIfAborted();
+      if (!presentResult && replacing) {
+        brief = clearTimeout(brief);
+        meter?.reset();
+        retry.onclick = null;
+        notice.textContent = "";
+        finish("cancelled");
+        local.abort();
+        return;
+      }
       if (meter) {
         await meter.finish();
         signal.throwIfAborted();
       }
       if (presentResult) presentResult();
-      else if (opening) valueShown(ctx);
+      else if (opening) {
+        commitResult();
+        valueShown(ctx);
+      } else {
+        committed = true;
+        ownerEpoch = resultEpoch;
+        urls.push(...stagedUrls.splice(0));
+        disposers.push(...stagedDisposers.splice(0));
+      }
+      signal.onabort = null;
       retry.onclick = null;
       notice.textContent = "";
       stepComplete();
@@ -457,7 +494,7 @@ export function mountDrawer(tool, options) {
         if (signal.aborted || job !== local) return;
         const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
           (videoTool && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message));
-        const beforeResult = opening && (replacing ? !committed : !face.hidden);
+        const beforeResult = opening && !committed;
         try {
           // The tool may have reported it already, at a more specific stage.
           if (!wasReported(e)) {
@@ -492,6 +529,7 @@ export function mountDrawer(tool, options) {
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
     } finally {
+      if (replacingJob === local) replacingJob = null;
       if (job === local) {
         job = null;
         view();
@@ -511,11 +549,18 @@ export function mountDrawer(tool, options) {
     if (!canOpen()) return;
     if (typeof __SITE_BUILD__ !== "undefined" && tool.id in downloadMB && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
-    if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
-    if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
+    if (files.length > 1 && !pick.multiple) {
+      if (!job) retry.onclick = null;
+      return warn("Choose one file at a time.");
+    }
+    if ([...files].some((f) => !f?.size)) {
+      if (!job) retry.onclick = null;
+      return warn("Empty file. Choose another copy.");
+    }
     if (clean && face.hidden && !job)
       return warn("Choose Start over before opening another file.");
-    if (!confirmed && unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
+    const supersedingReplacement = !!job && job === replacingJob;
+    if (!confirmed && !supersedingReplacement && unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
       openFiles(files, { sample, again, via, confirmed: true });
     });
     if (job) {
@@ -671,7 +716,7 @@ export function mountDrawer(tool, options) {
       pick = resetPicker(pick);
       if (notice.querySelector("a")) warn();
       if (job) stop();
-      body.querySelectorAll("video,audio").forEach((m) => m.pause());
+      body.querySelectorAll("video,audio").forEach((m) => m.pause?.());
     },
   };
 }

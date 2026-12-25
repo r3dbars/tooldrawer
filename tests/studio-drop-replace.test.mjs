@@ -5,18 +5,10 @@ import { onDiagnostic } from "../src/ui/metrics.js";
 import { checkReports } from "./reports.mjs";
 
 class MockClassList {
-  constructor() {
-    this.set = new Set();
-  }
-  add(...names) {
-    for (const n of names) this.set.add(n);
-  }
-  remove(...names) {
-    for (const n of names) this.set.delete(n);
-  }
-  contains(name) {
-    return this.set.has(name);
-  }
+  constructor() { this.set = new Set(); }
+  add(...names) { for (const n of names) this.set.add(n); }
+  remove(...names) { for (const n of names) this.set.delete(n); }
+  contains(name) { return this.set.has(name); }
   toggle(name, force) {
     const on = force === undefined ? !this.set.has(name) : !!force;
     if (on) this.set.add(name);
@@ -33,53 +25,50 @@ class MockNode extends EventTarget {
     this.attributes = new Map();
     this.classList = new MockClassList();
     this.className = "";
-    this.textContent = "";
+    this._text = "";
     this.hidden = false;
     this.disabled = false;
     this.inert = false;
     this.value = "";
     this.style = { removeProperty(k) { delete this[k]; } };
     this.dataset = {};
+    this.open = false;
+    this.returnValue = "";
   }
-  get firstChild() {
-    return this.children[0] ?? null;
+  get textContent() { return this._text; }
+  set textContent(v) {
+    this._text = v == null ? "" : String(v);
+    this.children = [];
   }
+  get firstChild() { return this.children[0] ?? null; }
   append(...nodes) {
     for (const n of nodes) {
       if (typeof n === "string") this.children.push({ textContent: n });
+      else if (n) { n.parentNode = this; this.children.push(n); }
+    }
+  }
+  prepend(...nodes) { this.children.unshift(...nodes); }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this._text = "";
+    for (const n of nodes) {
+      if (typeof n === "string") this._text += n;
       else if (n) {
         n.parentNode = this;
         this.children.push(n);
+        if (n.textContent) this._text += n.textContent;
       }
     }
   }
-  prepend(...nodes) {
-    this.children.unshift(...nodes);
-  }
-  replaceChildren(...nodes) {
-    this.children = [];
-    this.textContent = "";
-    for (const n of nodes) {
-      if (typeof n === "string") this.textContent += n;
-      else if (n) this.children.push(n);
-    }
-  }
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-  }
-  removeAttribute(k) {
-    this.attributes.delete(k);
-  }
-  getAttribute(k) {
-    return this.attributes.get(k) ?? null;
-  }
-  querySelector(sel) {
-    return this.querySelectorAll(sel)[0] || null;
-  }
+  setAttribute(k, v) { this.attributes.set(k, String(v)); }
+  removeAttribute(k) { this.attributes.delete(k); }
+  getAttribute(k) { return this.attributes.get(k) ?? null; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   querySelectorAll(sel) {
     const out = [];
     const match = (el) => {
       if (!el?.tagName) return false;
+      if (sel === "dialog[open]") return el.tagName === "DIALOG" && el.open;
       if (sel.startsWith(".")) return (el.className || "").split(/\s+/).includes(sel.slice(1));
       if (sel.startsWith("[") && sel.endsWith("]")) return el.attributes?.has(sel.slice(1, -1));
       return el.tagName.toLowerCase() === sel.toLowerCase();
@@ -93,34 +82,51 @@ class MockNode extends EventTarget {
     walk(this);
     return out;
   }
-  contains(node) {
-    if (node === this) return true;
-    return (this.children || []).some((c) => c === node || c.contains?.(node));
-  }
-  focus() {
-    if (globalThis.document) globalThis.document.activeElement = this;
-  }
+  contains(node) { return node === this || (this.children || []).some((c) => c === node || c.contains?.(node)); }
+  focus() { if (globalThis.document) globalThis.document.activeElement = this; }
   click() {
-    this.onclick?.();
+    if (this.disabled) return;
+    const event = new Event("click");
+    this.onclick?.(event);
+    this.dispatchEvent(event);
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const i = this.parentNode.children.indexOf(this);
+    if (i >= 0) this.parentNode.children.splice(i, 1);
+    this.parentNode = null;
+  }
+  showModal() { this.open = true; }
+  close(value) {
+    if (!this.open) return;
+    this.open = false;
+    this.returnValue = value ?? "";
+    this.dispatchEvent(new Event("close"));
   }
   cloneNode() {
     const copy = new MockNode(this.tagName);
-    copy.type = this.type;
-    copy.accept = this.accept;
-    copy.multiple = this.multiple;
-    copy.hidden = this.hidden;
-    copy.className = this.className;
+    Object.assign(copy, { type: this.type, accept: this.accept, multiple: this.multiple, hidden: this.hidden, className: this.className });
     return copy;
   }
   replaceWith(next) {
     if (!this.parentNode) return;
     const i = this.parentNode.children.indexOf(this);
-    if (i >= 0) {
-      this.parentNode.children[i] = next;
-      next.parentNode = this.parentNode;
-      this.parentNode = null;
-    }
+    if (i >= 0) { this.parentNode.children[i] = next; next.parentNode = this.parentNode; this.parentNode = null; }
   }
+}
+
+function stubNeed(t, id, open) {
+  const prev = needs[id];
+  t.after(() => registerNeed(id, prev));
+  registerNeed(id, { open });
+}
+function withSiteBuild(t) {
+  const prev = globalThis.__SITE_BUILD__;
+  globalThis.__SITE_BUILD__ = true;
+  t.after(() => {
+    if (prev === undefined) delete globalThis.__SITE_BUILD__;
+    else globalThis.__SITE_BUILD__ = prev;
+  });
 }
 
 function setupStudio(t, toolOverrides = {}) {
@@ -131,12 +137,13 @@ function setupStudio(t, toolOverrides = {}) {
   const revoked = [];
   let urlSeq = 0;
 
+  const docBody = new MockNode("body");
   globalThis.document = {
     hidden: false,
     activeElement: null,
-    body: new MockNode("body"),
+    body: docBody,
     hasFocus: () => false,
-    querySelector: () => null,
+    querySelector: (sel) => docBody.querySelector(sel),
     createElement: (tag) => new MockNode(tag),
   };
   URL.createObjectURL = () => `blob:mock-${++urlSeq}`;
@@ -175,7 +182,11 @@ function setupStudio(t, toolOverrides = {}) {
 }
 
 test("studio drop handler accepts files directly in chat panels and calls preventDefault", (t) => {
-  const { studio, fileName } = setupStudio(t, { id: "cutout", name: "Background Remover" });
+  const originalCutout = needs.cutout;
+  t.after(() => registerNeed("cutout", originalCutout));
+  registerNeed("cutout", { open: async (ctx) => new Promise((_, reject) => ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true })) });
+  const { drawer, studio, fileName } = setupStudio(t, { id: "cutout", name: "Background Remover" });
+  t.after(() => drawer.dispose());
   const file = new File([new Uint8Array([1, 2, 3])], "first.png", { type: "image/png" });
   const over = Object.assign(new Event("dragover", { cancelable: true }), {
     dataTransfer: { types: ["Files"], files: [] },
@@ -193,7 +204,11 @@ test("studio drop handler accepts files directly in chat panels and calls preven
 });
 
 test("studio replaces an active job or completed result on new drop without blocking", async (t) => {
+  const originalUpscale = needs.upscale;
+  t.after(() => registerNeed("upscale", originalUpscale));
+  registerNeed("upscale", { open: async (ctx) => new Promise((_, reject) => ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true })) });
   const { drawer, face, body, notice, fileName } = setupStudio(t, { id: "upscale" });
+  t.after(() => drawer.dispose());
 
   // First drop starts a run.
   const first = new File([new Uint8Array([1, 2, 3])], "first.png", { type: "image/png" });
@@ -241,6 +256,10 @@ test("studio keeps an existing result intact when an invalid drop arrives", (t) 
 
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 2));
+};
+const until = async (check) => {
+  for (let i = 0; i < 120 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(check(), String(check));
 };
 
 test("failed replacement preserves completed result, filename, resources and exportability across input paths", async (t) => {
@@ -309,7 +328,7 @@ test("failed replacement preserves completed result, filename, resources and exp
     dataTransfer: { types: ["Files"], files: [new File(["bad"], "bad-drop.png", { type: "image/png" })] },
   });
   studio.dispatchEvent(dropEvent);
-  await flush();
+  await until(() => !body.inert && notice.textContent === "Could not decode replacement.");
   assert.equal(face.hidden, true);
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
@@ -731,4 +750,208 @@ test("chat panel post-show failure and mid-export invalid replacement both prese
   await flush();
   assert.deepEqual(exports, ["export-1"]);
   assert.equal(notice.textContent, "");
+});
+
+test("uncommitted replacement returning without ctx.show restores filename, disposes staged resources, aborts signal, and skips meter.finish and false TTFV", async (t) => {
+  withSiteBuild(t);
+  const disposals = [];
+  let noopCtx = null;
+  stubNeed(t, "upscale", async (ctx, [file]) => {
+    ctx.url(file);
+    ctx.cleanup(() => disposals.push(file.name));
+    ctx.status("Working…", 0.5);
+    if (file.name === "noop.png") { noopCtx = ctx; return; }
+    const wrap = document.createElement("div");
+    wrap.textContent = `result:${file.name}`;
+    ctx.show(wrap);
+  });
+
+  const diag = [];
+  t.after(onDiagnostic((e) => diag.push(e)));
+  const { drawer, studio, body, notice, fileName, revoked } = setupStudio(t, { id: "upscale" });
+  t.after(() => drawer.dispose());
+
+  drawer.acceptFiles([new File(["1"], "good.png")], { via: "drop" });
+  await until(() => body.children[0]?.textContent === "result:good.png" && !body.inert);
+  assert.equal(fileName.textContent, "good.png");
+  const ttfvBefore = diag.filter((e) => e.event === "ttfv").length;
+
+  drawer.acceptFiles([new File(["2"], "noop.png")], { via: "drop" });
+  await until(() => !body.inert && disposals.includes("noop.png"));
+  assert.equal(fileName.textContent, "good.png", "filename restores when replacement never calls ctx.show");
+  assert.equal(body.children[0].textContent, "result:good.png");
+  assert.equal(notice.textContent, "");
+  assert.equal(notice.children.length, 0, "meter.finish must not leave a Done meter node behind");
+  assert.equal(noopCtx.signal.aborted, true, "uncommitted noop replacement aborts its ctx.signal");
+  let lateCleaned = false;
+  noopCtx.cleanup(() => { lateCleaned = true; });
+  assert.equal(lateCleaned, true);
+  assert.deepEqual(disposals, ["noop.png"], "staged disposer cleans up immediately");
+  assert.deepEqual(revoked, ["blob:mock-2"], "staged URL revokes immediately");
+  assert.equal(diag.filter((e) => e.event === "ttfv").length, ttfvBefore, "no false first_result TTFV emitted");
+  assert.equal(diag.filter((e) => e.event === "run_finished").at(-1)?.action, "cancelled");
+
+  studio.querySelectorAll("button").find((b) => b.textContent === "Start over").click();
+  assert.deepEqual(disposals, ["noop.png", "good.png"]);
+  assert.deepEqual(revoked, ["blob:mock-2", "blob:mock-1"]);
+});
+
+test("in-flight replacement disables Start over, supersedes cleanly on 3rd drop without re-prompting, and preserves stale-dialog invalidation", async (t) => {
+  let resolveRun2;
+  let dirty1 = false;
+  stubNeed(t, "upscale", async (ctx, [file]) => {
+    if (file.name === "one.png") ctx.guard(() => dirty1);
+    else if (file.name === "two.png") {
+      await new Promise((resolve, reject) => {
+        resolveRun2 = resolve;
+        ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true });
+      });
+      ctx.guard(() => false);
+    } else if (file.name === "bad-three.png") {
+      throw Object.assign(new Error("Corrupt 3rd file"), { code: "unsupported_format" });
+    } else if (file.name === "flaky.png") {
+      throw new Error("Transient");
+    }
+    const wrap = document.createElement("div");
+    wrap.textContent = `result:${file.name}`;
+    ctx.show(wrap);
+  });
+
+  const { drawer, studio, body, fileName, retry } = setupStudio(t, { id: "upscale" });
+  t.after(() => drawer.dispose());
+  const startOver = studio.querySelectorAll("button").find((b) => b.textContent === "Start over");
+
+  drawer.acceptFiles([new File(["1"], "one.png")], { via: "drop" });
+  await until(() => body.children[0]?.textContent === "result:one.png" && !body.inert);
+  dirty1 = true;
+
+  drawer.acceptFiles([new File(["2"], "two.png")], { via: "drop" });
+  const dlg1 = document.querySelector("dialog[open]");
+  assert.ok(dlg1);
+  dlg1.querySelectorAll("button").find((b) => b.textContent === "Discard edits").click();
+  await until(() => typeof resolveRun2 === "function");
+
+  assert.equal(startOver.disabled, true);
+  startOver.onclick?.();
+  assert.equal(document.querySelector("dialog[open]"), null);
+
+  // 3rd drop supersedes an already-confirmed uncommitted replacement without re-prompting.
+  drawer.acceptFiles([new File(["3"], "bad-three.png")], { via: "drop" });
+  assert.equal(document.querySelector("dialog[open]"), null);
+  await until(() => !body.inert);
+  assert.equal(fileName.textContent, "one.png");
+  assert.equal(body.children[0].textContent, "result:one.png");
+  assert.equal(startOver.disabled, false);
+
+  // Surviving unsaved edits still guard idle drops after failed superseding replacement.
+  drawer.acceptFiles([new File(["4"], "four.png")], { via: "drop" });
+  const dlgAfterFail = document.querySelector("dialog[open]");
+  assert.ok(dlgAfterFail);
+  drawer.dispose();
+  assert.equal(dlgAfterFail.open, false);
+  assert.equal(document.querySelector("dialog[open]"), null);
+
+  // Idle empty drop after a transient failure clears any stale Retry button.
+  drawer.acceptFiles([new File(["1"], "good.png")], { via: "drop" });
+  await until(() => body.children[0]?.textContent === "result:good.png" && !body.inert);
+  drawer.acceptFiles([new File(["2"], "flaky.png")], { via: "drop" });
+  await until(() => !body.inert && !retry.hidden);
+  drawer.acceptFiles([new File([], "empty.png")], { via: "drop" });
+  assert.equal(retry.hidden, true, "invalid empty drop clears stale Retry button");
+});
+
+test("website brief timer is cleared on rapid re-drop and never flashes activity early on subsequent runs", async (t) => {
+  withSiteBuild(t);
+  stubNeed(t, "upscale", async (ctx, [file]) => {
+    await new Promise((resolve, reject) => {
+      ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true });
+      void resolve;
+    });
+    const wrap = document.createElement("div");
+    wrap.textContent = `done:${file.name}`;
+    ctx.show(wrap);
+  });
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { drawer, studio } = setupStudio(t, { id: "upscale" });
+  t.after(() => drawer.dispose());
+  const activity = studio.querySelector(".activity");
+
+  drawer.acceptFiles([new File(["a"], "a.png")], { via: "drop" });
+  assert.equal(activity.hidden, true);
+  t.mock.timers.tick(150);
+  drawer.acceptFiles([new File(["b"], "b.png")], { via: "drop" });
+  assert.equal(activity.hidden, true);
+  t.mock.timers.tick(150);
+  assert.equal(activity.hidden, true, "orphaned brief timer from Run A must not reveal activity early in Run B");
+  t.mock.timers.tick(150);
+  assert.equal(activity.hidden, false);
+});
+
+test("late async Run 1 cleanup/url/guard never leaks into Run 2, step abort spares Run 1 async resources, and chat first-run post-show crash leaves intake clean", async (t) => {
+  const disposals = [];
+  let ctx1 = null;
+  let dirty1 = false;
+  stubNeed(t, "upscale", async (ctx, [file]) => {
+    ctx.url(file);
+    ctx.cleanup(() => disposals.push(`pre:${file.name}`));
+    const saveBtn = document.createElement("button");
+    saveBtn.textContent = "Save PNG";
+    saveBtn.onclick = () =>
+      ctx.run(async (job) => {
+        job.url(new Blob(["step"]));
+        job.cleanup(() => disposals.push("step-cleanup"));
+        ctx.url(new Blob(["run1-late-during-step"]));
+        ctx.cleanup(() => disposals.push("run1-late-during-step"));
+        await new Promise((_, reject) => job.signal.addEventListener("abort", () => reject(job.signal.reason), { once: true }));
+      });
+    const wrap = document.createElement("div");
+    wrap.textContent = `ok:${file.name}`;
+    wrap.append(saveBtn);
+    if (file.name === "one.png") { ctx1 = ctx; ctx.guard(() => dirty1); }
+    ctx.show(wrap);
+    ctx.cleanup(() => disposals.push(`post:${file.name}`));
+    if (file.name === "first-crash.png") throw new Error("First run post-show crash");
+  });
+
+  const { drawer, studio, face, body, notice, revoked } = setupStudio(t, { id: "upscale" });
+  t.after(() => drawer.dispose());
+  const cancelBtn = studio.querySelectorAll("button").find((b) => b.textContent === "Cancel");
+
+  drawer.acceptFiles([new File(["0"], "first-crash.png")], { via: "drop" });
+  await until(() => !body.inert && notice.textContent === "First run post-show crash");
+  assert.equal(face.hidden, false);
+  assert.equal(body.children.length, 0);
+  assert.deepEqual(disposals, ["pre:first-crash.png", "post:first-crash.png"]);
+  assert.deepEqual(revoked, ["blob:mock-1"]);
+
+  drawer.acceptFiles([new File(["1"], "one.png")], { via: "drop" });
+  await until(() => body.children[0]?.textContent === "ok:one.png" && !body.inert);
+  assert.equal(ctx1.signal.aborted, false);
+
+  const saveBtn = body.querySelectorAll("button").find((b) => b.textContent === "Save PNG");
+  saveBtn.click();
+  await until(() => body.inert);
+  cancelBtn.click();
+  await until(() => !body.inert);
+  assert.equal(disposals.includes("step-cleanup"), true);
+  assert.equal(disposals.includes("run1-late-during-step"), false, "cancelling step must not dispose Run 1's async cleanup");
+  assert.equal(revoked.includes("blob:mock-3"), true);
+  assert.equal(revoked.includes("blob:mock-4"), false);
+
+  drawer.acceptFiles([new File(["2"], "two.png")], { via: "drop" });
+  await until(() => body.children[0]?.textContent === "ok:two.png" && !body.inert);
+  assert.equal(ctx1.signal.aborted, true, "replaced Run 1 ctx.signal aborts on commit");
+  assert.equal(disposals.includes("run1-late-during-step"), true);
+  assert.equal(revoked.includes("blob:mock-4"), true);
+
+  let lateDisposedImmediately = false;
+  ctx1.cleanup(() => { lateDisposedImmediately = true; });
+  assert.equal(lateDisposedImmediately, true, "late Run 1 cleanup runs immediately instead of attaching to Run 2");
+  assert.throws(() => ctx1.url(new Blob(["leak"])), { name: "AbortError" });
+  dirty1 = true;
+  ctx1.guard(() => true);
+  studio.querySelectorAll("button").find((b) => b.textContent === "Start over").click();
+  assert.equal(document.querySelector("dialog[open]"), null);
+  assert.equal(body.children.length, 0);
 });

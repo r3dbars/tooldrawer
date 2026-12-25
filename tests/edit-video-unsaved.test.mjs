@@ -74,7 +74,14 @@ async function open(t, leftovers = [], id = "edit-video") {
   });
   t.after(() => drawer.dispose());
   const button = (label, root = container) => root.querySelectorAll("button").find(b => (b.attributes["aria-label"] ?? b.textContent) === label);
-  const load = async name => { drawer.acceptFiles([clip(name)]); await until(() => container.querySelector(".ev") && !container.querySelector(".output").inert); };
+  const load = async name => {
+    const prev = container.querySelector(".ev");
+    drawer.acceptFiles([clip(name)]);
+    await until(() => {
+      const next = container.querySelector(".ev");
+      return next && next !== prev && !container.querySelector(".output").inert;
+    });
+  };
   return {
     drawer, container, button, load, cleared, exports, set,
     name: () => container.querySelector(".filename").textContent,
@@ -122,11 +129,16 @@ test("another video asks too, then opens without a second question", async t => 
   answer("Keep editing");
   assert.equal(name(), "one.mp4");
   assert.ok(container.querySelector(".ev"));
+  const firstEditor = container.querySelector(".ev");
   drawer.acceptFiles([clip("two.mp4")], { via: "drop" });
   answer("Discard edits");
   assert.equal(name(), "two.mp4");
   assert.equal(dialog(), null);
-  await until(() => container.querySelector(".ev") && !container.querySelector(".output").inert);
+  await until(() => {
+    const next = container.querySelector(".ev");
+    return next && next !== firstEditor && !container.querySelector(".output").inert;
+  });
+  assert.equal(name(), "two.mp4");
 });
 
 test("a failed replacement after Discard edits keeps the previous video, unsaved edits and exportability", async t => {
