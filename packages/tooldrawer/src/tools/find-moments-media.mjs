@@ -470,11 +470,12 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
   const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp.mp4`);
-  const offset = Math.round((startSec - seek) * 1e6);
-  const duration = Math.round((endSec - startSec) * 1e6);
-  // Rebase the held first picture to zero and retain all later presentation
-  // times. Without B-frame reordering each packet lasts until the next PTS,
-  // with the last picture held only until the requested end.
+  const start = Math.round(startSec * 1e6);
+  const end = Math.round(endSec * 1e6);
+  const duration = end - start;
+  // Trim on the source clock before subtracting the start. Rebasing at the
+  // rounded seek can otherwise pull the excluded end frame into the clip.
+  // Hold the first picture from zero and the last until the requested end.
   const args = [
     "-v",
     "error",
@@ -484,6 +485,8 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     "empty_output_stream",
     "-ss",
     String(seek),
+    "-copyts",
+    "-start_at_zero",
     "-i",
     inputPath,
     "-map",
@@ -491,7 +494,7 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     "-map",
     "0:a?",
     "-vf",
-    `settb=AVTB,setpts='if(eq(N,0),0,PTS-${offset})',trim=end_pts=${duration}`,
+    `settb=1/1000000000,trim=end_pts=${end * 1000},settb=AVTB,setpts='if(eq(N,0),0,PTS-${start})'`,
     "-fps_mode",
     "passthrough",
     "-enc_time_base:v",
@@ -513,7 +516,7 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     "-b:a",
     "128k",
     "-af",
-    `atrim=start=${offset}us:duration=${duration}us,asetpts=PTS-${offset}/1000000/TB,aresample=async=1:first_pts=0`,
+    `atrim=start=${start}us:end=${end}us,asetpts=PTS-${start}/1000000/TB,aresample=async=1:first_pts=0`,
     "-movflags",
     "+faststart",
     tmp,

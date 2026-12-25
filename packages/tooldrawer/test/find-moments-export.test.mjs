@@ -100,6 +100,24 @@ test("cached highlights export the ranked frames, including the last displayed f
     assert.equal(Number(info.streams[0].duration), 2.01);
   });
 
+  await t.test("a fractional first frame never pulls the excluded end frame into the clip", async t => {
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("requires ffprobe for timestamps");
+    const inputPath = join(dir, "film.mp4");
+    execFileSync("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=24:d=1.25",
+      "-c:v", "libx264", "-video_track_timescale", "24000", inputPath,
+    ]);
+    const { exportedClips: [clip] } = await run(0.52, 0.47, { inputPath, durationSec: 1.25, endSec: 0.54 });
+    assert.deepEqual([clip.start, clip.end], [0.06, 1]);
+    const { frames } = JSON.parse(execFileSync("ffprobe", [
+      "-v", "error", "-show_entries", "frame=pts_time,duration_time", "-of", "json", clip.path,
+    ]));
+    // Frame 1 is held at the start. Frame 24 is exactly at the exclusive end.
+    assert.deepEqual(frames.map(f => Math.round(Number(f.pts_time) * 1e6)),
+      Array.from({ length: 23 }, (_, i) => i === 0 ? 0 : Math.round((i + 1) * 1e6 / 24) - 60000));
+    assert.equal(Number(frames.at(-1).duration_time), 0.041667);
+  });
+
   await t.test("a seek within the final frame cannot silently save an empty MP4", async () => {
     const { exportedClips } = await run(3.9, 0, { thumbnails: false });
     assert.ok(pixel(exportedClips[0].path)[2] > 200);
