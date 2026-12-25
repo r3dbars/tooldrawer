@@ -8,7 +8,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { inputError } from "../core/errors.mjs";
-import { assertOutputPathAllowed, ensureReadableFile, hashFile } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, withOutputGroup } from "../core/io.mjs";
 import {
   expandOriginModels,
   fetchOriginModel,
@@ -215,58 +215,54 @@ export async function removeMusic({
     ? await assertOutputPathAllowed(musicTarget, { overwrite, inputPaths: [absInput] })
     : null;
 
-  onProgress({ stage: "decode", message: "Opening 44.1 kHz stereo audio stream", progress: 0 });
-  const audioStream = await stageStep("input_decode", () =>
-    openStereo44kStream(absInput, probeInfo, signal),
-  );
-  signal?.throwIfAborted();
-
-  onProgress({ stage: "model", message: "Loading SCNet music separation model", progress: 0.05 });
-  const { ort, session } = await loadScnetSession({ offline, signal, onProgress });
-  signal?.throwIfAborted();
-
   const sampleRate = SCNET_SAMPLE_RATE;
   const primaryUsesMusic = stem === "music";
   const { segSamples, overlap, stride } = scnetChunkLayout(chunkSec, SCNET_OVERLAP_RATIO, sampleRate);
 
-  const runModelChunk = (specData, dims) =>
-    enqueueInference(async () => {
-      signal?.throwIfAborted();
-      let inputTensor = null;
-      let outputs = null;
-      try {
-        inputTensor = new ort.Tensor("float32", specData, dims);
-        outputs = await session.run({ spec: inputTensor });
-        const outKey = outputs.y ? "y" : Object.keys(outputs)[0];
-        const outTensor = outputs[outKey];
-        return new Float32Array(outTensor.data);
-      } finally {
-        if (outputs && typeof outputs === "object") {
-          for (const t of Object.values(outputs)) {
-            t?.dispose?.();
-          }
-        }
-        inputTensor?.dispose?.();
-      }
-    });
-
   let remuxTmpDir = null;
   let primaryWavWriter = null;
   let musicWavWriter = null;
-  const queue = new StereoSampleQueue(audioStream.blocks);
 
   let totalFrames = 0;
   let mixEnergy = 0;
   let voiceEnergy = 0;
   let voicePeak = 0;
-  let finalPrimaryPath = null;
-  let primaryBytes = 0;
-  let primarySha256 = null;
-  let outSampleRate = sampleRate;
-  let savedMusicPath = null;
-  let musicInfo = null;
+  let saved;
 
+  onProgress({ stage: "decode", message: "Opening 44.1 kHz stereo audio stream", progress: 0 });
+  const audioStream = await stageStep("input_decode", () =>
+    openStereo44kStream(absInput, probeInfo, signal),
+  );
+  const queue = new StereoSampleQueue(audioStream.blocks);
   try {
+    signal?.throwIfAborted();
+
+    onProgress({ stage: "model", message: "Loading SCNet music separation model", progress: 0.05 });
+    signal?.throwIfAborted();
+    const { ort, session } = await loadScnetSession({ offline, signal, onProgress });
+    signal?.throwIfAborted();
+
+    const runModelChunk = (specData, dims) =>
+      enqueueInference(async () => {
+        signal?.throwIfAborted();
+        let inputTensor = null;
+        let outputs = null;
+        try {
+          inputTensor = new ort.Tensor("float32", specData, dims);
+          outputs = await session.run({ spec: inputTensor });
+          const outKey = outputs.y ? "y" : Object.keys(outputs)[0];
+          const outTensor = outputs[outKey];
+          return new Float32Array(outTensor.data);
+        } finally {
+          if (outputs && typeof outputs === "object") {
+            for (const t of Object.values(outputs)) {
+              t?.dispose?.();
+            }
+          }
+          inputTensor?.dispose?.();
+        }
+      });
+
     let remuxTmpWavPath = null;
     if (copyVideo) {
       remuxTmpDir = await mkdtemp(join(tmpdir(), "tooldrawer-remove-music-"));
@@ -399,48 +395,43 @@ export async function removeMusic({
 
     signal?.throwIfAborted();
 
-    if (copyVideo) {
-      await primaryWavWriter.finalize();
-      primaryWavWriter = null;
-      onProgress({ stage: "remux", message: "Copying video stream with separated audio", progress: 0.92 });
-      const remuxed = await stageStep("output", () =>
-        remuxVideoWithAudio({
+    saved = await withOutputGroup({ overwrite, signal }, async stage => {
+      let primary;
+      if (copyVideo) {
+        await primaryWavWriter.finalize();
+        primaryWavWriter = null;
+        onProgress({ stage: "remux", message: "Copying video stream with separated audio", progress: 0.92 });
+        primary = await remuxVideoWithAudio({
           inputVideoPath: absInput,
           audioWavPath: remuxTmpWavPath,
           outputVideoPath: primaryPath,
           audioSampleRate: probeInfo?.audioSampleRate ?? null,
           overwrite,
           signal,
-        }),
-      );
-      finalPrimaryPath = remuxed.path;
-      outSampleRate = remuxed.sampleRate;
-      const hashed = await hashFile(finalPrimaryPath, signal);
-      primaryBytes = hashed.bytes;
-      primarySha256 = hashed.sha256;
-    } else {
-      onProgress({ stage: "encode", message: "Finalizing separated stereo WAV", progress: 0.92 });
-      const fin = await stageStep("output", () => primaryWavWriter.finalize());
-      primaryWavWriter = null;
-      finalPrimaryPath = fin.path;
-      const hashed = await hashFile(finalPrimaryPath, signal);
-      primaryBytes = hashed.bytes;
-      primarySha256 = hashed.sha256;
-    }
+          stage,
+        });
+      } else {
+        onProgress({ stage: "encode", message: "Finalizing separated stereo WAV", progress: 0.92 });
+        primary = await primaryWavWriter.finalize(stage);
+        primaryWavWriter = null;
+      }
 
-    if (musicWavWriter) {
-      onProgress({ stage: "encode", message: "Finalizing music stem WAV", progress: 0.97 });
-      const finMusic = await stageStep("output", () => musicWavWriter.finalize());
-      musicWavWriter = null;
-      savedMusicPath = finMusic.path;
-      const hashedMusic = await hashFile(savedMusicPath, signal);
-      musicInfo = {
-        bytes: hashedMusic.bytes,
-        sha256: hashedMusic.sha256,
-      };
+      let music = null;
+      if (musicWavWriter) {
+        onProgress({ stage: "encode", message: "Finalizing music stem WAV", progress: 0.97 });
+        music = await musicWavWriter.finalize(stage);
+        musicWavWriter = null;
+      }
+      return { primary, music };
+    });
+  } catch (err) {
+    if (err?.code === "ENOSPC" || err?.code === "EDQUOT") {
+      err.hint ??= "Free up disk space or choose another drive, then try again.";
     }
+    throw err;
   } finally {
     await queue.close();
+    await audioStream.close?.();
     if (primaryWavWriter) await primaryWavWriter.abort();
     if (musicWavWriter) await musicWavWriter.abort();
     if (remuxTmpDir) {
@@ -448,6 +439,7 @@ export async function removeMusic({
     }
   }
 
+  const { primary, music } = saved;
   const metrics = finalizeSeparationMetrics({
     totalFrames,
     mixEnergy,
@@ -461,19 +453,19 @@ export async function removeMusic({
   return {
     tool: TOOL_ID,
     inputPath: absInput,
-    path: finalPrimaryPath,
-    outputPath: finalPrimaryPath,
-    musicPath: savedMusicPath,
+    path: primary.path,
+    outputPath: primary.path,
+    musicPath: music?.path ?? null,
     stem,
     videoCopied: copyVideo,
     durationSec: metrics.durationSec,
-    sampleRate: outSampleRate,
+    sampleRate: primary.sampleRate ?? sampleRate,
     channels: 2,
     musicRemovedDb: metrics.musicRemovedDb,
     voiceRatio: metrics.voiceRatio,
     lowVoiceWarning: metrics.lowVoiceWarning,
-    bytes: primaryBytes,
-    sha256: primarySha256,
-    ...(musicInfo ? { musicBytes: musicInfo.bytes, musicSha256: musicInfo.sha256 } : {}),
+    bytes: primary.bytes,
+    sha256: primary.sha256,
+    ...(music ? { musicBytes: music.bytes, musicSha256: music.sha256 } : {}),
   };
 }

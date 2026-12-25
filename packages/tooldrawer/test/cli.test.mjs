@@ -10,6 +10,7 @@ import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { runCli as runHere } from "../src/cli.mjs";
 import { writeMonoWav } from "../src/core/audio.mjs";
 import { CODES } from "../src/core/errors.mjs";
+import { CAPTION_FILES, VIDEO_FILES, VIDEO_MODELS } from "../src/core/video-assets.mjs";
 import { UTILITY_COMMANDS } from "../src/suggest.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
@@ -213,6 +214,27 @@ describe("tooldrawer CLI contract", () => {
     for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]) {
       assert.ok(names.has(expected), `list --json should include "${expected}"`);
     }
+  });
+
+  it("distinguishes the word timing download from ordinary transcription", async () => {
+    const mb = Math.round(CAPTION_FILES.reduce((sum, file) => sum + VIDEO_MODELS[VIDEO_FILES.indexOf(file)].bytes, 0) / 1e6);
+    const list = JSON.parse((await runCli(["list", "--json"])).stdout);
+    const schema = JSON.parse((await runCli(["schema", "transcribe"])).stdout);
+    const help = (await runCli(["transcribe", "--help"])).stdout;
+    for (const text of [list.tools.find(t => t.cliName === "transcribe").approxSize,
+      schema.input.properties.wordTimestamps.description, help]) {
+      assert.ok(text.includes(`${mb} MB`), text);
+      assert.match(text, /30 min/);
+    }
+  });
+
+  it("explains which video exports can use FFmpeg and what a dry run returns", async () => {
+    const captions = (await runCli(["add-captions", "--help"])).stdout;
+    assert.match(captions, /Chrome by default/);
+    assert.match(captions, /--dry-run.*plannedOutput/);
+    assert.match(captions, /--preview-duration.*FFmpeg/);
+    const edit = JSON.parse((await runCli(["schema", "edit-video"])).stdout);
+    assert.match(edit.input.properties.inputPath.description, /FFmpeg.*5 min/);
   });
 
   it("outputs valid JSON schemas for schema and schema speak", async () => {

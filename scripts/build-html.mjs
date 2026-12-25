@@ -794,7 +794,7 @@ async function runBuild({ force = false } = {}) {
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
       ...chatOpts,
       mangle: { nth_identifier: chatIdentifiers, properties: { regex: sdkFields, nth_identifier: chatIdentifiers } },
-    })).code, { minSavings: 1, dataKeys: true, singleQuote: true, shortNames: true });
+    })).code, { minSavings: 4, dataKeys: true, patternKeys: true, singleQuote: true, shortNames: true });
 
     await Promise.all(workerPromises);
 

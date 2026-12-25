@@ -71,11 +71,13 @@ export function compactChat(source, options = {}) {
         (node.init?.type === "FunctionExpression" || node.init?.type === "ArrowFunctionExpression")) {
       names.add(node.id.name);
       return;
-    } else if (options.dataKeys && type === "Property" && parent.type === "ObjectExpression" &&
+    } else if (type === "Property" &&
+        ((options.dataKeys && parent.type === "ObjectExpression") ||
+         (options.patternKeys && parent.type === "ObjectPattern")) &&
         node.kind === "init" && !node.method && !node.shorthand && !node.computed &&
         (node.key.type === "Identifier" || typeof node.key.value === "string")) {
-      // Only plain data keys. Methods, destructuring and the special prototype
-      // setter keep their original semantics and spelling.
+      // In {name: binding}, only the key becomes computed. Keep shorthand
+      // bindings, methods and the special prototype setter as written.
       const value = node.key.name ?? node.key.value;
       if (value.length > 4 && value !== "__proto__") {
         let spans = candidates.get(value);

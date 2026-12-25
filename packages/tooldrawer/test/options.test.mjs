@@ -89,6 +89,25 @@ describe("every option is the same everywhere", () => {
     return { code, out };
   }
 
+  for (const [name, destination] of [
+    ["find-moments", "moments.json"], ["identify-speakers", "turns.txt"], ["remove-music", "voice.wav"],
+  ]) {
+    it(`${name} documents --output and forwards it like --out`, async () => {
+      const path = join(dir, destination);
+      const { out: help } = await cli(name, "--help");
+      const { out: schema } = await cli("schema", name);
+      const flags = name === "identify-speakers" ? ["--format", "text"] : [];
+      await cli(name, file, "--output", path, ...flags);
+      assert.equal(given.outputPath, path);
+      assert.match(help, /--output\b/);
+      assert.match(JSON.parse(schema).input.properties.outputPath.description, /--output\b/);
+      if (flags.length) {
+        assert.equal(given.format, "text");
+        assert.match(help, /--format.*\btext\b/);
+      }
+    });
+  }
+
   for (const { cliName, mcpName, jsonSchema: { input } } of [...LOCAL_TOOLS, BATCH]) {
     const options = Object.entries(input.properties);
     const [needed, words] = NEEDED[cliName] ?? [{ inputPath: file }, [file]];

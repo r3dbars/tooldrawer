@@ -114,7 +114,7 @@ export const LOCAL_TOOLS = Object.freeze([
     mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/transcribe" },
     title: "Speech to Text",
     model: "Moonshine-Tiny (quantized ONNX)",
-    approxSize: "~21 MB gzip (~32 MB decoded)",
+    approxSize: "~21 MB gzip (~32 MB decoded) by default, or ~547 MB for Cohere word timing up to 30 minutes",
     summary: "Turn an English recording into text or timed subtitles locally.",
     inputSummary: "Local audio file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg).",
     outputSummary: "With outputPath, a saved transcript file and a short receipt without its contents. Without outputPath, or with full: true, the transcript text, timed segments and subtitles.",
@@ -128,7 +128,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio file, up to 12 hours long.",
+            description: "Local recording up to 12 hours. WAV works directly. Other audio and video need FFmpeg.",
           },
           outputPath: {
             type: "string",
@@ -145,7 +145,7 @@ export const LOCAL_TOOLS = Object.freeze([
             enum: ["json", "text", "srt", "vtt"],
             description: "Transcript output format. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
           },
-          wordTimestamps: { type: "boolean", default: false, description: "Time individual English words for add-captions (up to 30 minutes)." },
+          wordTimestamps: { type: "boolean", default: false, description: "Time English words for add-captions with Cohere Transcribe 2 Nano (up to 30 minutes, ~547 MB on first use). Save as JSON to keep word timings." },
           cache: { type: "boolean", default: true, description: "Reuse timed words locally. Disable with the CLI flag (CLI: --no-cache)." },
           chunkSec: {
             type: "number",
@@ -326,7 +326,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio file to denoise, up to 12 hours long.",
+            description: "Local audio or video up to 12 hours. WAV works directly. Other formats need FFmpeg.",
           },
           outputPath: {
             type: "string",
@@ -360,7 +360,7 @@ export const LOCAL_TOOLS = Object.freeze([
           offline: {
             type: "boolean",
             default: false,
-            description: "Accepted like the other tools. Changes nothing, because this tool never downloads.",
+            description: "Skip optional diagnostics. The bundled runtime needs no model download.",
           },
           full: FULL,
         },
@@ -452,7 +452,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local English video, up to 30 minutes long.",
+            description: "English video up to 30 minutes in Chrome. FFmpeg with ffprobe supports clips up to 5 minutes and 4,096 pixels per side.",
           },
           outputPath: {
             type: "string",
@@ -518,7 +518,7 @@ export const LOCAL_TOOLS = Object.freeze([
       input: {
         type: "object", additionalProperties: false, required: ["inputPath"],
         properties: {
-          inputPath: { type: "string", minLength: 1, description: "Local MP4, MOV or WebM path." },
+          inputPath: { type: "string", minLength: 1, description: "Local MP4, MOV or WebM up to 30 minutes. Chrome by default, with FFmpeg fallback. Previews require FFmpeg and ffprobe." },
           outputPath: { type: "string", minLength: 1, description: "Default path is <name>-captioned.mp4 (CLI: --out)." },
           layoutPath: { type: "string", minLength: 1, description: "Full Reframe Video JSON or array of timed layouts (CLI: --layout-file)." },
           previewStart: { type: "number", minimum: 0, maximum: 1800, description: "Preview start in seconds, with previewDuration." },
@@ -530,9 +530,9 @@ export const LOCAL_TOOLS = Object.freeze([
           safeMargin: { type: "number", minimum: 0, maximum: 0.4, description: "Horizontal inset on each side as a fraction of width." },
           textColor: { type: "string", pattern: "^#[a-fA-F0-9]{6}$", description: "Plain word color as hex, for example #FFFFFF." },
           highlightColor: { type: "string", pattern: "^#[a-fA-F0-9]{6}$", description: "Accent hex color such as #FFD700. Overrides color." },
-          position: { type: "string", enum: ["auto", "top", "center", "bottom"], default: "auto", description: "Default auto uses supplied scenes or looks for stacked panels in portrait video with FFmpeg." },
+          position: { type: "string", enum: ["auto", "top", "center", "bottom"], default: "auto", description: "Auto uses supplied scenes or looks for stacked panels in portrait video." },
           cache: { type: "boolean", default: true, description: "Reuse timed words locally. Disable with the CLI flag (CLI: --no-cache)." },
-          wordsPath: { type: "string", minLength: 1, description: "Timed JSON, SRT or VTT from the same timeline (CLI: --transcript)." },
+          wordsPath: { type: "string", minLength: 1, description: "Timed JSON, SRT or VTT from the same timeline (CLI: --transcript or --words). Subtitle cue timings are used to estimate word times." },
           style: { type: "string", enum: ["highlight", "karaoke", "classic", "stack", "editorial", "solo"], default: "highlight", description: "Caption appearance (CLI: --style)." },
           color: { type: "string", enum: ["gold", "mint", "pink", "sky", "white"], default: "gold", description: "Accent color (CLI: --color)." },
           overwrite: { type: "boolean", default: false, description: "Allow replacing an existing output file (CLI: --overwrite)." },
@@ -542,6 +542,7 @@ export const LOCAL_TOOLS = Object.freeze([
       },
       output: {
         type: "object",
+        description: "Receipt for a rendered MP4. The CLI-only --dry-run returns a plan with plannedOutput and needsRecognition instead of a saved file.",
         properties: {
           tool: { type: "string", const: "add-captions" },
           inputPath: { type: "string" }, path: { type: "string" }, outputPath: OUTPUT_PATH,
@@ -589,7 +590,7 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             enum: ["auto", "split", "fit"],
             default: "auto",
-            description: "auto follows the speaker. split stacks two people. fit keeps the whole picture over a blurred copy and needs no models.",
+            description: "auto follows the speaker. split stacks two people. fit keeps the whole picture over a blurred copy. Overrides that track people can still require models.",
           },
           size: {
             type: "number",

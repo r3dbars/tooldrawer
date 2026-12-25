@@ -290,3 +290,49 @@ test("native captions retain slow pictures through the end of the last frame", a
     }
   });
 });
+
+test("native caption previews keep the picture and subtitles after sound ends", async t => {
+  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  const dir = await scratch(t);
+  const input = join(dir, "tail.mp4"), transcript = join(dir, "tail.srt");
+  // Sound ends at 1 s. The picture changes from black to gray at 2 s.
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+    "color=black:s=320x180:r=2:d=3,drawbox=color=gray:t=fill:enable='gte(t,2)'",
+    "-t", "1", "-i", fileURLToPath(new URL("../../../public/examples/jfk.wav", import.meta.url)),
+    "-c:v", "libx264", "-c:a", "aac", input]);
+  await writeFile(transcript, "1\n00:00:02,000 --> 00:00:02,400\nEnd\n");
+  const preview = async (start, duration, source = input) => {
+    const output = join(dir, start + ".mp4");
+    await run(process.execPath, [bin, "add-captions", source, "--offline", "--transcript", transcript,
+      "--preview-start", String(start), "--preview-duration", String(duration), "--style", "classic", "-o", output],
+      { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } });
+    return output;
+  };
+  const path = await preview(1.75, 0.6);
+  assert.deepEqual(await pictureTimes(path), { times: [0, 0.25], end: 0.6 });
+  const decode = async clip => (await run("ffmpeg", ["-v", "error", "-i", clip,
+    "-fps_mode", "passthrough", "-pix_fmt", "gray", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
+  const frames = await decode(path);
+  const size = 320 * 180;
+  assert.equal(frames.length, 2 * size);
+  assert.ok(frames.subarray(0, size).every(v => v < 40), "hold the picture visible at 1.75 s");
+  assert.ok(frames[size] > 100 && frames.subarray(size).some(v => v > 200), "subtitle over gray at 2 s");
+  assert.deepEqual(await pictureTimes(await preview(2.8, 1)), { times: [0], end: 0.2 });
+  assert.deepEqual(await pictureTimes(await preview(1, 0.1)), { times: [0], end: 0.1 });
+  // Both pictures fall in the last cue's 160 ms hold, within one caption tick.
+  const brief = await decode(await preview(2.494, 0.012));
+  assert.equal(brief.length, 2 * size);
+  for (const frame of [brief.subarray(0, size), brief.subarray(size)]) {
+    assert.ok(frame.some(v => v > 200), "keep the final cue through the last picture");
+  }
+
+  // Matroska often has no stream duration. Keep sound when the cut straddles
+  // its end, and allow a silent clip only when the sound is over.
+  const mkv = join(dir, "tail.mkv");
+  await run("ffmpeg", ["-v", "error", "-i", input, "-c", "copy", mkv]);
+  const audio = async path => (await run("ffprobe", ["-v", "error", "-select_streams", "a:0",
+    "-show_entries", "stream=codec_name", "-of", "csv=p=0", path])).stdout.trim();
+  assert.equal(await audio(path), "");
+  assert.equal(await audio(await preview(0.5, 1, mkv)), "aac");
+  assert.equal(await audio(await preview(1.5, 0.5, mkv)), "");
+});

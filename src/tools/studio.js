@@ -529,6 +529,8 @@ export function mountDrawer(tool, options) {
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
     } finally {
+      // A job context can outlive its result. Drop the closure over the preview nodes.
+      presentResult = undefined;
       if (replacingJob === local) replacingJob = null;
       if (job === local) {
         job = null;
