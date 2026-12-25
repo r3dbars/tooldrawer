@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { INSTALL_CLIENTS, install } from "../src/install.mjs";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { MAX_DIRECT_LOCAL_TOOLS } from "../src/mcp-discovery.mjs";
 import { LOCAL_MCP_COMMAND, LOCAL_STDIO } from "../src/shared/connectors.js";
 import { clientSetup } from "../src/shared/client-setup.js";
 
@@ -83,7 +84,8 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     const ran = await calls();
     for (const id of ["claude-code", "codex", "gemini"]) assert.ok(ran.includes(clientSetup(id).local.command), id);
     assert.deepEqual((await readJson(cursorFile)).mcpServers, { [NAME]: ENTRY });
-    assert.deepEqual(result.check.tools, [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]);
+    assert.deepEqual(result.check.tools, LOCAL_TOOLS.length > MAX_DIRECT_LOCAL_TOOLS
+      ? ["run_batch", "find_tool", "run_tool"] : [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]);
     assert.match(result.next, /voiceover/);
   });
 

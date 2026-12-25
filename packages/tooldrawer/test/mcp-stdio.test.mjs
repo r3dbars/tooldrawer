@@ -179,6 +179,8 @@ describe("tooldrawer stdio MCP server", () => {
       ...getDefaultEnvironment(),
       TD_SPEECH_DIR: tmpDir,
       TOOLDRAWER_DIAGNOSTICS: "0",
+      // List every tool here however many there are. mcp-discovery.test.mjs covers the short list.
+      TOOLDRAWER_MCP_MODE: "direct",
     };
     for (const key of ["TOOLDRAWER_CACHE_DIR", "XDG_CACHE_HOME", "QA_MODEL_DIR"]) {
       if (process.env[key]) childEnv[key] = process.env[key];

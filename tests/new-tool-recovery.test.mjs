@@ -223,35 +223,48 @@ test("scaffold.mjs preflights writability and rolls back atomically on read-only
 
 test("two scaffolded tools come off in either order and leave every file as it was", (t) => {
   const root = makeRepoCopy(t, "sc-two-");
+  for (const rel of ["scripts/edit-video-runtime.mjs", "src/tools/model-storage.js"]) cpSync(join(REPO, rel), join(root, rel));
   const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
   const tree = () => Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => join(e.parentPath, e.name)).sort()
     .map((full) => [full.slice(root.length + 1), readFileSync(full, "utf8")]));
+  const changed = (before) => {
+    const now = tree();
+    return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((file) => before[file] !== now[file]);
+  };
   const tools = {
     "tag-note": ["Tag Note", "Tag a note and save JSON labels.", "text", "txt", "json"],
     "tint-photo": ["Tint Photo", "Tint a photo and save a PNG copy.", "image", "png", "png"],
   };
   const add = (id) => {
-    const { intake, checks } = writeQualificationEvidence(makeExtDir(t, "sc-two-ev-"), id);
-    const r = runNode(scaffold, [intake, id, ...tools[id], "--apply", "--evidence", checks], { cwd: root });
+    const ext = makeExtDir(t, "sc-two-ev-");
+    const model = "example/" + id;
+    const { intake, checks } = writeQualificationEvidence(ext, id, model);
+    const pins = join(ext, "pins.json");
+    const packed = runNode(join(root, "scripts/add-model.mjs"), [model, "--revision", "a".repeat(40), "--files", "model.onnx",
+      "--from", ext, "--manifest", pins, "--out", join(ext, "packed")], { cwd: root });
+    assert.equal(packed.status, 0, packed.out);
+    const r = runNode(scaffold, [intake, id, ...tools[id], "--origins", pins, "--apply", "--evidence", checks], { cwd: root });
     assert.equal(r.status, 0, r.out);
   };
   const remove = (id) => {
     const r = runNode(scaffold, ["--remove", id], { cwd: root });
     assert.equal(r.status, 0, r.out);
   };
+  // This copy leaves out some model pins, so list the labels of the ones it has.
+  assert.equal(runNode(join(root, "scripts/model-labels.mjs"), [], { cwd: root }).status, 0);
   const clean = tree();
   add("tag-note");
   const first = tree();
   assert.ok(Object.keys(clean).filter((file) => clean[file] !== first[file]).length > 30, "the scaffold edits its lists");
   add("tint-photo");
   remove("tint-photo");
-  assert.deepEqual(tree(), first);
+  assert.deepEqual(changed(first), []);
   add("tint-photo");
   remove("tag-note");
   remove("tint-photo");
-  assert.deepEqual(tree(), clean);
+  assert.deepEqual(changed(clean), []);
 });
 
 test("scaffold.mjs checks target checkout (cwd) instead of script checkout and blocks duplicates", (t) => {

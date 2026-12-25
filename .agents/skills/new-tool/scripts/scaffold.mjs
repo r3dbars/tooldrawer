@@ -419,6 +419,8 @@ function removeScaffold(cwd, id, { dry, force }) {
     }
     const joined = after ? anchor + code : code + anchor;
     if (times > 1 && count(src, joined) === times) edited.set(full, src.replaceAll(joined, () => anchor));
+    // A tool added later sits between these rows and their anchor.
+    else if (times > 1 && count(src, code) === times) edited.set(full, src.replaceAll(code, () => ""));
     else if (count(src, joined) === 1) edited.set(full, src.replace(joined, () => anchor));
     else if (count(src, code) === 1) edited.set(full, src.replace(code, () => ""));
     else if (!src.includes(code)) {
