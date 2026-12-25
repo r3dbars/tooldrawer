@@ -84,7 +84,7 @@ export function mountCards(root, mascot, sound) {
     // One of his own pixels, in cells, and the way from a spot in his picture to one in the big picture.
     const px = h.width / 240 / c, hx = (h.left - box.left) / c, hy = (h.top - box.top) / c, stand = { x: hx + 118 * px, y: hy + 139 * px, s: 13 * px, box: [hx, hy, hx + 240 * px, hy + 222 * px] };
     drawScene(paper, drawn, { s: states[drawn], t, dt, him: stand, p: clamp(f - drawn), hit, at, held, tap, say: (name, o) => sound.ui(name, o), area: [left, top, right - left, Math.max(20, floor - top)] });
-    paper.fade(top * .8, floor, paper.h * (drawn === 2 ? .02 : .1)); paper.clearing((h.left - box.left + h.width * .46) / c, (h.top - box.top + h.height * .36) / c, h.width * .36 / c); paper.show(smooth(level) * light);
+    paper.fade(top * .8, floor, paper.h * (drawn === 1 || drawn === 2 ? .015 : .1)); paper.clearing((h.left - box.left + h.width * .46) / c, (h.top - box.top + h.height * .36) / c, h.width * .36 / c); paper.show(smooth(level) * light);
     const b = drawn === now && paper.button; go.classList.toggle('off', !b || level < .9); if (b) label(go, b, c);
     const over = !held && at && under(at); frame.style.cursor = held?.id >= 0 && paper.drags ? 'grabbing' : over ? paper.drags ? 'grab' : 'pointer' : '';
     // He does what the picture asks of him, and only while it is on.
