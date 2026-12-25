@@ -121,7 +121,7 @@ export function installHostDownloads(app) {
       // A user may leave the chat without ever dismissing this message.
       closeAction = null;
       finish(action);
-      actions.replaceChildren(close);
+      // Close is already the only action. Detaching it here loses keyboard focus.
       close.textContent = "Close";
       message.textContent = reason + " ";
       offerLocal();

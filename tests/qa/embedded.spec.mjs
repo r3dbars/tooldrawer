@@ -8,7 +8,7 @@ import { devices } from "@playwright/test";
 import { canvasLook, checkReframed, chooseRight, reframeReady, savedVideo, who, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
 import { routeVideoRuntime } from "./helpers/video.mjs";
 import { standInSpeech } from "./helpers/video-stand-in.mjs";
-import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
+import { test, expect, expectFocusRing, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
@@ -86,7 +86,8 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
         hostCapabilities: window.hostAbilities || (host === "File links" ? { openLinks: {}, downloadFile: {} } :
           ["Grok Bot", "Links only"].includes(host) ? { openLinks: {} } :
           { updateModelContext: { structuredContent: {} }, downloadFile: {} }), hostContext: {},
-      } : method === "ui/open-link" && window.refuseLinks ? { isError: true } : {};
+      } : (method === "ui/open-link" && window.refuseLinks) ||
+          (method === "ui/download-file" && window.refuseDownload) ? { isError: true } : {};
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     });
     frame.srcdoc = html;
@@ -801,6 +802,66 @@ test("Restricted @mcp @transcribe @connectors WebAssembly blocked by chat offers
   expect(await panel.evaluate(() => window.intake)).toEqual([]);
   expect(requests).toEqual([]);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@clean-audio @keyboard @mcp Retry, Escape and a refused save keep the cleaned recording accessible", async ({ page, request }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await connect(page, request, true);
+  await callTool(page, request, "clean_audio");
+  const app = page.frameLocator("iframe");
+  const panel = app.locator('main[data-panel="clean-audio"]');
+  const play = panel.getByRole("button", { name: "Play", exact: true });
+  const save = panel.getByRole("button", { name: "Save clean WAV" });
+  const dialog = app.getByRole("dialog", { name: "Save file" });
+  const close = dialog.getByRole("button", { name: "Close" });
+  const confirm = dialog.getByRole("button", { name: "Save via chat app" });
+  const press = key => page.keyboard.press(key);
+  const openSave = async () => {
+    await expectFocusRing(save);
+    await press("Enter");
+    await expectFocusRing(close);
+    await press("Tab");
+    await expectFocusRing(confirm);
+  };
+
+  // The first request fails. Retry reads the same local example through connect().
+  await page.route("**/examples/street.m4a", route => route.fulfill({
+    status: 503, headers: { "access-control-allow-origin": "*" },
+  }), { times: 1 });
+  await panel.getByRole("button", { name: "Try a sample" }).press("Enter");
+  await expectFocusRing(panel.getByRole("button", { name: "Retry" }));
+  await press("Enter");
+  await expect(play).toBeFocused({ timeout: 30_000 });
+  await press("Tab");
+  await openSave();
+  await press("Shift+Tab");
+  await expectFocusRing(close);
+  await press("Escape");
+  await expect(dialog).toBeHidden();
+  await expectFocusRing(save);
+  expect(await page.evaluate(() => window.saves.length)).toBe(0);
+
+  await page.evaluate(() => { window.refuseDownload = true; });
+  await openSave();
+  await press("Enter");
+  await expect(dialog).toContainText("Download did not finish");
+  await expectFocusRing(close);
+  await press("Enter");
+  await expect(dialog).toBeHidden();
+  await expectFocusRing(save);
+  await press("Shift+Tab");
+  await expect(play).toBeFocused();
+  await press("Tab");
+
+  await page.evaluate(() => { window.refuseDownload = false; });
+  await openSave();
+  await press("Enter");
+  await expect(dialog).toBeHidden();
+  await expectFocusRing(save);
+  const files = await page.evaluate(() => window.saves.map(f => f.blob));
+  expect(files).toHaveLength(2);
+  expect(files[1] === files[0]).toBe(true);
+  expect(wav(Buffer.from(files[1], "base64"))).toBeGreaterThan(1);
 });
 
 // No model runs in these. They check what the card promises before a download.

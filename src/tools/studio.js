@@ -366,7 +366,7 @@ export function mountDrawer(tool, options) {
     // whether to save it. The host may confirm or decline later.
     const stepComplete = () => finish("step_complete", { warm: ctx.warm });
     const meter = typeof __SITE_BUILD__ !== "undefined" ? processingMeter(notice, tool.id) : null;
-    let done = false, presentResult;
+    let presentResult;
     signal.onabort = () => {
       brief = clearTimeout(brief);
       meter?.reset();
@@ -478,7 +478,6 @@ export function mountDrawer(tool, options) {
       retry.onclick = null;
       notice.textContent = "";
       stepComplete();
-      done = true;
       options.onResult?.();
       options.onCacheChanged?.();
     } catch (e) {
@@ -534,12 +533,14 @@ export function mountDrawer(tool, options) {
       if (job === local) {
         job = null;
         view();
-        // The pressed start button is gone and the result is no longer inert.
-        // Put keyboard focus on the result a tool marks, not the page body.
+        // The pressed button may have disappeared. Offer Retry on failure,
+        // or return to the result (including after a failed export).
         // A background frame also reports body as active. Focusing its result
         // would pull the visitor back to a panel they already scrolled past.
-        if (done && !container.hidden && document.hasFocus() && document.activeElement === document.body)
-          resultFocus()?.focus({preventScroll:true});
+        if (!container.hidden && document.hasFocus() && document.activeElement === document.body) {
+          if (!retry.hidden) retry.focus();
+          else resultFocus()?.focus({preventScroll:true});
+        }
       }
     }
   }
