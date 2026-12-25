@@ -98,10 +98,11 @@ test("@cutout @error a damaged saved model is replaced without the person notici
   }
 });
 
+const RUNTIME = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.wasm";
 // The library also saves the runtime it runs on, and never checks that copy either.
 for (const [name, url] of [
   ["model", LIBRARY + "moonshine-tiny-ONNX/resolve/main/onnx/encoder_model_quantized.onnx"],
-  ["runtime", "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.wasm"],
+  ["runtime", RUNTIME],
 ]) test(`@transcribe @error a damaged saved ${name} is dropped, so trying again works`, async ({ page }) => {
   const bucket = "transformers-cache";
   await page.goto("/health");
@@ -110,6 +111,9 @@ for (const [name, url] of [
   const speech = { name: "sample.wav", mimeType: "audio/wav", buffer: await readFile("public/examples/jfk.wav") };
   await page.locator("#tx-file").setInputFiles(speech);
   await expect(page.locator("#tx-err")).toHaveText("The model download was damaged. Try again. (Code: hash_mismatch)", { timeout: 60_000 });
+  // Only the damaged file went. The real runtime matches its pin and stays.
+  expect(await savedBytes(page, bucket, url)).toBeUndefined();
+  if (url !== RUNTIME) expect(await savedBytes(page, bucket, RUNTIME)).toBeGreaterThan(1e6);
   await page.locator("#tx-file").setInputFiles(speech);
   await expect(page.locator("#tx-output")).toContainText(/ask not what your country can do for you/i, { timeout: 90_000 });
 });

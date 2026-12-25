@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { cachedModel, dropDamaged } from "../src/tools/cached-model.js";
 const modelBytes = (url, sha, size, signal, note) => cachedModel(url, "sha256-" + Buffer.from(sha, "hex").toString("base64"), size, signal, async () => {
@@ -153,9 +154,19 @@ test("only a library's damaged files are dropped, and a decoded compact copy cou
   const runtime = host => `https://${host}.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.`;
   const later = runtime("cdn").replace("1.31.0", "1.32.0") + "wasm";
   for (const url of [runtime("cdn") + "wasm", runtime("fastly") + "mjs", later]) saved.set(url, new Response(Uint8Array.of(9)));
+  // Kokoro runs on another runtime, so its failure is never blamed on this one.
+  assert.equal(await drop({ "Kokoro-82M-v1.0-ONNX": { files } }, "Kokoro-82M-v1.0-ONNX"), false);
+  assert.equal(saved.size, 4);
   assert.equal(await drop({ m: { files } }, "m"), true);
   assert.deepEqual([...saved.keys()], [root + "b.onnx", later]);
   assert.equal(await drop({ m: { files } }, "m"), false);
   globalThis.caches.open = async () => { throw new DOMException("Denied", "SecurityError"); };
   assert.equal(await drop({ m: { files } }, "m"), false);
+});
+
+test("the runtime it checks is the one the photo tools name", () => {
+  for (const file of ["cutout-gpu", "upscale-gpu"]) {
+    const name = /const RUNTIME = "([^"]+)"/.exec(readFileSync(new URL(`../src/tools/${file}.js`, import.meta.url), "utf8"))[1];
+    assert.ok(dropDamaged.toString().includes("/npm/" + name + "/dist/"), file);
+  }
 });

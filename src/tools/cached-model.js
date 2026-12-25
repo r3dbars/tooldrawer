@@ -100,7 +100,8 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
 // model failed to start, delete each file that no longer matches its pin, so
 // the next load downloads it. Transformers.js 4.3.2 also saves the ONNX Runtime
 // files it runs on the processor. They are not in the manifest, so their hashes
-// are here. A runtime of another version is left alone. Resolves true when it
+// are here. Kokoro runs on an older library with its own runtime, so its failures
+// say nothing about these. A runtime of another version is left alone. Resolves true when it
 // deleted something. Serialized into the workers: no imports or outside variables.
 export async function dropDamaged(models, name) {
   const { repo, files } = models[name];
@@ -122,7 +123,7 @@ export async function dropDamaged(models, name) {
       await check("https://huggingface.co/" + (repo || "onnx-community/" + name) + "/resolve/main/" + path,
         hit => hit.headers.has("x-tooldrawer-decoded") ? file.compact?.decoded : file.sha256);
     }
-    for (const host of ["cdn", "fastly"]) for (const type in runtime) {
+    if (!name.startsWith("Kokoro")) for (const host of ["cdn", "fastly"]) for (const type in runtime) {
       await check("https://" + host + ".jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded." + type,
         () => runtime[type]);
     }

@@ -129,13 +129,17 @@ Other limits: the engine stops after 60 s without progress and each inference st
 
 ## Without a connection
 
-The website has no service worker, so a page cannot open or reload offline. The browser shows its own error. In a tab that is already open:
+Working in an open tab and opening the site again are different cases.
+
+**A tab that is already open and warm works with no connection at all:**
 
 - A tool that finished one file can do another, and save it.
 - A tool whose download stopped halfway says so. Verified small files stay saved. A large file that stopped starts over on the next try.
 - A damaged saved model needs a connection once, to replace it.
 
-After the browser closes, a saved model still opens with the model and code hosts blocked, as long as the site itself answers.
+**Opening or reloading a page with no connection does not work, for any tool.** The website has no service worker, so the browser shows its own error even when the model is saved. This is true after a reload and after the browser closes.
+
+**Opening it again when only the model and code hosts are blocked works.** The site itself must answer. The saved model is then used without a download.
 
 ## What not to do
 

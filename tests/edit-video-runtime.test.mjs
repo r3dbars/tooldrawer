@@ -59,8 +59,11 @@ test("every video worker names its libraries by version only when its own addres
     const code = (await bundleWorker(fileURLToPath(new URL(`../src/tools/${tool}/worker.js`, import.meta.url)))).toString();
     assert.ok(code.includes(version), tool);
     // No name may be joined to its folder without going through libraryName().
-    for (const [call] of code.matchAll(/import\(\w+\+[^;]{0,60}/g)) assert.match(call, /^import\(\w+\+\w+\(/, tool);
-    assert.doesNotMatch(code, /wasm:\w+\+"/, tool);
+    const calls = [...code.matchAll(/import\(\w+\+[^;]{0,60}/g)];
+    assert.ok(calls.length, tool);
+    for (const [call] of calls) assert.match(call, /^import\(\w+\+\w+\(/, tool);
+    // The .mjs and .wasm names are often put together before they are used.
+    assert.doesNotMatch(code, /(?<![\w(])\w+\+"[^"]*\.(?:mjs|wasm)"/, tool);
   }
   const { libraryName } = await import("../src/tools/video-libraries.js");
   assert.equal(libraryName("a.mjs", "https://example.com/worker.js?v=1"), "a.mjs");
