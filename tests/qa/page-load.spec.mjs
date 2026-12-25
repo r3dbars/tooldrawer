@@ -82,6 +82,45 @@ test("@site @mobile @clean-audio preload stays within the layout shift budget on
   }
 });
 
+test("@site @mobile @upscale delayed model progress stays within the small phone layout shift budget", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await observeShifts(page);
+  // Hold the engine until the measured weights and Cancel have painted together.
+  const engine = Promise.withResolvers();
+  await page.route(/\/ort-wasm-[^/]+\.wasm$/, async route => {
+    await engine.promise;
+    await route.fallback();
+  });
+  try {
+    await page.goto("/upscale");
+    const sample = page.getByRole("button", { name: "Try a sample" });
+    const link = page.getByRole("link", { name: "Real-ESRGAN" });
+    const cancel = page.getByRole("button", { name: "Cancel model download" });
+    await expect(page.locator(".open-download [role=progressbar][aria-valuenow]")).toBeVisible();
+    const box = await sample.boundingBox();
+    expect((await cancel.boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height);
+    // A trial click can scroll the footer and mask its shift when progress disappears.
+    for (const target of [sample, cancel, link, page.locator("#sound")]) {
+      await expect(target).toBeVisible();
+      expect(await target.evaluate(node => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }), target.toString()).toBe(true);
+    }
+    engine.resolve();
+    await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device", { timeout: 30_000 });
+    await expect(page.locator(".open-download")).toBeHidden();
+    await expect(link).toBeVisible();
+    await expect(page.locator(".remove-model")).toBeVisible();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await sample.boundingBox()).toEqual(box);
+    const shifts = await page.evaluate(() => window.shifts);
+    expect(shifts.reduce((sum, [value]) => sum + value, 0), JSON.stringify(shifts)).toBeLessThan(0.05);
+  } finally {
+    engine.resolve();
+  }
+});
+
 test("@site a link that opens another tool does not keep the first page's example", async ({ page }) => {
   for (const [path, tool] of [["/cutout?tab=voice", "voice"], ["/clean-audio?tab=transcribe", "transcribe"]]) {
     await page.goto(path);

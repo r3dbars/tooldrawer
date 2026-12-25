@@ -365,6 +365,11 @@
 .model-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap }
 .model-note a:hover { color: var(--text) }
 .model-note span { display: inline-block; white-space: nowrap }
+/* Ready and the delete button put the upscaler status on a second line
+   on narrow phones. Start it there so it doesn't jump across the panel. */
+@media (max-width: 360px) {
+  .standalone .app:has(main[data-panel=upscale]:not([hidden])) .model-note span { width: 100% }
+}
 .model-note .ready::before {
   content: "";
   display: inline-block;
@@ -504,7 +509,7 @@
 }
 /* Use the space below the sample button for the preload. Keep the model
    link in flow and leave room for both lines of measured progress. */
-.standalone .app:has(main[data-panel=clean-audio]:not([hidden])) .open-download:not([hidden]) {
+.standalone .app:has(main:is([data-panel=clean-audio], [data-panel=upscale]):not([hidden])) .open-download:not([hidden]) {
   margin-top: -14px;
   min-height: 44px;
   & > div { align-self: center }
