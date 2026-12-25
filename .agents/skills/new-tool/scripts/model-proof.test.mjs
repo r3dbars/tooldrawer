@@ -828,7 +828,8 @@ test("B6 & B7: requirements raw-evidence enforcement, edit override FP fix, syml
 
 test("a planted or corrected example cannot be credited as model proof in the passive voice", () => {
   for (const text of ["Seeded error was accepted as evidence of model accuracy.", "The hand-edited CSV counts toward model quality.",
-    "Corrected export presented as inference evidence.", "We used the corrected file as model quality proof."]) assert(hasCorrectionAsModelProofText(text), text);
+    "Corrected export presented as inference evidence.", "We used the corrected file as model quality proof.",
+    "The corrected transcript, not the raw one, was used as model proof.", "The hand-edited file replaced the raw export and was used as model proof."]) assert(hasCorrectionAsModelProofText(text), text);
   for (const text of ["Planted typo, not counted as model quality proof.", "Corrected export used for the save test. Raw output was scored as model evidence.",
     "Corrected export is used for the save test, and the raw file is recorded as model evidence.",
     "Hand-corrected transcript serves as the accuracy benchmark reference.", "Used the model-off file as a baseline."]) assert(!hasCorrectionAsModelProofText(text), text);
@@ -837,10 +838,17 @@ test("a planted or corrected example cannot be credited as model proof in the pa
 test("a result that was hard-coded or planted is not an observation of the tool", () => {
   for (const spelling of ["hardcoded", "hard-coded", "hard coded"]) assert(hasStubInferenceText(`Both exports use a ${spelling} result.`), spelling);
   for (const text of ["The exported result was planted by the test, so 0 dark pixels were present.", "Results on page 3 were hard-coded.",
-    "The test planted the expected output before the export."]) assert(hasMadeUpResultText(text), text);
+    "The test planted the expected output before the export.", "The test wrote the expected answer into the export.", "The hard-coded transcript was saved.",
+    "The transcript was hard-coded.", "The caption file is prefilled by the test.", "Output came from a hard-coded string.", "The exported WAV was planted.",
+    "The saved CSV was fabricated.", "The export contains hard-coded text.", "The expected image was planted as the export.", "Results have simply been faked.",
+    "No model ran, the transcript was hard-coded.", "I did not run the model and the saved CSV was fabricated.", "The transcript was planted in the export by the test."]) assert(hasMadeUpResultText(text), text);
   for (const text of ["The exported result was not planted.", "None of the exported results were planted.", "Found the planted typo in the output.",
     "A planted output error was rejected.", "The baseline output was hard-coded to blank, and the export differs.", "The video has hard-coded subtitles.",
-    "Plants in the output were green.", "The adapter has no hard-coded result."]) assert(!hasMadeUpResultText(text) && !hasStubInferenceText(text), text);
+    "Plants in the output were green.", "The adapter has no hard-coded result.", "The adapter does not return hard-coded outputs.",
+    "The export shows the answers are planted firmly in the page margin.", "Checked that results are not hard-coded.", "I looked for hard-coded results and found none.",
+    "The output differs from the hard-coded baseline result.", "Changing the input changes the result, so the output is not hard-coded.",
+    "The hard-coded output labels in the source image stayed readable.", "The output files are prefilled with the page title from the scan.",
+    "Rejected a fabricated result.", "The fabricated CSV was rejected.", "The transcript was not planted.", "Copied the exported WAV to another folder and played it."]) assert(!hasMadeUpResultText(text) && !hasStubInferenceText(text), text);
 });
 
 test("an observation reworded with small words is still a copy", (t) => {
@@ -850,5 +858,10 @@ test("an observation reworded with small words is still a copy", (t) => {
   const brief = { original: "Clean my scans.", requirements: names.map((instruction) => ({ instruction, check: `Reopen for ${instruction}`, mandatory: true })) };
   const statuses = (...texts) => assess(brief, texts.map((observation, i) => ({ instruction: names[i], status: "pass", observation, files })), []).rows.map((r) => r.status);
   assert.deepEqual(statuses("Both saved pages show 0 dark pixels.", "The two saved pages show 0 dark pixels."), ["pass", "unverified"]);
-  assert.deepEqual(statuses("Page 3 matches the scan.", "Page 4 matches the scan."), ["pass", "pass"]);
+  assert.deepEqual(statuses("Page 1 is before page 2.", "Page 1 was before page 2."), ["pass", "unverified"]);
+  for (const pair of [["Page 3 matches the scan.", "Page 4 matches the scan."], ["Gap is -3 dB.", "Gap is 3 dB."], ["Gap is \u22123 dB.", "Gap is 3 dB."],
+    ["Level is 1.5.", "Level is 1 5."], ["Text is in the box.", "Text is on the box."], ["Each page has two columns.", "Page has columns."],
+    ["Three rows are blank.", "Four rows are blank."], ["Error is < 2%.", "Error is > 2%."], ["All pages kept.", "Pages kept."]]) {
+    assert.deepEqual(statuses(...pair), ["pass", "pass"], pair.join(" | "));
+  }
 });

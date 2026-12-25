@@ -24,10 +24,14 @@ const EDIT_REQUIREMENT_RE =
 const FINDING_BAD_VALUE_RE =
   /\b(?:script(?:ed)?|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|hard[-_ ]?coded|fabricated|playwright|puppeteer)\b/i;
 
-// Rewording only the small words does not make a second observation. Digits and order count.
+// Two observations are the same when only articles, tense or the way a number is written
+// differ. Signs, decimals, units, comparisons and every other word keep them apart.
+const SAME_WORD = new Map(Object.entries({ was: "is", were: "is", are: "is", had: "has", have: "has", both: "2",
+  zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10" }));
 const observationKey = (s) =>
-  (normalize(s).match(/[\p{L}\p{N}]+/gu) ?? [])
-    .filter((word) => !/^(?:an?|the|both|two|each|all|every|in|on|of|and|has|have|had|is|are|was|were|there|that|this|these|those)$/.test(word))
+  (normalize(s).normalize("NFKC").replace(/[\u2212\u2013](?=\d)/g, "-").match(/(?<![\p{L}\p{N}])[-+]\d+(?:[.,:/]\d+)*|\d+(?:[.,:/]\d+)*|[\p{L}]+(?:['’]\p{L}+)?|[%°$€£<>=≤≥≠±×~]/gu) ?? [])
+    .filter((word) => !/^(?:an?|the)$/.test(word))
+    .map((word) => SAME_WORD.get(word) ?? word)
     .join(" ");
 
 function canonPath(p) {

@@ -70,6 +70,7 @@ function matchesUnnegated(text, regex, { allowBaselineComparison = false } = {})
     const shortClause = prefix.split(/[.!?\n;:,]/).at(-1) ?? "";
     const wideClause = prefix.split(/[.!?\n;]/).at(-1) ?? "";
     if (DIRECT_NEGATION_RE.test(shortClause) || REPLACED_STUB_PREFIX_RE.test(shortClause)) continue;
+    if (/^hard[-\s]?coded/i.test(m[0]) && isDisclaimed(str, start, start + m[0].length)) continue;
     if (allowBaselineComparison && /\b(?:rule[- ]based|without\s+(?:loading|running))\b/i.test(m[0])) {
       const after = str.slice(start + m[0].length, start + m[0].length + 28);
       if (BASELINE_COMPARE_PREFIX_RE.test(wideClause) || /^\s+baseline\b/i.test(after)) continue;
@@ -87,23 +88,38 @@ export function hasScriptedCorrectionText(text) {
   return matchesUnnegated(text, SCRIPTED_CORRECTION_TEXT_RE);
 }
 
-const RESULT_NOUN = "(?:results?|outputs?|exports?|predictions?|answers?|responses?|(?:exported|saved|output)\\s+(?:files?|pages?|images?|values?))";
-const MADE_UP = "(?:hard[-\\s]?coded|planted|faked|fabricated|canned|pre-?filled)";
-// "The exported result was planted by the test." A planted mistake is a different, allowed thing.
-const MADE_UP_RESULT_RE = new RegExp(
-  `\\b${RESULT_NOUN}(?:\\s+(?:in|on|for|from)\\s+(?:[\\w-]+\\s+){1,4}?|\\s+)(?:was|were|is|are|had\\s+been|has\\s+been|have\\s+been)\\s+(?:(?:simply|just|actually|\\w+ly)\\s+)?${MADE_UP}\\b`
-  + `|\\b(?:planted|faked|fabricated)\\s+(?:(?:the|an?|both|each|every|all)\\s+)?(?:(?:expected|exported|saved|correct|final)\\s+)?${RESULT_NOUN}\\b(?!\\s+(?:errors?|mistakes?|typos?|defects?))`, "gi");
+const FILE_KIND = "(?:wav|mp3|mp4|csv|png|jpe?g|webp|pdf|json|srt|vtt|txt|audio|video|image|caption|subtitle|transcript|text)";
+const RESULT_NOUN = `(?:results?|outputs?|exports?|predictions?|answers?|responses?|transcripts?|transcriptions?|captions?|subtitles?|recordings?|(?:${FILE_KIND}|exported|saved|output)\\s+(?:files?|pages?|images?|values?|rows?|tracks?|clips?)|(?:exported|saved|expected|output)\\s+${FILE_KIND}|wav|csv|srt|vtt)`;
+const HARD_CODED = "hard[-\\s]?coded";
+const BE = "(?:was|were|is|are|(?:has|have|had)\\s+(?:\\w+ly\\s+)?been)\\s+(?:(?:just|\\w+ly)\\s+)?";
+const TESTER = "(?:tests?|scripts?|harness|fixtures?|specs?|we|i|agent)";
+const MADE_UP_PATTERNS = [
+  // "The exported WAV was planted." Placed in, on or with something describes a page instead.
+  `\\b${RESULT_NOUN}\\s+(?:(?:in|on|for|from)\\s+(?:[\\w-]+\\s+){1,4}?)?${BE}(?:${HARD_CODED}|faked|fabricated|canned|made\\s+up|(?:planted|pre-?filled)(?!\\s+(?:\\w+ly\\s+)?(?:in|on|with|near|along|between)\\b(?!.*\\bby\\s+(?:the\\s+|a\\s+)?${TESTER}\\b)))\\b`,
+  `\\b(?:planted|faked|fabricated)\\s+(?:(?:the|an?|both|each|every|all)\\s+)?(?:(?:expected|exported|saved|correct|final)\\s+)?${RESULT_NOUN}\\b(?!\\s+(?:errors?|mistakes?|typos?|defects?))`,
+  // Hard-coded captions are burned-in text, a real thing to see in a video.
+  `\\b${HARD_CODED}\\s+(?:[\\w-]+\\s+)?(?:results?|outputs?|exports?|predictions?|answers?|responses?|transcripts?|text|strings?|values?|bytes|data|csv|wav)\\b`,
+  `\\b(?:wrote|writes|put|puts|pasted|pastes|inserted|inserts|injected|injects|copied|copies|placed|places)\\s+(?:the\\s+|an?\\s+)?(?:expected|reference|known|correct)\\s+(?:${RESULT_NOUN}|${FILE_KIND}|bytes|values?|labels?)\\s+(?:in|into|as|over|to)\\b`,
+].map((source) => new RegExp(source, "gi"));
+const DISCLAIMED_BEFORE_RE = /\b(?:no|not|none|never|neither|nor|without|nothing|cannot|unlike|versus|vs|than|baseline|model-off|disabled|(?:look|check|search|scann?|test)(?:ed|ing)?\s+for|reject(?:s|ed|ing)?|refus(?:es|ed)|remov(?:es|ed)|delet(?:es|ed)|replac(?:es|ed)|flag(?:s|ged)?|caught|catch(?:es)?|differ(?:s|ed)?\s+from|compared\s+(?:to|with))\b|n't\b/i;
+const DISCLAIMED_AFTER_RE = /^[^.;!?]{0,40}\b(?:found\s+none|(?:was|were|is|are)\s+(?:rejected|refused|removed|deleted|replaced|flagged|not\s+(?:found|used|present))|in\s+the\s+(?:source|input|original|scan|photo))\b|^\s+(?:baseline|control)\b/i;
+
+/** Whether a sentence part rules the phrase out, rejects it or talks about the input. */
+function isDisclaimed(str, start, end) {
+  const clause = str.slice(0, start).split(/[.!?\n;:,]|\b(?:but|and|so|because|although|though|while)\b/i).at(-1) ?? "";
+  return DISCLAIMED_BEFORE_RE.test(clause) || DISCLAIMED_AFTER_RE.test(str.slice(end));
+}
 
 /** An observation that says the result itself was put there rather than produced. */
 export function hasMadeUpResultText(text) {
   const str = String(text ?? "");
-  return [...str.matchAll(MADE_UP_RESULT_RE)].some((m) => {
-    const clause = str.slice(0, m.index).split(/[.!?\n;:,]|\b(?:but|and|so)\b/i).at(-1) ?? "";
-    return !/\b(?:no|not|none|never|neither|without|nothing|model-off|baseline|disabled)\b|n't\b/i.test(clause);
-  });
+  return MADE_UP_PATTERNS.some((re) => [...str.matchAll(re)].some((m) => !isDisclaimed(str, m.index, m.index + m[0].length)));
 }
 
 export function hasCorrectionAsModelProofText(text) {
+  // Naming the raw file only to say it was set aside does not make the credit honest.
+  text = String(text ?? "").replace(/,?\s*(?:not|instead\s+of|rather\s+than)\s+the\s+raw(?:\s+\w+)?\s*,?/gi, "")
+    .replace(/\s+replaced\s+the\s+raw\s+\w+\s+and\b/gi, "");
   return matchesUnnegated(text, CORRECTION_AS_MODEL_PROOF_RE) || matchesUnnegated(text, CORRECTION_CREDITED_RE);
 }
 
