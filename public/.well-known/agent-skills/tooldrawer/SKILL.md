@@ -28,7 +28,7 @@ Match the request to a supported result. Respect a tool the person has already c
 - When they ask you to do the work, use the connected local tool on the file they chose. Ask for the missing input if needed. Never guess a file path. The eleven local MCP calls are `speak`, `transcribe`, `clean_audio`, `cutout`, `upscale`, `edit_video`, `add_captions`, `reframe_video`, `find_moments`, `identify_speakers` and `remove_music`. `run_batch` handles many files. `reframe_video` and `run_batch` need 0.9.0 or later. Some hosted call names differ.
 - Both servers have calls named `edit_video`, `add_captions` and `reframe_video`. The local ones take `inputPath` and save an MP4: `edit_video` cuts the ums and shortens long pauses, `reframe_video` crops to 9:16 and `add_captions` burns in the words. The hosted ones take no file and open a panel.
 - The local video command cannot cut chosen words or a sentence. For that, open the hosted `edit_video` panel or give them https://tooldrawer.app/edit-video, even if the file is on this computer. Check for `add_captions` in the local tool list first. Older installations including npm 0.9.0 require the hosted panel for captions.
-- When one result feeds the next step, pass on the `path` from the JSON result. Never rebuild it from the input name. See [Combine tools](#combine-tools-and-run-many-files).
+- When one result feeds the next step, pass on the returned `path`. For video highlights, use `exportedClips[].path`. Never rebuild it from the input name. See [Combine tools](#combine-tools-and-run-many-files).
 - Distinguish opening a panel from completing a job. Verify the output before reporting success. If a feature is unavailable or the input exceeds a limit, explain it and suggest a suitable alternative.
 
 Supported jobs
@@ -84,17 +84,27 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 
 ### Long video to vertical clips
 
-To turn a long recording into short vertical clips (development build; pair with `transcribe` when searching by spoken words or jokes, since `find-moments` matches visual CLIP embeddings and audio energy rather than speech text):
+In the development build, `find-moments` uses visuals and audio energy to pick highlights. Use `transcribe` to search for spoken words. Exported filenames include a timestamp, so take each MP4 from `exportedClips[].path`. Stop if there are no exports.
 
-1. Extract top highlight clips first with `--pad 10` to `15` for social-ready clip length:
-   `tooldrawer find-moments ./long.mp4 --highlights --top 5 --pad 12 --export-clips ./clips/ --json`
-2. Optionally separate background music on an exported clip (or run `remove-music` in `batch` with `reframe-video,add-captions`):
-   `tooldrawer remove-music ./clips/moment-01.mp4 -o ./clips/moment-01-voice.mp4 --json`
-3. Optionally label speakers:
-   `tooldrawer identify-speakers ./clips/moment-01-voice.mp4 -o ./clips/moment-01-speakers.json --json`
-4. Reframe to vertical 9:16 and burn captions:
-   `tooldrawer reframe-video ./clips/moment-01-voice.mp4 -o ./clips/moment-01-vertical.mp4 --json`
-   `tooldrawer add-captions ./clips/moment-01-vertical.mp4 -o ./clips/moment-01-final.mp4 --json`
+This Bash example uses `jq` to make captioned 9:16 clips. Uncomment either optional line only if requested. Music removal changes the video input. Speaker labels stay in a separate JSON file.
+
+```bash
+(
+  set -eo pipefail
+  result=$(tooldrawer find-moments ./long.mp4 --highlights --top 5 --pad 12 --export-clips ./clips/ --json)
+  clips=$(jq -er '.exportedClips[]?.path' <<< "$result")
+  while IFS= read -r clip; do
+    base=${clip%.mp4}
+    video="$clip"
+    # video=$(tooldrawer remove-music "$clip" -o "$base-voice.mp4" --json | jq -er '.path')
+    # tooldrawer identify-speakers "$video" -o "$base-speakers.json" --json
+    vertical=$(tooldrawer reframe-video "$video" -o "$base-vertical.mp4" --json | jq -er '.path')
+    tooldrawer add-captions "$vertical" -o "$base-final.mp4" --json
+  done <<< "$clips"
+)
+```
+
+Play each final `path` to check the framing and caption timing.
 
 **Find the next step.** `npx -y tooldrawer list --json` and `npx -y tooldrawer schema cutout` include a `composition` in 0.9.0 or later: the file types a tool `accepts` and `produces`, and a useful `next` tool. It does not check length or size, so read the tool's limits too. If `composition` is missing, these pairs work: `edit-video` then `transcribe`, `clean-audio` then `transcribe`, `cutout` then `upscale` for small images.
 
