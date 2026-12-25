@@ -72,19 +72,55 @@ export function openLoads(events) {
   return [...seen].filter(id => !ended.has(id));
 }
 
+// Coverage captures one page. Batches may arrive out of order, so join by
+// attempt and use the page sequence, not arrival time. Model preload and the
+// device snapshot belong to the page and need no run ID.
+function runEvidence(events, id, surface, qaRun) {
+  const mine = events.filter(e => e.tool === id);
+  const starts = mine.filter(e => e.event === "run_started" && UUID.test(e.run ?? ""));
+  const first = starts[0];
+  const samePage = e => !first || (UUID.test(first.view_id) && e.view_id === first.view_id && e.visit === first.visit &&
+    e.surface === (surface ?? first.surface) && e.qa_run === first.qa_run && (!qaRun || !e.qa_run || e.qa_run === qaRun));
+  const byRun = new Map(starts.filter(samePage).map(s => [s.run, s]));
+  const afterStart = e => {
+    const start = byRun.get(e.run);
+    return samePage(e) && Number.isInteger(start?.seq) && Number.isInteger(e.seq) && e.seq > start.seq;
+  };
+  const ends = mine.filter(e => e.event === "run_finished" && afterStart(e));
+  const outcomes = new Map();
+  for (const e of ends) {
+    if (!outcomes.has(e.run)) outcomes.set(e.run, new Set());
+    outcomes.get(e.run).add(e.action);
+  }
+  const unpaired = starts.filter(s => !samePage(s) || !outcomes.has(s.run));
+  const conflicts = ends.filter(e => outcomes.get(e.run).size > 1);
+  // One successful input can have several later steps. Playback can also
+  // begin after the run ends. Neither requires a value for every step.
+  const values = mine.filter(e => e.event === "ttfv");
+  const goodValue = values.some(e => {
+    if (!Number.isInteger(e.ttfv_ms) || e.ttfv_stage !== e.action || !e.input_kind) return false;
+    // Keep missing starts and endings as their own gaps.
+    if (starts.length && !afterStart(e)) return false;
+    return !ends.length || SUCCESS.some(action => outcomes.get(e.run)?.has(action));
+  });
+  return { mine, starts, first, samePage, ends, unpaired, conflicts, values, goodValue };
+}
+
 // Has one tool's page sent everything its sample will send? Every run it started has finished,
 // its first value arrived, and every model load it began has ended. A first value can need no
 // model: the Voice example plays a recorded take while the model the panel prepares on open is
 // still loading. Closing the page then would cut that load off before its ready mark.
-export function settledWeb(events, id) {
-  const mine = events.filter(e => e.tool === id);
-  const starts = mine.filter(e => e.event === "run_started");
-  return starts.length > 0 && starts.every(s => mine.some(e => e.event === "run_finished" && e.run === s.run)) &&
-    mine.some(e => e.event === "ttfv") && openLoads(events).length === 0;
+export function settledWeb(events, id, { surface, qaRun } = {}) {
+  const { starts, samePage, unpaired, conflicts, goodValue } = runEvidence(events, id, surface, qaRun);
+  return starts.length > 0 && !unpaired.length && !conflicts.length && goodValue && openLoads(events.filter(samePage)).length === 0;
 }
 
 // Judge every event one website tool page sent. `events` are the raw /api/events items.
-export function judgeWeb(tool, events) {
+export function judgeWeb(tool, events, { qaRun } = {}) {
+  return judgePage(tool, events, "web", qaRun);
+}
+
+function judgePage(tool, events, surface, qaRun) {
   const id = tool.id;
   const items = {}, detail = {};
   const set = (item, verdict, why) => {
@@ -96,31 +132,24 @@ export function judgeWeb(tool, events) {
   //    a basic event with any field outside the contract is invalid, not trimmed.
   const rejected = events.filter(e => !validRawEvent(e));
   set("valid", events.length && !rejected.length ? "ok" : events.length ? "invalid" : "missing", rejected.map(label));
-  const mine = events.filter(e => e.tool === id);
-  set("tool_opened", mine.some(e => e.event === "tool_opened") ? "ok" : "missing");
-  const starts = mine.filter(e => e.event === "run_started" && UUID.test(e.run ?? ""));
-  set("run_started", starts.length ? "ok" : "missing");
+  const { mine, starts, first, samePage, ends, unpaired, conflicts, values, goodValue } = runEvidence(events, id, surface, qaRun);
+  set("tool_opened", mine.some(e => e.event === "tool_opened" && samePage(e)) ? "ok" : "missing");
+  set("run_started", !starts.length ? "missing" : starts.every(samePage) ? "ok" : "invalid");
   // The device snapshot of the first run's visit, queued ahead of that run's start.
-  const first = starts[0], at = first ? events.indexOf(first) : -1;
   const snaps = events.filter(e => e.event === "capability" && e.action === "snapshot");
-  const leads = snaps.some(s => s.visit === first?.visit && events.indexOf(s) < at);
+  const leads = snaps.some(s => samePage(s) && events.indexOf(s) < events.indexOf(first));
   set("capability", !first || !snaps.length ? "missing" : leads ? "ok" : "invalid", leads || !first ? [] : ["capability/snapshot after run_started"]);
-  const runs = new Set(starts.map(e => e.run));
-  const ends = mine.filter(e => e.event === "run_finished" && runs.has(e.run));
-  const unpaired = starts.filter(s => !ends.some(e => e.run === s.run));
   set("run_finished", !starts.length || !ends.length ? "missing" : unpaired.length ? "invalid" : "ok",
     unpaired.map(s => "unfinished/" + s.action));
   const bad = ends.filter(e => !RUN_RESULTS.includes(e.action) || (FAILURE.includes(e.action) && !e.problem));
   const won = ends.some(e => SUCCESS.includes(e.action));
-  set("outcome", !ends.length ? "missing" : bad.length || !won ? "invalid" : "ok",
-    [...bad, ...(won ? [] : ends)].map(label));
-  const values = mine.filter(e => e.event === "ttfv");
-  const goodValue = values.some(e => Number.isInteger(e.ttfv_ms) && e.ttfv_stage === e.action && e.input_kind);
+  set("outcome", !ends.length ? "missing" : conflicts.length || bad.length || !won ? "invalid" : "ok",
+    [...conflicts, ...bad, ...(won ? [] : ends)].map(label));
   set("ttfv", !values.length ? "missing" : goodValue ? "ok" : "invalid", values.map(label));
 
   const model = usesModel(tool);
   // One page runs one tool, so every model load on it served that tool. Each must say so.
-  const loads = events.filter(e => e.event === "model_load");
+  const loads = events.filter(e => e.event === "model_load" && samePage(e));
   for (const item of MODEL_ITEMS) if (!model) items[item] = "exempt";
   if (model) {
     const stages = new Set(loads.map(e => e.action));
@@ -166,9 +195,9 @@ function validRawEvent(e) {
 
 // The shared card can start preparing Voice before the host selects a drawer.
 // Validate the entire envelope, but never count that load toward another tool.
-export function judgeCard(tool, events) {
+export function judgeCard(tool, events, { qaRun } = {}) {
   const scoped = events.filter(e => e.event !== "model_load" || e.tool !== "voice" || tool.id === "voice");
-  const { items, detail } = judgeWeb(tool, scoped);
+  const { items, detail } = judgePage(tool, scoped, "panel", qaRun);
   if (events.some(e => e.surface !== "panel" || !e.basic || !validRawEvent(e))) {
     items.valid = "invalid";
     detail.valid ??= ["panel/envelope"];
