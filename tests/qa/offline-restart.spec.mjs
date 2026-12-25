@@ -2,7 +2,7 @@
 // connection. This is the only browser test with the service worker on: the others turn it off,
 // because page.route() does not see what a page asks through one. So this one sets no routes, and
 // also holds the checks of an ordinary online visit with the worker on.
-import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createReadStream, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { chromium, expect, test } from "@playwright/test";
 import { qaRunUrl } from "../../scripts/loop/qa-run.mjs";
 import { validEvent } from "../../src/worker/event-schema.js";
+import * as current from "../../src/worker/html.generated.js";
+import { secondBuild } from "./helpers/offline-build.mjs";
 import { savedModels } from "./helpers/media-inference.mjs";
 
 // A trace would keep a copy of every model.
@@ -23,6 +25,13 @@ const offlineCopy = page => page.evaluate(async () => {
   }
   return out;
 });
+
+async function clearCache(page) {
+  await page.getByRole("button", { name: "How it works" }).click();
+  await page.locator("#clearCacheBtn").click();
+  await expect.poll(() => page.evaluate(async () => [await caches.keys(), (await navigator.serviceWorker.getRegistrations()).length]),
+    { timeout: 20_000 }).toEqual([[], 0]);
+}
 
 const run = async (page, as) => {
   const panel = page.locator('main[data-panel="find-moments"]'), button = panel.getByRole("button", { name: "Save JSON", exact: true });
@@ -56,17 +65,25 @@ async function setUp({ channel, launchOptions }) {
     return context.pages()[0] ?? context.newPage();
   };
   return {
-    profile, start,
+    start,
+    async restartOffline() {
+      await context.close();
+      context = null;
+      for (const name of ["Cache", "Code Cache"]) rmSync(join(profile, "Default", name), { recursive: true, force: true });
+      const page = await start();
+      await context.setOffline(true);
+      return page;
+    },
     context: () => context,
     // Put the model where a finished download leaves it.
     seed: page => page.evaluate(async ({ from, saved }) => {
       const cache = await caches.open("td-find-moments-v1");
-      for (const [address, path] of saved) await cache.put(address, await fetch(from + path));
+      for (const [address, path] of saved) {
+        const response = await fetch(from + path);
+        if (!response.ok) throw Error("Could not seed the pinned local model");
+        await cache.put(address, response);
+      }
     }, { from: "http://127.0.0.1:" + server.address().port, saved: [...files].map(([address, f]) => [address, "/" + f.pin.sha256]) }),
-    async stop() {
-      await context?.close();
-      context = null;
-    },
     async end() {
       await context?.close();
       server.closeAllConnections();
@@ -76,14 +93,36 @@ async function setUp({ channel, launchOptions }) {
   };
 }
 
-const kept = page => expect.poll(async () => {
-  const c = await offlineCopy(page);
-  return c.finished === 1 && c.urls.some(u => /moments-worker\.js\?v=/.test(u)) && c.urls.some(u => /simd-threaded\.wasm\?v=/.test(u));
-}, { timeout: 60_000 }).toBe(true);
+// The model note and even a successful export can precede registration. The
+// worker finishes the shell before saving code reported by the tool's worker.
+// Check exact versions in their own stores so an older release cannot satisfy us.
+async function kept(page, { APP_BUILD: build, VIDEO_LIBRARIES: libraries, JS_VERSION: js } = current) {
+  await expect.poll(() => page.evaluate(async ({ build, libraries, js }) => {
+    const workers = navigator.serviceWorker, site = await workers.getRegistration("/");
+    if (!workers.controller || site?.active !== workers.controller || site.active.state !== "activated" ||
+        site.installing || site.waiting) return "waiting for control";
+    const names = await caches.keys();
+    for (const name of names.filter(n => n.startsWith("td-offline-shell-"))) {
+      const shell = await caches.open(name), mark = await (await shell.match("/td-offline-complete"))?.json();
+      if (mark?.build !== build || mark.libraries !== libraries) continue;
+      const script = "/tools.js?v=" + js;
+      const html = await (await shell.match("/find-moments"))?.text();
+      if (!html?.includes('src="' + script + '"') || !await shell.match(script)) return "missing page or " + script;
+      const code = "td-offline-code-v1";
+      for (const file of ["moments-worker.js?v=" + build, ...["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs",
+        "ort-wasm-simd-threaded.wasm"].map(path => path + "?v=" + libraries)]) {
+        const hit = await caches.match("/edit-video-runtime/" + file, { cacheName: code });
+        if (!hit?.headers.has("x-td-sha256")) return "missing " + file;
+      }
+      return "ready";
+    }
+    return "missing completed shell " + build;
+  }, { build, libraries, js }), { timeout: 60_000 }).toBe("ready");
+}
 
 test("@find-moments @site a ready tool opens and saves after a browser restart with no connection", async ({ baseURL, channel, launchOptions }) => {
   expect(new URL(baseURL).hostname).toBe("127.0.0.1");
-  const browser = await setUp({ channel, launchOptions }), { profile, start } = browser, url = qaRunUrl(new URL("/find-moments", baseURL));
+  const browser = await setUp({ channel, launchOptions }), { start } = browser, url = qaRunUrl(new URL("/find-moments", baseURL));
   try {
     let page = await start();
     // Looking around keeps nothing.
@@ -98,18 +137,15 @@ test("@find-moments @site a ready tool opens and saves after a browser restart w
     const online = await run(page, "harborprivate");
     expect(online.length).toBeGreaterThan(0);
     await kept(page);
-    const { urls } = await offlineCopy(page);
+    const { urls, finished } = await offlineCopy(page);
+    expect(finished).toBe(1);
     for (const address of urls) {
       expect(address).not.toMatch(/\/api\/|\/examples\/|harborprivate|td_probe|td_qa_run/);
       expect(new URL(address).search).toMatch(/^(?:\?v=[0-9a-f]+)?$/);
     }
 
     // Closed, opened again without a connection and without the browser's own HTTP cache.
-    await browser.stop();
-    for (const name of ["Cache", "Code Cache"]) rmSync(join(profile, "Default", name), { recursive: true, force: true });
-    expect(existsSync(join(profile, "Default", "Service Worker"))).toBe(true);
-    page = await start();
-    await browser.context().setOffline(true);
+    page = await browser.restartOffline();
     const response = await page.goto(url);
     expect(response.fromServiceWorker()).toBe(true);
     expect(await page.evaluate(() => [navigator.onLine, crossOriginIsolated])).toEqual([false, true]);
@@ -118,11 +154,112 @@ test("@find-moments @site a ready tool opens and saves after a browser restart w
     expect(await run(page, "reloaded")).toEqual(online);
 
     // Clear cache removes the pages too.
-    await page.getByRole("button", { name: "How it works" }).click();
-    await page.locator("#clearCacheBtn").click();
-    await expect.poll(() => page.evaluate(async () => [(await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length]), { timeout: 20_000 }).toEqual([0, 0]);
+    await clearCache(page);
   } finally {
     await browser.end();
+  }
+});
+
+// Start each update on a quiet page controlled by the previous worker. A retained
+// shell (especially on rollback) does not mean the new worker has taken control.
+test("@find-moments @site offline restart survives an interrupted update, upgrade, rollback and Clear cache", async ({ baseURL, channel, launchOptions }) => {
+  test.setTimeout(300_000);
+  expect(new URL(baseURL).hostname).toBe("127.0.0.1");
+  const dir = mkdtempSync("dist/offline-build-");
+  const errors = [];
+  let browser, next, release = current, interrupt = false, held;
+  const site = createServer((req, res) => {
+    const url = new URL(req.url, "http://" + req.headers.host);
+    // During install the worker asks for an unmarked page after saving the scripts.
+    if (interrupt && release === next && req.url === "/find-moments") {
+      if (held) return res.destroy();
+      res.writeHead(200, { "content-type": "text/html", "content-length": "1024" });
+      res.write("<html>");
+      held = res;
+      return;
+    }
+    if (release === next && req.method === "GET" && !/^\/(?:art\/|fonts\/|favicon|health)/.test(url.pathname)) {
+      next.serve(url, res).catch(error => { errors.push(error.message); res.destroy(); });
+      return;
+    }
+    const ask = request(new URL(req.url, baseURL), { method: req.method, headers: req.headers }, answer => answer.pipe(res.writeHead(answer.statusCode, answer.headers)));
+    ask.on("error", () => res.destroy());
+    req.pipe(ask);
+  });
+  try {
+    next = await secondBuild(dir);
+    expect(next.APP_BUILD).not.toBe(current.APP_BUILD);
+    expect(next.JS_VERSION).not.toBe(current.JS_VERSION);
+    site.listen(0, "127.0.0.1");
+    await once(site, "listening");
+    const origin = "http://127.0.0.1:" + site.address().port, url = qaRunUrl(origin + "/find-moments");
+    browser = await setUp({ channel, launchOptions });
+    let page = await browser.start();
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(qaRunUrl(origin + "/health"));
+    await browser.seed(page);
+    await page.goto(url);
+    const first = await run(page, "original");
+    expect(first.length).toBeGreaterThan(0);
+    await kept(page);
+
+    const update = async target => {
+      await browser.context().setOffline(false);
+      await page.goto(qaRunUrl(origin + "/health"));
+      release = target;
+      await page.evaluate(async () => {
+        const site = await navigator.serviceWorker.getRegistration("/");
+        window.previous = site.active;
+        await site.update();
+      });
+    };
+    const reopen = async (expected, name) => {
+      page = await browser.restartOffline();
+      page.on("pageerror", error => errors.push(error.message));
+      expect((await page.goto(url)).fromServiceWorker()).toBe(true);
+      expect(await page.evaluate(() => [navigator.onLine, crossOriginIsolated])).toEqual([false, true]);
+      await expect(page.locator('script[src^="/tools.js?"]')).toHaveAttribute("src", "/tools.js?v=" + expected.JS_VERSION);
+      expect(await page.locator("html").getAttribute("data-upgraded")).toBe(expected === next ? "yes" : null);
+      expect(await run(page, name)).toEqual(first);
+    };
+
+    await test.step("Interrupt the page download and reopen the original build offline", async () => {
+      interrupt = true;
+      await update(next);
+      await expect.poll(() => !!held).toBe(true);
+      expect(await page.evaluate(() => navigator.serviceWorker.getRegistration("/").then(site => site.installing?.state))).toBe("installing");
+      await browser.context().setOffline(true);
+      held.destroy();
+      await expect.poll(() => page.evaluate(async () => {
+        const site = await navigator.serviceWorker.getRegistration("/");
+        return [site.installing?.state ?? null, site.waiting?.state ?? null, site.active === window.previous];
+      })).toEqual([null, null, true]);
+      expect((await offlineCopy(page)).finished).toBe(1);
+      interrupt = false;
+      await reopen(current, "interrupted");
+    });
+
+    for (const [target, name] of [[next, "upgrade"], [current, "rollback"]]) {
+      await test.step("Verify the script and saved result offline after " + name, async () => {
+        await update(target);
+        await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== window.previous), { timeout: 30_000 }).toBe(true);
+        await kept(page, target);
+        expect((await offlineCopy(page)).finished).toBe(2);
+        await reopen(target, name);
+      });
+    }
+
+    await test.step("Clear cache and verify another offline restart cannot open the page", async () => {
+      await clearCache(page);
+      page = await browser.restartOffline();
+      await expect(page.goto(url)).rejects.toThrow(/ERR_INTERNET_DISCONNECTED/);
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.end();
+    site.closeAllConnections();
+    site.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
