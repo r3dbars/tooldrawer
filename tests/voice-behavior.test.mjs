@@ -292,6 +292,23 @@ test("a failed sentence says so, and Play tries again", async t => {
   assert.deepEqual(await page.saved(), ["af_heart: The first line."]);
 });
 
+// Reports only: a retry must be told apart from a new script, or failures never look recovered.
+for (const [next, retry] of [["The first line.", true], ["The second line.", undefined]])
+  test(`after a failure, making ${retry ? "the same words again is" : "other words is not"} reported as a retry`, async t => {
+    let failing = true;
+    const starts = [];
+    t.after(onDiagnostic(e => { if (e.event === "run_started") starts.push(e.fields.retry); }));
+    const page = open(t, { fail: () => failing && "boom" });
+    page.tool.applyInput({ text: "The first line." });
+    await page.play();
+    failing = false;
+    page.tool.applyInput({ text: next });
+    await page.play();
+    page.tool.applyInput({ text: "A third line." });
+    await page.play();
+    assert.deepEqual(starts, [undefined, retry, undefined]);
+  });
+
 test("Undo sample brings back the person's own words and voice", async t => {
   const page = open(t);
   page.pick("George");
