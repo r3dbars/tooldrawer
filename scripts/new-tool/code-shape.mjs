@@ -12,7 +12,7 @@ const keyName = (node) => (node?.computed ? unwrap(node.property ?? node.key)?.v
 
 function* children(node) {
   for (const [key, value] of Object.entries(node)) {
-    if (key === "parent" || key === "scope") continue;
+    if (key === "parent" || key === "scope" || key === "program" || key === "replaced") continue;
     for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child.type === "string") yield child;
   }
 }
@@ -58,6 +58,15 @@ export function readCode(source) {
       walk(child, scope);
     }
   })(program, null);
+  // A name or method that is given a new value later does not stand for its first one.
+  const replaced = new Set();
+  for (const node of nodes) {
+    if (node.type !== "AssignmentExpression" && !/^For(?:In|Of)Statement$/.test(node.type)) continue;
+    if (node.left.type === "MemberExpression") replaced.add(keyName(node.left));
+    else if (node.left.type !== "VariableDeclaration") for (const id of bound(node.left)) { const found = lookup(node, id.name); if (found) found.reassigned = true; }
+  }
+  program.replaced = replaced;
+  for (const node of nodes) node.program = program;
   return { program, nodes };
 }
 
@@ -70,16 +79,43 @@ function resolve(node, depth = 0) {
   node = unwrap(node);
   if (node?.type !== "Identifier" || depth > 8) return node;
   const found = lookup(node, node.name);
-  return found?.value ? resolve(found.value, depth + 1) : node;
+  return found?.value && !found.reassigned ? resolve(found.value, depth + 1) : node;
+}
+
+/** The function a call runs, when this file defines it: a name, or a method of a local object or class. */
+function calledFunction(callee) {
+  callee = unwrap(callee);
+  if (callee?.type !== "MemberExpression") return resolve(callee);
+  const name = keyName(callee);
+  if (callee.program.replaced.has(name)) return undefined;
+  let owner = resolve(callee.object);
+  if (owner?.type === "NewExpression") {
+    owner = resolve(owner.callee);
+    return /^Class/.test(owner?.type) ? owner.body.body.find((m) => m.type === "MethodDefinition" && !m.static && m.kind === "method" && keyName(m) === name)?.value : undefined;
+  }
+  return owner?.type === "ObjectExpression" ? resolve(owner.properties.find((p) => p.type === "Property" && p.kind === "init" && keyName(p) === name)?.value) : undefined;
 }
 
 // ---- Can a function ever succeed? ----
+
+/** The value of a test that never changes, or undefined. */
+const constant = (node) => {
+  node = unwrap(node);
+  if (node?.type === "Literal") return Boolean(node.value);
+  if (node?.type === "UnaryExpression" && node.operator === "!") { const inner = constant(node.argument); return inner === undefined ? undefined : !inner; }
+  return undefined;
+};
+// Calls that hand the result over some other way than returning it.
+const HANDS_OVER_RE = /(?:write|save|export|emit|print|post|send|rename|copy|pipe|store|output)/i;
 
 const isEmptyValue = (node) => {
   node = unwrap(node);
   if (!node) return true;
   if (node.type === "Literal") return node.value === null || node.value === "";
-  if (node.type === "Identifier") return node.name === "undefined";
+  if (node.type === "Identifier") {
+    const value = resolve(node);
+    return node.name === "undefined" || (value !== node && value?.type === "Literal" && isEmptyValue(value));
+  }
   if (node.type === "UnaryExpression") return node.operator === "void";
   if (node.type === "TemplateLiteral") return !node.expressions.length && !node.quasis[0].value.cooked;
   if (node.type === "ArrayExpression") return !node.elements.length;
@@ -94,29 +130,43 @@ const isEmptyValue = (node) => {
 function neverSucceeds(fn, seen = new Set(), needsResult = false) {
   if (!isFunction(fn) || seen.has(fn)) return false;
   seen = new Set(seen).add(fn);
-  const failing = (node) => neverSucceeds(resolve(node), seen);
+  const failing = (callee) => neverSucceeds(calledFunction(callee), seen);
   const rejects = (node) => {
     node = unwrap(node);
     if (node?.type === "CallExpression") {
       const callee = unwrap(node.callee);
-      if (callee.type === "MemberExpression") return callee.object.name === "Promise" && keyName(callee) === "reject";
+      const method = callee.type === "MemberExpression" ? keyName(callee) : null;
+      if (method && callee.object.name === "Promise") {
+        const list = unwrap(node.arguments[0]);
+        return method === "reject" || (method === "all" && list?.type === "ArrayExpression" && list.elements.some(rejects));
+      }
+      // work().then(...) fails when work() does, unless something catches it.
+      if ((method === "then" && node.arguments.length < 2) || method === "finally") return rejects(callee.object);
       return failing(callee);
     }
-    // new Promise((_, reject) => reject(...))
+    // new Promise((_, reject) => reject(...)). Any other use of resolve could succeed.
     if (node?.type !== "NewExpression" || node.callee.name !== "Promise" || !isFunction(node.arguments[0])) return false;
     const [ok, no] = node.arguments[0].params;
-    const calls = [];
-    (function walk(n) { if (n.type === "CallExpression" && n.callee.type === "Identifier") calls.push(n.callee.name); for (const c of children(n)) walk(c); })(node.arguments[0].body);
-    return Boolean(no?.name) && calls.includes(no.name) && !calls.includes(ok?.name);
+    if (no?.type !== "Identifier" || (ok && ok.type !== "Identifier")) return false;
+    const used = new Set();
+    (function walk(n) { if (n.type === "Identifier") used.add(n.name); for (const c of children(n)) walk(c); })(node.arguments[0].body);
+    return used.has(no.name) && !used.has(ok.name);
   };
   // Evaluated for certain, so not inside a nested function or the optional side of a test.
   const mustFail = (node) => {
     if (!node || isFunction(node) || /^Class/.test(node.type)) return false;
     if (node.type === "AwaitExpression" && rejects(node.argument)) return true;
-    if (node.type === "CallExpression" && node.callee.type === "Identifier") {
-      const target = resolve(node.callee);
+    if (node.type === "CallExpression") {
+      const target = calledFunction(node.callee);
       if (isFunction(target) && !target.async && neverThrowsBack(target, seen)) return true;
+      if (node.callee.name === "assert" && constant(node.arguments[0]) === false) return true;
+      if (keyName(node.callee) === "exit" && node.callee.object?.name === "process" && constant(node.arguments[0])) return true;
+      // x?.call(fail()) may never read its arguments.
+      if (node.optional || node.callee.optional) return mustFail(node.callee);
     }
+    // A default value is only read when the input leaves it out.
+    if (node.type === "AssignmentPattern") return mustFail(node.left);
+    if (node.type === "AssignmentExpression" && /^(?:\?\?|\|\||&&)=$/.test(node.operator)) return mustFail(node.left);
     if (node.type === "LogicalExpression") return mustFail(node.left);
     if (node.type === "ConditionalExpression") return mustFail(node.test) || (mustFail(node.consequent) && mustFail(node.alternate));
     return [...children(node)].some(mustFail);
@@ -126,12 +176,23 @@ function neverSucceeds(fn, seen = new Set(), needsResult = false) {
     if (/^(?:AwaitExpression|YieldExpression|AssignmentExpression)$/.test(node.type)) return true;
     return [...children(node)].some(doesWork);
   };
+  const some = (node, test) => Boolean(node) && !isFunction(node) && (test(node) || [...children(node)].some((c) => some(c, test)));
+  const calls = (node) => some(node, (n) => /^(?:CallExpression|NewExpression|TaggedTemplateExpression)$/.test(n.type));
+  const handsOver = (node) => some(node, (n) => n.type === "CallExpression"
+    && (HANDS_OVER_RE.test(keyName(n.callee) ?? n.callee.name ?? "") || (n.callee.object?.name === "console" && n.arguments.some(calls))));
   let failed = false;
   let worked = false;
+  let acted = false;
+  let handedOver = false;
+  const note = (node) => { worked ||= doesWork(node); acted ||= doesWork(node) || calls(node); handedOver ||= handsOver(node); };
   // Each result says whether the next statement can run, and whether a success was returned.
   const returned = (value) => {
     if (value && (rejects(value) || mustFail(value))) { failed = true; return { next: false, ok: false }; }
-    if (isEmptyValue(value) && !worked) return { next: false, ok: false, empty: true };
+    // "return;" after a call may be all a command has to do. "return null" after only
+    // reading something is not.
+    const nothing = !value || value.type === "UnaryExpression" || value.name === "undefined";
+    if (value) note(value);
+    if (isEmptyValue(value) && !(nothing ? acted : needsResult ? handedOver : worked)) return { next: false, ok: false, empty: true };
     return { next: false, ok: true };
   };
   const both = (...all) => ({ next: all.some((r) => r.next), ok: all.some((r) => r.ok), empty: all.some((r) => r.empty), leaves: all.some((r) => r.leaves) });
@@ -150,7 +211,7 @@ function neverSucceeds(fn, seen = new Set(), needsResult = false) {
       case "BlockStatement": return list(node.body);
       case "ThrowStatement": failed = true; return { next: false, ok: false };
       case "ReturnStatement": return returned(node.argument);
-      case "IfStatement": return mustFail(node.test) ? ((failed = true), { next: false, ok: false }) : both(run(node.consequent), run(node.alternate));
+      case "IfStatement": if (constant(node.test) !== undefined) return run(constant(node.test) ? node.consequent : node.alternate); note(node.test); return mustFail(node.test) ? ((failed = true), { next: false, ok: false }) : both(run(node.consequent), run(node.alternate));
       case "LabeledStatement": return { ...run(node.body), next: true };
       case "BreakStatement": case "ContinueStatement": return { next: false, ok: false, leaves: true };
       case "TryStatement": {
@@ -164,21 +225,25 @@ function neverSucceeds(fn, seen = new Set(), needsResult = false) {
         const all = cases.length ? both(...cases) : { next: true, ok: false };
         return { ...all, next: all.leaves || !node.cases.some((c) => !c.test) || cases.at(-1).next, leaves: false };
       }
-      case "DoWhileStatement": { const body = run(node.body); return { ...body, next: body.next || Boolean(body.leaves), leaves: false }; }
+      case "DoWhileStatement": { const body = run(node.body); note(node.test); return { ...body, next: body.next || Boolean(body.leaves), leaves: false }; }
       case "WhileStatement": case "ForStatement": case "ForInStatement": case "ForOfStatement": {
+        for (const part of [node.init, node.test, node.right]) if (part) note(part);
+        worked ||= node.await === true;
         const body = run(node.body);
-        worked ||= doesWork(node.right) || node.await === true;
-        return { next: true, ok: body.ok, empty: body.empty };
+        const endless = node.type === "ForStatement" ? !node.test : node.type === "WhileStatement" && constant(node.test) === true;
+        return { next: !endless || body.next || Boolean(body.leaves), ok: body.ok, empty: body.empty };
       }
       case "ExpressionStatement": case "VariableDeclaration":
         if (mustFail(node)) { failed = true; return { next: false, ok: false }; }
-        worked ||= doesWork(node);
+        note(node);
         return { next: true, ok: false };
       default: return { next: true, ok: false };
     }
   };
   const result = fn.body.type === "BlockStatement" ? run(fn.body) : returned(fn.body);
-  return !result.next && !result.ok && (failed || (needsResult && Boolean(result.empty)));
+  // A command that reaches its end without calling anything returned nothing.
+  if (result.next) return needsResult && !result.ok && !acted && fn.generator !== true;
+  return !result.ok && (failed || (needsResult && Boolean(result.empty)));
 }
 // A plain helper stops its caller only by throwing, not by returning a rejected promise.
 function neverThrowsBack(fn, seen) {
@@ -204,6 +269,12 @@ function exportsOf({ program }) {
       if (isFunction(d)) out.set(d.id.name, d);
       for (const v of d?.declarations ?? []) {
         const value = resolve(v.init);
+        if (v.id.type === "ObjectPattern" && value?.type === "ObjectExpression") {
+          for (const p of v.id.properties) {
+            const fn = resolve(value.properties.find((q) => keyName(q) === keyName(p))?.value);
+            if (p.value?.type === "Identifier" && isFunction(fn)) out.set(p.value.name, fn);
+          }
+        }
         if (v.id.type !== "Identifier") continue;
         if (isFunction(value)) out.set(v.id.name, value);
         if (/^(?:run|tool|command)$/i.test(v.id.name)) methods(value);
@@ -226,22 +297,26 @@ const throwsItsArgument = (fn) => {
 
 /**
  * Whether the functions a caller starts can never give a result. `entries` are the names
- * callers use, given only for a command, which has to return a result. When none of them
- * is exported, every export has to be hopeless, leaving out error helpers.
+ * callers use, given only for a command, which has to return a result. A file with none of
+ * them starts at run, default or mount, and otherwise every export has to be hopeless,
+ * leaving out error helpers.
  */
 export function entryNeverWorks(code, entries) {
   const all = exportsOf(code);
-  const named = ["run", "default", ...(entries ?? [])].filter((name) => all.has(name));
+  const present = (names) => names.filter((name) => all.has(name));
+  const used = present(entries ?? []);
+  const named = used.length ? used : present(entries ? ["run", "default"] : ["run", "default", "mount"]);
   const others = named.length ? [] : [...all.values()].filter((fn) => !throwsItsArgument(fn));
   if (others.length && others.every((fn) => neverSucceeds(fn))) return true;
-  const start = named.map((name) => all.get(name));
+  if (named.length && named.every((name) => neverSucceeds(all.get(name), new Set(), Boolean(entries)))) return true;
   // A worker starts from its message handler.
+  const handlers = [];
   for (const node of code.nodes) {
-    if (node.type === "AssignmentExpression" && (node.left.name === "onmessage" || keyName(node.left) === "onmessage")) start.push(resolve(node.right));
+    if (node.type === "AssignmentExpression" && (node.left.name === "onmessage" || keyName(node.left) === "onmessage")) handlers.push(resolve(node.right));
     if (node.type === "CallExpression" && (node.callee.name === "addEventListener" || keyName(node.callee) === "addEventListener")
-      && node.arguments[0]?.value === "message") start.push(resolve(node.arguments[1]));
+      && node.arguments[0]?.value === "message") handlers.push(resolve(node.arguments[1]));
   }
-  return start.filter(isFunction).some((fn) => neverSucceeds(fn, new Set(), Boolean(entries) && named.length > 0));
+  return handlers.length > 0 && handlers.every((fn) => isFunction(fn) && neverSucceeds(fn));
 }
 
 // ---- Worker location ----
@@ -259,8 +334,9 @@ export function usesWorkerLocation({ nodes }) {
   const onlyProtocol = (pattern) => pattern?.type === "ObjectPattern" && pattern.properties.every((p) => p.type === "Property" && keyName(p) === "protocol");
   return nodes.some((node) => {
     // const { location } = self
-    if (node.type === "VariableDeclarator" && node.id.type === "ObjectPattern" && node.init && isGlobal(node.init)) {
-      const taken = node.id.properties.find((p) => p.type === "Property" && keyName(p) === "location");
+    const pattern = node.type === "VariableDeclarator" ? node.id : node.type === "AssignmentPattern" ? node.left : null;
+    if (pattern?.type === "ObjectPattern" && isGlobal(node.init ?? node.right)) {
+      const taken = pattern.properties.find((p) => p.type === "Property" && keyName(p) === "location");
       return Boolean(taken) && !onlyProtocol(taken.value);
     }
     let use = null;
@@ -273,6 +349,12 @@ export function usesWorkerLocation({ nodes }) {
       if (!isName) use = node;
     }
     if (!use) return false;
+    // Asked whether it is a blob: address first, or only whether it is there.
+    for (let child = use, up = use.parent; up && !isFunction(up); child = up, up = up.parent) {
+      if (!/^(?:IfStatement|ConditionalExpression)$/.test(up.type)) continue;
+      if (up.test === child && child === use) return false;
+      if (up.test !== child && up.test.type === "BinaryExpression" && keyName(unwrap(up.test.left)) === "protocol") return false;
+    }
     let parent = use.parent;
     while (parent.type === "ChainExpression") { use = parent; parent = parent.parent; }
     if (parent.type === "MemberExpression" && parent.object === use) return keyName(parent) !== "protocol";
@@ -293,10 +375,18 @@ export function assetsKeyedByName({ nodes }) {
   if (!isFunction(loader)) return false;
   const inside = [];
   (function walk(node) { inside.push(node); for (const c of children(node)) walk(c); })(loader.body);
+  // A model, not a file inside one (for (const file of model.files)) or something imported.
+  const isModel = (node) => {
+    if (node?.type !== "Identifier") return true;
+    const id = lookup(node, node.name)?.id;
+    if (!id || /^Import/.test(id.parent.type)) return false;
+    const loop = id.parent.parent?.parent;
+    return !(loop?.type === "ForOfStatement" && loop.left === id.parent.parent && unwrap(loop.right).type === "MemberExpression");
+  };
   const uses = (node, field, depth = 0) => {
     node = unwrap(node);
     if (!node || depth > 8) return false;
-    if (node.type === "MemberExpression") return keyName(node) === field;
+    if (node.type === "MemberExpression") return keyName(node) === field && isModel(unwrap(node.object));
     if (node.type === "Identifier") {
       const found = lookup(node, node.name);
       if (found?.value) return uses(found.value, field, depth + 1);
@@ -308,7 +398,8 @@ export function assetsKeyedByName({ nodes }) {
   const keys = [];
   const mapped = (node) => {
     // new Map(models.map((m) => [m.name, m])) and Object.fromEntries(...)
-    const source = unwrap(node?.arguments?.[0]);
+    let source = resolve(node?.arguments?.[0]);
+    if (source?.type === "CallExpression" && source.callee.object?.name === "Promise") source = unwrap(source.arguments[0]);
     const fn = source?.type === "CallExpression" && keyName(source.callee) === "map" ? resolve(source.arguments[0]) : null;
     if (!isFunction(fn)) return;
     const results = fn.body.type === "BlockStatement" ? fn.body.body.filter((s) => s.type === "ReturnStatement").map((s) => s.argument) : [fn.body];
@@ -335,17 +426,34 @@ export function assetsKeyedByName({ nodes }) {
 
 /** Whether composition.mjs has an entry for a tool, and whether its own `next` names a step. */
 export function compositionShape({ nodes }, id) {
-  const fields = (object) => new Map(object.properties.filter((p) => p.type === "Property").map((p) => [String(keyName(p)), p.value]));
-  const entry = nodes.filter((n) => n.type === "Property" && String(keyName(n)) === id).map((n) => resolve(n.value))
+  // Object.freeze({ ... }) and step({ ... }) hold the entry in their first argument.
+  const objectIn = (node) => {
+    const value = resolve(node);
+    return value?.type === "CallExpression" ? resolve(value.arguments[0]) : value;
+  };
+  let unknown = false;
+  const fields = (object) => new Map(object.properties.flatMap((p) => {
+    if (p.type === "Property") return [[String(keyName(p)), p.value]];
+    const spread = objectIn(p.argument);
+    if (spread?.type === "ObjectExpression") return [...fields(spread)];
+    unknown = true;
+    return [];
+  }));
+  const entry = nodes.filter((n) => n.type === "Property" && String(keyName(n)) === id).map((n) => objectIn(n.value))
     .find((v) => v?.type === "ObjectExpression" && ["accepts", "produces", "purpose", "next"].some((name) => fields(v).has(name)));
   if (!entry) return { found: false, hasNext: false };
-  const next = resolve(fields(entry).get("next"));
+  unknown = false;
+  const own = fields(entry);
+  if (!own.has("next") && unknown) return { found: true, hasNext: true };
+  const next = resolve(own.get("next"));
   const isStep = (node) => {
     if (node?.type === "SpreadElement") {
       const list = resolve(node.argument);
       return list?.type === "ArrayExpression" ? list.elements.some(isStep) : true;
     }
-    return !isEmptyValue(resolve(node));
+    const step = resolve(node);
+    const tool = step?.type === "ObjectExpression" ? resolve(step.properties.find((p) => p.type === "Property" && keyName(p) === "tool")?.value) : step;
+    return !isEmptyValue(step) && tool?.value !== id;
   };
   return { found: true, hasNext: next?.type === "ArrayExpression" ? next.elements.some(isStep) : !isEmptyValue(next) && next?.value !== false };
 }
