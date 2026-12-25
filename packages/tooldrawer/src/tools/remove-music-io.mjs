@@ -3,10 +3,10 @@
 // Remove Background Music.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { link, lstat, mkdir, open, rename, rm } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import { basename, dirname, extname, join, parse } from "node:path";
 import { inputError, ToolError, unsupportedError } from "../core/errors.mjs";
-import { assertOutputPathAllowed, localPath } from "../core/io.mjs";
+import { assertOutputPathAllowed, hashFile, localPath, withOutputGroup } from "../core/io.mjs";
 import { missingWavFrames } from "../shared/encode-wav.js";
 import {
   buildStereoWavHeader,
@@ -480,6 +480,25 @@ export class StereoSampleQueue {
   }
 }
 
+// Hash the finished temporary file before handing it to the group. Once
+// published, neither a failed read nor cancellation can undo the last save.
+async function finishOutput(tmp, target, { overwrite, inputPaths, signal, stage }) {
+  const info = await hashFile(tmp, signal);
+  await assertOutputPathAllowed(target, { overwrite, inputPaths });
+  signal?.throwIfAborted();
+  if (stage) await stage(tmp, target);
+  else await withOutputGroup({ overwrite, signal }, stageFile => stageFile(tmp, target));
+  return { path: target, ...info };
+}
+
+async function writeAll(file, bytes, position) {
+  for (let offset = 0; offset < bytes.byteLength;) {
+    const { bytesWritten } = await file.write(bytes, offset, bytes.byteLength - offset, position + offset);
+    if (bytesWritten <= 0) throw new ToolError("Short write while writing WAV output.");
+    offset += bytesWritten;
+  }
+}
+
 // Incremental WAV writer that stages to a temp file, writes a 44-byte placeholder
 // header, appends finalized soft-limited PCM16 chunks in bounded memory, patches
 // the exact RIFF/data byte lengths at offset 0 on EOF, and publishes atomically
@@ -500,12 +519,12 @@ export async function createStreamingWavWriter(
 
   const fh = await open(stagePath, "wx", mode);
   let closed = false;
-  let published = false;
+  let handedOff = false;
   let dataBytes = 0;
 
   try {
     const placeholder = buildStereoWavHeader(0, sampleRate);
-    await fh.write(placeholder, 0, placeholder.byteLength, 0);
+    await writeAll(fh, placeholder, 0);
   } catch (err) {
     await fh.close().catch(() => {});
     closed = true;
@@ -523,58 +542,21 @@ export async function createStreamingWavWriter(
           "Split recordings longer than ~6.7 hours into smaller segments.",
         );
       }
-      let offset = 0;
-      while (offset < pcm.byteLength) {
-        const { bytesWritten } = await fh.write(
-          pcm,
-          offset,
-          pcm.byteLength - offset,
-          44 + dataBytes + offset,
-        );
-        if (bytesWritten <= 0) throw new ToolError("Short write while writing WAV output.");
-        offset += bytesWritten;
-      }
+      await writeAll(fh, pcm, 44 + dataBytes);
       dataBytes += pcm.byteLength;
     },
 
-    async finalize() {
-      const header = buildStereoWavHeader(dataBytes, sampleRate);
-      await fh.write(header, 0, header.byteLength, 0);
+    async finalize(stage) {
+      await writeAll(fh, buildStereoWavHeader(dataBytes, sampleRate), 0);
+      await fh.sync();
       await fh.close();
       closed = true;
 
-      if (tempOnly) {
-        published = true;
-        return { path: target, dataBytes, totalBytes: 44 + dataBytes };
-      }
-
-      signal?.throwIfAborted();
-      if (overwrite) {
-        await rename(stagePath, target);
-      } else {
-        try {
-          await link(stagePath, target);
-          await rm(stagePath, { force: true }).catch(() => {});
-        } catch (err) {
-          if (err?.code === "EEXIST") {
-            throw inputError(
-              `Output file already exists: ${target}`,
-              "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-              { path: target },
-            );
-          }
-          if (await lstat(target).then(() => true, () => false)) {
-            throw inputError(
-              `Output file already exists: ${target}`,
-              "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-              { path: target },
-            );
-          }
-          await rename(stagePath, target);
-        }
-      }
-      published = true;
-      return { path: target, dataBytes, totalBytes: 44 + dataBytes };
+      const result = tempOnly
+        ? { path: target }
+        : await finishOutput(stagePath, target, { overwrite, inputPaths, signal, stage });
+      handedOff = true;
+      return { ...result, dataBytes, totalBytes: 44 + dataBytes };
     },
 
     async abort() {
@@ -582,7 +564,7 @@ export async function createStreamingWavWriter(
         closed = true;
         await fh.close().catch(() => {});
       }
-      if (!published) {
+      if (!handedOff) {
         await rm(stagePath, { force: true }).catch(() => {});
       }
     },
@@ -596,6 +578,7 @@ export async function remuxVideoWithAudio({
   audioSampleRate,
   overwrite,
   signal,
+  stage,
 }) {
   const target = await assertOutputPathAllowed(outputVideoPath, {
     overwrite,
@@ -640,7 +623,7 @@ export async function remuxVideoWithAudio({
   // Never pass `-shortest`: preserve 100% of video frames without truncating the tail.
   args.push(tmpOut);
 
-  let published = false;
+  let handedOff = false;
   try {
     await new Promise((resolve, reject) => {
       const child = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"], signal });
@@ -649,6 +632,9 @@ export async function remuxVideoWithAudio({
         errText += chunk;
       });
       child.on("error", (err) => {
+        // Abort emits error before close. Wait until ffmpeg stops writing
+        // before removing its temporary file.
+        if (signal?.aborted) return;
         if (err?.code === "ENOENT") {
           reject(
             unsupportedError(
@@ -665,6 +651,10 @@ export async function remuxVideoWithAudio({
           reject(signal.reason || Object.assign(new Error("Aborted"), { name: "AbortError" }));
           return;
         }
+        if (/No space left on device|Disk quota exceeded/i.test(errText)) {
+          reject(new ToolError("There is not enough space to save the video.", { code: "ENOSPC" }));
+          return;
+        }
         if (code !== 0) {
           const reason = errText.trim().split("\n").pop() || `exit code ${code}`;
           reject(new ToolError(`ffmpeg failed to remux video: ${reason}`));
@@ -675,34 +665,13 @@ export async function remuxVideoWithAudio({
     });
 
     signal?.throwIfAborted();
-    if (overwrite) {
-      await rename(tmpOut, target);
-    } else {
-      try {
-        await link(tmpOut, target);
-        await rm(tmpOut, { force: true }).catch(() => {});
-      } catch (err) {
-        if (err?.code === "EEXIST") {
-          throw inputError(
-            `Output file already exists: ${target}`,
-            "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-            { path: target },
-          );
-        }
-        if (await lstat(target).then(() => true, () => false)) {
-          throw inputError(
-            `Output file already exists: ${target}`,
-            "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-            { path: target },
-          );
-        }
-        await rename(tmpOut, target);
-      }
-    }
-    published = true;
-    return { path: target, sampleRate: outSampleRate };
+    const result = await finishOutput(tmpOut, target, {
+      overwrite, inputPaths: [inputVideoPath], signal, stage,
+    });
+    handedOff = true;
+    return { ...result, sampleRate: outSampleRate };
   } finally {
-    if (!published) {
+    if (!handedOff) {
       await rm(tmpOut, { force: true }).catch(() => {});
     }
   }
