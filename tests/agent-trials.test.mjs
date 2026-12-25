@@ -17,6 +17,7 @@ import { runCheck, candidates, snapshot, timedText, lastCueEnd, phraseCheck, sub
 import { FACTS, loadSharp, subjectMask } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { subtitles } from "../src/tools/formats.js";
 import { LOCAL_TOOLS as LOCAL_CATALOG } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
@@ -88,6 +89,63 @@ test("video tasks: the edit is shorter, keeps its words, and subtitles fit the e
   assert.equal(lastCueEnd("no cues"), null);
   const ran = parseClaude(jsonl([{ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "npx -y tooldrawer schema edit-video && npx -y tooldrawer edit-video weekly-update.mp4 -o a.mp4 --json" } }] } }]));
   assert.deepEqual(toolDrawerActions(ran).map(a => a.name), ["edit_video"], "checking for the command is not a pick");
+});
+
+for (const format of ["srt", "vtt"]) {
+  test(`${format} trial clocks reject partial timestamps and preserve the latest end`, () => {
+    const vtt = format === "vtt", sep = vtt ? "." : ",";
+    const text = subtitles([
+      { start: 3599, end: 3600.25, text: "First" },
+      { start: 3599.5, end: 3600.12, text: "Second" },
+    ], vtt).replaceAll("\n", "\r\n");
+    assert.equal(lastCueEnd(text), 3600.25);
+    assert.equal(timedText(text, 3600), true);
+    assert.equal(timedText(text, 3599.999), false);
+    for (const bad of ["12", "1200", "120junk"]) {
+      const broken = text.replace(sep + "120", sep + bad);
+      assert.equal(timedText(broken, 3601), false, bad);
+      assert.equal(lastCueEnd(broken), null, bad);
+      assert.equal(subtitleCheck(broken, { format }).passed, false, bad);
+    }
+    for (const bad of ["00:60:00", "00:58:60", "00:59:5"]) {
+      assert.equal(timedText(text.replace("00:59:59", bad), 3601), false, bad);
+    }
+  });
+
+  test(`${format} trial success requires valid clocks even when all words match`, async t => {
+    const work = mkdtempSync(join(tmpdir(), "trial-clocks-"));
+    t.after(() => rmSync(work, { recursive: true, force: true }));
+    const file = "captions." + format, ref = "lecture.wav";
+    const task = { tool: ["transcribe"], check: { type: "subtitles", file, format, ref } };
+    const parsed = { toolCalls: [{ server: "tooldrawer-local", name: "transcribe" }] };
+    const text = subtitles([
+      { start: 0, end: 1, text: "Introduction" },
+      { start: 3599, end: 3600.12, text: FACTS.speech[ref] },
+    ], format === "vtt");
+    for (const valid of [true, false]) {
+      writeFileSync(join(work, file), valid ? text : text.replace("120", "12"));
+      const check = await runCheck(task, { work, fixtures: work });
+      const result = scoreTask({ task, kind: "can", surface: "local", parsed, check });
+      assert.equal(check.detail.recall, 1);
+      assert.equal(result.success, valid);
+      assert.equal(check.detail.timed, valid);
+    }
+  });
+}
+
+test("WebVTT short clocks accept cue settings after the full timestamp", () => {
+  const text = "WEBVTT\n\nintro\n00:01.000 --> 00:04.250 align:start\nHello";
+  assert.equal(timedText(text, 4), true);
+  assert.equal(lastCueEnd(text), 4.25);
+  assert.equal(timedText(text.replace("250", "25"), 4), false);
+});
+
+test("an arrow in SRT dialogue is not another timing line", () => {
+  const text = subtitles([{ start: 1, end: 3, text: "A --> B" }]);
+  assert.equal(timedText(text, 3), true);
+  assert.equal(lastCueEnd(text), 3);
+  assert.equal(subtitleCheck(text, { format: "srt", minCues: 2 }).passed, false);
+  assert.equal(timedText(text + "00:00:04,000 --> 01:00:00,12\nAnother line", 4), false);
 });
 
 test("parsers read each agent's transcript format", () => {
