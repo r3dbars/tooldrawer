@@ -82,18 +82,24 @@ function runEvidence(events, id, surface, qaRun) {
   const samePage = e => !first || (UUID.test(first.view_id) && e.view_id === first.view_id && e.visit === first.visit &&
     e.surface === (surface ?? first.surface) && e.qa_run === first.qa_run && (!qaRun || !e.qa_run || e.qa_run === qaRun));
   const byRun = new Map(starts.filter(samePage).map(s => [s.run, s]));
+  // Repeated deliveries keep their event ID. A distinct start for the same
+  // run is ambiguous even when both starts precede its only ending.
+  const ambiguous = starts.some(s => !samePage(s) || byRun.get(s.run).id !== s.id);
   const afterStart = e => {
     const start = byRun.get(e.run);
     return samePage(e) && Number.isInteger(start?.seq) && Number.isInteger(e.seq) && e.seq > start.seq;
   };
-  const ends = mine.filter(e => e.event === "run_finished" && afterStart(e));
-  const outcomes = new Map();
-  for (const e of ends) {
-    if (!outcomes.has(e.run)) outcomes.set(e.run, new Set());
-    outcomes.get(e.run).add(e.action);
-  }
+  const reported = mine.filter(e => e.event === "run_finished" && samePage(e));
+  const ends = reported.filter(afterStart);
+  const outcomes = new Map(ends.map(e => [e.run, e]));
+  const successes = new Set(ends.filter(e => SUCCESS.includes(e.action)).map(e => e.run));
   const unpaired = starts.filter(s => !samePage(s) || !outcomes.has(s.run));
-  const conflicts = ends.filter(e => outcomes.get(e.run).size > 1);
+  // Check every reported ending, including those without a usable sequence.
+  // An orphan or a second event cannot disappear during the join.
+  const conflicts = reported.filter(e => {
+    const end = outcomes.get(e.run);
+    return !end || end.id !== e.id || end.action !== e.action || !afterStart(e);
+  });
   // One successful input can have several later steps. Playback can also
   // begin after the run ends. Neither requires a value for every step.
   const values = mine.filter(e => e.event === "ttfv");
@@ -101,9 +107,9 @@ function runEvidence(events, id, surface, qaRun) {
     if (!Number.isInteger(e.ttfv_ms) || e.ttfv_stage !== e.action || !e.input_kind) return false;
     // Keep missing starts and endings as their own gaps.
     if (starts.length && !afterStart(e)) return false;
-    return !ends.length || SUCCESS.some(action => outcomes.get(e.run)?.has(action));
+    return !ends.length || successes.has(e.run);
   });
-  return { mine, starts, first, samePage, ends, unpaired, conflicts, values, goodValue };
+  return { mine, starts, first, samePage, ambiguous, ends, successes, unpaired, conflicts, values, goodValue };
 }
 
 // Has one tool's page sent everything its sample will send? Every run it started has finished,
@@ -111,8 +117,9 @@ function runEvidence(events, id, surface, qaRun) {
 // model: the Voice example plays a recorded take while the model the panel prepares on open is
 // still loading. Closing the page then would cut that load off before its ready mark.
 export function settledWeb(events, id, { surface, qaRun } = {}) {
-  const { starts, samePage, unpaired, conflicts, goodValue } = runEvidence(events, id, surface, qaRun);
-  return starts.length > 0 && !unpaired.length && !conflicts.length && goodValue && openLoads(events.filter(samePage)).length === 0;
+  const { starts, samePage, ambiguous, unpaired, conflicts, goodValue } = runEvidence(events, id, surface, qaRun);
+  return starts.length > 0 && !ambiguous && !unpaired.length && !conflicts.length && goodValue
+    && openLoads(events.filter(samePage)).length === 0;
 }
 
 // Judge every event one website tool page sent. `events` are the raw /api/events items.
@@ -132,9 +139,10 @@ function judgePage(tool, events, surface, qaRun) {
   //    a basic event with any field outside the contract is invalid, not trimmed.
   const rejected = events.filter(e => !validRawEvent(e));
   set("valid", events.length && !rejected.length ? "ok" : events.length ? "invalid" : "missing", rejected.map(label));
-  const { mine, starts, first, samePage, ends, unpaired, conflicts, values, goodValue } = runEvidence(events, id, surface, qaRun);
+  const { mine, starts, first, samePage, ambiguous, ends, successes, unpaired, conflicts, values, goodValue } =
+    runEvidence(events, id, surface, qaRun);
   set("tool_opened", mine.some(e => e.event === "tool_opened" && samePage(e)) ? "ok" : "missing");
-  set("run_started", !starts.length ? "missing" : starts.every(samePage) ? "ok" : "invalid");
+  set("run_started", !starts.length ? "missing" : ambiguous ? "invalid" : "ok");
   // The device snapshot of the first run's visit, queued ahead of that run's start.
   const snaps = events.filter(e => e.event === "capability" && e.action === "snapshot");
   const leads = snaps.some(s => samePage(s) && events.indexOf(s) < events.indexOf(first));
@@ -142,7 +150,7 @@ function judgePage(tool, events, surface, qaRun) {
   set("run_finished", !starts.length || !ends.length ? "missing" : unpaired.length ? "invalid" : "ok",
     unpaired.map(s => "unfinished/" + s.action));
   const bad = ends.filter(e => !RUN_RESULTS.includes(e.action) || (FAILURE.includes(e.action) && !e.problem));
-  const won = ends.some(e => SUCCESS.includes(e.action));
+  const won = successes.size > 0;
   set("outcome", !ends.length ? "missing" : conflicts.length || bad.length || !won ? "invalid" : "ok",
     [...conflicts, ...bad, ...(won ? [] : ends)].map(label));
   set("ttfv", !values.length ? "missing" : goodValue ? "ok" : "invalid", values.map(label));
@@ -157,12 +165,18 @@ function judgePage(tool, events, surface, qaRun) {
     const started = new Set(loads.filter(e => e.action === "start").map(e => e.load));
     const orphan = loads.every(e => UUID.test(e.load ?? "")) && loads.some(e => !started.has(e.load));
     const open = openLoads(loads).length > 0;
-    set("model_load", !stages.has("start") || !stages.has("ready") || orphan || open ? "missing"
-      : elsewhere.length ? "invalid" : "ok",
+    // Preloads and warm runs can share a ready load. If a successful run
+    // names a load, readiness of a different load cannot stand in for it.
+    const ready = new Set(loads.filter(e => e.action === "ready").map(e => e.load));
+    const missing = !stages.has("start") || !stages.has("ready") || orphan || open;
+    const wrongLoad = !missing && [...ends, ...values].some(e =>
+      samePage(e) && successes.has(e.run) && e.load && !ready.has(e.load));
+    set("model_load", missing ? "missing"
+      : elsewhere.length || wrongLoad ? "invalid" : "ok",
     [...(stages.has("start") ? [] : ["model_load/start"]), ...(stages.has("ready") ? [] : ["model_load/ready"]),
       // A load still open when the page closed: the flow stopped before the model was ready.
       ...(open ? ["model_load/open_at_close"] : []), ...(orphan ? ["model_load/start"] : []),
-      ...elsewhere.map(e => "tool:" + e.tool)]);
+      ...(wrongLoad ? ["model_load/reference_not_ready"] : []), ...elsewhere.map(e => "tool:" + e.tool)]);
     const field = (item, ok) => {
       if (!loads.length) return set(item, "missing");
       const without = loads.filter(e => !ok(e[item]));

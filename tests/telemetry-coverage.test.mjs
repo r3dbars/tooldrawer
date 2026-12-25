@@ -360,6 +360,60 @@ for (const [surface, judge] of [["web", judgeWeb], ["panel", coverage.judgeCard]
     assert.deepEqual(judge(transcribe, sample(), scope).gaps, []);
   });
 
+  test(surface + " one run cannot have two distinct starts in either delivery order", () => {
+    const events = sample(), start = events[3];
+    const duplicate = [...events, { ...start }];
+    assert.deepEqual(judge(transcribe, duplicate).gaps, []);
+    assert.equal(coverage.settledWeb(duplicate, transcribe.id), true);
+    for (const seq of [start.seq + 1, events.at(-1).seq + 1]) {
+      const extra = { ...start, id: randomUUID(), seq };
+      reject([...events.slice(0, 3), extra, ...events.slice(3)], "run_started");
+      reject([...events, extra], "run_started");
+    }
+  });
+
+  test(surface + " an ending without a sequence cannot hide a conflict", () => {
+    const events = sample();
+    const failed = { ...events.at(-1), action: "failed", problem: "network", id: randomUUID() };
+    delete failed.seq;
+    assert.equal(validEvent(structuredClone(failed)), true);
+    reject([...events, failed], "outcome");
+    reject([failed, ...events], "outcome");
+    reject([...events, { ...failed, seq: 1 }], "outcome");
+  });
+
+  test(surface + " extra endings with a new event ID require their own start", () => {
+    const events = sample(), end = events.at(-1);
+    const extra = { ...end, id: randomUUID(), seq: end.seq + 1 };
+    reject([...events, extra], "outcome");
+    reject([...events, { ...extra, run: randomUUID() }], "outcome");
+  });
+
+  test(surface + " a successful retry can reuse a ready model but cannot name a failed or unseen load", () => {
+    const events = sample(), run = randomUUID(), load = randomUUID();
+    const [retry, start, ready, value, end] = events.slice(3);
+    events.splice(3, 0, ev("run_started", "sample", { surface, run }),
+      { ...start, id: randomUUID(), load }, { ...ready, action: "failed", id: randomUUID(), load },
+      ev("run_finished", "failed", { surface, run, load, problem: "network", backend: "wasm" }));
+    for (const e of events) e.seq = ++seq;
+    assert.deepEqual(judge(transcribe, events).gaps, []);
+    assert.equal(coverage.settledWeb(events, transcribe.id), true);
+    for (const target of [value, end]) {
+      for (const badLoad of [load, randomUUID()]) {
+        const changed = events.map(e => e === target ? { ...e, load: badLoad } : e);
+        assert.equal(judge(transcribe, changed).items.model_load, "invalid");
+      }
+    }
+    // A warm run can refer to an earlier preload, or omit the reference entirely.
+    events.splice(events.indexOf(retry), 1);
+    events.splice(events.indexOf(value), 0, retry);
+    for (const e of events) e.seq = ++seq;
+    assert.deepEqual(judge(transcribe, events).gaps, []);
+    delete end.load;
+    delete value.load;
+    assert.deepEqual(judge(transcribe, events).gaps, []);
+  });
+
   test(surface + " coverage rejects contradictory endings even alongside a good run, but accepts redelivery", () => {
     const events = sample(), end = events.at(-1);
     const duplicate = [...events, structuredClone(end)];
@@ -368,6 +422,7 @@ for (const [surface, judge] of [["web", judgeWeb], ["panel", coverage.judgeCard]
     const conflict = ev("run_finished", "cancelled", { surface, run: end.run, backend: "wasm" });
     reject([...events, conflict], "outcome");
     reject([conflict, ...events], "outcome");
+    assert.deepEqual(judge(transcribe, [...events, conflict]).gaps, judge(transcribe, [conflict, ...events]).gaps);
     reject([...events, conflict, ...sample()], "outcome");
   });
 
