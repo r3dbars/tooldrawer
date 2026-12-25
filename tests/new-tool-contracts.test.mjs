@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } fr
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { starterWebp } from "../scripts/new-tool/art.mjs";
 import { preflightTool } from "../scripts/new-tool/preflight.mjs";
@@ -16,36 +16,105 @@ const REPO = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = join(REPO, "scripts/new-tool.mjs");
 const HAS_BUILD = existsSync(join(REPO, "src/worker/html.generated.js"));
 
-function makeDisposableRepo(t) {
-  const dir = mkdtempSync(join(tmpdir(), "td-gen-contracts-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
-  // Copy the live working tree (tracked files + current edits, excluding heavy/ignored folders).
-  const tracked = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO, encoding: "utf8" })
-    .split("\n")
-    .filter(Boolean);
-  for (const rel of tracked) {
-    const src = join(REPO, rel);
-    if (!existsSync(src)) continue;
-    cpSync(src, join(dir, rel), { recursive: true });
-  }
-  execFileSync("git", ["init", "-q"], { cwd: dir });
-  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
-  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
-  execFileSync("git", ["add", "-A"], { cwd: dir });
-  execFileSync("git", ["commit", "-q", "-m", "fixture"], { cwd: dir });
+const activeTempDirs = new Set();
+let baseTemplate = null;
+let signalHandlersInstalled = false;
 
-  // Copy built artifacts when present so worker/snapshot tests run offline without rebuilding.
-  for (const rel of ["src/worker/html.generated.js", "dist"]) {
-    if (existsSync(join(REPO, rel))) cpSync(join(REPO, rel), join(dir, rel), { recursive: true });
+function cleanupTempDir(dir) {
+  if (!dir) return;
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+}
+
+function cleanupAllFixtures() {
+  if (baseTemplate) {
+    const dir = baseTemplate;
+    baseTemplate = null;
+    cleanupTempDir(dir);
   }
-  cpSync(join(REPO, "public"), join(dir, "public"), { recursive: true, force: false });
-  for (const mods of ["node_modules", "packages/tooldrawer/node_modules"]) {
-    if (existsSync(join(REPO, mods))) symlinkSync(join(REPO, mods), join(dir, mods), "dir");
+  for (const dir of [...activeTempDirs]) {
+    activeTempDirs.delete(dir);
+    cleanupTempDir(dir);
+  }
+}
+
+function installCleanupHandlers() {
+  if (signalHandlersInstalled) return;
+  signalHandlersInstalled = true;
+  process.once("exit", cleanupAllFixtures);
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.once(sig, () => {
+      cleanupAllFixtures();
+      const code = sig === "SIGINT" ? 130 : 143;
+      if (process.platform === "win32") process.exit(code);
+      try { process.kill(process.pid, sig); } catch { process.exit(code); }
+    });
+  }
+}
+
+after(cleanupAllFixtures);
+
+function ensureBaseTemplate() {
+  if (baseTemplate) return baseTemplate;
+  installCleanupHandlers();
+  const dir = mkdtempSync(join(tmpdir(), "td-gen-contracts-base-"));
+  activeTempDirs.add(dir);
+  try {
+    // Copy the live working tree once (tracked files + current edits, excluding heavy/ignored folders).
+    // Keep public/examples copied (not symlinked) so disposable clones stay isolated and git-identical.
+    const tracked = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO, encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean);
+    for (const rel of tracked) {
+      const src = join(REPO, rel);
+      if (!existsSync(src)) continue;
+      cpSync(src, join(dir, rel), { recursive: true });
+    }
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    execFileSync("git", ["add", "-A"], { cwd: dir });
+    execFileSync("git", ["commit", "-q", "-m", "fixture"], { cwd: dir });
+
+    // Copy built artifacts when present so worker/snapshot tests run offline without rebuilding.
+    for (const rel of ["src/worker/html.generated.js", "dist"]) {
+      if (existsSync(join(REPO, rel))) cpSync(join(REPO, rel), join(dir, rel), { recursive: true });
+    }
+    cpSync(join(REPO, "public"), join(dir, "public"), { recursive: true, force: false });
+    for (const mods of ["node_modules", "packages/tooldrawer/node_modules"]) {
+      if (existsSync(join(REPO, mods))) symlinkSync(join(REPO, mods), join(dir, mods), "dir");
+    }
+    activeTempDirs.delete(dir);
+    baseTemplate = dir;
+    return dir;
+  } catch (err) {
+    activeTempDirs.delete(dir);
+    cleanupTempDir(dir);
+    throw err;
+  }
+}
+
+function makeDisposableRepo(t) {
+  const base = ensureBaseTemplate();
+  const parent = mkdtempSync(join(tmpdir(), "td-gen-contracts-"));
+  const dir = join(parent, "repo");
+  activeTempDirs.add(parent);
+  t.after(() => {
+    activeTempDirs.delete(parent);
+    rmSync(parent, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const cpRes = process.platform === "darwin"
+    ? spawnSync("cp", ["-cRp", base, dir])
+    : process.platform === "linux"
+      ? spawnSync("cp", ["-a", "--reflink=auto", base, dir])
+      : { status: 1 };
+  if (cpRes.status !== 0) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    cpSync(base, dir, { recursive: true, verbatimSymlinks: true });
   }
   return dir;
 }
 
-function runNode(cwd, args, env = {}) {
+function runNode(cwd, args, env = {}, { timeout = 90_000 } = {}) {
   const childEnv = { ...process.env, ...env };
   delete childEnv.NODE_TEST_CONTEXT;
   const r = spawnSync(process.execPath, args, {
@@ -53,8 +122,12 @@ function runNode(cwd, args, env = {}) {
     encoding: "utf8",
     env: childEnv,
     maxBuffer: 20 * 1024 * 1024,
+    timeout,
   });
-  return { ...r, out: (r.stdout || "") + (r.stderr || "") };
+  const out = (r.stdout || "") + (r.stderr || "");
+  if (r.error) throw new Error(`node ${args.join(" ")} failed (${r.error.code || r.error.message}):\n${out}`, { cause: r.error });
+  if (r.signal) throw new Error(`node ${args.join(" ")} terminated by ${r.signal}:\n${out}`);
+  return { ...r, out };
 }
 
 test("starterWebp encodes distinct, valid, sharp-decodable 360x360 transparent VP8X WebPs", async () => {
@@ -253,18 +326,22 @@ test("sequential tool 12, 13 and 14 additions satisfy catalog, art, facts, grade
   const smBuild = runNode(dir, ["scripts/build-search-model.mjs"]);
   assert.equal(smBuild.status, 0, smBuild.out);
 
-  // Verify every non-human-gated contract passes at N=14!
+  // Verify every non-human-gated contract passes at N=14 (batched node --test instead of 8 serial spawns)!
+  const batchTest = runNode(dir, [
+    "--test",
+    "tests/catalog.test.mjs",
+    "tests/tool-icons.test.mjs",
+    "tests/tool-facts.test.mjs",
+    "tests/model-note.test.mjs",
+    "tests/model-bench.test.mjs",
+    "tests/tool-grade.test.mjs",
+    "tests/mcp-tool-quality.test.mjs",
+    "tests/navigation.test.mjs",
+  ]);
+  assert.equal(batchTest.status, 0, `N=14 contract tests failed:\n${batchTest.out}`);
   for (const [label, args] of [
-    ["catalog", ["--test", "tests/catalog.test.mjs"]],
-    ["tool-icons", ["--test", "tests/tool-icons.test.mjs"]],
-    ["tool-facts", ["--test", "tests/tool-facts.test.mjs"]],
-    ["model-note", ["--test", "tests/model-note.test.mjs"]],
-    ["model-bench", ["--test", "tests/model-bench.test.mjs"]],
-    ["tool-grade", ["--test", "tests/tool-grade.test.mjs"]],
-    ["mcp-tool-quality", ["--test", "tests/mcp-tool-quality.test.mjs"]],
     ["search-model-check", ["scripts/build-search-model.mjs", "--check"]],
     ["discovery-queries", ["tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries", "--no-scores"]],
-    ["navigation", ["--test", "tests/navigation.test.mjs"]],
   ]) {
     const r = runNode(dir, args);
     assert.equal(r.status, 0, `${label} failed:\n${r.out}`);

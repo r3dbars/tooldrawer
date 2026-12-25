@@ -26,7 +26,20 @@ const input = () => ({ width: 40, height: 40, rgb: new Uint8ClampedArray(6400).f
 // WASM arrives in 4 pieces. pause(url, piece) holds a piece for that many seconds, Infinity for ever.
 // lag(kind) is how many turns a step takes. hang(url) is true for a request that never answers.
 function card(t, { lag = () => 1, hang = () => false, pause = () => 0, saved = new Map() } = {}) {
-  const asked = [], workers = [], before = { Worker: globalThis.Worker, caches: globalThis.caches, create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  const asked = [], workers = [], pendingDigests = new Set();
+  const subtle = globalThis.crypto?.subtle, origDigest = subtle?.digest;
+  const hadOwnDigest = subtle ? Object.hasOwn(subtle, "digest") : false;
+  if (subtle && origDigest) {
+    // Track in-flight real SHA-256 digests so settle() waits for libuv thread-pool
+    // completion before advancing simulated setTimeout clocks, without skipping verification.
+    subtle.digest = function (...args) {
+      const pending = origDigest.apply(this, args);
+      pendingDigests.add(pending);
+      pending.then(() => pendingDigests.delete(pending), () => pendingDigests.delete(pending));
+      return pending;
+    };
+  }
+  const before = { Worker: globalThis.Worker, caches: globalThis.caches, create: URL.createObjectURL, revoke: URL.revokeObjectURL };
   const network = async (url, signal) => {
     asked.push(url);
     if (hang(url)) return new Promise((_, no) => signal?.addEventListener("abort", () => no(signal.reason)));
@@ -82,11 +95,15 @@ function card(t, { lag = () => 1, hang = () => false, pause = () => 0, saved = n
   const restore = () => {
     pin();
     release("upscale");
+    if (subtle && origDigest) {
+      if (hadOwnDigest) subtle.digest = origDigest;
+      else delete subtle.digest;
+    }
     Object.assign(globalThis, { Worker: before.Worker, caches: before.caches });
     Object.assign(URL, { createObjectURL: before.create, revokeObjectURL: before.revoke });
   };
   t?.after(restore);
-  return { asked, workers, saved, restore };
+  return { asked, workers, saved, pendingDigests, restore };
 }
 const job = () => {
   const controller = new AbortController(), statuses = [];
@@ -94,11 +111,15 @@ const job = () => {
   return { statuses, result: infer(ctx, "upscale", input()) };
 };
 // Advance the page's and the worker's clocks together, a second at a time.
-async function settle(t, promise, seconds) {
+async function settle(t, promise, seconds, pendingDigests) {
   let end;
   promise.then((value) => (end = { value }), (error) => (end = { error }));
   for (let s = 0; s <= seconds; s++) {
     await turns(40);
+    for (let pass = 0; pass < 20 && pendingDigests?.size; pass++) {
+      await Promise.allSettled([...pendingDigests]);
+      await turns(40);
+    }
     if (end) return { ...end, seconds: s };
     t.mock.timers.tick(1000);
   }
@@ -139,7 +160,7 @@ for (const [step, options, limit, prepared] of [
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = card(t, options);
   if (prepared) { prepareModel("upscale", "upscale"); await turns(20); } else hold("upscale");
-  const end = await settle(t, job().result, 200);
+  const end = await settle(t, job().result, 200, c.pendingDigests);
   assert.equal(end.error?.message, undefined);
   assert.equal(end.value?.length, 40 * 40 * 9);
   assert.ok(end.seconds <= limit, `took ${end.seconds} s`);
@@ -150,7 +171,7 @@ test("a slow runtime download that keeps moving is left alone", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = card(t, { pause: () => 11 });
   hold("upscale");
-  const end = await settle(t, job().result, 100);
+  const end = await settle(t, job().result, 100, c.pendingDigests);
   assert.equal(end.value?.length, 40 * 40 * 9);
   assert.ok(end.seconds > 40);
   assert.ok(!c.asked.some((url) => url.startsWith(BACKUP)));
@@ -162,7 +183,7 @@ test("with every host quiet the card says so well inside 120 seconds, and names 
     const c = card(null, { hang });
     try {
       hold("upscale");
-      const end = await settle(t, job().result, 200);
+      const end = await settle(t, job().result, 200, c.pendingDigests);
       assert.deepEqual([end.error?.code, end.error?.stage], ["timeout", "model_fetch"]);
       assert.ok(end.seconds <= limit, `took ${end.seconds} s`);
       assert.doesNotMatch(end.error.message, /stopped responding/);

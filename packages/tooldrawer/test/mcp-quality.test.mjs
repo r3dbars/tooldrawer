@@ -57,6 +57,8 @@ class RawStdioClient {
     this.pending = new Map();
     this.noise = [];
     this.stderr = "";
+    this.closedError = null;
+    this.exitTimer = null;
     let buffer = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -72,6 +74,41 @@ class RawStdioClient {
     child.stderr.on("data", (chunk) => {
       this.stderr += chunk;
     });
+    child.stdin.on("error", (err) => {
+      // Let close/exit deliver the real exit code and flushed stderr on EPIPE during an early crash.
+      if (err.code === "EPIPE") return;
+      this.failAll(new Error(`MCP server stdin failed: ${err.message}\nstderr:\n${this.stderr}`));
+    });
+    child.on("error", (err) => {
+      this.failAll(new Error(`MCP server failed to start: ${err.message}\nstderr:\n${this.stderr}`));
+    });
+    child.on("close", (code, signal) => {
+      const why = signal ? `signal ${signal}` : `code ${code}`;
+      this.failAll(new Error(`MCP server exited before replying (${why}).\nstderr:\n${this.stderr}`));
+    });
+    child.on("exit", (code, signal) => {
+      if (this.closedError || this.exitTimer) return;
+      this.exitTimer = setTimeout(() => {
+        const why = signal ? `signal ${signal}` : `code ${code}`;
+        this.failAll(new Error(`MCP server exited before replying (${why}).\nstderr:\n${this.stderr}`));
+      }, 100);
+      this.exitTimer.unref();
+    });
+  }
+
+  failAll(error) {
+    clearTimeout(this.exitTimer);
+    this.exitTimer = null;
+    this.closedError ??= error;
+    for (const [id, waiter] of this.pending) {
+      this.pending.delete(id);
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+  }
+
+  close() {
+    this.failAll(new Error("MCP client closed."));
   }
 
   onLine(line) {
@@ -95,6 +132,7 @@ class RawStdioClient {
   }
 
   request(method, params = {}) {
+    if (this.closedError) return Promise.reject(this.closedError);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -107,6 +145,7 @@ class RawStdioClient {
   }
 
   notify(method, params = {}) {
+    if (this.closedError) return;
     this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
   }
 }
@@ -154,11 +193,37 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
   });
 
   after(async () => {
-    if (child && child.exitCode === null) {
-      child.stdin.end();
-      child.kill();
+    client?.close();
+    if (child) {
+      if (child.exitCode === null && child.signalCode === null) {
+        const stopped = new Promise((resolve) => {
+          child.once("exit", resolve);
+          child.once("close", resolve);
+          child.once("error", resolve);
+        });
+        child.stdin?.end();
+        child.kill();
+        let force;
+        let giveUp;
+        await Promise.race([
+          stopped,
+          new Promise((resolve) => {
+            force = setTimeout(() => {
+              if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+              giveUp = setTimeout(resolve, 1_000);
+              giveUp.unref();
+            }, 2_000);
+            force.unref();
+          }),
+        ]);
+        clearTimeout(force);
+        clearTimeout(giveUp);
+      }
+      child.stdin?.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
     }
-    if (home) await rm(home, { recursive: true, force: true });
+    if (home) await rm(home, { recursive: true, force: true, maxRetries: 3 });
   });
 
   it("initializes cleanly with server info, instructions and a tools capability", () => {
