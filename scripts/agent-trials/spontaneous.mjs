@@ -139,7 +139,7 @@ async function ask({ id, tool, split, prompt, fixtures }) {
       timedOut: Boolean(response.timedOut),
       inputProvided: calls.some((c) => c.inputProvided),
       cli: shellCommands
-        .flatMap(cliCommands)
+        .flatMap((shell) => cliCommands(shell))
         .filter((sub) => !CLI_INFO.has(sub) && Object.hasOwn(CLI_TO_MCP, sub)),
       shell: shellCommands.length > 0,
       answer: status === "answered" ? finalText : null,

@@ -19,7 +19,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, authError, baseEnv, headlessCheck, jsonLines, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, addShell, authError, baseEnv, headlessCheck, jsonLines, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp, writeSkillInstructions } from "./isolate.mjs";
 
 export const cli = "cursor";
@@ -80,8 +80,8 @@ export function parse(text) {
       const tc = ev.tool_call || {};
       const call = mcpCall(tc);
       if (call) out.toolCalls.push(call);
-      const sh = tc.shellToolCall?.args?.command || tc.terminalToolCall?.args?.command;
-      if (sh) out.shellCommands.push(sh);
+      const shell = tc.shellToolCall || tc.terminalToolCall, result = shell?.result || {};
+      if (shell?.args?.command) addShell(out, shell.args.command, result, result.failure || result.error || result.rejected || result.exitCode || result.success?.exitCode);
     }
     if (ev.type === "result" && typeof ev.result === "string") out.finalText = ev.result;
   }

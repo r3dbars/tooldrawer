@@ -2,14 +2,13 @@
 // Reopen both exports, score each independently and compare only matched trials.
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { isMain, readArgs } from "../args.mjs";
 import { currentQaRun } from "../loop/qa-run.mjs";
 import { jsonLines } from "./adapters/common.mjs";
-import { runCheck, wer, wordRecall } from "./checks.mjs";
-import { CLI, FACTS, loadSharp, subjectMask } from "./fixtures.mjs";
+import { digest, runCheck, timedText, wer } from "./checks.mjs";
+import { FACTS, loadSharp, subjectMask } from "./fixtures.mjs";
 import { readWav } from "./wav.mjs";
 import { toolDrawerActions, claimsDone } from "./score.mjs";
 
@@ -17,19 +16,7 @@ const cacheDir = join(homedir(), ".cache/tooldrawer");
 const read = path => readFileSync(path, "utf8");
 const regular = p => existsSync(p) && lstatSync(p).isFile();
 
-export function timedText(text, duration) {
-  const clock = s => s.replace(",", ".").split(":").reduce((n, x) => n * 60 + Number(x), 0);
-  const cues = text.trim().split(/\r?\n\s*\r?\n/).filter(b => b.includes("-->"));
-  let previous = -1;
-  return cues.length > 0 && cues.every(block => {
-    const m = block.match(/^([\d:.,]+)\s+-->\s+([\d:.,]+).*\r?\n\S/m);
-    if (!m) return false;
-    const start = clock(m[1]), end = clock(m[2]);
-    const ok = start >= previous && start < end && end <= duration + 0.25;
-    previous = start;
-    return ok;
-  });
-}
+export { timedText };
 
 async function imageMatch(input, output, type, mode, detail) {
   const sharp = loadSharp();
@@ -69,7 +56,9 @@ export async function validate(task, work, fixtures) {
   }
   if (!regular(out)) return { passed: false, reason: "missing" };
   if (task.expected) return { passed: read(out).trim().replaceAll("\r", "") === task.expected };
-  const check = await runCheck(task, { work, fixtures, cacheDir, before: {} });
+  // An output that is a byte copy of an input was not made by the agent.
+  const before = Object.fromEntries(task.fixtures.map(f => [f, digest(join(fixtures, f))]));
+  const check = await runCheck(task, { work, fixtures, cacheDir, before });
   if (!check.passed) return check;
   const { type, mode, ref } = task.check;
   if (type === "cutout" || type === "upscale") check.passed = await imageMatch(input, out, type, mode, check.detail);
@@ -79,13 +68,6 @@ export async function validate(task, work, fixtures) {
     const content = text.replace(/^.*-->.*$|^\d+\s*$|^WEBVTT/gm, "");
     check.detail.wer = wer(FACTS.speech[ref] || FACTS[ref].text, content);
     check.passed = check.detail.wer <= 0.35;
-  }
-  if (type === "clean") {
-    const heard = JSON.parse(execFileSync(process.execPath, [CLI, "transcribe", out, "--offline", "--json", "--quiet"],
-      { env: { ...process.env, TOOLDRAWER_CACHE_DIR: cacheDir } }));
-    const reference = FACTS[ref || task.fixtures[0]].text || ["interview.wav", "lecture.wav", "voice-memo.wav"].map(f => FACTS.speech[f]).join(" ");
-    check.detail.recall = wordRecall(reference, heard.text);
-    check.passed = check.detail.recall >= 0.7;
   }
   return check;
 }
