@@ -618,6 +618,25 @@ describe("tooldrawer stdio MCP server", () => {
     assert.ok(rgba[(260 * 512 + 256) * 4 + 3] > 200, "Center subject should be opaque");
   });
 
+  it("preserves an extensionless input and links to the exact WAV in a dotted folder", async () => {
+    const folder = path.join(tmpDir, "takes.v1");
+    await mkdir(folder);
+    const inputPath = path.join(folder, "--雪 'take one'");
+    const outputPath = path.join(folder, "--雪 'clean' #1%");
+    const original = writeMonoWav16(new Float32Array(4800), 48000);
+    await writeFile(inputPath, original);
+
+    const { result, data } = await callToolOk(client, "clean_audio", { inputPath, outputPath, offline: true });
+    assert.equal(data.inputPath, inputPath);
+    assert.equal(data.path, outputPath + ".wav");
+    const link = result.content.find(item => item.type === "resource_link");
+    assert.equal(fileURLToPath(link.uri), data.path);
+    const saved = await readFile(data.path);
+    assert.equal(assertValidWav(saved, 48000).samples.length, 4800);
+    assert.equal(data.sha256, sha256Hex(saved));
+    assert.deepEqual(await readFile(inputPath), original);
+  });
+
   it("runs clean_audio on a synthetic noisy WAV with pause shortening", async () => {
     assert.ok(firstSpeakWav?.samples, "speak test must run first");
 
