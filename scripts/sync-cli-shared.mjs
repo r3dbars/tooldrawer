@@ -34,6 +34,7 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/remove-music/origins.json", "packages/tooldrawer/src/shared/remove-music-origins.json"],
   ["src/tools/remove-music/core.js", "packages/tooldrawer/src/shared/remove-music/core.js"],
   ["src/tools/reframe-video/planner.js", "packages/tooldrawer/src/shared/reframe-video/planner.js"],
+  ["src/tools/reframe-video/closing-reply.js", "packages/tooldrawer/src/shared/reframe-video/closing-reply.js"],
   ["src/tools/reframe-video/edits.js", "packages/tooldrawer/src/shared/reframe-video/edits.js"],
   ["src/tools/reframe-video/agent-plan.js", "packages/tooldrawer/src/shared/reframe-video/agent-plan.js"],
   ["src/tools/kokoro-js/english.js", "packages/tooldrawer/src/shared/english.js"],
